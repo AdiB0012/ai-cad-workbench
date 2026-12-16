@@ -1,40 +1,37 @@
-# AI CAD Workbench
+# AI CAD Workbench — development rules
 
-Desktop app where an AI agent builds parametric CAD models from plain language. The agent changes a model only through typed, validated tools, so every result can be manufactured. Release 1 targets FDM printing on a Bambu Lab P1. The reference project is a 1:7 RC Formula 1 car.
+**AI CAD Workbench** is a desktop app where an AI agent builds parametric CAD models from plain language. The agent changes a model only through typed, validated tools, so every result can be manufactured. Its first target is FDM printing on a Bambu Lab P1; its reference project is a 1:7 RC Formula 1 car.
 
 **Core rule:** the AI decides *what* to build; deterministic tools decide the exact numbers. Fits, wall thickness, gear mesh and layout values come from tools and data, never from a language model.
 
-## Where things stand
+The detail lives in `.claude/rules/`. A rules file without `paths:` loads in every session; one with `paths:` loads with the files it matches. §2 says how rules change.
 
-Phase **R0 (spike)**. There is no application code yet. Read the relevant section before you design or build anything:
+## 0. Where the truth lives
 
-- `docs/pflichtenheft.md`: requirements with IDs (F, NF, D, UC, AC), priorities, releases R0 to R4
-- `docs/architecture.md`: processes, crates, tool contract, worker API, decisions AD-01 to AD-12
+| Question | Canonical source |
+| --- | --- |
+| What must the app do, in which release, and how is it accepted? | `docs/pflichtenheft.md`: requirements by ID (F, NF, D, UC, AC), releases and gates (section 9), acceptance criteria (section 10) |
+| How is it built: processes, crates, data, agent, worker? | `docs/architecture.md` |
+| Which decisions are settled, and which are open? | `docs/architecture.md`, "Decisions and open questions" (AD-xx with their status); spec section 11, "Open decisions" |
+| Where does a crate, worker or file go? | `docs/architecture.md`, "Repository layout" |
+| What does a tool take and return? | Appendix A, `docs/appendix-a-tools.md`; the contract in `docs/architecture.md`, "Tool layer contract" |
+| What does a feature graph hold, and how are faces named? | Appendix B, `docs/appendix-b-feature-graph.md`; `docs/architecture.md`, "Geometry worker, feature graph and stable references" |
+| What does a term mean? | Spec section 12, "Glossary" |
+| What exists, and what comes next? | The code and `git log`. What comes next is the owner's call |
 
-Both are long. Search for the ID or heading you need instead of reading them whole.
+- **Read before you build** every requirement and section the change touches or could contradict, and only those. Both documents are long: search for the ID or heading instead of reading them whole.
+- **Code follows the documents.** If code has to differ from them, stop and say so (`.claude/rules/specification.md`).
 
-## Stack
+## 1. Stack
 
 Rust core (Tauri 2, Tokio) · Svelte and TypeScript UI with Three.js · Python geometry worker (build123d on OpenCascade) over JSON-RPC 2.0 on stdio · TOML and JSON project files · SQLite library.
 
-## Layout
+The reason for each part: spec section 8, "Technology choices". A part is settled only when its AD entry says so.
 
-Planned in `docs/architecture.md`, "Repository layout". Create directories when the work needs them.
+## 2. Changing these rules
 
-```
-crates/acw-*/   Rust workspace (app, agent, gateway, tools, core, rules, checks, print, workers, store, net, eval)
-workers/        Python workers: acw_geometry (R1), acw_analysis and acw_sandbox (R3)
-ui/             Svelte app
-schemas/        generated JSON Schemas
-eval/tasks/     agent evaluation tasks
-golden/         reference projects for geometry golden tests
-docs/           specification, architecture, appendices
-```
-
-## Commands
-
-None yet. Add the build, test and lint commands here as soon as they exist.
-
-## Rules
-
-Topic rules live in `.claude/rules/`. Language and tool rules load when you work on matching files.
+- **Agents propose, the owner decides.** An agent edits this file or `.claude/rules/` only when the owner asks, or to keep a rule true when its change renames or moves what the rule names. Otherwise it proposes the line and where it goes.
+- **No status.** Nothing here says which phase the project is in, what exists yet, what is planned or what holds "now": that goes out of date the day it changes. State lives in the code and `git log`; the release plan lives in the spec.
+- **One home per line.** What the app does goes to the Pflichtenheft, how it is built to the architecture, a rule for some paths to the `.claude/rules/` file whose `paths:` cover them, and something that must always hold to a test or check. Only a rule every task needs comes here.
+- **Point, don't copy.** Never copy a requirement, table, layout or count from the documents: a copy drifts from the original.
+- **Budgets:** this file at most 200 lines, a rules file at most 100. Sections are cited as `CLAUDE.md §N`: keep the numbers.
