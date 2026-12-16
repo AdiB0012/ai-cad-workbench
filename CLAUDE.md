@@ -17,6 +17,7 @@ The detail lives in `.claude/rules/`. A rules file without `paths:` loads in eve
 | What does a tool take and return? | Appendix A, `docs/appendix-a-tools.md`; the contract in `docs/architecture.md`, "Tool layer contract" |
 | What does a feature graph hold, and how are faces named? | Appendix B, `docs/appendix-b-feature-graph.md`; `docs/architecture.md`, "Geometry worker, feature graph and stable references" |
 | What does a term mean? | Spec section 12, "Glossary" |
+| Which ticket does the work belong to? | Jira project `ACW`. Spike notes, fit-coupon results and logged hours go on their tickets. Branch and pull request names: `.claude/rules/git.md` |
 | What exists, and what comes next? | The code and `git log`. What comes next is the owner's call |
 
 - **Read before you build** every requirement and section the change touches or could contradict, and only those. Both documents are long: search for the ID or heading instead of reading them whole.

@@ -2,9 +2,29 @@
 
 Dec 16, 2026
 
+## Document information
+
+**Version.** 0.2, draft. It implements Pflichtenheft version 0.3. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.2
+
+Version 0.2 takes in the review of version 0.1 and closes the gaps found when the repository was checked against both documents.
+
+| Area | Change |
+| --- | --- |
+| Storage | The journal moves from `.cache/` to `.acw/`, with a project lock and safe saves. Each project pins its fit table, material and printer profile in `targets.lock` (AD-13). |
+| Lifecycle | A part’s version is its geometry hash, and status and outdated prints are derived from it (AD-14). Only a failed rebuild blocks a commit (AD-17). |
+| Geometry worker | The worker is stateless (AD-15). Names follow the kernel’s history (AD-06). Its output goes to a log file, and every message is length-prefixed. |
+| Concurrency | One writer, one staged workspace and a savepoint before every tool call (AD-16). |
+| Agent | Verify runs in the core on the plan’s assertions (AD-18). The tool list enforces the phases, and every call carries its actor. |
+| Network and UI | `acw-net` guards every socket. Bambu Connect, the webview and the workers sit outside the guard and are measured by packet capture. The UI shows model output as text only. |
+| Tests | A crash test level. UI flows run against a mocked core; smoke flows run in the real app through WebdriverIO. |
+| Decisions | New status Accepted. The owner accepted every decision that was Proposed. |
+| Traceability | Homes for F-102, F-401, F-500, F-801, F-904, F-906 and NF-18. The R0 reference tests are named by their Jira keys. The repository layout adds `docs/` and `spike/`. Python packaging is an open question for R0. |
+
 ## Purpose, drivers and constraints
 
-This architecture turns Pflichtenheft v0.2 into a buildable system. A Rust core owns all state, typed tools are the only way to change a model, and geometry and analysis run in isolated worker processes. It covers R0 to R3; R4 items appear only where they need a hook.
+This architecture turns Pflichtenheft v0.3 into a buildable system. A Rust core owns all state, typed tools are the only way to change a model, and geometry and analysis run in isolated worker processes. It covers R0 to R3; R4 items appear only where they need a hook.
 
 ### Drivers
 
@@ -12,7 +32,7 @@ This architecture turns Pflichtenheft v0.2 into a buildable system. A Rust core 
 | --- | --- | --- |
 | The AI decides what, tools decide the numbers | A typed tool registry and a rules engine; the language model never writes a dimension | Core rule, sections 1 and 4.5 |
 | One command path | Hand edits, chat, scripts and MCP clients share one registry, one undo history and one log | F-201, F-902 |
-| Reproducible geometry | A JSON feature graph as source of truth; rebuild with no clock or randomness | F-104, NF-09 |
+| Reproducible geometry | A JSON feature graph as source of truth; rebuild with no clock or randomness; fit data pinned in the project | F-104, NF-09 |
 | Crash isolation | Geometry, analysis and scripts run in separate processes | NF-08, architecture rule 3 |
 | Offline and private | One egress-guarded network client, keychain secrets, no telemetry | F-304, NF-13, NF-16 |
 | Stable references | Faces named at creation and checked after every rebuild | F-106, top risk in section 11 |
@@ -67,6 +87,8 @@ The UI and every worker can be restarted at any time, because the core holds the
 
 The supervisor in the core sends a heartbeat to each worker, puts a time limit on every call and restarts a dead worker with back-off. A worker never writes project files; it writes only to `.cache/` and returns handles.
 
+A running kernel call cannot be stopped reliably from outside, so the stop button and a newer edit cancel it by killing the worker; the disk cache keeps the restart cheap. Rebuilds are deterministic, so a call that crashed or ran out of time is retried once. A second failure at the same feature hash is reported as a kernel failure at that feature and goes to guided recovery (F-214).
+
 ## Rust core components
 
 *Diagram: Every entry point changes a part through one tool registry (Rust core · 12 crates in 3 layers)*
@@ -80,13 +102,13 @@ The UI, the agent and later MCP clients all reach parts through `acw-tools`. Tha
 | `acw-gateway` | Provider adapters, capability detection, cost ledger, streaming | F-300 to F-309 | R1 |
 | `acw-mcp` | MCP server exposing the tool registry; MCP client for outside servers | F-310, F-311, NF-15 | R3 |
 | `acw-tools` | Tool registry, schema validation, risk policy, dispatch to executors, action log | F-201, F-202, F-213 | R1 |
-| `acw-core` | Project state, transactions, undo and redo, journal, autosave, lifecycle status | F-104, F-105, F-115, F-900 | R1 |
-| `acw-rules` | Fit tables, materials, hole and insert sizes; gear mesh and layout math from R2 | F-501 to F-503, F-410, F-411 | R1 |
+| `acw-core` | Project state, parameters and unit-aware expressions, transactions, undo and redo, journal, autosave, lifecycle status | F-102, F-104, F-105, F-115, F-900, F-906 | R1 |
+| `acw-rules` | Fit tables, materials, hole and insert sizes, standard-part dimensions, fit-feedback corrections; gear mesh and layout math from R2 | F-401, F-501 to F-503, F-904, F-410, F-411 | R1 |
 | `acw-checks` | Runs checks after each rebuild and target change; stores results per part version and target | F-504, F-802, F-805 | R1 |
-| `acw-print` | Manufacturing targets, 3MF handoff, slicer CLI, Bambu Connect, LAN in R3 | F-509, F-800, F-807, F-808 | R1 |
+| `acw-print` | Manufacturing targets, printer profiles, 3MF handoff, slicer CLI, Bambu Connect, LAN in R3 | F-500, F-509, F-800, F-801, F-807, F-808 | R1 |
 | `acw-workers` | Starts, watches and restarts worker processes; JSON-RPC client | NF-04, NF-08 | R1 |
 | `acw-store` | Project files, schema migrations, SQLite library, file watcher | F-100, NF-22 | R1 |
-| `acw-net` | The one HTTP client: loopback-only mode, connection log, keychain access | F-304, F-306, NF-17 | R1 |
+| `acw-net` | The one place that opens sockets: HTTP for models, and MQTT and FTP for the printer in R3; loopback-only mode, connection log, keychain access | F-304, F-306, NF-17 | R1 |
 
 `acw-eval` sits beside these as a headless entry point: it drives `acw-agent` and `acw-tools` for the evaluation suite without a UI.
 
@@ -102,8 +124,8 @@ What the commit does, in order:
 2. Applies the change set to the project state and bumps the revision.
 3. Pushes one undo entry for the whole turn and appends the tool calls to the action log (F-105, F-213).
 4. Stores the intent records the turn created (F-207).
-5. Updates lifecycle status and marks earlier prints of changed parts as outdated (F-900, F-903).
-6. Sends a state patch to the UI and schedules autosave (NF-10).
+5. Recomputes the geometry hash of each changed part. Lifecycle status and the outdated mark on a print are derived from that hash and never stored (F-900, F-903).
+6. Sends a state patch to the UI and schedules the checks and autosave (NF-10).
 
 A hand edit takes the same path from step 1, without the model and without a preview: the user’s own click is the approval (F-902).
 
@@ -152,7 +174,7 @@ Every tool returns the same envelope. The values below are illustrative only.
 | `KERNEL_FAILED` | An OpenCascade operation failed at a named feature | Smaller value, other feature order, remove the feature |
 | `CHECK_FAILED` | The rebuild worked but a size, clearance or print check failed | Fix suggestions or accept with a warning |
 | `LIMIT_EXCEEDED` | A turn budget or a worker time limit was reached | Stop, or raise the limit |
-| `WORKER_CRASHED` | The worker died; it restarts with the last committed state | Retry |
+| `WORKER_CRASHED` | The worker died; it restarts with the last committed state | One automatic retry; after a second crash at the same feature, the fixes for `KERNEL_FAILED` |
 | `DENIED` | Policy refused the call, e.g. an AI asking to start a print | None; the user acts |
 
 Every error names where it happened (part, feature, reference) and carries up to three fixes for guided recovery (F-214).
@@ -161,9 +183,10 @@ Every error names where it happened (part, feature, reference) and carries up to
 
 1. Same inputs and same model give the same output (NF-09): no clock, no randomness, fixed tessellation tolerances.
 2. Internal unit is the millimetre in double precision; values show to 0.01 mm (NF-21).
-3. A released tool version never changes. A change is a new version, and old action logs replay through a migration (NF-22).
+3. A released tool version never changes. A change is a new version. Old projects open through file migrations (NF-22), and an action log is guaranteed to replay only on the tool versions that wrote it.
 4. Models see only tools whose `risk` allows them; `never_ai` tools are not in any model’s tool list.
 5. Appendix A, written in R0, fills the catalogue; R1 starts with about the 20 most-used tools.
+6. Every call carries its actor: user, agent, script or MCP client. Risk policy, preview rules and the action log go by the actor and ignore the entry point, so an MCP client’s changes are staged and previewed like the in-app agent’s (F-902).
 
 ## Geometry worker, feature graph and stable references
 
@@ -172,8 +195,9 @@ Each part is a JSON feature graph that the Python worker replays through build12
 ### Feature graph
 
 - A part holds an ordered list of features (D-03, D-04). Each feature has a type, inputs, named references and an intent id.
-- Inputs are literals or parameter expressions. The core resolves expressions to numbers before it sends anything to the worker.
+- Inputs are literals or parameter expressions. Every value carries its unit, and an expression whose units do not match is refused with `INVALID_INPUT`. The core resolves expressions to numbers before it sends anything to the worker (F-102, NF-21).
 - The core keeps a dependency index (which features use which parameter or named face), so an edit marks only the affected features dirty.
+- From R2 the index spans the project. Parameters feed the skeleton, interfaces and component specs, which the core resolves to numbers, and those feed the parts. Parts never feed each other (F-119), so the graph has no cycles and independent parts rebuild in parallel.
 - The build123d script in `parts/*.py` is generated from the graph as a read-only view. It is never parsed back.
 
 ### Rebuild pipeline
@@ -182,33 +206,39 @@ Each part is a JSON feature graph that the Python worker replays through build12
 2. The worker finds the first feature whose input hash differs from its cache and replays from there.
 3. Each feature’s resulting solid is cached under the hash of its inputs plus its parent’s hash.
 4. After each feature, the naming step names the new faces and edges and maps existing names forward.
-5. The reference check confirms that every name used further down resolves to exactly one entity. If not, the rebuild stops at that feature with `REF_NOT_FOUND` or `REF_AMBIGUOUS`.
+5. The reference check confirms that every name used further down resolves to as many entities as it expects. If not, the rebuild stops at that feature with `REF_NOT_FOUND` or `REF_AMBIGUOUS`.
 6. The worker tessellates changed parts, writes the meshes to the content-addressed cache and returns handles, measurements and the name map.
-7. The core runs the checks for the part’s manufacturing target and commits or rejects the transaction.
+7. The core accepts or rejects the change on the rebuild result alone. The checks for the part’s manufacturing target then run off that path and never block it.
 
 ### Stable naming
 
 - **Names come from intent, not indices.** A feature declares its output faces by role, e.g. `extrude.top`, `hole.wall`, `pocket.floor`, picked with build123d selectors on the faces that operation created.
 - **Aliases for people and the AI.** `motor_mount.top` is an alias stored in the feature graph that points at a role name.
-- **Matching after an edit.** First by creating feature and role; then, as a tie-breaker, by a geometric signature (surface type, normal and centroid in the feature’s own frame).
+- **Matching after an edit.** Names follow the kernel’s own history: OpenCascade’s modeling operations [report which faces they modified, generated or deleted](https://occt3d.com/dev/doc/refman/html/class_b_rep_tools___history.html), and the naming step reads those records. A geometric signature (surface type, normal, centroid) is a flagged fallback only, because a centroid moves in the very edit a name has to survive.
+- **A name may resolve to several faces.** A later feature can split a face. Each reference states whether it expects one face or all fragments, and only a reference that expects one and finds several is `REF_AMBIGUOUS`.
+- **Side faces take their sketch’s names.** A face swept from sketch edge `e5` is `extrude.side[e5]`, and a pattern instance is `pattern[3].wall`, so names hold when a sketch gains or loses an edge.
 - **Failure is loud.** An unresolved name never falls back to the nearest face. It stops the rebuild and starts guided recovery.
-- **Decided in R0.** The two reference tests (ACW-17, ACW-18) fix the final rules for Appendix B.
+- **Decided in R0.** The two reference tests of the R0 spike, one inside a part and one between two parts (Jira ACW-17 and ACW-18), fix the final rules for Appendix B.
 
 ### Worker API (JSON-RPC 2.0 over stdio)
 
 | Method | Purpose |
 | --- | --- |
-| `rebuild_part` | Replay a part from its first dirty feature |
-| `preview_change` | Apply a change set to a copy and return meshes and measurements |
+| `rebuild_part` | Replay the feature list sent with the call, from the first feature that is not in the cache |
+| `preview_change` | The same replay for a staged revision; returns meshes and measurements and commits nothing |
 | `query` | Measure distances, bounding box, mass properties (F-600) |
 | `check` | Printability checks against the target’s nozzle, material and volume (F-504, F-802) |
 | `export` | STEP, STL and 3MF geometry (F-702) |
 | `health`, `shutdown` | Heartbeat and clean stop for the supervisor |
 
+The worker keeps no model between calls. Every call carries the full feature list with its hashes, so a restarted worker needs nothing restored, a preview needs no code path of its own, and any worker in the R2 pool can take any part. Cache keys add the worker build and the OCP version, so an app update never reuses solids from another kernel.
+
+The protocol has the pipe to itself. At start the worker sends Python’s and the kernel’s own output to a log file, and every message is length-prefixed, so a stray print cannot corrupt a reply.
+
 ### Caches and meshes
 
 - Solids are cached in worker memory (bounded, least-recently-used) and in `.cache/brep/`, keyed by hash.
-- Meshes go to `.cache/mesh/<hash>.bin` (positions, indices and a face id per triangle). JSON-RPC carries only the handle, which keeps messages small and makes repeat views free.
+- Meshes go to `.cache/mesh/<hash>.bin` (positions, indices, a face id per triangle, and edge lines with edge ids, so the viewport can pick edges as well as faces, F-110). JSON-RPC carries only the handle, which keeps messages small and makes repeat views free.
 - From R3, a `script` feature runs its build123d code in the sandbox worker and must still declare its named output faces (F-116, F-210).
 
 ## Data and storage
@@ -219,27 +249,38 @@ The project folder on disk is the durable truth. The core holds one in-memory co
 
 - **Project folder** (section 5 of the spec): text files with stable key order and pretty-printing, so git diffs stay readable.
 - **In-memory state** in the core: parameters, parts and their feature graphs, skeleton, interfaces, plan, print records and check results, under one revision number that goes up with every commit.
-- **Transactions:** a tool’s change set is validated, applied to a copy, the affected parts rebuilt and checked, then committed as one undo step. One AI turn groups its tool calls into one transaction (F-105).
-- **Journal:** an append-only, fsync’d write-ahead log in `.cache/journal/`. Autosave writes the project files every 60 s and after every AI turn, then trims the journal (NF-10). After a crash, the core replays the journal over the last saved files (NF-08).
+- **Transactions:** a tool’s change set is validated, applied to a copy, the affected parts rebuilt, then committed as one undo step. One AI turn groups its tool calls into one transaction (F-105).
+- **Journal:** an append-only, fsync’d write-ahead log in `.acw/journal/`. Autosave writes the project files every 60 s and after every AI turn, then trims the journal (NF-10). The journal stays out of `.cache/`, which can be deleted at any time without losing an edit. After a crash, the core replays the journal over the last saved files (NF-08).
 - **Undo:** a stack of inverse change sets. Undo and redo are transactions too, so they land in the journal and the action log.
-- **Library database:** SQLite in the user’s app-data folder for components, materials, printer profiles, fit tables, model capabilities and evaluation results. Fit tables are per printer and material, not per project; a check result records which fit-table version it used.
+- **Library database:** SQLite in the user’s app-data folder for components, materials, printer profiles, fit tables, model capabilities and evaluation results. The library is only the catalogue. Each project pins the fit table, material and printer profile it builds with in `targets.lock`, values included, so the same folder rebuilds the same holes on any machine (NF-09). Moving to a newer calibration is an explicit, undoable transaction that lists the parts it changes (F-501, F-904).
+
+### Staging and concurrency
+
+- **One writer at a time.** Commands from the UI, the agent and MCP clients enter one queue in the core, each with the revision it was based on.
+- **One staged workspace.** An AI turn or an MCP session edits a staged copy on top of a committed revision. A savepoint before every tool call lets recovery roll back one step instead of the whole turn (F-214).
+- **Hand edits wait.** While a turn runs or a preview is open, the user stops the turn or accepts or rejects the preview first. A commit underneath would change what the preview showed.
+- **Live edits.** A slider drag previews through the staged path and only the newest value is rebuilt. The commit, the journal entry and the undo step happen once, on release.
+- **Stale replies.** Every worker reply names the revision and input hash it answers, and the core drops a reply that no longer matches.
 
 ### Files
 
 | File | Format | In git | Release |
 | --- | --- | --- | --- |
 | `project.toml`, `params.toml` | TOML | Yes | R1 |
+| `targets.lock` | JSON; the pinned fit table, material and printer profile | Yes | R1 |
 | `parts/*.feat.json` | JSON, Appendix B schema | Yes | R1 |
 | `parts/*.py` | Generated build123d script, read-only | Yes | R1 |
 | `intent.jsonl`, `prints.jsonl` | JSON Lines | Yes | R1 |
 | `checks/` | JSON, latest result per part and target | Yes | R1 |
 | `logs/agent/` | JSON Lines, one file per session | Optional | R1 |
 | `skeleton.json`, `interfaces.json`, `assembly.json`, `plan.json`, `components.lock` | JSON | Yes | R2 |
-| `.cache/` | Meshes, solids, journal | No | R1 |
+| `.cache/` | Meshes and solids; safe to delete | No | R1 |
+| `.acw/` | Journal and project lock | No | R1 |
 
 ### Rules
 
-- The core is the only writer. If files change on disk from outside (a git checkout, a hand edit), a file watcher notices and the app offers to reload.
+- The core is the only writer. If files change on disk from outside (a git checkout, a hand edit), a file watcher notices and the app offers to reload. If unsaved edits exist at that moment, the app asks which side wins and never merges silently.
+- A lock file in `.acw/` keeps a second app instance from opening the same project. Every file is saved by writing a temporary file and renaming it, so a crash during a save cannot leave half a file.
 - Every file carries `schema_version`. On open, the core backs the project up and runs ordered migrations (NF-22).
 - Secrets never enter the folder or the library database. API keys and the printer access code live in the OS keychain (F-306, F-811).
 
@@ -254,15 +295,17 @@ The sequence diagram under “The life of an AI turn” shows these phases in on
 | Phase | What happens | Leaves to |
 | --- | --- | --- |
 | Clarify | Checks the request against the model summary for missing or conflicting dimensions; at most 3 questions, each with a default (F-203) | User answers, or Plan |
-| Plan | Writes the plan card: parts, key dimensions, components, and the measurements that will prove success (F-204) | User edits or approves |
+| Plan | Writes the plan card: parts, key dimensions, components, and the assertions that will prove success, as data the core can evaluate (F-204) | User edits or approves |
 | Act | Calls tools one at a time; each result is compared with the plan | Verify, or Recover on an error |
-| Verify | Runs the checks and compares measured values with the plan’s tolerances; bounded retries | Preview, or back to Act |
+| Verify | The core evaluates the plan’s assertions and the checks on the staged revision. The model sees the verdict and cannot overrule it; bounded retries | Preview, or back to Act |
 | Preview | Shows the uncommitted change set as a ghost with a list of changed parameters (F-205) | Accept commits; Reject discards |
 | Recover | Says in plain words what failed and where; offers up to 3 previewed fixes and the last good state (F-214) | Preview, or Stop |
 
+The tool list enforces the phases. Clarify and Plan offer the model only `read` tools, so nothing can change before the plan is approved; `propose` tools appear in Act (F-203, F-204).
+
 ### Context builder
 
-The model never sees raw geometry (F-307). Each call carries the tool rules, a compact summary (feature tree, parameters, components, open warnings), the selected named references (F-110), the plan and the recent tool results. The builder sizes this to the model’s context window from capability detection.
+The model never sees raw geometry (F-307). Each call carries the tool rules, a compact summary (feature tree, parameters, components, open warnings), the selected named references (F-110), the plan and the recent tool results. The builder sizes this to the model’s context window from capability detection. It keeps the stable part, the tool rules and the phase’s tool list, at the front, so a provider’s prompt cache is hit by the later calls of a phase.
 
 ### Gateway
 
@@ -277,7 +320,7 @@ The model never sees raw geometry (F-307). Each call carries the tool rules, a c
 
 - Per-turn limits on tool calls, wall time, tokens and cost; the stop button cancels the stream and the tool call in flight (F-209).
 - Tools with `risk: confirm` pause for a user click; `never_ai` tools are not offered to any model.
-- Text from imported files, datasheets and web pages enters the context only as quoted data inside tool results. It can never unlock a tool that leaves the project, spends money or changes settings (NF-12).
+- Text from imported files, datasheets and web pages enters the context only as quoted data inside tool results. It can never unlock a tool that leaves the project, spends money or changes settings (NF-12). The tool gate enforces this without relying on the prompt: once a turn has read outside text, every `io` tool and every settings change in that turn needs a user click.
 
 ### Evaluation
 
@@ -291,18 +334,27 @@ Manufacturing knowledge lives in the Rust rules engine and in data, never in the
 
 A geometry edit on any later state returns the part to Modeled; a fit correction does the same for every part it touches.
 
+A part’s version is the hash at the end of its feature chain, which covers the resolved inputs and the fit values. A print record stores that hash, and a print is outdated when the two differ. Undoing back to the printed geometry makes the print current again, and renaming an alias or rewording an intent changes nothing.
+
+The next step for a part is derived the same way, from its status, its open warnings and its fit state (F-906).
+
 ### Rules engine (`acw-rules`)
 
 - **Fit tables:** each built-in printer profile ships a default table per material, marked uncalibrated. Calibration stores press, sliding and loose clearances per printer and material (F-501).
 - **Intent to numbers:** hole kinds, insert specs, bearing seats and pins turn into exact diameters and depths from the active fit table (F-503).
 - **Materials:** density, strength, heat limit, shrinkage and minimum wall, user-editable (F-502).
 - **Mechanisms, from R2:** gear centre distance from module and tooth counts plus backlash; layout checks for wheelbase, track width and ride height (F-410, F-411). Steering geometry follows in R3 (F-412).
+- **Standard parts:** ISO metric screws and nuts, heat inserts, common ball bearings and shafts are dimension tables in `acw-rules`. The geometry worker builds them from those finished numbers like any other feature (F-401).
+- **Fit feedback:** a report of fits, too tight or too loose, with a measured value if known, becomes a proposed correction: a new fit-table version, or a local change to the part. A fit-table correction lists the parts it affects, and each project moves to it in its own transaction (F-904, AD-13).
 - Pure functions with unit tests. The geometry worker receives finished numbers, never a fit rule.
 
 ### Checks and targets
 
 - Every part has a manufacturing target: printer, nozzle, plate, material and fit table, from the project default or a per-part override (F-800).
+- **Printer profiles:** the Bambu Lab P1P and P1S profiles ship as data. Profiles from OrcaSlicer and PrusaSlicer are imported from their profile files into the library database (F-500, F-801).
 - After each committed rebuild, `acw-checks` runs the live fit check against the usable volume (F-802) and the R1 printability checks: overhangs, minimum wall, smallest feature (F-504).
+- A failed rebuild blocks the commit; a check finding never does. It holds the part at Modeled and shows as a warning, so unfinished work can always be saved.
+- Check results are keyed by part hash and target, so an unchanged part is never checked twice. An AI turn runs the same checks on its staged revision before the preview, and the size check reads the bounding box that the rebuild returns, so an oversized part is flagged at once (F-802).
 - A result is stored per part version and target, so changing the target re-runs everything and lists what changed (F-805).
 - Parts built on an uncalibrated fit table carry a flag and update in one click after calibration.
 
@@ -323,7 +375,7 @@ The Svelte UI is a thin view. It renders state the core pushes, sends commands b
 ### Talking to the core
 
 - **Commands** (Tauri `invoke`) for requests: run a tool, accept or reject a preview, undo, send a chat message.
-- **Events** for pushes: `state:patch` (JSON diffs tagged with the revision), `agent:stream` (tokens and tool-call trace), `checks:update`, `lifecycle:update`. The UI drops a patch older than the revision it holds.
+- **Events** for pushes: `state:patch` (JSON diffs tagged with the revision), `agent:stream` (tokens and tool-call trace), `checks:update`, `lifecycle:update`. The UI drops a patch older than the revision it holds. If a revision is missing in between, it asks the core for a full snapshot.
 - **Meshes** through a custom `mesh://<hash>` scheme served by the core straight from `.cache/mesh/`. Binary buffers load into Three.js without passing through JSON.
 
 ### State in the UI
@@ -344,6 +396,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - Mode tabs: Design and Print prep in R1; Assemble arrives with R2, Analyze with R3. A mode changes the toolbar and which checks run, never the data.
 - Every toolbar button and menu item is a registered action, so the Ctrl+K command palette lists them all (NF-20).
 - UI strings come from message files: English first, German from day one (NF-19).
+- First run follows section 7 of the spec: printer profile, model connection, a guided motor mount on default fits, then the fit coupon. Its 15-minute target is measured (NF-18, AC-16).
 
 ## Security, reliability and performance
 
@@ -355,9 +408,12 @@ Four gates guard the core: one for tool calls, one for imported text, one for sc
 
 - API keys and the printer access code are read from the OS keychain at the moment of use; logs pass a redaction filter (NF-13).
 - No telemetry by default; crash reports are opt-in (NF-16).
+- `acw-net` guards every socket the core opens. Local-only mode therefore also turns the LAN printer path off, because the printer is not localhost (F-304).
+- Three things sit outside the guard and are shown as such in the connection view: the system webview, the workers, and outside programs such as the slicer and Bambu Connect. The UI loads no remote resource, and workers start without network access where the OS can enforce it. The R1 packet capture measures the rest, including the [diagnostic data the WebView2 runtime sends on its own](https://learn.microsoft.com/microsoft-edge/webview2/concepts/data-privacy) (AC-06).
 - Signed installers, with Rust and Python dependencies locked by hash (NF-14).
 - The MCP server listens on localhost only and needs a per-session token (NF-15, R3).
 - Before the user turns on Developer Mode, the app explains what it opens on the network (F-811).
+- The UI shows model output and imported strings as text, never as HTML, under a content security policy that blocks remote scripts. The `never_ai` rule depends on this, because a script injected into the UI could press Start.
 
 ### Reliability
 
@@ -371,7 +427,7 @@ Four gates guard the core: one for tool calls, one for imported text, one for sc
 | --- | --- | --- |
 | UI response while work runs | < 100 ms | All heavy work off the UI thread; async IPC (NF-05) |
 | Tool-call overhead | < 50 ms | Warm worker, small JSON, meshes passed by handle (NF-04) |
-| Rebuild, part with up to 50 features | < 2 s | Replay from the first dirty feature with cached solids (NF-02) |
+| Rebuild, part with up to 50 features | < 2 s | Replay from the first dirty feature with cached solids (NF-02). An edit to the first feature replays all 50, so R0 measures that worst case |
 | Rebuild, 150-part assembly after one change | < 10 s | Only affected parts, spread across a worker pool (NF-03, R2) |
 | Viewport, 1 million triangles | ≥ 60 fps | Level of detail, culling, instancing (NF-01) |
 | Warm start until usable | < 5 s | Lazy worker start, cached meshes (NF-06) |
@@ -385,6 +441,7 @@ One repository holds a Cargo workspace, a Python package for the workers and the
 ```
 ai-cad-workbench/
   Cargo.toml              # workspace, Cargo.lock committed
+  docs/                   # Pflichtenheft, architecture, Appendix A and B
   crates/
     acw-app/              # Tauri shell, IPC commands and events
     acw-agent/            # agent loop, context builder, guardrails
@@ -403,11 +460,13 @@ ai-cad-workbench/
     acw_geometry/         # build123d replay, naming, tessellation
     acw_analysis/         # Gmsh and CalculiX driver, SIMP optimizer (R3)
     acw_sandbox/          # restricted script runner (R3)
-    pyproject.toml        # dependencies locked with hashes
+    pyproject.toml        # dependencies; a lock file beside it holds the hashes
   ui/                     # Svelte, TypeScript, Three.js
   schemas/                # generated JSON Schemas: tools, feature graph, files
   eval/tasks/             # evaluation tasks with hidden checks
   golden/                 # reference projects for geometry golden tests
+  spike/                  # R0 only: spike scripts and the two reference tests; never shipped
+  .github/                # pull request template
 ```
 
 ### Build and packaging
@@ -424,7 +483,8 @@ ai-cad-workbench/
 | Unit | Fit and material math, expressions, schemas, migrations | cargo test, pytest | Every commit |
 | Geometry golden | Reference projects rebuild with equal volume, size and face count | pytest on `golden/` | Every commit |
 | Gateway contract | Each adapter against recorded responses | cargo test | Every commit; live weekly |
-| UI | Main flows in the real app | Playwright | Every commit |
+| Crash | The core and each worker are killed in the middle of a transaction; every committed edit is back after the restart (NF-08) | cargo test with a kill harness | Every commit |
+| UI | Main flows against a mocked core in a browser; a few smoke flows in the real app | Playwright; [WebdriverIO](https://v2.tauri.app/develop/tests/webdriver/) for the real app | Every commit |
 | Injection, recovery, workflow | Hostile text, planted failures, end-to-end flows | acw-eval scenarios | Every release |
 | Agent evaluation | 20 tasks in R1, 60 by R3, per configured model | acw-eval | Nightly and before each release |
 | Physical | Fit coupon, motor mount, bearing seat; split joint and gear mesh from R2 | Owner’s P1 | Every release |
@@ -440,9 +500,10 @@ Months count from the start in December 2026; all estimates are redone at each g
 ### Hooks R1 must leave for later
 
 - **Feature graph:** cross-part references (F-119) are a reserved reference form in the R1 schema, so R2 adds skeleton and interfaces without a format break.
+- **Bodies:** a feature list may end in several bodies. An R1 part has one, but meshes, checks and lifecycle status are keyed by body from the start, so the split pieces of R2 carry their own status without a format break (F-803, F-900).
 - **Workers:** the supervisor manages a list of workers from day one, so the R2 pool and the R3 analysis worker and sandbox are configuration, not new code paths.
 - **Tools:** `risk` and `effect` already exist in R1, so printer tools and MCP exposure in R3 need no new policy layer.
-- **Network:** every request already goes through `acw-net`, so Bambu Connect and LAN connections inherit local-only mode and the connection log.
+- **Network:** every request already goes through `acw-net`, so the R3 LAN connection inherits local-only mode and the connection log; Bambu Connect is a separate program outside the guard.
 
 ### Path to more Rust
 
@@ -450,27 +511,35 @@ The geometry worker sits behind the same JSON-RPC interface as every other worke
 
 ## Decisions and open questions
 
-Twelve decisions shape this architecture. Three take the spec as given, six are proposed here, and three wait for the R0 spike.
+Each decision has one status. **From spec:** taken from the Pflichtenheft. **Accepted:** proposed here and accepted by the owner. **Proposed:** waiting for the owner. **Confirm in R0:** waiting for the R0 spike. Only From spec and Accepted decisions are settled.
 
 | ID | Decision | Reason | Status |
 | --- | --- | --- | --- |
-| AD-01 | The Rust core owns all state; the UI and workers hold none | One writer keeps undo, journal and recovery simple | Proposed |
+| AD-01 | The Rust core owns all state; the UI and workers hold none | One writer keeps undo, journal and recovery simple | Accepted |
 | AD-02 | The JSON feature graph is the source of truth; the build123d script is generated from it | Tools can validate and edit structured data safely | From spec |
 | AD-03 | Geometry runs in a Python build123d worker over JSON-RPC on stdio | Most complete open CAD API; the worker can be swapped later | From spec |
-| AD-04 | Fit and mechanism math lives in a Rust rules engine, not in the worker | Numbers are computed and unit-tested once, before any geometry | Proposed |
-| AD-05 | Meshes travel through a content-addressed cache and a `mesh://` scheme, not JSON | Keeps JSON-RPC small and makes repeat views free | Proposed |
-| AD-06 | Faces are named by role at creation, with a geometric tie-breaker; never by index | Stable references are the top project risk | Confirm in R0 |
+| AD-04 | Fit and mechanism math lives in a Rust rules engine, not in the worker | Numbers are computed and unit-tested once, before any geometry | Accepted |
+| AD-05 | Meshes travel through a content-addressed cache and a `mesh://` scheme, not JSON | Keeps JSON-RPC small and makes repeat views free | Accepted |
+| AD-06 | Faces are named by role at creation and followed through the kernel’s history, with a geometric signature as a flagged fallback; never by index | Stable references are the top project risk | Confirm in R0 |
 | AD-07 | Own thin model gateway with two adapters in R1 | No lock-in to an agent framework; cloud and local alike | From spec |
-| AD-08 | One egress-guarded network client for every outgoing connection | Makes local-only mode provable with one log | Proposed |
+| AD-08 | One egress-guarded network client for every outgoing connection | Makes local-only mode checkable: one log for the core, a packet capture for the webview and child processes | Accepted |
 | AD-09 | Tauri 2, Svelte and Three.js; egui and wgpu as fallback | Mature 3D viewer and fast UI work | Confirm in R0 |
-| AD-10 | Write-ahead journal plus autosave | Zero lost edits after any crash (NF-08) | Proposed |
+| AD-10 | Write-ahead journal plus autosave | Zero lost edits after any crash (NF-08) | Accepted |
 | AD-11 | planegcs from FreeCAD as the 2D constraint solver | LGPL and proven; no solver written in-house | Confirm in R0 |
-| AD-12 | A pool of geometry workers from R2 rebuilds independent parts in parallel | Meets 10 s for a 150-part assembly (NF-03) | Proposed |
+| AD-12 | A pool of geometry workers from R2 rebuilds independent parts in parallel | Meets 10 s for a 150-part assembly (NF-03) | Accepted |
+| AD-13 | Each project pins its fit table, material and printer profile, values included | The same folder rebuilds the same geometry on any machine, and print records stay traceable (NF-09) | Accepted |
+| AD-14 | A part’s version is its geometry hash; lifecycle status and outdated prints are derived from it and never stored | Undo, branches and reloads cannot leave a stale status behind | Accepted |
+| AD-15 | The geometry worker is stateless: every call carries the full feature list, and caches are keyed by content and kernel version | Restart, preview and the R2 pool need no code path of their own | Accepted |
+| AD-16 | One writer at a time: a single command queue and one staged workspace | The user, the agent and MCP clients cannot interleave half-finished changes | Accepted |
+| AD-17 | Only a failed rebuild blocks a commit; a check finding holds the lifecycle status instead | Unfinished work can always be saved, and a hand edit returns in rebuild time (NF-02) | Accepted |
+| AD-18 | Verify runs in the core: the plan carries its assertions as data, and the model cannot mark its own work as done | A result counts as done only when code has measured it (spec section 1) | Accepted |
 
 ### Open questions
 
-- Which naming rules survive the R0 reference tests, and do role names alone cover fillets and patterns?
-- Is the cache-file path for meshes fast enough on Windows for a 1-million-triangle part, or do meshes need binary frames on stdio?
+- Which naming rules survive the R0 reference tests? Can the worker read the kernel’s history for every feature type through OCP, and do role names cover fillets and patterns?
+- Is the mesh path fast enough on Windows for a 1-million-triangle part: the cache file from the worker, then `mesh://` into the webview? R0 measures both legs. The fallbacks are binary frames from the worker and Tauri’s raw binary IPC.
 - Is the owner’s printer a P1P or a P1S, and is an AMS attached? This decides material routing (F-806).
 - Does the planegcs port’s licence allow shipping inside an Apache 2.0 app?
-- How much of the verify step should be fixed code in the core rather than left to the model? The evaluation suite will show.
+- Which kinds of assertion does the plan card need beyond size, hole diameter, clearance and passed checks? The R1 evaluation tasks will show.
+- Which Python version, lock tool and standalone Python build ship with the app? The build123d and OCP wheels set the version range, and the lock file must carry hashes (NF-14). Decided in R0.
+- Which OS mechanism isolates the R3 script sandbox? A separate process does not block the network by itself (NF-11). Candidates are an AppContainer with a job object on Windows, Landlock with seccomp on Linux and a sandbox profile on macOS; the geometry workers could reuse the same one.
