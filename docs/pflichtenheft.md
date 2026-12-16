@@ -10,7 +10,6 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
 | Document | Pflichtenheft, version 0.2, draft |
-| Product owner | Called "the owner" in this document |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
