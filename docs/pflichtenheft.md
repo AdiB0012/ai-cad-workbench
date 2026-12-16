@@ -20,8 +20,6 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
 
-**Architect's additions.** Requirements the owner did not name but the product needs are marked ★.
-
 ### Changes in version 0.2
 
 Version 0.2 follows a review of version 0.1 from the user's side: a first session, a change that fails, a print that does not fit, and a build that runs over months.
@@ -47,29 +45,29 @@ The product's core rule: **the AI decides what to build, and deterministic tools
 
 - Design single parts and assemblies from natural language through typed, validated tools.
 - Keep every result parametric and editable: feature history, named parameters, undo.
-- ★ Edit by hand next to the chat: change parameters, select a face and say "this face", accept or reject each AI change.
+- Edit by hand next to the chat: change parameters, select a face and say "this face", accept or reject each AI change.
 - Design around real components: pick motors, wheels, electronics and fasteners, then build the parts around them.
-- ★ Join parts through a shared skeleton and named interfaces, so mating faces stay aligned when a parameter changes.
-- ★ Take drivetrain and layout numbers from tools: gear mesh distance, wheelbase, track width, ride height.
+- Join parts through a shared skeleton and named interfaces, so mating faces stay aligned when a parameter changes.
+- Take drivetrain and layout numbers from tools: gear mesh distance, wheelbase, track width, ride height.
 - Design every part for a known target printer, first the owner's Bambu Lab P1, and optimize for it: printer profiles, calibrated fits, printability checks, automatic or one-click splitting to fit its plate, slicer handoff and a printer connection (Bambu Connect in R2, direct LAN in R3).
 - Connect cloud AI providers and local models through one gateway. The app must also work fully offline with a local model.
-- ★ Check every AI result with numbers (sizes, clearances, printability) before it is shown as done.
-- ★ Offer fixes and a way back to the last good state whenever a change fails.
-- ★ Carry every part through one lifecycle, from planned to fit confirmed, and carry a large build across sessions with a project plan.
-- ★ Close the loop after printing: record each print, report how it fitted, correct the fit table or the part.
+- Check every AI result with numbers (sizes, clearances, printability) before it is shown as done.
+- Offer fixes and a way back to the last good state whenever a change fails.
+- Carry every part through one lifecycle, from planned to fit confirmed, and carry a large build across sessions with a project plan.
+- Close the loop after printing: record each print, report how it fitted, correct the fit table or the part.
 - Export STEP, STL and 3MF.
-- ★ Bill of materials with printed parts, bought components and fasteners.
+- Bill of materials with printed parts, bought components and fasteners.
 
 ### Should and could (R3 and R4)
 
 - Generative design: topology optimization and design variants with trade-offs.
-- ★ Strength checks (FEA) and mass, centre of gravity and weight distribution.
-- ★ Steering and suspension: geometry tools and motion checks.
-- ★ MCP server, so outside agents such as Claude Code can drive the app.
-- ★ Drawings and assembly instructions.
+- Strength checks (FEA) and mass, centre of gravity and weight distribution.
+- Steering and suspension: geometry tools and motion checks.
+- MCP server, so outside agents such as Claude Code can drive the app.
+- Drawings and assembly instructions.
 - Direct LAN connection to the printer in Developer Mode.
-- ★ Script console and expert mode for build123d scripts.
-- ★ Photo or drawing as input, resin and laser-cut profiles, rough aero comparison.
+- Script console and expert mode for build123d scripts.
+- Photo or drawing as input, resin and laser-cut profiles, rough aero comparison.
 
 ### Non-goals
 
@@ -133,13 +131,13 @@ Source for real dimensions: [FIA 2026 regulations overview](https://fia.com/node
 
 What this means for the requirements:
 
-- ★ **Splitting is a must.** Even the 271 mm width is larger than the 256 × 256 mm plate of the owner's Bambu Lab P1, so the body and chassis must be split into joined parts (F-802 to F-804).
-- ★ **Scale applies to the body only.** Motor, ESC, servo, receiver, battery, bearings and screws stay real size. The app must warn when the scaled body cannot hold them (F-407).
-- ★ **Curved bodywork is the hardest shape.** The nose, sidepods and wings need lofts through section profiles and reference blueprints, not boxes and cylinders.
-- ★ **Original design only.** Commercial kits such as the FV01 can be inspiration, but their files are not imported or copied.
-- ★ **Parts must meet.** Nose, chassis, sidepods and wings share mating faces, many of them at split lines. One skeleton and named interfaces drive both sides of every joint (F-117 to F-119).
-- ★ **The car has to drive.** Gear mesh, wheelbase, track width and ride height come from tools and a reference layout, not from the language model (F-410 to F-413).
-- ★ **The build takes months.** The project plan and the print records show what is done, what is printed and what is outdated (F-901, F-903, F-905).
+- **Splitting is a must.** Even the 271 mm width is larger than the 256 × 256 mm plate of the owner's Bambu Lab P1, so the body and chassis must be split into joined parts (F-802 to F-804).
+- **Scale applies to the body only.** Motor, ESC, servo, receiver, battery, bearings and screws stay real size. The app must warn when the scaled body cannot hold them (F-407).
+- **Curved bodywork is the hardest shape.** The nose, sidepods and wings need lofts through section profiles and reference blueprints, not boxes and cylinders.
+- **Original design only.** Commercial kits such as the FV01 can be inspiration, but their files are not imported or copied.
+- **Parts must meet.** Nose, chassis, sidepods and wings share mating faces, many of them at split lines. One skeleton and named interfaces drive both sides of every joint (F-117 to F-119).
+- **The car has to drive.** Gear mesh, wheelbase, track width and ride height come from tools and a reference layout, not from the language model (F-410 to F-413).
+- **The build takes months.** The project plan and the print records show what is done, what is printed and what is outdated (F-901, F-903, F-905).
 
 ## 3. Product environment
 
@@ -155,7 +153,7 @@ The app is a desktop program with no server of its own. Outside software is eith
 | Disk | 5 GB for app, Python runtime and caches | SSD |
 | Local AI (optional, approximate) | 8 GB VRAM for small models | 16–24 GB VRAM, or Apple Silicon with 32 GB+ memory |
 
-★ Release order: Windows and Linux in R1, macOS in R2. This assumes the owner works on Windows or Linux.
+Release order: Windows and Linux in R1, macOS in R2. This assumes the owner works on Windows or Linux.
 
 ### Outside software
 
@@ -173,8 +171,8 @@ The app is a desktop program with no server of its own. Outside software is eith
 | --- | --- | --- |
 | Cloud AI providers | Outgoing | HTTPS, each provider's API |
 | Local AI runtimes | Outgoing, localhost only | OpenAI-compatible HTTP |
-| ★ MCP server | Incoming | Model Context Protocol over stdio and local HTTP |
-| ★ MCP client | Outgoing | Model Context Protocol |
+| MCP server | Incoming | Model Context Protocol over stdio and local HTTP |
+| MCP client | Outgoing | Model Context Protocol |
 | Workers | Internal | JSON-RPC over stdio, one process per worker |
 | Slicers | Outgoing | Command line plus 3MF or STL files |
 | Files | Import and export | STEP, STL, 3MF, OBJ, DXF, SVG, PNG, JPG, PDF, CSV, XLSX, glTF |
@@ -189,26 +187,26 @@ The app has 115 functional requirements in nine areas. Priority and release are 
 
 | ID | Requirement | Priority | Release |
 | --- | --- | --- | --- |
-| F-100 | ★ A project is a folder of text files that works with git. | Must | R1 |
+| F-100 | A project is a folder of text files that works with git. | Must | R1 |
 | F-101 | Parametric features per part: sketch, extrude, revolve, loft, sweep, fillet, chamfer, shell, boolean, pattern, mirror, hole. | Must | R1 |
-| F-102 | ★ Named parameters with units and expressions, for example `wheelbase = 3400 mm / scale`. | Must | R1 |
-| F-103 | ★ One project scale factor for reference and body geometry. Components always keep their real size. | Must | R2 |
-| F-104 | ★ The model rebuilds the same way every time from its history. A failure is shown at the feature that broke, and guided recovery takes over (F-214). | Must | R1 |
-| F-105 | ★ Undo and redo for every action. One AI turn is one undo step. | Must | R1 |
-| F-106 | ★ Stable references: features point at named faces and edges such as `motor_mount.top`, not raw indices, so upstream edits do not break them. References between parts follow F-119. | Must | R1 |
-| F-107 | ★ Edit by hand: parameter values, feature properties, suppressing and reordering features. Hand edits use the same tools as the AI (F-902). | Must | R1 |
-| F-108 | ★ Sketch editor with constraints: coincident, tangent, distance, angle. | Should | R2 |
-| F-109 | ★ 3D viewport with orbit, pan, zoom, section view, measuring and transparency. Exploded view follows in R2 with assemblies. | Must | R1 |
-| F-110 | ★ Selection as context: a clicked face, edge or part goes to the AI as a stable reference, so "make this face 2 mm thicker" works. | Must | R1 |
+| F-102 | Named parameters with units and expressions, for example `wheelbase = 3400 mm / scale`. | Must | R1 |
+| F-103 | One project scale factor for reference and body geometry. Components always keep their real size. | Must | R2 |
+| F-104 | The model rebuilds the same way every time from its history. A failure is shown at the feature that broke, and guided recovery takes over (F-214). | Must | R1 |
+| F-105 | Undo and redo for every action. One AI turn is one undo step. | Must | R1 |
+| F-106 | Stable references: features point at named faces and edges such as `motor_mount.top`, not raw indices, so upstream edits do not break them. References between parts follow F-119. | Must | R1 |
+| F-107 | Edit by hand: parameter values, feature properties, suppressing and reordering features. Hand edits use the same tools as the AI (F-902). | Must | R1 |
+| F-108 | Sketch editor with constraints: coincident, tangent, distance, angle. | Should | R2 |
+| F-109 | 3D viewport with orbit, pan, zoom, section view, measuring and transparency. Exploded view follows in R2 with assemblies. | Must | R1 |
+| F-110 | Selection as context: a clicked face, edge or part goes to the AI as a stable reference, so "make this face 2 mm thicker" works. | Must | R1 |
 | F-111 | Assemblies with placements and joints: fixed, revolute, slider, ball. | Must | R2 |
-| F-112 | ★ Interference and clearance check across the whole assembly. | Must | R2 |
-| F-113 | ★ Motion check: move a joint through its range, such as steering lock or suspension travel, and report collisions. | Should | R3 |
-| F-114 | ★ Versions and branches: snapshot, try a variant, compare parameters, mass and size. | Should | R2 |
-| F-115 | ★ Autosave and crash recovery. | Must | R1 |
-| F-116 | ★ Script console: write build123d code directly. It becomes a script feature in the same history. | Should | R3 |
-| F-117 | ★ Project skeleton: one shared layout of named planes, axes and points, such as the axle lines, the centre plane and the ride height, driven by project parameters. Parts and components are placed against the skeleton. | Must | R2 |
-| F-118 | ★ Interfaces between parts: a mating interface (outline, hole pattern, joint kind, fit) is defined once and applied to both parts, so the two sides cannot drift apart. | Must | R2 |
-| F-119 | ★ Cross-part references: a feature may point at a skeleton element, an interface or a component's mounting interface by name, never at another part's raw faces. Before a change is applied, the app lists the parts it affects. | Must | R2 |
+| F-112 | Interference and clearance check across the whole assembly. | Must | R2 |
+| F-113 | Motion check: move a joint through its range, such as steering lock or suspension travel, and report collisions. | Should | R3 |
+| F-114 | Versions and branches: snapshot, try a variant, compare parameters, mass and size. | Should | R2 |
+| F-115 | Autosave and crash recovery. | Must | R1 |
+| F-116 | Script console: write build123d code directly. It becomes a script feature in the same history. | Should | R3 |
+| F-117 | Project skeleton: one shared layout of named planes, axes and points, such as the axle lines, the centre plane and the ride height, driven by project parameters. Parts and components are placed against the skeleton. | Must | R2 |
+| F-118 | Interfaces between parts: a mating interface (outline, hole pattern, joint kind, fit) is defined once and applied to both parts, so the two sides cannot drift apart. | Must | R2 |
+| F-119 | Cross-part references: a feature may point at a skeleton element, an interface or a component's mounting interface by name, never at another part's raw faces. Before a change is applied, the app lists the parts it affects. | Must | R2 |
 
 ### 4.2 AI agent and tools
 
@@ -219,18 +217,18 @@ The agent never edits geometry directly. It calls typed tools, and each tool ret
 | F-200 | Chat panel with multi-turn conversation. Images, sketches and the current selection can be attached. | Must | R1 |
 | F-201 | Tool registry: every tool has a JSON schema, units, input validation and a structured result (success or error, plus measurements). The AI changes the model only through tools, and so does every other source of change (F-902). | Must | R1 |
 | F-202 | Tool groups: modeling, queries (measure, size, mass, list), components, manufacturing (holes by kind, fits, checks, splitting), analysis, export. | Must | R1 |
-| F-203 | ★ Clarify first: before modeling, the AI checks the request for missing or conflicting dimensions. It asks at most 3 focused questions, each with a proposed default. | Must | R1 |
-| F-204 | ★ Plan, act, verify: the AI shows a short plan with parts, key dimensions and components. The user edits or approves it. The AI then builds and checks each step against the plan with measurements. Work that spans sessions is held in the project plan (F-901). | Must | R1 |
-| F-205 | ★ Preview before apply: AI changes show as an overlay with a list of changed parameters. The user accepts or rejects them. | Must | R1 |
-| F-206 | ★ Visual self-check: the app renders standard views and a section and sends them to models that can read images. | Should | R2 |
-| F-207 | ★ Design intent record: each feature stores why it exists, for example "M3 heat insert for the top cover screw". | Must | R1 |
-| F-208 | ★ Explain: the user can ask why a value is what it is. The answer comes from the intent record and the rules engine. | Should | R2 |
-| F-209 | ★ Guardrails per AI turn: limits on tool calls, time, tokens and cost, plus a stop button. Deleting parts or overwriting versions needs confirmation. | Must | R1 |
-| F-210 | ★ Expert mode: the AI may write build123d scripts. They run in a sandbox with no network, no file access outside the project, and limits on CPU, memory and time. | Should | R3 |
-| F-211 | ★ Roles: planner, modeler and checker can each use a different model. | Should | R3 |
-| F-212 | ★ Project memory: decisions and preferences such as "always M3" or "printer: X" carry over to later sessions. | Should | R2 |
-| F-213 | ★ Action log: every tool call is stored with its inputs and outputs. It can be replayed and exported. | Must | R1 |
-| F-214 | ★ Guided recovery: when a rebuild or a tool call fails, the app says in plain words what failed and where. It offers up to 3 fixes as previews, such as a smaller fillet, a different feature order or removing the feature, and it always offers the last good state. | Must | R1 |
+| F-203 | Clarify first: before modeling, the AI checks the request for missing or conflicting dimensions. It asks at most 3 focused questions, each with a proposed default. | Must | R1 |
+| F-204 | Plan, act, verify: the AI shows a short plan with parts, key dimensions and components. The user edits or approves it. The AI then builds and checks each step against the plan with measurements. Work that spans sessions is held in the project plan (F-901). | Must | R1 |
+| F-205 | Preview before apply: AI changes show as an overlay with a list of changed parameters. The user accepts or rejects them. | Must | R1 |
+| F-206 | Visual self-check: the app renders standard views and a section and sends them to models that can read images. | Should | R2 |
+| F-207 | Design intent record: each feature stores why it exists, for example "M3 heat insert for the top cover screw". | Must | R1 |
+| F-208 | Explain: the user can ask why a value is what it is. The answer comes from the intent record and the rules engine. | Should | R2 |
+| F-209 | Guardrails per AI turn: limits on tool calls, time, tokens and cost, plus a stop button. Deleting parts or overwriting versions needs confirmation. | Must | R1 |
+| F-210 | Expert mode: the AI may write build123d scripts. They run in a sandbox with no network, no file access outside the project, and limits on CPU, memory and time. | Should | R3 |
+| F-211 | Roles: planner, modeler and checker can each use a different model. | Should | R3 |
+| F-212 | Project memory: decisions and preferences such as "always M3" or "printer: X" carry over to later sessions. | Should | R2 |
+| F-213 | Action log: every tool call is stored with its inputs and outputs. It can be replayed and exported. | Must | R1 |
+| F-214 | Guided recovery: when a rebuild or a tool call fails, the app says in plain words what failed and where. It offers up to 3 fixes as previews, such as a smaller fillet, a different feature order or removing the feature, and it always offers the last good state. | Must | R1 |
 
 ### 4.3 AI gateway: cloud and local models
 
@@ -240,17 +238,17 @@ One gateway hides the differences between providers. Most local runtimes and man
 | --- | --- | --- | --- |
 | F-300 | Provider adapters in R1: Anthropic, plus one OpenAI-compatible adapter that covers OpenAI, OpenRouter, Ollama, LM Studio, llama.cpp server and vLLM. | Must | R1 |
 | F-301 | Native adapters for Google Gemini and Mistral. | Should | R3 |
-| F-302 | ★ Capability detection per model: tool calling, image input, context size, structured output, streaming. Each can be overridden by hand. | Must | R1 |
-| F-303 | ★ Routing: one model per role (planner, modeler, image checker, summarizer) and a fallback chain on error or timeout. | Should | R3 |
-| F-304 | ★ Local-only mode: no network traffic except to localhost, with a visible indicator in the status bar. | Must | R1 |
-| F-305 | ★ Token and cost tracking per turn, project and provider. Budget limits warn first, then stop the turn. | Must | R1 |
-| F-306 | ★ API keys live in the OS keychain, never in project files or logs. | Must | R1 |
-| F-307 | ★ Compact context: the AI gets a summary of the model (feature tree, parameters, components, open warnings) instead of raw geometry, sized to each model's context window. | Must | R1 |
-| F-308 | ★ Fallback for models without native tool calling: JSON output checked against the tool schema, with automatic repair retries. | Should | R3 |
-| F-309 | ★ Streaming responses that can be cancelled at any time. | Must | R1 |
-| F-310 | ★ MCP server: exposes the app's tools so Claude Code, Claude Desktop and other MCP clients can drive it. | Should | R3 |
-| F-311 | ★ MCP client: connects outside MCP servers, such as a supplier catalogue. | Could | R3 |
-| F-312 | ★ Model benchmark: runs the evaluation suite (section 10) against any configured model and shows its score, to help pick a local model. | Should | R2 |
+| F-302 | Capability detection per model: tool calling, image input, context size, structured output, streaming. Each can be overridden by hand. | Must | R1 |
+| F-303 | Routing: one model per role (planner, modeler, image checker, summarizer) and a fallback chain on error or timeout. | Should | R3 |
+| F-304 | Local-only mode: no network traffic except to localhost, with a visible indicator in the status bar. | Must | R1 |
+| F-305 | Token and cost tracking per turn, project and provider. Budget limits warn first, then stop the turn. | Must | R1 |
+| F-306 | API keys live in the OS keychain, never in project files or logs. | Must | R1 |
+| F-307 | Compact context: the AI gets a summary of the model (feature tree, parameters, components, open warnings) instead of raw geometry, sized to each model's context window. | Must | R1 |
+| F-308 | Fallback for models without native tool calling: JSON output checked against the tool schema, with automatic repair retries. | Should | R3 |
+| F-309 | Streaming responses that can be cancelled at any time. | Must | R1 |
+| F-310 | MCP server: exposes the app's tools so Claude Code, Claude Desktop and other MCP clients can drive it. | Should | R3 |
+| F-311 | MCP client: connects outside MCP servers, such as a supplier catalogue. | Could | R3 |
+| F-312 | Model benchmark: runs the evaluation suite (section 10) against any configured model and shows its score, to help pick a local model. | Should | R2 |
 
 ### 4.4 Component library and build-around design
 
@@ -259,20 +257,20 @@ Components are first-class objects with a machine-readable mounting interface. T
 | ID | Requirement | Priority | Release |
 | --- | --- | --- | --- |
 | F-400 | Component library with categories: brushless and brushed motors, ESCs, servos, receivers, batteries, wheels and tyres, bearings, screws, nuts, heat inserts, shafts, gears, springs, shock absorbers. | Must | R2 |
-| F-401 | ★ Built-in generators for standard parts, no download needed: ISO metric screws and nuts, heat inserts, common ball bearings, shafts. | Must | R1 |
-| F-402 | ★ Component spec: size, envelope, mounting interface (hole pattern, thread, shaft diameter and flats), keep-out zones (cooling, cables, connectors), weight, electrical data, source, price, license. | Must | R2 |
-| F-403 | ★ Import a manufacturer STEP file and fill in the spec. The AI proposes the spec from the STEP and the datasheet; the user confirms it. | Should | R2 |
+| F-401 | Built-in generators for standard parts, no download needed: ISO metric screws and nuts, heat inserts, common ball bearings, shafts. | Must | R1 |
+| F-402 | Component spec: size, envelope, mounting interface (hole pattern, thread, shaft diameter and flats), keep-out zones (cooling, cables, connectors), weight, electrical data, source, price, license. | Must | R2 |
+| F-403 | Import a manufacturer STEP file and fill in the spec. The AI proposes the spec from the STEP and the datasheet; the user confirms it. | Should | R2 |
 | F-404 | Build-around: the user picks components, the AI places them in the skeleton (F-117), then designs mounts, chassis and enclosures that respect keep-out zones and fits. | Must | R2 |
-| F-405 | ★ Swap a component, for example motor X for motor Y. Dependent mounts update and conflicts are reported. | Should | R2 |
-| F-406 | ★ Vehicle checks: total mass, centre of gravity, front-to-rear weight split, battery access, cable length between parts. | Should | R3 |
-| F-407 | ★ Real-size rule: components are never scaled. The app warns when the scaled body cannot hold them. | Must | R2 |
-| F-408 | ★ Component packs: export and import library entries (spec plus STEP) to share with others. | Could | R3 |
-| F-409 | ★ Price and supplier per component, entered by hand. The app never buys anything. | Should | R3 |
-| F-410 | ★ Gear mesh tool: the centre distance of a gear pair comes from module or pitch and the tooth counts, plus a backlash allowance. The motor mount gets slots, so the mesh can be adjusted and the pinion changed. | Must | R2 |
-| F-411 | ★ Vehicle layout parameters: wheelbase, track width, ride height and ground clearance are named skeleton parameters (F-117) and are checked after every change. | Must | R2 |
-| F-412 | ★ Steering and suspension geometry: tools compute steering lock, Ackermann geometry, linkage lengths and servo travel, and camber, caster and toe from named parameters. Clearance through the full travel comes from the motion check (F-113). | Should | R3 |
-| F-413 | ★ Reference layouts: proven starting layouts stored as data, such as a rear-motor pan car with a direct-drive rear axle. Each lists its components, interfaces and rules. The AI adapts a reference layout instead of inventing a drivetrain. | Should | R2 |
-| F-414 | ★ Starter library: the app ships specs for every bought component of the reference project. Each spec is confirmed by measuring the real part. | Must | R2 |
+| F-405 | Swap a component, for example motor X for motor Y. Dependent mounts update and conflicts are reported. | Should | R2 |
+| F-406 | Vehicle checks: total mass, centre of gravity, front-to-rear weight split, battery access, cable length between parts. | Should | R3 |
+| F-407 | Real-size rule: components are never scaled. The app warns when the scaled body cannot hold them. | Must | R2 |
+| F-408 | Component packs: export and import library entries (spec plus STEP) to share with others. | Could | R3 |
+| F-409 | Price and supplier per component, entered by hand. The app never buys anything. | Should | R3 |
+| F-410 | Gear mesh tool: the centre distance of a gear pair comes from module or pitch and the tooth counts, plus a backlash allowance. The motor mount gets slots, so the mesh can be adjusted and the pinion changed. | Must | R2 |
+| F-411 | Vehicle layout parameters: wheelbase, track width, ride height and ground clearance are named skeleton parameters (F-117) and are checked after every change. | Must | R2 |
+| F-412 | Steering and suspension geometry: tools compute steering lock, Ackermann geometry, linkage lengths and servo travel, and camber, caster and toe from named parameters. Clearance through the full travel comes from the motion check (F-113). | Should | R3 |
+| F-413 | Reference layouts: proven starting layouts stored as data, such as a rear-motor pan car with a direct-drive rear axle. Each lists its components, interfaces and rules. The AI adapts a reference layout instead of inventing a drivetrain. | Should | R2 |
+| F-414 | Starter library: the app ships specs for every bought component of the reference project. Each spec is confirmed by measuring the real part. | Must | R2 |
 
 ### 4.5 Manufacturing intelligence for 3D printing
 
@@ -289,19 +287,19 @@ Until the printer is calibrated, these numbers come from the default fit table (
 
 | ID | Requirement | Priority | Release |
 | --- | --- | --- | --- |
-| F-500 | ★ Printer profiles: build volume, nozzle, layer heights, materials. Import from OrcaSlicer or PrusaSlicer. | Must | R1 |
-| F-501 | ★ Fit tables and calibration: every built-in printer profile ships a default fit table per material, marked as uncalibrated. The calibration wizard prints one fit-test coupon with holes, pegs and slots in steps. The user reports which ones fit, and the app stores press, sliding and loose clearances per printer and material. Calibration can run at any time. Parts built on default fits are flagged and update on one click. | Must | R1 |
-| F-502 | ★ Material database: PLA, PETG, ASA, ABS, PA and PA-CF, TPU, with density, strength, heat limit, shrinkage and minimum wall. User-editable. | Must | R1 |
-| F-503 | ★ Manufacturing features: holes by kind (clearance, heat insert, tapped in plastic, captive nut, bearing seat), pins, snap fits, dovetails, alignment pins. Sizes come from the target's fit table, default or calibrated (F-501). | Must | R1 |
+| F-500 | Printer profiles: build volume, nozzle, layer heights, materials. Import from OrcaSlicer or PrusaSlicer. | Must | R1 |
+| F-501 | Fit tables and calibration: every built-in printer profile ships a default fit table per material, marked as uncalibrated. The calibration wizard prints one fit-test coupon with holes, pegs and slots in steps. The user reports which ones fit, and the app stores press, sliding and loose clearances per printer and material. Calibration can run at any time. Parts built on default fits are flagged and update on one click. | Must | R1 |
+| F-502 | Material database: PLA, PETG, ASA, ABS, PA and PA-CF, TPU, with density, strength, heat limit, shrinkage and minimum wall. User-editable. | Must | R1 |
+| F-503 | Manufacturing features: holes by kind (clearance, heat insert, tapped in plastic, captive nut, bearing seat), pins, snap fits, dovetails, alignment pins. Sizes come from the target's fit table, default or calibrated (F-501). | Must | R1 |
 | F-504 | Printability analysis: overhang map, minimum wall, smallest feature versus nozzle, bridge length, floating islands, trapped volumes, horizontal holes, sharp inside corners. R1 covers overhangs, minimum wall and smallest feature; the other checks follow in R2. | Must | R1 |
 | F-505 | Fix suggestions: chamfer instead of an overhanging fillet, teardrop holes, sacrificial bridges, thicker walls. Applied only after approval. | Should | R2 |
 | F-506 | Orientation scoring per part: support volume, layer direction against the main load, surface quality, bed contact. | Should | R2 |
-| F-507 | ★ Smart joints for split parts: dovetails, pins, screw flanges or glue laps, placed away from loads and visible faces. The split itself follows the target printer (F-803, F-804). Each joint is an interface (F-118). | Must | R2 |
-| F-508 | ★ Multi-material: a material per part, such as TPU tyres and a PETG chassis, written into the 3MF. | Should | R2 |
-| F-509 | ★ Slicer handoff: a 3MF with plates, orientation, material and suggested settings that opens in OrcaSlicer or PrusaSlicer. | Must | R1 |
-| F-510 | ★ Slicer metrics through the command line: print time, filament grams, support volume, cost. | Should | R2 |
-| F-511 | ★ Plate packing: arrange parts on build plates. | Could | R3 |
-| F-512 | ★ Other processes: resin printing (drain holes, hollowing) and laser-cut DXF for flat parts. | Could | R4 |
+| F-507 | Smart joints for split parts: dovetails, pins, screw flanges or glue laps, placed away from loads and visible faces. The split itself follows the target printer (F-803, F-804). Each joint is an interface (F-118). | Must | R2 |
+| F-508 | Multi-material: a material per part, such as TPU tyres and a PETG chassis, written into the 3MF. | Should | R2 |
+| F-509 | Slicer handoff: a 3MF with plates, orientation, material and suggested settings that opens in OrcaSlicer or PrusaSlicer. | Must | R1 |
+| F-510 | Slicer metrics through the command line: print time, filament grams, support volume, cost. | Should | R2 |
+| F-511 | Plate packing: arrange parts on build plates. | Could | R3 |
+| F-512 | Other processes: resin printing (drain holes, hollowing) and laser-cut DXF for flat parts. | Could | R4 |
 
 ### 4.6 Analysis and generative design
 
@@ -309,15 +307,15 @@ Generative design is the longest work package. It comes in R3, on top of a worki
 
 | ID | Requirement | Priority | Release |
 | --- | --- | --- | --- |
-| F-600 | ★ Mass properties: volume, mass by material and infill, centre of mass, inertia. | Must | R1 |
-| F-601 | ★ Strength check (linear static FEA) on single parts. Loads and fixtures are picked by selection or by intent, such as "motor torque". Results: stress, deflection, safety factor, with a reduction factor for weaker layer bonding along Z. | Should | R3 |
-| F-602 | ★ Load cases for RC: motor torque, drivetrain shock, crash impact (approximate), suspension loads. | Could | R3 |
+| F-600 | Mass properties: volume, mass by material and infill, centre of mass, inertia. | Must | R1 |
+| F-601 | Strength check (linear static FEA) on single parts. Loads and fixtures are picked by selection or by intent, such as "motor torque". Results: stress, deflection, safety factor, with a reduction factor for weaker layer bonding along Z. | Should | R3 |
+| F-602 | Load cases for RC: motor torque, drivetrain shock, crash impact (approximate), suspension loads. | Could | R3 |
 | F-603 | Topology optimization: design space, keep-out zones (components, bolt holes), loads, material and target mass go in; an optimized shape comes out as a smoothed mesh, optionally simplified back into editable features. | Should | R3 |
 | F-604 | Parameter optimization: vary chosen parameters, such as wall thickness or rib count, to minimize mass within stress and deflection limits. | Should | R3 |
 | F-605 | Design variants: the AI proposes 2–4 variants with a trade-off table of mass, print time and stiffness. | Should | R3 |
-| F-606 | ★ Lattice and infill zones, written as slicer modifiers into the 3MF. | Could | R3 |
-| F-607 | ★ Rough aero comparison of bodywork variants (drag and downforce trends) through an external CFD tool. | Could | R4 |
-| F-608 | ★ Honest results: every analysis shows its assumptions and accuracy class, such as "estimate, ±30%". Nothing is labelled as certified. | Must | R3 |
+| F-606 | Lattice and infill zones, written as slicer modifiers into the 3MF. | Could | R3 |
+| F-607 | Rough aero comparison of bodywork variants (drag and downforce trends) through an external CFD tool. | Could | R4 |
+| F-608 | Honest results: every analysis shows its assumptions and accuracy class, such as "estimate, ±30%". Nothing is labelled as certified. | Must | R3 |
 
 ### 4.7 Import, export and build documents
 
@@ -325,16 +323,16 @@ STEP is the exchange format for exact geometry, and 3MF is the format for printi
 
 | ID | Requirement | Priority | Release |
 | --- | --- | --- | --- |
-| F-700 | ★ Import STEP and STL, plus images as scaled reference planes (a blueprint scaled by two known points). | Must | R2 |
-| F-701 | ★ Import 3MF, OBJ, DXF and SVG. | Should | R2 |
-| F-702 | ★ Export STEP, STL and 3MF. | Must | R1 |
-| F-703 | ★ Export DXF, SVG and glTF. | Should | R2 |
-| F-704 | ★ Meshes as references: an imported mesh becomes a reference body to design around, not an editable feature. | Should | R2 |
-| F-705 | ★ Drawing or photo as input: the AI reads a dimensioned sketch and proposes features. | Could | R3 |
-| F-706 | ★ Bill of materials: printed parts (material, grams, time), bought components and automatically counted fasteners. Export as CSV and XLSX. | Must | R2 |
-| F-707 | ★ Technical drawings: 2D views with key dimensions, as PDF or SVG. | Should | R3 |
-| F-708 | ★ Assembly instructions: ordered steps with exploded views and the fasteners for each step, as PDF or HTML. | Could | R3 |
-| F-709 | ★ License tracking: every imported model or component stores its source and license. The app warns before export or sharing when the license forbids it. | Must | R2 |
+| F-700 | Import STEP and STL, plus images as scaled reference planes (a blueprint scaled by two known points). | Must | R2 |
+| F-701 | Import 3MF, OBJ, DXF and SVG. | Should | R2 |
+| F-702 | Export STEP, STL and 3MF. | Must | R1 |
+| F-703 | Export DXF, SVG and glTF. | Should | R2 |
+| F-704 | Meshes as references: an imported mesh becomes a reference body to design around, not an editable feature. | Should | R2 |
+| F-705 | Drawing or photo as input: the AI reads a dimensioned sketch and proposes features. | Could | R3 |
+| F-706 | Bill of materials: printed parts (material, grams, time), bought components and automatically counted fasteners. Export as CSV and XLSX. | Must | R2 |
+| F-707 | Technical drawings: 2D views with key dimensions, as PDF or SVG. | Should | R3 |
+| F-708 | Assembly instructions: ordered steps with exploded views and the fasteners for each step, as PDF or HTML. | Could | R3 |
+| F-709 | License tracking: every imported model or component stores its source and license. The app warns before export or sharing when the license forbids it. | Must | R2 |
 
 ### 4.8 Target printer and Bambu Lab connection
 
@@ -359,14 +357,14 @@ Sources: [Bambu Lab P1 specifications](https://bambulab.com/en-gb/p1), [Bambu La
 | F-802 | Live fit check: while modeling, a part that no longer fits the target's usable volume is flagged at once, with the excess in mm per axis. | Must | R1 |
 | F-803 | Split on one click: planar cuts chosen so every piece fits the plate in its best print orientation, with alignment pins and an engraved piece number. | Must | R2 |
 | F-804 | Automatic split mode, set to off, ask or auto. Cut planes are parametric, so the split re-runs after upstream edits and keeps the same pieces where possible. | Must | R2 |
-| F-805 | ★ Changing the target re-checks everything: fits, splits, orientation and print checks run again, and the app lists what changed. | Must | R1 |
-| F-806 | ★ Material routing per target: each part's material is matched to a spool, for example TPU tyres to the external spool when the AMS cannot feed flexible filament. | Should | R2 |
+| F-805 | Changing the target re-checks everything: fits, splits, orientation and print checks run again, and the app lists what changed. | Must | R1 |
+| F-806 | Material routing per target: each part's material is matched to a spool, for example TPU tyres to the external spool when the AMS cannot feed flexible filament. | Should | R2 |
 | F-807 | Bambu Connect handoff: slice with OrcaSlicer or Bambu Studio on the command line, then open the job in Bambu Connect. | Should | R2 |
 | F-808 | Direct LAN connection in Developer Mode: find the printer, read status, nozzle and AMS filaments, upload the job. | Should | R3 |
-| F-809 | ★ Sync from printer: the nozzle and filaments read from the P1 update the target. A mismatch, such as a PETG part with only PLA loaded, is flagged before printing. | Should | R3 |
-| F-810 | ★ The AI never starts a print. A print starts only after the user clicks Start in a dialog that shows the plate preview, filament and nozzle. | Must | R2 |
-| F-811 | ★ The printer's access code lives in the OS keychain. Before the user turns on Developer Mode, the app explains what it opens up on the network. | Must | R3 |
-| F-812 | ★ Print monitoring (progress, errors, camera snapshot), and more targets such as other Bambu Lab models or Klipper printers through the same target interface. | Could | R3 |
+| F-809 | Sync from printer: the nozzle and filaments read from the P1 update the target. A mismatch, such as a PETG part with only PLA loaded, is flagged before printing. | Should | R3 |
+| F-810 | The AI never starts a print. A print starts only after the user clicks Start in a dialog that shows the plate preview, filament and nozzle. | Must | R2 |
+| F-811 | The printer's access code lives in the OS keychain. Before the user turns on Developer Mode, the app explains what it opens up on the network. | Must | R3 |
+| F-812 | Print monitoring (progress, errors, camera snapshot), and more targets such as other Bambu Lab models or Klipper printers through the same target interface. | Could | R3 |
 
 ### 4.9 Workflow, part lifecycle and print feedback
 
@@ -385,13 +383,13 @@ An edit that changes a part's geometry returns it to Modeled and marks its earli
 
 | ID | Requirement | Priority | Release |
 | --- | --- | --- | --- |
-| F-900 | ★ Part lifecycle: every part and split piece carries one status from the table above, shown in the project tree. The app derives the status from the model, the checks and the print records. Only Printed and Fit confirmed are set by the user. | Must | R1 |
-| F-901 | ★ Project plan: a work breakdown for the whole build that persists across sessions, with parts, order, dependencies, status and open questions. The AI proposes it from the user's brief, and the user edits it. Every session opens with the plan and a proposed next step. | Must | R2 |
-| F-902 | ★ One command path: hand edits, chat, scripts and MCP clients change the model through the same tool registry. Undo, the action log and the intent record work the same for all of them. | Must | R1 |
-| F-903 | ★ Print record: when the user marks a part as printed, the app stores the part version, target, material, date and result. A later geometry change marks the record as outdated. | Must | R1 |
-| F-904 | ★ Fit feedback: after a print, the user reports for each hole, seat or joint whether it fits, is too tight or is too loose, with a measured value if known. The app proposes a correction to the fit table or a local change to this part, and lists the other parts that a fit-table change affects. | Must | R1 |
-| F-905 | ★ Reprint list: all parts whose printed version is outdated, each with the edit that caused it. | Should | R2 |
-| F-906 | ★ Next step: for the selected part, the app names the next step in the lifecycle and what blocks it, such as an open warning or a fit that is not yet confirmed. | Should | R1 |
+| F-900 | Part lifecycle: every part and split piece carries one status from the table above, shown in the project tree. The app derives the status from the model, the checks and the print records. Only Printed and Fit confirmed are set by the user. | Must | R1 |
+| F-901 | Project plan: a work breakdown for the whole build that persists across sessions, with parts, order, dependencies, status and open questions. The AI proposes it from the user's brief, and the user edits it. Every session opens with the plan and a proposed next step. | Must | R2 |
+| F-902 | One command path: hand edits, chat, scripts and MCP clients change the model through the same tool registry. Undo, the action log and the intent record work the same for all of them. | Must | R1 |
+| F-903 | Print record: when the user marks a part as printed, the app stores the part version, target, material, date and result. A later geometry change marks the record as outdated. | Must | R1 |
+| F-904 | Fit feedback: after a print, the user reports for each hole, seat or joint whether it fits, is too tight or is too loose, with a measured value if known. The app proposes a correction to the fit table or a local change to this part, and lists the other parts that a fit-table change affects. | Must | R1 |
+| F-905 | Reprint list: all parts whose printed version is outdated, each with the edit that caused it. | Should | R2 |
+| F-906 | Next step: for the selected part, the app names the next step in the lifecycle and what blocks it, such as an open warning or a fit that is not yet confirmed. | Should | R1 |
 
 ## 5. Product data
 
@@ -472,7 +470,7 @@ Two parts of the specification are not in this document yet. Both are written du
 
 ## 6. Non-functional requirements
 
-All non-functional requirements are architect's additions and apply from R1 unless noted. Each has a target that a test can measure.
+All non-functional requirements apply from R1 unless noted. Each has a target that a test can measure.
 
 ### Performance and capacity
 
