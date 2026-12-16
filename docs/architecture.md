@@ -1,6 +1,6 @@
 # AI CAD Workbench system architecture
 
-Dec 16, 2026 · @Andrei Batrincea
+Dec 16, 2026
 
 ## Purpose, drivers and constraints
 

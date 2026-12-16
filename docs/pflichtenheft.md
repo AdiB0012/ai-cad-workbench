@@ -1,6 +1,6 @@
 # Pflichtenheft – AI CAD Workbench
 
-Dec 16, 2026 · @Andrei Batrincea
+Dec 16, 2026
 
 The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD models from plain language. The agent works only through real, validated modeling tools, so every result can be manufactured. Release 1 targets FDM 3D printing. The reference project is a 1:7 RC Formula 1 car built around off-the-shelf motors, wheels and electronics.
 
@@ -10,7 +10,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
 | Document | Pflichtenheft, version 0.2, draft |
-| Product owner | @Andrei Batrincea |
+| Product owner | Called "the owner" in this document |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
