@@ -1,0 +1,33 @@
+# Rust
+target/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node and UI
+node_modules/
+ui/dist/
+ui/.svelte-kit/
+
+# Project caches (meshes, solids, journal) and exports from local runs
+.cache/
+golden/**/exports/
+
+# Secrets and local settings
+.env
+.env.*
+*.pem
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
