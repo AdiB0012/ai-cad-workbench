@@ -6,7 +6,7 @@
 - Build for the release a task belongs to. Don't pull a requirement from a later release forward without the owner's go-ahead, but do leave the hooks listed in `docs/architecture.md`, "Hooks R1 must leave for later".
 - Priority and release are the owner's call. Don't change them; propose the change and say why.
 - Must items never move to a later release. If time runs short, Should and Could items move, together with their acceptance criteria.
-- Open decisions (spec section 11, and ADs with status "Confirm in R0") are not settled. Don't decide them silently in code; raise them.
+- Open decisions (spec section 11, and ADs with status "Proposed" or "Confirm in R0") are not settled. Don't decide them silently in code; raise them.
 - If the code has to differ from the spec, stop and say so. Once the owner agrees, update the document in the same PR: bump its version and add a row to its change table.
 - Appendix A (tool catalogue, `docs/appendix-a-tools.md`) and Appendix B (feature-graph schema, `docs/appendix-b-feature-graph.md`) come before any R1 code (spec section 5).
 - Documents are in English, in the same plain style: short sentences, one idea each, no marketing words.

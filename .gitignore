@@ -8,20 +8,35 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+*.egg-info/
+workers/**/build/
+workers/**/dist/
 
 # Node and UI
 node_modules/
 ui/dist/
 ui/.svelte-kit/
+test-results/
+playwright-report/
 
-# Project caches (meshes, solids, journal) and exports from local runs
+# Project caches, journal and lock, and exports from local runs
 .cache/
+.acw/
 golden/**/exports/
 
-# Secrets and local settings
+# Manufacturer STEP files stay local (F-709). An original design may be added with git add -f.
+*.[sS][tT][eE][pP]
+*.[sS][tT][pP]
+!golden/**/*.[sS][tT][eE][pP]
+!golden/**/*.[sS][tT][pP]
+
+# Secrets, signing keys and local settings
 .env
 .env.*
 *.pem
+*.key
+*.pfx
+*.p12
 .claude/settings.local.json
 CLAUDE.local.md
 

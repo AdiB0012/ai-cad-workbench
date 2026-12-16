@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.2, draft |
+| Document | Pflichtenheft, version 0.3, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,17 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.3
+
+Version 0.3 fixes what a check of the repository against this document and the architecture found.
+
+| Area | Change |
+| --- | --- |
+| Consistency | F-210 limits script files to a temp folder, as NF-11 does. |
+| Product data | The project folder adds `targets.lock` and `.acw/`, following architecture version 0.2. |
+| R0 | The spike also decides the Python runtime and its lock tool. |
+| Wording | Section 4 no longer calls priority and release dropdowns; that held only for the review copy of this document. |
 
 ### Changes in version 0.2
 
@@ -180,7 +191,7 @@ The Bambu Lab printer connection, through Bambu Connect or through MQTT and FTP 
 
 ## 4. Functional requirements
 
-The app has 115 functional requirements in nine areas. Priority and release are dropdowns in every table, so the plan can be changed in place.
+The app has 115 functional requirements in nine areas. Each table gives every requirement a priority and a release.
 
 ### 4.1 Project and modeling core
 
@@ -223,7 +234,7 @@ The agent never edits geometry directly. It calls typed tools, and each tool ret
 | F-207 | Design intent record: each feature stores why it exists, for example "M3 heat insert for the top cover screw". | Must | R1 |
 | F-208 | Explain: the user can ask why a value is what it is. The answer comes from the intent record and the rules engine. | Should | R2 |
 | F-209 | Guardrails per AI turn: limits on tool calls, time, tokens and cost, plus a stop button. Deleting parts or overwriting versions needs confirmation. | Must | R1 |
-| F-210 | Expert mode: the AI may write build123d scripts. They run in a sandbox with no network, no file access outside the project, and limits on CPU, memory and time. | Should | R3 |
+| F-210 | Expert mode: the AI may write build123d scripts. They run in a sandbox with no network, file access limited to a temp folder, and limits on CPU, memory and time (NF-11). | Should | R3 |
 | F-211 | Roles: planner, modeler and checker can each use a different model. | Should | R3 |
 | F-212 | Project memory: decisions and preferences such as "always M3" or "printer: X" carry over to later sessions. | Should | R2 |
 | F-213 | Action log: every tool call is stored with its inputs and outputs. It can be replayed and exported. | Must | R1 |
@@ -409,11 +420,13 @@ my-f1-car/
   plan.json             # project plan: parts, order, status, open questions
   prints.jsonl          # print records and fit feedback, one per line
   components.lock       # component ids, versions, file hashes
+  targets.lock          # fit table, material and printer profile the project builds with, values included
   intent.jsonl          # design intent and decisions, one per line
   checks/               # latest print and fit check results
   logs/agent/           # tool-call log per session
   exports/              # STEP, STL, 3MF, bill of materials
-  .cache/               # meshes and renders, not versioned
+  .acw/                 # journal and project lock, not versioned
+  .cache/               # meshes, solids and renders; safe to delete, not versioned
 ```
 
 ### Data entities
@@ -638,7 +651,7 @@ The figures are still estimates. Hours are logged per phase. After R0 and after 
 - [ ] Print a fit-test coupon and record which clearances work on your printer.
 - [ ] Test stable references: change an upstream sketch and check that the holes stay on the right faces.
 - [ ] Test references between two parts: drive a mount and a plate from one shared interface, change it, and check that both sides follow.
-- [ ] Decide the UI technology, the app license and the 2D constraint solver (section 11).
+- [ ] Decide the UI technology, the app license and the 2D constraint solver (section 11), and the Python runtime and its lock tool (architecture, open questions).
 - [ ] Write tool list v1, with schemas for the 20 most-used tools (Appendix A).
 - [ ] Write the feature-graph schema v1, with the naming rules for faces and the forms of cross-part references (Appendix B).
 - [ ] Log the hours spent and estimate R1 again from them.

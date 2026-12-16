@@ -13,5 +13,5 @@ paths:
 - Lengths are `f64` millimetres. Use unit-suffixed names (`wall_mm`) or newtypes; never pass a bare number whose unit is unclear.
 - Serialised project files use stable key order (for example `BTreeMap`) and pretty-printing, so git diffs stay readable.
 - No clock and no random numbers in rebuild, tool or check paths.
-- HTTP only through `acw-net`. Don't add `reqwest` or another HTTP client to any other crate.
+- Every outgoing connection (HTTP, and MQTT and FTP for the printer) goes through `acw-net`. Don't add `reqwest` or any other network client to another crate (AD-08).
 - Keep the crate boundaries from `docs/architecture.md`. A new crate needs a reason.
