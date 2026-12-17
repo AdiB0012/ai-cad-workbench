@@ -17,7 +17,6 @@ from __future__ import annotations
 import asyncio
 import json
 import math
-import re
 import sys
 from pathlib import Path
 
@@ -135,9 +134,13 @@ async def run() -> list[str]:
                 failures.append(f"hole diameters {hole_d_mm} != [{HOLE_D_MM}]")
 
             verdict = await call(session, "validate", {"object_name": "plate"})
-            print(verdict.splitlines()[0])
-            if not re.search(r"\bPASS\b", verdict):
-                failures.append("validate did not PASS")
+            summary, _, report = verdict.partition("\n")
+            print(summary)
+            # Read the verdict itself. A FAIL line can still contain the word
+            # PASS in its warnings, so a search of the whole text is not enough.
+            passed = summary.startswith("Validity gate: PASS")
+            if not passed or json.loads(report).get("passes_gate") is not True:
+                failures.append(f"validate did not PASS: {summary}")
 
             # Export. The server's working directory is out/ (see mcp.json).
             print(
