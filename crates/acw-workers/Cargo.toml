@@ -1,0 +1,24 @@
+[package]
+name = "acw-workers"
+description = "Starts, watches and restarts worker processes; JSON-RPC 2.0 client over stdio (docs/architecture.md, Runtime processes)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["io-std", "io-util", "macros", "process", "rt", "rt-multi-thread", "sync", "time"] }
+
+[[bin]]
+# A worker that does no geometry: it answers health, echoes, sleeps,
+# crashes and misbehaves on request, so the supervisor can be tested
+# without Python. It is also the reference for the wire format.
+name = "acw-test-worker"
+path = "src/bin/test_worker.rs"
+test = false
+doc = false

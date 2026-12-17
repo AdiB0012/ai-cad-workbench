@@ -1,0 +1,313 @@
+//! ACW-70 (NF-04, NF-08): the supervisor against a real worker process.
+
+// Tests may unwrap (.claude/rules/rust.md); clippy's test exemption does not
+// reach the helpers below, which are not themselves #[test] functions.
+#![allow(clippy::unwrap_used)]
+
+use std::time::{Duration, Instant};
+
+use acw_workers::rpc::code;
+use acw_workers::{Supervisor, WorkerError, WorkerSpec};
+use serde_json::json;
+
+fn spec(name: &str) -> WorkerSpec {
+    let mut spec = WorkerSpec::new(name, env!("CARGO_BIN_EXE_acw-test-worker"));
+    spec.call_limit = Duration::from_secs(10);
+    spec.heartbeat_every = Duration::ZERO;
+    spec.backoff_first = Duration::from_millis(20);
+    spec.backoff_max = Duration::from_millis(200);
+    spec
+}
+
+fn one(spec: WorkerSpec) -> Supervisor {
+    Supervisor::new([spec])
+}
+
+async fn pid(sup: &Supervisor, worker: &str) -> u64 {
+    let health = sup.call(worker, "health", json!({})).await.unwrap();
+    health["pid"].as_u64().unwrap()
+}
+
+#[tokio::test]
+async fn a_worker_starts_on_its_first_call() {
+    let sup = one(spec("geometry"));
+    let before = sup.status("geometry").unwrap();
+    assert!(!before.running);
+    assert_eq!(before.starts, 0);
+    let echo = sup
+        .call("geometry", "echo", json!({"a": [1, 2]}))
+        .await
+        .unwrap();
+    assert_eq!(echo, json!({"a": [1, 2]}));
+    let after = sup.status("geometry").unwrap();
+    assert!(after.running);
+    assert_eq!(after.starts, 1);
+    assert!(after.pid.is_some());
+    sup.shutdown().await;
+}
+
+/// NF-04: tool-call overhead without geometry work is under 50 ms.
+#[tokio::test]
+async fn a_warm_call_is_far_below_50_ms() {
+    let sup = one(spec("geometry"));
+    pid(&sup, "geometry").await;
+    let runs = 200u32;
+    let start = Instant::now();
+    for _ in 0..runs {
+        sup.call("geometry", "health", json!({})).await.unwrap();
+    }
+    let per_call = start.elapsed() / runs;
+    println!("NF-04: worker round trip per call: {per_call:?}");
+    assert!(per_call < Duration::from_millis(50), "{per_call:?}");
+    sup.shutdown().await;
+}
+
+/// NF-08: a worker killed in the middle of a call comes back, and the next
+/// call works on a fresh process.
+#[tokio::test]
+async fn a_worker_that_dies_mid_call_is_restarted() {
+    let sup = one(spec("geometry"));
+    let first = pid(&sup, "geometry").await;
+    let err = sup
+        .call("geometry", "crash", json!({"code": 3}))
+        .await
+        .unwrap_err();
+    match &err {
+        WorkerError::Crashed { method, status, .. } => {
+            assert_eq!(method, "crash");
+            assert_eq!(*status, Some(3));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(err.restarted());
+    assert!(!sup.status("geometry").unwrap().running);
+    let second = pid(&sup, "geometry").await;
+    assert_ne!(first, second);
+    let status = sup.status("geometry").unwrap();
+    assert_eq!((status.starts, status.failures_in_row), (2, 0));
+    sup.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_call_past_its_limit_is_stopped() {
+    let sup = one(spec("geometry"));
+    let started = Instant::now();
+    let err = sup
+        .call_with_limit(
+            "geometry",
+            "sleep",
+            json!({"ms": 5000}),
+            Duration::from_millis(100),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkerError::TimedOut { .. }), "{err:?}");
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(err.to_string().contains("longer than 0.1 s"), "{err}");
+    // The next call gets a fresh worker.
+    assert_eq!(
+        sup.call("geometry", "sleep", json!({"ms": 1}))
+            .await
+            .unwrap(),
+        json!({"slept_ms": 1})
+    );
+    sup.shutdown().await;
+}
+
+#[tokio::test]
+async fn cancel_kills_the_running_call() {
+    let sup = std::sync::Arc::new(one(spec("geometry")));
+    let first = pid(&sup, "geometry").await;
+    let running = {
+        let sup = std::sync::Arc::clone(&sup);
+        tokio::spawn(async move { sup.call("geometry", "sleep", json!({"ms": 5000})).await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    sup.cancel("geometry").unwrap();
+    let err = running.await.unwrap().unwrap_err();
+    assert!(matches!(err, WorkerError::Cancelled { .. }), "{err:?}");
+    assert_ne!(pid(&sup, "geometry").await, first);
+    sup.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_cancel_does_not_reach_a_later_call() {
+    let sup = one(spec("geometry"));
+    sup.cancel("geometry").unwrap();
+    assert!(sup.call("geometry", "health", json!({})).await.is_ok());
+    sup.shutdown().await;
+}
+
+#[tokio::test]
+async fn stray_output_is_a_protocol_error_never_a_reply() {
+    let sup = one(spec("geometry"));
+    let first = pid(&sup, "geometry").await;
+    let err = sup
+        .call("geometry", "garbage", json!({}))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, WorkerError::Protocol { .. }), "{err:?}");
+    assert_ne!(pid(&sup, "geometry").await, first);
+
+    let err = sup
+        .call("geometry", "wrong_id", json!({}))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("came while"), "{err}");
+    sup.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_tool_error_keeps_the_worker() {
+    let sup = one(spec("geometry"));
+    let first = pid(&sup, "geometry").await;
+    let err = sup.call("geometry", "fail", json!({})).await.unwrap_err();
+    let WorkerError::Rpc { code, data, .. } = &err else {
+        panic!("{err:?}");
+    };
+    assert_eq!(*code, code::TOOL_FAILED);
+    assert_eq!(data.as_ref().unwrap()["code"], "KERNEL_FAILED");
+    assert!(!err.restarted());
+    assert_eq!(pid(&sup, "geometry").await, first);
+
+    let err = sup.call("geometry", "drill", json!({})).await.unwrap_err();
+    assert!(matches!(
+        err,
+        WorkerError::Rpc {
+            code: code::METHOD_NOT_FOUND,
+            ..
+        }
+    ));
+    sup.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_crash_is_retried_once_on_a_fresh_worker() {
+    let dir = std::env::temp_dir().join(format!("acw-workers-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = dir.join("crash_once");
+    let _ = std::fs::remove_file(&marker);
+    let sup = one(spec("geometry"));
+    let params = json!({ "marker": marker.to_string_lossy() });
+    let reply = sup
+        .call_with_retry("geometry", "crash_once", params)
+        .await
+        .unwrap();
+    assert_eq!(reply, json!({"second_try": true}));
+    assert_eq!(sup.status("geometry").unwrap().starts, 2);
+    // A second failure is the call's own and comes back.
+    let err = sup
+        .call_with_retry("geometry", "crash", json!({"code": 4}))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            WorkerError::Crashed {
+                status: Some(4),
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    sup.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_worker_that_cannot_start_backs_off() {
+    let mut missing = spec("geometry");
+    missing.program = "/nonexistent/acw-worker".into();
+    let sup = one(missing);
+    let err = sup.call("geometry", "health", json!({})).await.unwrap_err();
+    assert!(matches!(err, WorkerError::Start { .. }), "{err:?}");
+    assert_eq!(sup.status("geometry").unwrap().failures_in_row, 1);
+    // The second try waits out the back-off first.
+    let started = Instant::now();
+    assert!(sup.call("geometry", "health", json!({})).await.is_err());
+    assert!(started.elapsed() >= Duration::from_millis(15));
+    assert_eq!(sup.status("geometry").unwrap().failures_in_row, 2);
+}
+
+#[tokio::test]
+async fn the_heartbeat_restarts_a_worker_that_stopped_answering() {
+    let mut beating = spec("geometry");
+    beating.heartbeat_every = Duration::from_millis(50);
+    beating.health_limit = Duration::from_millis(100);
+    let sup = one(beating);
+    let first = pid(&sup, "geometry").await;
+    sup.call("geometry", "stall_health", json!({}))
+        .await
+        .unwrap();
+    // The heartbeat finds it stalled, kills it and, kept warm, starts it
+    // again without waiting for a call.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let status = sup.status("geometry").unwrap();
+        if status.running && status.starts >= 2 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{status:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_ne!(pid(&sup, "geometry").await, first);
+    sup.shutdown().await;
+}
+
+#[tokio::test]
+async fn one_call_at_a_time_per_worker() {
+    let sup = std::sync::Arc::new(one(spec("geometry")));
+    pid(&sup, "geometry").await;
+    let started = Instant::now();
+    let calls: Vec<_> = (0..3)
+        .map(|_| {
+            let sup = std::sync::Arc::clone(&sup);
+            tokio::spawn(async move { sup.call("geometry", "sleep", json!({"ms": 100})).await })
+        })
+        .collect();
+    for call in calls {
+        call.await.unwrap().unwrap();
+    }
+    assert!(started.elapsed() >= Duration::from_millis(300));
+    sup.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_supervisor_runs_a_list_of_workers() {
+    let sup = Supervisor::new([spec("geometry"), spec("analysis")]);
+    assert_eq!(sup.workers().collect::<Vec<_>>(), ["analysis", "geometry"]);
+    let a = pid(&sup, "geometry").await;
+    let b = pid(&sup, "analysis").await;
+    assert_ne!(a, b);
+    // One crashing leaves the other alone.
+    let _ = sup.call("analysis", "crash", json!({"code": 1})).await;
+    assert_eq!(pid(&sup, "geometry").await, a);
+    let err = sup.call("sandbox", "health", json!({})).await.unwrap_err();
+    assert!(matches!(err, WorkerError::Unknown { .. }));
+    sup.shutdown().await;
+}
+
+#[tokio::test]
+async fn shutdown_stops_every_worker() {
+    let sup = one(spec("geometry"));
+    pid(&sup, "geometry").await;
+    sup.shutdown().await;
+    let status = sup.status("geometry").unwrap();
+    assert!(!status.running);
+    let err = sup.call("geometry", "health", json!({})).await.unwrap_err();
+    assert!(matches!(err, WorkerError::Stopped { .. }), "{err:?}");
+}
+
+#[tokio::test]
+async fn the_worker_log_gets_its_standard_error() {
+    let dir = std::env::temp_dir().join(format!("acw-workers-log-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut logged = spec("geometry");
+    logged.log_file = Some(dir.join("logs/geometry.log"));
+    let sup = one(logged);
+    // A broken frame makes the test worker write to standard error.
+    let _ = sup.call("geometry", "garbage", json!({})).await;
+    sup.shutdown().await;
+    assert!(dir.join("logs/geometry.log").is_file());
+    let _ = std::fs::remove_dir_all(&dir);
+}
