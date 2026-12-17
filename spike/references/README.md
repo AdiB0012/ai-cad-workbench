@@ -1,8 +1,10 @@
 # Stable references: R0 spike
 
-Ticket ACW-17: references inside one part. Spike code only: never shipped, and not the worker's design.
+Tickets ACW-17 (references inside one part) and ACW-18 (references between two parts). Spike code only: never shipped, and not the worker's design.
 
-The question is AD-06 (status "Confirm in R0"): do names given at creation and carried by the kernel's history keep features on the right faces after upstream edits? And do they fail loudly when they cannot?
+ACW-17 asks the question of AD-06 (status "Confirm in R0"): do names given at creation and carried by the kernel's history keep features on the right faces after upstream edits? And do they fail loudly when they cannot?
+
+ACW-18 asks whether two parts that meet at one interface still line up after the interface changes, without edits to either part (F-117 to F-119).
 
 ## Run it
 
@@ -17,10 +19,14 @@ uv run --frozen --project spike/references python spike/references/one_part.py
 ```
 
 ```bash
+uv run --frozen --project spike/references python spike/references/two_parts.py
+```
+
+```bash
 uv run --frozen --project spike/references pytest spike/references
 ```
 
-`one_part.py` prints the outcome table below. The tests pin it. Versions: build123d 0.13.0, OCP 8.0.1.1, Python 3.12, all locked in `uv.lock`.
+`one_part.py` and `two_parts.py` print the outcome tables below. The tests pin them. Versions: build123d 0.13.0, OCP 8.0.1.1, Python 3.12, all locked in `uv.lock`.
 
 ## Files
 
@@ -31,6 +37,8 @@ uv run --frozen --project spike/references pytest spike/references
 | `one_part.py` | The ACW-17 part, its eight upstream variants, and an oracle that knows where each reference should land |
 | `test_one_part.py` | Pins the outcome table |
 | `test_history_coverage.py` | History for the feature types `one_part.py` does not use: revolve, loft, sweep, chamfer, shell, mirror |
+| `two_parts.py` | The ACW-18 plate and mount, their shared interface and skeleton, a stand-in for the core that resolves cross-part references, and the line-up measurements |
+| `test_two_parts.py` | Pins the ACW-18 results |
 
 ## ACW-17: one part
 
@@ -62,6 +70,40 @@ In V7 the signature picks the slot floor, 2 mm below `base.top`. Only the placem
 In V3 the face index of `base.top` points at the bottom face after the sketch gains an edge. The boss grows downwards from the bottom, the pattern follows it, and the rebuild reports success.
 
 Every successful history rebuild leaves no face without a name. Names are identical whether the loop is drawn from one edge or another (V0 = V4). They also hold with and without `UnifySameDomain`, the face merge that build123d's `clean()` runs after every boolean.
+
+## ACW-18: two parts, one interface
+
+A 100 × 80 mm plate and a motor-mount block meet at one interface, `motor_mount` (D-14). The interface has:
+
+- an outline;
+- a hole pattern with a screw size;
+- a locating spigot with a depth and a fit class;
+- a fixed joint.
+
+It sits on a skeleton point, `mount_origin`, and a skeleton plane, `deck` (D-13).
+
+Neither part names the other. Each feature list names only its own faces, the skeleton and the interface, together with the part's side of it. The plate is the `base` side, the mount the `attached` side:
+
+- **Plate:** clearance holes through `base.top`, and a socket for the spigot.
+- **Mount:** its outline, a spigot on `body.bottom`, and heat-insert holes.
+
+`resolve` stands in for the core. It turns each reference into a number for that side. Hole sizes and fit clearances come from tables that stand in for `acw-rules`. Their values are placeholders: the test needs only that both sides read the same table.
+
+Each change edits only the interface or the skeleton. Both parts are rebuilt from the same feature lists, and the mount is placed by the skeleton. The script then measures the geometry: hole axes, the sizes against the tables, the spigot axis and its radial and axial gaps, the seat on the deck, overhang, and overlap. As a control, a second mount has the baseline numbers copied in by hand.
+
+| Change | Edits | Parts it reaches, listed before it is applied | Interface-driven parts | Mount with copied numbers |
+| --- | --- | --- | --- | --- |
+| C1 | Hole pitch 30 → 34 mm, outline 40 → 46 mm | geometry: mount, plate; placement: mount | line up | holes miss |
+| C2 | Locator 22 → 26 mm, fit slide → loose | geometry: mount, plate; placement: mount | line up | 2.3 mm radial gap |
+| C3 | 4 holes on a square → 3 on a 34 mm circle | geometry: mount, plate; placement: mount | line up | 3 holes meet 4 |
+| C4 | Screws M3 → M4 | geometry: mount, plate; placement: mount | line up | wrong insert hole |
+| C5 | Interface moved on the skeleton | geometry: plate; placement: mount | line up | line up |
+| C6 | Deck plane 4 → 6 mm | geometry: plate; placement: mount | line up | line up |
+| C7 | All of the above at once | geometry: mount, plate; placement: mount | line up | 3 holes meet 4 |
+
+The interface-driven parts line up after every change, and neither feature list was edited. The copied numbers drift wherever the interface's shape changes. They survive C5 and C6 only because the mount's own geometry does not depend on where it sits.
+
+The list of parts a change reaches works at the level of a whole interface. A change to the outline therefore also lists the mount's placement, which the outline does not move. Dependencies per field would narrow the list.
 
 ## History coverage
 
@@ -99,9 +141,28 @@ These rules held in every variant. Appendix B (ACW-21) should take them, and AD-
 6. **The geometric signature never resolves a reference during a rebuild.** V5 shows it picks the wrong face silently. V6 shows where it helps: after a redraw, it can propose the new face as one of the fixes of guided recovery (F-214). The user then confirms the rebind.
 7. **A position must lie inside the face it is placed on.** The right face is not enough: after an upstream edit a point can fall into a slot, into an earlier hole or off the face's edge. That is `INVALID_INPUT` at the feature, never a cut somewhere else. Pattern offsets use two axes in the face's plane.
 
+## Recommended cross-part reference forms for Appendix B
+
+These forms held in every ACW-18 change. Appendix B (ACW-21) should take them for F-117 to F-119.
+
+1. **A feature may name only three kinds of things:**
+   - its own part's faces, such as `body.bottom`;
+   - a skeleton element, such as `skeleton.mount_origin` or `skeleton.deck`;
+   - an interface item, such as `motor_mount.hole_points`, with the part's side of it (`base` or `attached`).
+
+   Another part's faces are never named.
+2. **An interface is one record** with its place on the skeleton (a point and a plane), an outline, an ordered hole pattern, a screw size, a locator with a fit class, and a joint kind.
+3. **The core turns a side and an item into numbers from `acw-rules`.** The hole kind follows the side: clearance on the base, heat insert on the attached part. The socket is the locator plus twice the radial clearance, and the spigot is shorter than the socket by the axial gap. The worker only ever gets numbers.
+4. **A part asks for an item in one of two frames:**
+   - the interface's own frame, for the attached part, which the joint then places;
+   - placed on the skeleton, for the base part.
+5. **Pattern items keep the interface's order.** Hole `i` is `screws[i]` on one side and `inserts[i]` on the other, whatever order the kernel returns faces in.
+6. **Each reference records what its value is computed from.** A change can then list, before it is applied, which parts it rebuilds and which it only moves. A missing interface or item is `REF_NOT_FOUND` at the feature that names it.
+
 ## Not covered
 
 - Sketch-editor rules for keeping ids (F-108 is R2), and splines.
 - Faces of B-spline surfaces, and parts with more than one body.
 - Speed. The spike compares faces in O(n²) loops; the worker should use OCP's indexed shape maps.
-- References between parts: ACW-18.
+- Joints that rotate, interfaces on curved faces, and a part with two interfaces.
+- A component's mounting interface (F-119). It would take the same form, with the component as the attached side.
