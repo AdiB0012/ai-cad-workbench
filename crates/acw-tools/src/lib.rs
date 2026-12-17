@@ -24,11 +24,11 @@ pub mod spec;
 pub mod tools;
 pub mod types;
 
-pub use command::{CommandPath, Request, Sinks};
+pub use command::{CommandPath, Diverged, ReplayPolicy, Request, Sinks};
 pub use core_executor::CoreExecutor;
 pub use envelope::{Envelope, Outcome, Warning};
 pub use error::{ErrorCode, Fix, ToolError};
-pub use log::{ActionLog, Event, MemoryLog};
+pub use log::{ActionLog, Event, FileActionLog, MemoryLog};
 pub use policy::{Actor, Context, Phase};
 pub use registry::{Checked, Confirmation, Executor, Registry, Tool};
 pub use spec::ToolSpec;

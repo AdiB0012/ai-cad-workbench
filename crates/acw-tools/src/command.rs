@@ -20,9 +20,10 @@ use serde_json::Value;
 use crate::core_executor::from_core;
 use crate::envelope::Envelope;
 use crate::error::ToolError;
-use crate::log::{ActionLog, Event};
+use crate::log::{ActionLog, Event, redact, was_redacted};
 use crate::policy::{Actor, Context};
 use crate::registry::{Confirmation, Executor, Registry};
+use crate::spec::Effect;
 
 /// One call as a caller makes it.
 #[derive(Clone, Copy)]
@@ -94,6 +95,13 @@ impl CommandPath {
 
     pub fn transactions(&self) -> &Transactions {
         &self.transactions
+    }
+
+    /// The tool as the log names it: `name@version` when it exists.
+    fn tool_id(&self, tool: &str) -> String {
+        self.registry
+            .find(tool)
+            .map_or_else(|| tool.to_string(), |entry| entry.spec.id())
     }
 
     /// The change an envelope proposes, with every new intent record
@@ -177,8 +185,11 @@ impl CommandPath {
         };
         sinks.log.record(&Event::Edit {
             at: request.at.to_string(),
-            tool: request.tool.to_string(),
+            tool: self.tool_id(request.tool),
+            label: label.to_string(),
             input: request.input.clone(),
+            confirmed: request.confirmation.is_some(),
+            based_on,
             result: serde_json::to_value(&envelope).unwrap_or_default(),
             revision,
         });
@@ -212,6 +223,7 @@ impl CommandPath {
             at: at.to_string(),
             source,
             based_on,
+            read_outside_text: ctx.read_outside_text,
         });
         Ok(())
     }
@@ -229,8 +241,11 @@ impl CommandPath {
         log.record(&Event::Call {
             at: request.at.to_string(),
             actor: ctx.actor,
-            tool: request.tool.to_string(),
+            phase: ctx.phase,
+            read_outside_text: ctx.read_outside_text,
+            tool: self.tool_id(request.tool),
             input: request.input.clone(),
+            confirmed: request.confirmation.is_some(),
             result: serde_json::to_value(&envelope).unwrap_or_default(),
         });
         envelope
@@ -379,6 +394,7 @@ impl CommandPath {
         sinks.log.record(&Event::Undo {
             at: at.to_string(),
             by,
+            based_on,
             revision,
         });
         Ok(revision)
@@ -399,8 +415,266 @@ impl CommandPath {
         sinks.log.record(&Event::Redo {
             at: at.to_string(),
             by,
+            based_on,
             revision,
         });
         Ok(revision)
     }
+
+    /// The user's click for a call, as the log says it was given.
+    fn confirmation_for(&self, ctx: &Context, tool: &str, input: &Value) -> Option<Confirmation> {
+        self.registry
+            .check(ctx, tool, input)
+            .ok()
+            .map(|checked| Confirmation::user_clicked(&checked))
+    }
+
+    /// Replay a session's events on the state they started from (F-213).
+    /// Every step runs the same way again, through the same registry and
+    /// executor, and must come out as the log says: a call that worked
+    /// works, a refused one is refused, and each commit, undo and redo
+    /// makes the same revision. Replaying on the starting state therefore
+    /// reproduces the model.
+    pub fn replay(
+        &mut self,
+        events: &[Event],
+        policy: ReplayPolicy,
+        sinks: &mut Sinks<'_>,
+    ) -> Result<(), Diverged> {
+        for (index, event) in events.iter().enumerate() {
+            let diverged = |message: String| Diverged { index, message };
+            if let Event::Edit {
+                tool,
+                input,
+                confirmed,
+                ..
+            }
+            | Event::Call {
+                tool,
+                input,
+                confirmed,
+                ..
+            } = event
+            {
+                if was_redacted(input) {
+                    return Err(diverged(
+                        "the input held a secret, which the log replaced; it cannot be replayed \
+                         exactly"
+                            .into(),
+                    ));
+                }
+                if *confirmed && !policy.trust_confirmations {
+                    return Err(diverged(
+                        "the user confirmed this call; a replay repeats the click only when \
+                         asked to trust the log's confirmations"
+                            .into(),
+                    ));
+                }
+                let io = self
+                    .registry
+                    .find(tool)
+                    .is_some_and(|e| e.spec.effect == Effect::Io);
+                if io && !policy.run_io {
+                    // Exports and other outside actions change no model;
+                    // the log keeps them, the replay does not repeat them.
+                    sinks.log.record(event);
+                    continue;
+                }
+            }
+            match event {
+                Event::Edit {
+                    at,
+                    tool,
+                    label,
+                    input,
+                    confirmed,
+                    based_on,
+                    result,
+                    revision,
+                } => {
+                    let confirmation = if *confirmed {
+                        self.confirmation_for(&Context::user(), tool, input)
+                    } else {
+                        None
+                    };
+                    let request = Request {
+                        tool,
+                        input,
+                        confirmation: confirmation.as_ref(),
+                        at,
+                    };
+                    let envelope = self.hand(request, label, *based_on, sinks);
+                    same_outcome(&envelope, result).map_err(diverged)?;
+                    let now = revision.map(|_| self.transactions.revision());
+                    if now != *revision {
+                        return Err(diverged(format!(
+                            "the edit made revision {now:?}, the log says {revision:?}"
+                        )));
+                    }
+                }
+                Event::Begin {
+                    at,
+                    source,
+                    based_on,
+                    read_outside_text,
+                } => {
+                    let ctx = Context {
+                        actor: actor_of(*source),
+                        phase: None,
+                        read_outside_text: *read_outside_text,
+                    };
+                    self.begin(&ctx, *based_on, at, sinks.log)
+                        .map_err(|e| diverged(e.to_string()))?;
+                }
+                Event::Call {
+                    at,
+                    actor,
+                    phase,
+                    read_outside_text,
+                    tool,
+                    input,
+                    confirmed,
+                    result,
+                } => {
+                    let ctx = Context {
+                        actor: *actor,
+                        phase: *phase,
+                        read_outside_text: *read_outside_text,
+                    };
+                    let confirmation = if *confirmed {
+                        self.confirmation_for(&ctx, tool, input)
+                    } else {
+                        None
+                    };
+                    let request = Request {
+                        tool,
+                        input,
+                        confirmation: confirmation.as_ref(),
+                        at,
+                    };
+                    let envelope = self.call(&ctx, request, sinks.log);
+                    same_outcome(&envelope, result).map_err(diverged)?;
+                }
+                Event::StepBack { at, by } => {
+                    self.step_back(&by_actor(*by), at, sinks.log)
+                        .map_err(|e| diverged(e.to_string()))?;
+                }
+                Event::Accept {
+                    at,
+                    by,
+                    label,
+                    revision,
+                } => {
+                    let now = self
+                        .accept(&by_actor(*by), label, at, sinks)
+                        .map_err(|e| diverged(e.to_string()))?;
+                    if now != *revision {
+                        return Err(diverged(format!(
+                            "accept made revision {now:?}, the log says {revision:?}"
+                        )));
+                    }
+                }
+                Event::Reject { at, by } => {
+                    self.reject(&by_actor(*by), at, sinks.log)
+                        .map_err(|e| diverged(e.to_string()))?;
+                }
+                Event::Undo {
+                    at,
+                    by,
+                    based_on,
+                    revision,
+                } => {
+                    let now = self
+                        .undo(actor_of(*by), *based_on, at, sinks)
+                        .map_err(|e| diverged(e.to_string()))?;
+                    if now != *revision {
+                        return Err(diverged(format!(
+                            "undo made revision {now}, the log says {revision}"
+                        )));
+                    }
+                }
+                Event::Redo {
+                    at,
+                    by,
+                    based_on,
+                    revision,
+                } => {
+                    let now = self
+                        .redo(actor_of(*by), *based_on, at, sinks)
+                        .map_err(|e| diverged(e.to_string()))?;
+                    if now != *revision {
+                        return Err(diverged(format!(
+                            "redo made revision {now}, the log says {revision}"
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Where a replay stopped matching its log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diverged {
+    /// The event's position in the log.
+    pub index: usize,
+    pub message: String,
+}
+
+/// The context of a step a logged actor took outside a call.
+fn by_actor(actor: Actor) -> Context {
+    Context {
+        actor,
+        phase: None,
+        read_outside_text: false,
+    }
+}
+
+/// The actor a source of change is, for replay.
+fn actor_of(source: Source) -> Actor {
+    match source {
+        Source::Hand | Source::Recovery => Actor::User,
+        Source::AiTurn => Actor::Agent,
+        Source::Script => Actor::Script,
+        Source::McpClient => Actor::McpClient,
+    }
+}
+
+/// A replayed call must give the result the log holds: the same `ok`, the
+/// same change, measurements, warnings, affected parts and error. Both
+/// sides are compared with secrets replaced, as the log stores them.
+fn same_outcome(envelope: &Envelope, logged: &Value) -> Result<(), String> {
+    let mut now = serde_json::to_value(envelope).unwrap_or_default();
+    redact(&mut now);
+    let mut then = logged.clone();
+    redact(&mut then);
+    if now == then {
+        return Ok(());
+    }
+    let keys = ["ok", "error", "change", "measure", "warnings", "affected"];
+    let differs: Vec<&str> = keys
+        .into_iter()
+        .filter(|k| now.get(*k) != then.get(*k))
+        .collect();
+    Err(format!(
+        "the call's {} differ from the log",
+        if differs.is_empty() {
+            "results".to_string()
+        } else {
+            differs.join(", ")
+        }
+    ))
+}
+
+/// What a replay may do that the log alone cannot prove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ReplayPolicy {
+    /// Repeat the user's click for a call the log says was confirmed. Off,
+    /// a confirmed call stops the replay: a log is a file, and a file is
+    /// not the user's click.
+    pub trust_confirmations: bool,
+    /// Run `io` tools, such as an export, again. Off, they are kept in the
+    /// log and not repeated; they change no model.
+    pub run_io: bool,
 }
