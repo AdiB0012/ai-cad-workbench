@@ -1,6 +1,6 @@
 # Pflichtenheft – AI CAD Workbench
 
-Dec 16, 2026
+Dec 17, 2026
 
 The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD models from plain language. The agent works only through real, validated modeling tools, so every result can be manufactured. Release 1 targets FDM 3D printing. The reference project is a 1:7 RC Formula 1 car built around off-the-shelf motors, wheels and electronics.
 
@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.3, draft |
+| Document | Pflichtenheft, version 0.4, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.4
+
+Version 0.4 follows a review of the UI mockups.
+
+| Area | Change |
+| --- | --- |
+| User interface | A mode also changes what the side panels show. The project tree with lifecycle status and the AI panel stay in every mode (section 7). |
 
 ### Changes in version 0.3
 
@@ -548,7 +556,12 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 
 ### Modes
 
-Tabs at the top switch between Design, Assemble, Print prep and Analyze. A mode changes the toolbar and which checks run; the data stays the same. The modes follow the part lifecycle of section 4.9: a part is modeled in Design, placed in Assemble, and made print-ready, recorded as printed and confirmed in Print prep.
+Tabs at the top switch between Design, Assemble, Print prep and Analyze. A mode changes the toolbar, which checks run and what the side panels show; the data stays the same. The modes follow the part lifecycle of section 4.9: a part is modeled in Design, placed in Assemble, and made print-ready, recorded as printed and confirmed in Print prep.
+
+In the left panel, a mode puts its own items above the project tree: the skeleton, interfaces and components in Assemble, the plates and the reprint list in Print prep, the studies in Analyze. In the right panel, a mode can add its own tab beside the AI panel, such as the fit report in Print prep. Two things hold in every mode:
+
+- The project tree, with each part's lifecycle status, stays in the left panel (F-900).
+- The AI panel stays beside the viewport. When an AI turn shows a preview, the AI panel comes to the front.
 
 ### Key interactions
 

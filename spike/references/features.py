@@ -26,11 +26,13 @@ from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_Transform,
 )
 from OCP.BRepCheck import BRepCheck_Analyzer
+from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
 from OCP.collections import List_TopoDS_Shape
 from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+from OCP.TopAbs import TopAbs_IN
 from OCP.TopoDS import TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
 from naming import (
@@ -55,6 +57,17 @@ class KernelError(Exception):
     def __init__(self, feature: str, detail: str) -> None:
         super().__init__(f"KERNEL_FAILED in feature {feature!r}: {detail}")
         self.code = "KERNEL_FAILED"
+        self.feature = feature
+        self.detail = detail
+
+
+class InputError(Exception):
+    """A feature input that does not fit the model (INVALID_INPUT), such as a
+    position that lies off the face it was placed on."""
+
+    def __init__(self, feature: str, detail: str) -> None:
+        super().__init__(f"INVALID_INPUT in feature {feature!r}: {detail}")
+        self.code = "INVALID_INPUT"
         self.feature = feature
         self.detail = detail
 
@@ -106,6 +119,8 @@ class Prism:
 def prism(profile: Profile, along: Vector) -> Prism:
     builder = BRepPrimAPI_MakePrism(profile.face, gp_Vec(along.X, along.Y, along.Z))
     builder.Build()
+    if not builder.IsDone():
+        raise RuntimeError("prism failed")
     side = {eid: list(builder.Generated(edge)) for eid, edge in profile.edges.items()}
     return Prism(builder.Shape(), builder.FirstShape(), builder.LastShape(), side)
 
@@ -291,7 +306,7 @@ class Rebuild:
     solid: TopoDS_Shape | None = None
     names: Names = field(default_factory=Names)
     resolutions: list[Resolution] = field(default_factory=list)
-    error: RefError | KernelError | None = None
+    error: RefError | KernelError | InputError | None = None
     unified: bool = True
 
     @property
@@ -305,8 +320,14 @@ def rebuild(features: list[Feature], resolver: Resolver, unify: bool = True) -> 
     for feature in features:
         try:
             OPERATIONS[feature["type"]](out, feature, resolver)
-        except (RefError, KernelError) as err:
+        except (RefError, KernelError, InputError) as err:
             out.error = err
+            break
+        except Exception as err:  # noqa: BLE001
+            # OCP raises its own exception classes (StdFail_NotDone,
+            # Standard_Failure, ...) with no common base. Any of them is a
+            # kernel failure at this feature, never a crash of the replay.
+            out.error = KernelError(feature["id"], f"{type(err).__name__}: {err}")
             break
     return out
 
@@ -354,6 +375,31 @@ def _point_on(
     if abs(abs(normal.Z) - 1) > 1e-9:
         raise KernelError(feature, "[x, y] positions need a face normal to Z")
     return Vector(at[0], at[1], origin.Z)
+
+
+def _in_plane_axes(normal: Vector) -> tuple[Vector, Vector]:
+    """Two axes in the face plane, by the rule of Appendix B, section 4.2: the
+    part X axis projected onto the plane (Y if X is normal to it), and the
+    normal crossed with that."""
+    for axis in (Vector(1, 0, 0), Vector(0, 1, 0)):
+        u = axis - normal * axis.dot(normal)
+        if u.length > 1e-9:
+            u = u.normalized()
+            return u, normal.cross(u).normalized()
+    raise ValueError("normal is zero")
+
+
+def _require_on(point: Vector, faces: list[TopoDS_Face], feature: str, what: str) -> None:
+    """Stop the rebuild if ``point`` is not inside one of the referenced faces.
+
+    A face can be the right one while the position on it is not: after an
+    upstream edit a point can fall into a slot, an earlier hole, or off the
+    face's edge. That must fail loudly, never cut somewhere else.
+    """
+    p = gp_Pnt(point.X, point.Y, point.Z)
+    if not any(BRepClass_FaceClassifier(f, p, 1e-7).State() == TopAbs_IN for f in faces):
+        x, y, z = (round(c, 3) for c in point)
+        raise InputError(feature, f"{what} at ({x}, {y}, {z}) lies off the referenced face")
 
 
 def _apply_boolean(
@@ -431,6 +477,7 @@ def op_boss(out: Rebuild, f: Feature, resolver: Resolver) -> None:
     faces = _resolve_faces(out, resolver, f, f["on"])
     origin, normal = _plane(faces, f["id"])
     centre = _point_on(faces, f["at_mm"], origin, normal, f["id"])
+    _require_on(centre, faces, f["id"], "boss centre")
     p = prism(circle("c", centre, normal, f["d_mm"]), normal * f["height_mm"])
     fid = f["id"]
     named = [(f"{fid}.top", p.end), (f"{fid}.bottom", p.start)]
@@ -452,6 +499,7 @@ def op_hole(out: Rebuild, f: Feature, resolver: Resolver) -> None:
     faces = _resolve_faces(out, resolver, f, f["on"])
     origin, normal = _plane(faces, f["id"])
     centre = _point_on(faces, f["at"], origin, normal, f["id"])
+    _require_on(centre, faces, f["id"], "hole centre")
     tool = _hole_tool(centre, normal, f["d_mm"], f["depth_mm"])
     roles = {"side[c]": f"{f['id']}.wall"}
     if f["depth_mm"] != "through":
@@ -465,11 +513,13 @@ def op_hole_pattern(out: Rebuild, f: Feature, resolver: Resolver) -> None:
     faces = _resolve_faces(out, resolver, f, f["on"])
     origin, normal = _plane(faces, f["id"])
     centre = _point_on(faces, f["at"], origin, normal, f["id"])
+    u, v = _in_plane_axes(normal)  # offsets stay in the face plane
     tools, naming = [], []
     for i in range(f["count"]):
         angle = 2 * math.pi * i / f["count"]
-        offset = Vector(math.cos(angle), math.sin(angle), 0) * f["radius_mm"]
-        tools.append(_hole_tool(centre + offset, normal, f["d_mm"], f["depth_mm"]))
+        point = centre + (u * math.cos(angle) + v * math.sin(angle)) * f["radius_mm"]
+        _require_on(point, faces, f["id"], f"hole {i}")
+        tools.append(_hole_tool(point, normal, f["d_mm"], f["depth_mm"]))
         naming.append({"side[c]": f"{f['id']}[{i}].wall", "end": f"{f['id']}[{i}].floor"})
     _cut(out, f["id"], tools, naming)
 
@@ -496,6 +546,8 @@ def op_slot(out: Rebuild, f: Feature, resolver: Resolver) -> None:
     origin, normal = _plane(faces, f["id"])
     a = _point_on(faces, f["from_mm"], origin, normal, f["id"])
     b = _point_on(faces, f["to_mm"], origin, normal, f["id"])
+    # The ends may lie past the face's edges; the middle must be on it.
+    _require_on((a + b) * 0.5, faces, f["id"], "slot middle")
     along = (b - a).normalized()
     across = normal.cross(along).normalized()
     half = f["width_mm"] / 2

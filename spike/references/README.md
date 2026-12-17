@@ -62,10 +62,10 @@ Each variant changes something upstream. Each is rebuilt with three ways of reso
 | V4 | Same rectangle, loop drawn from another edge | right | **wrong, silently**: three references | right |
 | V5 | A notch splits `e_front`; the left part keeps the id | right | **wrong**, then a kernel failure | **wrong, silently**: the front hole goes into the notch floor |
 | V6 | `e_front` deleted and redrawn under a new id | `REF_NOT_FOUND` at `h_front` | right | right |
-| V7 | A slot added upstream splits `base.top` in two | `REF_AMBIGUOUS` at `h_top` | **wrong**: a side face, then a kernel failure | **wrong, silently**: the slot floor, 2 mm below `base.top` |
+| V7 | A slot added upstream splits `base.top` in two | `REF_AMBIGUOUS` at `h_top` | **wrong**: a side face, then a kernel failure | **wrong**: the slot floor, then `INVALID_INPUT`, because the hole position lies off it |
 | V7b | V7, and `h_top` accepts all fragments | right | wrong, as in V7 | wrong, as in V7 |
 
-In V7 the through hole still comes out right on the slot floor, because it is placed by coordinates and cuts through. A blind hole would be 2 mm too deep. A feature that uses the face itself, such as an offset, would act on the wrong face.
+In V7 the signature picks the slot floor, 2 mm below `base.top`. Only the placement check stops it: every position must lie inside the face it was resolved on. Without that check, the through hole would still have been cut, a blind hole would have come out 2 mm too deep, and the rebuild would have reported success.
 
 In V3 the face index of `base.top` points at the bottom face after the sketch gains an edge. The boss grows downwards from the bottom, the pattern follows it, and the rebuild reports success.
 
@@ -139,6 +139,7 @@ These rules held in every variant. Appendix B (ACW-21) should take them, and AD-
 4. **Edges have no names of their own.** An edge reference names the two faces it lies between: `edge(base.top, base.side[e_right])`.
 5. **A reference says how many faces it expects:** `one` (the default) or `all`. If it finds none, that is `REF_NOT_FOUND`, naming the feature that removed the faces or saying that none made them. If it expects one and finds several, that is `REF_AMBIGUOUS`. A reference never falls back to the nearest face.
 6. **The geometric signature never resolves a reference during a rebuild.** V5 shows it picks the wrong face silently. V6 shows where it helps: after a redraw, it can propose the new face as one of the fixes of guided recovery (F-214). The user then confirms the rebind.
+7. **A position must lie inside the face it is placed on.** The right face is not enough: after an upstream edit a point can fall into a slot, into an earlier hole or off the face's edge. That is `INVALID_INPUT` at the feature, never a cut somewhere else. Pattern offsets use two axes in the face's plane.
 
 ## Recommended cross-part reference forms for Appendix B
 
