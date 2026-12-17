@@ -1,0 +1,29 @@
+//! The tool registry (F-201, F-902): every change to a model goes through
+//! it, from the agent, a hand edit, a script or an MCP client alike.
+//!
+//! A tool is defined once, in Rust ([`Tool`]): its metadata ([`ToolSpec`]),
+//! its typed input and its typed measurements. The registry reads a call's
+//! input into the typed input, so an invalid input never reaches an
+//! executor. It gates the call by actor and phase ([`policy`]), and wraps
+//! the result in the one envelope ([`Envelope`]). The JSON Schemas and the
+//! catalogue in `schemas/` are generated from the same definitions
+//! ([`catalogue`], NF-24).
+//!
+//! The architecture's contract is in `docs/architecture.md`, "Tool layer
+//! contract"; the catalogue is Appendix A (`docs/appendix-a-tools.md`).
+
+pub mod catalogue;
+pub mod envelope;
+pub mod error;
+pub mod policy;
+pub mod registry;
+pub mod spec;
+pub mod tools;
+pub mod types;
+
+pub use envelope::{Envelope, Outcome, Warning};
+pub use error::{ErrorCode, Fix, ToolError};
+pub use policy::{Actor, Context, Phase};
+pub use registry::{Checked, Executor, Registry, Tool};
+pub use spec::ToolSpec;
+pub use tools::Call;

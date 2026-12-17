@@ -1,0 +1,411 @@
+//! `add_hole@1`: holes by kind (F-503). The model names the kind and size;
+//! the rules engine takes the diameter, and for most kinds the depth, from
+//! the part's fit table in `targets.lock` (AD-04, AD-13). This tool is
+//! fit-critical: it takes no diameter except for a plain hole.
+
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+use std::fmt;
+
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::de::value::{MapAccessDeserializer, SeqAccessDeserializer};
+use serde::de::{MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, de};
+use serde_json::json;
+
+use crate::registry::{Example, Problem, Tool, Validate};
+use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
+use crate::tools::add_extrude::FEATURE_ERRORS;
+use crate::types::{BBox, FaceRef, Id, Intent, Point, PositiveLength, Value, ValueVisitor};
+
+pub struct AddHole;
+
+/// The kinds of hole. Every kind but `plain` gets its numbers from the fit
+/// table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum HoleKind {
+    Plain,
+    Clearance,
+    HeatInsert,
+    Tapped,
+    CaptiveNut,
+    BearingSeat,
+}
+
+impl HoleKind {
+    /// Kinds whose depth comes from the fit table too, so the call takes
+    /// none.
+    pub fn depth_from_table(self) -> bool {
+        matches!(
+            self,
+            Self::HeatInsert | Self::Tapped | Self::CaptiveNut | Self::BearingSeat
+        )
+    }
+}
+
+/// One hole centre in the face's sketch frame. Its id names the hole's
+/// faces (Appendix B, 5.1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct HolePoint {
+    pub id: Id,
+    pub at_mm: Point,
+}
+
+/// Where the holes go: a list of points, or the points of a sketch.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum HoleAt {
+    Points(Vec<HolePoint>),
+    Sketch { sketch: Id },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SketchPoints {
+    sketch: Id,
+}
+
+/// Reads `at` in place, so an error deep inside keeps its full path, such
+/// as `at[1].at_mm[0]`.
+struct HoleAtVisitor;
+
+impl<'de> Visitor<'de> for HoleAtVisitor {
+    type Value = HoleAt;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a list of {\"id\", \"at_mm\"} points, or {\"sketch\": \"<sketch id>\"}")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<HoleAt, A::Error> {
+        Vec::<HolePoint>::deserialize(SeqAccessDeserializer::new(seq)).map(HoleAt::Points)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<HoleAt, A::Error> {
+        let at = SketchPoints::deserialize(MapAccessDeserializer::new(map))?;
+        Ok(HoleAt::Sketch { sketch: at.sketch })
+    }
+}
+
+impl<'de> Deserialize<'de> for HoleAt {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(HoleAtVisitor)
+    }
+}
+
+impl JsonSchema for HoleAt {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> Cow<'static, str> {
+        "hole_at".into()
+    }
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let point = generator.subschema_for::<HolePoint>();
+        let id = generator.subschema_for::<Id>();
+        json_schema!({
+            "oneOf": [
+                { "type": "array", "minItems": 1, "items": point },
+                {
+                    "type": "object",
+                    "required": ["sketch"],
+                    "additionalProperties": false,
+                    "properties": { "sketch": id }
+                }
+            ]
+        })
+    }
+}
+
+/// A screw or bearing size, such as `M3` or `623`. The rules engine knows
+/// which sizes exist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Size(String);
+
+impl Size {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+fn is_size(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | 'x' | '-'))
+}
+
+impl<'de> Deserialize<'de> for Size {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        if is_size(&text) {
+            Ok(Self(text))
+        } else {
+            Err(de::Error::custom(format!(
+                "{text:?} is not a size: a screw or bearing size such as M3 or 623"
+            )))
+        }
+    }
+}
+
+impl JsonSchema for Size {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> Cow<'static, str> {
+        "size".into()
+    }
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$",
+            "description": "A screw or bearing size, such as M3 or 623"
+        })
+    }
+}
+
+/// How deep the hole goes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Depth {
+    /// Through the whole body.
+    Through,
+    Length(PositiveLength),
+}
+
+/// Reads `"through"`, a number or an expression.
+struct DepthVisitor;
+
+impl DepthVisitor {
+    fn length<E: de::Error>(value: Value) -> Result<Depth, E> {
+        PositiveLength::checked(value)
+            .map(Depth::Length)
+            .map_err(E::custom)
+    }
+}
+
+impl<'de> Visitor<'de> for DepthVisitor {
+    type Value = Depth;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("\"through\", a number of millimetres, or {\"expr\": \"...\"}")
+    }
+
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Depth, E> {
+        if v == "through" {
+            Ok(Depth::Through)
+        } else {
+            Err(E::custom(format!(
+                "depth_mm is \"through\", a number or an expression, not {v:?}"
+            )))
+        }
+    }
+
+    fn visit_f64<E: de::Error>(self, v: f64) -> Result<Depth, E> {
+        Self::length(ValueVisitor.visit_f64(v)?)
+    }
+
+    fn visit_i64<E: de::Error>(self, v: i64) -> Result<Depth, E> {
+        Self::length(ValueVisitor.visit_i64(v)?)
+    }
+
+    fn visit_u64<E: de::Error>(self, v: u64) -> Result<Depth, E> {
+        Self::length(ValueVisitor.visit_u64(v)?)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Depth, A::Error> {
+        Self::length(ValueVisitor.visit_map(map)?)
+    }
+}
+
+impl<'de> Deserialize<'de> for Depth {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(DepthVisitor)
+    }
+}
+
+impl JsonSchema for Depth {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> Cow<'static, str> {
+        "hole_depth".into()
+    }
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let length = generator.subschema_for::<PositiveLength>();
+        json_schema!({ "oneOf": [{ "const": "through" }, length] })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(transform = hole_rules)]
+pub struct AddHoleInput {
+    pub part: Id,
+    pub id: Id,
+    pub intent: Intent,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<Id>,
+    /// The face the holes start from.
+    pub on: FaceRef,
+    pub at: HoleAt,
+    pub kind: HoleKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<Size>,
+    /// Only for a plain hole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diameter_mm: Option<PositiveLength>,
+    /// Only for plain and clearance holes; the others take it from the fit
+    /// table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub depth_mm: Option<Depth>,
+}
+
+/// The rules across fields, in the schema as in [`Validate`].
+fn hole_rules(schema: &mut Schema) {
+    schema.insert(
+        "allOf".into(),
+        json!([
+            {
+                "if": { "properties": { "kind": { "const": "plain" } } },
+                "then": { "required": ["diameter_mm"], "not": { "required": ["size"] } },
+                "else": { "required": ["size"], "not": { "required": ["diameter_mm"] } }
+            },
+            {
+                "if": { "properties": { "kind": {
+                    "enum": ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
+                } } },
+                "then": { "not": { "required": ["depth_mm"] } }
+            }
+        ]),
+    );
+}
+
+impl Validate for AddHoleInput {
+    fn validate(&self) -> Result<(), Problem> {
+        // F-503, AD-04: the model never picks a fit-critical number.
+        if self.kind == HoleKind::Plain {
+            if self.size.is_some() {
+                return Err(Problem::new(
+                    "size",
+                    "a plain hole takes diameter_mm, not a size",
+                ));
+            }
+            if self.diameter_mm.is_none() {
+                return Err(Problem::new(
+                    "diameter_mm",
+                    "a plain hole needs diameter_mm",
+                ));
+            }
+        } else {
+            if self.diameter_mm.is_some() {
+                return Err(Problem::new(
+                    "diameter_mm",
+                    "only a plain hole takes a diameter; the rules engine takes this one from \
+                     the fit table, so give the size instead",
+                ));
+            }
+            if self.size.is_none() {
+                return Err(Problem::new(
+                    "size",
+                    "this kind of hole needs a size, such as M3",
+                ));
+            }
+        }
+        if self.kind.depth_from_table() && self.depth_mm.is_some() {
+            return Err(Problem::new(
+                "depth_mm",
+                "the rules engine takes this kind's depth from the fit table; leave depth_mm out",
+            ));
+        }
+        if let HoleAt::Points(points) = &self.at {
+            if points.is_empty() {
+                return Err(Problem::new("at", "at names at least one point"));
+            }
+            let mut seen = BTreeSet::new();
+            for (i, point) in points.iter().enumerate() {
+                if !seen.insert(point.id.as_str()) {
+                    return Err(Problem::new(
+                        format!("at[{i}].id"),
+                        format!("the point id {:?} is used twice", point.id.as_str()),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HoleMeasure {
+    /// Volume of the part's body after the change
+    pub volume_mm3: f64,
+    pub volume_change_mm3: f64,
+    pub bbox_mm: BBox,
+    /// Names the feature made (Appendix B, 5.1)
+    pub faces_made: Vec<String>,
+    pub hole_d_mm: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hole_depth_mm: Option<f64>,
+    /// Where the numbers came from, such as default:P1S/PETG or
+    /// calibrated:P1S/PETG/2026-12-20
+    pub fit_source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holes: Option<Vec<String>>,
+}
+
+impl Tool for AddHole {
+    const SPEC: ToolSpec = ToolSpec {
+        name: "add_hole",
+        version: 1,
+        group: Group::Manufacturing,
+        effect: Effect::Propose,
+        risk: Risk::Safe,
+        executor: &[Runs::Rules, Runs::Worker],
+        fit_critical: true,
+        summary: "Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter from the part's fit table in targets.lock, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter.",
+        requirements: &["F-503", "F-501", "F-101"],
+        errors: &FEATURE_ERRORS,
+    };
+    type Input = AddHoleInput;
+    type Measure = HoleMeasure;
+
+    fn example() -> Example {
+        Example {
+            input: json!({
+                "part": "chassis",
+                "id": "servo_inserts",
+                "intent": "M3 heat inserts for the servo tray screws",
+                "on": { "face": "rail.end" },
+                "at": [
+                    { "id": "rear", "at_mm": [30, -34] },
+                    { "id": "front", "at_mm": [60, -34] }
+                ],
+                "kind": "heat_insert",
+                "size": "M3"
+            }),
+            measure: json!({
+                "volume_mm3": 61740.0,
+                "volume_change_mm3": -110.0,
+                "bbox_mm": {
+                    "min": [-120.0, -50.0, 0.0],
+                    "max": [120.0, 50.0, 3.0],
+                    "size": [240.0, 100.0, 3.0]
+                },
+                "faces_made": [
+                    "servo_inserts[rear].wall", "servo_inserts[rear].floor",
+                    "servo_inserts[front].wall", "servo_inserts[front].floor"
+                ],
+                "hole_d_mm": 4.1,
+                "hole_depth_mm": 5.7,
+                "fit_source": "default:P1S/PETG",
+                "holes": ["rear", "front"]
+            }),
+            warnings: vec![json!({ "code": "FIT_UNCALIBRATED", "part": "chassis" })],
+        }
+    }
+}

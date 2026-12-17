@@ -1,0 +1,207 @@
+//! Who may call which tool, and when the user must click first
+//! (architecture, "Tool layer contract", rules 4 and 6; Appendix A, 2.3;
+//! NF-12).
+//!
+//! The gate goes by the actor and ignores the entry point, so an MCP
+//! client is held to the same rules as the in-app agent (F-902).
+
+use serde::Serialize;
+
+use crate::error::ToolError;
+use crate::spec::{Effect, Risk, ToolSpec};
+
+/// Who makes a call. Every call carries one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Actor {
+    /// A hand edit in the UI. The user's own click is the approval.
+    User,
+    /// The in-app agent.
+    Agent,
+    /// A script the agent or the user wrote (F-210).
+    Script,
+    /// An outside model through the MCP server (F-310).
+    McpClient,
+}
+
+impl Actor {
+    /// True for every actor but the user: a model, or code a model may
+    /// have written.
+    pub fn is_model(self) -> bool {
+        self != Self::User
+    }
+}
+
+/// The agent's phase in a turn (architecture, "Agent phases").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Clarify,
+    Plan,
+    Act,
+}
+
+/// What the gate knows about a call besides its input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Context {
+    pub actor: Actor,
+    /// The agent's phase, when the call comes from a turn that has phases.
+    pub phase: Option<Phase>,
+    /// The turn has read text from outside: an imported file, a datasheet,
+    /// a web page (NF-12).
+    pub read_outside_text: bool,
+}
+
+impl Context {
+    pub fn user() -> Self {
+        Self {
+            actor: Actor::User,
+            phase: None,
+            read_outside_text: false,
+        }
+    }
+
+    pub fn agent(phase: Phase) -> Self {
+        Self {
+            actor: Actor::Agent,
+            phase: Some(phase),
+            read_outside_text: false,
+        }
+    }
+}
+
+/// Why a call waits for the user's click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Confirm {
+    /// The tool deletes, overwrites or leaves the project (F-209).
+    Risky,
+    /// The turn has read outside text, and the tool acts outside the model
+    /// (NF-12).
+    AfterOutsideText,
+}
+
+/// True when a model in this context may see the tool in its tool list.
+pub fn offered(spec: &ToolSpec, ctx: &Context) -> bool {
+    if spec.risk == Risk::NeverAi && ctx.actor.is_model() {
+        return false;
+    }
+    match ctx.phase {
+        // Clarify and Plan offer only read tools; Act adds the rest.
+        Some(Phase::Clarify | Phase::Plan) => spec.effect == Effect::Read,
+        Some(Phase::Act) | None => true,
+    }
+}
+
+/// Decide a call before its input is read: refused, allowed, or allowed
+/// once the user clicks.
+pub fn gate(spec: &ToolSpec, ctx: &Context) -> Result<Option<Confirm>, ToolError> {
+    if spec.risk == Risk::NeverAi && ctx.actor.is_model() {
+        return Err(ToolError::denied(format!(
+            "{} is the user's to do; no model may call it",
+            spec.id()
+        )));
+    }
+    if !offered(spec, ctx) {
+        return Err(ToolError::denied(format!(
+            "{} changes the model; the {} phase offers only read tools",
+            spec.id(),
+            match ctx.phase {
+                Some(Phase::Clarify) => "clarify",
+                _ => "plan",
+            }
+        )));
+    }
+    if spec.risk == Risk::Confirm {
+        return Ok(Some(Confirm::Risky));
+    }
+    if ctx.read_outside_text && ctx.actor.is_model() && spec.effect == Effect::Io {
+        return Ok(Some(Confirm::AfterOutsideText));
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::ErrorCode;
+    use crate::spec::{Group, Runs};
+
+    const fn spec(name: &'static str, effect: Effect, risk: Risk) -> ToolSpec {
+        ToolSpec {
+            name,
+            version: 1,
+            group: Group::Project,
+            effect,
+            risk,
+            executor: &[Runs::Core],
+            fit_critical: false,
+            summary: "",
+            requirements: &[],
+            errors: &[],
+        }
+    }
+
+    const RECORD_PRINT: ToolSpec = spec("record_print", Effect::Propose, Risk::NeverAi);
+    const DELETE_PART: ToolSpec = spec("delete_part", Effect::Propose, Risk::Confirm);
+    const EXPORT: ToolSpec = spec("export", Effect::Io, Risk::Safe);
+    const SUMMARY: ToolSpec = spec("get_model_summary", Effect::Read, Risk::Safe);
+
+    fn ctx(actor: Actor, read_outside_text: bool) -> Context {
+        Context {
+            actor,
+            phase: None,
+            read_outside_text,
+        }
+    }
+
+    #[test]
+    fn never_ai_tools_are_the_users_alone() {
+        assert_eq!(gate(&RECORD_PRINT, &Context::user()), Ok(None));
+        assert!(offered(&RECORD_PRINT, &Context::user()));
+        for actor in [Actor::Agent, Actor::Script, Actor::McpClient] {
+            let err = gate(&RECORD_PRINT, &ctx(actor, false)).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Denied, "{actor:?}");
+            assert!(!offered(&RECORD_PRINT, &ctx(actor, false)), "{actor:?}");
+        }
+    }
+
+    #[test]
+    fn confirm_tools_wait_for_a_click_from_anyone() {
+        for actor in [Actor::User, Actor::Agent, Actor::McpClient] {
+            assert_eq!(
+                gate(&DELETE_PART, &ctx(actor, false)),
+                Ok(Some(Confirm::Risky)),
+                "{actor:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn io_after_outside_text_waits_for_a_click() {
+        // NF-12: the gate enforces this, not the prompt.
+        assert_eq!(gate(&EXPORT, &ctx(Actor::Agent, false)), Ok(None));
+        assert_eq!(
+            gate(&EXPORT, &ctx(Actor::Agent, true)),
+            Ok(Some(Confirm::AfterOutsideText))
+        );
+        assert_eq!(
+            gate(&EXPORT, &ctx(Actor::McpClient, true)),
+            Ok(Some(Confirm::AfterOutsideText))
+        );
+        // The user's own export is their click.
+        assert_eq!(gate(&EXPORT, &ctx(Actor::User, true)), Ok(None));
+        // Reading stays free.
+        assert_eq!(gate(&SUMMARY, &ctx(Actor::Agent, true)), Ok(None));
+    }
+
+    #[test]
+    fn phases_offer_read_tools_first() {
+        let plan = Context::agent(Phase::Plan);
+        assert!(offered(&SUMMARY, &plan));
+        assert!(!offered(&EXPORT, &plan));
+        let err = gate(&DELETE_PART, &Context::agent(Phase::Clarify)).unwrap_err();
+        assert!(err.message.contains("clarify phase"), "{}", err.message);
+        assert!(offered(&EXPORT, &Context::agent(Phase::Act)));
+    }
+}

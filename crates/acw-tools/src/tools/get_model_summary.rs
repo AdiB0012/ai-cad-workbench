@@ -1,0 +1,80 @@
+//! `get_model_summary@1`: the compact summary the agent works from (F-307).
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::error::ErrorCode;
+use crate::registry::{Example, Tool, Validate};
+use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
+use crate::types::Id;
+
+pub struct GetModelSummary;
+
+/// How much the summary holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum Detail {
+    /// Parts and status.
+    Outline,
+    /// Feature trees and parameters.
+    Features,
+    /// Also every face name.
+    Names,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GetModelSummaryInput {
+    /// Only this part; every part when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<Id>,
+    /// outline: parts and status; features: trees and parameters; names:
+    /// also every face name
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Detail>,
+}
+
+impl Validate for GetModelSummaryInput {}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModelSummary {
+    pub parts: Vec<Map<String, Value>>,
+    pub parameters: Map<String, Value>,
+    pub warnings: Vec<Map<String, Value>>,
+    /// Names the user has selected (F-110)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<Vec<String>>,
+}
+
+impl Tool for GetModelSummary {
+    const SPEC: ToolSpec = ToolSpec {
+        name: "get_model_summary",
+        version: 1,
+        group: Group::Query,
+        effect: Effect::Read,
+        risk: Risk::Safe,
+        executor: &[Runs::Core],
+        fit_critical: false,
+        summary: "The compact model summary the agent works from: parts, feature trees with names, parameters, targets, open warnings (F-307).",
+        requirements: &["F-307", "F-110"],
+        errors: &[ErrorCode::InvalidInput],
+    };
+    type Input = GetModelSummaryInput;
+    type Measure = ModelSummary;
+
+    fn example() -> Example {
+        Example {
+            input: json!({ "part": "chassis", "detail": "features" }),
+            measure: json!({
+                "parts": [{ "part": "chassis", "status": "modeled", "features": ["outline", "floor"] }],
+                "parameters": { "floor_t": "3 mm" },
+                "warnings": [],
+                "selection": ["floor.end"]
+            }),
+            warnings: vec![],
+        }
+    }
+}

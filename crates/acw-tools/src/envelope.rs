@@ -1,0 +1,111 @@
+//! The one result shape every tool returns (architecture, "Result shape").
+
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+use crate::error::ToolError;
+
+/// A warning that does not stop the call, such as `FIT_UNCALIBRATED`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Warning {
+    pub code: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl Warning {
+    pub fn new(code: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            part: None,
+            feature: None,
+            message: None,
+        }
+    }
+
+    pub fn in_part(mut self, part: impl Into<String>) -> Self {
+        self.part = Some(part.into());
+        self
+    }
+}
+
+/// What an executor returns when a call works.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Outcome {
+    /// The proposed change set. None for `read` and `io` tools. Tools
+    /// propose; only the transaction manager commits (F-105).
+    pub change: Option<Value>,
+    /// The measurements the tool's result schema names, with units in
+    /// their field names.
+    pub measure: Map<String, Value>,
+    pub warnings: Vec<Warning>,
+    /// The parts the call changes or reads.
+    pub affected: Vec<String>,
+}
+
+impl Outcome {
+    /// An outcome whose measurements come from a typed value, so they have
+    /// the shape the tool's result schema says. A value that does not
+    /// serialise to an object is an executor bug: the outcome then carries
+    /// no measurements and a `MEASURE_MISSING` warning, which Verify treats
+    /// as an unmet assertion (AD-18).
+    pub fn measured<M: Serialize>(measure: &M) -> Self {
+        match serde_json::to_value(measure) {
+            Ok(Value::Object(measure)) => Self {
+                measure,
+                ..Self::default()
+            },
+            Ok(_) | Err(_) => Self {
+                warnings: vec![Warning::new("MEASURE_MISSING")],
+                ..Self::default()
+            },
+        }
+    }
+}
+
+/// The envelope: `ok`, `change`, `measure`, `warnings`, `affected`, and
+/// `error` when `ok` is false.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Envelope {
+    pub ok: bool,
+    pub change: Option<Value>,
+    pub measure: Map<String, Value>,
+    pub warnings: Vec<Warning>,
+    /// Sorted, each part once, so the same call gives the same bytes
+    /// (NF-09).
+    pub affected: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<ToolError>,
+}
+
+impl From<Result<Outcome, ToolError>> for Envelope {
+    fn from(result: Result<Outcome, ToolError>) -> Self {
+        match result {
+            Ok(outcome) => {
+                let mut affected = outcome.affected;
+                affected.sort();
+                affected.dedup();
+                Self {
+                    ok: true,
+                    change: outcome.change,
+                    measure: outcome.measure,
+                    warnings: outcome.warnings,
+                    affected,
+                    error: None,
+                }
+            }
+            Err(error) => Self {
+                ok: false,
+                change: None,
+                measure: Map::new(),
+                warnings: Vec::new(),
+                affected: error.part.iter().cloned().collect(),
+                error: Some(error),
+            },
+        }
+    }
+}
