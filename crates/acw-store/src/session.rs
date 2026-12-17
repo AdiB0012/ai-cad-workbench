@@ -12,8 +12,9 @@
 //!   in `.acw/session.json`, then empties the journal: every 60 s and after
 //!   every AI turn ([`AUTOSAVE_EVERY`]).
 //! - **Recovery.** On open, journal entries newer than the saved files are
-//!   edits a crash kept from the files. The app offers to restore them
-//!   ([`Session::restore`]) or to drop them ([`Session::discard`]).
+//!   edits a crash kept from the files. Opening then gives a [`Recovery`],
+//!   and the user restores the edits or drops them before any new edit
+//!   can be made.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -54,12 +55,17 @@ struct IntentLine {
     intent: Intent,
 }
 
-/// `.acw/session.json`: the revision the project files hold.
-#[derive(Serialize, Deserialize)]
+/// `.acw/session.json`: the revision the project files hold, and the one
+/// an autosave was writing when it began.
+#[derive(Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Saved {
     schema_version: u32,
     saved_revision: u64,
+    /// Set while an autosave writes the files. Still set on the next open
+    /// means the save was cut off and the files may be half old, half new.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saving_revision: Option<u64>,
 }
 
 /// The write-ahead journal in `.acw/journal/`.
@@ -87,12 +93,15 @@ impl FileJournal {
         file.sync_all().map_err(io(&self.path))
     }
 
-    /// The journal's entries in order. A torn last line, from a crash in
-    /// the middle of an append, is dropped and cut from the file. A broken
-    /// line before it is an error: the journal is then not to be trusted.
-    pub fn read(&self) -> Result<Vec<JournalEntry>, Error> {
+    /// The journal's entries in order, and what was wrong with it, if
+    /// anything. A torn last line, from a crash in the middle of an append,
+    /// is dropped and cut from the file. Blank lines are skipped. A broken
+    /// line ends the readable part: the entries before it are returned, and
+    /// the damage is named so the user decides (F-115). The project always
+    /// opens.
+    pub fn read(&self) -> Result<(Vec<JournalEntry>, Option<String>), Error> {
         if !self.path.is_file() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), None));
         }
         let text = read_text(&self.path)?;
         let (complete, torn) = match text.rfind('\n') {
@@ -100,24 +109,31 @@ impl FileJournal {
             None => ("", text.as_str()),
         };
         let mut entries = Vec::new();
+        let mut damage = None;
         for (i, line) in complete.lines().enumerate() {
-            let line: JournalLine = serde_json::from_str(line).map_err(|e| Error::Json {
-                path: self.path.clone(),
-                message: format!("line {}: {e}", i + 1),
-            })?;
-            if line.schema_version != SCHEMA_VERSION {
-                return Err(Error::UnsupportedVersion {
-                    path: self.path.clone(),
-                    found: line.schema_version,
-                    supported: SCHEMA_VERSION,
-                });
+            if line.trim().is_empty() {
+                continue;
             }
-            entries.push(line.entry);
+            match serde_json::from_str::<JournalLine>(line) {
+                Ok(line) if line.schema_version == SCHEMA_VERSION => entries.push(line.entry),
+                Ok(line) => {
+                    damage = Some(format!(
+                        "line {}: schema version {} is not {SCHEMA_VERSION}",
+                        i + 1,
+                        line.schema_version
+                    ));
+                    break;
+                }
+                Err(e) => {
+                    damage = Some(format!("line {}: {e}", i + 1));
+                    break;
+                }
+            }
         }
-        if !torn.is_empty() {
+        if !torn.is_empty() && damage.is_none() {
             write_atomic(&self.path, complete)?;
         }
-        Ok(entries)
+        Ok((entries, damage))
     }
 
     /// Empty the journal once its entries are in the saved files.
@@ -248,21 +264,104 @@ pub struct Session {
     _lock: File,
 }
 
-/// What opening a project gives: the session, the state from its files,
-/// and the edits a crash kept from them.
+/// A project open and ready for edits.
 pub struct Opened {
     pub session: Session,
     pub transactions: Transactions,
-    /// Journal entries newer than the saved files. Empty after a clean
-    /// exit. Otherwise the app offers to restore them (F-115).
+}
+
+/// What opening a project gives.
+pub enum Opening {
+    /// The files hold every edit: a clean exit last time.
+    Ready(Opened),
+    /// The last session ended in a crash. The user decides what happens to
+    /// the edits the files may not hold before any new edit can be made,
+    /// so nothing new can mix with them (F-115).
+    Recover(Recovery),
+}
+
+/// The edits a crash kept from the files, waiting for the user.
+pub struct Recovery {
+    session: Session,
+    state: ProjectState,
+    /// Journal entries newer than the saved files, in order.
     pub pending: Vec<JournalEntry>,
+    /// Set when the journal had a broken line: the entries after it are
+    /// lost, and this says where.
+    pub damage: Option<String>,
+    /// True when an autosave was cut off: the files may be half old and
+    /// half new, so only restoring makes them whole again.
+    pub interrupted_save: bool,
+}
+
+impl Recovery {
+    /// Whether the user may drop the pending edits and keep the files.
+    pub fn can_discard(&self) -> bool {
+        !self.interrupted_save
+    }
+
+    /// Replay the pending edits over the files and save the result.
+    pub fn restore(self) -> Result<Opened, Error> {
+        let mut session = self.session;
+        let mut state = self.state;
+        let mut revision = session.saved_revision;
+        for entry in &self.pending {
+            state.apply(&entry.change).map_err(|e| Error::Invalid {
+                path: session.journal.path.clone(),
+                message: format!("revision {}: {e}", entry.revision),
+            })?;
+            revision = revision.max(entry.revision);
+        }
+        let transactions = Transactions::new(state, revision);
+        session.save(&transactions)?;
+        Ok(Opened {
+            session,
+            transactions,
+        })
+    }
+
+    /// Drop the pending edits and keep the files as they are. Refused
+    /// after an interrupted save, when the files are not whole.
+    pub fn discard(self) -> Result<Opened, Error> {
+        if !self.can_discard() {
+            return Err(Error::Invalid {
+                path: self.session.journal.path.clone(),
+                message: "the last autosave was cut off, so the files are not whole; \
+                          restore the edits instead"
+                    .into(),
+            });
+        }
+        let mut session = self.session;
+        session.journal.clear()?;
+        // Revisions go on from the highest one seen, so none is used twice.
+        let revision = self
+            .pending
+            .iter()
+            .map(|e| e.revision)
+            .max()
+            .unwrap_or(session.saved_revision)
+            .max(session.saved_revision);
+        write_saved(session.project.root(), revision, None)?;
+        session.saved_revision = revision;
+        Ok(Opened {
+            session,
+            transactions: Transactions::new(self.state, revision),
+        })
+    }
 }
 
 impl Session {
-    /// Open a project: take its lock, read its files and its journal.
-    pub fn open(root: &Path) -> Result<Opened, Error> {
-        let project = Project::open(root)?;
-        let lock_path = root.join(layout::ACW).join(LOCK);
+    /// Open a project: take its lock before anything is read or written,
+    /// then read its files and its journal.
+    pub fn open(root: &Path) -> Result<Opening, Error> {
+        if !root.join(layout::PROJECT).is_file() {
+            return Err(Error::NotAProject {
+                path: root.to_path_buf(),
+            });
+        }
+        let acw = root.join(layout::ACW);
+        fs::create_dir_all(&acw).map_err(io(&acw))?;
+        let lock_path = acw.join(LOCK);
         let lock = OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -278,24 +377,36 @@ impl Session {
             }
             Err(fs::TryLockError::Error(e)) => return Err(io(&lock_path)(e)),
         }
-        let saved_revision = read_saved(root)?;
+        // Migrations and their backups run under the lock.
+        let project = Project::open(root)?;
+        let saved = read_saved(root)?;
         let journal = FileJournal::new(root);
-        let pending: Vec<JournalEntry> = journal
-            .read()?
+        let (entries, damage) = journal.read()?;
+        let pending: Vec<JournalEntry> = entries
             .into_iter()
-            .filter(|e| e.revision > saved_revision)
+            .filter(|e| e.revision > saved.saved_revision)
             .collect();
         let state = load_state(&project)?;
-        Ok(Opened {
-            session: Self {
-                project,
-                journal,
-                saved_revision,
-                _lock: lock,
-            },
-            transactions: Transactions::new(state, saved_revision),
+        let interrupted_save = saved.saving_revision.is_some();
+        let session = Self {
+            project,
+            journal,
+            saved_revision: saved.saved_revision,
+            _lock: lock,
+        };
+        if pending.is_empty() && damage.is_none() && !interrupted_save {
+            return Ok(Opening::Ready(Opened {
+                transactions: Transactions::new(state, session.saved_revision),
+                session,
+            }));
+        }
+        Ok(Opening::Recover(Recovery {
+            session,
+            state,
             pending,
-        })
+            damage,
+            interrupted_save,
+        }))
     }
 
     pub fn project(&self) -> &Project {
@@ -318,49 +429,34 @@ impl Session {
     }
 
     /// Write the committed state to the files, record their revision, then
-    /// empty the journal. A crash at any point loses nothing: until the
-    /// journal is emptied, its entries are still there to replay.
+    /// empty the journal.
     pub fn autosave(&mut self, transactions: &Transactions) -> Result<(), Error> {
         if !self.unsaved(transactions) {
             return Ok(());
         }
+        self.save(transactions)
+    }
+
+    /// A crash at any point loses nothing. The marker written first says a
+    /// save is under way, so a cut-off save is restored, never discarded;
+    /// until the journal is emptied, its entries are there to replay.
+    fn save(&mut self, transactions: &Transactions) -> Result<(), Error> {
+        let root = self.project.root().to_path_buf();
+        write_saved(&root, self.saved_revision, Some(transactions.revision()))?;
         save_state(&mut self.project, transactions.state())?;
-        write_saved(self.project.root(), transactions.revision())?;
+        write_saved(&root, transactions.revision(), None)?;
         self.saved_revision = transactions.revision();
-        self.journal.clear()
-    }
-
-    /// Restore the edits a crash kept from the files: replay the journal
-    /// over them and save the result.
-    pub fn restore(
-        &mut self,
-        transactions: &mut Transactions,
-        pending: &[JournalEntry],
-    ) -> Result<(), Error> {
-        let mut state = transactions.state().clone();
-        let mut revision = transactions.revision();
-        for entry in pending {
-            state.apply(&entry.change).map_err(|e| Error::Invalid {
-                path: self.journal.path.clone(),
-                message: format!("revision {}: {e}", entry.revision),
-            })?;
-            revision = entry.revision;
-        }
-        *transactions = Transactions::new(state, revision);
-        self.autosave(transactions)
-    }
-
-    /// Drop the edits a crash kept from the files: the files stay as they
-    /// are, and the journal is emptied.
-    pub fn discard(&mut self) -> Result<(), Error> {
         self.journal.clear()
     }
 }
 
-fn read_saved(root: &Path) -> Result<u64, Error> {
+fn read_saved(root: &Path) -> Result<Saved, Error> {
     let path = root.join(layout::ACW).join(SESSION);
     if !path.is_file() {
-        return Ok(0);
+        return Ok(Saved {
+            schema_version: SCHEMA_VERSION,
+            ..Saved::default()
+        });
     }
     let saved: Saved = serde_json::from_str(&read_text(&path)?).map_err(|e| Error::Json {
         path: path.clone(),
@@ -373,14 +469,15 @@ fn read_saved(root: &Path) -> Result<u64, Error> {
             supported: SCHEMA_VERSION,
         });
     }
-    Ok(saved.saved_revision)
+    Ok(saved)
 }
 
-fn write_saved(root: &Path, revision: u64) -> Result<(), Error> {
+fn write_saved(root: &Path, revision: u64, saving: Option<u64>) -> Result<(), Error> {
     let path = root.join(layout::ACW).join(SESSION);
     let saved = Saved {
         schema_version: SCHEMA_VERSION,
         saved_revision: revision,
+        saving_revision: saving,
     };
     let text = crate::files::to_json(&path, &saved)?;
     write_atomic(&path, &text)

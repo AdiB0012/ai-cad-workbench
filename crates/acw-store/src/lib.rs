@@ -38,4 +38,4 @@ pub mod session;
 
 pub use error::Error;
 pub use project::{Manifest, Params, Project};
-pub use session::{AutosaveClock, FileJournal, Opened, Session};
+pub use session::{AutosaveClock, FileJournal, Opened, Opening, Recovery, Session};
