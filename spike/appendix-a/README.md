@@ -5,8 +5,9 @@ Ticket ACW-20. Spike code only: never shipped. In R1 the tools are defined in Ru
 `check_tools.py` checks `docs/appendix-a/tools-v1.json`:
 
 - **The contract.** Every tool has `name@version`, group, effect, risk, executor, input, measurements and errors from the fixed list (`docs/architecture.md`, "Tool layer contract").
-- **The tool rules** (`.claude/rules/tools.md`). Units are in field names, and no fit-critical tool takes a raw diameter.
+- **The tool rules** (`.claude/rules/tools.md`). Every numeric field, in any form and behind any `$ref`, carries its unit in its name. Sizes are bounded above zero. A fit-critical tool refuses every diameter or depth field the fit table sets, wherever it sits in the input.
 - **The examples.** Each one fits its schemas.
+- **Edits.** A `set_feature` edit, merged into the feature, must pass the add tool's schema (`validate_edit`).
 - **Requirements.** Every cited ID exists in the Pflichtenheft or the architecture.
 - **Appendix B.** Every feature type has an add tool, and every feature tool's example becomes a valid feature-graph entry.
 - **The appendix text.** Its catalogue table matches the JSON.

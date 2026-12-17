@@ -4,7 +4,7 @@ Dec 17, 2026
 
 ## Document information
 
-**Version.** 0.1, draft for review. It completes Pflichtenheft version 0.3, section 5 ("Specified during R0"), and the architecture's "Tool layer contract". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.1, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -12,7 +12,7 @@ Dec 17, 2026
 
 **Files.**
 
-- `appendix-a/tools-v1.json` holds the 20 full definitions and the other catalogue entries. Each full definition has an input schema, its measurements, its errors and an example.
+- `docs/appendix-a/tools-v1.json` holds the 20 full definitions and the other catalogue entries. Each full definition has an input schema, its measurements, its errors and an example.
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
@@ -37,10 +37,12 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 
 ### 2.1 Inputs
 
-- **Units in field names.** A length field ends in `_mm` and an angle in `_deg`. A value is a number in that unit, or an expression with units such as `{"expr": "rail_h"}` (F-102, NF-21). The core writes it into the feature graph as a quantity with units: a `6` in `distance_mm` becomes `"6 mm"` (Appendix B, section 3).
+- **Units in field names.** A length field ends in `_mm` and an angle in `_deg`, points included (`from_mm`, `at_mm`). A value is a number in that unit, or an expression with units such as `{"expr": "rail_h"}` (F-102, NF-21). The core writes it into the feature graph as a quantity with units under the name without the suffix: a `6` in `distance_mm` becomes `"distance": "6 mm"` (Appendix B, section 3). Integer fields are counts and are named as counts.
+- **Bounds.** A radius, distance, thickness, spacing, diameter or depth is above zero. An angle of a revolve or a polar pattern lies above 0 and at most 360 degrees. The schema checks numbers, and the core checks an expression's resolved value against the same bounds (`INVALID_INPUT`).
 - **What a feature tool takes.** A tool that adds a feature takes the part, the feature's `id`, and `intent`: one sentence on why the feature exists. The core stores the sentence in `intent.jsonl` and writes its id into the graph (F-207).
 - **References by name.** A reference is a face name or alias, an edge named by its two faces, a plane or an axis, as in Appendix B, section 5.2. A tool never takes a face index (F-106).
-- **No fit-critical numbers.** `add_hole` takes a kind and a size, and the rules engine takes the diameter and depth from the part's fit table in `targets.lock`. Only a `plain` hole takes a diameter (AD-04, AD-13, F-503).
+- **No fit-critical numbers.** `add_hole` takes a kind and a size, and the rules engine takes the diameter from the part's fit table in `targets.lock`. For heat inserts, tapped holes, captive nuts and bearing seats it takes the depth too, and the tool refuses a `depth_mm`. Only a `plain` hole takes a diameter, and only `plain` and `clearance` holes take a depth (AD-04, AD-13, F-503). A tool like this is marked `fit_critical`.
+- **Edits keep the rules.** `set_feature` merges its `set` into the feature's current inputs and validates the result against the add tool's input schema. Every rule of the add tool holds for edits too.
 
 ### 2.2 Results
 
@@ -53,7 +55,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 
 - **By phase.** Clarify and Plan offer only `read` tools, `ask_questions` and `submit_plan` among them. Act adds the `propose` and `io` tools (architecture, "Agent phases").
 - **`confirm`** tools wait for the user's click.
-- **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904). `start_print` (R3) stays out of reach (F-810).
+- **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904). `start_print` (R2) stays out of reach (F-810).
 - **After outside text.** Once a turn has read text from outside, every `io` tool and every settings change needs a click. The tool gate enforces this, not the catalogue (NF-12).
 
 ### 2.4 Not tools
@@ -69,7 +71,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | The server ran free Python, and a failed script came back as text, not as an error | Every input is typed, and every error is one of the fixed codes |
 | The model picked a hole's diameter itself | A fit-critical size is never an input |
 | Faces had no stable names | Every reference is a name from Appendix B |
-| It offered 47 tools at once | Each phase offers only its own tools, and R1 has the 40 below |
+| It offered 47 tools at once (spike notes on ACW-13) | Each phase offers only its own tools, and R1 has the 40 below |
 
 ## 3. Catalogue
 
@@ -114,7 +116,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `add_hole@1` | yes | propose | safe | Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter and depth from the part's fit table in targets.lock (AD-04, AD-13). Only a plain hole takes a diameter. | F-503, F-501, F-101 |
+| `add_hole@1` | yes | propose | safe | Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter from the part's fit table in targets.lock, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter. | F-503, F-501, F-101 |
 | `check_printability@1` | yes | read | safe | R1 print checks against the part's target: overhangs, minimum wall and smallest feature against the nozzle (F-504), and the fit in the usable build volume (F-802). | F-504, F-802, F-801 |
 | `add_pin@1` |  | propose | safe | A pin by size and fit class; sizes from targets.lock. | F-503 |
 | `add_snap_fit@1` |  | propose | safe | A cantilever snap fit; strain limits from the material. | F-503 |
