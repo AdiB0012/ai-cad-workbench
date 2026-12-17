@@ -1,0 +1,34 @@
+//! Project files on disk (F-100, NF-22).
+//!
+//! A project is a folder of text files that works with git (spec section 5):
+//!
+//! ```text
+//! project.toml    name, units, scale, default target, schema version
+//! params.toml     named parameters and their expressions
+//! targets.lock    the fit table, material and printer profile the project builds with
+//! parts/          one <part>.feat.json per part, and its generated <part>.py
+//! intent.jsonl    design intent, one record per line
+//! prints.jsonl    print records and fit feedback, one per line
+//! checks/         latest check results
+//! logs/agent/     tool-call log per session
+//! exports/        STEP, STL, 3MF
+//! .acw/           journal and project lock; not versioned
+//! .cache/         meshes, solids and renders; safe to delete; not versioned
+//! ```
+//!
+//! Every file is written in a stable key order and pretty-printed, so a git
+//! diff shows only what changed. Every save writes a temporary file and
+//! renames it over the old one, so a crash cannot leave half a file. Every
+//! file carries `schema_version`; [`migrate`] brings older files forward.
+//!
+//! This crate reads and writes the files. What the values mean, such as
+//! whether a parameter's expression is valid, is checked in `acw-core`.
+
+pub mod error;
+pub mod files;
+pub mod layout;
+pub mod migrate;
+pub mod project;
+
+pub use error::Error;
+pub use project::{Manifest, Params, Project};
