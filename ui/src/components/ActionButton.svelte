@@ -1,0 +1,42 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import { getContext } from 'svelte';
+  import type { Actions } from '../lib/actions';
+  import { t } from '../lib/i18n/index.svelte';
+
+  let {
+    id,
+    variant = 'icon',
+    role,
+    children,
+  }: {
+    /** The registered action this button runs. */
+    id: string;
+    /** `icon`: a square icon button; `text`: a button with a visible label. */
+    variant?: 'icon' | 'text';
+    /** `tab` for a tab in a tab list; `aria-selected` then shows the state. */
+    role?: 'tab';
+    children?: Snippet;
+  } = $props();
+
+  const actions = getContext<Actions>('actions');
+  const action = $derived(actions.get(id));
+  const label = $derived(t(action.label()));
+  const enabled = $derived(action.enabled?.() ?? true);
+  const pressed = $derived(action.pressed?.());
+</script>
+
+<button
+  type="button"
+  class={variant === 'icon' ? 'ib' : 'tb'}
+  data-action={id}
+  {role}
+  aria-label={variant === 'icon' ? label : undefined}
+  title={variant === 'icon' ? label : undefined}
+  aria-pressed={role === 'tab' ? undefined : pressed}
+  aria-selected={role === 'tab' ? (pressed ?? false) : undefined}
+  disabled={!enabled}
+  onclick={() => actions.run(id)}
+>
+  {#if children}{@render children()}{:else}{label}{/if}
+</button>

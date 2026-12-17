@@ -1,0 +1,127 @@
+/* Design tokens from the mockups: light and dark themes. */
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f4f4f5;
+  --panel: #ffffff;
+  --sunken: #f1f1f3;
+  --hover: #f4f4f5;
+  --viewport: #ececee;
+  --border: #e4e4e7;
+  --divider: #efeff1;
+  --input-border: #d4d4d8;
+  --text: #18181b;
+  --muted: #62626b;
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-fill: #2563eb;
+  --accent-soft: #eff4ff;
+  --on-accent: #ffffff;
+  --primary-bg: #18181b;
+  --primary-fg: #ffffff;
+  --ok: #16a34a;
+  --warn: #d97706;
+  --bad: #dc2626;
+  --shadow: rgba(24, 24, 27, 0.08);
+  --grid: #d9d9de;
+  --edge: #8a8a93;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0c0c0d;
+  --panel: #151517;
+  --sunken: #1e1e21;
+  --hover: #1e1e21;
+  --viewport: #101012;
+  --border: #27272a;
+  --divider: #1f1f22;
+  --input-border: #3a3a40;
+  --text: #ededef;
+  --muted: #a1a1aa;
+  --accent: #6b9bff;
+  --accent-hover: #93b4ff;
+  --accent-fill: #3b6fe6;
+  --accent-soft: #18213a;
+  --on-accent: #ffffff;
+  --primary-bg: #ededef;
+  --primary-fg: #151517;
+  --ok: #22c55e;
+  --warn: #f59e0b;
+  --bad: #ef4444;
+  --shadow: rgba(0, 0, 0, 0.5);
+  --grid: #232327;
+  --edge: #6b6b74;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+canvas:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Icon button. */
+.ib {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 0;
+  background: none;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+/* Text button. */
+.tb {
+  border: 0;
+  background: none;
+  border-radius: 6px;
+  padding: 5px 10px;
+}
+
+.ib:hover:not(:disabled),
+.tb:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.ib[aria-pressed='true'] {
+  color: var(--text);
+}
