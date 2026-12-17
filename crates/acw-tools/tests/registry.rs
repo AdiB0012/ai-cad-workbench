@@ -24,7 +24,8 @@ struct Recorder {
 impl Executor for Recorder {
     fn run(&self, call: &Call, _ctx: &Context) -> Result<Outcome, ToolError> {
         self.calls.borrow_mut().push(call.clone());
-        let mut outcome = Outcome::measured(&json!({ "value_resolved": 3.0 }));
+        let mut outcome =
+            Outcome::measured(&json!({ "value_resolved": 3.0, "unit": "mm", "used_by": [] }));
         outcome.affected = vec!["rear".into(), "chassis".into(), "rear".into()];
         outcome
             .warnings
@@ -75,7 +76,7 @@ fn a_valid_call_reaches_the_executor_typed() {
     let registry = Registry::new();
     let recorder = Recorder::default();
     let input = json!({ "name": "floor_t", "value": "3 mm" });
-    let envelope = registry.call(&Context::user(), "set_parameter", &input, false, &recorder);
+    let envelope = registry.call(&Context::user(), "set_parameter", &input, None, &recorder);
     assert!(envelope.ok, "{envelope:?}");
     let calls = recorder.calls.borrow();
     let Call::SetParameter(SetParameterInput { name, value, .. }) = &calls[0] else {
@@ -90,7 +91,7 @@ fn a_valid_call_reaches_the_executor_typed() {
         json!({
             "ok": true,
             "change": null,
-            "measure": { "value_resolved": 3.0 },
+            "measure": { "value_resolved": 3.0, "unit": "mm", "used_by": [] },
             "warnings": [{ "code": "FIT_UNCALIBRATED", "part": "chassis" }],
             "affected": ["chassis", "rear"]
         })
@@ -103,7 +104,7 @@ fn an_invalid_input_never_reaches_the_executor() {
     let recorder = Recorder::default();
     let mut input = extrude();
     input["distance_mm"] = json!(0);
-    let envelope = registry.call(&Context::user(), "add_extrude", &input, false, &recorder);
+    let envelope = registry.call(&Context::user(), "add_extrude", &input, None, &recorder);
     assert!(!envelope.ok);
     assert!(recorder.calls.borrow().is_empty());
     let err = envelope.error.unwrap();
@@ -115,6 +116,26 @@ fn an_invalid_input_never_reaches_the_executor() {
     assert_eq!(err.field.as_deref(), Some("distance_mm"));
     assert!(err.message.contains("must be above 0"), "{}", err.message);
     assert_eq!(envelope.affected, ["chassis"]);
+}
+
+#[test]
+fn a_missing_field_is_named() {
+    let registry = Registry::new();
+    let err = error_of(registry.check(
+        &Context::user(),
+        "add_hole",
+        &json!({ "part": "c", "id": "h" }),
+    ));
+    assert_eq!(err.field.as_deref(), Some("intent"));
+    assert!(err.message.contains("missing field `intent`"));
+
+    let input = json!({
+        "part": "c", "id": "h", "intent": "M3 inserts for the tray",
+        "on": { "face": "rail.end" }, "at": [{ "id": "a" }],
+        "kind": "heat_insert", "size": "M3"
+    });
+    let err = error_of(registry.check(&Context::user(), "add_hole", &input));
+    assert_eq!(err.field.as_deref(), Some("at[0].at_mm"));
 }
 
 #[test]
@@ -223,6 +244,74 @@ fn plan_and_clarify_offer_only_read_tools() {
     let err = error_of(registry.check(&Context::agent(Phase::Plan), "add_extrude", &extrude()));
     assert_eq!(err.code, ErrorCode::Denied);
     assert_eq!(err.tool.as_deref(), Some("add_extrude@1"));
+
+    // An agent without a phase fails closed; an MCP client has no phases
+    // and gets the full list, its changes staged like the agent's (F-902).
+    let no_phase = Context {
+        actor: Actor::Agent,
+        phase: None,
+        read_outside_text: false,
+    };
+    assert_eq!(ids(&no_phase), ["get_model_summary@1"]);
+    assert_eq!(ids(&Context::mcp_client()).len(), 4);
+}
+
+/// A change from a tool that does not propose is dropped, and measurements
+/// of the wrong shape are dropped too, each with a warning.
+#[test]
+fn an_outcome_is_held_to_its_tool() {
+    struct Sloppy;
+    impl Executor for Sloppy {
+        fn run(&self, _call: &Call, _ctx: &Context) -> Result<Outcome, ToolError> {
+            let mut outcome = Outcome::measured(&json!({ "parts": "none" }));
+            outcome.change = Some(json!({ "ops": [] }));
+            Ok(outcome)
+        }
+    }
+    let registry = Registry::new();
+    let envelope = registry.call(
+        &Context::user(),
+        "get_model_summary",
+        &json!({}),
+        None,
+        &Sloppy,
+    );
+    assert!(envelope.ok);
+    assert_eq!(envelope.change, None);
+    assert!(envelope.measure.is_empty());
+    let codes: Vec<&str> = envelope.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["CHANGE_DROPPED", "MEASURE_INVALID"]);
+
+    // The conformance check executor tests use.
+    let wrong_code = registry.call(
+        &Context::user(),
+        "get_model_summary",
+        &json!({}),
+        None,
+        &Failing,
+    );
+    let err = registry
+        .conforms("get_model_summary", &wrong_code)
+        .unwrap_err();
+    assert!(err.contains("KERNEL_FAILED"), "{err}");
+    let fine = registry.call(&Context::user(), "add_extrude", &extrude(), None, &Failing);
+    assert_eq!(registry.conforms("add_extrude", &fine), Ok(()));
+}
+
+#[test]
+fn dispatch_asks_the_gate_again_and_keeps_the_actor() {
+    let registry = Registry::new();
+    let recorder = Recorder::default();
+    let checked = registry
+        .check(&Context::agent(Phase::Act), "add_extrude", &extrude())
+        .unwrap();
+    // A plan-phase dispatch of an act-phase check is refused.
+    let later = registry.dispatch(&checked, &Context::agent(Phase::Plan), None, &recorder);
+    assert_eq!(later.error.unwrap().code, ErrorCode::Denied);
+    // Another actor cannot run it.
+    let other = registry.dispatch(&checked, &Context::user(), None, &recorder);
+    assert_eq!(other.error.unwrap().code, ErrorCode::Denied);
+    assert!(recorder.calls.borrow().is_empty());
 }
 
 #[test]
@@ -233,7 +322,7 @@ fn every_actor_goes_through_the_same_checks() {
     for actor in [Actor::User, Actor::Agent, Actor::Script, Actor::McpClient] {
         let ctx = Context {
             actor,
-            phase: None,
+            phase: Some(Phase::Act),
             read_outside_text: false,
         };
         let err = error_of(registry.check(&ctx, "add_extrude", &input));
@@ -244,7 +333,7 @@ fn every_actor_goes_through_the_same_checks() {
 #[test]
 fn an_executor_error_names_the_tool_and_keeps_three_fixes() {
     let registry = Registry::new();
-    let envelope = registry.call(&Context::user(), "add_extrude", &extrude(), false, &Failing);
+    let envelope = registry.call(&Context::user(), "add_extrude", &extrude(), None, &Failing);
     assert!(!envelope.ok);
     let err = envelope.error.unwrap();
     assert_eq!(err.tool.as_deref(), Some("add_extrude@1"));
@@ -264,15 +353,44 @@ fn the_checked_input_is_stored_in_a_stable_form() {
     let checked = registry
         .check(&Context::user(), "add_extrude", &input)
         .unwrap();
-    let Call::AddExtrude(typed) = &checked.call else {
+    let Call::AddExtrude(typed) = checked.call() else {
         panic!();
     };
     assert_eq!(typed.distance_mm.0, Quantity::Expr("rail_h".into()));
-    // The action log stores the checked input; it reads back the same.
-    let again = registry
-        .check(&Context::user(), "add_extrude", &checked.call.input())
-        .unwrap();
-    assert_eq!(again.call, checked.call);
+}
+
+/// The action log stores the checked input (`Call::input`); every tool's
+/// example and the inputs with special forms read back to the same call.
+#[test]
+fn every_checked_input_reads_back_the_same() {
+    let registry = Registry::new();
+    let mut inputs: Vec<(String, Value)> = registry
+        .entries()
+        .map(|entry| (entry.spec.id(), entry.example().input))
+        .collect();
+    let hole = |extra: Value| {
+        let mut input = json!({
+            "part": "chassis", "id": "h", "intent": "Clearance holes for M3",
+            "on": { "face": "rail.end", "expect": "all" },
+            "at": [{ "id": "a", "at_mm": [-0.0, { "expr": "w / 2" }] }],
+            "kind": "clearance", "size": "M3"
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            input[k] = v.clone();
+        }
+        ("add_hole@1".to_string(), input)
+    };
+    inputs.push(hole(json!({ "depth_mm": "through" })));
+    inputs.push(hole(json!({ "depth_mm": 4.5 })));
+    inputs.push(hole(json!({ "depth_mm": { "expr": "t" } })));
+    inputs.push(hole(json!({ "at": { "sketch": "hole_points" } })));
+    for (tool, input) in inputs {
+        let first = registry.check(&Context::user(), &tool, &input).unwrap();
+        let stored = first.call().input();
+        let again = registry.check(&Context::user(), &tool, &stored);
+        assert!(again.is_ok(), "{tool}: {stored} -> {again:?}");
+        assert_eq!(again.unwrap().call(), first.call(), "{tool}");
+    }
 }
 
 /// NF-04: tool-call overhead without geometry work is under 50 ms.
@@ -290,34 +408,10 @@ fn call_overhead_is_far_below_50_ms() {
     let runs = 2_000;
     let start = Instant::now();
     for _ in 0..runs {
-        let envelope = registry.call(&ctx, "add_hole", &input, false, &executor);
+        let envelope = registry.call(&ctx, "add_hole", &input, None, &executor);
         assert!(envelope.ok);
     }
     let per_call = start.elapsed() / runs;
     println!("NF-04: registry overhead per call: {per_call:?}");
     assert!(per_call.as_millis() < 50, "{per_call:?}");
-}
-
-/// A tool that waits for the user is refused until the call says the user
-/// clicked. No catalogue tool in this build is `confirm`, so the gate's
-/// unit tests cover that path; here the registry refuses a call whose
-/// checked form says it waits.
-#[test]
-fn a_waiting_call_needs_the_users_click() {
-    let registry = Registry::new();
-    let recorder = Recorder::default();
-    let mut checked = registry
-        .check(
-            &Context::user(),
-            "set_parameter",
-            &json!({ "name": "a", "value": "1 mm" }),
-        )
-        .unwrap();
-    checked.confirm = Some(acw_tools::policy::Confirm::Risky);
-    let refused = registry.dispatch(&checked, false, &recorder);
-    assert_eq!(refused.error.unwrap().code, ErrorCode::Denied);
-    assert!(recorder.calls.borrow().is_empty());
-    let done = registry.dispatch(&checked, true, &recorder);
-    assert!(done.ok);
-    assert_eq!(recorder.calls.borrow().len(), 1);
 }

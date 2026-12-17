@@ -53,6 +53,7 @@ pub struct Context {
 }
 
 impl Context {
+    /// A hand edit in the UI.
     pub fn user() -> Self {
         Self {
             actor: Actor::User,
@@ -61,10 +62,20 @@ impl Context {
         }
     }
 
+    /// The in-app agent in a phase of its turn.
     pub fn agent(phase: Phase) -> Self {
         Self {
             actor: Actor::Agent,
             phase: Some(phase),
+            read_outside_text: false,
+        }
+    }
+
+    /// An outside model through the MCP server. It has no phases.
+    pub fn mcp_client() -> Self {
+        Self {
+            actor: Actor::McpClient,
+            phase: None,
             read_outside_text: false,
         }
     }
@@ -86,10 +97,17 @@ pub fn offered(spec: &ToolSpec, ctx: &Context) -> bool {
     if spec.risk == Risk::NeverAi && ctx.actor.is_model() {
         return false;
     }
-    match ctx.phase {
+    match (ctx.actor, ctx.phase) {
         // Clarify and Plan offer only read tools; Act adds the rest.
-        Some(Phase::Clarify | Phase::Plan) => spec.effect == Effect::Read,
-        Some(Phase::Act) | None => true,
+        (_, Some(Phase::Clarify | Phase::Plan)) => spec.effect == Effect::Read,
+        (_, Some(Phase::Act)) => true,
+        // The in-app agent always works in a phase; without one it gets
+        // the narrowest list.
+        (Actor::Agent, None) => spec.effect == Effect::Read,
+        // The user, scripts and MCP clients work outside the agent's
+        // phases. Their changes are staged and previewed like the agent's
+        // (F-902); risk and NF-12 still apply below.
+        (Actor::User | Actor::Script | Actor::McpClient, None) => true,
     }
 }
 
@@ -103,13 +121,14 @@ pub fn gate(spec: &ToolSpec, ctx: &Context) -> Result<Option<Confirm>, ToolError
         )));
     }
     if !offered(spec, ctx) {
+        let phase = match ctx.phase {
+            Some(Phase::Clarify) => "the clarify phase offers",
+            Some(Phase::Plan) => "the plan phase offers",
+            _ => "an agent outside a phase gets",
+        };
         return Err(ToolError::denied(format!(
-            "{} changes the model; the {} phase offers only read tools",
-            spec.id(),
-            match ctx.phase {
-                Some(Phase::Clarify) => "clarify",
-                _ => "plan",
-            }
+            "{} is not a read tool; {phase} only read tools",
+            spec.id()
         )));
     }
     if spec.risk == Risk::Confirm {
@@ -147,10 +166,11 @@ mod tests {
     const EXPORT: ToolSpec = spec("export", Effect::Io, Risk::Safe);
     const SUMMARY: ToolSpec = spec("get_model_summary", Effect::Read, Risk::Safe);
 
+    /// The agent in its act phase; every other actor outside phases.
     fn ctx(actor: Actor, read_outside_text: bool) -> Context {
         Context {
             actor,
-            phase: None,
+            phase: (actor == Actor::Agent).then_some(Phase::Act),
             read_outside_text,
         }
     }
@@ -202,6 +222,14 @@ mod tests {
         assert!(!offered(&EXPORT, &plan));
         let err = gate(&DELETE_PART, &Context::agent(Phase::Clarify)).unwrap_err();
         assert!(err.message.contains("clarify phase"), "{}", err.message);
+        let lost = Context {
+            actor: Actor::Agent,
+            phase: None,
+            read_outside_text: false,
+        };
+        assert!(offered(&SUMMARY, &lost));
+        assert!(!offered(&EXPORT, &lost));
+        assert!(offered(&EXPORT, &Context::mcp_client()));
         assert!(offered(&EXPORT, &Context::agent(Phase::Act)));
     }
 }

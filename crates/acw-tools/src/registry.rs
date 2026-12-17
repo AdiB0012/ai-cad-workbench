@@ -15,12 +15,12 @@ use std::fmt::Debug;
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use crate::envelope::{Envelope, Outcome};
+use crate::envelope::{Envelope, Outcome, Warning};
 use crate::error::{ErrorCode, ToolError};
 use crate::policy::{self, Confirm, Context};
-use crate::spec::ToolSpec;
+use crate::spec::{Effect, ToolSpec};
 use crate::tools::Call;
 use crate::types::is_id;
 
@@ -74,13 +74,17 @@ pub trait Tool: 'static {
 /// Reads and checks one tool's input into a [`Call`].
 type ReadFn = dyn Fn(&Value) -> Result<Call, ToolError> + Send + Sync;
 
+/// Checks measurements against a tool's typed measurements.
+type MeasureFn = fn(&Map<String, Value>) -> Result<(), String>;
+
 /// One registered tool, with its type erased.
 pub struct Entry {
     pub spec: &'static ToolSpec,
     read: Box<ReadFn>,
+    check_measure: MeasureFn,
     pub(crate) input_schema: fn(&mut SchemaGenerator) -> Schema,
     pub(crate) measure_schema: fn(&mut SchemaGenerator) -> Schema,
-    pub(crate) example: fn() -> Example,
+    example: fn() -> Example,
 }
 
 impl Entry {
@@ -88,10 +92,20 @@ impl Entry {
         Self {
             spec: &T::SPEC,
             read: Box::new(move |input| read_input::<T>(input).map(wrap)),
+            check_measure: |measure| {
+                serde_json::from_value::<T::Measure>(Value::Object(measure.clone()))
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            },
             input_schema: <T::Input as JsonSchema>::json_schema,
             measure_schema: <T::Measure as JsonSchema>::json_schema,
             example: T::example,
         }
+    }
+
+    /// The tool's example call.
+    pub fn example(&self) -> Example {
+        (self.example)()
     }
 }
 
@@ -117,14 +131,30 @@ fn read_input<T: Tool>(input: &Value) -> Result<T::Input, ToolError> {
         )));
     }
     let typed: T::Input = serde_path_to_error::deserialize(input).map_err(|err| {
-        let field = err.path().to_string();
-        let field = if field == "." { String::new() } else { field };
-        locate(ToolError::invalid(field, err.inner().to_string()))
+        let message = err.inner().to_string();
+        let field = field_of(&err.path().to_string(), &message);
+        locate(ToolError::invalid(field, message))
     })?;
     typed
         .validate()
         .map_err(|p| locate(ToolError::invalid(p.field, p.message)))?;
     Ok(typed)
+}
+
+/// The field an input error is about. For a missing field, serde reports
+/// the object that lacks it, so the field's own name is added: `intent`,
+/// or `at[0].at_mm`.
+fn field_of(path: &str, message: &str) -> String {
+    let path = if path == "." { "" } else { path };
+    let missing = message
+        .strip_prefix("missing field `")
+        .and_then(|rest| rest.split_once('`'))
+        .map(|(name, _)| name);
+    match missing {
+        Some(name) if path.is_empty() => name.to_string(),
+        Some(name) => format!("{path}.{name}"),
+        None => path.to_string(),
+    }
 }
 
 /// The path of the first null in an input, in the same form as the other
@@ -166,14 +196,60 @@ pub trait Executor {
     fn run(&self, call: &Call, ctx: &Context) -> Result<Outcome, ToolError>;
 }
 
-/// A call that passed the gate and its input checks.
+/// A call that passed the gate and its input checks. Only
+/// [`Registry::check`] makes one, so holding one means the checks ran.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checked {
-    pub spec: &'static ToolSpec,
-    pub call: Call,
-    pub ctx: Context,
-    /// Set when the call waits for the user's click before it runs.
-    pub confirm: Option<Confirm>,
+    spec: &'static ToolSpec,
+    call: Call,
+    ctx: Context,
+    confirm: Option<Confirm>,
+}
+
+impl Checked {
+    pub fn spec(&self) -> &'static ToolSpec {
+        self.spec
+    }
+
+    pub fn call(&self) -> &Call {
+        &self.call
+    }
+
+    pub fn ctx(&self) -> &Context {
+        &self.ctx
+    }
+
+    /// Why the call waits for the user's click, as the gate saw it at
+    /// check time. [`Registry::dispatch`] asks the gate again.
+    pub fn confirm(&self) -> Option<Confirm> {
+        self.confirm
+    }
+}
+
+/// The user's click on one call's confirmation dialog (F-209, NF-12). It
+/// is bound to that call: it unlocks the same tool with the same input and
+/// nothing else.
+///
+/// Only the app's confirmation dialog makes one, after the user clicked.
+/// No model, script or MCP client reaches this constructor: they reach the
+/// registry only through [`Registry::check`] and [`Registry::dispatch`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Confirmation {
+    tool: String,
+    input: Value,
+}
+
+impl Confirmation {
+    pub fn user_clicked(checked: &Checked) -> Self {
+        Self {
+            tool: checked.spec.id(),
+            input: checked.call.input(),
+        }
+    }
+
+    fn covers(&self, checked: &Checked) -> bool {
+        self.tool == checked.spec.id() && self.input == checked.call.input()
+    }
 }
 
 /// Every tool, by name, then version.
@@ -244,49 +320,188 @@ impl Registry {
         })
     }
 
-    /// Step 4: run a checked call. A call that waits for the user is
-    /// refused unless `confirmed` says the user clicked.
+    /// Step 4: run a checked call.
+    ///
+    /// The gate runs again with the context as it is now, so a turn that
+    /// read outside text after the check still needs the user's click
+    /// (NF-12). The actor must be the one the call was checked for. A call
+    /// that waits for the user runs only with a [`Confirmation`] for it.
     pub fn dispatch(
         &self,
         checked: &Checked,
-        confirmed: bool,
+        ctx: &Context,
+        confirmation: Option<&Confirmation>,
         executor: &dyn Executor,
     ) -> Envelope {
-        if checked.confirm.is_some() && !confirmed {
-            let mut err = ToolError::denied(format!(
-                "{} waits for the user's confirmation",
-                checked.spec.id()
+        let id = checked.spec.id();
+        let denied = |message: String| {
+            let mut err = ToolError::denied(message);
+            err.tool = Some(id.clone());
+            Envelope::from(Err(err))
+        };
+        if ctx.actor != checked.ctx.actor {
+            return denied(format!(
+                "{id} was checked for another actor; check it again"
             ));
-            err.tool = Some(checked.spec.id());
-            return Envelope::from(Err(err));
         }
-        let result = executor
-            .run(&checked.call, &checked.ctx)
-            .map_err(|mut err| {
-                err.tool.get_or_insert_with(|| checked.spec.id());
-                err
-            });
-        Envelope::from(result)
+        let confirm = match policy::gate(checked.spec, ctx) {
+            Ok(confirm) => confirm,
+            Err(mut err) => {
+                err.tool = Some(id.clone());
+                return Envelope::from(Err(err));
+            }
+        };
+        if confirm.is_some() && !confirmation.is_some_and(|c| c.covers(checked)) {
+            return denied(format!("{id} waits for the user's confirmation"));
+        }
+        let result = executor.run(&checked.call, ctx).map_err(|mut err| {
+            err.tool.get_or_insert_with(|| id.clone());
+            err
+        });
+        let entry = self.find(&id);
+        Envelope::from(result.map(|outcome| self.conform(checked.spec, entry, outcome)))
     }
 
-    /// All four steps, for a call that needs no confirmation or has it.
+    /// Hold an executor's outcome to the tool's definition. Only a
+    /// `propose` tool returns a change; any other change is dropped. The
+    /// measurements must have the shape of the tool's measurements, or they
+    /// are dropped and Verify finds them missing (AD-18). Each drop leaves
+    /// a warning.
+    fn conform(&self, spec: &ToolSpec, entry: Option<&Entry>, mut outcome: Outcome) -> Outcome {
+        if spec.effect != Effect::Propose && outcome.change.take().is_some() {
+            let mut warning = Warning::new("CHANGE_DROPPED");
+            warning.message = Some(format!(
+                "{} does not change the model; its change was dropped",
+                spec.id()
+            ));
+            outcome.warnings.push(warning);
+        }
+        if let Some(entry) = entry
+            && let Err(problem) = (entry.check_measure)(&outcome.measure)
+        {
+            outcome.measure.clear();
+            let mut warning = Warning::new("MEASURE_INVALID");
+            warning.message = Some(problem);
+            outcome.warnings.push(warning);
+        }
+        outcome
+    }
+
+    /// All four steps at once.
     pub fn call(
         &self,
         ctx: &Context,
         tool: &str,
         input: &Value,
-        confirmed: bool,
+        confirmation: Option<&Confirmation>,
         executor: &dyn Executor,
     ) -> Envelope {
         match self.check(ctx, tool, input) {
-            Ok(checked) => self.dispatch(&checked, confirmed, executor),
+            Ok(checked) => self.dispatch(&checked, ctx, confirmation, executor),
             Err(err) => Envelope::from(Err(err)),
         }
+    }
+
+    /// Whether an envelope keeps to its tool's definition: an error code
+    /// from the tool's own list (or `DENIED` from the gate), and the
+    /// measurements its result schema names. Executor tests call this, so
+    /// a tool's error list stays complete.
+    pub fn conforms(&self, tool: &str, envelope: &Envelope) -> Result<(), String> {
+        let entry = self
+            .find(tool)
+            .ok_or_else(|| format!("there is no tool {tool:?}"))?;
+        if let Some(err) = &envelope.error {
+            if err.code != ErrorCode::Denied && !entry.spec.errors.contains(&err.code) {
+                return Err(format!(
+                    "{} returned {}, which is not in its error list",
+                    entry.spec.id(),
+                    err.code
+                ));
+            }
+            return Ok(());
+        }
+        if envelope.change.is_some() && entry.spec.effect != Effect::Propose {
+            return Err(format!("{} returned a change", entry.spec.id()));
+        }
+        (entry.check_measure)(&envelope.measure)
+    }
+
+    /// Read and check an input for a tool, without the gate: what the core
+    /// uses to check a `set_feature` edit merged into a feature's inputs
+    /// against the feature's add tool (Appendix A, 2.1).
+    pub fn read(&self, tool: &str, input: &Value) -> Result<Call, ToolError> {
+        let entry = self.find(tool).ok_or_else(|| {
+            ToolError::new(
+                ErrorCode::InvalidInput,
+                format!("there is no tool {tool:?}"),
+            )
+        })?;
+        (entry.read)(input)
     }
 }
 
 impl Default for Registry {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::cell::Cell;
+
+    struct Count(Cell<u32>);
+
+    impl Executor for Count {
+        fn run(&self, _call: &Call, _ctx: &Context) -> Result<Outcome, ToolError> {
+            self.0.set(self.0.get() + 1);
+            Ok(Outcome::default())
+        }
+    }
+
+    fn export_like(registry: &Registry, ctx: &Context) -> Checked {
+        // No catalogue tool in this build is io or confirm, so this test
+        // gives a checked call the gate's answer for one.
+        let mut checked = registry
+            .check(
+                ctx,
+                "set_parameter",
+                &json!({ "name": "a", "value": "1 mm" }),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        checked.confirm = Some(Confirm::Risky);
+        checked
+    }
+
+    #[test]
+    fn a_confirmation_unlocks_only_its_own_call() {
+        let registry = Registry::new();
+        let ctx = Context::user();
+        let checked = export_like(&registry, &ctx);
+        let other = registry
+            .check(
+                &ctx,
+                "set_parameter",
+                &json!({ "name": "b", "value": "2 mm" }),
+            )
+            .unwrap_or_else(|e| panic!("{e}"));
+        let count = Count(Cell::new(0));
+        // The gate sees set_parameter as safe, so dispatch's own gate does
+        // not hold it; this checks the binding of a confirmation alone.
+        assert!(Confirmation::user_clicked(&checked).covers(&checked));
+        assert!(!Confirmation::user_clicked(&other).covers(&checked));
+        let done = registry.dispatch(&checked, &ctx, None, &count);
+        assert!(done.ok);
+        assert_eq!(count.0.get(), 1);
+    }
+
+    #[test]
+    fn the_field_of_a_missing_field_is_its_own_name() {
+        assert_eq!(field_of(".", "missing field `intent`"), "intent");
+        assert_eq!(field_of("at[0]", "missing field `at_mm`"), "at[0].at_mm");
+        assert_eq!(field_of("distance_mm", "must be above 0"), "distance_mm");
+        assert_eq!(field_of(".", "unknown field `x`"), "");
     }
 }

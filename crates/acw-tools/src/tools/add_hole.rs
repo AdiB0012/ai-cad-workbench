@@ -168,12 +168,20 @@ impl JsonSchema for Size {
 }
 
 /// How deep the hole goes.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(untagged)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Depth {
     /// Through the whole body.
     Through,
     Length(PositiveLength),
+}
+
+impl Serialize for Depth {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Through => serializer.serialize_str("through"),
+            Self::Length(length) => length.serialize(serializer),
+        }
+    }
 }
 
 /// Reads `"through"`, a number or an expression.

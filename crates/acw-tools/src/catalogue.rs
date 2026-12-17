@@ -26,7 +26,7 @@ pub fn generate(registry: &Registry) -> Value {
         let spec = entry.spec;
         let input = clean((entry.input_schema)(&mut generator));
         let measure = clean((entry.measure_schema)(&mut generator));
-        let example = serde_json::to_value((entry.example)()).unwrap_or_default();
+        let example = serde_json::to_value(entry.example()).unwrap_or_default();
         tools.push(json!({
             "id": spec.id(),
             "name": spec.name,

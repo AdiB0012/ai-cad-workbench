@@ -127,8 +127,10 @@ impl<'de> Visitor<'de> for ValueVisitor {
             }
             expr = Some(map.next_value()?);
         }
+        // Appendix A asks for at least one character; whether the text is
+        // an expression is the core's to say when it resolves it.
         match expr {
-            Some(text) if !text.trim().is_empty() => Ok(Value::Expr(text)),
+            Some(text) if !text.is_empty() => Ok(Value::Expr(text)),
             Some(_) => Err(de::Error::custom("the expression is empty")),
             None => Err(de::Error::custom("missing field `expr`")),
         }

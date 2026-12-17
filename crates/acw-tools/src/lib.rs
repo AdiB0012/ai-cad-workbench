@@ -24,6 +24,6 @@ pub mod types;
 pub use envelope::{Envelope, Outcome, Warning};
 pub use error::{ErrorCode, Fix, ToolError};
 pub use policy::{Actor, Context, Phase};
-pub use registry::{Checked, Executor, Registry, Tool};
+pub use registry::{Checked, Confirmation, Executor, Registry, Tool};
 pub use spec::ToolSpec;
 pub use tools::Call;

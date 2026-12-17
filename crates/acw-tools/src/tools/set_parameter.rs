@@ -28,7 +28,9 @@ impl Expression {
 impl<'de> Deserialize<'de> for Expression {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
-        if text.trim().is_empty() {
+        // Appendix A asks for at least one character; the core's parser
+        // says whether the text is an expression (acw-core).
+        if text.is_empty() {
             return Err(de::Error::custom("the value is empty"));
         }
         Ok(Self(text))
