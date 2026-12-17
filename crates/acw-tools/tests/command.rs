@@ -144,6 +144,7 @@ fn an_ai_turn_and_hand_edits_share_one_log_and_history() {
     );
     let revision = path
         .accept(
+            &Context::user(),
             "Make the base 3 mm thicker",
             AT,
             &mut Sinks {
@@ -272,12 +273,12 @@ fn step_back_drops_the_last_change_only() {
     path.call(&agent, request("get_model_summary", &json!({})), &mut log);
     let plate = json!({ "name": "plate_h", "value": "60 mm" });
     path.call(&agent, request("set_parameter", &plate), &mut log);
-    path.step_back(AT, &mut log).unwrap();
+    path.step_back(&agent, AT, &mut log).unwrap();
     let view = path.transactions().view();
     assert_eq!(view.params().source("plate_h"), Some("50 mm"));
     assert_eq!(view.params().source("base_t"), Some("7 mm"));
-    path.step_back(AT, &mut log).unwrap();
-    assert!(path.step_back(AT, &mut log).is_err());
+    path.step_back(&agent, AT, &mut log).unwrap();
+    assert!(path.step_back(&agent, AT, &mut log).is_err());
     assert!(matches!(log.events.last(), Some(Event::StepBack { .. })));
 }
 
@@ -303,7 +304,7 @@ fn a_turn_belongs_to_its_caller() {
     assert!(err.message.contains("another caller"), "{}", err.message);
     assert!(path.begin(&mcp, 128, AT, &mut log).is_err());
     // The user's own edits open no workspace.
-    path.reject(AT, &mut log).unwrap();
+    path.reject(&agent, AT, &mut log).unwrap();
     assert!(path.begin(&Context::user(), 128, AT, &mut log).is_err());
 }
 
@@ -380,4 +381,185 @@ fn the_summary_warns_about_broken_parameters() {
     let summary = path.call(&agent, request("get_model_summary", &json!({})), &mut log);
     assert_eq!(summary.measure["warnings"][0]["code"], "PARAMETER_ERROR");
     assert_eq!(summary.measure["warnings"][0]["parameter"], "a");
+}
+
+/// NF-12 holds for the rest of a turn once it has read outside text, and
+/// never_ai and confirm keep their meaning through the command path.
+#[test]
+fn outside_text_holds_for_the_rest_of_the_turn() {
+    let mut path = motor_mount();
+    let mut log = MemoryLog::default();
+    let mut agent = Context::agent(Phase::Act);
+    path.begin(&agent, 128, AT, &mut log).unwrap();
+    let export = json!({ "part": "motor_mount", "format": "3mf" });
+    agent.read_outside_text = true;
+    let err = path
+        .call(&agent, request("export", &export), &mut log)
+        .error
+        .unwrap();
+    assert!(
+        err.message.contains("waits for the user's confirmation"),
+        "{}",
+        err.message
+    );
+    // A later call that says nothing of outside text is held all the same.
+    agent.read_outside_text = false;
+    let err = path
+        .call(&agent, request("export", &export), &mut log)
+        .error
+        .unwrap();
+    assert!(
+        err.message.contains("waits for the user's confirmation"),
+        "{}",
+        err.message
+    );
+    // With the user's click the gate lets it through to its executor.
+    let checked = path
+        .registry()
+        .check(
+            &Context {
+                read_outside_text: true,
+                ..agent
+            },
+            "export",
+            &export,
+        )
+        .unwrap();
+    let click = acw_tools::Confirmation::user_clicked(&checked);
+    let envelope = path.call(
+        &agent,
+        Request {
+            tool: "export",
+            input: &export,
+            confirmation: Some(&click),
+            at: AT,
+        },
+        &mut log,
+    );
+    assert!(envelope.error.unwrap().message.contains("no executor"));
+}
+
+/// Nothing reaches the saved model until the user accepts the preview.
+#[test]
+fn only_the_user_accepts_a_turn() {
+    let mut path = motor_mount();
+    let (mut journal, mut log) = (Log::default(), MemoryLog::default());
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 128, AT, &mut log).unwrap();
+    let input = base_input("7 mm");
+    path.call(&agent, request("set_parameter", &input), &mut log);
+    let mut sinks = Sinks {
+        journal: &mut journal,
+        log: &mut log,
+    };
+    let err = path.accept(&agent, "Mine", AT, &mut sinks).unwrap_err();
+    assert!(
+        err.message.contains("only the user accepts"),
+        "{}",
+        err.message
+    );
+    // Another model can neither accept nor drop it, nor step it back.
+    let mcp = Context::mcp_client();
+    assert!(path.accept(&mcp, "Theirs", AT, &mut sinks).is_err());
+    assert!(path.reject(&mcp, AT, sinks.log).is_err());
+    assert!(path.step_back(&mcp, AT, sinks.log).is_err());
+    assert!(path.transactions().is_staging());
+    // The user accepts; the event says so.
+    assert_eq!(
+        path.accept(&Context::user(), "Thicker", AT, &mut sinks)
+            .unwrap(),
+        Some(129)
+    );
+    assert!(matches!(
+        log.events.last(),
+        Some(Event::Accept {
+            by: Actor::User,
+            ..
+        })
+    ));
+}
+
+/// The intent's time is in what the caller gets back and in the log, the
+/// same as in the journal.
+#[test]
+fn the_envelope_and_log_carry_the_stamped_intent() {
+    let mut path = motor_mount();
+    let (mut journal, mut log) = (Log::default(), MemoryLog::default());
+    let input = base_input("7 mm");
+    let envelope = path.hand(
+        request("set_parameter", &input),
+        "Base",
+        128,
+        &mut Sinks {
+            journal: &mut journal,
+            log: &mut log,
+        },
+    );
+    let stamped = &envelope.change.as_ref().unwrap()["intents"]["parameter.base_t"]["at"];
+    assert_eq!(stamped, AT);
+    let Event::Edit { result, .. } = &log.events[0] else {
+        panic!()
+    };
+    assert_eq!(result["change"]["intents"]["parameter.base_t"]["at"], AT);
+    let journalled = journal.0[0].change.intents["parameter.base_t"]
+        .as_ref()
+        .unwrap();
+    assert_eq!(journalled.at, AT);
+}
+
+#[test]
+fn a_bad_parameter_name_is_named_as_the_name() {
+    let mut path = motor_mount();
+    let input = json!({ "name": "mm", "value": "3 mm" });
+    let envelope = path.hand(
+        request("set_parameter", &input),
+        "Bad",
+        128,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    );
+    assert_eq!(envelope.error.unwrap().field.as_deref(), Some("name"));
+}
+
+/// Only quantity fields are read for parameter names: an operation or an
+/// entity id with a parameter's name is not a use of it.
+#[test]
+fn used_by_reads_only_quantities() {
+    let mut state = ProjectState::new();
+    state
+        .apply(&ChangeSet::default().set_parameter("cut", "2 mm").set_part(
+            "p",
+            json!({"features": [
+                {"id": "pocket", "type": "extrude", "operation": "cut", "distance": "3 mm"},
+                {"id": "holes", "type": "hole", "points": [{"id": "cut", "at": ["0 mm", "0 mm"]}]},
+                {"id": "sk", "type": "sketch", "entities": [
+                    {"id": "l", "line": {"from": ["cut", "0 mm"], "to": ["1 mm", "1 mm"]}}
+                ]}
+            ]}),
+        ))
+        .unwrap();
+    let names = std::collections::BTreeSet::from(["cut".to_string()]);
+    assert_eq!(
+        acw_tools::core_executor::features_using(&state, &names),
+        ["p/sk"]
+    );
+}
+
+#[test]
+fn a_summary_of_names_says_they_are_not_there_yet() {
+    let mut path = motor_mount();
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Plan);
+    path.begin(&agent, 128, AT, &mut log).unwrap();
+    let names = json!({ "detail": "names" });
+    let summary = path.call(&agent, request("get_model_summary", &names), &mut log);
+    let codes: Vec<&str> = summary.measure["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|w| w["code"].as_str())
+        .collect();
+    assert_eq!(codes, ["FACE_NAMES_UNAVAILABLE"]);
 }

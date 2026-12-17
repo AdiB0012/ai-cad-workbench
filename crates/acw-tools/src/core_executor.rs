@@ -73,9 +73,14 @@ fn set_parameter(
         );
     }
     let mut after = model.clone();
-    after
-        .apply(&change)
-        .map_err(|e| invalid("value", e.to_string()))?;
+    after.apply(&change).map_err(|e| {
+        let field = if matches!(e, acw_core::Error::BadName { .. }) {
+            "name"
+        } else {
+            "value"
+        };
+        invalid(field, e.to_string())
+    })?;
     let before = model.params().evaluate();
     let evaluation = after.params().evaluate();
     if let Some(err) = evaluation.errors.get(name) {
@@ -116,9 +121,31 @@ fn set_parameter(
     Ok(outcome)
 }
 
-/// The features, as `part/feature`, whose inputs use any of `names`. Feature
-/// inputs are expressions with units (Appendix B); every string in a
-/// feature but its id and intent is read as one, and its names checked.
+/// The feature fields that hold quantities: expressions with units
+/// (Appendix B, `quantity`, `count` and `point`). Only these are read for
+/// parameter names, so an operation such as `cut` or an entity id is never
+/// taken for a parameter of the same name.
+const QUANTITY_FIELDS: [&str; 16] = [
+    "angle",
+    "at",
+    "centre",
+    "count",
+    "d",
+    "depth",
+    "diameter",
+    "distance",
+    "distance2",
+    "from",
+    "offset",
+    "radius",
+    "spacing",
+    "thickness",
+    "through",
+    "to",
+];
+
+/// The features, as `part/feature`, whose quantity fields use any of
+/// `names`, at any depth of the feature.
 pub fn features_using(model: &ProjectState, names: &BTreeSet<String>) -> Vec<String> {
     let mut found = BTreeSet::new();
     for part in model.part_ids() {
@@ -134,13 +161,7 @@ pub fn features_using(model: &ProjectState, names: &BTreeSet<String>) -> Vec<Str
                 continue;
             };
             let mut texts = Vec::new();
-            if let Value::Object(map) = feature {
-                for (key, value) in map {
-                    if key != "id" && key != "intent" {
-                        strings(value, &mut texts);
-                    }
-                }
-            }
+            quantities(feature, &mut texts);
             let uses = texts.iter().any(|text| {
                 acw_core::expr::parse(text)
                     .map(|e| e.names().iter().any(|n| names.contains(n)))
@@ -152,6 +173,23 @@ pub fn features_using(model: &ProjectState, names: &BTreeSet<String>) -> Vec<Str
         }
     }
     found.into_iter().collect()
+}
+
+/// The strings inside quantity fields, at any depth.
+fn quantities<'v>(value: &'v Value, out: &mut Vec<&'v str>) {
+    match value {
+        Value::Object(map) => {
+            for (key, item) in map {
+                if QUANTITY_FIELDS.contains(&key.as_str()) {
+                    strings(item, out);
+                } else {
+                    quantities(item, out);
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|v| quantities(v, out)),
+        _ => {}
+    }
 }
 
 fn strings<'v>(value: &'v Value, out: &mut Vec<&'v str>) {
@@ -200,13 +238,22 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
             .collect()
     };
     let evaluation = params.evaluate();
-    let warnings: Vec<Value> = evaluation
+    let mut warnings: Vec<Value> = evaluation
         .errors
         .iter()
         .map(|(name, err)| {
             json!({ "code": "PARAMETER_ERROR", "parameter": name, "message": err.to_string() })
         })
         .collect();
+    // Face names and a part's lifecycle status come from the rebuild and
+    // the lifecycle (F-106, F-900), which this build does not run yet. The
+    // summary says so instead of leaving them out silently.
+    if detail == Detail::Names {
+        warnings.push(json!({
+            "code": "FACE_NAMES_UNAVAILABLE",
+            "message": "face names come from the rebuild, which this build does not run yet"
+        }));
+    }
     Ok(Outcome::measured(&json!({
         "parts": out_parts,
         "parameters": parameters,

@@ -61,6 +61,9 @@ struct Turn {
     actor: Actor,
     /// A savepoint before each call that staged a change.
     savepoints: Vec<Savepoint>,
+    /// Once a call of the turn has read outside text, the rest of the turn
+    /// is held to NF-12, whatever later calls say.
+    read_outside_text: bool,
 }
 
 /// The registry, the executor and the transactions, joined.
@@ -94,8 +97,9 @@ impl CommandPath {
     }
 
     /// The change an envelope proposes, with every new intent record
-    /// stamped with the time of the call.
-    fn change_of(envelope: &Envelope, at: &str) -> Result<Option<ChangeSet>, ToolError> {
+    /// stamped with the time of the call. The envelope gets the stamped
+    /// change too, so the caller, the log and the journal hold the same.
+    fn change_of(envelope: &mut Envelope, at: &str) -> Result<Option<ChangeSet>, ToolError> {
         let Some(change) = &envelope.change else {
             return Ok(None);
         };
@@ -107,7 +111,21 @@ impl CommandPath {
                 intent.at = at.to_string();
             }
         }
+        envelope.change = serde_json::to_value(&change).ok();
         Ok(Some(change))
+    }
+
+    /// The open turn, if `ctx`'s actor may act on it: its own actor, or the
+    /// user, who stands over every turn.
+    fn turn_for(&self, ctx: &Context) -> Result<&Turn, ToolError> {
+        let turn = self
+            .turn
+            .as_ref()
+            .ok_or_else(|| ToolError::denied("no turn is open"))?;
+        if ctx.actor != turn.actor && ctx.actor.is_model() {
+            return Err(ToolError::denied("another caller's turn is open"));
+        }
+        Ok(turn)
     }
 
     fn failed(tool: &str, err: ToolError) -> Envelope {
@@ -130,7 +148,7 @@ impl CommandPath {
             Err(err) => (Envelope::from(Err(err)), None),
             Ok(checked) => {
                 let id = checked.spec().id();
-                let envelope = self.registry.dispatch(
+                let mut envelope = self.registry.dispatch(
                     &checked,
                     &ctx,
                     request.confirmation,
@@ -140,7 +158,7 @@ impl CommandPath {
                 if !envelope.ok {
                     (envelope, None)
                 } else {
-                    match Self::change_of(&envelope, request.at) {
+                    match Self::change_of(&mut envelope, request.at) {
                         Err(err) => (Self::failed(&id, err), None),
                         Ok(None) => (envelope, None),
                         Ok(Some(change)) => match self.transactions.edit(
@@ -188,6 +206,7 @@ impl CommandPath {
         self.turn = Some(Turn {
             actor: ctx.actor,
             savepoints: Vec::new(),
+            read_outside_text: ctx.read_outside_text,
         });
         log.record(&Event::Begin {
             at: at.to_string(),
@@ -218,7 +237,7 @@ impl CommandPath {
     }
 
     fn call_inner(&mut self, ctx: &Context, request: Request<'_>) -> Envelope {
-        let Some(turn) = &self.turn else {
+        let Some(turn) = &mut self.turn else {
             return Self::failed(
                 request.tool,
                 ToolError::denied("no turn is open; begin one first"),
@@ -230,12 +249,19 @@ impl CommandPath {
                 ToolError::denied("another caller's turn is open"),
             );
         }
+        // NF-12 holds for the rest of the turn once it has read outside
+        // text: the gate sees the turn's flag, not only this call's.
+        turn.read_outside_text |= ctx.read_outside_text;
+        let ctx = &Context {
+            read_outside_text: turn.read_outside_text,
+            ..*ctx
+        };
         let checked = match self.registry.check(ctx, request.tool, request.input) {
             Ok(checked) => checked,
             Err(err) => return Envelope::from(Err(err)),
         };
         let id = checked.spec().id();
-        let envelope = self.registry.dispatch(
+        let mut envelope = self.registry.dispatch(
             &checked,
             ctx,
             request.confirmation,
@@ -245,7 +271,7 @@ impl CommandPath {
         if !envelope.ok {
             return envelope;
         }
-        let change = match Self::change_of(&envelope, request.at) {
+        let change = match Self::change_of(&mut envelope, request.at) {
             Ok(Some(change)) => change,
             Ok(None) => return envelope,
             Err(err) => return Self::failed(&id, err),
@@ -263,33 +289,48 @@ impl CommandPath {
         envelope
     }
 
-    /// Drop the change of the last call that staged one (F-214).
-    pub fn step_back(&mut self, at: &str, log: &mut dyn ActionLog) -> Result<(), ToolError> {
-        let turn = self
-            .turn
-            .as_mut()
-            .ok_or_else(|| ToolError::denied("no turn is open"))?;
-        let savepoint = turn
+    /// Drop the change of the last call that staged one (F-214). The
+    /// turn's own caller or the user may step back.
+    pub fn step_back(
+        &mut self,
+        ctx: &Context,
+        at: &str,
+        log: &mut dyn ActionLog,
+    ) -> Result<(), ToolError> {
+        let savepoint = self
+            .turn_for(ctx)?
             .savepoints
-            .pop()
+            .last()
+            .copied()
             .ok_or_else(|| ToolError::denied("no call of this turn changed anything"))?;
         self.transactions
             .rollback_to(savepoint)
             .map_err(from_core)?;
-        log.record(&Event::StepBack { at: at.to_string() });
+        if let Some(turn) = self.turn.as_mut() {
+            turn.savepoints.pop();
+        }
+        log.record(&Event::StepBack {
+            at: at.to_string(),
+            by: ctx.actor,
+        });
         Ok(())
     }
 
-    /// Accept the turn: one transaction and one undo step. A turn that
-    /// changed nothing commits nothing.
+    /// Accept the turn: one transaction and one undo step. Only the user
+    /// accepts: nothing reaches the saved model until the user accepts the
+    /// preview (F-205, AC-05). A turn that changed nothing commits nothing.
     pub fn accept(
         &mut self,
+        ctx: &Context,
         label: &str,
         at: &str,
         sinks: &mut Sinks<'_>,
     ) -> Result<Option<u64>, ToolError> {
-        if self.turn.is_none() {
-            return Err(ToolError::denied("no turn is open"));
+        self.turn_for(ctx)?;
+        if ctx.actor.is_model() {
+            return Err(ToolError::denied(
+                "only the user accepts a preview; the turn waits for them",
+            ));
         }
         let revision = self
             .transactions
@@ -298,17 +339,28 @@ impl CommandPath {
         self.turn = None;
         sinks.log.record(&Event::Accept {
             at: at.to_string(),
+            by: ctx.actor,
             label: label.to_string(),
             revision,
         });
         Ok(revision)
     }
 
-    /// Reject the turn: nothing it staged is kept.
-    pub fn reject(&mut self, at: &str, log: &mut dyn ActionLog) -> Result<(), ToolError> {
+    /// Reject the turn: nothing it staged is kept. The turn's own caller or
+    /// the user may reject it.
+    pub fn reject(
+        &mut self,
+        ctx: &Context,
+        at: &str,
+        log: &mut dyn ActionLog,
+    ) -> Result<(), ToolError> {
+        self.turn_for(ctx)?;
         self.transactions.reject().map_err(from_core)?;
         self.turn = None;
-        log.record(&Event::Reject { at: at.to_string() });
+        log.record(&Event::Reject {
+            at: at.to_string(),
+            by: ctx.actor,
+        });
         Ok(())
     }
 

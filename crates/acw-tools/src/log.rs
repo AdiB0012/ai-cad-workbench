@@ -41,15 +41,16 @@ pub enum Event {
         result: Value,
     },
     /// Recovery stepped back over the last call (F-214).
-    StepBack { at: String },
-    /// The workspace was accepted as one undo step.
+    StepBack { at: String, by: Actor },
+    /// The user accepted the workspace as one undo step.
     Accept {
         at: String,
+        by: Actor,
         label: String,
         revision: Option<u64>,
     },
     /// The workspace was dropped.
-    Reject { at: String },
+    Reject { at: String, by: Actor },
     Undo {
         at: String,
         by: Source,
