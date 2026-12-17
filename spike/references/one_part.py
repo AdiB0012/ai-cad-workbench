@@ -218,11 +218,13 @@ class Outcome:
 
     @property
     def verdict(self) -> str:
+        err = self.result.error
         if self.wrong:
             feature, ref = self.wrong[0]
-            return f"WRONG face, silently: {ref} in {feature}"
-        if self.result.error is not None:
-            err = self.result.error
+            if err is None:  # the rebuild went on and reported success
+                return f"WRONG face, silently: {ref} in {feature}"
+            return f"WRONG face: {ref} in {feature}, then {err.code} in {err.feature}"
+        if err is not None:
             return f"{err.code} in {err.feature}"
         return "right"
 
@@ -265,15 +267,21 @@ def name_map(result: Rebuild) -> dict[str, list[tuple[float, ...]]]:
 def main() -> int:
     outcomes = run_all()
     width = max(len(o.variant.change) for o in outcomes)
-    print(f"{'variant':7} {'upstream change':{width}}  {'history':30} {'index':48} signature")
+    col = {
+        s: max(len(o.verdict) for o in outcomes if o.strategy == s) for s in ("history", "index")
+    }
+    print(
+        f"{'variant':7} {'upstream change':{width}}  "
+        f"{'history':{col['history']}}  {'index':{col['index']}}  signature"
+    )
     by_variant: dict[str, dict[str, Outcome]] = {}
     for o in outcomes:
         by_variant.setdefault(o.variant.key, {})[o.strategy] = o
     for key, row in by_variant.items():
         v = row["history"].variant
         print(
-            f"{key:7} {v.change:{width}}  {row['history'].verdict:30} "
-            f"{row['index'].verdict:48} {row['signature'].verdict}"
+            f"{key:7} {v.change:{width}}  {row['history'].verdict:{col['history']}}  "
+            f"{row['index'].verdict:{col['index']}}  {row['signature'].verdict}"
         )
     print()
     for o in outcomes:
