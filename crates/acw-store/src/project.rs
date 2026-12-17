@@ -192,6 +192,19 @@ impl Project {
         write_atomic(&path, &to_json(&path, graph)?)
     }
 
+    /// Remove a part's feature graph and its generated script.
+    pub fn remove_part(&self, id: &str) -> Result<(), Error> {
+        let path = self.part_path(id)?;
+        if path.is_file() {
+            fs::remove_file(&path).map_err(io(&path))?;
+        }
+        let script = path.with_file_name(format!("{id}.py"));
+        if script.is_file() {
+            fs::remove_file(&script).map_err(io(&script))?;
+        }
+        Ok(())
+    }
+
     fn part_path(&self, id: &str) -> Result<PathBuf, Error> {
         if !layout::is_part_id(id) {
             return Err(Error::Invalid {
