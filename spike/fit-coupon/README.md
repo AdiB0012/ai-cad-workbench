@@ -25,7 +25,7 @@ uv run --frozen --project spike/fit-coupon python spike/fit-coupon/coupon.py
 
 This writes `spike/fit-coupon/out/`, which git ignores:
 
-- `fit_coupon.3mf`, with both pieces;
+- `fit_coupon.3mf`, with both pieces laid out apart on the plate;
 - an STL and a STEP file for each piece.
 
 The 3MF and the STL files are the same on every run.

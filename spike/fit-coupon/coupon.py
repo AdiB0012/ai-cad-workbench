@@ -58,6 +58,7 @@ LABEL_DEPTH_MM = 0.6
 PEG_H_MM = 8.0
 PEG_BASE_MM = (30.0, 14.0, 3.0)
 PEG_TIP_CHAMFER_MM = 0.5  # eases insertion; the shank below it is what is tested
+PLATE_GAP_MM = 10.0  # space between the two pieces on the build plate
 
 # Seven-segment digits, so labels need no system font and always rebuild the same.
 DIGIT_W_MM, DIGIT_H_MM, STROKE_MM = 3.6, 6.0, 0.8  # stroke: two 0.4 mm lines
@@ -128,13 +129,19 @@ def pegs() -> Part:
     return body.chamfer(PEG_TIP_CHAMFER_MM, PEG_TIP_CHAMFER_MM, tip_edges)
 
 
+def build_plate_layout() -> dict[str, Part]:
+    """Both pieces as they sit on the build plate: the peg piece in front of
+    the plate, with a gap, so a slicer loads them apart."""
+    peg_y = -(PLATE_W_MM / 2 + PLATE_GAP_MM + PEG_BASE_MM[1] / 2)
+    return {"fit_coupon_plate": plate(), "fit_coupon_pegs": Pos(0, peg_y, 0) * pegs()}
+
+
 def export(out: Path = OUT) -> list[Path]:
-    """Write STL and STEP for each piece, and one 3MF with both."""
+    """Write STL and STEP for each piece, and one 3MF with both, laid out apart."""
     out.mkdir(parents=True, exist_ok=True)
-    pieces = {"fit_coupon_plate": plate(), "fit_coupon_pegs": pegs()}
     written: list[Path] = []
     mesher = Mesher(unit=Unit.MM)
-    for name, part in pieces.items():
+    for name, part in build_plate_layout().items():
         for suffix, writer in ((".stl", export_stl), (".step", export_step)):
             path = out / f"{name}{suffix}"
             writer(part, path)
