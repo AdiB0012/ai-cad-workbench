@@ -1,0 +1,19 @@
+[package]
+name = "acw-tools"
+description = "Tool registry: typed tool definitions, validation, risk policy and dispatch (docs/architecture.md, Tool layer contract)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+schemars = "1.2.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+serde_path_to_error = "0.1.20"
+
+[dev-dependencies]
+jsonschema = { version = "0.66.1", default-features = false }
