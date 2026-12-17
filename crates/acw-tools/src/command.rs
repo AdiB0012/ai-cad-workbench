@@ -96,6 +96,13 @@ impl CommandPath {
         &self.transactions
     }
 
+    /// The tool as the log names it: `name@version` when it exists.
+    fn tool_id(&self, tool: &str) -> String {
+        self.registry
+            .find(tool)
+            .map_or_else(|| tool.to_string(), |entry| entry.spec.id())
+    }
+
     /// The change an envelope proposes, with every new intent record
     /// stamped with the time of the call. The envelope gets the stamped
     /// change too, so the caller, the log and the journal hold the same.
@@ -177,8 +184,11 @@ impl CommandPath {
         };
         sinks.log.record(&Event::Edit {
             at: request.at.to_string(),
-            tool: request.tool.to_string(),
+            tool: self.tool_id(request.tool),
+            label: label.to_string(),
             input: request.input.clone(),
+            confirmed: request.confirmation.is_some(),
+            based_on,
             result: serde_json::to_value(&envelope).unwrap_or_default(),
             revision,
         });
@@ -212,6 +222,7 @@ impl CommandPath {
             at: at.to_string(),
             source,
             based_on,
+            read_outside_text: ctx.read_outside_text,
         });
         Ok(())
     }
@@ -229,8 +240,11 @@ impl CommandPath {
         log.record(&Event::Call {
             at: request.at.to_string(),
             actor: ctx.actor,
-            tool: request.tool.to_string(),
+            phase: ctx.phase,
+            read_outside_text: ctx.read_outside_text,
+            tool: self.tool_id(request.tool),
             input: request.input.clone(),
+            confirmed: request.confirmation.is_some(),
             result: serde_json::to_value(&envelope).unwrap_or_default(),
         });
         envelope
@@ -379,6 +393,7 @@ impl CommandPath {
         sinks.log.record(&Event::Undo {
             at: at.to_string(),
             by,
+            based_on,
             revision,
         });
         Ok(revision)
@@ -399,8 +414,208 @@ impl CommandPath {
         sinks.log.record(&Event::Redo {
             at: at.to_string(),
             by,
+            based_on,
             revision,
         });
         Ok(revision)
     }
+
+    /// The user's click for a call, as the log says it was given.
+    fn confirmation_for(&self, ctx: &Context, tool: &str, input: &Value) -> Option<Confirmation> {
+        self.registry
+            .check(ctx, tool, input)
+            .ok()
+            .map(|checked| Confirmation::user_clicked(&checked))
+    }
+
+    /// Replay a session's events on the state they started from (F-213).
+    /// Every step runs the same way again, through the same registry and
+    /// executor, and must come out as the log says: a call that worked
+    /// works, a refused one is refused, and each commit, undo and redo
+    /// makes the same revision. Replaying on the starting state therefore
+    /// reproduces the model.
+    pub fn replay(&mut self, events: &[Event], sinks: &mut Sinks<'_>) -> Result<(), Diverged> {
+        for (index, event) in events.iter().enumerate() {
+            let diverged = |message: String| Diverged { index, message };
+            match event {
+                Event::Edit {
+                    at,
+                    tool,
+                    label,
+                    input,
+                    confirmed,
+                    based_on,
+                    result,
+                    revision,
+                } => {
+                    let confirmation = if *confirmed {
+                        self.confirmation_for(&Context::user(), tool, input)
+                    } else {
+                        None
+                    };
+                    let request = Request {
+                        tool,
+                        input,
+                        confirmation: confirmation.as_ref(),
+                        at,
+                    };
+                    let envelope = self.hand(request, label, *based_on, sinks);
+                    same_outcome(&envelope, result).map_err(diverged)?;
+                    let now = revision.map(|_| self.transactions.revision());
+                    if now != *revision {
+                        return Err(diverged(format!(
+                            "the edit made revision {now:?}, the log says {revision:?}"
+                        )));
+                    }
+                }
+                Event::Begin {
+                    at,
+                    source,
+                    based_on,
+                    read_outside_text,
+                } => {
+                    let ctx = Context {
+                        actor: actor_of(*source),
+                        phase: None,
+                        read_outside_text: *read_outside_text,
+                    };
+                    self.begin(&ctx, *based_on, at, sinks.log)
+                        .map_err(|e| diverged(e.to_string()))?;
+                }
+                Event::Call {
+                    at,
+                    actor,
+                    phase,
+                    read_outside_text,
+                    tool,
+                    input,
+                    confirmed,
+                    result,
+                } => {
+                    let ctx = Context {
+                        actor: *actor,
+                        phase: *phase,
+                        read_outside_text: *read_outside_text,
+                    };
+                    let confirmation = if *confirmed {
+                        self.confirmation_for(&ctx, tool, input)
+                    } else {
+                        None
+                    };
+                    let request = Request {
+                        tool,
+                        input,
+                        confirmation: confirmation.as_ref(),
+                        at,
+                    };
+                    let envelope = self.call(&ctx, request, sinks.log);
+                    same_outcome(&envelope, result).map_err(diverged)?;
+                }
+                Event::StepBack { at, by } => {
+                    self.step_back(&by_actor(*by), at, sinks.log)
+                        .map_err(|e| diverged(e.to_string()))?;
+                }
+                Event::Accept {
+                    at,
+                    by,
+                    label,
+                    revision,
+                } => {
+                    let now = self
+                        .accept(&by_actor(*by), label, at, sinks)
+                        .map_err(|e| diverged(e.to_string()))?;
+                    if now != *revision {
+                        return Err(diverged(format!(
+                            "accept made revision {now:?}, the log says {revision:?}"
+                        )));
+                    }
+                }
+                Event::Reject { at, by } => {
+                    self.reject(&by_actor(*by), at, sinks.log)
+                        .map_err(|e| diverged(e.to_string()))?;
+                }
+                Event::Undo {
+                    at,
+                    by,
+                    based_on,
+                    revision,
+                } => {
+                    let now = self
+                        .undo(actor_of(*by), *based_on, at, sinks)
+                        .map_err(|e| diverged(e.to_string()))?;
+                    if now != *revision {
+                        return Err(diverged(format!(
+                            "undo made revision {now}, the log says {revision}"
+                        )));
+                    }
+                }
+                Event::Redo {
+                    at,
+                    by,
+                    based_on,
+                    revision,
+                } => {
+                    let now = self
+                        .redo(actor_of(*by), *based_on, at, sinks)
+                        .map_err(|e| diverged(e.to_string()))?;
+                    if now != *revision {
+                        return Err(diverged(format!(
+                            "redo made revision {now}, the log says {revision}"
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Where a replay stopped matching its log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diverged {
+    /// The event's position in the log.
+    pub index: usize,
+    pub message: String,
+}
+
+/// The context of a step a logged actor took outside a call.
+fn by_actor(actor: Actor) -> Context {
+    Context {
+        actor,
+        phase: None,
+        read_outside_text: false,
+    }
+}
+
+/// The actor a source of change is, for replay.
+fn actor_of(source: Source) -> Actor {
+    match source {
+        Source::Hand | Source::Recovery => Actor::User,
+        Source::AiTurn => Actor::Agent,
+        Source::Script => Actor::Script,
+        Source::McpClient => Actor::McpClient,
+    }
+}
+
+/// A replayed call must work, or fail with the same code, as logged.
+fn same_outcome(envelope: &Envelope, logged: &Value) -> Result<(), String> {
+    let logged_ok = logged.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    if envelope.ok != logged_ok {
+        return Err(format!(
+            "the call {} now, the log says it {}",
+            if envelope.ok { "works" } else { "fails" },
+            if logged_ok { "worked" } else { "failed" }
+        ));
+    }
+    let code = envelope
+        .error
+        .as_ref()
+        .map(|e| Value::String(e.code.as_str().into()));
+    let logged_code = logged.get("error").and_then(|e| e.get("code")).cloned();
+    if code != logged_code {
+        return Err(format!(
+            "the call fails with {code:?} now, the log says {logged_code:?}"
+        ));
+    }
+    Ok(())
 }
