@@ -98,7 +98,10 @@ def _twenty_one(d: dict[str, Any]) -> None:
 
 
 CASES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
-    "a length whose name has no unit": (_length_without_unit, "distance is a number without a unit"),
+    "a length whose name has no unit": (
+        _length_without_unit,
+        "distance is a number without a unit",
+    ),
     "a number whose name has no unit": (_number_without_unit, "without a unit in its name"),
     "a hole tool that takes a raw diameter": (_raw_diameter_allowed, "takes a raw"),
     "references without REF errors": (_no_ref_errors, "cannot fail with REF_NOT_FOUND"),
