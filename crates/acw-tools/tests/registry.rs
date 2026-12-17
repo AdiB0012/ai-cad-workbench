@@ -8,6 +8,7 @@
 use std::cell::RefCell;
 use std::time::Instant;
 
+use acw_core::ProjectState;
 use acw_tools::tools::{HoleKind, SetParameterInput};
 use acw_tools::types::Value as Quantity;
 use acw_tools::{
@@ -22,7 +23,12 @@ struct Recorder {
 }
 
 impl Executor for Recorder {
-    fn run(&self, call: &Call, _ctx: &Context) -> Result<Outcome, ToolError> {
+    fn run(
+        &self,
+        call: &Call,
+        _ctx: &Context,
+        _model: &ProjectState,
+    ) -> Result<Outcome, ToolError> {
         self.calls.borrow_mut().push(call.clone());
         let mut outcome =
             Outcome::measured(&json!({ "value_resolved": 3.0, "unit": "mm", "used_by": [] }));
@@ -37,7 +43,12 @@ impl Executor for Recorder {
 struct Failing;
 
 impl Executor for Failing {
-    fn run(&self, _call: &Call, _ctx: &Context) -> Result<Outcome, ToolError> {
+    fn run(
+        &self,
+        _call: &Call,
+        _ctx: &Context,
+        _model: &ProjectState,
+    ) -> Result<Outcome, ToolError> {
         Err(ToolError::new(ErrorCode::KernelFailed, "fillet failed")
             .in_part("chassis")
             .at_feature("edge_round")
@@ -76,7 +87,14 @@ fn a_valid_call_reaches_the_executor_typed() {
     let registry = Registry::new();
     let recorder = Recorder::default();
     let input = json!({ "name": "floor_t", "value": "3 mm" });
-    let envelope = registry.call(&Context::user(), "set_parameter", &input, None, &recorder);
+    let envelope = registry.call(
+        &Context::user(),
+        "set_parameter",
+        &input,
+        None,
+        &recorder,
+        &ProjectState::new(),
+    );
     assert!(envelope.ok, "{envelope:?}");
     let calls = recorder.calls.borrow();
     let Call::SetParameter(SetParameterInput { name, value, .. }) = &calls[0] else {
@@ -104,7 +122,14 @@ fn an_invalid_input_never_reaches_the_executor() {
     let recorder = Recorder::default();
     let mut input = extrude();
     input["distance_mm"] = json!(0);
-    let envelope = registry.call(&Context::user(), "add_extrude", &input, None, &recorder);
+    let envelope = registry.call(
+        &Context::user(),
+        "add_extrude",
+        &input,
+        None,
+        &recorder,
+        &ProjectState::new(),
+    );
     assert!(!envelope.ok);
     assert!(recorder.calls.borrow().is_empty());
     let err = envelope.error.unwrap();
@@ -263,7 +288,12 @@ fn plan_and_clarify_offer_only_read_tools() {
 fn an_outcome_is_held_to_its_tool() {
     struct Sloppy;
     impl Executor for Sloppy {
-        fn run(&self, _call: &Call, _ctx: &Context) -> Result<Outcome, ToolError> {
+        fn run(
+            &self,
+            _call: &Call,
+            _ctx: &Context,
+            _model: &ProjectState,
+        ) -> Result<Outcome, ToolError> {
             let mut outcome = Outcome::measured(&json!({ "parts": "none" }));
             outcome.change = Some(json!({ "ops": [] }));
             Ok(outcome)
@@ -276,6 +306,7 @@ fn an_outcome_is_held_to_its_tool() {
         &json!({}),
         None,
         &Sloppy,
+        &ProjectState::new(),
     );
     assert!(envelope.ok);
     assert_eq!(envelope.change, None);
@@ -290,12 +321,20 @@ fn an_outcome_is_held_to_its_tool() {
         &json!({}),
         None,
         &Failing,
+        &ProjectState::new(),
     );
     let err = registry
         .conforms("get_model_summary", &wrong_code)
         .unwrap_err();
     assert!(err.contains("KERNEL_FAILED"), "{err}");
-    let fine = registry.call(&Context::user(), "add_extrude", &extrude(), None, &Failing);
+    let fine = registry.call(
+        &Context::user(),
+        "add_extrude",
+        &extrude(),
+        None,
+        &Failing,
+        &ProjectState::new(),
+    );
     assert_eq!(registry.conforms("add_extrude", &fine), Ok(()));
 }
 
@@ -307,10 +346,22 @@ fn dispatch_asks_the_gate_again_and_keeps_the_actor() {
         .check(&Context::agent(Phase::Act), "add_extrude", &extrude())
         .unwrap();
     // A plan-phase dispatch of an act-phase check is refused.
-    let later = registry.dispatch(&checked, &Context::agent(Phase::Plan), None, &recorder);
+    let later = registry.dispatch(
+        &checked,
+        &Context::agent(Phase::Plan),
+        None,
+        &recorder,
+        &ProjectState::new(),
+    );
     assert_eq!(later.error.unwrap().code, ErrorCode::Denied);
     // Another actor cannot run it.
-    let other = registry.dispatch(&checked, &Context::user(), None, &recorder);
+    let other = registry.dispatch(
+        &checked,
+        &Context::user(),
+        None,
+        &recorder,
+        &ProjectState::new(),
+    );
     assert_eq!(other.error.unwrap().code, ErrorCode::Denied);
     assert!(recorder.calls.borrow().is_empty());
 }
@@ -334,7 +385,14 @@ fn every_actor_goes_through_the_same_checks() {
 #[test]
 fn an_executor_error_names_the_tool_and_keeps_three_fixes() {
     let registry = Registry::new();
-    let envelope = registry.call(&Context::user(), "add_extrude", &extrude(), None, &Failing);
+    let envelope = registry.call(
+        &Context::user(),
+        "add_extrude",
+        &extrude(),
+        None,
+        &Failing,
+        &ProjectState::new(),
+    );
     assert!(!envelope.ok);
     let err = envelope.error.unwrap();
     assert_eq!(err.tool.as_deref(), Some("add_extrude@1"));
@@ -409,7 +467,14 @@ fn call_overhead_is_far_below_50_ms() {
     let runs = 2_000;
     let start = Instant::now();
     for _ in 0..runs {
-        let envelope = registry.call(&ctx, "add_hole", &input, None, &executor);
+        let envelope = registry.call(
+            &ctx,
+            "add_hole",
+            &input,
+            None,
+            &executor,
+            &ProjectState::new(),
+        );
         assert!(envelope.ok);
     }
     let per_call = start.elapsed() / runs;

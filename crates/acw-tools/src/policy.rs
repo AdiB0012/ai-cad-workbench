@@ -5,13 +5,13 @@
 //! The gate goes by the actor and ignores the entry point, so an MCP
 //! client is held to the same rules as the in-app agent (F-902).
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::ToolError;
 use crate::spec::{Effect, Risk, ToolSpec};
 
 /// Who makes a call. Every call carries one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Actor {
     /// A hand edit in the UI. The user's own click is the approval.

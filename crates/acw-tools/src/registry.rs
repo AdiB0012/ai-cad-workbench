@@ -17,6 +17,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+use acw_core::ProjectState;
+
 use crate::envelope::{Envelope, Outcome, Warning};
 use crate::error::{ErrorCode, ToolError};
 use crate::policy::{self, Confirm, Context};
@@ -192,8 +194,12 @@ fn names_in(input: &Value) -> (Option<String>, Option<String>) {
 
 /// Runs validated calls. The core, the rules engine and the workers sit
 /// behind this; the registry never does a tool's work itself.
+///
+/// An executor reads the model the call works on, the committed state or
+/// the open workspace, and proposes a change; it never changes the model
+/// itself. Only the transaction manager commits (architecture, rule 3).
 pub trait Executor {
-    fn run(&self, call: &Call, ctx: &Context) -> Result<Outcome, ToolError>;
+    fn run(&self, call: &Call, ctx: &Context, model: &ProjectState) -> Result<Outcome, ToolError>;
 }
 
 /// A call that passed the gate and its input checks. Only
@@ -332,6 +338,7 @@ impl Registry {
         ctx: &Context,
         confirmation: Option<&Confirmation>,
         executor: &dyn Executor,
+        model: &ProjectState,
     ) -> Envelope {
         let id = checked.spec.id();
         let denied = |message: String| {
@@ -354,7 +361,7 @@ impl Registry {
         if confirm.is_some() && !confirmation.is_some_and(|c| c.covers(checked)) {
             return denied(format!("{id} waits for the user's confirmation"));
         }
-        let result = executor.run(&checked.call, ctx).map_err(|mut err| {
+        let result = executor.run(&checked.call, ctx, model).map_err(|mut err| {
             err.tool.get_or_insert_with(|| id.clone());
             err
         });
@@ -395,9 +402,10 @@ impl Registry {
         input: &Value,
         confirmation: Option<&Confirmation>,
         executor: &dyn Executor,
+        model: &ProjectState,
     ) -> Envelope {
         match self.check(ctx, tool, input) {
-            Ok(checked) => self.dispatch(&checked, ctx, confirmation, executor),
+            Ok(checked) => self.dispatch(&checked, ctx, confirmation, executor, model),
             Err(err) => Envelope::from(Err(err)),
         }
     }
@@ -455,7 +463,12 @@ mod tests {
     struct Count(Cell<u32>);
 
     impl Executor for Count {
-        fn run(&self, _call: &Call, _ctx: &Context) -> Result<Outcome, ToolError> {
+        fn run(
+            &self,
+            _call: &Call,
+            _ctx: &Context,
+            _model: &ProjectState,
+        ) -> Result<Outcome, ToolError> {
             self.0.set(self.0.get() + 1);
             Ok(Outcome::default())
         }
@@ -492,7 +505,7 @@ mod tests {
         // not hold it; this checks the binding of a confirmation alone.
         assert!(Confirmation::user_clicked(&checked).covers(&checked));
         assert!(!Confirmation::user_clicked(&other).covers(&checked));
-        let done = registry.dispatch(&checked, &ctx, None, &count);
+        let done = registry.dispatch(&checked, &ctx, None, &count, &ProjectState::new());
         assert!(done.ok);
         assert_eq!(count.0.get(), 1);
     }
