@@ -1,0 +1,3229 @@
+{
+  "catalogue_version": 1,
+  "description": "Appendix A, version 0.1: full definitions of the 20 most-used R1 tools. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "length_mm": {
+      "description": "A length: a number in millimetres, or an expression with units (F-102).",
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "object",
+          "required": [
+            "expr"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "expr": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "angle_deg": {
+      "description": "An angle: a number in degrees, or an expression with units.",
+      "oneOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "object",
+          "required": [
+            "expr"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "expr": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "count": {
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "object",
+          "required": [
+            "expr"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "expr": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
+    "point_mm": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/length_mm"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "face_name": {
+      "description": "A face name or alias (Appendix B, section 5.1).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*((\\[[a-z0-9_]+\\])?[./]\\S+)?$"
+    },
+    "face_ref": {
+      "type": "object",
+      "required": [
+        "face"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "face": {
+          "$ref": "#/$defs/face_name"
+        },
+        "expect": {
+          "enum": [
+            "one",
+            "all"
+          ]
+        }
+      }
+    },
+    "edge_pair": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/face_name"
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "named_edge_ref": {
+      "type": "object",
+      "required": [
+        "id",
+        "edge"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "edge": {
+          "$ref": "#/$defs/edge_pair"
+        },
+        "expect": {
+          "enum": [
+            "one",
+            "all"
+          ]
+        }
+      }
+    },
+    "plane_ref": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "plane"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "plane": {
+              "enum": [
+                "XY",
+                "XZ",
+                "YZ"
+              ]
+            },
+            "offset_mm": {
+              "$ref": "#/$defs/length_mm"
+            }
+          }
+        },
+        {
+          "$ref": "#/$defs/face_ref"
+        }
+      ]
+    },
+    "axis_ref": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "axis"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "axis": {
+              "enum": [
+                "X",
+                "Y",
+                "Z"
+              ]
+            },
+            "reverse": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "edge"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "edge": {
+              "$ref": "#/$defs/edge_pair"
+            },
+            "reverse": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "sketch_line"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "sketch_line": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+            },
+            "reverse": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "intent": {
+      "description": "Why the feature exists, in one sentence. The core stores it in intent.jsonl (F-207).",
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 300
+    },
+    "entity": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "minProperties": 2,
+      "maxProperties": 2,
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "line": {
+          "type": "object",
+          "required": [
+            "from",
+            "to"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/point_mm"
+            },
+            "to": {
+              "$ref": "#/$defs/point_mm"
+            }
+          }
+        },
+        "arc": {
+          "type": "object",
+          "required": [
+            "from",
+            "through",
+            "to"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/point_mm"
+            },
+            "through": {
+              "$ref": "#/$defs/point_mm"
+            },
+            "to": {
+              "$ref": "#/$defs/point_mm"
+            }
+          }
+        },
+        "circle": {
+          "type": "object",
+          "required": [
+            "centre",
+            "d_mm"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "centre": {
+              "$ref": "#/$defs/point_mm"
+            },
+            "d_mm": {
+              "$ref": "#/$defs/length_mm"
+            }
+          }
+        },
+        "point": {
+          "type": "object",
+          "required": [
+            "at"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/point_mm"
+            }
+          }
+        }
+      }
+    },
+    "operation": {
+      "enum": [
+        "new",
+        "add",
+        "cut",
+        "intersect"
+      ]
+    },
+    "bbox_mm": {
+      "type": "object",
+      "required": [
+        "min",
+        "max",
+        "size"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "min": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "max": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        }
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "get_model_summary",
+      "version": 1,
+      "group": "query",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "core"
+      ],
+      "summary": "The compact model summary the agent works from: parts, feature trees with names, parameters, targets, open warnings (F-307).",
+      "requirements": [
+        "F-307",
+        "F-110"
+      ],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "detail": {
+            "enum": [
+              "outline",
+              "features",
+              "names"
+            ],
+            "description": "outline: parts and status; features: trees and parameters; names: also every face name"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "parts",
+          "parameters",
+          "warnings"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "parameters": {
+            "type": "object"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "selection": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the user has selected (F-110)"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "detail": "features"
+        },
+        "measure": {
+          "parts": [
+            {
+              "part": "chassis",
+              "status": "modeled",
+              "features": [
+                "outline",
+                "floor"
+              ]
+            }
+          ],
+          "parameters": {
+            "floor_t": "3 mm"
+          },
+          "warnings": [],
+          "selection": [
+            "floor.end"
+          ]
+        }
+      }
+    },
+    {
+      "name": "measure",
+      "version": 1,
+      "group": "query",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "worker"
+      ],
+      "summary": "Exact measurements of named faces, edges or a whole part from the kernel, never from the mesh (F-109): size, distance, angle, radius, area.",
+      "requirements": [
+        "F-109",
+        "F-201"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "what"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "what": {
+            "enum": [
+              "bbox",
+              "distance",
+              "angle",
+              "radius",
+              "area",
+              "thickness"
+            ]
+          },
+          "refs": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/face_ref"
+                },
+                {
+                  "type": "object",
+                  "required": [
+                    "edge"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "edge": {
+                      "$ref": "#/$defs/edge_pair"
+                    }
+                  }
+                }
+              ]
+            },
+            "maxItems": 2
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "distance_mm": {
+            "type": "number"
+          },
+          "angle_deg": {
+            "type": "number"
+          },
+          "radius_mm": {
+            "type": "number"
+          },
+          "area_mm2": {
+            "type": "number"
+          },
+          "thickness_mm": {
+            "type": "number"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "what": "distance",
+          "refs": [
+            {
+              "face": "floor.start"
+            },
+            {
+              "face": "floor.end"
+            }
+          ]
+        },
+        "measure": {
+          "distance_mm": 3.0
+        }
+      }
+    },
+    {
+      "name": "find_faces",
+      "version": 1,
+      "group": "query",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "summary": "Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106).",
+      "requirements": [
+        "F-106",
+        "F-110"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "feature": {
+            "$ref": "#/$defs/id"
+          },
+          "surface": {
+            "enum": [
+              "plane",
+              "cylinder",
+              "cone",
+              "sphere",
+              "torus",
+              "other"
+            ]
+          },
+          "normal": {
+            "enum": [
+              "+X",
+              "-X",
+              "+Y",
+              "-Y",
+              "+Z",
+              "-Z"
+            ]
+          },
+          "near_mm": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/length_mm"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "faces"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "faces": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "surface",
+                "area_mm2"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "aliases": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "surface": {
+                  "type": "string"
+                },
+                "area_mm2": {
+                  "type": "number"
+                },
+                "normal": {
+                  "type": "array"
+                }
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "surface": "plane",
+          "normal": "+Z"
+        },
+        "measure": {
+          "faces": [
+            {
+              "name": "floor.end",
+              "aliases": [
+                "top"
+              ],
+              "surface": "plane",
+              "area_mm2": 22450.0,
+              "normal": [
+                0,
+                0,
+                1
+              ]
+            },
+            {
+              "name": "rail.end",
+              "aliases": [],
+              "surface": "plane",
+              "area_mm2": 400.0,
+              "normal": [
+                0,
+                0,
+                1
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "mass_properties",
+      "version": 1,
+      "group": "analysis",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "worker",
+        "rules"
+      ],
+      "summary": "Volume, mass for the part's material and infill, centre of mass and inertia (F-600). Density comes from the material in targets.lock.",
+      "requirements": [
+        "F-600",
+        "F-502"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "infill_pct": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Default: the target's profile"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "mass_g",
+          "centre_of_mass_mm",
+          "material_source"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number"
+          },
+          "mass_g": {
+            "type": "number"
+          },
+          "centre_of_mass_mm": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3
+          },
+          "inertia_g_mm2": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 6,
+            "maxItems": 6
+          },
+          "material_source": {
+            "type": "string"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis"
+        },
+        "measure": {
+          "volume_mm3": 61850.0,
+          "mass_g": 52.4,
+          "centre_of_mass_mm": [
+            -8.1,
+            0.0,
+            1.9
+          ],
+          "inertia_g_mm2": [
+            44100.0,
+            251000.0,
+            293000.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "material_source": "default:PETG"
+        }
+      }
+    },
+    {
+      "name": "ask_questions",
+      "version": 1,
+      "group": "project",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "core"
+      ],
+      "summary": "Clarify phase: at most 3 focused questions, each with a proposed default. The turn ends and waits for the user (F-203).",
+      "requirements": [
+        "F-203"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "questions"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "questions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "required": [
+                "question",
+                "default"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "question": {
+                  "type": "string",
+                  "minLength": 5
+                },
+                "default": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 5
+                }
+              }
+            }
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "questions": [
+            {
+              "question": "Which motor does the mount hold?",
+              "default": "The 3650 motor in the project's components"
+            }
+          ]
+        },
+        "measure": {}
+      }
+    },
+    {
+      "name": "submit_plan",
+      "version": 1,
+      "group": "project",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "core"
+      ],
+      "summary": "Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval.",
+      "requirements": [
+        "F-204"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "steps",
+          "assertions"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "summary": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 3
+            }
+          },
+          "assertions": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "kind"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/id"
+                },
+                "kind": {
+                  "enum": [
+                    "size",
+                    "hole",
+                    "clearance",
+                    "checks_pass",
+                    "fits_target"
+                  ]
+                },
+                "part": {
+                  "$ref": "#/$defs/id"
+                },
+                "ref": {
+                  "$ref": "#/$defs/face_name"
+                },
+                "axis": {
+                  "enum": [
+                    "X",
+                    "Y",
+                    "Z"
+                  ]
+                },
+                "min_mm": {
+                  "type": "number"
+                },
+                "max_mm": {
+                  "type": "number"
+                },
+                "hole_kind": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "plan"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "plan": {
+            "type": "string",
+            "description": "The plan card's id"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "summary": "A chassis floor with servo rails",
+          "steps": [
+            "Outline and floor",
+            "Rails and inserts"
+          ],
+          "assertions": [
+            {
+              "id": "length",
+              "kind": "size",
+              "part": "chassis",
+              "axis": "X",
+              "min_mm": 239.9,
+              "max_mm": 240.1
+            },
+            {
+              "id": "fits",
+              "kind": "fits_target",
+              "part": "chassis"
+            }
+          ]
+        },
+        "measure": {
+          "plan": "plan-0003"
+        }
+      }
+    },
+    {
+      "name": "set_parameter",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core"
+      ],
+      "summary": "Create or change a named parameter with units, as a value or an expression (F-102). Every feature that uses it rebuilds.",
+      "requirements": [
+        "F-102",
+        "F-107"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/id"
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "description": "An expression with units, such as \"3 mm\" or \"wheelbase / 2\""
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "value_resolved",
+          "unit",
+          "used_by"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "value_resolved": {
+            "type": "number"
+          },
+          "unit": {
+            "enum": [
+              "mm",
+              "deg",
+              "1"
+            ]
+          },
+          "used_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "KERNEL_FAILED",
+        "WORKER_CRASHED"
+      ],
+      "example": {
+        "input": {
+          "name": "floor_t",
+          "value": "3 mm",
+          "intent": "Floor thickness for a stiff pan"
+        },
+        "measure": {
+          "value_resolved": 3.0,
+          "unit": "mm",
+          "used_by": [
+            "chassis/floor"
+          ]
+        }
+      }
+    },
+    {
+      "name": "set_feature",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "summary": "Change inputs of an existing feature, suppress it or move it (F-107). Fields the call leaves out keep their value.",
+      "requirements": [
+        "F-107"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "set": {
+            "type": "object",
+            "description": "Input fields of the feature's add tool, with their new values"
+          },
+          "suppressed": {
+            "type": "boolean"
+          },
+          "move_after": {
+            "type": "string",
+            "description": "The feature id this one moves behind, or \"start\""
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "id": "floor",
+          "set": {
+            "distance_mm": 3.5
+          },
+          "intent": "Floor flexed in the first print"
+        },
+        "measure": {
+          "volume_mm3": 70100.0,
+          "volume_change_mm3": 8250.0,
+          "bbox_mm": {
+            "min": [
+              -120.0,
+              -50.0,
+              0.0
+            ],
+            "max": [
+              120.0,
+              50.0,
+              3.5
+            ],
+            "size": [
+              240.0,
+              100.0,
+              3.5
+            ]
+          },
+          "faces_made": []
+        }
+      }
+    },
+    {
+      "name": "add_sketch",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core"
+      ],
+      "feature_type": "sketch",
+      "summary": "A sketch on a base plane or a planar face, with lines, arcs, circles and points that each carry an id (Appendix B, 4.2).",
+      "requirements": [
+        "F-101",
+        "F-106"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "on",
+          "entities"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "on": {
+            "$ref": "#/$defs/plane_ref"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/entity"
+            },
+            "minItems": 1
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "closed_loops",
+          "open_chains"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "closed_loops": {
+            "type": "integer"
+          },
+          "open_chains": {
+            "type": "integer"
+          },
+          "area_mm2": {
+            "type": "number"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "id": "rail_sketch",
+          "intent": "Footprint of the right servo rail",
+          "on": {
+            "face": "floor.end"
+          },
+          "entities": [
+            {
+              "id": "r_in",
+              "line": {
+                "from": [
+                  20,
+                  -30
+                ],
+                "to": [
+                  70,
+                  -30
+                ]
+              }
+            },
+            {
+              "id": "r_front",
+              "line": {
+                "from": [
+                  70,
+                  -30
+                ],
+                "to": [
+                  70,
+                  -38
+                ]
+              }
+            },
+            {
+              "id": "r_out",
+              "line": {
+                "from": [
+                  70,
+                  -38
+                ],
+                "to": [
+                  20,
+                  -38
+                ]
+              }
+            },
+            {
+              "id": "r_rear",
+              "line": {
+                "from": [
+                  20,
+                  -38
+                ],
+                "to": [
+                  20,
+                  -30
+                ]
+              }
+            }
+          ]
+        },
+        "measure": {
+          "closed_loops": 1,
+          "open_chains": 0,
+          "area_mm2": 400.0
+        }
+      }
+    },
+    {
+      "name": "edit_sketch",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "summary": "Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id (Appendix B, 5.1 rule 1).",
+      "requirements": [
+        "F-101",
+        "F-106",
+        "F-107"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "upsert": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/entity"
+            }
+          },
+          "delete": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "id": "rail_sketch",
+          "upsert": [
+            {
+              "id": "r_front",
+              "line": {
+                "from": [
+                  75,
+                  -30
+                ],
+                "to": [
+                  75,
+                  -38
+                ]
+              }
+            }
+          ]
+        },
+        "measure": {
+          "volume_mm3": 62210.0,
+          "volume_change_mm3": 360.0,
+          "bbox_mm": {
+            "min": [
+              -120.0,
+              -50.0,
+              0.0
+            ],
+            "max": [
+              120.0,
+              50.0,
+              3.0
+            ],
+            "size": [
+              240.0,
+              100.0,
+              3.0
+            ]
+          },
+          "faces_made": []
+        }
+      }
+    },
+    {
+      "name": "add_extrude",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "feature_type": "extrude",
+      "summary": "Extrude a sketch's closed loops: a new body, or add, cut or intersect. distance_mm is the total length (Appendix B, 4.3).",
+      "requirements": [
+        "F-101"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "profile",
+          "distance_mm",
+          "operation"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "profile": {
+            "$ref": "#/$defs/id"
+          },
+          "distance_mm": {
+            "$ref": "#/$defs/length_mm"
+          },
+          "direction": {
+            "enum": [
+              "normal",
+              "reverse",
+              "symmetric"
+            ]
+          },
+          "operation": {
+            "$ref": "#/$defs/operation"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "id": "rail",
+          "intent": "Servo rail, right side",
+          "profile": "rail_sketch",
+          "distance_mm": {
+            "expr": "rail_h"
+          },
+          "operation": "add"
+        },
+        "measure": {
+          "volume_mm3": 61850.0,
+          "volume_change_mm3": 3200.0,
+          "bbox_mm": {
+            "min": [
+              -120.0,
+              -50.0,
+              0.0
+            ],
+            "max": [
+              120.0,
+              50.0,
+              11.0
+            ],
+            "size": [
+              240.0,
+              100.0,
+              11.0
+            ]
+          },
+          "faces_made": [
+            "rail.start",
+            "rail.end",
+            "rail.side[r_in]",
+            "rail.side[r_front]",
+            "rail.side[r_out]",
+            "rail.side[r_rear]"
+          ]
+        }
+      }
+    },
+    {
+      "name": "add_revolve",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "feature_type": "revolve",
+      "summary": "Revolve a sketch's closed loops about an axis with a sense (Appendix B, 5.2).",
+      "requirements": [
+        "F-101"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "profile",
+          "axis",
+          "operation"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "profile": {
+            "$ref": "#/$defs/id"
+          },
+          "axis": {
+            "$ref": "#/$defs/axis_ref"
+          },
+          "angle_deg": {
+            "$ref": "#/$defs/angle_deg"
+          },
+          "operation": {
+            "$ref": "#/$defs/operation"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "hub",
+          "id": "body",
+          "intent": "Wheel hub body",
+          "profile": "hub_profile",
+          "axis": {
+            "axis": "Z"
+          },
+          "angle_deg": 360,
+          "operation": "new"
+        },
+        "measure": {
+          "volume_mm3": 9420.0,
+          "volume_change_mm3": 9420.0,
+          "bbox_mm": {
+            "min": [
+              -17.0,
+              -17.0,
+              0.0
+            ],
+            "max": [
+              17.0,
+              17.0,
+              20.0
+            ],
+            "size": [
+              34.0,
+              34.0,
+              20.0
+            ]
+          },
+          "faces_made": [
+            "body.side[p_outer]",
+            "body.side[p_top]",
+            "body.side[p_bore]",
+            "body.side[p_bottom]"
+          ]
+        }
+      }
+    },
+    {
+      "name": "add_fillet",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "feature_type": "fillet",
+      "summary": "Round edges named by the two faces they lie between. Each edge reference has an id that names its faces (Appendix B, 4.3).",
+      "requirements": [
+        "F-101",
+        "F-106"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "edges",
+          "radius_mm"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/named_edge_ref"
+            },
+            "minItems": 1
+          },
+          "radius_mm": {
+            "$ref": "#/$defs/length_mm"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          },
+          "max_radius_mm": {
+            "type": "number",
+            "description": "The largest radius the kernel accepts on these edges"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "id": "nose_round",
+          "intent": "Round the nose edge so it does not chip",
+          "edges": [
+            {
+              "id": "nose",
+              "edge": [
+                "floor.end",
+                "floor.side[e_nose]"
+              ]
+            }
+          ],
+          "radius_mm": 1.5
+        },
+        "measure": {
+          "volume_mm3": 61810.0,
+          "volume_change_mm3": -40.0,
+          "bbox_mm": {
+            "min": [
+              -120.0,
+              -50.0,
+              0.0
+            ],
+            "max": [
+              120.0,
+              50.0,
+              3.0
+            ],
+            "size": [
+              240.0,
+              100.0,
+              3.0
+            ]
+          },
+          "faces_made": [
+            "nose_round.face",
+            "nose_round.face[nose]"
+          ],
+          "max_radius_mm": 2.9
+        }
+      }
+    },
+    {
+      "name": "add_chamfer",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "feature_type": "chamfer",
+      "summary": "Bevel edges named by their two faces, by one or two distances. On FDM parts a chamfer often replaces an overhanging fillet (F-505).",
+      "requirements": [
+        "F-101",
+        "F-106"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "edges",
+          "distance_mm"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/named_edge_ref"
+            },
+            "minItems": 1
+          },
+          "distance_mm": {
+            "$ref": "#/$defs/length_mm"
+          },
+          "distance2_mm": {
+            "$ref": "#/$defs/length_mm"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "id": "insert_chamfer",
+          "intent": "Lead-in for the front heat insert",
+          "edges": [
+            {
+              "id": "front",
+              "edge": [
+                "rail.end",
+                "servo_inserts[front].wall"
+              ]
+            }
+          ],
+          "distance_mm": 0.4
+        },
+        "measure": {
+          "volume_mm3": 61845.0,
+          "volume_change_mm3": -5.0,
+          "bbox_mm": {
+            "min": [
+              -120.0,
+              -50.0,
+              0.0
+            ],
+            "max": [
+              120.0,
+              50.0,
+              3.0
+            ],
+            "size": [
+              240.0,
+              100.0,
+              3.0
+            ]
+          },
+          "faces_made": [
+            "insert_chamfer.face",
+            "insert_chamfer.face[front]"
+          ]
+        }
+      }
+    },
+    {
+      "name": "add_shell",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "feature_type": "shell",
+      "summary": "Hollow a body to a wall thickness, opening the named faces. Inner faces are named after the outer faces they offset.",
+      "requirements": [
+        "F-101",
+        "F-504"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "open",
+          "thickness_mm"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "open": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/face_ref"
+            },
+            "minItems": 1
+          },
+          "thickness_mm": {
+            "$ref": "#/$defs/length_mm"
+          },
+          "direction": {
+            "enum": [
+              "inward",
+              "outward"
+            ]
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          },
+          "min_wall_mm": {
+            "type": "number"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "box",
+          "id": "hollow",
+          "intent": "Electronics box, open at the top",
+          "open": [
+            {
+              "face": "body.end"
+            }
+          ],
+          "thickness_mm": 2.0
+        },
+        "measure": {
+          "volume_mm3": 15400.0,
+          "volume_change_mm3": -48600.0,
+          "bbox_mm": {
+            "min": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "max": [
+              40.0,
+              40.0,
+              40.0
+            ],
+            "size": [
+              40.0,
+              40.0,
+              40.0
+            ]
+          },
+          "faces_made": [
+            "hollow.inner[body.start]",
+            "hollow.inner[body.side[a]]"
+          ],
+          "min_wall_mm": 2.0
+        }
+      }
+    },
+    {
+      "name": "add_pattern",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "feature_type": "pattern",
+      "summary": "Repeat earlier features along a direction or around an axis. Copy i is named f[i]/<name> (Appendix B, 4.3).",
+      "requirements": [
+        "F-101"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "features"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "minItems": 1
+          },
+          "linear": {
+            "type": "object",
+            "required": [
+              "direction",
+              "count",
+              "spacing_mm"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "direction": {
+                "$ref": "#/$defs/axis_ref"
+              },
+              "count": {
+                "$ref": "#/$defs/count"
+              },
+              "spacing_mm": {
+                "$ref": "#/$defs/length_mm"
+              }
+            }
+          },
+          "polar": {
+            "type": "object",
+            "required": [
+              "axis",
+              "count"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "axis": {
+                "$ref": "#/$defs/axis_ref"
+              },
+              "count": {
+                "$ref": "#/$defs/count"
+              },
+              "angle_deg": {
+                "$ref": "#/$defs/angle_deg"
+              }
+            }
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "linear"
+            ]
+          },
+          {
+            "required": [
+              "polar"
+            ]
+          }
+        ]
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          },
+          "copies": {
+            "type": "integer"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "id": "vents",
+          "intent": "Cooling vents along the battery bay",
+          "features": [
+            "vent"
+          ],
+          "linear": {
+            "direction": {
+              "axis": "X"
+            },
+            "count": 4,
+            "spacing_mm": 12
+          }
+        },
+        "measure": {
+          "volume_mm3": 61780.0,
+          "volume_change_mm3": -70.0,
+          "bbox_mm": {
+            "min": [
+              -120.0,
+              -50.0,
+              0.0
+            ],
+            "max": [
+              120.0,
+              50.0,
+              3.0
+            ],
+            "size": [
+              240.0,
+              100.0,
+              3.0
+            ]
+          },
+          "faces_made": [
+            "vents[1]/vent[a].wall",
+            "vents[2]/vent[a].wall",
+            "vents[3]/vent[a].wall"
+          ],
+          "copies": 3
+        }
+      }
+    },
+    {
+      "name": "add_mirror",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "feature_type": "mirror",
+      "summary": "Mirror earlier features across a plane. The copy's names are f[1]/<name>.",
+      "requirements": [
+        "F-101"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "features",
+          "plane"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "minItems": 1
+          },
+          "plane": {
+            "$ref": "#/$defs/plane_ref"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "id": "rails_mirror",
+          "intent": "Left rail mirrors the right one",
+          "features": [
+            "rail"
+          ],
+          "plane": {
+            "plane": "XZ"
+          }
+        },
+        "measure": {
+          "volume_mm3": 65050.0,
+          "volume_change_mm3": 3200.0,
+          "bbox_mm": {
+            "min": [
+              -120.0,
+              -50.0,
+              0.0
+            ],
+            "max": [
+              120.0,
+              50.0,
+              3.0
+            ],
+            "size": [
+              240.0,
+              100.0,
+              3.0
+            ]
+          },
+          "faces_made": [
+            "rails_mirror[1]/rail.end",
+            "rails_mirror[1]/rail.side[r_out]"
+          ]
+        }
+      }
+    },
+    {
+      "name": "add_hole",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "rules",
+        "worker"
+      ],
+      "feature_type": "hole",
+      "summary": "Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter and depth from the part's fit table in targets.lock (AD-04, AD-13). Only a plain hole takes a diameter.",
+      "requirements": [
+        "F-503",
+        "F-501",
+        "F-101"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "on",
+          "at",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "on": {
+            "$ref": "#/$defs/face_ref"
+          },
+          "at": {
+            "oneOf": [
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "at"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "at": {
+                      "$ref": "#/$defs/point_mm"
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "sketch"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "sketch": {
+                    "$ref": "#/$defs/id"
+                  }
+                }
+              }
+            ]
+          },
+          "kind": {
+            "enum": [
+              "plain",
+              "clearance",
+              "heat_insert",
+              "tapped",
+              "captive_nut",
+              "bearing_seat"
+            ]
+          },
+          "size": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$",
+            "description": "A screw or bearing size, such as M3 or 623"
+          },
+          "diameter_mm": {
+            "$ref": "#/$defs/length_mm"
+          },
+          "depth_mm": {
+            "oneOf": [
+              {
+                "const": "through"
+              },
+              {
+                "$ref": "#/$defs/length_mm"
+              }
+            ]
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "plain"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "diameter_mm"
+              ],
+              "not": {
+                "required": [
+                  "size"
+                ]
+              }
+            },
+            "else": {
+              "required": [
+                "size"
+              ],
+              "not": {
+                "required": [
+                  "diameter_mm"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made",
+          "hole_d_mm",
+          "fit_source"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          },
+          "hole_d_mm": {
+            "type": "number"
+          },
+          "hole_depth_mm": {
+            "type": "number"
+          },
+          "fit_source": {
+            "type": "string",
+            "description": "Where the numbers came from, such as default:P1S/PETG or calibrated:P1S/PETG/2026-12-20"
+          },
+          "holes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "warnings": [
+        "FIT_UNCALIBRATED"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "id": "servo_inserts",
+          "intent": "M3 heat inserts for the servo tray screws",
+          "on": {
+            "face": "rail.end"
+          },
+          "at": [
+            {
+              "id": "rear",
+              "at": [
+                30,
+                -34
+              ]
+            },
+            {
+              "id": "front",
+              "at": [
+                60,
+                -34
+              ]
+            }
+          ],
+          "kind": "heat_insert",
+          "size": "M3"
+        },
+        "measure": {
+          "volume_mm3": 61740.0,
+          "volume_change_mm3": -110.0,
+          "bbox_mm": {
+            "min": [
+              -120.0,
+              -50.0,
+              0.0
+            ],
+            "max": [
+              120.0,
+              50.0,
+              3.0
+            ],
+            "size": [
+              240.0,
+              100.0,
+              3.0
+            ]
+          },
+          "faces_made": [
+            "servo_inserts[rear].wall",
+            "servo_inserts[rear].floor",
+            "servo_inserts[front].wall",
+            "servo_inserts[front].floor"
+          ],
+          "hole_d_mm": 4.1,
+          "hole_depth_mm": 5.7,
+          "fit_source": "default:P1S/PETG",
+          "holes": [
+            "rear",
+            "front"
+          ]
+        },
+        "warnings": [
+          {
+            "code": "FIT_UNCALIBRATED",
+            "part": "chassis"
+          }
+        ]
+      }
+    },
+    {
+      "name": "check_printability",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "worker",
+        "rules"
+      ],
+      "summary": "R1 print checks against the part's target: overhangs, minimum wall and smallest feature against the nozzle (F-504), and the fit in the usable build volume (F-802).",
+      "requirements": [
+        "F-504",
+        "F-802",
+        "F-801"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "overhang",
+                "min_wall",
+                "smallest_feature",
+                "build_volume"
+              ]
+            }
+          },
+          "orientation": {
+            "enum": [
+              "as_modeled",
+              "best"
+            ],
+            "description": "best: the orientation the check scores best"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "results",
+          "target"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "type": "string"
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "check",
+                "status"
+              ],
+              "properties": {
+                "check": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "pass",
+                    "warn",
+                    "fail"
+                  ]
+                },
+                "value_mm": {
+                  "type": "number"
+                },
+                "limit_mm": {
+                  "type": "number"
+                },
+                "angle_deg": {
+                  "type": "number"
+                },
+                "faces": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "excess_mm": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "CHECK_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "checks": [
+            "min_wall",
+            "build_volume"
+          ]
+        },
+        "measure": {
+          "target": "P1S/0.4/PETG",
+          "results": [
+            {
+              "check": "min_wall",
+              "status": "pass",
+              "value_mm": 1.6,
+              "limit_mm": 0.8
+            },
+            {
+              "check": "build_volume",
+              "status": "pass",
+              "excess_mm": [
+                0.0,
+                0.0,
+                0.0
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "export",
+      "version": 1,
+      "group": "export",
+      "effect": "io",
+      "risk": "safe",
+      "executor": [
+        "worker"
+      ],
+      "summary": "Write a part as STEP, STL or 3MF to exports/ (F-702). The file name carries the part's version hash, so an export never overwrites another version (AD-14, F-209).",
+      "requirements": [
+        "F-702",
+        "F-509"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "format"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "format": {
+            "enum": [
+              "step",
+              "stl",
+              "3mf"
+            ]
+          },
+          "orientation": {
+            "enum": [
+              "as_modeled",
+              "best"
+            ]
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "file",
+          "version",
+          "bytes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "triangles": {
+            "type": "integer"
+          },
+          "volume_mm3": {
+            "type": "number"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "CHECK_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "format": "3mf"
+        },
+        "measure": {
+          "file": "exports/chassis-3f9a2c1e.3mf",
+          "version": "3f9a2c1e",
+          "bytes": 482113,
+          "triangles": 21840,
+          "volume_mm3": 61740.0
+        }
+      }
+    }
+  ],
+  "catalogue_only": [
+    {
+      "name": "create_part",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core"
+      ],
+      "requirements": [
+        "F-100",
+        "F-800"
+      ],
+      "summary": "Add an empty part file, optionally with its own manufacturing target."
+    },
+    {
+      "name": "add_loft",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "requirements": [
+        "F-101"
+      ],
+      "summary": "Loft through two or more sketches; sides are named after the first sketch's entities."
+    },
+    {
+      "name": "add_sweep",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "requirements": [
+        "F-101"
+      ],
+      "summary": "Sweep a sketch along a path sketch."
+    },
+    {
+      "name": "add_boolean",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "requirements": [
+        "F-101"
+      ],
+      "summary": "Add, cut or intersect a helper body into a body; the helper body is used up."
+    },
+    {
+      "name": "delete_feature",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "requirements": [
+        "F-107"
+      ],
+      "summary": "Remove a feature. References to its names fail loudly and start guided recovery."
+    },
+    {
+      "name": "set_alias",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core"
+      ],
+      "requirements": [
+        "F-106",
+        "F-110"
+      ],
+      "summary": "Give a face name a short alias, such as top."
+    },
+    {
+      "name": "add_pin",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "rules",
+        "worker"
+      ],
+      "requirements": [
+        "F-503"
+      ],
+      "summary": "A pin by size and fit class; sizes from targets.lock."
+    },
+    {
+      "name": "add_snap_fit",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "rules",
+        "worker"
+      ],
+      "requirements": [
+        "F-503"
+      ],
+      "summary": "A cantilever snap fit; strain limits from the material."
+    },
+    {
+      "name": "add_dovetail",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "rules",
+        "worker"
+      ],
+      "requirements": [
+        "F-503"
+      ],
+      "summary": "A dovetail joint by size and fit class."
+    },
+    {
+      "name": "add_alignment_pin",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "rules",
+        "worker"
+      ],
+      "requirements": [
+        "F-503"
+      ],
+      "summary": "Alignment pin and socket pair by size and fit class."
+    },
+    {
+      "name": "get_fit",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "rules"
+      ],
+      "requirements": [
+        "F-501",
+        "F-503"
+      ],
+      "summary": "What a hole kind and size, or a fit class, resolves to in the part's targets.lock, with its source."
+    },
+    {
+      "name": "add_standard_part",
+      "version": 1,
+      "group": "component",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "rules",
+        "worker"
+      ],
+      "requirements": [
+        "F-401"
+      ],
+      "summary": "A screw, nut, heat insert, bearing or shaft from the built-in generators."
+    },
+    {
+      "name": "set_target",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "confirm",
+      "executor": [
+        "core"
+      ],
+      "requirements": [
+        "F-800",
+        "F-805"
+      ],
+      "summary": "Change the project's or a part's manufacturing target; every check runs again and the app lists what changed."
+    },
+    {
+      "name": "propose_fit_correction",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "rules"
+      ],
+      "requirements": [
+        "F-904",
+        "F-501"
+      ],
+      "summary": "From the user's fit report, propose a fit-table change or a local change, and list the parts a table change affects."
+    },
+    {
+      "name": "record_print",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "requirements": [
+        "F-903",
+        "F-900"
+      ],
+      "summary": "The user marks a part version as printed, with target, material and result."
+    },
+    {
+      "name": "report_fit",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "requirements": [
+        "F-904"
+      ],
+      "summary": "The user reports for each hole, seat or joint: fits, too tight or too loose."
+    },
+    {
+      "name": "apply_calibration",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "confirm",
+      "executor": [
+        "rules"
+      ],
+      "requirements": [
+        "F-501",
+        "AD-13"
+      ],
+      "summary": "Move the project to a newer fit table; lists the parts it changes."
+    },
+    {
+      "name": "delete_part",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "confirm",
+      "executor": [
+        "core"
+      ],
+      "requirements": [
+        "F-209"
+      ],
+      "summary": "Remove a part file."
+    },
+    {
+      "name": "export_slicer_3mf",
+      "version": 1,
+      "group": "export",
+      "effect": "io",
+      "risk": "safe",
+      "executor": [
+        "worker",
+        "core"
+      ],
+      "requirements": [
+        "F-509"
+      ],
+      "summary": "A 3MF with plates, orientation, material and suggested settings for OrcaSlicer, Bambu Studio or PrusaSlicer."
+    },
+    {
+      "name": "open_in_slicer",
+      "version": 1,
+      "group": "export",
+      "effect": "io",
+      "risk": "confirm",
+      "executor": [
+        "core"
+      ],
+      "requirements": [
+        "F-509",
+        "section 4.8"
+      ],
+      "summary": "Open the project's 3MF in the installed slicer."
+    }
+  ]
+}
