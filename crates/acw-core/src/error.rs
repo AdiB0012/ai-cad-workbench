@@ -40,7 +40,8 @@ pub enum Error {
     /// A unit power is out of range, such as a length to the power 200.
     PowerOutOfRange,
     /// Parameters that depend on each other in a loop, in order:
-    /// `["a", "b", "a"]` means a uses b and b uses a.
+    /// `["a", "b", "a"]` means a uses b and b uses a. A loop longer than
+    /// `params::MAX_LOOP_SHOWN` names has `…` in place of the rest.
     Cycle { path: Vec<String> },
     /// A parameter depends on another parameter that has an error.
     Upstream { failed: String },

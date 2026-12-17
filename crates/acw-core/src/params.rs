@@ -5,7 +5,12 @@
 //! evaluated in dependency order. A parameter with an error does not stop the
 //! others: it gets its own error, and the parameters that use it get
 //! [`Error::Upstream`]. Parameters that depend on each other in a loop each
-//! get [`Error::Cycle`] with the loop's path.
+//! get [`Error::Cycle`] with a loop through them.
+//!
+//! The walk is iterative (Tarjan's strongly connected components), so a long
+//! chain of parameters cannot overflow the stack. Its work grows with the
+//! number of parameters and uses, and its result does not depend on the
+//! order it visits the parameters in.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,6 +25,8 @@ pub const MAX_NAME_LEN: usize = 64;
 struct Parameter {
     source: String,
     expr: Expr,
+    /// The names the expression uses, found once when it is set.
+    names: BTreeSet<String>,
 }
 
 /// Named parameters, in name order so every evaluation runs the same way.
@@ -104,11 +111,13 @@ impl ParameterSet {
     pub fn set(&mut self, name: &str, source: &str) -> Result<(), Error> {
         check_name(name)?;
         let expr = parse(source)?;
+        let names = expr.names();
         self.params.insert(
             name.to_string(),
             Parameter {
                 source: source.to_string(),
                 expr,
+                names,
             },
         );
         Ok(())
@@ -141,20 +150,25 @@ impl ParameterSet {
     pub fn uses(&self, name: &str) -> BTreeSet<String> {
         self.params
             .get(name)
-            .map(|p| p.expr.names())
+            .map(|p| p.names.clone())
             .unwrap_or_default()
     }
 
     /// Every parameter whose value can change when `name` changes: `name`
     /// itself and everything that uses it, directly or not.
     pub fn dependents(&self, name: &str) -> BTreeSet<String> {
+        let mut users: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (other, p) in &self.params {
+            for used in &p.names {
+                users.entry(used.as_str()).or_default().push(other.as_str());
+            }
+        }
         let mut found = BTreeSet::from([name.to_string()]);
-        let mut frontier = vec![name.to_string()];
+        let mut frontier = vec![name];
         while let Some(current) = frontier.pop() {
-            for (other, p) in &self.params {
-                if !found.contains(other) && p.expr.names().contains(&current) {
-                    found.insert(other.clone());
-                    frontier.push(other.clone());
+            for user in users.get(current).into_iter().flatten() {
+                if found.insert((*user).to_string()) {
+                    frontier.push(user);
                 }
             }
         }
@@ -163,85 +177,223 @@ impl ParameterSet {
 
     /// Evaluate every parameter, dependencies first.
     pub fn evaluate(&self) -> Evaluation {
-        let mut walk = Walk {
-            set: self,
-            state: BTreeMap::new(),
-            stack: Vec::new(),
-            out: Evaluation::default(),
-        };
-        for name in self.params.keys() {
-            walk.visit(name);
-        }
-        walk.out
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum State {
-    Visiting,
-    Done,
-}
-
-struct Walk<'a> {
-    set: &'a ParameterSet,
-    state: BTreeMap<String, State>,
-    stack: Vec<String>,
-    out: Evaluation,
-}
-
-impl Walk<'_> {
-    fn visit(&mut self, name: &str) {
-        match self.state.get(name) {
-            Some(State::Done) => return,
-            Some(State::Visiting) => {
-                // A loop: every parameter from the first visit of `name` to
-                // the top of the stack is part of it.
-                let start = self.stack.iter().position(|n| n == name).unwrap_or(0);
-                let mut path: Vec<String> = self.stack[start..].to_vec();
-                path.push(name.to_string());
-                for member in &self.stack[start..] {
-                    self.out
-                        .errors
-                        .entry(member.clone())
-                        .or_insert_with(|| Error::Cycle { path: path.clone() });
+        let mut out = Evaluation::default();
+        let graph = self.graph();
+        // Tarjan emits each group of parameters after every group it uses,
+        // which is the order to evaluate them in.
+        for group in groups(&graph) {
+            let looped = group.len() > 1
+                || group.first().is_some_and(|n| {
+                    graph
+                        .get(n.as_str())
+                        .is_some_and(|used| used.contains(&n.as_str()))
+                });
+            if looped {
+                for (member, path) in loops(&graph, &group) {
+                    out.errors.insert(member, Error::Cycle { path });
                 }
-                return;
+                continue;
             }
-            None => {}
-        }
-        let Some(param) = self.set.params.get(name) else {
-            return; // an unknown name: the parameter that uses it reports it
-        };
-        self.state.insert(name.to_string(), State::Visiting);
-        self.stack.push(name.to_string());
-        let deps = param.expr.names();
-        for dep in &deps {
-            self.visit(dep);
-        }
-        self.stack.pop();
-        self.state.insert(name.to_string(), State::Done);
-        if self.out.errors.contains_key(name) {
-            return; // part of a loop, already reported
-        }
-        if let Some(failed) = deps.iter().find(|d| self.out.errors.contains_key(*d)) {
-            self.out.errors.insert(
-                name.to_string(),
-                Error::Upstream {
-                    failed: failed.clone(),
-                },
-            );
-            return;
-        }
-        let values = &self.out.values;
-        match param.expr.eval(&|n: &str| values.get(n).copied()) {
-            Ok(q) => {
-                self.out.values.insert(name.to_string(), q);
+            for name in group {
+                let Some(param) = self.params.get(name.as_str()) else {
+                    continue; // groups hold only parameters of this set
+                };
+                if let Some(failed) = param.names.iter().find(|d| out.errors.contains_key(*d)) {
+                    let failed = failed.clone();
+                    out.errors.insert(name, Error::Upstream { failed });
+                    continue;
+                }
+                let values = &out.values;
+                match param.expr.eval(&|n: &str| values.get(n).copied()) {
+                    Ok(q) => {
+                        out.values.insert(name, q);
+                    }
+                    Err(err) => {
+                        out.errors.insert(name, err);
+                    }
+                }
             }
-            Err(err) => {
-                self.out.errors.insert(name.to_string(), err);
+        }
+        out
+    }
+
+    /// For each parameter, the parameters of this set it uses, in name
+    /// order. Names that are not parameters are left out; evaluation reports
+    /// them.
+    fn graph(&self) -> Graph<'_> {
+        self.params
+            .iter()
+            .map(|(name, p)| {
+                let used = p
+                    .names
+                    .iter()
+                    .filter(|n| self.params.contains_key(*n))
+                    .map(String::as_str)
+                    .collect();
+                (name.as_str(), used)
+            })
+            .collect()
+    }
+}
+
+/// Each parameter and the parameters it uses.
+type Graph<'a> = BTreeMap<&'a str, Vec<&'a str>>;
+
+/// The parameters `name` uses.
+fn edges<'g, 'a>(graph: &'g Graph<'a>, name: &str) -> &'g [&'a str] {
+    graph.get(name).map_or(&[], Vec::as_slice)
+}
+
+/// Strongly connected components, by Tarjan's algorithm without recursion.
+/// Each group comes after every group its members use, and holds its
+/// members in name order.
+fn groups(graph: &Graph<'_>) -> Vec<Vec<String>> {
+    struct Node {
+        index: usize,
+        low: usize,
+        on_stack: bool,
+    }
+    let mut nodes: BTreeMap<&str, Node> = BTreeMap::new();
+    let mut stack: Vec<&str> = Vec::new();
+    let mut groups = Vec::new();
+    let mut next_index = 0;
+    for &root in graph.keys() {
+        if nodes.contains_key(root) {
+            continue;
+        }
+        // Each frame is a parameter and the position of its next edge.
+        let mut frames: Vec<(&str, usize)> = Vec::new();
+        let mut enter = Some(root);
+        loop {
+            if let Some(v) = enter.take() {
+                nodes.insert(
+                    v,
+                    Node {
+                        index: next_index,
+                        low: next_index,
+                        on_stack: true,
+                    },
+                );
+                next_index += 1;
+                stack.push(v);
+                frames.push((v, 0));
+            }
+            let Some(frame) = frames.last_mut() else {
+                break;
+            };
+            let v = frame.0;
+            if let Some(&w) = edges(graph, v).get(frame.1) {
+                frame.1 += 1;
+                match nodes.get(w) {
+                    None => enter = Some(w),
+                    Some(n) if n.on_stack => {
+                        let w_index = n.index;
+                        if let Some(node) = nodes.get_mut(v) {
+                            node.low = node.low.min(w_index);
+                        }
+                    }
+                    Some(_) => {}
+                }
+                continue;
+            }
+            // Every edge of v is done.
+            frames.pop();
+            let (v_index, v_low) = nodes.get(v).map_or((0, 0), |n| (n.index, n.low));
+            if let Some(&(parent, _)) = frames.last()
+                && let Some(node) = nodes.get_mut(parent)
+            {
+                node.low = node.low.min(v_low);
+            }
+            if v_low == v_index {
+                let mut group = Vec::new();
+                while let Some(w) = stack.pop() {
+                    if let Some(node) = nodes.get_mut(w) {
+                        node.on_stack = false;
+                    }
+                    group.push(w.to_string());
+                    if w == v {
+                        break;
+                    }
+                }
+                group.sort();
+                groups.push(group);
             }
         }
     }
+    groups
+}
+
+/// The longest loop an [`Error::Cycle`] spells out. A longer loop shows its
+/// first names, then `…`, then the name it started from.
+pub const MAX_LOOP_SHOWN: usize = 8;
+
+/// A loop through every member of a looped `group`, as a path that starts
+/// and ends with that member. A member gets the shortest loop from itself,
+/// unless it lies on a loop found for an earlier member: that loop is then
+/// turned round to start at it. So a ring of any length costs one search.
+fn loops(graph: &Graph<'_>, group: &[String]) -> BTreeMap<String, Vec<String>> {
+    let inside: BTreeSet<&str> = group.iter().map(String::as_str).collect();
+    let mut out = BTreeMap::new();
+    for member in group {
+        if out.contains_key(member) {
+            continue;
+        }
+        // The graph's own copy of the name lives as long as the graph.
+        let Some((&start, _)) = graph.get_key_value(member.as_str()) else {
+            continue;
+        };
+        let ring = shortest_loop(graph, &inside, start);
+        for (i, on) in ring.iter().enumerate() {
+            if !out.contains_key(*on) {
+                out.insert((*on).to_string(), shown(&ring, i));
+            }
+        }
+    }
+    out
+}
+
+/// The loop `ring` read from position `start`, closed, and shortened to
+/// [`MAX_LOOP_SHOWN`] names.
+fn shown(ring: &[&str], start: usize) -> Vec<String> {
+    let len = ring.len();
+    let mut path: Vec<String> = (0..len.min(MAX_LOOP_SHOWN))
+        .map(|k| ring[(start + k) % len].to_string())
+        .collect();
+    if len > MAX_LOOP_SHOWN {
+        path.push("…".to_string());
+    }
+    path.push(ring[start].to_string());
+    path
+}
+
+/// The shortest loop from `start` back to itself inside a group, without
+/// the closing repeat of `start`. Neighbours are taken in name order, so the
+/// loop is always the same one.
+fn shortest_loop<'a>(graph: &Graph<'a>, inside: &BTreeSet<&str>, start: &'a str) -> Vec<&'a str> {
+    let mut came_from: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut queue = std::collections::VecDeque::from([start]);
+    while let Some(v) = queue.pop_front() {
+        for &w in edges(graph, v) {
+            if w == start {
+                // Follow the parents back from v to start, then turn the
+                // list round.
+                let mut ring = vec![v];
+                let mut at = v;
+                while at != start {
+                    at = came_from.get(at).copied().unwrap_or(start);
+                    ring.push(at);
+                }
+                ring.reverse();
+                return ring;
+            }
+            if inside.contains(w) && !came_from.contains_key(w) {
+                came_from.insert(w, v);
+                queue.push_back(w);
+            }
+        }
+    }
+    // Not reached for a looped group; a lone name is the safe answer.
+    vec![start]
 }
 
 /// Which features use which parameters, built from the expressions in each
@@ -328,11 +480,16 @@ mod tests {
             ("e", "5 mm"),
         ]);
         let e = s.evaluate();
-        let path = vec!["a".to_string(), "b".into(), "c".into(), "a".into()];
-        for member in ["a", "b", "c"] {
+        // Every member names the loop, starting from itself.
+        for (member, path) in [
+            ("a", ["a", "b", "c", "a"]),
+            ("b", ["b", "c", "a", "b"]),
+            ("c", ["c", "a", "b", "c"]),
+        ] {
+            let path = path.iter().map(|n| n.to_string()).collect();
             assert_eq!(
                 e.errors.get(member),
-                Some(&Error::Cycle { path: path.clone() }),
+                Some(&Error::Cycle { path }),
                 "{member}"
             );
         }

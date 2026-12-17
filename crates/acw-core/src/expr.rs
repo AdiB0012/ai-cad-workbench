@@ -17,6 +17,10 @@
 //! Functions: `min`, `max`, `abs`, `sqrt`, `sin`, `cos`, `tan`, `atan2`.
 //! Evaluation is plain `f64` arithmetic in a fixed order, so the same inputs
 //! always give the same result (NF-09).
+//!
+//! An expression is at most [`MAX_SOURCE_LEN`] bytes and nests at most
+//! [`MAX_DEPTH`] levels deep, so parsing, evaluating and dropping it can
+//! never overflow the stack.
 
 use std::collections::BTreeSet;
 
@@ -89,10 +93,25 @@ impl Func {
     }
 }
 
+/// The longest expression, in bytes.
+pub const MAX_SOURCE_LEN: usize = 1000;
+/// How deep brackets, minus signs and function calls may nest.
+pub const MAX_DEPTH: usize = 64;
+
 /// Parse an expression.
 pub fn parse(source: &str) -> Result<Expr, Error> {
+    if source.len() > MAX_SOURCE_LEN {
+        return Err(Error::Parse {
+            at: MAX_SOURCE_LEN,
+            message: format!("an expression may be at most {MAX_SOURCE_LEN} characters long"),
+        });
+    }
     let tokens = lex(source)?;
-    let mut parser = Parser { tokens, pos: 0 };
+    let mut parser = Parser {
+        tokens,
+        pos: 0,
+        depth: 0,
+    };
     let expr = parser.sum()?;
     match parser.peek() {
         Token::End => Ok(expr),
@@ -241,7 +260,7 @@ fn call(func: Func, args: &[Quantity]) -> Result<Quantity, Error> {
                 .checked_sqrt()
                 .ok_or_else(|| wrong("needs even unit powers, such as an area"))?;
             if a.value < 0.0 {
-                return Err(Error::NotFinite);
+                return Err(wrong("needs a value of 0 or more"));
             }
             Ok(Quantity::new(a.value.sqrt(), dimension))
         }
@@ -381,6 +400,9 @@ fn lex(source: &str) -> Result<Vec<(Token, usize)>, Error> {
 struct Parser {
     tokens: Vec<(Token, usize)>,
     pos: usize,
+    /// How many `unary` calls are open: every bracket, minus sign and
+    /// function argument goes through one.
+    depth: usize,
 }
 
 impl Parser {
@@ -449,11 +471,20 @@ impl Parser {
     }
 
     fn unary(&mut self) -> Result<Expr, Error> {
-        if self.peek() == &Token::Minus {
-            self.next();
-            return Ok(Expr::Neg(Box::new(self.unary()?)));
+        if self.depth >= MAX_DEPTH {
+            return Err(self.error(format!(
+                "the expression nests more than {MAX_DEPTH} levels deep"
+            )));
         }
-        self.power()
+        self.depth += 1;
+        let result = if self.peek() == &Token::Minus {
+            self.next();
+            self.unary().map(|inner| Expr::Neg(Box::new(inner)))
+        } else {
+            self.power()
+        };
+        self.depth -= 1;
+        result
     }
 
     fn power(&mut self) -> Result<Expr, Error> {
@@ -634,7 +665,13 @@ mod tests {
                 ..
             })
         ));
-        assert!(matches!(eval("sqrt(-4)"), Err(Error::NotFinite)));
+        assert!(matches!(
+            eval("sqrt(-4)"),
+            Err(Error::WrongArguments {
+                function: "sqrt",
+                ..
+            })
+        ));
         let angle = eval("atan2(1 mm, 1 mm)").unwrap();
         assert_eq!(angle.dimension, Dimension::ANGLE);
         assert!((angle.value - 45.0).abs() < 1e-12);

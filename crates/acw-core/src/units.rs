@@ -165,14 +165,20 @@ impl Quantity {
     /// The value to two decimals with its unit, as the app shows it
     /// (NF-21): `4.00 mm`, `90.00 deg`, `7.00`.
     pub fn display(&self) -> String {
-        // Round first, so -0.001 shows as 0.00 and not -0.00.
-        let rounded = (self.value * 100.0).round() / 100.0;
-        let value = if rounded == 0.0 { 0.0 } else { rounded };
+        let number = if self.value.abs() >= 1e15 {
+            // Too large to round through * 100 without overflowing.
+            format!("{:.2e}", self.value)
+        } else {
+            // Round first, so -0.001 shows as 0.00 and not -0.00.
+            let rounded = (self.value * 100.0).round() / 100.0;
+            let value = if rounded == 0.0 { 0.0 } else { rounded };
+            format!("{value:.2}")
+        };
         let symbol = self.dimension.unit_symbol();
         if symbol.is_empty() {
-            format!("{value:.2}")
+            number
         } else {
-            format!("{value:.2} {symbol}")
+            format!("{number} {symbol}")
         }
     }
 }
