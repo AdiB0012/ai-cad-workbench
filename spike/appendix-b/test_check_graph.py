@@ -86,8 +86,8 @@ def _role_not_made(g: dict[str, Any]) -> None:
     feature(g, "servo_inserts")["on"]["face"] = "rail.wall"
 
 
-def _hole_index_out_of_range(g: dict[str, Any]) -> None:
-    feature(g, "nose_round")["edges"][0]["edge"][0] = "servo_inserts[5].wall"
+def _unknown_hole_point(g: dict[str, Any]) -> None:
+    feature(g, "nose_round")["edges"][0]["edge"][0] = "servo_inserts[middle].wall"
 
 
 def _second_mirror_copy(g: dict[str, Any]) -> None:
@@ -107,14 +107,14 @@ def _unknown_alias(g: dict[str, Any]) -> None:
 
 
 def _floor_of_a_through_hole(g: dict[str, Any]) -> None:
-    feature(g, "nose_round")["edges"][0]["edge"][0] = "vent[0].floor"
+    feature(g, "nose_round")["edges"][0]["edge"][0] = "vent[a].floor"
 
 
 RULE_CASES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "a reference to a later feature": (_forward_reference, "later feature"),
     "a side named after no sketch entity": (_unknown_entity, "no entity 'e_tail'"),
     "a role the feature type does not make": (_role_not_made, "makes no face 'wall'"),
-    "a hole index past the last point": (_hole_index_out_of_range, "index out of range"),
+    "a hole point that does not exist": (_unknown_hole_point, "has no point 'middle'"),
     "a second copy of a mirror": (_second_mirror_copy, "copy index out of range"),
     "a duplicate feature id": (_duplicate_id, "duplicate feature id"),
     "a profile that is not a sketch": (_profile_not_a_sketch, "is a extrude"),
@@ -136,7 +136,7 @@ def test_a_reference_to_a_suppressed_feature_warns() -> None:
     g = copy.deepcopy(SAMPLE)
     g["features"].append(
         {
-            "edges": [{"edge": ["logo.end", "logo.side[l_1]"]}],
+            "edges": [{"edge": ["logo.end", "logo.side[l_1]"], "id": "logo"}],
             "id": "logo_round",
             "intent": "i-0013",
             "radius": "0.2 mm",
@@ -146,3 +146,87 @@ def test_a_reference_to_a_suppressed_feature_warns() -> None:
     report = check(g)
     assert report.errors == []
     assert any("suppressed" in w for w in report.warnings)
+
+
+def _delete_point(g: dict[str, Any], fid: str, pid: str) -> None:
+    f = feature(g, fid)
+    f["at"] = [p for p in f["at"] if p["id"] != pid]
+
+
+def test_deleting_a_hole_point_leaves_the_other_names_alone() -> None:
+    # insert_chamfer refers to servo_inserts[front]; removing the rear point keeps it valid.
+    g = copy.deepcopy(SAMPLE)
+    _delete_point(g, "servo_inserts", "rear")
+    assert check(g).errors == []
+    # Removing the front point makes the reference fail instead of moving it.
+    g = copy.deepcopy(SAMPLE)
+    _delete_point(g, "servo_inserts", "front")
+    assert any("has no point 'front'" in e for e in check(g).errors)
+
+
+def test_deleting_an_edge_reference_leaves_the_other_face_names_alone() -> None:
+    g = copy.deepcopy(SAMPLE)
+    g["aliases"]["mirrored_round"] = "rail_round.face[rail_mirrored]"
+    feature(g, "rail_round")["edges"].pop(0)  # drop "rail"
+    assert check(g).errors == []
+    g["aliases"]["first_round"] = "rail_round.face[rail]"
+    assert any("makes no face 'face[rail]'" in e for e in check(g).errors)
+
+
+@pytest.mark.parametrize(
+    ("sketch", "expected"),
+    [
+        ("no_such_sketch", "is no feature"),
+        ("floor", "is a extrude"),
+        ("outline", "has no point entities"),
+        ("logo_sketch", "is a later feature"),
+    ],
+)
+def test_a_hole_placed_at_a_sketch_needs_an_earlier_sketch_with_points(
+    sketch: str, expected: str
+) -> None:
+    g = copy.deepcopy(SAMPLE)
+    feature(g, "strap_holes")["at"] = {"sketch": sketch}
+    assert any(expected in e for e in check(g).errors)
+
+
+def test_a_hole_at_a_sketch_is_named_after_its_points() -> None:
+    g = copy.deepcopy(SAMPLE)
+    g["aliases"]["strap"] = "strap_holes[p_left].wall"
+    assert check(g).errors == []
+    g["aliases"]["strap"] = "strap_holes[p_middle].wall"
+    assert any("has no point 'p_middle'" in e for e in check(g).errors)
+
+
+@pytest.mark.parametrize("aliases", [{"top": "top"}, {"a": "b", "b": "a"}])
+def test_an_alias_that_points_at_an_alias_is_refused(aliases: dict[str, str]) -> None:
+    g = copy.deepcopy(SAMPLE)
+    g["aliases"] = aliases
+    report = check(g)  # no RecursionError
+    assert report.errors and all(e.startswith("schema:") for e in report.errors)
+
+
+def test_a_body_is_made_once_and_a_boolean_uses_up_its_tool() -> None:
+    g = copy.deepcopy(SAMPLE)
+    feature(g, "wire_cutter")["body"] = "main"  # main exists already
+    assert any("'main' is already made" in e for e in check(g).errors)
+    g = copy.deepcopy(SAMPLE)
+    g["features"].remove(feature(g, "wire_cutter"))  # the tool is never made
+    assert any("tool 'cutter' is not another live body" in e for e in check(g).errors)
+
+
+def test_an_r1_part_ends_with_one_body() -> None:
+    g = copy.deepcopy(SAMPLE)
+    g["features"].remove(feature(g, "motor_mount_holes"))  # the R2 reference
+    assert check(g, release="R1").errors == []
+    g["features"].remove(feature(g, "wire_channel"))  # the cutter is left over
+    assert any("ends with one body" in e for e in check(g, release="R1").errors)
+
+
+def test_an_edge_can_be_an_axis_and_any_axis_can_be_reversed() -> None:
+    g = copy.deepcopy(SAMPLE)
+    feature(g, "vents")["linear"]["direction"] = {
+        "edge": ["floor.end", "floor.side[e_right]"],
+        "reverse": True,
+    }
+    assert check(g).errors == []

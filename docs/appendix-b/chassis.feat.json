@@ -3,21 +3,75 @@
     "bottom": "floor.start",
     "top": "floor.end"
   },
-  "bodies": ["main"],
+  "bodies": [
+    "main",
+    "cutter"
+  ],
   "features": [
     {
       "entities": [
-        { "id": "e_right", "line": { "from": ["-chassis_l / 2", "-chassis_w / 2"], "to": ["nose_x", "-chassis_w / 2"] } },
         {
-          "arc": { "from": ["nose_x", "-chassis_w / 2"], "through": ["chassis_l / 2", "0 mm"], "to": ["nose_x", "chassis_w / 2"] },
+          "id": "e_right",
+          "line": {
+            "from": [
+              "-chassis_l / 2",
+              "-chassis_w / 2"
+            ],
+            "to": [
+              "nose_x",
+              "-chassis_w / 2"
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from": [
+              "nose_x",
+              "-chassis_w / 2"
+            ],
+            "through": [
+              "chassis_l / 2",
+              "0 mm"
+            ],
+            "to": [
+              "nose_x",
+              "chassis_w / 2"
+            ]
+          },
           "id": "e_nose"
         },
-        { "id": "e_left", "line": { "from": ["nose_x", "chassis_w / 2"], "to": ["-chassis_l / 2", "chassis_w / 2"] } },
-        { "id": "e_rear", "line": { "from": ["-chassis_l / 2", "chassis_w / 2"], "to": ["-chassis_l / 2", "-chassis_w / 2"] } }
+        {
+          "id": "e_left",
+          "line": {
+            "from": [
+              "nose_x",
+              "chassis_w / 2"
+            ],
+            "to": [
+              "-chassis_l / 2",
+              "chassis_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_rear",
+          "line": {
+            "from": [
+              "-chassis_l / 2",
+              "chassis_w / 2"
+            ],
+            "to": [
+              "-chassis_l / 2",
+              "-chassis_w / 2"
+            ]
+          }
+        }
       ],
       "id": "outline",
       "intent": "i-0001",
-      "on": { "plane": "XY" },
+      "on": {
+        "plane": "XY"
+      },
       "type": "sketch"
     },
     {
@@ -30,14 +84,64 @@
     },
     {
       "entities": [
-        { "id": "bb_rear", "line": { "from": ["-90 mm", "-25 mm"], "to": ["-90 mm", "25 mm"] } },
-        { "id": "bb_left", "line": { "from": ["-90 mm", "25 mm"], "to": ["10 mm", "25 mm"] } },
-        { "id": "bb_front", "line": { "from": ["10 mm", "25 mm"], "to": ["10 mm", "-25 mm"] } },
-        { "id": "bb_right", "line": { "from": ["10 mm", "-25 mm"], "to": ["-90 mm", "-25 mm"] } }
+        {
+          "id": "bb_rear",
+          "line": {
+            "from": [
+              "-90 mm",
+              "-25 mm"
+            ],
+            "to": [
+              "-90 mm",
+              "25 mm"
+            ]
+          }
+        },
+        {
+          "id": "bb_left",
+          "line": {
+            "from": [
+              "-90 mm",
+              "25 mm"
+            ],
+            "to": [
+              "10 mm",
+              "25 mm"
+            ]
+          }
+        },
+        {
+          "id": "bb_front",
+          "line": {
+            "from": [
+              "10 mm",
+              "25 mm"
+            ],
+            "to": [
+              "10 mm",
+              "-25 mm"
+            ]
+          }
+        },
+        {
+          "id": "bb_right",
+          "line": {
+            "from": [
+              "10 mm",
+              "-25 mm"
+            ],
+            "to": [
+              "-90 mm",
+              "-25 mm"
+            ]
+          }
+        }
       ],
       "id": "battery_bay_sketch",
       "intent": "i-0003",
-      "on": { "face": "floor.end" },
+      "on": {
+        "face": "floor.end"
+      },
       "type": "sketch"
     },
     {
@@ -51,14 +155,106 @@
     },
     {
       "entities": [
-        { "id": "r_in", "line": { "from": ["20 mm", "-30 mm"], "to": ["70 mm", "-30 mm"] } },
-        { "id": "r_front", "line": { "from": ["70 mm", "-30 mm"], "to": ["70 mm", "-38 mm"] } },
-        { "id": "r_out", "line": { "from": ["70 mm", "-38 mm"], "to": ["20 mm", "-38 mm"] } },
-        { "id": "r_rear", "line": { "from": ["20 mm", "-38 mm"], "to": ["20 mm", "-30 mm"] } }
+        {
+          "id": "p_left",
+          "point": {
+            "at": [
+              "-40 mm",
+              "18 mm"
+            ]
+          }
+        },
+        {
+          "id": "p_right",
+          "point": {
+            "at": [
+              "-40 mm",
+              "-18 mm"
+            ]
+          }
+        }
+      ],
+      "id": "strap_points",
+      "intent": "i-0013",
+      "on": {
+        "face": "battery_bay.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "at": {
+        "sketch": "strap_points"
+      },
+      "depth": "through",
+      "diameter": "3 mm",
+      "id": "strap_holes",
+      "intent": "i-0013",
+      "kind": "plain",
+      "on": {
+        "face": "battery_bay.end"
+      },
+      "type": "hole"
+    },
+    {
+      "entities": [
+        {
+          "id": "r_in",
+          "line": {
+            "from": [
+              "20 mm",
+              "-30 mm"
+            ],
+            "to": [
+              "70 mm",
+              "-30 mm"
+            ]
+          }
+        },
+        {
+          "id": "r_front",
+          "line": {
+            "from": [
+              "70 mm",
+              "-30 mm"
+            ],
+            "to": [
+              "70 mm",
+              "-38 mm"
+            ]
+          }
+        },
+        {
+          "id": "r_out",
+          "line": {
+            "from": [
+              "70 mm",
+              "-38 mm"
+            ],
+            "to": [
+              "20 mm",
+              "-38 mm"
+            ]
+          }
+        },
+        {
+          "id": "r_rear",
+          "line": {
+            "from": [
+              "20 mm",
+              "-38 mm"
+            ],
+            "to": [
+              "20 mm",
+              "-30 mm"
+            ]
+          }
+        }
       ],
       "id": "rail_sketch",
       "intent": "i-0004",
-      "on": { "face": "floor.end" },
+      "on": {
+        "face": "floor.end"
+      },
       "type": "sketch"
     },
     {
@@ -70,16 +266,32 @@
       "type": "extrude"
     },
     {
-      "features": ["rail"],
+      "features": [
+        "rail"
+      ],
       "id": "rails_mirror",
       "intent": "i-0004",
-      "plane": { "plane": "XZ" },
+      "plane": {
+        "plane": "XZ"
+      },
       "type": "mirror"
     },
     {
       "edges": [
-        { "edge": ["rail.end", "rail.side[r_out]"] },
-        { "edge": ["rails_mirror[1]/rail.end", "rails_mirror[1]/rail.side[r_out]"] }
+        {
+          "edge": [
+            "rail.end",
+            "rail.side[r_out]"
+          ],
+          "id": "rail"
+        },
+        {
+          "edge": [
+            "rails_mirror[1]/rail.end",
+            "rails_mirror[1]/rail.side[r_out]"
+          ],
+          "id": "rail_mirrored"
+        }
       ],
       "id": "rail_round",
       "intent": "i-0005",
@@ -87,19 +299,64 @@
       "type": "fillet"
     },
     {
-      "at": [["30 mm", "-34 mm"], ["60 mm", "-34 mm"]],
+      "at": [
+        {
+          "at": [
+            "30 mm",
+            "-34 mm"
+          ],
+          "id": "rear"
+        },
+        {
+          "at": [
+            "60 mm",
+            "-34 mm"
+          ],
+          "id": "front"
+        }
+      ],
       "id": "servo_inserts",
       "intent": "i-0006",
       "kind": "heat_insert",
-      "on": { "face": "rail.end" },
+      "on": {
+        "face": "rail.end"
+      },
       "size": "M3",
       "type": "hole"
     },
     {
-      "entities": [{ "circle": { "centre": ["-95 mm", "-35 mm"], "d": "16 mm" }, "id": "c" }],
+      "distance": "0.4 mm",
+      "edges": [
+        {
+          "edge": [
+            "rail.end",
+            "servo_inserts[front].wall"
+          ],
+          "id": "front"
+        }
+      ],
+      "id": "insert_chamfer",
+      "intent": "i-0006",
+      "type": "chamfer"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "-95 mm",
+              "-35 mm"
+            ],
+            "d": "16 mm"
+          },
+          "id": "c"
+        }
+      ],
       "id": "axle_sketch",
       "intent": "i-0007",
-      "on": { "face": "floor.end" },
+      "on": {
+        "face": "floor.end"
+      },
       "type": "sketch"
     },
     {
@@ -111,64 +368,241 @@
       "type": "extrude"
     },
     {
-      "at": [["-95 mm", "-35 mm"]],
+      "at": [
+        {
+          "at": [
+            "-95 mm",
+            "-35 mm"
+          ],
+          "id": "bore"
+        }
+      ],
       "id": "axle_bore",
       "intent": "i-0008",
       "kind": "bearing_seat",
-      "on": { "face": "axle_boss.end" },
+      "on": {
+        "face": "axle_boss.end"
+      },
       "size": "MR85",
       "type": "hole"
     },
     {
-      "features": ["axle_boss", "axle_bore"],
+      "features": [
+        "axle_boss",
+        "axle_bore"
+      ],
       "id": "axles",
       "intent": "i-0007",
-      "plane": { "plane": "XZ" },
+      "plane": {
+        "plane": "XZ"
+      },
       "type": "mirror"
     },
     {
-      "at": [["-80 mm", "0 mm"]],
+      "at": [
+        {
+          "at": [
+            "-80 mm",
+            "0 mm"
+          ],
+          "id": "a"
+        }
+      ],
       "depth": "through",
       "diameter": "5 mm",
       "id": "vent",
       "intent": "i-0009",
       "kind": "plain",
-      "on": { "face": "battery_bay.end" },
+      "on": {
+        "face": "battery_bay.end"
+      },
       "type": "hole"
     },
     {
-      "features": ["vent"],
+      "features": [
+        "vent"
+      ],
       "id": "vents",
       "intent": "i-0009",
-      "linear": { "count": 4, "direction": { "axis": "X" }, "spacing": "12 mm" },
+      "linear": {
+        "count": 4,
+        "direction": {
+          "axis": "X"
+        },
+        "spacing": "12 mm"
+      },
       "type": "pattern"
     },
     {
-      "edges": [{ "edge": ["floor.end", "floor.side[e_nose]"] }],
+      "edges": [
+        {
+          "edge": [
+            "floor.end",
+            "floor.side[e_nose]"
+          ],
+          "id": "nose"
+        }
+      ],
       "id": "nose_round",
       "intent": "i-0010",
       "radius": "1.5 mm",
       "type": "fillet"
     },
     {
-      "at": { "frame": "skeleton", "interface": "motor_mount", "item": "hole_points", "side": "base" },
+      "entities": [
+        {
+          "id": "w_rear",
+          "line": {
+            "from": [
+              "5 mm",
+              "-3 mm"
+            ],
+            "to": [
+              "5 mm",
+              "3 mm"
+            ]
+          }
+        },
+        {
+          "id": "w_left",
+          "line": {
+            "from": [
+              "5 mm",
+              "3 mm"
+            ],
+            "to": [
+              "25 mm",
+              "3 mm"
+            ]
+          }
+        },
+        {
+          "id": "w_front",
+          "line": {
+            "from": [
+              "25 mm",
+              "3 mm"
+            ],
+            "to": [
+              "25 mm",
+              "-3 mm"
+            ]
+          }
+        },
+        {
+          "id": "w_right",
+          "line": {
+            "from": [
+              "25 mm",
+              "-3 mm"
+            ],
+            "to": [
+              "5 mm",
+              "-3 mm"
+            ]
+          }
+        }
+      ],
+      "id": "wire_channel_sketch",
+      "intent": "i-0014",
+      "on": {
+        "face": "floor.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "cutter",
+      "direction": "reverse",
+      "distance": "1 mm",
+      "id": "wire_cutter",
+      "intent": "i-0014",
+      "operation": "new",
+      "profile": "wire_channel_sketch",
+      "type": "extrude"
+    },
+    {
+      "id": "wire_channel",
+      "intent": "i-0014",
+      "operation": "cut",
+      "tool": "cutter",
+      "type": "boolean"
+    },
+    {
+      "at": {
+        "frame": "skeleton",
+        "interface": "motor_mount",
+        "item": "hole_points",
+        "side": "base"
+      },
       "id": "motor_mount_holes",
       "intent": "i-0011",
       "kind": "clearance",
-      "on": { "face": "top" },
+      "on": {
+        "face": "top"
+      },
       "size": "M3",
       "type": "hole"
     },
     {
       "entities": [
-        { "id": "l_1", "line": { "from": ["40 mm", "-6 mm"], "to": ["40 mm", "6 mm"] } },
-        { "id": "l_2", "line": { "from": ["40 mm", "6 mm"], "to": ["55 mm", "6 mm"] } },
-        { "id": "l_3", "line": { "from": ["55 mm", "6 mm"], "to": ["55 mm", "-6 mm"] } },
-        { "id": "l_4", "line": { "from": ["55 mm", "-6 mm"], "to": ["40 mm", "-6 mm"] } }
+        {
+          "id": "l_1",
+          "line": {
+            "from": [
+              "40 mm",
+              "-6 mm"
+            ],
+            "to": [
+              "40 mm",
+              "6 mm"
+            ]
+          }
+        },
+        {
+          "id": "l_2",
+          "line": {
+            "from": [
+              "40 mm",
+              "6 mm"
+            ],
+            "to": [
+              "55 mm",
+              "6 mm"
+            ]
+          }
+        },
+        {
+          "id": "l_3",
+          "line": {
+            "from": [
+              "55 mm",
+              "6 mm"
+            ],
+            "to": [
+              "55 mm",
+              "-6 mm"
+            ]
+          }
+        },
+        {
+          "id": "l_4",
+          "line": {
+            "from": [
+              "55 mm",
+              "-6 mm"
+            ],
+            "to": [
+              "40 mm",
+              "-6 mm"
+            ]
+          }
+        }
       ],
       "id": "logo_sketch",
       "intent": "i-0012",
-      "on": { "face": "floor.end" },
+      "on": {
+        "face": "floor.end"
+      },
       "suppressed": true,
       "type": "sketch"
     },

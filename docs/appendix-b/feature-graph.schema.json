@@ -3,34 +3,56 @@
   "$id": "https://github.com/AdiB0012/ai-cad-workbench/docs/appendix-b/feature-graph.schema.json",
   "title": "Part feature graph, schema_version 1 (Appendix B, version 0.1)",
   "type": "object",
-  "required": ["schema_version", "part", "bodies", "features"],
+  "required": [
+    "schema_version",
+    "part",
+    "bodies",
+    "features"
+  ],
   "additionalProperties": false,
   "properties": {
-    "schema_version": { "const": 1 },
-    "part": { "$ref": "#/$defs/id" },
-    "target": { "$ref": "#/$defs/id" },
+    "schema_version": {
+      "const": 1
+    },
+    "part": {
+      "$ref": "#/$defs/id"
+    },
+    "target": {
+      "$ref": "#/$defs/id"
+    },
     "bodies": {
       "type": "array",
-      "items": { "$ref": "#/$defs/id" },
+      "items": {
+        "$ref": "#/$defs/id"
+      },
       "minItems": 1,
       "uniqueItems": true
     },
     "aliases": {
       "type": "object",
-      "propertyNames": { "$ref": "#/$defs/id" },
-      "additionalProperties": { "$ref": "#/$defs/name" }
+      "propertyNames": {
+        "$ref": "#/$defs/id"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/face_name"
+      }
     },
     "features": {
       "type": "array",
-      "items": { "$ref": "#/$defs/feature" }
+      "items": {
+        "$ref": "#/$defs/feature"
+      }
     }
   },
   "$defs": {
-    "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
     "name": {
       "description": "A face name (section 5.1) or an alias.",
       "type": "string",
-      "pattern": "^[a-z][a-z0-9_]*((\\[[0-9]+\\])?[./]\\S+)?$"
+      "pattern": "^[a-z][a-z0-9_]*((\\[[a-z0-9_]+\\])?[./]\\S+)?$"
     },
     "quantity": {
       "description": "An expression with units, resolved by the core (section 3).",
@@ -38,65 +60,153 @@
       "pattern": "^\\S(.*\\S)?$"
     },
     "count": {
-      "oneOf": [{ "type": "integer", "minimum": 1 }, { "$ref": "#/$defs/quantity" }]
+      "oneOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "$ref": "#/$defs/quantity"
+        }
+      ]
     },
     "point": {
       "type": "array",
-      "items": { "$ref": "#/$defs/quantity" },
+      "items": {
+        "$ref": "#/$defs/quantity"
+      },
       "minItems": 2,
       "maxItems": 2
     },
-    "expect": { "enum": ["one", "all"] },
+    "expect": {
+      "enum": [
+        "one",
+        "all"
+      ]
+    },
     "face_ref": {
       "type": "object",
-      "required": ["face"],
+      "required": [
+        "face"
+      ],
       "additionalProperties": false,
       "properties": {
-        "face": { "$ref": "#/$defs/name" },
-        "expect": { "$ref": "#/$defs/expect" }
+        "face": {
+          "$ref": "#/$defs/name"
+        },
+        "expect": {
+          "$ref": "#/$defs/expect"
+        }
       }
     },
     "edge_ref": {
       "type": "object",
-      "required": ["edge"],
+      "required": [
+        "edge"
+      ],
       "additionalProperties": false,
       "properties": {
         "edge": {
           "type": "array",
-          "items": { "$ref": "#/$defs/name" },
+          "items": {
+            "$ref": "#/$defs/name"
+          },
           "minItems": 2,
           "maxItems": 2
         },
-        "expect": { "$ref": "#/$defs/expect" }
+        "expect": {
+          "$ref": "#/$defs/expect"
+        }
       }
     },
     "base_plane": {
       "type": "object",
-      "required": ["plane"],
+      "required": [
+        "plane"
+      ],
       "additionalProperties": false,
       "properties": {
-        "plane": { "enum": ["XY", "XZ", "YZ"] },
-        "offset": { "$ref": "#/$defs/quantity" }
+        "plane": {
+          "enum": [
+            "XY",
+            "XZ",
+            "YZ"
+          ]
+        },
+        "offset": {
+          "$ref": "#/$defs/quantity"
+        }
       }
     },
     "plane_ref": {
-      "oneOf": [{ "$ref": "#/$defs/base_plane" }, { "$ref": "#/$defs/face_ref" }]
+      "oneOf": [
+        {
+          "$ref": "#/$defs/base_plane"
+        },
+        {
+          "$ref": "#/$defs/face_ref"
+        }
+      ]
     },
     "axis_ref": {
+      "description": "An axis with a sense (section 5.2). reverse turns it round.",
       "oneOf": [
         {
           "type": "object",
-          "required": ["axis"],
-          "additionalProperties": false,
-          "properties": { "axis": { "enum": ["X", "Y", "Z"] } }
-        },
-        { "$ref": "#/$defs/edge_ref" },
-        {
-          "type": "object",
-          "required": ["sketch_line"],
+          "required": [
+            "axis"
+          ],
           "additionalProperties": false,
           "properties": {
-            "sketch_line": { "type": "string", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$" }
+            "axis": {
+              "enum": [
+                "X",
+                "Y",
+                "Z"
+              ]
+            },
+            "reverse": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "edge"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "edge": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/name"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "expect": {
+              "$ref": "#/$defs/expect"
+            },
+            "reverse": {
+              "type": "boolean"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "sketch_line"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "sketch_line": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+            },
+            "reverse": {
+              "type": "boolean"
+            }
           }
         }
       ]
@@ -106,85 +216,183 @@
       "oneOf": [
         {
           "type": "object",
-          "required": ["skeleton"],
-          "additionalProperties": false,
-          "properties": { "skeleton": { "$ref": "#/$defs/id" } }
-        },
-        {
-          "type": "object",
-          "required": ["interface", "item", "side"],
+          "required": [
+            "skeleton"
+          ],
           "additionalProperties": false,
           "properties": {
-            "interface": { "$ref": "#/$defs/id" },
-            "item": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
-            "side": { "enum": ["base", "attached"] },
-            "frame": { "enum": ["part", "skeleton"] }
+            "skeleton": {
+              "$ref": "#/$defs/id"
+            }
           }
         },
         {
           "type": "object",
-          "required": ["component", "item"],
+          "required": [
+            "interface",
+            "item",
+            "side"
+          ],
           "additionalProperties": false,
           "properties": {
-            "component": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_.-]*$" },
-            "item": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" }
+            "interface": {
+              "$ref": "#/$defs/id"
+            },
+            "item": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_.]*$"
+            },
+            "side": {
+              "enum": [
+                "base",
+                "attached"
+              ]
+            },
+            "frame": {
+              "enum": [
+                "part",
+                "skeleton"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "component",
+            "item"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "component": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9_.-]*$"
+            },
+            "item": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_.]*$"
+            }
           }
         }
       ]
     },
-    "operation": { "enum": ["new", "add", "cut", "intersect"] },
+    "operation": {
+      "enum": [
+        "new",
+        "add",
+        "cut",
+        "intersect"
+      ]
+    },
     "common": {
       "type": "object",
-      "required": ["id", "type", "intent"],
+      "required": [
+        "id",
+        "type",
+        "intent"
+      ],
       "properties": {
-        "id": { "$ref": "#/$defs/id" },
-        "type": { "type": "string" },
-        "intent": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
-        "suppressed": { "type": "boolean" },
-        "body": { "$ref": "#/$defs/id" }
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "type": "string"
+        },
+        "intent": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$"
+        },
+        "suppressed": {
+          "type": "boolean"
+        },
+        "body": {
+          "$ref": "#/$defs/id"
+        }
       }
     },
     "entity": {
       "type": "object",
-      "required": ["id"],
+      "required": [
+        "id"
+      ],
       "minProperties": 2,
       "maxProperties": 2,
       "properties": {
-        "id": { "$ref": "#/$defs/id" },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
         "line": {
           "type": "object",
-          "required": ["from", "to"],
+          "required": [
+            "from",
+            "to"
+          ],
           "additionalProperties": false,
-          "properties": { "from": { "$ref": "#/$defs/point" }, "to": { "$ref": "#/$defs/point" } }
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/point"
+            },
+            "to": {
+              "$ref": "#/$defs/point"
+            }
+          }
         },
         "arc": {
           "type": "object",
-          "required": ["from", "through", "to"],
+          "required": [
+            "from",
+            "through",
+            "to"
+          ],
           "additionalProperties": false,
           "properties": {
-            "from": { "$ref": "#/$defs/point" },
-            "through": { "$ref": "#/$defs/point" },
-            "to": { "$ref": "#/$defs/point" }
+            "from": {
+              "$ref": "#/$defs/point"
+            },
+            "through": {
+              "$ref": "#/$defs/point"
+            },
+            "to": {
+              "$ref": "#/$defs/point"
+            }
           }
         },
         "circle": {
           "type": "object",
-          "required": ["centre", "d"],
+          "required": [
+            "centre",
+            "d"
+          ],
           "additionalProperties": false,
-          "properties": { "centre": { "$ref": "#/$defs/point" }, "d": { "$ref": "#/$defs/quantity" } }
+          "properties": {
+            "centre": {
+              "$ref": "#/$defs/point"
+            },
+            "d": {
+              "$ref": "#/$defs/quantity"
+            }
+          }
         },
         "point": {
           "type": "object",
-          "required": ["at"],
+          "required": [
+            "at"
+          ],
           "additionalProperties": false,
-          "properties": { "at": { "$ref": "#/$defs/point" } }
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/point"
+            }
+          }
         }
       },
       "additionalProperties": false
     },
     "feature": {
       "type": "object",
-      "required": ["type"],
+      "required": [
+        "type"
+      ],
       "properties": {
         "type": {
           "enum": [
@@ -204,180 +412,631 @@
         }
       },
       "allOf": [
-        { "if": { "properties": { "type": { "const": "sketch" } } }, "then": { "$ref": "#/$defs/sketch" } },
-        { "if": { "properties": { "type": { "const": "extrude" } } }, "then": { "$ref": "#/$defs/extrude" } },
-        { "if": { "properties": { "type": { "const": "revolve" } } }, "then": { "$ref": "#/$defs/revolve" } },
-        { "if": { "properties": { "type": { "const": "loft" } } }, "then": { "$ref": "#/$defs/loft" } },
-        { "if": { "properties": { "type": { "const": "sweep" } } }, "then": { "$ref": "#/$defs/sweep" } },
-        { "if": { "properties": { "type": { "const": "fillet" } } }, "then": { "$ref": "#/$defs/fillet" } },
-        { "if": { "properties": { "type": { "const": "chamfer" } } }, "then": { "$ref": "#/$defs/chamfer" } },
-        { "if": { "properties": { "type": { "const": "shell" } } }, "then": { "$ref": "#/$defs/shell" } },
-        { "if": { "properties": { "type": { "const": "boolean" } } }, "then": { "$ref": "#/$defs/boolean" } },
-        { "if": { "properties": { "type": { "const": "pattern" } } }, "then": { "$ref": "#/$defs/pattern" } },
-        { "if": { "properties": { "type": { "const": "mirror" } } }, "then": { "$ref": "#/$defs/mirror" } },
-        { "if": { "properties": { "type": { "const": "hole" } } }, "then": { "$ref": "#/$defs/hole" } }
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "sketch"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/sketch"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "extrude"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/extrude"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "revolve"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/revolve"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "loft"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/loft"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "sweep"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/sweep"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "fillet"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/fillet"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "chamfer"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/chamfer"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "shell"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/shell"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "boolean"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/boolean"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "pattern"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/pattern"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "mirror"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/mirror"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "hole"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/hole"
+          }
+        }
       ]
     },
     "sketch": {
-      "allOf": [{ "$ref": "#/$defs/common" }],
-      "required": ["on", "entities"],
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "on",
+        "entities"
+      ],
       "properties": {
-        "on": { "$ref": "#/$defs/plane_ref" },
-        "entities": { "type": "array", "items": { "$ref": "#/$defs/entity" }, "minItems": 1 },
-        "constraints": { "type": "array", "maxItems": 0 }
+        "on": {
+          "$ref": "#/$defs/plane_ref"
+        },
+        "entities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entity"
+          },
+          "minItems": 1
+        },
+        "constraints": {
+          "type": "array",
+          "maxItems": 0
+        }
       },
       "unevaluatedProperties": false
     },
     "extrude": {
-      "allOf": [{ "$ref": "#/$defs/common" }],
-      "required": ["profile", "distance", "operation"],
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "profile",
+        "distance",
+        "operation"
+      ],
       "properties": {
-        "profile": { "$ref": "#/$defs/id" },
-        "distance": { "$ref": "#/$defs/quantity" },
-        "direction": { "enum": ["normal", "reverse", "symmetric"] },
-        "operation": { "$ref": "#/$defs/operation" }
+        "profile": {
+          "$ref": "#/$defs/id"
+        },
+        "distance": {
+          "$ref": "#/$defs/quantity"
+        },
+        "direction": {
+          "enum": [
+            "normal",
+            "reverse",
+            "symmetric"
+          ]
+        },
+        "operation": {
+          "$ref": "#/$defs/operation"
+        }
       },
       "unevaluatedProperties": false
     },
     "revolve": {
-      "allOf": [{ "$ref": "#/$defs/common" }],
-      "required": ["profile", "axis", "operation"],
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "profile",
+        "axis",
+        "operation"
+      ],
       "properties": {
-        "profile": { "$ref": "#/$defs/id" },
-        "axis": { "$ref": "#/$defs/axis_ref" },
-        "angle": { "$ref": "#/$defs/quantity" },
-        "operation": { "$ref": "#/$defs/operation" }
+        "profile": {
+          "$ref": "#/$defs/id"
+        },
+        "axis": {
+          "$ref": "#/$defs/axis_ref"
+        },
+        "angle": {
+          "$ref": "#/$defs/quantity"
+        },
+        "operation": {
+          "$ref": "#/$defs/operation"
+        }
       },
       "unevaluatedProperties": false
     },
     "loft": {
-      "allOf": [{ "$ref": "#/$defs/common" }],
-      "required": ["profiles", "operation"],
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "profiles",
+        "operation"
+      ],
       "properties": {
-        "profiles": { "type": "array", "items": { "$ref": "#/$defs/id" }, "minItems": 2 },
-        "ruled": { "type": "boolean" },
-        "operation": { "$ref": "#/$defs/operation" }
+        "profiles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 2
+        },
+        "ruled": {
+          "type": "boolean"
+        },
+        "operation": {
+          "$ref": "#/$defs/operation"
+        }
       },
       "unevaluatedProperties": false
     },
     "sweep": {
-      "allOf": [{ "$ref": "#/$defs/common" }],
-      "required": ["profile", "path", "operation"],
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "profile",
+        "path",
+        "operation"
+      ],
       "properties": {
-        "profile": { "$ref": "#/$defs/id" },
-        "path": { "$ref": "#/$defs/id" },
-        "operation": { "$ref": "#/$defs/operation" }
+        "profile": {
+          "$ref": "#/$defs/id"
+        },
+        "path": {
+          "$ref": "#/$defs/id"
+        },
+        "operation": {
+          "$ref": "#/$defs/operation"
+        }
       },
       "unevaluatedProperties": false
     },
     "fillet": {
-      "allOf": [{ "$ref": "#/$defs/common" }],
-      "required": ["edges", "radius"],
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "edges",
+        "radius"
+      ],
       "properties": {
-        "edges": { "type": "array", "items": { "$ref": "#/$defs/edge_ref" }, "minItems": 1 },
-        "radius": { "$ref": "#/$defs/quantity" }
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/named_edge_ref"
+          },
+          "minItems": 1
+        },
+        "radius": {
+          "$ref": "#/$defs/quantity"
+        }
       },
       "unevaluatedProperties": false
     },
     "chamfer": {
-      "allOf": [{ "$ref": "#/$defs/common" }],
-      "required": ["edges", "distance"],
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "edges",
+        "distance"
+      ],
       "properties": {
-        "edges": { "type": "array", "items": { "$ref": "#/$defs/edge_ref" }, "minItems": 1 },
-        "distance": { "$ref": "#/$defs/quantity" },
-        "distance2": { "$ref": "#/$defs/quantity" }
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/named_edge_ref"
+          },
+          "minItems": 1
+        },
+        "distance": {
+          "$ref": "#/$defs/quantity"
+        },
+        "distance2": {
+          "$ref": "#/$defs/quantity"
+        }
       },
       "unevaluatedProperties": false
     },
     "shell": {
-      "allOf": [{ "$ref": "#/$defs/common" }],
-      "required": ["open", "thickness"],
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "open",
+        "thickness"
+      ],
       "properties": {
-        "open": { "type": "array", "items": { "$ref": "#/$defs/face_ref" }, "minItems": 1 },
-        "thickness": { "$ref": "#/$defs/quantity" },
-        "direction": { "enum": ["inward", "outward"] }
+        "open": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/face_ref"
+          },
+          "minItems": 1
+        },
+        "thickness": {
+          "$ref": "#/$defs/quantity"
+        },
+        "direction": {
+          "enum": [
+            "inward",
+            "outward"
+          ]
+        }
       },
       "unevaluatedProperties": false
     },
     "boolean": {
-      "allOf": [{ "$ref": "#/$defs/common" }],
-      "required": ["operation", "tool"],
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "operation",
+        "tool"
+      ],
       "properties": {
-        "operation": { "enum": ["add", "cut", "intersect"] },
-        "tool": { "$ref": "#/$defs/id" }
+        "operation": {
+          "enum": [
+            "add",
+            "cut",
+            "intersect"
+          ]
+        },
+        "tool": {
+          "$ref": "#/$defs/id"
+        }
       },
       "unevaluatedProperties": false
     },
     "pattern": {
-      "allOf": [{ "$ref": "#/$defs/common" }],
-      "required": ["features"],
-      "oneOf": [{ "required": ["linear"] }, { "required": ["polar"] }],
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "features"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "linear"
+          ]
+        },
+        {
+          "required": [
+            "polar"
+          ]
+        }
+      ],
       "properties": {
-        "features": { "type": "array", "items": { "$ref": "#/$defs/id" }, "minItems": 1 },
+        "features": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1
+        },
         "linear": {
           "type": "object",
-          "required": ["direction", "count", "spacing"],
+          "required": [
+            "direction",
+            "count",
+            "spacing"
+          ],
           "additionalProperties": false,
           "properties": {
-            "direction": { "$ref": "#/$defs/axis_ref" },
-            "count": { "$ref": "#/$defs/count" },
-            "spacing": { "$ref": "#/$defs/quantity" }
+            "direction": {
+              "$ref": "#/$defs/axis_ref"
+            },
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "spacing": {
+              "$ref": "#/$defs/quantity"
+            }
           }
         },
         "polar": {
           "type": "object",
-          "required": ["axis", "count"],
+          "required": [
+            "axis",
+            "count"
+          ],
           "additionalProperties": false,
           "properties": {
-            "axis": { "$ref": "#/$defs/axis_ref" },
-            "count": { "$ref": "#/$defs/count" },
-            "angle": { "$ref": "#/$defs/quantity" }
+            "axis": {
+              "$ref": "#/$defs/axis_ref"
+            },
+            "count": {
+              "$ref": "#/$defs/count"
+            },
+            "angle": {
+              "$ref": "#/$defs/quantity"
+            }
           }
         }
       },
       "unevaluatedProperties": false
     },
     "mirror": {
-      "allOf": [{ "$ref": "#/$defs/common" }],
-      "required": ["features", "plane"],
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "features",
+        "plane"
+      ],
       "properties": {
-        "features": { "type": "array", "items": { "$ref": "#/$defs/id" }, "minItems": 1 },
-        "plane": { "$ref": "#/$defs/plane_ref" }
+        "features": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/id"
+          },
+          "minItems": 1
+        },
+        "plane": {
+          "$ref": "#/$defs/plane_ref"
+        }
       },
       "unevaluatedProperties": false
     },
     "hole": {
       "allOf": [
-        { "$ref": "#/$defs/common" },
         {
-          "if": { "properties": { "kind": { "const": "plain" } } },
-          "then": { "required": ["diameter"], "not": { "required": ["size"] } },
-          "else": { "required": ["size"], "not": { "required": ["diameter"] } }
+          "$ref": "#/$defs/common"
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "plain"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "diameter"
+            ],
+            "not": {
+              "required": [
+                "size"
+              ]
+            }
+          },
+          "else": {
+            "required": [
+              "size"
+            ],
+            "not": {
+              "required": [
+                "diameter"
+              ]
+            }
+          }
         }
       ],
-      "required": ["on", "at", "kind"],
+      "required": [
+        "on",
+        "at",
+        "kind"
+      ],
       "properties": {
-        "on": { "$ref": "#/$defs/face_ref" },
+        "on": {
+          "$ref": "#/$defs/face_ref"
+        },
         "at": {
           "oneOf": [
-            { "type": "array", "items": { "$ref": "#/$defs/point" }, "minItems": 1 },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "at"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "at": {
+                    "$ref": "#/$defs/point"
+                  }
+                }
+              },
+              "minItems": 1
+            },
             {
               "type": "object",
-              "required": ["sketch"],
+              "required": [
+                "sketch"
+              ],
               "additionalProperties": false,
-              "properties": { "sketch": { "$ref": "#/$defs/id" } }
+              "properties": {
+                "sketch": {
+                  "$ref": "#/$defs/id"
+                }
+              }
             },
-            { "$ref": "#/$defs/cross_part_ref" }
+            {
+              "$ref": "#/$defs/cross_part_ref"
+            }
           ]
         },
         "kind": {
-          "enum": ["plain", "clearance", "heat_insert", "tapped", "captive_nut", "bearing_seat"]
+          "enum": [
+            "plain",
+            "clearance",
+            "heat_insert",
+            "tapped",
+            "captive_nut",
+            "bearing_seat"
+          ]
         },
-        "size": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$" },
-        "diameter": { "$ref": "#/$defs/quantity" },
-        "depth": { "anyOf": [{ "const": "through" }, { "$ref": "#/$defs/quantity" }] }
+        "size": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$"
+        },
+        "diameter": {
+          "$ref": "#/$defs/quantity"
+        },
+        "depth": {
+          "anyOf": [
+            {
+              "const": "through"
+            },
+            {
+              "$ref": "#/$defs/quantity"
+            }
+          ]
+        }
       },
       "unevaluatedProperties": false
+    },
+    "face_name": {
+      "description": "A face name, never an alias (section 5.1, rule 5).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\[[a-z0-9_]+\\])?[./]\\S+$"
+    },
+    "named_edge_ref": {
+      "description": "An edge reference with an id that names the faces made from it.",
+      "type": "object",
+      "required": [
+        "id",
+        "edge"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "edge": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/name"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "expect": {
+          "$ref": "#/$defs/expect"
+        }
+      }
     }
   }
 }

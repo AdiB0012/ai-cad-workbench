@@ -27,7 +27,9 @@ SCHEMA = REPO / "docs" / "appendix-b" / "feature-graph.schema.json"
 
 PROFILE_TYPES = {"extrude", "revolve", "loft", "sweep"}
 CROSS_PART_KEYS = {"skeleton", "interface", "component"}
-NAME = re.compile(r"^(?P<fid>[a-z][a-z0-9_]*)(?:\[(?P<idx>[0-9]+)\])?(?P<sep>[./])(?P<rest>.+)$")
+NAME = re.compile(
+    r"^(?P<fid>[a-z][a-z0-9_]*)(?:\[(?P<key>[a-z0-9_]+)\])?(?P<sep>[./])(?P<rest>.+)$"
+)
 TABLE_DEPTH_KINDS = {"heat_insert", "tapped", "captive_nut", "bearing_seat"}
 
 
@@ -70,16 +72,41 @@ class Rules:
         self.report.errors.append(f"{feature}: {text}")
 
     def run(self) -> None:
+        self.made: set[str] = set()  # bodies made so far
+        self.used_up: set[str] = set()  # bodies a boolean used as its tool
         for f in self.graph["features"]:
             if f["id"] in self.by_id:
                 self.error(f["id"], "duplicate feature id")
                 continue
             self.check_feature(f)
+            if not f.get("suppressed"):
+                self.check_bodies(f)
             self.by_id[f["id"]] = f
         for alias, name in self.aliases.items():
-            problem = self.name_problem(name, len(self.order))
+            problem = self.name_problem(name, len(self.order), allow_alias=False)
             if problem:
                 self.error(f"alias {alias}", problem)
+        live = sorted(self.made - self.used_up)
+        if self.release == "R1" and len(live) != 1:
+            self.report.errors.append(f"part: an R1 part ends with one body, this one with {live}")
+
+    def check_bodies(self, f: dict[str, Any]) -> None:
+        """Section 6, rule 4: make a body once, use only live bodies."""
+        fid, body = f["id"], f.get("body", "main")
+        if f["type"] == "sketch":
+            return
+        if f["type"] in PROFILE_TYPES and f["operation"] == "new":
+            if body in self.made:
+                self.error(fid, f"body {body!r} is already made")
+            self.made.add(body)
+            return
+        if body not in self.made or body in self.used_up:
+            self.error(fid, f"body {body!r} is not a live body here")
+        if f["type"] == "boolean":
+            tool = f["tool"]
+            if tool == body or tool not in self.made or tool in self.used_up:
+                self.error(fid, f"tool {tool!r} is not another live body")
+            self.used_up.add(tool)
 
     # ---- one feature ------------------------------------------------------------
 
@@ -101,6 +128,14 @@ class Rules:
             self.need(fid, "features", seed, here, None, not_types={"sketch"})
         if f["type"] == "boolean" and f["tool"] not in self.bodies:
             self.error(fid, f"tool body {f['tool']!r} is not in bodies")
+        entries = f.get("edges", []) + (f["at"] if isinstance(f.get("at"), list) else [])
+        ids = [e["id"] for e in entries if "id" in e]
+        if len(ids) != len(set(ids)):
+            self.error(fid, "duplicate id among its points or edge references")
+        if f["type"] == "hole" and isinstance(f["at"], dict) and "sketch" in f["at"]:
+            self.need(fid, "at.sketch", f["at"]["sketch"], here, {"sketch"})
+            if not self.hole_keys(f):
+                self.error(fid, f"at.sketch: {f['at']['sketch']!r} has no point entities")
         for path, ref in walk(f):
             self.check_ref(fid, here, path, ref)
 
@@ -148,27 +183,29 @@ class Rules:
 
     # ---- names -------------------------------------------------------------------
 
-    def name_problem(self, name: str, before: int) -> str | None:
-        """Why ``name`` is not a name made by a feature earlier than ``before``."""
+    def name_problem(self, name: str, before: int, allow_alias: bool = True) -> str | None:
+        """Why ``name`` is not a name made by a feature earlier than ``before``.
+        An alias is followed once: it points at a face name, never at an alias."""
         if "." not in name and "/" not in name:
+            if not allow_alias:
+                return f"{name!r} is an alias, not a face name"
             if name not in self.aliases:
                 return f"{name!r} is no alias"
-            return self.name_problem(self.aliases[name], before)
+            return self.name_problem(self.aliases[name], before, allow_alias=False)
         m = NAME.match(name)
         if m is None:
             return f"{name!r} is not a face name"
-        fid, idx, sep, rest = m["fid"], m["idx"], m["sep"], m["rest"]
+        fid, key, sep, rest = m["fid"], m["key"], m["sep"], m["rest"]
         f = self.by_id.get(fid) if self.order.get(fid, before) < before else None
         if f is None:
             where = "a later feature" if fid in self.order else "no feature"
             return f"{name!r} names {fid!r}, which is {where}"
-        index = None if idx is None else int(idx)
         if sep == "/":
-            return self.copy_problem(name, f, index, rest, before)
-        return self.role_problem(name, f, index, rest, before)
+            return self.copy_problem(name, f, key, rest, before)
+        return self.role_problem(name, f, key, rest, before)
 
     def copy_problem(
-        self, name: str, f: dict[str, Any], index: int | None, rest: str, before: int
+        self, name: str, f: dict[str, Any], key: str | None, rest: str, before: int
     ) -> str | None:
         if f["type"] not in {"pattern", "mirror"}:
             return f"{name!r}: a {f['type']} makes no copies"
@@ -177,6 +214,7 @@ class Rules:
             if f["type"] == "mirror"
             else f[next(k for k in ("linear", "polar") if k in f)]["count"]
         )
+        index = int(key) if key is not None and key.isdigit() else None
         if index is None or index < 1 or (isinstance(count, int) and index >= count):
             return f"{name!r}: copy index out of range"
         seed = NAME.match(rest)
@@ -185,12 +223,12 @@ class Rules:
         return self.name_problem(rest, self.order[f["id"]])
 
     def role_problem(
-        self, name: str, f: dict[str, Any], index: int | None, role: str, before: int
+        self, name: str, f: dict[str, Any], key: str | None, role: str, before: int
     ) -> str | None:
         t = f["type"]
         if t in PROFILE_TYPES:
-            if index is not None:
-                return f"{name!r}: a {t} has no index"
+            if key is not None:
+                return f"{name!r}: a {t} has no key"
             sketch = self.by_id.get(f["profiles"][0] if t == "loft" else f["profile"], {})
             if sketch.get("type") != "sketch":
                 return f"{name!r}: {f['id']!r} has no sketch profile"
@@ -205,17 +243,17 @@ class Rules:
             if role in {"start", "end"}:
                 return None
         elif t in {"fillet", "chamfer"}:
-            m = re.fullmatch(r"face(?:\[([0-9]+)\])?", role)
-            if index is None and m and (m[1] is None or int(m[1]) < len(f["edges"])):
+            m = re.fullmatch(r"face(?:\[([a-z][a-z0-9_]*)\])?", role)
+            if key is None and m and (m[1] is None or m[1] in {e["id"] for e in f["edges"]}):
                 return None
         elif t == "shell":
             m = re.fullmatch(r"inner\[(.+)\]", role)
-            if index is None and m:
+            if key is None and m:
                 return self.name_problem(m[1], self.order[f["id"]])
         elif t == "hole":
-            points = f["at"] if isinstance(f["at"], list) else None
-            if index is None or (points is not None and index >= len(points)):
-                return f"{name!r}: hole index out of range"
+            keys = self.hole_keys(f)
+            if key is None or (keys is not None and key not in keys):
+                return f"{name!r}: {f['id']!r} has no point {key!r}"
             blind = f.get("depth", "through") != "through" or (
                 "depth" not in f and f["kind"] in TABLE_DEPTH_KINDS
             )
@@ -225,6 +263,17 @@ class Rules:
             if role in allowed:
                 return None
         return f"{name!r}: a {t} makes no face {role!r}"
+
+    def hole_keys(self, f: dict[str, Any]) -> set[str] | None:
+        """The ids a hole's names may use, or None when they come from an
+        interface the checker cannot see."""
+        at = f["at"]
+        if isinstance(at, list):
+            return {p["id"] for p in at}
+        if "sketch" in at:
+            sketch = self.by_id.get(at["sketch"], {})
+            return {e["id"] for e in sketch.get("entities", []) if "point" in e}
+        return None
 
     def suppressed(self, name: str) -> bool:
         resolved = self.aliases.get(name, name)

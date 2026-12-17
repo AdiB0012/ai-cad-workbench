@@ -46,7 +46,7 @@ It never holds:
 | `schema_version` | The version of this schema the file follows. Version 0.1 of this appendix defines `1` | Yes |
 | `part` | The part's id | Yes |
 | `target` | A manufacturing target from `targets.lock` that overrides the project default for this part (F-800) | No |
-| `bodies` | The ids of the part's bodies. An R1 part has one, `main` | Yes |
+| `bodies` | The ids of the part's bodies: `main`, and any helper body such as a cutter. An R1 part ends with one body, so every helper body is used up by a `boolean` | Yes |
 | `aliases` | Short names that point at a face name, for people and the AI, such as `"top": "floor.end"` | No |
 | `features` | The features, in rebuild order | Yes |
 
@@ -70,7 +70,7 @@ The file is pretty-printed with stable key order, so a git diff shows only what 
 | `type` | One of the types in section 4.3 | Yes |
 | `intent` | The id of the feature's intent record in `intent.jsonl` (F-207) | Yes |
 | `suppressed` | `true` leaves the feature out of the rebuild (F-107). Its names then do not exist | No |
-| `body` | The body the feature works on. Default `main` | No |
+| `body` | The body the feature works on. Default `main`. With `operation: new` it is the body the feature makes | No |
 
 ### 4.2 Sketch frames
 
@@ -93,21 +93,28 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | Type | Inputs | Output names |
 | --- | --- | --- |
 | `sketch` | `on` (plane or face), `entities`: lines, arcs, circles and points, each with an id. `constraints` is reserved for F-108 (R2) and is empty in R1 | none; its entities name the faces made from them |
-| `extrude` | `profile` (a sketch id), `distance`, `direction` (`normal`, `reverse`, `symmetric`), `operation` | `f.start`, `f.end`, `f.side[<entity>]` |
+| `extrude` | `profile` (a sketch id), `distance` (the total length), `direction` (`normal`, `reverse`, `symmetric`), `operation` | `f.start`, `f.end`, `f.side[<entity>]` |
 | `revolve` | `profile`, `axis`, `angle` (default 360 deg), `operation` | `f.side[<entity>]`; `f.start` and `f.end` when the angle is below 360 deg |
 | `loft` | `profiles` (two or more sketch ids), `ruled`, `operation` | `f.side[<entity of the first profile>]`, `f.start`, `f.end` |
 | `sweep` | `profile`, `path` (a sketch of open entities), `operation` | `f.side[<entity>]`, `f.start`, `f.end` |
-| `fillet` | `edges` (edge references), `radius` | `f.face`: all new faces; `f.face[i]`: those from the i-th edge reference |
+| `fillet` | `edges` (edge references, each with an `id`), `radius` | `f.face`: all new faces; `f.face[<id>]`: those from the edge reference with that id |
 | `chamfer` | `edges`, `distance`, optional `distance2` | as for `fillet` |
 | `shell` | `open` (face references), `thickness`, `direction` (`inward`, `outward`) | `f.inner[<outer face name>]`; an opened face becomes the rim and keeps its name |
-| `boolean` | `operation` (`add`, `cut`, `intersect`), `tool` (a body id) | none; it carries the names of both bodies |
+| `boolean` | `operation` (`add`, `cut`, `intersect`), `tool` (a body id). The tool body is used up | none; the feature's body takes the names of both bodies |
 | `pattern` | `features` (earlier feature ids), and either `linear` (`direction`, `count`, `spacing`) or `polar` (`axis`, `count`, `angle`) | `f[i]/<name>` for copy `i` (1 to count − 1) of every name of the patterned features; the originals keep their names |
 | `mirror` | `features`, `plane` | `f[1]/<name>` for every name of the mirrored features |
-| `hole` | `on` (a face), `at` (points, a sketch's points, or an interface's hole points), `kind`, `size` or (only for `plain`) `diameter`, optional `depth` | `f[i].wall`, `f[i].floor` (blind holes), `f[i].nut` (captive nut pocket), `f[i].seat` (bearing shoulder) |
+| `hole` | `on` (a face); `at`: a list of points, each with an `id`, or a sketch whose point entities give the points and their ids, or an interface's hole points; `kind`; `size`, or `diameter` (only for `plain`); optional `depth` | `f[<id>].wall`, `f[<id>].floor` (blind holes), `f[<id>].nut` (captive nut pocket), `f[<id>].seat` (bearing shoulder) |
 
-`operation` on a profile feature is `new` (a new body), `add`, `cut` or `intersect`. A pocket is an `extrude` with `cut`.
+`operation` on a profile feature is `new`, `add`, `cut` or `intersect`:
 
-A profile feature names its caps `start` (on the sketch plane) and `end`, whatever its direction, so the names stay right when an extrude points down. Aliases such as `top` give the names people use.
+- `new` makes the body named in `body`, by default `main`. Each body is made once.
+- The other operations change the body named in `body`, which an earlier feature made.
+
+A pocket is an `extrude` with `cut`. A helper body, such as a cutter, is made with `new` and used up by a `boolean`.
+
+A profile feature names its caps `start` and `end`. For the `normal` and `reverse` directions, `start` lies on the sketch plane. A `symmetric` extrude has no cap there: its `start` is the cap on the reverse side, and its `end` the cap on the normal side. `distance` is always the total length. The names stay right when an extrude points down. Aliases such as `top` give the names people use.
+
+List entries that make faces carry ids: a hole's points, and a fillet's or chamfer's edge references. Names use these ids, never positions in a list. Deleting an entry therefore leaves the other names alone, and a reference to the deleted entry is `REF_NOT_FOUND`.
 
 Hole kinds follow F-503: `plain`, `clearance`, `heat_insert`, `tapped`, `captive_nut`, `bearing_seat`. A missing `depth` means through for `plain` and `clearance`, and the depth from `targets.lock` for the other kinds.
 
@@ -120,22 +127,28 @@ Section 8 lists the feature types that are not defined yet.
 These rules held in every R0 reference test (ACW-17). They make AD-06 concrete.
 
 1. **Sketch entities keep their ids.** A tool that moves an entity, changes its length or trims it keeps the id. A new entity gets a new id, and so does an entity that is deleted and drawn again.
-2. **A feature names its faces when it makes them**, from what the operation itself reports. The names are the output names in section 4.3. A side face takes the id of the sketch entity it was swept from. A copy takes the index it has in its pattern. The order in which the kernel lists faces never appears in a name.
+2. **A feature names its faces when it makes them**, from what the operation itself reports. The names are the output names in section 4.3:
+   - a side face takes the id of the sketch entity it was swept from;
+   - a hole takes the id of its point, and a fillet face the id of its edge reference;
+   - a pattern copy takes its step along the pattern.
+
+   Neither the order in which the kernel lists faces nor a position in a list ever appears in a name.
 3. **Names follow the kernel's history** after every operation. A face the operation changed or split keeps the name on each of its pieces. A face it deleted loses the name, and the core remembers which feature deleted it. A face it left alone keeps its name. This includes the face merge that runs after booleans; a merged face answers to every name of its pieces.
 4. **Edges have no names of their own.** An edge reference names the two faces the edge lies between.
-5. **Aliases** point at a face name. A reference may use an alias in place of the name.
+5. **Aliases** point at a face name, never at another alias. A reference may use an alias in place of the name.
 6. **A geometric signature never resolves a reference.** Surface type, normal and centre may only propose a new face to the user as a fix in guided recovery (F-214).
 
 Grammar of a face name:
 
 ```
-name     = feature, [ "[", index, "]" ], ( ".", role | "/", name )
-role     = "start" | "end" | "side[" entity "]" | "face" | "face[" index "]"
+name     = feature, [ "[", key, "]" ], ( ".", role | "/", name )
+role     = "start" | "end" | "side[" identifier "]" | "face" | "face[" identifier "]"
          | "inner[" name "]" | "wall" | "floor" | "nut" | "seat"
-feature  = identifier        entity = identifier        index = digit, { digit }
+key      = index | identifier      (an index for a pattern copy, an id for a hole)
+feature  = identifier              index = digit, { digit }
 ```
 
-Examples from the sample: `floor.end`, `floor.side[e_nose]`, `servo_inserts[0].wall`, `vents[2]/vent[0].wall`, `axles[1]/axle_boss.side[c]`.
+Examples from the sample: `floor.end`, `floor.side[e_nose]`, `servo_inserts[front].wall`, `strap_holes[p_left].wall`, `vents[2]/vent[a].wall`, `axles[1]/axle_boss.side[c]`, `rail_round.face[rail]`.
 
 ### 5.2 Reference forms inside a part
 
@@ -144,9 +157,15 @@ Examples from the sample: `floor.end`, `floor.side[e_nose]`, `servo_inserts[0].w
 | Face | `{"face": "floor.end"}` | One face. Add `"expect": "all"` to accept every piece of a split face |
 | Edge | `{"edge": ["floor.end", "floor.side[e_nose]"]}` | The edge the two faces share. `expect` as for faces |
 | Plane | `{"plane": "XY", "offset": "4 mm"}`, or a face reference to a planar face | A sketch plane or mirror plane |
-| Axis | `{"axis": "Z"}`, an edge reference to a straight edge, or `{"sketch_line": "outline.e_axis"}` | A revolve, pattern or direction axis |
+| Axis | `{"axis": "Z"}`, an edge reference to a straight edge, or `{"sketch_line": "outline.e_axis"}`. `"reverse": true` turns any of them round | A revolve, pattern or direction axis |
 
 A reference may only name a feature that comes earlier in the list.
+
+An axis has a sense, so a pattern or a revolve never depends on how the kernel orients an edge:
+
+- `X`, `Y` and `Z` point the positive way;
+- a sketch line points from its `from` to its `to`;
+- an edge points along the first face's outward normal crossed with the second's, taken at the edge's middle.
 
 ### 5.3 Cross-part references
 
@@ -163,7 +182,7 @@ Rules:
 - A part never names another part's faces (F-119).
 - The core turns the side and the item into numbers before the worker sees them. The hole kind follows the side: for example, a clearance hole on the `base` side and a heat insert on the `attached` side. Fit clearances come from `targets.lock` (AD-04).
 - `frame` is `part` (the interface's own frame, for the part its joint places) or `skeleton` (placed on the skeleton, for the part it is fixed to). Default `part`.
-- Pattern items, such as hole points, keep the order the interface gives them. Hole `i` on one side meets hole `i` on the other.
+- Hole points carry ids in the interface. A hole `f[<id>]` on one side meets the hole with the same id on the other.
 - Every cross-part reference records what its value is computed from. Before a change is applied, the core lists the parts it rebuilds and the parts it only moves (F-119).
 
 ### 5.4 Resolution
@@ -172,6 +191,7 @@ A reference resolves to the faces or edges that carry its name at that point in 
 
 - **None:** the rebuild stops at the feature with `REF_NOT_FOUND`. The error names the feature that deleted the faces, or says that no feature made them. A reference to a suppressed feature's names is `REF_NOT_FOUND` too.
 - **Several, when it expects one:** the rebuild stops with `REF_AMBIGUOUS` and the number of pieces.
+- **A position off its face:** every boss centre, hole centre and pattern copy must lie inside the face it is placed on. Otherwise the rebuild stops with `INVALID_INPUT` at the feature. The right face is not enough: after an upstream edit, a point can fall into a slot or an earlier hole. ACW-17 found this; see rule 7 in `spike/references/README.md`.
 
 Both start guided recovery (F-214). Nothing falls back to the nearest face (F-106).
 
@@ -179,12 +199,13 @@ Both start guided recovery (F-214). Nothing falls back to the nearest face (F-10
 
 The JSON Schema checks the structure. The core then checks:
 
-1. Feature ids, body ids and aliases are unique, and every sketch's entity ids are unique.
-2. Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). A `side[...]` name uses an entity of that feature's profile.
-3. `profile`, `profiles`, `path`, `features` and `tool` name earlier sketches, features or bodies of the right kind.
-4. Every alias points at a valid name.
-5. Every `intent` id exists in `intent.jsonl`.
-6. In R1, a cross-part reference is `INVALID_INPUT` (section 5.3).
+1. **Unique ids.** Feature ids, body ids and aliases are unique. Ids are also unique within each sketch's entities, each hole's points and each fillet's or chamfer's edge references.
+2. **References.** Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). The key in a `side[...]`, `face[...]` or hole name is an id the feature has. A pattern copy's index lies below the pattern's count.
+3. **Targets.** `profile`, `profiles`, `path`, `features`, `tool` and a hole's `at.sketch` name earlier sketches, features or bodies of the right kind. A hole's sketch has point entities.
+4. **Bodies.** `new` makes a body that does not exist yet. Every other feature works on a body that an earlier feature made and no `boolean` has used up. A `boolean` tool is such a body, other than the feature's own, and the `boolean` uses it up. An R1 part ends with exactly one body.
+5. **Aliases.** Every alias points at a face name that some feature makes.
+6. **Intent.** Every `intent` id exists in `intent.jsonl`.
+7. **R1.** In R1, a cross-part reference is `INVALID_INPUT` (section 5.3).
 
 A failed check is `INVALID_INPUT` and names the feature and the field.
 
