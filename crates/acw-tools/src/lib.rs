@@ -13,16 +13,22 @@
 //! contract"; the catalogue is Appendix A (`docs/appendix-a-tools.md`).
 
 pub mod catalogue;
+pub mod command;
+pub mod core_executor;
 pub mod envelope;
 pub mod error;
+pub mod log;
 pub mod policy;
 pub mod registry;
 pub mod spec;
 pub mod tools;
 pub mod types;
 
+pub use command::{CommandPath, Request, Sinks};
+pub use core_executor::CoreExecutor;
 pub use envelope::{Envelope, Outcome, Warning};
 pub use error::{ErrorCode, Fix, ToolError};
+pub use log::{ActionLog, Event, MemoryLog};
 pub use policy::{Actor, Context, Phase};
 pub use registry::{Checked, Confirmation, Executor, Registry, Tool};
 pub use spec::ToolSpec;

@@ -1,0 +1,383 @@
+//! ACW-64 (F-902, AC-05): one command path for hand edits, AI turns,
+//! scripts and MCP clients, with one undo history and one action log.
+
+// Tests may unwrap (.claude/rules/rust.md); clippy's test exemption does not
+// reach the helpers below, which are not themselves #[test] functions.
+#![allow(clippy::unwrap_used)]
+
+use acw_core::transaction::NoJournal;
+use acw_core::{Author, ChangeSet, Journal, JournalEntry, ProjectState, Source, Transactions};
+use acw_tools::{
+    Actor, CommandPath, Context, CoreExecutor, ErrorCode, Event, MemoryLog, Phase, Registry,
+    Request, Sinks,
+};
+use serde_json::{Value, json};
+
+const AT: &str = "2026-12-17T10:00:00Z";
+
+#[derive(Default)]
+struct Log(Vec<JournalEntry>);
+
+impl Journal for Log {
+    fn append(&mut self, entry: &JournalEntry) -> Result<(), String> {
+        self.0.push(entry.clone());
+        Ok(())
+    }
+}
+
+/// The motor mount: a base whose thickness is a parameter, and a motor
+/// axis that depends on it.
+fn motor_mount() -> CommandPath {
+    let mut state = ProjectState::new();
+    state
+        .apply(
+            &ChangeSet::default()
+                .set_parameter("base_t", "4 mm")
+                .set_parameter("plate_h", "50 mm")
+                .set_parameter("axis_h", "base_t + plate_h / 2")
+                .set_part(
+                    "motor_mount",
+                    json!({"features": [
+                        {"id": "base", "type": "extrude", "distance": "base_t", "intent": "i-1"},
+                        {"id": "motor_bore", "type": "hole", "at": ["0 mm", "axis_h"]},
+                        {"id": "gussets", "type": "extrude", "distance": "2 mm"}
+                    ]}),
+                ),
+        )
+        .unwrap();
+    CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Transactions::new(state, 128),
+    )
+}
+
+fn request<'a>(tool: &'a str, input: &'a Value) -> Request<'a> {
+    Request {
+        tool,
+        input,
+        confirmation: None,
+        at: AT,
+    }
+}
+
+fn base_input(value: &str) -> Value {
+    json!({ "name": "base_t", "value": value, "intent": "The motor needs a thicker base" })
+}
+
+#[test]
+fn a_hand_edit_is_one_call_committed_at_once() {
+    let mut path = motor_mount();
+    let (mut journal, mut log) = (Log::default(), MemoryLog::default());
+    let input = base_input("7 mm");
+    let envelope = path.hand(
+        request("set_parameter", &input),
+        "Base thickness 4 → 7 mm",
+        128,
+        &mut Sinks {
+            journal: &mut journal,
+            log: &mut log,
+        },
+    );
+    assert!(envelope.ok, "{envelope:?}");
+    // The measurements: the value, its unit, and every feature that uses
+    // it or a parameter that depends on it.
+    assert_eq!(envelope.measure["value_resolved"], json!(7.0));
+    assert_eq!(envelope.measure["unit"], "mm");
+    assert_eq!(
+        envelope.measure["used_by"],
+        json!(["motor_mount/base", "motor_mount/motor_bore"])
+    );
+    assert_eq!(envelope.affected, ["motor_mount"]);
+
+    let tx = path.transactions();
+    assert_eq!(tx.revision(), 129);
+    assert_eq!(tx.state().params().source("base_t"), Some("7 mm"));
+    assert_eq!(
+        tx.undo_labels().collect::<Vec<_>>(),
+        ["Base thickness 4 → 7 mm"]
+    );
+    // The intent record carries the user as author and the call's time.
+    let intent = tx.state().intent("parameter.base_t").unwrap();
+    assert_eq!((intent.author, intent.at.as_str()), (Author::User, AT));
+    assert_eq!(journal.0.len(), 1);
+    assert_eq!(journal.0[0].source, Source::Hand);
+    assert!(matches!(
+        &log.events[..],
+        [Event::Edit {
+            revision: Some(129),
+            ..
+        }]
+    ));
+}
+
+/// AC-05: an AI turn is one undo step, and hand edits and AI calls land in
+/// the same action log and undo history.
+#[test]
+fn an_ai_turn_and_hand_edits_share_one_log_and_history() {
+    let mut path = motor_mount();
+    let (mut journal, mut log) = (Log::default(), MemoryLog::default());
+    let agent = Context::agent(Phase::Act);
+
+    path.begin(&agent, 128, AT, &mut log).unwrap();
+    let summary = path.call(&agent, request("get_model_summary", &json!({})), &mut log);
+    assert!(summary.ok);
+    assert_eq!(summary.measure["parameters"]["base_t"], "4 mm");
+    let seven = base_input("7 mm");
+    assert!(
+        path.call(&agent, request("set_parameter", &seven), &mut log)
+            .ok
+    );
+    let plate = json!({ "name": "plate_h", "value": "60 mm" });
+    assert!(
+        path.call(&agent, request("set_parameter", &plate), &mut log)
+            .ok
+    );
+    // The turn sees its own earlier calls; the committed state does not.
+    assert_eq!(
+        path.transactions().view().params().source("base_t"),
+        Some("7 mm")
+    );
+    assert_eq!(
+        path.transactions().state().params().source("base_t"),
+        Some("4 mm")
+    );
+    let revision = path
+        .accept(
+            "Make the base 3 mm thicker",
+            AT,
+            &mut Sinks {
+                journal: &mut journal,
+                log: &mut log,
+            },
+        )
+        .unwrap();
+    assert_eq!(revision, Some(129));
+
+    let five = json!({ "name": "base_t", "value": "5 mm" });
+    let hand = path.hand(
+        request("set_parameter", &five),
+        "Base thickness 7 → 5 mm",
+        129,
+        &mut Sinks {
+            journal: &mut journal,
+            log: &mut log,
+        },
+    );
+    assert!(hand.ok);
+    assert_eq!(
+        path.transactions().undo_labels().collect::<Vec<_>>(),
+        ["Base thickness 7 → 5 mm", "Make the base 3 mm thicker"]
+    );
+    let kinds: Vec<&str> = log
+        .events
+        .iter()
+        .map(|e| match e {
+            Event::Begin { .. } => "begin",
+            Event::Call { .. } => "call",
+            Event::Accept { .. } => "accept",
+            Event::Edit { .. } => "edit",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds, ["begin", "call", "call", "call", "accept", "edit"]);
+    let sources: Vec<Source> = journal.0.iter().map(|e| e.source).collect();
+    assert_eq!(sources, [Source::AiTurn, Source::Hand]);
+    // The AI's intent record names the AI.
+    let intent = path
+        .transactions()
+        .state()
+        .intent("parameter.base_t")
+        .unwrap();
+    assert_eq!(intent.author, Author::Ai);
+
+    // Undo works the same for both; any caller may ask.
+    let mut sinks = Sinks {
+        journal: &mut journal,
+        log: &mut log,
+    };
+    path.undo(Actor::User, 130, AT, &mut sinks).unwrap();
+    path.undo(Actor::User, 131, AT, &mut sinks).unwrap();
+    assert_eq!(
+        path.transactions().state(),
+        motor_mount().transactions().state()
+    );
+}
+
+#[test]
+fn hand_edits_wait_while_a_turn_is_open() {
+    let mut path = motor_mount();
+    let (mut journal, mut log) = (Log::default(), MemoryLog::default());
+    path.begin(&Context::agent(Phase::Act), 128, AT, &mut log)
+        .unwrap();
+    let input = base_input("7 mm");
+    let envelope = path.hand(
+        request("set_parameter", &input),
+        "Edit",
+        128,
+        &mut Sinks {
+            journal: &mut journal,
+            log: &mut log,
+        },
+    );
+    let err = envelope.error.unwrap();
+    assert_eq!(err.code, ErrorCode::Denied);
+    assert!(err.message.contains("AI turn is open"), "{}", err.message);
+    assert_eq!(err.tool.as_deref(), Some("set_parameter@1"));
+    assert!(journal.0.is_empty());
+    assert!(matches!(
+        log.events.last(),
+        Some(Event::Edit { revision: None, .. })
+    ));
+}
+
+#[test]
+fn a_call_that_would_break_a_parameter_stages_nothing() {
+    let mut path = motor_mount();
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 128, AT, &mut log).unwrap();
+    // A loop: base_t would use axis_h, which uses base_t.
+    let looped = json!({ "name": "base_t", "value": "axis_h - 25 mm" });
+    let envelope = path.call(&agent, request("set_parameter", &looped), &mut log);
+    let err = envelope.error.unwrap();
+    assert_eq!(
+        (err.code, err.field.as_deref()),
+        (ErrorCode::InvalidInput, Some("value"))
+    );
+    assert!(
+        err.message.contains("depend on each other"),
+        "{}",
+        err.message
+    );
+    // A unit that breaks a user of the parameter.
+    let angle = json!({ "name": "plate_h", "value": "30 deg" });
+    let err = path
+        .call(&agent, request("set_parameter", &angle), &mut log)
+        .error
+        .unwrap();
+    assert!(err.message.contains("axis_h would fail"), "{}", err.message);
+    assert_eq!(path.transactions().view(), path.transactions().state());
+}
+
+#[test]
+fn step_back_drops_the_last_change_only() {
+    let mut path = motor_mount();
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 128, AT, &mut log).unwrap();
+    let seven = base_input("7 mm");
+    path.call(&agent, request("set_parameter", &seven), &mut log);
+    // A read-only call stages nothing, so step_back skips it.
+    path.call(&agent, request("get_model_summary", &json!({})), &mut log);
+    let plate = json!({ "name": "plate_h", "value": "60 mm" });
+    path.call(&agent, request("set_parameter", &plate), &mut log);
+    path.step_back(AT, &mut log).unwrap();
+    let view = path.transactions().view();
+    assert_eq!(view.params().source("plate_h"), Some("50 mm"));
+    assert_eq!(view.params().source("base_t"), Some("7 mm"));
+    path.step_back(AT, &mut log).unwrap();
+    assert!(path.step_back(AT, &mut log).is_err());
+    assert!(matches!(log.events.last(), Some(Event::StepBack { .. })));
+}
+
+#[test]
+fn a_turn_belongs_to_its_caller() {
+    let mut path = motor_mount();
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    let input = base_input("7 mm");
+    // No turn yet.
+    let err = path
+        .call(&agent, request("set_parameter", &input), &mut log)
+        .error
+        .unwrap();
+    assert_eq!(err.code, ErrorCode::Denied);
+    path.begin(&agent, 128, AT, &mut log).unwrap();
+    // An MCP client cannot call into the agent's turn, or open its own.
+    let mcp = Context::mcp_client();
+    let err = path
+        .call(&mcp, request("set_parameter", &input), &mut log)
+        .error
+        .unwrap();
+    assert!(err.message.contains("another caller"), "{}", err.message);
+    assert!(path.begin(&mcp, 128, AT, &mut log).is_err());
+    // The user's own edits open no workspace.
+    path.reject(AT, &mut log).unwrap();
+    assert!(path.begin(&Context::user(), 128, AT, &mut log).is_err());
+}
+
+#[test]
+fn tools_without_an_executor_are_refused_by_name() {
+    let mut path = motor_mount();
+    let mut log = MemoryLog::default();
+    let input = json!({
+        "part": "motor_mount", "id": "rim", "intent": "Round the rim",
+        "edges": [{"id": "e", "edge": ["base.end", "base.side[a]"]}], "radius_mm": 1
+    });
+    let envelope = path.hand(
+        request("add_fillet", &input),
+        "Round",
+        128,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut log,
+        },
+    );
+    let err = envelope.error.unwrap();
+    assert_eq!(err.code, ErrorCode::Denied);
+    assert!(
+        err.message.contains("add_fillet@1 has no executor"),
+        "{}",
+        err.message
+    );
+}
+
+#[test]
+fn the_summary_and_plan_come_from_the_core() {
+    let mut path = motor_mount();
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Plan);
+    path.begin(&agent, 128, AT, &mut log).unwrap();
+    let outline = json!({ "detail": "outline" });
+    let summary = path.call(&agent, request("get_model_summary", &outline), &mut log);
+    assert_eq!(summary.measure["parts"], json!([{ "part": "motor_mount" }]));
+    assert_eq!(summary.measure["parameters"], json!({}));
+    let missing = json!({ "part": "wing" });
+    let err = path
+        .call(&agent, request("get_model_summary", &missing), &mut log)
+        .error
+        .unwrap();
+    assert_eq!(err.field.as_deref(), Some("part"));
+
+    let plan = json!({
+        "steps": ["Thicker base"],
+        "assertions": [{ "id": "t", "kind": "size", "part": "motor_mount", "axis": "Z", "min_mm": 7 }]
+    });
+    let first = path.call(&agent, request("submit_plan", &plan), &mut log);
+    let again = path.call(&agent, request("submit_plan", &plan), &mut log);
+    assert_eq!(first.measure, again.measure);
+    assert!(first.measure["plan"].as_str().unwrap().starts_with("plan-"));
+    // The plan phase changes nothing.
+    assert_eq!(path.transactions().view(), path.transactions().state());
+}
+
+/// A summary warns about parameters that do not resolve.
+#[test]
+fn the_summary_warns_about_broken_parameters() {
+    let mut state = ProjectState::new();
+    state
+        .apply(&ChangeSet::default().set_parameter("a", "missing + 1 mm"))
+        .unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Transactions::new(state, 1),
+    );
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Clarify);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    let summary = path.call(&agent, request("get_model_summary", &json!({})), &mut log);
+    assert_eq!(summary.measure["warnings"][0]["code"], "PARAMETER_ERROR");
+    assert_eq!(summary.measure["warnings"][0]["parameter"], "a");
+}

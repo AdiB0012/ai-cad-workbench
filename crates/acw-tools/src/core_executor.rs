@@ -1,0 +1,241 @@
+//! The tools the core runs itself, without a worker (Appendix A: executor
+//! `core`). Each one reads the model and proposes a change set; none
+//! changes the model (architecture, rule 3).
+//!
+//! Tools that need the geometry worker or the rules engine come with their
+//! executors. Until then the core refuses them with `DENIED`, naming the
+//! tool.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use acw_core::{Author, ChangeSet, Dimension, Intent, ProjectState};
+use serde_json::{Map, Value, json};
+
+use crate::envelope::Outcome;
+use crate::error::{ErrorCode, ToolError};
+use crate::policy::{Actor, Context};
+use crate::registry::Executor;
+use crate::tools::submit_plan::SubmitPlanInput;
+use crate::tools::{Call, Detail, GetModelSummaryInput, SetParameterInput};
+
+/// Runs `get_model_summary`, `set_parameter`, `ask_questions` and
+/// `submit_plan`.
+pub struct CoreExecutor;
+
+impl Executor for CoreExecutor {
+    fn run(&self, call: &Call, ctx: &Context, model: &ProjectState) -> Result<Outcome, ToolError> {
+        match call {
+            Call::GetModelSummary(input) => Ok(summary(input, model)?),
+            Call::SetParameter(input) => set_parameter(input, ctx, model),
+            // The turn ends and waits for the answers; nothing changes.
+            Call::AskQuestions(_) => Ok(Outcome::measured(&json!({}))),
+            Call::SubmitPlan(input) => Ok(submit_plan(input)),
+            other => Err(ToolError::denied(format!(
+                "{} has no executor in this build yet",
+                other.spec().id()
+            ))),
+        }
+    }
+}
+
+/// Who wrote an intent: the user's own hand edit, or a model.
+fn author(actor: Actor) -> Author {
+    if actor.is_model() {
+        Author::Ai
+    } else {
+        Author::User
+    }
+}
+
+fn invalid(field: &str, message: impl Into<String>) -> ToolError {
+    ToolError::invalid(field, message)
+}
+
+fn set_parameter(
+    input: &SetParameterInput,
+    ctx: &Context,
+    model: &ProjectState,
+) -> Result<Outcome, ToolError> {
+    let name = input.name.as_str();
+    let mut change = ChangeSet::default().set_parameter(name, input.value.as_str());
+    if let Some(intent) = &input.intent {
+        change = change.add_intent(
+            &format!("parameter.{name}"),
+            Intent {
+                part: None,
+                feature: None,
+                text: intent.as_str().to_string(),
+                author: author(ctx.actor),
+                // The command path stamps the time; a tool has no clock
+                // (NF-09).
+                at: String::new(),
+            },
+        );
+    }
+    let mut after = model.clone();
+    after
+        .apply(&change)
+        .map_err(|e| invalid("value", e.to_string()))?;
+    let before = model.params().evaluate();
+    let evaluation = after.params().evaluate();
+    if let Some(err) = evaluation.errors.get(name) {
+        return Err(invalid("value", err.to_string()));
+    }
+    // A change that breaks a parameter that worked is refused, naming it.
+    for (other, err) in &evaluation.errors {
+        if !before.errors.contains_key(other) {
+            return Err(invalid("value", format!("{other} would fail: {err}")));
+        }
+    }
+    let Some(value) = evaluation.value(name) else {
+        return Err(invalid("value", "the value did not resolve"));
+    };
+    let unit = match value.dimension {
+        d if d == Dimension::LENGTH => "mm",
+        d if d == Dimension::ANGLE => "deg",
+        d if d == Dimension::NONE => "1",
+        other => {
+            return Err(invalid(
+                "value",
+                format!("a parameter is a length, an angle or a plain number, not {other}"),
+            ));
+        }
+    };
+    let changed = after.params().dependents(name);
+    let used_by = features_using(&after, &changed);
+    let mut outcome = Outcome::measured(&json!({
+        "value_resolved": value.value,
+        "unit": unit,
+        "used_by": used_by,
+    }));
+    outcome.affected = used_by
+        .iter()
+        .filter_map(|f| f.split_once('/').map(|(part, _)| part.to_string()))
+        .collect();
+    outcome.change = serde_json::to_value(&change).ok();
+    Ok(outcome)
+}
+
+/// The features, as `part/feature`, whose inputs use any of `names`. Feature
+/// inputs are expressions with units (Appendix B); every string in a
+/// feature but its id and intent is read as one, and its names checked.
+pub fn features_using(model: &ProjectState, names: &BTreeSet<String>) -> Vec<String> {
+    let mut found = BTreeSet::new();
+    for part in model.part_ids() {
+        let Some(features) = model
+            .part(part)
+            .and_then(|g| g.get("features"))
+            .and_then(Value::as_array)
+        else {
+            continue;
+        };
+        for feature in features {
+            let Some(id) = feature.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let mut texts = Vec::new();
+            if let Value::Object(map) = feature {
+                for (key, value) in map {
+                    if key != "id" && key != "intent" {
+                        strings(value, &mut texts);
+                    }
+                }
+            }
+            let uses = texts.iter().any(|text| {
+                acw_core::expr::parse(text)
+                    .map(|e| e.names().iter().any(|n| names.contains(n)))
+                    .unwrap_or(false)
+            });
+            if uses {
+                found.insert(format!("{part}/{id}"));
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
+fn strings<'v>(value: &'v Value, out: &mut Vec<&'v str>) {
+    match value {
+        Value::String(s) => out.push(s),
+        Value::Array(items) => items.iter().for_each(|v| strings(v, out)),
+        Value::Object(map) => map.values().for_each(|v| strings(v, out)),
+        _ => {}
+    }
+}
+
+fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome, ToolError> {
+    let detail = input.detail.unwrap_or(Detail::Features);
+    let parts: Vec<&str> = match &input.part {
+        Some(part) if model.part(part.as_str()).is_none() => {
+            return Err(invalid(
+                "part",
+                format!("there is no part {:?}", part.as_str()),
+            ));
+        }
+        Some(part) => vec![part.as_str()],
+        None => model.part_ids().collect(),
+    };
+    let mut out_parts = Vec::new();
+    for part in parts {
+        let mut entry = Map::new();
+        entry.insert("part".into(), json!(part));
+        if detail != Detail::Outline {
+            let features: Vec<Value> = model
+                .part(part)
+                .and_then(|g| g.get("features"))
+                .and_then(Value::as_array)
+                .map(|fs| fs.iter().filter_map(|f| f.get("id").cloned()).collect())
+                .unwrap_or_default();
+            entry.insert("features".into(), Value::Array(features));
+        }
+        out_parts.push(Value::Object(entry));
+    }
+    let params = model.params();
+    let parameters: BTreeMap<&str, &str> = if detail == Detail::Outline {
+        BTreeMap::new()
+    } else {
+        params
+            .names()
+            .filter_map(|n| params.source(n).map(|s| (n, s)))
+            .collect()
+    };
+    let evaluation = params.evaluate();
+    let warnings: Vec<Value> = evaluation
+        .errors
+        .iter()
+        .map(|(name, err)| {
+            json!({ "code": "PARAMETER_ERROR", "parameter": name, "message": err.to_string() })
+        })
+        .collect();
+    Ok(Outcome::measured(&json!({
+        "parts": out_parts,
+        "parameters": parameters,
+        "warnings": warnings,
+    })))
+}
+
+/// The plan card's id: from the plan itself, so the same plan always gets
+/// the same id (NF-09).
+fn submit_plan(input: &SubmitPlanInput) -> Outcome {
+    let text = serde_json::to_string(input).unwrap_or_default();
+    // FNV-1a, 32 bits: a short, stable name, not a security hash.
+    let mut hash: u32 = 0x811c_9dc5;
+    for byte in text.bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    Outcome::measured(&json!({ "plan": format!("plan-{hash:08x}") }))
+}
+
+/// A core error as the tool layer reports it.
+pub fn from_core(err: acw_core::Error) -> ToolError {
+    use acw_core::Error as E;
+    let code = match err {
+        E::Busy { .. } | E::Stale { .. } | E::NoWorkspace | E::UnknownSavepoint => {
+            ErrorCode::Denied
+        }
+        E::NothingToUndo | E::NothingToRedo | E::Journal { .. } => ErrorCode::Denied,
+        _ => ErrorCode::InvalidInput,
+    };
+    ToolError::new(code, err.to_string())
+}

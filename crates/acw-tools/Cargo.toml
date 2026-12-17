@@ -10,6 +10,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+acw-core = { path = "../acw-core" }
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
