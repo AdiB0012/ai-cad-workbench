@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::ErrorCode;
-use crate::registry::{Example, Tool, Validate};
+use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::types::*;
 
@@ -32,7 +32,29 @@ pub struct MeasureInput {
     pub refs: Option<List<FaceOrEdge, 0, 2>>,
 }
 
-impl Validate for MeasureInput {}
+impl Validate for MeasureInput {
+    /// A distance or an angle lies between two references and a radius
+    /// belongs to one; the box, area and thickness are of one reference or,
+    /// with none, of the whole part.
+    fn validate(&self) -> Result<(), Problem> {
+        let count = self.refs.as_ref().map_or(0, List::len);
+        let (allowed, needs): (&[usize], &str) = match self.what {
+            Quantity::Distance | Quantity::Angle => (&[2], "two references"),
+            Quantity::Radius => (&[1], "one reference"),
+            Quantity::Bbox | Quantity::Area | Quantity::Thickness => {
+                (&[0, 1], "one reference, or none for the whole part")
+            }
+        };
+        if allowed.contains(&count) {
+            Ok(())
+        } else {
+            Err(Problem::new(
+                "refs",
+                format!("this measurement takes {needs}, not {count}"),
+            ))
+        }
+    }
+}
 
 /// One measurement, in the field its quantity names.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

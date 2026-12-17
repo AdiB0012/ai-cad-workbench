@@ -391,7 +391,7 @@ fn the_schema_and_the_rust_checks_agree_on_every_tool() {
         ),
         (
             "submit_plan@1",
-            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "hole", "ref": "floor.end", "size": "M3"}]}),
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "hole", "part": "c", "ref": "floor.end", "size": "M3"}]}),
             true,
         ),
         (
@@ -672,15 +672,90 @@ fn rules_only_rust_can_check() {
         ),
         (
             "submit_plan@1",
-            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "size", "min_mm": 5, "max_mm": 4}]}),
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "size", "part": "c", "axis": "X", "min_mm": 5, "max_mm": 4}]}),
             "assertions[0].min_mm",
         ),
         (
             "submit_plan@1",
-            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "size"}, {"id": "a", "kind": "checks_pass"}]}),
+            json!({"steps": ["Floor"], "assertions": [
+                {"id": "a", "kind": "fits_target", "part": "c"},
+                {"id": "a", "kind": "checks_pass", "part": "c"}
+            ]}),
             "assertions[1].id",
         ),
         ("set_feature@1", json!({"part": "c", "id": "floor"}), ""),
+        (
+            "set_feature@1",
+            json!({"part": "c", "id": "floor", "move_after": "floor"}),
+            "move_after",
+        ),
+        (
+            "add_pattern@1",
+            json!({"part": "c", "id": "v", "intent": "Vents in a row", "features": ["v"],
+                   "polar": {"axis": {"axis": "Z"}, "count": 6}}),
+            "features[0]",
+        ),
+        (
+            "add_mirror@1",
+            json!({"part": "c", "id": "m", "intent": "Left rail", "features": ["a", "a"], "plane": {"plane": "XZ"}}),
+            "features[1]",
+        ),
+        (
+            "edit_sketch@1",
+            json!({"part": "c", "id": "s", "delete": ["a", "a"]}),
+            "delete[1]",
+        ),
+        (
+            "add_fillet@1",
+            json!({"part": "c", "id": "r", "intent": "Round the nose", "radius_mm": 1,
+                   "edges": [{"id": "e", "edge": ["a.b", "a.b"]}]}),
+            "edges[0].edge",
+        ),
+        (
+            "measure@1",
+            json!({"part": "c", "what": "distance"}),
+            "refs",
+        ),
+        (
+            "measure@1",
+            json!({"part": "c", "what": "radius", "refs": [{"face": "a.b"}, {"face": "a.c"}]}),
+            "refs",
+        ),
+        (
+            "check_printability@1",
+            json!({"part": "c", "checks": []}),
+            "checks",
+        ),
+        (
+            "check_printability@1",
+            json!({"part": "c", "checks": ["overhang", "overhang"]}),
+            "checks[1]",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "size", "part": "c"}]}),
+            "assertions[0].axis",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "size", "part": "c", "axis": "X"}]}),
+            "assertions[0]",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "hole", "part": "c"}]}),
+            "assertions[0].ref",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "checks_pass", "part": "c", "min_mm": 3}]}),
+            "assertions[0]",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target"}]}),
+            "assertions[0].part",
+        ),
         (
             "set_feature@1",
             json!({"part": "c", "id": "floor", "set": {"id": "base"}}),

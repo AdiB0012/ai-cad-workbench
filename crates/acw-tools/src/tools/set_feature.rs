@@ -48,6 +48,12 @@ impl Validate for SetFeatureInput {
                 }
             }
         }
+        if self.move_after.as_ref() == Some(&self.id) {
+            return Err(Problem::new(
+                "move_after",
+                "a feature cannot move after itself",
+            ));
+        }
         if self.set.is_none()
             && self.suppressed.is_none()
             && self.move_after.is_none()

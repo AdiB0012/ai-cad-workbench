@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::ErrorCode;
-use crate::registry::{Example, Tool, Validate};
+use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::types::*;
 
@@ -22,7 +22,11 @@ pub struct AddMirrorInput {
     pub plane: PlaneRef,
 }
 
-impl Validate for AddMirrorInput {}
+impl Validate for AddMirrorInput {
+    fn validate(&self) -> Result<(), Problem> {
+        crate::tools::distinct_features(&self.id, self.features.iter())
+    }
+}
 
 pub struct AddMirror;
 

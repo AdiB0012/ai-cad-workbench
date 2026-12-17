@@ -35,7 +35,14 @@ impl Validate for EditSketchInput {
             ));
         }
         crate::tools::add_sketch::unique_entity_ids("upsert", upsert.iter())?;
+        let mut deleted = std::collections::BTreeSet::new();
         for (i, id) in delete.iter().enumerate() {
+            if !deleted.insert(id.as_str()) {
+                return Err(Problem::new(
+                    format!("delete[{i}]"),
+                    format!("{:?} is deleted twice", id.as_str()),
+                ));
+            }
             if upsert.iter().any(|e| e.id == *id) {
                 return Err(Problem::new(
                     format!("delete[{i}]"),

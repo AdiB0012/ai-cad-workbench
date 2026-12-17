@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::ErrorCode;
-use crate::registry::{Example, Tool, Validate};
+use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::types::*;
 
@@ -42,7 +42,28 @@ pub struct CheckPrintabilityInput {
     pub orientation: Option<Orientation>,
 }
 
-impl Validate for CheckPrintabilityInput {}
+impl Validate for CheckPrintabilityInput {
+    fn validate(&self) -> Result<(), Problem> {
+        let Some(checks) = &self.checks else {
+            return Ok(());
+        };
+        if checks.is_empty() {
+            return Err(Problem::new(
+                "checks",
+                "name at least one check, or leave checks out to run them all",
+            ));
+        }
+        for (i, check) in checks.iter().enumerate() {
+            if checks[..i].contains(check) {
+                return Err(Problem::new(
+                    format!("checks[{i}]"),
+                    "a check is listed twice",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
 
 /// How a check came out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

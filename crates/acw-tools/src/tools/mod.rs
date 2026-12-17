@@ -31,7 +31,33 @@ pub use add_hole::{AddHole, AddHoleInput, Depth, HoleAt, HoleKind, HoleMeasure, 
 pub use get_model_summary::{Detail, GetModelSummary, GetModelSummaryInput, ModelSummary};
 pub use set_parameter::{ParameterMeasure, ParameterUnit, SetParameter, SetParameterInput};
 
-use crate::registry::{Entry, Tool};
+use crate::registry::{Entry, Problem, Tool};
+use crate::types::Id;
+
+/// The features a pattern or mirror copies: each once, and not the
+/// feature itself, since a reference names only an earlier feature
+/// (Appendix B, section 6).
+pub(crate) fn distinct_features<'a>(
+    own: &Id,
+    features: impl Iterator<Item = &'a Id>,
+) -> Result<(), Problem> {
+    let mut seen = std::collections::BTreeSet::new();
+    for (i, feature) in features.enumerate() {
+        if feature == own {
+            return Err(Problem::new(
+                format!("features[{i}]"),
+                format!("{:?} cannot copy itself", own.as_str()),
+            ));
+        }
+        if !seen.insert(feature.as_str()) {
+            return Err(Problem::new(
+                format!("features[{i}]"),
+                format!("{:?} is listed twice", feature.as_str()),
+            ));
+        }
+    }
+    Ok(())
+}
 use crate::spec::ToolSpec;
 
 macro_rules! catalogue {

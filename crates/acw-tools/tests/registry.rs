@@ -416,3 +416,82 @@ fn call_overhead_is_far_below_50_ms() {
     println!("NF-04: registry overhead per call: {per_call:?}");
     assert!(per_call.as_millis() < 50, "{per_call:?}");
 }
+
+/// Inside sketch entities, axes and references, the field is the path to
+/// the value at fault.
+#[test]
+fn nested_references_and_entities_name_their_field() {
+    let registry = Registry::new();
+    let sketch = |entity: Value| json!({"part": "c", "id": "s", "intent": "A test sketch", "on": {"plane": "XY"}, "entities": [entity]});
+    let revolve = |axis: Value| json!({"part": "h", "id": "b", "intent": "Hub body", "profile": "p", "axis": axis, "operation": "new"});
+    let cases = [
+        (
+            "add_sketch",
+            sketch(json!({"id": "a", "line": {"from_mm": [0, 0], "to_mm": [1]}})),
+            "entities[0].line.to_mm",
+        ),
+        (
+            "add_sketch",
+            sketch(json!({"id": "A", "point": {"at_mm": [0, 0]}})),
+            "entities[0].id",
+        ),
+        (
+            "add_sketch",
+            sketch(json!({"id": "a", "circle": {"centre_mm": [0, 0], "d_mm": 0}})),
+            "entities[0].circle.d_mm",
+        ),
+        (
+            "add_sketch",
+            sketch(json!({"id": "a", "point": {}})),
+            "entities[0].point.at_mm",
+        ),
+        ("add_sketch", sketch(json!({"id": "a"})), "entities[0]"),
+        (
+            "add_revolve",
+            revolve(json!({"axis": "X", "reverse": "yes"})),
+            "axis.reverse",
+        ),
+        (
+            "add_revolve",
+            revolve(json!({"edge": ["a.b", "a.b"]})),
+            "axis.edge",
+        ),
+        (
+            "measure",
+            json!({"part": "c", "what": "distance", "refs": [{"face": "a b"}, {"face": "a.c"}]}),
+            "refs[0].face",
+        ),
+    ];
+    for (tool, input, field) in cases {
+        let err = registry.check(&Context::user(), tool, &input).unwrap_err();
+        assert_eq!(
+            err.field.as_deref(),
+            Some(field),
+            "{tool}: {input} -> {err}"
+        );
+    }
+}
+
+/// A whole number writes back as an integer, so a count stays one in the
+/// action log (Appendix B).
+#[test]
+fn whole_numbers_write_back_as_integers() {
+    let registry = Registry::new();
+    let input = json!({"part": "c", "id": "v", "intent": "Vents in a row", "features": ["vent"],
+                       "linear": {"direction": {"axis": "X"}, "count": 4, "spacing_mm": 12.5}});
+    let checked = registry
+        .check(&Context::user(), "add_pattern", &input)
+        .unwrap();
+    let stored = checked.call().input();
+    assert_eq!(stored["linear"]["count"], json!(4));
+    assert!(stored["linear"]["count"].is_u64());
+    assert_eq!(stored["linear"]["spacing_mm"], json!(12.5));
+    // Counts have no upper bound but the schema's: whole and 1 or more.
+    let mut big = input.clone();
+    big["linear"]["count"] = json!(4_294_967_296_u64);
+    assert!(
+        registry
+            .check(&Context::user(), "add_pattern", &big)
+            .is_ok()
+    );
+}

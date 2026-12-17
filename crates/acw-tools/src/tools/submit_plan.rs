@@ -45,6 +45,62 @@ pub struct Assertion {
     pub size: Option<String>,
 }
 
+impl Assertion {
+    /// An assertion Verify can measure, so it can fail (AD-18): every kind
+    /// names its part, and each kind the fields it is checked by.
+    fn measurable(&self) -> Result<(), (&'static str, &'static str)> {
+        if self.part.is_none() {
+            return Err(("part", "an assertion names the part it is about"));
+        }
+        let bound = self.min_mm.is_some() || self.max_mm.is_some();
+        let hole_fields = self.hole_kind.is_some() || self.size.is_some();
+        match self.kind {
+            AssertionKind::Size => {
+                if self.axis.is_none() {
+                    return Err(("axis", "a size assertion names the axis it measures"));
+                }
+                if !bound {
+                    return Err(("", "a size assertion needs min_mm, max_mm or both"));
+                }
+                if hole_fields {
+                    return Err(("", "hole_kind and size belong to a hole assertion"));
+                }
+            }
+            AssertionKind::Hole => {
+                if self.reference.is_none() {
+                    return Err(("ref", "a hole assertion names the hole's face"));
+                }
+                if !hole_fields && !bound {
+                    return Err((
+                        "",
+                        "a hole assertion needs hole_kind, size, min_mm or max_mm",
+                    ));
+                }
+            }
+            AssertionKind::Clearance => {
+                if self.reference.is_none() {
+                    return Err(("ref", "a clearance assertion names the face it is from"));
+                }
+                if self.min_mm.is_none() {
+                    return Err(("min_mm", "a clearance assertion needs min_mm"));
+                }
+                if hole_fields {
+                    return Err(("", "hole_kind and size belong to a hole assertion"));
+                }
+            }
+            AssertionKind::ChecksPass | AssertionKind::FitsTarget => {
+                if bound || hole_fields || self.axis.is_some() || self.reference.is_some() {
+                    return Err((
+                        "",
+                        "this assertion is about the whole part and takes no measurement fields",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SubmitPlanInput {
@@ -72,6 +128,15 @@ impl Validate for SubmitPlanInput {
                     format!("min_mm {min} is above max_mm {max}"),
                 ));
             }
+            a.measurable().map_err(|(field, message)| {
+                let at = format!("assertions[{i}]");
+                let field = if field.is_empty() {
+                    at
+                } else {
+                    format!("{at}.{field}")
+                };
+                Problem::new(field, message)
+            })?;
         }
         Ok(())
     }

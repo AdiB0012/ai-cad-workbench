@@ -60,6 +60,7 @@ fn one_layout(schema: &mut schemars::Schema) {
 
 impl Validate for AddPatternInput {
     fn validate(&self) -> Result<(), Problem> {
+        crate::tools::distinct_features(&self.id, self.features.iter())?;
         match (&self.linear, &self.polar) {
             (Some(_), None) | (None, Some(_)) => Ok(()),
             (Some(_), Some(_)) => Err(Problem::new("polar", "give linear or polar, not both")),

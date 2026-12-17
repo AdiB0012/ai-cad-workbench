@@ -79,6 +79,11 @@ pub enum Value {
 impl Serialize for Value {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
+            // A whole number writes as an integer, so a count reads back as
+            // one (Appendix B) and the action log keeps the call's form.
+            Self::Number(n) if n.fract() == 0.0 && n.abs() < 9.0e15 => {
+                serializer.serialize_i64(*n as i64)
+            }
             Self::Number(n) => serializer.serialize_f64(*n),
             Self::Expr(expr) => {
                 use serde::ser::SerializeMap;
@@ -242,7 +247,7 @@ quantity!(
     Count, "count",
     "A count of 1 or more, or an expression.",
     number_schema: { "type": "integer", "minimum": 1 },
-    check: |n| n >= 1.0 && n.fract() == 0.0 && n <= u32::MAX as f64,
+    check: |n| n >= 1.0 && n.fract() == 0.0,
     "{} is not a count: a whole number of 1 or more"
 );
 
@@ -384,21 +389,34 @@ pub enum PlaneRef {
     Face(FaceRef),
 }
 
+/// A plane reference as written, before its form is chosen. Reading it
+/// through serde keeps the path of every inner field.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPlane {
+    plane: Option<BasePlane>,
+    offset_mm: Option<Length>,
+    face: Option<FaceName>,
+    expect: Option<Expect>,
+}
+
 impl<'de> Deserialize<'de> for PlaneRef {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let map = serde_json::Map::deserialize(deserializer)?;
-        let value = serde_json::Value::Object(map);
-        let has = |key: &str| value.get(key).is_some();
-        let result = if has("plane") {
-            serde_json::from_value(value).map(Self::Plane)
-        } else if has("face") {
-            serde_json::from_value(value).map(Self::Face)
-        } else {
-            return Err(de::Error::custom(
-                "a plane is {\"plane\": \"XY\" | \"XZ\" | \"YZ\"} or {\"face\": \"<face name>\"}",
-            ));
-        };
-        result.map_err(de::Error::custom)
+        let raw = RawPlane::deserialize(deserializer)?;
+        match (raw.plane, raw.face) {
+            (Some(plane), None) if raw.expect.is_none() => Ok(Self::Plane(OffsetPlane {
+                plane,
+                offset_mm: raw.offset_mm,
+            })),
+            (None, Some(face)) if raw.offset_mm.is_none() => Ok(Self::Face(FaceRef {
+                face,
+                expect: raw.expect,
+            })),
+            _ => Err(de::Error::custom(
+                "a plane is {\"plane\": \"XY\" | \"XZ\" | \"YZ\", \"offset_mm\"?} or \
+                 {\"face\": \"<face name>\", \"expect\"?}",
+            )),
+        }
     }
 }
 
@@ -553,9 +571,23 @@ impl JsonSchema for Percent {
 }
 
 /// An edge, named by the two faces that meet there (Appendix B, 5.2).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct EdgePair(pub [FaceName; 2]);
+
+impl<'de> Deserialize<'de> for EdgePair {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let faces = <[FaceName; 2]>::deserialize(deserializer)?;
+        // Appendix B, 5.1: an edge is where two faces meet.
+        if faces[0] == faces[1] {
+            return Err(de::Error::custom(format!(
+                "an edge lies between two different faces, not {:?} twice",
+                faces[0].as_str()
+            )));
+        }
+        Ok(Self(faces))
+    }
+}
 
 impl JsonSchema for EdgePair {
     fn schema_name() -> Cow<'static, str> {
@@ -595,17 +627,27 @@ pub enum FaceOrEdge {
     Edge(EdgeRef),
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFaceOrEdge {
+    face: Option<FaceName>,
+    expect: Option<Expect>,
+    edge: Option<EdgePair>,
+}
+
 impl<'de> Deserialize<'de> for FaceOrEdge {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = keyed(deserializer)?;
-        if value.get("face").is_some() {
-            from_keyed(value).map(Self::Face)
-        } else if value.get("edge").is_some() {
-            from_keyed(value).map(Self::Edge)
-        } else {
-            Err(de::Error::custom(
-                "a reference is {\"face\": \"<face name>\"} or {\"edge\": [\"<face>\", \"<face>\"]}",
-            ))
+        let raw = RawFaceOrEdge::deserialize(deserializer)?;
+        match (raw.face, raw.edge) {
+            (Some(face), None) => Ok(Self::Face(FaceRef {
+                face,
+                expect: raw.expect,
+            })),
+            (None, Some(edge)) if raw.expect.is_none() => Ok(Self::Edge(EdgeRef { edge })),
+            _ => Err(de::Error::custom(
+                "a reference is {\"face\": \"<face name>\"} or \
+                 {\"edge\": [\"<face>\", \"<face>\"]}",
+            )),
         }
     }
 }
@@ -709,20 +751,30 @@ pub enum AxisRef {
     SketchLine(OnSketchLine),
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAxis {
+    axis: Option<BaseAxis>,
+    edge: Option<EdgePair>,
+    sketch_line: Option<SketchLine>,
+    reverse: Option<bool>,
+}
+
 impl<'de> Deserialize<'de> for AxisRef {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = keyed(deserializer)?;
-        if value.get("axis").is_some() {
-            from_keyed(value).map(Self::Axis)
-        } else if value.get("edge").is_some() {
-            from_keyed(value).map(Self::Edge)
-        } else if value.get("sketch_line").is_some() {
-            from_keyed(value).map(Self::SketchLine)
-        } else {
-            Err(de::Error::custom(
-                "an axis is {\"axis\": \"X\" | \"Y\" | \"Z\"}, {\"edge\": [...]} or \
-                 {\"sketch_line\": \"sketch.line\"}",
-            ))
+        let raw = RawAxis::deserialize(deserializer)?;
+        let reverse = raw.reverse;
+        match (raw.axis, raw.edge, raw.sketch_line) {
+            (Some(axis), None, None) => Ok(Self::Axis(OnAxis { axis, reverse })),
+            (None, Some(edge), None) => Ok(Self::Edge(OnEdge { edge, reverse })),
+            (None, None, Some(sketch_line)) => Ok(Self::SketchLine(OnSketchLine {
+                sketch_line,
+                reverse,
+            })),
+            _ => Err(de::Error::custom(
+                "an axis is exactly one of {\"axis\": \"X\" | \"Y\" | \"Z\"}, \
+                 {\"edge\": [...]} or {\"sketch_line\": \"sketch.line\"}",
+            )),
         }
     }
 }
@@ -737,25 +789,6 @@ impl JsonSchema for AxisRef {
         let line = generator.subschema_for::<OnSketchLine>();
         json_schema!({ "oneOf": [axis, edge, line] })
     }
-}
-
-/// Read an object whole, to choose its form by the keys it has.
-fn keyed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<serde_json::Value, D::Error> {
-    let map = serde_json::Map::deserialize(deserializer)?;
-    Ok(serde_json::Value::Object(map))
-}
-
-/// Read a chosen form from an object read by [`keyed`]. The error keeps the
-/// inner field's path in its message.
-fn from_keyed<T: for<'a> Deserialize<'a>, E: de::Error>(value: serde_json::Value) -> Result<T, E> {
-    serde_path_to_error::deserialize(value).map_err(|err| {
-        let path = err.path().to_string();
-        if path == "." {
-            E::custom(err.inner())
-        } else {
-            E::custom(format!("{path}: {}", err.inner()))
-        }
-    })
 }
 
 /// A straight line.
@@ -813,36 +846,32 @@ pub struct Entity {
     pub shape: Shape,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawEntity {
+    id: Id,
+    line: Option<Line>,
+    arc: Option<Arc>,
+    circle: Option<Circle>,
+    point: Option<SketchPoint>,
+}
+
 impl<'de> Deserialize<'de> for Entity {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let serde_json::Value::Object(mut map) = keyed(deserializer)? else {
-            return Err(de::Error::custom("an entity is an object"));
-        };
-        let id: Id = match map.remove("id") {
-            Some(id) => {
-                from_keyed(id).map_err(|e: D::Error| de::Error::custom(format!("id: {e}")))?
-            }
-            None => return Err(de::Error::custom("missing field `id`")),
-        };
-        let mut shapes = map.into_iter();
-        let (Some((kind, value)), None) = (shapes.next(), shapes.next()) else {
-            return Err(de::Error::custom(
+        let raw = RawEntity::deserialize(deserializer)?;
+        let shapes = [
+            raw.line.map(Shape::Line),
+            raw.arc.map(Shape::Arc),
+            raw.circle.map(Shape::Circle),
+            raw.point.map(Shape::Point),
+        ];
+        let mut found = shapes.into_iter().flatten();
+        match (found.next(), found.next()) {
+            (Some(shape), None) => Ok(Self { id: raw.id, shape }),
+            _ => Err(de::Error::custom(
                 "an entity has an id and exactly one of line, arc, circle or point",
-            ));
-        };
-        let in_kind = |e: D::Error| de::Error::custom(format!("{kind}: {e}"));
-        let shape = match kind.as_str() {
-            "line" => Shape::Line(from_keyed(value).map_err(in_kind)?),
-            "arc" => Shape::Arc(from_keyed(value).map_err(in_kind)?),
-            "circle" => Shape::Circle(from_keyed(value).map_err(in_kind)?),
-            "point" => Shape::Point(from_keyed(value).map_err(in_kind)?),
-            other => {
-                return Err(de::Error::custom(format!(
-                    "unknown field `{other}`: an entity is a line, arc, circle or point"
-                )));
-            }
-        };
-        Ok(Self { id, shape })
+            )),
+        }
     }
 }
 
@@ -1036,7 +1065,11 @@ mod tests {
             PlaneRef::Face(_)
         ));
         let err = read::<PlaneRef>(json!({"axis": "X"})).unwrap_err();
+        assert!(err.contains("unknown field `axis`"), "{err}");
+        let err = read::<PlaneRef>(json!({})).unwrap_err();
         assert!(err.contains("a plane is"), "{err}");
+        assert!(read::<PlaneRef>(json!({"face": "a.b", "offset_mm": 2})).is_err());
+        assert!(read::<PlaneRef>(json!({"plane": "XY", "expect": "one"})).is_err());
         assert!(read::<PlaneRef>(json!({"plane": "XY", "face": "a.b"})).is_err());
     }
 
@@ -1081,13 +1114,12 @@ mod tests {
         assert!(err.contains("unknown field `spline`"), "{err}");
         let err = read::<Entity>(json!({"circle": {"centre_mm": [0, 0], "d_mm": 3}})).unwrap_err();
         assert!(err.contains("missing field `id`"), "{err}");
-        // The inner path is in the message.
+        // The inner path is the registry's to name (tests/registry.rs).
         let err = read::<Entity>(json!({"id": "c", "line": {"from_mm": [0, 0], "to_mm": [1]}}))
             .unwrap_err();
-        assert!(err.starts_with("line: to_mm"), "{err}");
+        assert!(err.contains("expected an array of length 2"), "{err}");
         // An entity writes itself back in the same form.
-        let input =
-            json!({"id": "l", "line": {"from_mm": [0.0, 0.0], "to_mm": [1.0, {"expr": "w"}]}});
+        let input = json!({"id": "l", "line": {"from_mm": [0, 0.5], "to_mm": [1, {"expr": "w"}]}});
         let entity: Entity = serde_json::from_value(input.clone()).unwrap();
         assert_eq!(serde_json::to_value(&entity).unwrap(), input);
     }
@@ -1107,7 +1139,9 @@ mod tests {
             AxisRef::SketchLine(_)
         ));
         let err = read::<AxisRef>(json!({"plane": "XY"})).unwrap_err();
-        assert!(err.contains("an axis is"), "{err}");
+        assert!(err.contains("unknown field `plane`"), "{err}");
+        let err = read::<AxisRef>(json!({"axis": "X", "sketch_line": "s.l"})).unwrap_err();
+        assert!(err.contains("an axis is exactly one of"), "{err}");
         assert!(read::<AxisRef>(json!({"sketch_line": "s"})).is_err());
         assert!(
             is_sketch_line("rail_sketch.r_in")
