@@ -94,12 +94,12 @@ fn an_ai_turn_is_one_undo_step_and_undo_restores_everything() {
 
     // Undo restores the exact state before the turn: parameters and intents.
     let after = tx.state().clone();
-    assert_eq!(tx.undo(&mut log).unwrap(), 130);
+    assert_eq!(tx.undo(Source::Hand, tx.revision(), &mut log).unwrap(), 130);
     assert_eq!(tx.state(), &before);
     assert!(tx.state().intent("i2").is_none());
     assert_eq!(tx.state().params().source("axis_h"), None);
     // Redo brings the turn back.
-    assert_eq!(tx.redo(&mut log).unwrap(), 131);
+    assert_eq!(tx.redo(Source::Hand, tx.revision(), &mut log).unwrap(), 131);
     assert_eq!(tx.state(), &after);
     let kinds: Vec<Kind> = log.entries.iter().map(|e| e.kind).collect();
     assert_eq!(kinds, [Kind::Commit, Kind::Undo, Kind::Redo]);
@@ -139,10 +139,13 @@ fn hand_edits_ai_turns_and_recovery_share_one_history() {
     );
     // Undo all three, newest first.
     for _ in 0..3 {
-        tx.undo(&mut log).unwrap();
+        tx.undo(Source::Hand, tx.revision(), &mut log).unwrap();
     }
     assert_eq!(tx.state(), motor_mount().state());
-    assert!(matches!(tx.undo(&mut log), Err(Error::NothingToUndo)));
+    assert!(matches!(
+        tx.undo(Source::Hand, tx.revision(), &mut log),
+        Err(Error::NothingToUndo)
+    ));
     assert_eq!(tx.redo_labels().count(), 3);
 }
 
@@ -158,7 +161,7 @@ fn a_new_step_clears_redo() {
         &mut log,
     )
     .unwrap();
-    tx.undo(&mut log).unwrap();
+    tx.undo(Source::Hand, tx.revision(), &mut log).unwrap();
     assert_eq!(tx.redo_labels().count(), 1);
     tx.edit(
         Source::Hand,
@@ -169,7 +172,10 @@ fn a_new_step_clears_redo() {
     )
     .unwrap();
     assert_eq!(tx.redo_labels().count(), 0);
-    assert!(matches!(tx.redo(&mut log), Err(Error::NothingToRedo)));
+    assert!(matches!(
+        tx.redo(Source::Hand, tx.revision(), &mut log),
+        Err(Error::NothingToRedo)
+    ));
 }
 
 #[test]
@@ -233,10 +239,14 @@ fn hand_edits_undo_and_redo_wait_while_a_turn_is_open() {
         tx.edit(Source::Hand, "b", ChangeSet::default(), 129, &mut log)
             .unwrap_err()
     ));
-    assert!(busy(tx.undo(&mut log).unwrap_err()));
-    assert!(busy(tx.redo(&mut log).unwrap_err()));
+    assert!(busy(
+        tx.undo(Source::Hand, tx.revision(), &mut log).unwrap_err()
+    ));
+    assert!(busy(
+        tx.redo(Source::Hand, tx.revision(), &mut log).unwrap_err()
+    ));
     assert!(busy(tx.begin(Source::Script, 129).unwrap_err()));
-    let err = tx.undo(&mut log).unwrap_err();
+    let err = tx.undo(Source::Hand, tx.revision(), &mut log).unwrap_err();
     assert!(err.to_string().starts_with("an AI turn is open"), "{err}");
 }
 
@@ -305,7 +315,10 @@ fn nothing_is_applied_when_the_journal_refuses() {
     )
     .unwrap();
     log.refuse = true;
-    assert!(matches!(tx.undo(&mut log), Err(Error::Journal { .. })));
+    assert!(matches!(
+        tx.undo(Source::Hand, tx.revision(), &mut log),
+        Err(Error::Journal { .. })
+    ));
     assert_eq!(tx.state().params().source("a"), Some("1 mm"));
     assert_eq!(tx.undo_labels().count(), 1);
 }
@@ -368,7 +381,7 @@ fn replaying_the_journal_gives_the_same_state() {
     tx.stage(ChangeSet::default().set_part("bracket", json!({"features": []})))
         .unwrap();
     tx.accept("Bracket", &mut log).unwrap();
-    tx.undo(&mut log).unwrap();
+    tx.undo(Source::Hand, tx.revision(), &mut log).unwrap();
     tx.edit(
         Source::Hand,
         "b",
@@ -387,4 +400,72 @@ fn replaying_the_journal_gives_the_same_state() {
     // Entries serialise with sorted keys, the same bytes every time.
     let text = serde_json::to_string(&log.entries).unwrap();
     assert_eq!(text, serde_json::to_string(&log.entries.clone()).unwrap());
+}
+
+/// A savepoint whose edits a rollback dropped, or one from another
+/// workspace, is refused rather than keeping the wrong edits.
+#[test]
+fn a_stale_savepoint_is_refused() {
+    let mut tx = motor_mount();
+    tx.begin(Source::AiTurn, 128).unwrap();
+    tx.stage(ChangeSet::default().set_parameter("a", "1 mm"))
+        .unwrap();
+    let s1 = tx.savepoint().unwrap();
+    tx.stage(ChangeSet::default().set_parameter("b", "2 mm"))
+        .unwrap();
+    let s2 = tx.savepoint().unwrap();
+    tx.rollback_to(s1).unwrap();
+    tx.stage(ChangeSet::default().set_parameter("c", "3 mm"))
+        .unwrap();
+    assert_eq!(tx.rollback_to(s2), Err(Error::UnknownSavepoint));
+    assert_eq!(tx.view().params().source("c"), Some("3 mm"));
+    // s1 still holds: its edits are still there.
+    tx.rollback_to(s1).unwrap();
+    assert_eq!(tx.view().params().source("c"), None);
+    assert_eq!(tx.view().params().source("a"), Some("1 mm"));
+
+    let start = tx.savepoint().unwrap();
+    tx.reject().unwrap();
+    tx.begin(Source::AiTurn, 128).unwrap();
+    assert_eq!(tx.rollback_to(start), Err(Error::UnknownSavepoint));
+    let fresh = tx.savepoint().unwrap();
+    assert_eq!(tx.rollback_to(fresh), Ok(()));
+}
+
+/// Undo and redo name the revision they were based on (AD-16), and the
+/// journal records who asked for them.
+#[test]
+fn undo_and_redo_are_commands_like_any_other() {
+    let mut tx = motor_mount();
+    let mut log = Log::default();
+    tx.begin(Source::AiTurn, 128).unwrap();
+    tx.stage(ChangeSet::default().set_parameter("a", "1 mm"))
+        .unwrap();
+    tx.accept("AI turn", &mut log).unwrap();
+    // A client that saw revision 128 cannot undo the turn it did not see.
+    assert_eq!(
+        tx.undo(Source::McpClient, 128, &mut log),
+        Err(Error::Stale {
+            based_on: 128,
+            current: 129
+        })
+    );
+    tx.undo(Source::Hand, 129, &mut log).unwrap();
+    assert_eq!(
+        tx.redo(Source::Hand, 129, &mut log),
+        Err(Error::Stale {
+            based_on: 129,
+            current: 130
+        })
+    );
+    tx.redo(Source::Hand, 130, &mut log).unwrap();
+    let who: Vec<(Kind, Source)> = log.entries.iter().map(|e| (e.kind, e.source)).collect();
+    assert_eq!(
+        who,
+        [
+            (Kind::Commit, Source::AiTurn),
+            (Kind::Undo, Source::Hand),
+            (Kind::Redo, Source::Hand)
+        ]
+    );
 }

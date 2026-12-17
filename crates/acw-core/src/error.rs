@@ -64,6 +64,11 @@ pub enum Error {
     Busy {
         source: Source,
     },
+    /// A part's feature graph is not allowed.
+    BadPart {
+        id: String,
+        reason: &'static str,
+    },
     /// There is no open workspace to stage into, accept or reject.
     NoWorkspace,
     /// The command was based on an older revision than the current one.
@@ -120,6 +125,7 @@ impl fmt::Display for Error {
                     "{what} is open: stop it, or accept or reject its preview first"
                 )
             }
+            Self::BadPart { id, reason } => write!(f, "part {id:?}: {reason}"),
             Self::NoWorkspace => write!(f, "nothing is staged"),
             Self::Stale { based_on, current } => write!(
                 f,

@@ -82,17 +82,25 @@ pub struct Step {
     pub inverse: ChangeSet,
 }
 
-/// A point in the workspace to step back to.
+/// A point in the workspace to step back to. It names the workspace and
+/// the last edit before it, so a savepoint from another workspace, or one
+/// whose edits a rollback has dropped, is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Savepoint(usize);
+pub struct Savepoint {
+    workspace: u64,
+    edits: usize,
+    /// The stamp of the last edit before the savepoint; 0 for none.
+    last: u64,
+}
 
 /// The staged workspace: a copy of the committed state with the edits made
-/// so far.
+/// so far, each with a stamp no other edit has.
 #[derive(Debug, Clone)]
 struct Workspace {
+    id: u64,
     source: Source,
     base: u64,
-    edits: Vec<ChangeSet>,
+    edits: Vec<(u64, ChangeSet)>,
     state: ProjectState,
 }
 
@@ -104,6 +112,8 @@ pub struct Transactions {
     undo: Vec<Step>,
     redo: Vec<Step>,
     workspace: Option<Workspace>,
+    /// Hands out workspace ids and edit stamps; never reused.
+    counter: u64,
 }
 
 impl Transactions {
@@ -168,7 +178,9 @@ impl Transactions {
     pub fn begin(&mut self, source: Source, based_on: u64) -> Result<(), Error> {
         self.not_staging()?;
         self.check_base(based_on)?;
+        self.counter += 1;
         self.workspace = Some(Workspace {
+            id: self.counter,
             source,
             base: based_on,
             edits: Vec::new(),
@@ -182,30 +194,40 @@ impl Transactions {
     pub fn stage(&mut self, change: ChangeSet) -> Result<(), Error> {
         let workspace = self.workspace.as_mut().ok_or(Error::NoWorkspace)?;
         workspace.state.apply(&change)?;
-        workspace.edits.push(change);
+        self.counter += 1;
+        workspace.edits.push((self.counter, change));
         Ok(())
     }
 
     /// The point to step back to before the next tool call (F-214).
     pub fn savepoint(&self) -> Result<Savepoint, Error> {
         let workspace = self.workspace.as_ref().ok_or(Error::NoWorkspace)?;
-        Ok(Savepoint(workspace.edits.len()))
+        Ok(Savepoint {
+            workspace: workspace.id,
+            edits: workspace.edits.len(),
+            last: workspace.edits.last().map_or(0, |(stamp, _)| *stamp),
+        })
     }
 
     /// Step the workspace back to a savepoint: the edits made after it are
-    /// dropped, the ones before it kept.
+    /// dropped, the ones before it kept. A savepoint from another workspace,
+    /// or one past a rollback that dropped its edits, is refused.
     pub fn rollback_to(&mut self, savepoint: Savepoint) -> Result<(), Error> {
         let committed = &self.state;
         let workspace = self.workspace.as_mut().ok_or(Error::NoWorkspace)?;
-        if savepoint.0 > workspace.edits.len() {
+        let last = match savepoint.edits {
+            0 => Some(0),
+            n => workspace.edits.get(n - 1).map(|(stamp, _)| *stamp),
+        };
+        if savepoint.workspace != workspace.id || last != Some(savepoint.last) {
             return Err(Error::UnknownSavepoint);
         }
-        workspace.edits.truncate(savepoint.0);
         let mut state = committed.clone();
-        for edit in &workspace.edits {
+        for (_, edit) in &workspace.edits[..savepoint.edits] {
             // These edits applied before, to the same state.
             state.apply(edit)?;
         }
+        workspace.edits.truncate(savepoint.edits);
         workspace.state = state;
         Ok(())
     }
@@ -288,13 +310,20 @@ impl Transactions {
     }
 
     /// Take back the last step. It is a transaction of its own: it gets a
-    /// revision and goes to the journal.
-    pub fn undo(&mut self, journal: &mut dyn Journal) -> Result<u64, Error> {
+    /// revision and goes to the journal, under the source that asked for
+    /// it. Like every command it names the revision it was based on.
+    pub fn undo(
+        &mut self,
+        by: Source,
+        based_on: u64,
+        journal: &mut dyn Journal,
+    ) -> Result<u64, Error> {
         self.not_staging()?;
+        self.check_base(based_on)?;
         let step = self.undo.last().ok_or(Error::NothingToUndo)?;
         let revision = self.replay(
             Kind::Undo,
-            step.source,
+            by,
             &step.label.clone(),
             &step.inverse.clone(),
             journal,
@@ -306,12 +335,18 @@ impl Transactions {
     }
 
     /// Make the last undone step again.
-    pub fn redo(&mut self, journal: &mut dyn Journal) -> Result<u64, Error> {
+    pub fn redo(
+        &mut self,
+        by: Source,
+        based_on: u64,
+        journal: &mut dyn Journal,
+    ) -> Result<u64, Error> {
         self.not_staging()?;
+        self.check_base(based_on)?;
         let step = self.redo.last().ok_or(Error::NothingToRedo)?;
         let revision = self.replay(
             Kind::Redo,
-            step.source,
+            by,
             &step.label.clone(),
             &step.forward.clone(),
             journal,

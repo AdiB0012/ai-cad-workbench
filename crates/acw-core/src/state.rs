@@ -153,6 +153,16 @@ impl ProjectState {
             inverse.parameters.insert(name.clone(), before);
         }
         for (id, graph) in &change.parts {
+            // A feature graph is an object (Appendix B). Null would read
+            // back from the journal as "remove" (NF-08).
+            if let Some(graph) = graph
+                && !graph.is_object()
+            {
+                return Err(Error::BadPart {
+                    id: id.clone(),
+                    reason: "a part's feature graph is a JSON object",
+                });
+            }
             let before = self.parts.get(id).cloned();
             if before.as_ref() != graph.as_ref() {
                 inverse.parts.insert(id.clone(), before);
@@ -283,7 +293,7 @@ mod tests {
         a.apply(
             &ChangeSet::default()
                 .set_parameter("x", "1 mm")
-                .set_part("p", json!(1))
+                .set_part("p", json!({"v": 1}))
                 .add_intent("i", intent("one")),
         )
         .unwrap();
@@ -292,8 +302,8 @@ mod tests {
             &ChangeSet::default()
                 .remove_parameter("x")
                 .set_parameter("y", "2 mm")
-                .set_part("p", json!(2))
-                .set_part("q", json!(3)),
+                .set_part("p", json!({"v": 2}))
+                .set_part("q", json!({"v": 3})),
         )
         .unwrap();
         let change = a.diff(&b);
@@ -301,6 +311,28 @@ mod tests {
         c.apply(&change).unwrap();
         assert_eq!(c, b);
         assert!(b.diff(&c).is_empty());
+    }
+
+    #[test]
+    fn a_part_graph_is_an_object_so_the_journal_reads_it_back() {
+        let mut state = ProjectState::new();
+        for bad in [json!(null), json!(3), json!("graph"), json!([])] {
+            let err = state
+                .apply(&ChangeSet::default().set_part("p", bad))
+                .unwrap_err();
+            assert!(matches!(err, Error::BadPart { .. }), "{err:?}");
+        }
+        // A change set reads back from JSON as it was: Some(graph) stays a
+        // graph, None stays a removal.
+        let change = ChangeSet::default()
+            .set_part("p", json!({"features": []}))
+            .remove_part("q")
+            .set_parameter("a", "1 mm")
+            .remove_parameter("b")
+            .add_intent("i", intent("why"));
+        let text = serde_json::to_string(&change).unwrap();
+        let back: ChangeSet = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, change);
     }
 
     #[test]
