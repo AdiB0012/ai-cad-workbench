@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "build123d": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--frozen",
+        "--directory",
+        "spike/build123d-mcp/out",
+        "build123d-mcp"
+      ]
+    }
+  }
+}
