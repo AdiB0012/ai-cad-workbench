@@ -1,0 +1,24 @@
+[project]
+name = "acw-spike-references"
+version = "0.0.0"
+description = "R0 spike (ACW-17, ACW-18): stable face and edge references. Never shipped."
+requires-python = "==3.12.*"
+dependencies = [
+    "build123d==0.13.0",
+    "pytest==9.2.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["."]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["F", "I", "UP", "E", "W", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["features", "naming", "one_part"]
