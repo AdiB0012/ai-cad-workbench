@@ -1,0 +1,203 @@
+# Appendix B – Feature-graph schema
+
+Dec 17, 2026
+
+## Document information
+
+**Version.** 0.1, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+
+**Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
+
+**Files.**
+
+- `appendix-b/feature-graph.schema.json` (JSON Schema 2020-12) holds the structure.
+- `appendix-b/chassis.feat.json` is the sample.
+- `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
+
+From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.1
+
+| Area | Change |
+| --- | --- |
+| All | First draft, written after the R0 reference tests. Open points are in section 8. |
+
+## 1. Scope
+
+Every part is one file, `parts/<part>.feat.json`. It is the source of truth for the part (AD-02). The script `parts/<part>.py` is generated from it as a read-only view and is never parsed back.
+
+The file holds what the user and the AI decided:
+
+- the ordered features;
+- their inputs as expressions with units;
+- the names they refer to;
+- the intent behind each feature.
+
+It never holds:
+
+- numbers from the fit table: a hole stores its kind and size, and the core takes the diameter from `targets.lock` (AD-04, AD-13, F-503);
+- hashes, versions or lifecycle status: the core derives them (AD-14);
+- meshes, solids or kernel indexes of faces and edges (F-106).
+
+## 2. File structure
+
+| Key | Holds | Required |
+| --- | --- | --- |
+| `schema_version` | The version of this schema the file follows. Version 0.1 of this appendix defines `1` | Yes |
+| `part` | The part's id | Yes |
+| `target` | A manufacturing target from `targets.lock` that overrides the project default for this part (F-800) | No |
+| `bodies` | The ids of the part's bodies. An R1 part has one, `main` | Yes |
+| `aliases` | Short names that point at a face name, for people and the AI, such as `"top": "floor.end"` | No |
+| `features` | The features, in rebuild order | Yes |
+
+The file is pretty-printed with stable key order, so a git diff shows only what changed (F-100).
+
+## 3. Values
+
+- **Identifiers** match `[a-z][a-z0-9_]*`. Feature ids, body ids and aliases are unique within the part. Sketch entity ids are unique within their sketch.
+- **Quantities** are expression strings with units, such as `"6 mm"`, `"floor_t + 2 mm"` or `"90 deg"`. The core parses them, checks their units and resolves them to millimetres or degrees in double precision (F-102, NF-21). A length or angle without a unit is `INVALID_INPUT`. The expression grammar belongs to F-102 (ACW-25).
+- **Counts** are positive integers or expressions without a unit.
+- **Points** are `[x, y]` pairs of quantities in a sketch frame (section 4.2).
+- **Fit-critical sizes are not quantities.** A hole by kind stores the kind and a size name, such as `"M3"` or `"623"` for a bearing. The schema refuses a diameter on such a hole. Only a `plain` hole takes a diameter.
+
+## 4. Features
+
+### 4.1 Common fields
+
+| Field | Holds | Required |
+| --- | --- | --- |
+| `id` | The feature's id. It never changes once the feature exists | Yes |
+| `type` | One of the types in section 4.3 | Yes |
+| `intent` | The id of the feature's intent record in `intent.jsonl` (F-207) | Yes |
+| `suppressed` | `true` leaves the feature out of the rebuild (F-107). Its names then do not exist | No |
+| `body` | The body the feature works on. Default `main` | No |
+
+### 4.2 Sketch frames
+
+A sketch lies on a base plane (`XY`, `XZ`, `YZ`) with an optional offset, or on a planar face.
+
+On a face, the frame is fixed by rules, never by the kernel:
+
+- The origin is the part origin projected onto the face plane.
+- The first axis is the part X axis projected onto the plane. If X is normal to the plane, the part Y axis is used.
+- The second axis is the face normal crossed with the first.
+
+The frame follows the face when an upstream edit moves it.
+
+Hole positions use the same frame on the face they are drilled into.
+
+### 4.3 Feature types
+
+Every feature type of F-101 is here. "Output names" are the faces a feature names when it makes them (section 5.1). Here `f` is the feature id.
+
+| Type | Inputs | Output names |
+| --- | --- | --- |
+| `sketch` | `on` (plane or face), `entities`: lines, arcs, circles and points, each with an id. `constraints` is reserved for F-108 (R2) and is empty in R1 | none; its entities name the faces made from them |
+| `extrude` | `profile` (a sketch id), `distance`, `direction` (`normal`, `reverse`, `symmetric`), `operation` | `f.start`, `f.end`, `f.side[<entity>]` |
+| `revolve` | `profile`, `axis`, `angle` (default 360 deg), `operation` | `f.side[<entity>]`; `f.start` and `f.end` when the angle is below 360 deg |
+| `loft` | `profiles` (two or more sketch ids), `ruled`, `operation` | `f.side[<entity of the first profile>]`, `f.start`, `f.end` |
+| `sweep` | `profile`, `path` (a sketch of open entities), `operation` | `f.side[<entity>]`, `f.start`, `f.end` |
+| `fillet` | `edges` (edge references), `radius` | `f.face`: all new faces; `f.face[i]`: those from the i-th edge reference |
+| `chamfer` | `edges`, `distance`, optional `distance2` | as for `fillet` |
+| `shell` | `open` (face references), `thickness`, `direction` (`inward`, `outward`) | `f.inner[<outer face name>]`; an opened face becomes the rim and keeps its name |
+| `boolean` | `operation` (`add`, `cut`, `intersect`), `tool` (a body id) | none; it carries the names of both bodies |
+| `pattern` | `features` (earlier feature ids), and either `linear` (`direction`, `count`, `spacing`) or `polar` (`axis`, `count`, `angle`) | `f[i]/<name>` for copy `i` (1 to count − 1) of every name of the patterned features; the originals keep their names |
+| `mirror` | `features`, `plane` | `f[1]/<name>` for every name of the mirrored features |
+| `hole` | `on` (a face), `at` (points, a sketch's points, or an interface's hole points), `kind`, `size` or (only for `plain`) `diameter`, optional `depth` | `f[i].wall`, `f[i].floor` (blind holes), `f[i].nut` (captive nut pocket), `f[i].seat` (bearing shoulder) |
+
+`operation` on a profile feature is `new` (a new body), `add`, `cut` or `intersect`. A pocket is an `extrude` with `cut`.
+
+A profile feature names its caps `start` (on the sketch plane) and `end`, whatever its direction, so the names stay right when an extrude points down. Aliases such as `top` give the names people use.
+
+Hole kinds follow F-503: `plain`, `clearance`, `heat_insert`, `tapped`, `captive_nut`, `bearing_seat`. A missing `depth` means through for `plain` and `clearance`, and the depth from `targets.lock` for the other kinds.
+
+Section 8 lists the feature types that are not defined yet.
+
+## 5. Names and references
+
+### 5.1 Naming rules
+
+These rules held in every R0 reference test (ACW-17). They make AD-06 concrete.
+
+1. **Sketch entities keep their ids.** A tool that moves an entity, changes its length or trims it keeps the id. A new entity gets a new id, and so does an entity that is deleted and drawn again.
+2. **A feature names its faces when it makes them**, from what the operation itself reports. The names are the output names in section 4.3. A side face takes the id of the sketch entity it was swept from. A copy takes the index it has in its pattern. The order in which the kernel lists faces never appears in a name.
+3. **Names follow the kernel's history** after every operation. A face the operation changed or split keeps the name on each of its pieces. A face it deleted loses the name, and the core remembers which feature deleted it. A face it left alone keeps its name. This includes the face merge that runs after booleans; a merged face answers to every name of its pieces.
+4. **Edges have no names of their own.** An edge reference names the two faces the edge lies between.
+5. **Aliases** point at a face name. A reference may use an alias in place of the name.
+6. **A geometric signature never resolves a reference.** Surface type, normal and centre may only propose a new face to the user as a fix in guided recovery (F-214).
+
+Grammar of a face name:
+
+```
+name     = feature, [ "[", index, "]" ], ( ".", role | "/", name )
+role     = "start" | "end" | "side[" entity "]" | "face" | "face[" index "]"
+         | "inner[" name "]" | "wall" | "floor" | "nut" | "seat"
+feature  = identifier        entity = identifier        index = digit, { digit }
+```
+
+Examples from the sample: `floor.end`, `floor.side[e_nose]`, `servo_inserts[0].wall`, `vents[2]/vent[0].wall`, `axles[1]/axle_boss.side[c]`.
+
+### 5.2 Reference forms inside a part
+
+| Form | Example | Points at |
+| --- | --- | --- |
+| Face | `{"face": "floor.end"}` | One face. Add `"expect": "all"` to accept every piece of a split face |
+| Edge | `{"edge": ["floor.end", "floor.side[e_nose]"]}` | The edge the two faces share. `expect` as for faces |
+| Plane | `{"plane": "XY", "offset": "4 mm"}`, or a face reference to a planar face | A sketch plane or mirror plane |
+| Axis | `{"axis": "Z"}`, an edge reference to a straight edge, or `{"sketch_line": "outline.e_axis"}` | A revolve, pattern or direction axis |
+
+A reference may only name a feature that comes earlier in the list.
+
+### 5.3 Cross-part references
+
+These forms are reserved in R1. The R1 schema accepts them, and the R1 core refuses them with `INVALID_INPUT`, so R2 adds the skeleton and interfaces without a format break (architecture, "Hooks R1 must leave for later"). ACW-18 tested them.
+
+| Form | Example | Points at |
+| --- | --- | --- |
+| Skeleton | `{"skeleton": "deck"}` | A named plane, axis or point of the skeleton (F-117) |
+| Interface | `{"interface": "motor_mount", "item": "hole_points", "side": "base", "frame": "skeleton"}` | One item of an interface, for this part's side of it (F-118) |
+| Component | `{"component": "motor.example-3650", "item": "mount.holes"}` | A component's mounting interface (F-119) |
+
+Rules:
+
+- A part never names another part's faces (F-119).
+- The core turns the side and the item into numbers before the worker sees them. The hole kind follows the side: for example, a clearance hole on the `base` side and a heat insert on the `attached` side. Fit clearances come from `targets.lock` (AD-04).
+- `frame` is `part` (the interface's own frame, for the part its joint places) or `skeleton` (placed on the skeleton, for the part it is fixed to). Default `part`.
+- Pattern items, such as hole points, keep the order the interface gives them. Hole `i` on one side meets hole `i` on the other.
+- Every cross-part reference records what its value is computed from. Before a change is applied, the core lists the parts it rebuilds and the parts it only moves (F-119).
+
+### 5.4 Resolution
+
+A reference resolves to the faces or edges that carry its name at that point in the rebuild.
+
+- **None:** the rebuild stops at the feature with `REF_NOT_FOUND`. The error names the feature that deleted the faces, or says that no feature made them. A reference to a suppressed feature's names is `REF_NOT_FOUND` too.
+- **Several, when it expects one:** the rebuild stops with `REF_AMBIGUOUS` and the number of pieces.
+
+Both start guided recovery (F-214). Nothing falls back to the nearest face (F-106).
+
+## 6. Rules the core checks before a rebuild
+
+The JSON Schema checks the structure. The core then checks:
+
+1. Feature ids, body ids and aliases are unique, and every sketch's entity ids are unique.
+2. Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). A `side[...]` name uses an entity of that feature's profile.
+3. `profile`, `profiles`, `path`, `features` and `tool` name earlier sketches, features or bodies of the right kind.
+4. Every alias points at a valid name.
+5. Every `intent` id exists in `intent.jsonl`.
+6. In R1, a cross-part reference is `INVALID_INPUT` (section 5.3).
+
+A failed check is `INVALID_INPUT` and names the feature and the field.
+
+## 7. Versions and migration
+
+- `schema_version` names this schema's version. A change to a feature type, a name or a reference form is a new schema version.
+- On open, the core backs the project up and migrates the file through every version in order (NF-22).
+- A feature type's meaning never changes under one schema version. Tools may get new versions (`add_hole@2`) that write the same feature types.
+
+## 8. Open points for the owner
+
+1. **AD-06.** The naming rules in section 5.1 follow the R0 results. Confirming them would move AD-06 from "Confirm in R0" to Accepted. That would include rule 6: the signature only proposes a fix in recovery, and never resolves a reference during a rebuild.
+2. **Split entities.** When a sketch entity is split in two, which piece keeps the id? The draft proposes the piece that holds the entity's start point.
+3. **Pins, snap fits, dovetails and alignment pins** (F-503) are missing from section 4.3. Their inputs depend on their tools, so they come with Appendix A (ACW-20).
+4. **Script features** (F-116, F-210, R3) get a type `script` with declared output names. They are left out of version 1.
+5. **Body patterns.** `pattern` and `mirror` copy features, not whole bodies. Copying a body would need its own form.

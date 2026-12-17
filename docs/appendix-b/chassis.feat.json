@@ -1,0 +1,188 @@
+{
+  "aliases": {
+    "bottom": "floor.start",
+    "top": "floor.end"
+  },
+  "bodies": ["main"],
+  "features": [
+    {
+      "entities": [
+        { "id": "e_right", "line": { "from": ["-chassis_l / 2", "-chassis_w / 2"], "to": ["nose_x", "-chassis_w / 2"] } },
+        {
+          "arc": { "from": ["nose_x", "-chassis_w / 2"], "through": ["chassis_l / 2", "0 mm"], "to": ["nose_x", "chassis_w / 2"] },
+          "id": "e_nose"
+        },
+        { "id": "e_left", "line": { "from": ["nose_x", "chassis_w / 2"], "to": ["-chassis_l / 2", "chassis_w / 2"] } },
+        { "id": "e_rear", "line": { "from": ["-chassis_l / 2", "chassis_w / 2"], "to": ["-chassis_l / 2", "-chassis_w / 2"] } }
+      ],
+      "id": "outline",
+      "intent": "i-0001",
+      "on": { "plane": "XY" },
+      "type": "sketch"
+    },
+    {
+      "distance": "floor_t",
+      "id": "floor",
+      "intent": "i-0002",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        { "id": "bb_rear", "line": { "from": ["-90 mm", "-25 mm"], "to": ["-90 mm", "25 mm"] } },
+        { "id": "bb_left", "line": { "from": ["-90 mm", "25 mm"], "to": ["10 mm", "25 mm"] } },
+        { "id": "bb_front", "line": { "from": ["10 mm", "25 mm"], "to": ["10 mm", "-25 mm"] } },
+        { "id": "bb_right", "line": { "from": ["10 mm", "-25 mm"], "to": ["-90 mm", "-25 mm"] } }
+      ],
+      "id": "battery_bay_sketch",
+      "intent": "i-0003",
+      "on": { "face": "floor.end" },
+      "type": "sketch"
+    },
+    {
+      "direction": "reverse",
+      "distance": "1.5 mm",
+      "id": "battery_bay",
+      "intent": "i-0003",
+      "operation": "cut",
+      "profile": "battery_bay_sketch",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        { "id": "r_in", "line": { "from": ["20 mm", "-30 mm"], "to": ["70 mm", "-30 mm"] } },
+        { "id": "r_front", "line": { "from": ["70 mm", "-30 mm"], "to": ["70 mm", "-38 mm"] } },
+        { "id": "r_out", "line": { "from": ["70 mm", "-38 mm"], "to": ["20 mm", "-38 mm"] } },
+        { "id": "r_rear", "line": { "from": ["20 mm", "-38 mm"], "to": ["20 mm", "-30 mm"] } }
+      ],
+      "id": "rail_sketch",
+      "intent": "i-0004",
+      "on": { "face": "floor.end" },
+      "type": "sketch"
+    },
+    {
+      "distance": "rail_h",
+      "id": "rail",
+      "intent": "i-0004",
+      "operation": "add",
+      "profile": "rail_sketch",
+      "type": "extrude"
+    },
+    {
+      "features": ["rail"],
+      "id": "rails_mirror",
+      "intent": "i-0004",
+      "plane": { "plane": "XZ" },
+      "type": "mirror"
+    },
+    {
+      "edges": [
+        { "edge": ["rail.end", "rail.side[r_out]"] },
+        { "edge": ["rails_mirror[1]/rail.end", "rails_mirror[1]/rail.side[r_out]"] }
+      ],
+      "id": "rail_round",
+      "intent": "i-0005",
+      "radius": "1 mm",
+      "type": "fillet"
+    },
+    {
+      "at": [["30 mm", "-34 mm"], ["60 mm", "-34 mm"]],
+      "id": "servo_inserts",
+      "intent": "i-0006",
+      "kind": "heat_insert",
+      "on": { "face": "rail.end" },
+      "size": "M3",
+      "type": "hole"
+    },
+    {
+      "entities": [{ "circle": { "centre": ["-95 mm", "-35 mm"], "d": "16 mm" }, "id": "c" }],
+      "id": "axle_sketch",
+      "intent": "i-0007",
+      "on": { "face": "floor.end" },
+      "type": "sketch"
+    },
+    {
+      "distance": "8 mm",
+      "id": "axle_boss",
+      "intent": "i-0007",
+      "operation": "add",
+      "profile": "axle_sketch",
+      "type": "extrude"
+    },
+    {
+      "at": [["-95 mm", "-35 mm"]],
+      "id": "axle_bore",
+      "intent": "i-0008",
+      "kind": "bearing_seat",
+      "on": { "face": "axle_boss.end" },
+      "size": "MR85",
+      "type": "hole"
+    },
+    {
+      "features": ["axle_boss", "axle_bore"],
+      "id": "axles",
+      "intent": "i-0007",
+      "plane": { "plane": "XZ" },
+      "type": "mirror"
+    },
+    {
+      "at": [["-80 mm", "0 mm"]],
+      "depth": "through",
+      "diameter": "5 mm",
+      "id": "vent",
+      "intent": "i-0009",
+      "kind": "plain",
+      "on": { "face": "battery_bay.end" },
+      "type": "hole"
+    },
+    {
+      "features": ["vent"],
+      "id": "vents",
+      "intent": "i-0009",
+      "linear": { "count": 4, "direction": { "axis": "X" }, "spacing": "12 mm" },
+      "type": "pattern"
+    },
+    {
+      "edges": [{ "edge": ["floor.end", "floor.side[e_nose]"] }],
+      "id": "nose_round",
+      "intent": "i-0010",
+      "radius": "1.5 mm",
+      "type": "fillet"
+    },
+    {
+      "at": { "frame": "skeleton", "interface": "motor_mount", "item": "hole_points", "side": "base" },
+      "id": "motor_mount_holes",
+      "intent": "i-0011",
+      "kind": "clearance",
+      "on": { "face": "top" },
+      "size": "M3",
+      "type": "hole"
+    },
+    {
+      "entities": [
+        { "id": "l_1", "line": { "from": ["40 mm", "-6 mm"], "to": ["40 mm", "6 mm"] } },
+        { "id": "l_2", "line": { "from": ["40 mm", "6 mm"], "to": ["55 mm", "6 mm"] } },
+        { "id": "l_3", "line": { "from": ["55 mm", "6 mm"], "to": ["55 mm", "-6 mm"] } },
+        { "id": "l_4", "line": { "from": ["55 mm", "-6 mm"], "to": ["40 mm", "-6 mm"] } }
+      ],
+      "id": "logo_sketch",
+      "intent": "i-0012",
+      "on": { "face": "floor.end" },
+      "suppressed": true,
+      "type": "sketch"
+    },
+    {
+      "direction": "reverse",
+      "distance": "0.4 mm",
+      "id": "logo",
+      "intent": "i-0012",
+      "operation": "cut",
+      "profile": "logo_sketch",
+      "suppressed": true,
+      "type": "extrude"
+    }
+  ],
+  "part": "chassis",
+  "schema_version": 1
+}
