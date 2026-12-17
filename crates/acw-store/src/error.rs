@@ -1,0 +1,89 @@
+//! The one error type of `acw-store` (.claude/rules/rust.md).
+
+use std::fmt;
+use std::path::PathBuf;
+
+/// Everything that can go wrong reading or writing a project.
+#[derive(Debug)]
+pub enum Error {
+    /// The operating system refused a file operation.
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    /// A TOML file does not parse, or does not have the expected fields.
+    Toml { path: PathBuf, message: String },
+    /// A JSON file does not parse.
+    Json { path: PathBuf, message: String },
+    /// The folder holds no `project.toml`.
+    NotAProject { path: PathBuf },
+    /// A new project would overwrite files that are already there.
+    NotEmpty { path: PathBuf },
+    /// A file was written by a newer version of the app, or by none this
+    /// version can migrate from.
+    UnsupportedVersion {
+        path: PathBuf,
+        found: u32,
+        supported: u32,
+    },
+    /// A value in a project file is not allowed.
+    Invalid { path: PathBuf, message: String },
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io { path, source } => write!(f, "{}: {source}", path.display()),
+            Self::Toml { path, message } | Self::Json { path, message } => {
+                write!(f, "{}: {message}", path.display())
+            }
+            Self::NotAProject { path } => {
+                write!(
+                    f,
+                    "{} is not a project: it has no project.toml",
+                    path.display()
+                )
+            }
+            Self::NotEmpty { path } => write!(
+                f,
+                "{} is not empty, so a new project would mix with what is there",
+                path.display()
+            ),
+            Self::UnsupportedVersion {
+                path,
+                found,
+                supported,
+            } => {
+                if found > supported {
+                    write!(
+                        f,
+                        "{} has schema version {found}, written by a newer app; this app reads up to {supported}",
+                        path.display()
+                    )
+                } else {
+                    write!(
+                        f,
+                        "{} has schema version {found}, and this app cannot migrate it to {supported}",
+                        path.display()
+                    )
+                }
+            }
+            Self::Invalid { path, message } => write!(f, "{}: {message}", path.display()),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+/// Attach a path to an I/O error.
+pub(crate) fn io(path: impl Into<PathBuf>) -> impl FnOnce(std::io::Error) -> Error {
+    let path = path.into();
+    move |source| Error::Io { path, source }
+}

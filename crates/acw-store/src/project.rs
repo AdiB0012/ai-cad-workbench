@@ -1,0 +1,381 @@
+//! Creating, opening and saving a project folder (F-100).
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, io};
+use crate::files::{
+    from_json, from_toml, read_text, to_json, to_toml, write_atomic, write_atomic_bytes,
+};
+use crate::layout;
+use crate::migrate::{SCHEMA_VERSION, Step, TOML_STEPS, migrate, version_of};
+
+/// `project.toml` (D-01).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub schema_version: u32,
+    pub name: String,
+    /// The unit values are entered and shown in. Only `mm` in R1 (NF-21).
+    pub units: String,
+    /// The project's scale factor for reference and body geometry. It is
+    /// used from R2 (F-103); components always keep their real size.
+    #[serde(default = "one")]
+    pub scale: f64,
+    /// The default manufacturing target, by its name in `targets.lock`
+    /// (F-800). None until a target is chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+/// `params.toml`: each parameter's expression as written (F-102). Whether an
+/// expression is valid is decided by `acw-core`, not here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Params {
+    pub schema_version: u32,
+    #[serde(default)]
+    pub parameters: BTreeMap<String, String>,
+}
+
+/// A project folder, opened.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Project {
+    root: PathBuf,
+    pub manifest: Manifest,
+    pub params: Params,
+}
+
+impl Project {
+    /// Make a new project in `root`, which must not exist or be empty.
+    pub fn create(root: &Path, name: &str) -> Result<Self, Error> {
+        if root.exists() {
+            let mut entries = fs::read_dir(root).map_err(io(root))?;
+            if entries.next().is_some() {
+                return Err(Error::NotEmpty {
+                    path: root.to_path_buf(),
+                });
+            }
+        }
+        let project = Self {
+            root: root.to_path_buf(),
+            manifest: Manifest {
+                schema_version: SCHEMA_VERSION,
+                name: name.to_string(),
+                units: "mm".into(),
+                scale: 1.0,
+                target: None,
+            },
+            params: Params {
+                schema_version: SCHEMA_VERSION,
+                parameters: BTreeMap::new(),
+            },
+        };
+        project.check()?;
+        fs::create_dir_all(root).map_err(io(root))?;
+        project.make_folders()?;
+        let targets = root.join(layout::TARGETS);
+        let empty_targets = serde_json::json!({ "schema_version": SCHEMA_VERSION, "targets": {} });
+        write_atomic(&targets, &to_json(&targets, &empty_targets)?)?;
+        for file in [layout::INTENT, layout::PRINTS] {
+            write_atomic(&root.join(file), "")?;
+        }
+        write_atomic(&root.join(layout::GITIGNORE), layout::GITIGNORE_TEXT)?;
+        project.save()?;
+        Ok(project)
+    }
+
+    /// Open the project in `root`, migrating older files (NF-22).
+    pub fn open(root: &Path) -> Result<Self, Error> {
+        Self::open_with(root, TOML_STEPS)
+    }
+
+    fn open_with(root: &Path, steps: &[Step]) -> Result<Self, Error> {
+        let manifest_path = root.join(layout::PROJECT);
+        if !manifest_path.is_file() {
+            return Err(Error::NotAProject {
+                path: root.to_path_buf(),
+            });
+        }
+        let (manifest_table, manifest_found) = load_table(&manifest_path, steps)?;
+        let params_path = root.join(layout::PARAMS);
+        let (params_table, params_found) = if params_path.is_file() {
+            load_table(&params_path, steps)?
+        } else {
+            let mut t = toml::Table::new();
+            t.insert(
+                "schema_version".into(),
+                toml::Value::Integer(i64::from(SCHEMA_VERSION)),
+            );
+            (t, SCHEMA_VERSION)
+        };
+        let manifest_old = manifest_found < SCHEMA_VERSION;
+        let params_old = params_found < SCHEMA_VERSION;
+        // Back up before anything is written (NF-22).
+        if manifest_old {
+            backup(root, layout::PROJECT, manifest_found)?;
+        }
+        if params_old {
+            backup(root, layout::PARAMS, params_found)?;
+        }
+        let project = Self {
+            root: root.to_path_buf(),
+            manifest: typed(&manifest_path, manifest_table)?,
+            params: typed(&params_path, params_table)?,
+        };
+        project.check()?;
+        // The caches and the journal folder are safe to delete; make them again.
+        project.make_folders()?;
+        // Caches and the journal stay out of git, also in a project whose
+        // .gitignore was lost. One that exists is the user's and is left
+        // alone.
+        let ignore = root.join(layout::GITIGNORE);
+        if !ignore.exists() {
+            write_atomic(&ignore, layout::GITIGNORE_TEXT)?;
+        }
+        if manifest_old || params_old {
+            project.save()?;
+        }
+        Ok(project)
+    }
+
+    /// Write `project.toml` and `params.toml`. Each file is replaced
+    /// whole, one after the other. The journal in the core covers a crash
+    /// between the two (NF-08).
+    pub fn save(&self) -> Result<(), Error> {
+        self.check()?;
+        let manifest = self.root.join(layout::PROJECT);
+        write_atomic(&manifest, &to_toml(&manifest, &self.manifest)?)?;
+        let params = self.root.join(layout::PARAMS);
+        write_atomic(&params, &to_toml(&params, &self.params)?)
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The ids of the parts in `parts/`, in order.
+    pub fn part_ids(&self) -> Result<Vec<String>, Error> {
+        let dir = self.root.join(layout::PARTS);
+        let mut ids = Vec::new();
+        for entry in fs::read_dir(&dir).map_err(io(&dir))? {
+            let entry = entry.map_err(io(&dir))?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(id) = name.strip_suffix(".feat.json")
+                && layout::is_part_id(id)
+            {
+                ids.push(id.to_string());
+            }
+        }
+        ids.sort();
+        Ok(ids)
+    }
+
+    /// A part's feature graph, as JSON (Appendix B). Its schema is checked
+    /// by the core, not here.
+    pub fn read_part(&self, id: &str) -> Result<serde_json::Value, Error> {
+        let path = self.part_path(id)?;
+        from_json(&path, &read_text(&path)?)
+    }
+
+    /// Write a part's feature graph, pretty and with sorted keys.
+    pub fn write_part(&self, id: &str, graph: &serde_json::Value) -> Result<(), Error> {
+        let path = self.part_path(id)?;
+        write_atomic(&path, &to_json(&path, graph)?)
+    }
+
+    fn part_path(&self, id: &str) -> Result<PathBuf, Error> {
+        if !layout::is_part_id(id) {
+            return Err(Error::Invalid {
+                path: self.root.join(layout::PARTS),
+                message: format!(
+                    "{id:?} is not a part id: a lower-case letter, then a-z, 0-9 or _, \
+                     at most {} characters, and not a name Windows reserves such as con or nul",
+                    layout::MAX_PART_ID_LEN
+                ),
+            });
+        }
+        Ok(self.root.join(layout::part_file(id)))
+    }
+
+    fn make_folders(&self) -> Result<(), Error> {
+        for folder in layout::FOLDERS {
+            let path = self.root.join(folder);
+            fs::create_dir_all(&path).map_err(io(&path))?;
+        }
+        Ok(())
+    }
+
+    fn check(&self) -> Result<(), Error> {
+        let invalid = |file: &str, message: String| Error::Invalid {
+            path: self.root.join(file),
+            message,
+        };
+        let m = &self.manifest;
+        if m.name.trim().is_empty() || m.name.contains('\n') {
+            return Err(invalid(
+                layout::PROJECT,
+                "name must be one line of text".into(),
+            ));
+        }
+        if m.units != "mm" {
+            return Err(invalid(
+                layout::PROJECT,
+                format!(
+                    "units {:?} is not supported; R1 works in mm (NF-21)",
+                    m.units
+                ),
+            ));
+        }
+        if !(m.scale.is_finite() && m.scale > 0.0) {
+            return Err(invalid(
+                layout::PROJECT,
+                format!("scale {} must be above 0", m.scale),
+            ));
+        }
+        if m.schema_version != SCHEMA_VERSION || self.params.schema_version != SCHEMA_VERSION {
+            return Err(invalid(
+                layout::PROJECT,
+                "schema versions are out of step".into(),
+            ));
+        }
+        for name in self.params.parameters.keys() {
+            if !layout::is_name(name) {
+                return Err(invalid(
+                    layout::PARAMS,
+                    format!(
+                        "{name:?} is not a parameter name: a lower-case letter, then a-z, 0-9 or _"
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Read a TOML file and bring it to [`SCHEMA_VERSION`]. Returns the table
+/// and the version the file had.
+fn load_table(path: &Path, steps: &[Step]) -> Result<(toml::Table, u32), Error> {
+    let table: toml::Table = from_toml(path, &read_text(path)?)?;
+    let found = version_of(path, &table)?;
+    let (table, _) = migrate(path, table, SCHEMA_VERSION, steps)?;
+    Ok((table, found))
+}
+
+fn typed<T: DeserializeOwned>(path: &Path, table: toml::Table) -> Result<T, Error> {
+    table.try_into().map_err(|e: toml::de::Error| Error::Toml {
+        path: path.to_path_buf(),
+        message: e.to_string(),
+    })
+}
+
+/// Copy a file a migration will rewrite to `.acw/backup/`, as
+/// `<file>.v<version>.bak`, or `<file>.v<version>.<n>.bak` when a different
+/// file of that version is already backed up there, for example from another
+/// git branch. A backup is never overwritten, and the same content is kept
+/// only once.
+fn backup(root: &Path, file: &str, version: u32) -> Result<(), Error> {
+    let dir = root.join(layout::ACW).join(layout::BACKUP);
+    fs::create_dir_all(&dir).map_err(io(&dir))?;
+    let from = root.join(file);
+    let content = fs::read(&from).map_err(io(&from))?;
+    for n in 1u32.. {
+        let name = if n == 1 {
+            format!("{file}.v{version}.bak")
+        } else {
+            format!("{file}.v{version}.{n}.bak")
+        };
+        let to = dir.join(name);
+        if !to.exists() {
+            return write_atomic_bytes(&to, &content);
+        }
+        if fs::read(&to).map_err(io(&to))? == content {
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rename_title(mut t: toml::Table) -> Result<toml::Table, String> {
+        if let Some(title) = t.remove("title") {
+            t.insert("name".into(), title);
+        }
+        Ok(t)
+    }
+
+    const FROM_ZERO: &[Step] = &[Step {
+        from: 0,
+        run: rename_title,
+    }];
+
+    #[test]
+    fn an_older_project_is_backed_up_then_migrated_and_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("car");
+        Project::create(&root, "car").unwrap();
+        let old = "schema_version = 0\ntitle = \"old car\"\nunits = \"mm\"\n";
+        fs::write(root.join(layout::PROJECT), old).unwrap();
+
+        let project = Project::open_with(&root, FROM_ZERO).unwrap();
+        assert_eq!(project.manifest.name, "old car");
+        assert_eq!(project.manifest.schema_version, SCHEMA_VERSION);
+        let backup = fs::read_to_string(root.join(".acw/backup/project.toml.v0.bak")).unwrap();
+        assert_eq!(backup, old);
+        let saved = fs::read_to_string(root.join(layout::PROJECT)).unwrap();
+        assert!(saved.contains("name = \"old car\""), "{saved}");
+        assert!(saved.starts_with("schema_version = 1\n"), "{saved}");
+        // params.toml was current, so it was neither backed up nor changed.
+        assert!(!root.join(".acw/backup/params.toml.v0.bak").exists());
+
+        // A different file of the same version, say from another branch,
+        // gets its own backup; the first one is kept.
+        let other = old.replace("old", "other");
+        fs::write(root.join(layout::PROJECT), &other).unwrap();
+        Project::open_with(&root, FROM_ZERO).unwrap();
+        let first = fs::read_to_string(root.join(".acw/backup/project.toml.v0.bak")).unwrap();
+        assert_eq!(first, old);
+        let second = fs::read_to_string(root.join(".acw/backup/project.toml.v0.2.bak")).unwrap();
+        assert_eq!(second, other);
+
+        // The same file again is not backed up twice.
+        fs::write(root.join(layout::PROJECT), &other).unwrap();
+        Project::open_with(&root, FROM_ZERO).unwrap();
+        assert!(!root.join(".acw/backup/project.toml.v0.3.bak").exists());
+    }
+
+    #[test]
+    fn a_failed_migration_writes_nothing() {
+        fn fails(_: toml::Table) -> Result<toml::Table, String> {
+            Err("no rule for this".into())
+        }
+        const BROKEN: &[Step] = &[Step {
+            from: 0,
+            run: fails,
+        }];
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("car");
+        Project::create(&root, "car").unwrap();
+        let old = "schema_version = 0\nname = \"car\"\nunits = \"mm\"\n";
+        fs::write(root.join(layout::PROJECT), old).unwrap();
+
+        let err = Project::open_with(&root, BROKEN).unwrap_err().to_string();
+        assert!(
+            err.contains("migrating from schema version 0: no rule for this"),
+            "{err}"
+        );
+        assert_eq!(fs::read_to_string(root.join(layout::PROJECT)).unwrap(), old);
+        assert!(!root.join(".acw/backup").exists());
+    }
+}
