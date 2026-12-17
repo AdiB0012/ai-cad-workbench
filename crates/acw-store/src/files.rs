@@ -12,11 +12,20 @@ use crate::error::{Error, io};
 /// Write `text` to `path` through a temporary file in the same folder, then
 /// rename it into place, so a crash leaves the old file or the new one,
 /// never half of one (architecture, "Data and storage").
+///
+/// The temporary file is `<name>.acw-tmp` beside the target. The project's
+/// `.gitignore` leaves it out, and one writer at a time (AD-16) means one
+/// name is enough.
 pub fn write_atomic(path: &Path, text: &str) -> Result<(), Error> {
+    write_atomic_bytes(path, text.as_bytes())
+}
+
+/// [`write_atomic`] for bytes.
+pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     let tmp = temp_path(path);
     let result = (|| {
         let mut file = fs::File::create(&tmp).map_err(io(&tmp))?;
-        file.write_all(text.as_bytes()).map_err(io(&tmp))?;
+        file.write_all(bytes).map_err(io(&tmp))?;
         file.sync_all().map_err(io(&tmp))?;
         fs::rename(&tmp, path).map_err(io(path))
     })();
@@ -51,9 +60,12 @@ fn temp_path(path: &Path) -> PathBuf {
         .file_name()
         .map(|n| n.to_os_string())
         .unwrap_or_default();
-    name.push(".acw-tmp");
+    name.push(TEMP_SUFFIX);
     path.with_file_name(name)
 }
+
+/// The suffix of a temporary file during a save.
+pub const TEMP_SUFFIX: &str = ".acw-tmp";
 
 /// Read a whole file as text.
 pub fn read_text(path: &Path) -> Result<String, Error> {
@@ -97,4 +109,41 @@ pub fn from_json<T: DeserializeOwned>(path: &Path, text: &str) -> Result<T, Erro
         path: path.to_path_buf(),
         message: e.to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_rename_keeps_the_old_file_and_removes_the_temporary_one() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder in the target's place: the rename cannot replace it.
+        let target = dir.path().join("project.toml");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("inside"), "kept").unwrap();
+
+        let err = write_atomic(&target, "new text").unwrap_err();
+        assert!(matches!(err, Error::Io { .. }), "{err:?}");
+        assert_eq!(fs::read_to_string(target.join("inside")).unwrap(), "kept");
+        assert!(!dir.path().join("project.toml.acw-tmp").exists());
+    }
+
+    #[test]
+    fn a_write_into_a_missing_folder_fails_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("missing/project.toml");
+        assert!(matches!(write_atomic(&target, "x"), Err(Error::Io { .. })));
+        assert!(!dir.path().join("missing").exists());
+    }
+
+    #[test]
+    fn a_write_replaces_the_whole_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("params.toml");
+        fs::write(&target, "a much longer old text than the new one\n").unwrap();
+        write_atomic(&target, "short\n").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "short\n");
+        assert!(!dir.path().join("params.toml.acw-tmp").exists());
+    }
 }

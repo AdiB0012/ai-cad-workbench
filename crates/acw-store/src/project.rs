@@ -8,7 +8,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, io};
-use crate::files::{from_json, from_toml, read_text, to_json, to_toml, write_atomic};
+use crate::files::{
+    from_json, from_toml, read_text, to_json, to_toml, write_atomic, write_atomic_bytes,
+};
 use crate::layout;
 use crate::migrate::{SCHEMA_VERSION, Step, TOML_STEPS, migrate, version_of};
 
@@ -132,13 +134,22 @@ impl Project {
         project.check()?;
         // The caches and the journal folder are safe to delete; make them again.
         project.make_folders()?;
+        // Caches and the journal stay out of git, also in a project whose
+        // .gitignore was lost. One that exists is the user's and is left
+        // alone.
+        let ignore = root.join(layout::GITIGNORE);
+        if !ignore.exists() {
+            write_atomic(&ignore, layout::GITIGNORE_TEXT)?;
+        }
         if manifest_old || params_old {
             project.save()?;
         }
         Ok(project)
     }
 
-    /// Write `project.toml` and `params.toml`.
+    /// Write `project.toml` and `params.toml`. Each file is replaced
+    /// whole, one after the other. The journal in the core covers a crash
+    /// between the two (NF-08).
     pub fn save(&self) -> Result<(), Error> {
         self.check()?;
         let manifest = self.root.join(layout::PROJECT);
@@ -186,7 +197,9 @@ impl Project {
             return Err(Error::Invalid {
                 path: self.root.join(layout::PARTS),
                 message: format!(
-                    "{id:?} is not a part id: a lower-case letter, then a-z, 0-9 or _"
+                    "{id:?} is not a part id: a lower-case letter, then a-z, 0-9 or _, \
+                     at most {} characters, and not a name Windows reserves such as con or nul",
+                    layout::MAX_PART_ID_LEN
                 ),
             });
         }
@@ -264,16 +277,29 @@ fn typed<T: DeserializeOwned>(path: &Path, table: toml::Table) -> Result<T, Erro
     })
 }
 
-/// Copy a file a migration will rewrite to
-/// `.acw/backup/<file>.v<version>.bak`. Each version is backed up once, and
-/// an existing backup is never overwritten.
+/// Copy a file a migration will rewrite to `.acw/backup/`, as
+/// `<file>.v<version>.bak`, or `<file>.v<version>.<n>.bak` when a different
+/// file of that version is already backed up there, for example from another
+/// git branch. A backup is never overwritten, and the same content is kept
+/// only once.
 fn backup(root: &Path, file: &str, version: u32) -> Result<(), Error> {
     let dir = root.join(layout::ACW).join(layout::BACKUP);
     fs::create_dir_all(&dir).map_err(io(&dir))?;
     let from = root.join(file);
-    let to = dir.join(format!("{file}.v{version}.bak"));
-    if !to.exists() {
-        fs::copy(&from, &to).map_err(io(&to))?;
+    let content = fs::read(&from).map_err(io(&from))?;
+    for n in 1u32.. {
+        let name = if n == 1 {
+            format!("{file}.v{version}.bak")
+        } else {
+            format!("{file}.v{version}.{n}.bak")
+        };
+        let to = dir.join(name);
+        if !to.exists() {
+            return write_atomic_bytes(&to, &content);
+        }
+        if fs::read(&to).map_err(io(&to))? == content {
+            return Ok(());
+        }
     }
     Ok(())
 }
@@ -313,11 +339,20 @@ mod tests {
         // params.toml was current, so it was neither backed up nor changed.
         assert!(!root.join(".acw/backup/params.toml.v0.bak").exists());
 
-        // The same version again does not replace the first backup.
-        fs::write(root.join(layout::PROJECT), old.replace("old", "other")).unwrap();
+        // A different file of the same version, say from another branch,
+        // gets its own backup; the first one is kept.
+        let other = old.replace("old", "other");
+        fs::write(root.join(layout::PROJECT), &other).unwrap();
         Project::open_with(&root, FROM_ZERO).unwrap();
-        let backup = fs::read_to_string(root.join(".acw/backup/project.toml.v0.bak")).unwrap();
-        assert_eq!(backup, old);
+        let first = fs::read_to_string(root.join(".acw/backup/project.toml.v0.bak")).unwrap();
+        assert_eq!(first, old);
+        let second = fs::read_to_string(root.join(".acw/backup/project.toml.v0.2.bak")).unwrap();
+        assert_eq!(second, other);
+
+        // The same file again is not backed up twice.
+        fs::write(root.join(layout::PROJECT), &other).unwrap();
+        Project::open_with(&root, FROM_ZERO).unwrap();
+        assert!(!root.join(".acw/backup/project.toml.v0.3.bak").exists());
     }
 
     #[test]

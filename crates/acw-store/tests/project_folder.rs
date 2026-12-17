@@ -93,7 +93,22 @@ fn caches_and_the_journal_stay_out_of_git() {
         .lines()
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .collect();
-    assert_eq!(rules, ["/.cache/", "/.acw/"]);
+    assert_eq!(rules, ["/.cache/", "/.acw/", "*.acw-tmp"]);
+}
+
+#[test]
+fn a_lost_gitignore_comes_back_and_a_changed_one_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, _) = new_project(&dir);
+    let ignore = root.join(".gitignore");
+    fs::remove_file(&ignore).unwrap();
+    Project::open(&root).unwrap();
+    assert_eq!(fs::read_to_string(&ignore).unwrap(), layout::GITIGNORE_TEXT);
+
+    let mine = "/.cache/\n/.acw/\n*.acw-tmp\n/notes/\n";
+    fs::write(&ignore, mine).unwrap();
+    Project::open(&root).unwrap();
+    assert_eq!(fs::read_to_string(&ignore).unwrap(), mine);
 }
 
 #[test]
@@ -168,7 +183,18 @@ fn part_ids_skip_other_files_and_list_in_order() {
 fn a_part_id_cannot_leave_the_parts_folder() {
     let dir = tempfile::tempdir().unwrap();
     let (root, project) = new_project(&dir);
-    for id in ["../project", "a/b", "", "Chassis", "1st"] {
+    let long = "a".repeat(layout::MAX_PART_ID_LEN + 1);
+    for id in [
+        "../project",
+        "a/b",
+        "",
+        "Chassis",
+        "1st",
+        "con",
+        "nul",
+        "lpt1",
+        &long,
+    ] {
         assert!(
             matches!(
                 project.write_part(id, &json!({})),
@@ -179,6 +205,11 @@ fn a_part_id_cannot_leave_the_parts_folder() {
     }
     assert!(root.join("project.toml").is_file());
     assert!(!dir.path().join("project.feat.json").exists());
+    // Close to a reserved name is fine.
+    project.write_part("console", &json!({})).unwrap();
+    project
+        .write_part(&"a".repeat(layout::MAX_PART_ID_LEN), &json!({}))
+        .unwrap();
 }
 
 #[test]

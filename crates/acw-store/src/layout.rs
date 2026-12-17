@@ -21,11 +21,13 @@ pub const BACKUP: &str = "backup";
 /// The folders a new project gets, in the order they are made.
 pub const FOLDERS: [&str; 6] = [PARTS, CHECKS, AGENT_LOGS, EXPORTS, ACW, CACHE];
 
-/// What git must leave out: the caches and the journal (F-100).
+/// What git must leave out: the caches, the journal, and a temporary file
+/// a crash left in the middle of a save (F-100).
 pub const GITIGNORE_TEXT: &str = "\
-# Written by AI CAD Workbench. Caches and the journal stay out of git.
+# Written by AI CAD Workbench. Caches, the journal and unfinished saves stay out of git.
 /.cache/
 /.acw/
+*.acw-tmp
 ";
 
 /// The file that holds a part's feature graph: `parts/<part>.feat.json`.
@@ -33,10 +35,22 @@ pub fn part_file(part: &str) -> String {
     format!("{PARTS}/{part}.feat.json")
 }
 
+/// The longest part id. It becomes a file name, and the whole path must stay
+/// short enough for Windows.
+pub const MAX_PART_ID_LEN: usize = 64;
+
+/// Names Windows keeps for devices. A file named after one, with any
+/// extension, cannot be written or checked out there.
+const WINDOWS_RESERVED: [&str; 22] = [
+    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
+    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+];
+
 /// True for a part id: a lower-case letter, then lower-case letters, digits
-/// and `_` (Appendix B, section 3).
+/// and `_` (Appendix B, section 3). A part id is also a file name, so it is
+/// at most [`MAX_PART_ID_LEN`] characters and not a name Windows reserves.
 pub fn is_part_id(id: &str) -> bool {
-    is_name(id)
+    is_name(id) && id.len() <= MAX_PART_ID_LEN && !WINDOWS_RESERVED.contains(&id)
 }
 
 /// True for a name a file may hold as a key, such as a parameter name: a
