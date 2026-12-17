@@ -1,0 +1,12 @@
+[package]
+name = "acw-core"
+description = "Project state, parameters and unit-aware expressions, transactions and undo (docs/architecture.md, Rust core components)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

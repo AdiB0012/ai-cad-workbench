@@ -1,0 +1,22 @@
+//! Project state for the AI CAD Workbench core.
+//!
+//! This first part holds named parameters with units and expressions
+//! (F-102). Lengths are millimetres and angles degrees, in double precision,
+//! shown to 0.01 (NF-21). An expression whose units do not match is refused
+//! (architecture, "Feature graph"), and the core resolves every expression to
+//! a number before anything reaches a worker.
+//!
+//! - [`units`]: dimensions, units and quantities.
+//! - [`expr`]: the expression language: parse, evaluate, list the names used.
+//! - [`params`]: a project's parameter set, evaluated in dependency order, and
+//!   the index of which features a parameter change rebuilds.
+
+pub mod error;
+pub mod expr;
+pub mod params;
+pub mod units;
+
+pub use error::Error;
+pub use expr::Expr;
+pub use params::{Evaluation, FeatureUses, ParameterSet};
+pub use units::{Dimension, Quantity};
