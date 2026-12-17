@@ -87,9 +87,18 @@ Neither part names the other. Each feature list names only its own faces, the sk
 - **Plate:** clearance holes through `base.top`, and a socket for the spigot.
 - **Mount:** its outline, a spigot on `body.bottom`, and heat-insert holes.
 
-`resolve` stands in for the core. It turns each reference into a number for that side. Hole sizes and fit clearances come from tables that stand in for `acw-rules`. Their values are placeholders: the test needs only that both sides read the same table.
+`resolve` stands in for the core. It turns each reference into a number for that side. Hole sizes and fit clearances come from the project's tables, which stand in for `targets.lock` (AD-13). Their values are placeholders: the test needs only that both sides read the same table.
 
-Each change edits only the interface or the skeleton. Both parts are rebuilt from the same feature lists, and the mount is placed by the skeleton. The script then measures the geometry: hole axes, the sizes against the tables, the spigot axis and its radial and axial gaps, the seat on the deck, overhang, and overlap. As a control, a second mount has the baseline numbers copied in by hand.
+A missing skeleton element, interface, hole size or fit class stops resolution with `REF_NOT_FOUND` at the feature that names it. A square hole layout with a count other than 4 is `INVALID_INPUT`.
+
+Each change edits only the interface, the skeleton or a table. Both parts are rebuilt from the same feature lists, and the mount is placed by the skeleton. The script then measures the geometry:
+
+- hole axes, and every hole wall going all the way round, so no hole breaks out of its part;
+- the sizes against the tables;
+- the spigot's axis and its radial and axial gaps;
+- the seat on the deck, overhang, and overlap.
+
+As a control, a second mount has the baseline numbers copied in by hand.
 
 | Change | Edits | Parts it reaches, listed before it is applied | Interface-driven parts | Mount with copied numbers |
 | --- | --- | --- | --- | --- |
@@ -100,10 +109,12 @@ Each change edits only the interface or the skeleton. Both parts are rebuilt fro
 | C5 | Interface moved on the skeleton | geometry: plate; placement: mount | line up | line up |
 | C6 | Deck plane 4 → 6 mm | geometry: plate; placement: mount | line up | line up |
 | C7 | All of the above at once | geometry: mount, plate; placement: mount | line up | 3 holes meet 4 |
+| C8 | `targets.lock`: slide fit 0.15 → 0.20 mm per side | geometry: plate | line up | line up |
+| C9 | `targets.lock`: M3 insert hole 4.0 → 4.2 mm | geometry: mount | line up | wrong insert hole |
 
-The interface-driven parts line up after every change, and neither feature list was edited. The copied numbers drift wherever the interface's shape changes. They survive C5 and C6 only because the mount's own geometry does not depend on where it sits.
+The interface-driven parts line up after every change, and neither feature list was edited. The copied numbers drift wherever the interface's shape or a table row they need changes. They survive C5 and C6 because the mount's own geometry does not depend on where it sits, and C8 because only the plate's socket reads the fit clearance.
 
-The list of parts a change reaches works at the level of a whole interface. A change to the outline therefore also lists the mount's placement, which the outline does not move. Dependencies per field would narrow the list.
+Each reference records the table rows it reads, so a table change lists only the side that reads the row (C8, C9). Within the interface itself the list works per whole interface: a change to the outline also lists the mount's placement, which the outline does not move. Dependencies per field would narrow it.
 
 ## History coverage
 
@@ -157,7 +168,7 @@ These forms held in every ACW-18 change. Appendix B (ACW-21) should take them fo
    - the interface's own frame, for the attached part, which the joint then places;
    - placed on the skeleton, for the base part.
 5. **Pattern items keep the interface's order.** Hole `i` is `screws[i]` on one side and `inserts[i]` on the other, whatever order the kernel returns faces in.
-6. **Each reference records what its value is computed from.** A change can then list, before it is applied, which parts it rebuilds and which it only moves. A missing interface or item is `REF_NOT_FOUND` at the feature that names it.
+6. **Each reference records what its value is computed from:** the interface, the skeleton elements and the `targets.lock` rows. A change can then list, before it is applied, which parts it rebuilds and which it only moves. A missing interface, item, skeleton element or table row is `REF_NOT_FOUND` at the feature that names it.
 
 ## Not covered
 

@@ -532,6 +532,7 @@ def op_hole_set(out: Rebuild, f: Feature, resolver: Resolver) -> None:
     tools, naming = [], []
     for i, at in enumerate(f["at"]):
         centre = _point_on(faces, at, origin, normal, f["id"])
+        _require_on(centre, faces, f["id"], f"hole {i}")
         tools.append(_hole_tool(centre, normal, f["d_mm"], f["depth_mm"]))
         roles = {"side[c]": f"{f['id']}[{i}].wall"}
         if f["depth_mm"] != "through":

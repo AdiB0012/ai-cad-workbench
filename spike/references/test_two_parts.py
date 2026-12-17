@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
+from features import InputError
 from naming import Ref, RefError
 from two_parts import (
     BASELINE,
     MOUNT,
     PARTS,
+    PLATE,
     Project,
     Use,
     affected,
@@ -16,6 +20,7 @@ from two_parts import (
     changes,
     line_up,
     resolve,
+    with_interface,
 )
 
 CHANGES = {c.key: c for c in changes()}
@@ -28,7 +33,7 @@ def test_both_parts_line_up_after_the_change(key: str) -> None:
     assert line_up(plate, mount, c.project) == []
 
 
-@pytest.mark.parametrize("key", ["C1", "C2", "C3", "C4", "C7"])
+@pytest.mark.parametrize("key", ["C1", "C2", "C3", "C4", "C7", "C9"])
 def test_a_mount_with_copied_numbers_drifts(key: str) -> None:
     # The control: the same check catches a part that does not follow.
     c = CHANGES[key]
@@ -69,3 +74,58 @@ def test_a_missing_interface_stops_the_part_that_names_it() -> None:
         "body",
         "motor_mount.outline",
     )
+
+
+def test_a_table_change_lists_only_the_side_that_reads_the_row() -> None:
+    # targets.lock rows are dependencies too (AD-13).
+    assert affected({"targets.fit.slide.radial"}, BASELINE) == {
+        "geometry": ["plate"],
+        "placement": [],
+    }
+    assert affected({"targets.hole.M3.heat_insert"}, BASELINE) == {
+        "geometry": ["mount"],
+        "placement": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("project", "part", "feature", "ref"),
+    [
+        (replace(BASELINE, points_mm={}), PLATE, "screws", "motor_mount.hole_points"),
+        (with_interface(BASELINE, screw="M5"), PLATE, "screws", "motor_mount.hole_d"),
+        (with_interface(BASELINE, fit="press"), PLATE, "socket", "motor_mount.locator_d"),
+        (with_interface(BASELINE, fit="press"), MOUNT, "spigot", "motor_mount.spigot_height"),
+    ],
+    ids=["no skeleton point", "no M5 in the hole table", "no press fit", "no press fit, mount"],
+)
+def test_missing_project_data_is_ref_not_found_at_the_feature(
+    project: Project, part: list, feature: str, ref: str
+) -> None:
+    with pytest.raises(RefError) as err:
+        resolve(part, project)
+    assert (err.value.code, err.value.feature, err.value.ref) == ("REF_NOT_FOUND", feature, ref)
+
+
+def test_the_mount_does_not_need_to_know_where_it_sits() -> None:
+    # Only its placement reads the skeleton point, so its geometry resolves without it.
+    assert resolve(MOUNT, replace(BASELINE, points_mm={}))
+
+
+def test_a_square_layout_with_another_hole_count_is_invalid() -> None:
+    with pytest.raises(InputError) as err:
+        resolve(PLATE, with_interface(BASELINE, hole_count=6))
+    assert (err.value.code, err.value.feature) == ("INVALID_INPUT", "screws")
+
+
+def test_holes_on_the_mounts_corners_are_refused() -> None:
+    # Pitch 40 on a 40 mm outline: the insert holes are centred on the corners.
+    with pytest.raises(InputError) as err:
+        build(with_interface(BASELINE, hole_pitch_mm=40.0))
+    assert (err.value.code, err.value.feature) == ("INVALID_INPUT", "inserts")
+
+
+def test_holes_that_break_out_of_the_mount_do_not_line_up() -> None:
+    # Pitch 37: the centres are on the mount, but the 4 mm insert holes cut its sides.
+    project = with_interface(BASELINE, hole_pitch_mm=37.0)
+    problems = line_up(*build(project), project)
+    assert sum("inserts[" in p and "breaks out" in p for p in problems) == 4

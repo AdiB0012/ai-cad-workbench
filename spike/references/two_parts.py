@@ -33,24 +33,26 @@ from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepGProp import BRepGProp
+from OCP.BRepTools import BRepTools
 from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane
 from OCP.GProp import GProp_GProps
 from OCP.TopoDS import TopoDS_Shape
 
-from features import Feature, HistoryResolver, Rebuild, place, rebuild
+from features import Feature, HistoryResolver, InputError, Rebuild, place, rebuild
 from naming import Ref, RefError
 
-# ---- Tables: stand-ins for acw-rules ------------------------------------------
+# ---- Tables: stand-ins for targets.lock ----------------------------------------
 # Placeholder numbers, not calibrated data. The test only needs both sides to
 # take them from the same place. The real ones come from acw-rules (AD-04) and
-# the fit coupon (ACW-16).
-HOLE_D_MM = {
+# the fit coupon (ACW-16), and each project pins them in targets.lock (AD-13),
+# so here they belong to the Project and a change can edit them.
+DEFAULT_HOLE_D_MM = {
     ("M3", "clearance"): 3.4,
     ("M3", "heat_insert"): 4.0,
     ("M4", "clearance"): 4.5,
     ("M4", "heat_insert"): 5.6,
 }
-FIT_MM = {
+DEFAULT_FIT_MM = {
     "slide": {"radial": 0.15, "axial": 0.3},
     "loose": {"radial": 0.3, "axial": 0.3},
 }
@@ -80,6 +82,8 @@ class Interface:
     def hole_points(self) -> list[tuple[float, float]]:
         """Hole centres in the interface frame, in a fixed order."""
         if self.hole_layout == "square":
+            if self.hole_count != 4:
+                raise ValueError(f"a square layout has 4 holes, not {self.hole_count}")
             p = self.hole_pitch_mm / 2
             return [(-p, -p), (p, -p), (p, p), (-p, p)]
         r = self.hole_pitch_mm / 2
@@ -97,6 +101,11 @@ class Project:
     points_mm: dict[str, tuple[float, float]] = field(default_factory=dict)  # skeleton points
     planes_mm: dict[str, float] = field(default_factory=dict)  # skeleton planes, as Z
     interfaces: dict[str, Interface] = field(default_factory=dict)
+    # targets.lock: hole diameter per (screw, hole kind), and fit clearances per class.
+    hole_d_mm: dict[tuple[str, str], float] = field(default_factory=lambda: dict(DEFAULT_HOLE_D_MM))
+    fit_mm: dict[str, dict[str, float]] = field(
+        default_factory=lambda: {k: dict(v) for k, v in DEFAULT_FIT_MM.items()}
+    )
 
 
 @dataclass(frozen=True)
@@ -177,7 +186,9 @@ PLACEMENT: dict[str, Use | None] = {"plate": None, "mount": Use("motor_mount", "
 
 
 def value(use: Use, project: Project, feature: str) -> Any:
-    """The number, point list or sketch a reference stands for."""
+    """The number, point list or sketch a reference stands for. Each item looks
+    up only the project data it needs, and a missing entry is REF_NOT_FOUND at
+    the feature that names it."""
     if use.source == "skeleton":
         if use.item in project.planes_mm:
             return project.planes_mm[use.item]
@@ -187,27 +198,54 @@ def value(use: Use, project: Project, feature: str) -> Any:
     iface = project.interfaces.get(use.source)
     if iface is None:
         raise RefError("REF_NOT_FOUND", feature, use.name, "no such interface")
-    ox, oy = project.points_mm[iface.at_point]
-    shift = (ox, oy) if use.frame == "skeleton" else (0.0, 0.0)
-    fit = FIT_MM[iface.fit]
     if use.item == "outline":
         return rect_loop(*iface.outline_mm)
     if use.item == "origin":
-        return shift
+        return _origin(use, iface, project, feature)
     if use.item == "hole_points":
-        return [(x + shift[0], y + shift[1]) for x, y in iface.hole_points()]
+        ox, oy = _origin(use, iface, project, feature)
+        try:
+            points = iface.hole_points()
+        except ValueError as err:
+            raise InputError(feature, f"interface {iface.name!r}: {err}") from err
+        return [(x + ox, y + oy) for x, y in points]
     if use.item == "hole_d":
-        return HOLE_D_MM[(iface.screw, SIDE_HOLE_KIND[_side(use, feature)])]
+        kind = SIDE_HOLE_KIND[_side(use, feature)]
+        if (iface.screw, kind) not in project.hole_d_mm:
+            detail = f"targets.lock has no {iface.screw} {kind} hole"
+            raise RefError("REF_NOT_FOUND", feature, use.name, detail)
+        return project.hole_d_mm[(iface.screw, kind)]
     if use.item == "locator_d":
-        grow = 2 * fit["radial"] if _side(use, feature) == "base" else 0.0
-        return iface.locator_d_mm + grow
+        if _side(use, feature) == "attached":
+            return iface.locator_d_mm
+        return iface.locator_d_mm + 2 * _fit(iface, project, "radial", feature, use)
     if use.item == "locator_depth":
         return iface.locator_depth_mm
     if use.item == "spigot_height":
-        return iface.locator_depth_mm - fit["axial"]
+        return iface.locator_depth_mm - _fit(iface, project, "axial", feature, use)
     if use.item == "placement":
-        return Vector(ox, oy, project.planes_mm[iface.on_plane])
+        ox, oy = _skeleton(project.points_mm, iface.at_point, feature, use)
+        return Vector(ox, oy, _skeleton(project.planes_mm, iface.on_plane, feature, use))
     raise RefError("REF_NOT_FOUND", feature, use.name, "the interface has no such item")
+
+
+def _skeleton(elements: dict[str, Any], name: str, feature: str, use: Use) -> Any:
+    if name not in elements:
+        raise RefError("REF_NOT_FOUND", feature, use.name, f"no skeleton element {name!r}")
+    return elements[name]
+
+
+def _origin(use: Use, iface: Interface, project: Project, feature: str) -> tuple[float, float]:
+    if use.frame != "skeleton":
+        return (0.0, 0.0)
+    return _skeleton(project.points_mm, iface.at_point, feature, use)
+
+
+def _fit(iface: Interface, project: Project, key: str, feature: str, use: Use) -> float:
+    if iface.fit not in project.fit_mm:
+        detail = f"targets.lock has no fit class {iface.fit!r}"
+        raise RefError("REF_NOT_FOUND", feature, use.name, detail)
+    return project.fit_mm[iface.fit][key]
 
 
 def _side(use: Use, feature: str) -> str:
@@ -225,15 +263,24 @@ def resolve(part: list[Feature], project: Project) -> list[Feature]:
 
 
 def depends_on(use: Use, project: Project) -> set[str]:
-    """What a reference's value is computed from."""
+    """What a reference's value is computed from: the interface, the skeleton
+    elements it sits on, and the targets.lock rows it reads."""
     if use.source == "skeleton":
         return {f"skeleton.{use.item}"}
-    iface = project.interfaces[use.source]
     found = {use.source}
+    iface = project.interfaces.get(use.source)
+    if iface is None:
+        return found  # resolve() reports the missing interface
     if use.frame == "skeleton" or use.item == "placement":
         found.add(f"skeleton.{iface.at_point}")
     if use.item == "placement":
         found.add(f"skeleton.{iface.on_plane}")
+    if use.item == "hole_d" and use.side in SIDE_HOLE_KIND:
+        found.add(f"targets.hole.{iface.screw}.{SIDE_HOLE_KIND[use.side]}")
+    if use.item == "locator_d" and use.side == "base":
+        found.add(f"targets.fit.{iface.fit}.radial")
+    if use.item == "spigot_height":
+        found.add(f"targets.fit.{iface.fit}.axial")
     return found
 
 
@@ -278,8 +325,28 @@ class Axis:
     r: float
 
 
-def cylinder(part: Rebuild, name: str) -> Axis:
-    (face,) = part.names.resolve(Ref(name), "measure")
+def full_turn(face: TopoDS_Shape) -> bool:
+    """True when a cylindrical face goes all the way round: the hole lies
+    inside its part and does not break out of a side."""
+    u_min, u_max, _, _ = BRepTools.UVBounds_s(face)
+    return abs((u_max - u_min) - 2 * math.pi) < 1e-6
+
+
+def walls(part: Rebuild, prefix: str) -> tuple[list[Axis], list[str]]:
+    """The axes of the holes ``<prefix>[i].wall``, and every hole that breaks out."""
+    axes, problems = [], []
+    names = [n for n in part.names.faces if n.startswith(f"{prefix}[") and n.endswith(".wall")]
+    for name in sorted(names):
+        faces = part.names.resolve(Ref(name, "all"), "measure")
+        if len(faces) != 1 or not full_turn(faces[0]):
+            problems.append(f"{name} breaks out of the part")
+        axes.append(cylinder(part, name, faces[0]))
+    return sorted(axes, key=lambda a: (round(a.x, 6), round(a.y, 6))), problems
+
+
+def cylinder(part: Rebuild, name: str, face: TopoDS_Shape | None = None) -> Axis:
+    if face is None:
+        (face,) = part.names.resolve(Ref(name), "measure")
     surface = BRepAdaptor_Surface(face)
     assert surface.GetType() == GeomAbs_Cylinder, name
     c = surface.Cylinder()
@@ -316,34 +383,22 @@ def overlap_mm3(a: TopoDS_Shape, b: TopoDS_Shape) -> float:
 def line_up(plate: Rebuild, mount: Rebuild, project: Project) -> list[str]:
     """Everything that does not line up, measured on the placed geometry."""
     iface = project.interfaces["motor_mount"]
-    fit = FIT_MM[iface.fit]
+    fit = project.fit_mm[iface.fit]
     tol = 1e-6
     problems: list[str] = []
 
-    screws = sorted(
-        (
-            cylinder(plate, n)
-            for n in plate.names.faces
-            if n.startswith("screws[") and n.endswith(".wall")
-        ),
-        key=lambda a: (round(a.x, 6), round(a.y, 6)),
-    )
-    inserts = sorted(
-        (
-            cylinder(mount, n)
-            for n in mount.names.faces
-            if n.startswith("inserts[") and n.endswith(".wall")
-        ),
-        key=lambda a: (round(a.x, 6), round(a.y, 6)),
-    )
+    screws, broken = walls(plate, "screws")
+    problems += broken
+    inserts, broken = walls(mount, "inserts")
+    problems += broken
     if len(screws) != len(inserts):
         problems.append(f"{len(screws)} plate holes, {len(inserts)} mount holes")
     for s, i in zip(screws, inserts, strict=False):
         if math.hypot(s.x - i.x, s.y - i.y) > tol:
             problems.append(f"hole at ({s.x:.3f}, {s.y:.3f}) meets ({i.x:.3f}, {i.y:.3f})")
-    if any(abs(2 * s.r - HOLE_D_MM[(iface.screw, "clearance")]) > tol for s in screws):
+    if any(abs(2 * s.r - project.hole_d_mm[(iface.screw, "clearance")]) > tol for s in screws):
         problems.append("plate hole is not the clearance size")
-    if any(abs(2 * i.r - HOLE_D_MM[(iface.screw, "heat_insert")]) > tol for i in inserts):
+    if any(abs(2 * i.r - project.hole_d_mm[(iface.screw, "heat_insert")]) > tol for i in inserts):
         problems.append("mount hole is not the insert size")
 
     socket, spigot = cylinder(plate, "socket.wall"), cylinder(mount, "spigot.side")
@@ -390,6 +445,16 @@ BASELINE = Project(
         )
     },
 )
+
+
+def with_fit(project: Project, fit: str, key: str, mm: float) -> Project:
+    table = {k: dict(v) for k, v in project.fit_mm.items()}
+    table[fit][key] = mm
+    return replace(project, fit_mm=table)
+
+
+def with_hole(project: Project, screw: str, kind: str, mm: float) -> Project:
+    return replace(project, hole_d_mm={**project.hole_d_mm, (screw, kind): mm})
 
 
 def with_interface(project: Project, **changes: Any) -> Project:
@@ -453,6 +518,18 @@ def changes() -> list[Change]:
             "all of the above at once",
             every,
             frozenset({"motor_mount", "skeleton.mount_origin", "skeleton.deck"}),
+        ),
+        Change(
+            "C8",
+            "targets.lock: slide fit 0.15 -> 0.20 mm per side",
+            with_fit(b, "slide", "radial", 0.20),
+            frozenset({"targets.fit.slide.radial"}),
+        ),
+        Change(
+            "C9",
+            "targets.lock: M3 insert hole 4.0 -> 4.2 mm",
+            with_hole(b, "M3", "heat_insert", 4.2),
+            frozenset({"targets.hole.M3.heat_insert"}),
         ),
     ]
 
