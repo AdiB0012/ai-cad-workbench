@@ -28,6 +28,8 @@ pub enum Error {
     },
     /// A value in a project file is not allowed.
     Invalid { path: PathBuf, message: String },
+    /// Another app instance has the project open.
+    Locked { path: PathBuf },
 }
 
 impl fmt::Display for Error {
@@ -69,6 +71,11 @@ impl fmt::Display for Error {
                 }
             }
             Self::Invalid { path, message } => write!(f, "{}: {message}", path.display()),
+            Self::Locked { path } => write!(
+                f,
+                "{} is open in another window of the app; close it there first",
+                path.display()
+            ),
         }
     }
 }

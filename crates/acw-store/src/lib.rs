@@ -21,6 +21,11 @@
 //! renames it over the old one, so a crash cannot leave half a file. Every
 //! file carries `schema_version`; [`migrate`] brings older files forward.
 //!
+//! An open project is a [`Session`]: it holds the project lock, writes
+//! every transaction to the journal in `.acw/journal/` before it is
+//! applied, autosaves, and after a crash offers the edits the files do not
+//! hold yet (F-115, NF-08, NF-10).
+//!
 //! This crate reads and writes the files. What the values mean, such as
 //! whether a parameter's expression is valid, is checked in `acw-core`.
 
@@ -29,6 +34,8 @@ pub mod files;
 pub mod layout;
 pub mod migrate;
 pub mod project;
+pub mod session;
 
 pub use error::Error;
 pub use project::{Manifest, Params, Project};
+pub use session::{AutosaveClock, FileJournal, Opened, Opening, Recovery, Session};

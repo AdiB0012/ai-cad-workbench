@@ -1,0 +1,386 @@
+//! ACW-32 (F-115, NF-08, NF-10): autosave and crash recovery through the
+//! journal, and the project lock.
+
+// Tests may unwrap (.claude/rules/rust.md); clippy's test exemption does not
+// reach the helpers below, which are not themselves #[test] functions.
+#![allow(clippy::unwrap_used)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use acw_core::{Author, ChangeSet, Intent, Source, Transactions};
+use acw_store::session::{AUTOSAVE_EVERY, load_state};
+use acw_store::{AutosaveClock, Error, Opened, Opening, Project, Recovery, Session};
+use serde_json::json;
+
+fn new_project(dir: &tempfile::TempDir) -> PathBuf {
+    let root = dir.path().join("car");
+    Project::create(&root, "car").unwrap();
+    root
+}
+
+fn journal_path(root: &Path) -> PathBuf {
+    root.join(".acw/journal/journal.jsonl")
+}
+
+fn intent(text: &str) -> Intent {
+    Intent {
+        part: Some("motor_mount".into()),
+        feature: Some("base".into()),
+        text: text.into(),
+        author: Author::Ai,
+        at: "2026-12-17T10:00:00Z".into(),
+    }
+}
+
+/// A hand edit and an AI turn, journalled but not saved.
+fn edit_without_saving(session: &mut Session, tx: &mut Transactions) {
+    let rev = tx.revision();
+    tx.edit(
+        Source::Hand,
+        "Base thickness",
+        ChangeSet::default().set_parameter("base_t", "4 mm"),
+        rev,
+        session.journal(),
+    )
+    .unwrap();
+    tx.begin(Source::AiTurn, tx.revision()).unwrap();
+    tx.stage(
+        ChangeSet::default()
+            .set_parameter("base_t", "7 mm")
+            .set_part("motor_mount", json!({"features": [{"id": "base"}]}))
+            .add_intent("i1", intent("Thicker base for the motor")),
+    )
+    .unwrap();
+    tx.accept("Make the base 3 mm thicker", session.journal())
+        .unwrap();
+}
+
+fn ready(root: &Path) -> Opened {
+    match Session::open(root).unwrap() {
+        Opening::Ready(opened) => opened,
+        Opening::Recover(r) => panic!("expected a clean open, got {} pending", r.pending.len()),
+    }
+}
+
+fn recover(root: &Path) -> Recovery {
+    match Session::open(root).unwrap() {
+        Opening::Recover(recovery) => recovery,
+        Opening::Ready(_) => panic!("expected a recovery"),
+    }
+}
+
+#[test]
+fn autosave_writes_the_files_and_empties_the_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let Opened {
+        mut session,
+        transactions: mut tx,
+    } = ready(&root);
+    edit_without_saving(&mut session, &mut tx);
+    assert!(session.unsaved(&tx));
+    assert_eq!(
+        fs::read_to_string(journal_path(&root))
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+
+    session.autosave(&tx).unwrap();
+    assert!(!session.unsaved(&tx));
+    assert_eq!(session.saved_revision(), 2);
+    assert_eq!(fs::read_to_string(journal_path(&root)).unwrap(), "");
+    let params = fs::read_to_string(root.join("params.toml")).unwrap();
+    assert!(params.contains("base_t = \"7 mm\""), "{params}");
+    assert!(root.join("parts/motor_mount.feat.json").is_file());
+    let intents = fs::read_to_string(root.join("intent.jsonl")).unwrap();
+    assert!(intents.contains("\"id\":\"i1\""), "{intents}");
+    let saved = fs::read_to_string(root.join(".acw/session.json")).unwrap();
+    assert!(!saved.contains("saving_revision"), "{saved}");
+    let state = tx.state().clone();
+    drop(session);
+
+    let opened = ready(&root);
+    assert_eq!(opened.transactions.state(), &state);
+    assert_eq!(opened.transactions.revision(), 2);
+}
+
+/// NF-08: after an app crash, the next start offers the edits the files do
+/// not hold, and restoring them gives the state back.
+#[test]
+fn a_crash_loses_no_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let Opened {
+        mut session,
+        transactions: mut tx,
+    } = ready(&root);
+    edit_without_saving(&mut session, &mut tx);
+    let rev = tx.revision();
+    tx.undo(Source::Hand, rev, session.journal()).unwrap();
+    let state = tx.state().clone();
+    // The app dies: no autosave, the session simply goes.
+    drop(session);
+
+    let recovery = recover(&root);
+    assert_eq!(recovery.pending.len(), 3);
+    assert!(recovery.can_discard());
+    assert!(recovery.damage.is_none());
+    let Opened {
+        session,
+        transactions: tx,
+    } = recovery.restore().unwrap();
+    assert_eq!(tx.state(), &state);
+    assert_eq!(tx.revision(), 3);
+    assert!(!session.unsaved(&tx));
+    assert_eq!(fs::read_to_string(journal_path(&root)).unwrap(), "");
+    drop(session);
+    assert_eq!(ready(&root).transactions.state(), &state);
+}
+
+#[test]
+fn discard_keeps_the_saved_files_and_revisions_go_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let Opened {
+        mut session,
+        transactions: mut tx,
+    } = ready(&root);
+    let saved = tx.state().clone();
+    edit_without_saving(&mut session, &mut tx);
+    drop(session);
+
+    let Opened {
+        mut session,
+        transactions: mut tx,
+    } = recover(&root).discard().unwrap();
+    assert_eq!(tx.state(), &saved);
+    // A new edit does not reuse a revision the dropped edits had.
+    assert_eq!(tx.revision(), 2);
+    let rev = tx.revision();
+    tx.edit(
+        Source::Hand,
+        "New",
+        ChangeSet::default().set_parameter("w", "3 mm"),
+        rev,
+        session.journal(),
+    )
+    .unwrap();
+    assert_eq!(tx.revision(), 3);
+    drop(session);
+    // The new edit is pending on its own; the dropped ones stay dropped.
+    let recovery = recover(&root);
+    assert_eq!(recovery.pending.len(), 1);
+    assert_eq!(recovery.pending[0].revision, 3);
+}
+
+/// The edits a crash kept from the files are decided before anything new
+/// can happen, so a new edit cannot overwrite them.
+#[test]
+fn no_edit_is_possible_until_recovery_is_decided() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let Opened {
+        mut session,
+        transactions: mut tx,
+    } = ready(&root);
+    edit_without_saving(&mut session, &mut tx);
+    drop(session);
+    // Opening gives a Recovery and no session: nothing to edit with.
+    let recovery = recover(&root);
+    drop(recovery);
+    // Still pending after the next open: nothing was lost.
+    assert_eq!(recover(&root).pending.len(), 2);
+}
+
+#[test]
+fn a_torn_or_broken_journal_still_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let Opened {
+        mut session,
+        transactions: mut tx,
+    } = ready(&root);
+    edit_without_saving(&mut session, &mut tx);
+    drop(session);
+    // The crash hit in the middle of a third append.
+    let path = journal_path(&root);
+    let mut text = fs::read_to_string(&path).unwrap();
+    text.push_str("{\"schema_version\":1,\"revision\":3,\"ki");
+    fs::write(&path, &text).unwrap();
+    let recovery = recover(&root);
+    assert_eq!(recovery.pending.len(), 2);
+    assert!(recovery.damage.is_none());
+    let cut = fs::read_to_string(&path).unwrap();
+    assert!(cut.ends_with('\n') && cut.lines().count() == 2, "{cut}");
+    drop(recovery);
+
+    // Blank lines are skipped; a broken line ends the readable part, and
+    // the project opens all the same.
+    let lines: Vec<&str> = cut.lines().collect();
+    fs::write(&path, format!("{}\n\n{{}}\n{}\n", lines[0], lines[1])).unwrap();
+    let recovery = recover(&root);
+    assert_eq!(recovery.pending.len(), 1);
+    let damage = recovery.damage.clone().unwrap();
+    assert!(damage.starts_with("line 3"), "{damage}");
+    // Restoring keeps what could be read, and the journal starts clean.
+    let opened = recovery.restore().unwrap();
+    assert_eq!(
+        opened.transactions.state().params().source("base_t"),
+        Some("4 mm")
+    );
+    drop(opened);
+    ready(&root);
+}
+
+#[test]
+fn entries_the_files_already_hold_are_not_pending() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let Opened {
+        mut session,
+        transactions: mut tx,
+    } = ready(&root);
+    edit_without_saving(&mut session, &mut tx);
+    let journal = fs::read_to_string(journal_path(&root)).unwrap();
+    session.autosave(&tx).unwrap();
+    drop(session);
+    // A crash between recording the saved revision and emptying the journal.
+    fs::write(journal_path(&root), journal).unwrap();
+    ready(&root);
+}
+
+/// A save cut off in the middle leaves files half old and half new; only
+/// restoring makes them whole, so discarding is refused.
+#[test]
+fn an_interrupted_save_can_only_be_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let Opened {
+        mut session,
+        transactions: mut tx,
+    } = ready(&root);
+    edit_without_saving(&mut session, &mut tx);
+    let state = tx.state().clone();
+    drop(session);
+    // The crash came after the marker and part of the files: params.toml
+    // holds the new value, the part file and intents are missing.
+    fs::write(
+        root.join(".acw/session.json"),
+        "{\n  \"saved_revision\": 0,\n  \"saving_revision\": 2,\n  \"schema_version\": 1\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("params.toml"),
+        "schema_version = 1\n\n[parameters]\nbase_t = \"7 mm\"\n",
+    )
+    .unwrap();
+
+    let recovery = recover(&root);
+    assert!(recovery.interrupted_save);
+    assert!(!recovery.can_discard());
+    drop(recovery);
+    let err = recover_discard(&root);
+    assert!(
+        err.to_string().contains("restore the edits instead"),
+        "{err}"
+    );
+    let opened = recover(&root).restore().unwrap();
+    assert_eq!(opened.transactions.state(), &state);
+    drop(opened);
+    ready(&root);
+}
+
+fn recover_discard(root: &Path) -> Error {
+    match recover(root).discard() {
+        Err(err) => err,
+        Ok(_) => panic!("discard should be refused"),
+    }
+}
+
+#[test]
+fn a_second_instance_cannot_open_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let first = ready(&root);
+    let err = Session::open(&root).err().unwrap();
+    assert!(matches!(err, Error::Locked { .. }), "{err:?}");
+    assert!(err.to_string().contains("open in another window"), "{err}");
+    // Closing, or a crash, releases the lock.
+    drop(first);
+    ready(&root);
+}
+
+#[test]
+fn the_lock_comes_before_any_migration() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let first = ready(&root);
+    // A file the second instance would migrate: it must stay untouched.
+    let old = "schema_version = 0\nname = \"car\"\nunits = \"mm\"\n";
+    fs::write(root.join("project.toml"), old).unwrap();
+    assert!(matches!(Session::open(&root), Err(Error::Locked { .. })));
+    assert_eq!(fs::read_to_string(root.join("project.toml")).unwrap(), old);
+    assert!(!root.join(".acw/backup").exists());
+    drop(first);
+    assert!(matches!(
+        Session::open(dir.path()),
+        Err(Error::NotAProject { .. })
+    ));
+}
+
+#[test]
+fn a_removed_part_loses_its_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let Opened {
+        mut session,
+        transactions: mut tx,
+    } = ready(&root);
+    edit_without_saving(&mut session, &mut tx);
+    session.autosave(&tx).unwrap();
+    fs::write(root.join("parts/motor_mount.py"), "# generated\n").unwrap();
+    let rev = tx.revision();
+    tx.edit(
+        Source::Hand,
+        "Delete the motor mount",
+        ChangeSet::default().remove_part("motor_mount"),
+        rev,
+        session.journal(),
+    )
+    .unwrap();
+    session.autosave(&tx).unwrap();
+    assert!(!root.join("parts/motor_mount.feat.json").exists());
+    assert!(!root.join("parts/motor_mount.py").exists());
+    assert_eq!(load_state(session.project()).unwrap(), *tx.state());
+}
+
+#[test]
+fn autosave_is_due_every_60_seconds_with_unsaved_edits() {
+    assert_eq!(AUTOSAVE_EVERY, Duration::from_secs(60));
+    let start = Instant::now();
+    let mut clock = AutosaveClock::new(start);
+    assert!(!clock.due(start + Duration::from_secs(59), true));
+    assert!(clock.due(start + Duration::from_secs(60), true));
+    assert!(!clock.due(start + Duration::from_secs(600), false));
+    clock.saved(start + Duration::from_secs(60));
+    assert!(!clock.due(start + Duration::from_secs(90), true));
+    assert!(clock.due(start + Duration::from_secs(120), true));
+}
+
+#[test]
+fn a_session_without_edits_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let params = fs::read(root.join("params.toml")).unwrap();
+    let Opened {
+        mut session,
+        transactions,
+    } = ready(&root);
+    session.autosave(&transactions).unwrap();
+    assert_eq!(fs::read(root.join("params.toml")).unwrap(), params);
+    assert!(!root.join(".acw/session.json").exists());
+}
