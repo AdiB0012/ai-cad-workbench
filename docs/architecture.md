@@ -1,10 +1,18 @@
 # AI CAD Workbench system architecture
 
-Dec 16, 2026
+Dec 17, 2026
 
 ## Document information
 
-**Version.** 0.2, draft. It implements Pflichtenheft version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.3, draft. It implements Pflichtenheft version 0.4. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.3
+
+Version 0.3 follows Pflichtenheft version 0.4.
+
+| Area | Change |
+| --- | --- |
+| UI | A mode also changes what the side panels show. The project tree and the AI panel stay in every mode. |
 
 ### Changes in version 0.2
 
@@ -393,7 +401,8 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 ### Layout, modes and languages
 
 - Four areas from section 7 of the spec: project tree, viewport, AI panel, issues and history.
-- Mode tabs: Design and Print prep in R1; Assemble arrives with R2, Analyze with R3. A mode changes the toolbar and which checks run, never the data.
+- Mode tabs: Design and Print prep in R1; Assemble arrives with R2, Analyze with R3. A mode changes the toolbar, the checks that run and what the side panels show, never the data. Its panels read the same stores as every other view.
+- The project tree with lifecycle status and the AI panel stay in every mode. When an AI turn shows a preview, the AI panel comes to the front (spec section 7).
 - Every toolbar button and menu item is a registered action, so the Ctrl+K command palette lists them all (NF-20).
 - UI strings come from message files: English first, German from day one (NF-19).
 - First run follows section 7 of the spec: printer profile, model connection, a guided motor mount on default fits, then the fit coupon. Its 15-minute target is measured (NF-18, AC-16).
