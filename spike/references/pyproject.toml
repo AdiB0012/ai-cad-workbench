@@ -21,4 +21,4 @@ line-length = 100
 select = ["F", "I", "UP", "E", "W", "B"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["features", "naming", "one_part"]
+known-first-party = ["features", "naming", "one_part", "two_parts"]

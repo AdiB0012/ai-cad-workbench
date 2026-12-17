@@ -23,12 +23,13 @@ from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeFace,
     BRepBuilderAPI_MakeVertex,
     BRepBuilderAPI_MakeWire,
+    BRepBuilderAPI_Transform,
 )
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
 from OCP.collections import List_TopoDS_Shape
-from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Vec
+from OCP.gp import gp_Ax2, gp_Circ, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.TopoDS import TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
@@ -473,6 +474,22 @@ def op_hole_pattern(out: Rebuild, f: Feature, resolver: Resolver) -> None:
     _cut(out, f["id"], tools, naming)
 
 
+def op_hole_set(out: Rebuild, f: Feature, resolver: Resolver) -> None:
+    """Holes at a list of [x, y] points. Hole i is named ``<id>[i]`` by its
+    place in the list."""
+    faces = _resolve_faces(out, resolver, f, f["on"])
+    origin, normal = _plane(faces, f["id"])
+    tools, naming = [], []
+    for i, at in enumerate(f["at"]):
+        centre = _point_on(faces, at, origin, normal, f["id"])
+        tools.append(_hole_tool(centre, normal, f["d_mm"], f["depth_mm"]))
+        roles = {"side[c]": f"{f['id']}[{i}].wall"}
+        if f["depth_mm"] != "through":
+            roles["end"] = f"{f['id']}[{i}].floor"
+        naming.append(roles)
+    _cut(out, f["id"], tools, naming)
+
+
 def op_slot(out: Rebuild, f: Feature, resolver: Resolver) -> None:
     """A straight slot cut into a face, from one point to another."""
     faces = _resolve_faces(out, resolver, f, f["on"])
@@ -516,6 +533,18 @@ OPERATIONS: dict[str, Callable[[Rebuild, Feature, Resolver], None]] = {
     "boss": op_boss,
     "hole": op_hole,
     "hole_pattern": op_hole_pattern,
+    "hole_set": op_hole_set,
     "slot": op_slot,
     "fillet": op_fillet,
 }
+
+
+def place(part: Rebuild, offset: Vector) -> Rebuild:
+    """Move a rebuilt part into the assembly. Names move with their faces."""
+    assert part.solid is not None
+    trsf = gp_Trsf()
+    trsf.SetTranslation(gp_Vec(offset.X, offset.Y, offset.Z))
+    mover = BRepBuilderAPI_Transform(part.solid, trsf, True)
+    placed = Rebuild(solid=mover.Shape(), names=Names(dict(part.names.faces)))
+    placed.names.carry(BuilderHistory(mover), placed.solid, "placement")
+    return placed
