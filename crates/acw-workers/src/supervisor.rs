@@ -15,7 +15,6 @@
 //! - One call at a time per worker; the R2 pool runs parts in parallel.
 
 use std::collections::BTreeMap;
-use std::fs::OpenOptions;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
@@ -110,6 +109,26 @@ struct Record {
     stopped: bool,
 }
 
+/// How a worker process ended.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Exit {
+    code: Option<i32>,
+    signal: Option<i32>,
+}
+
+impl Exit {
+    fn of(status: std::process::ExitStatus) -> Self {
+        #[cfg(unix)]
+        let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+        #[cfg(not(unix))]
+        let signal = None;
+        Self {
+            code: status.code(),
+            signal,
+        }
+    }
+}
+
 /// Why an exchange with a worker did not end in a reply.
 enum Failure {
     Died,
@@ -135,7 +154,9 @@ impl Slot {
         self.record.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn start(&self) -> Result<Process, WorkerError> {
+    /// Start the worker's program directly, never through a launcher
+    /// script, so killing the process stops the worker itself.
+    async fn start(&self) -> Result<Process, WorkerError> {
         let start_error = |source| WorkerError::Start {
             worker: self.spec.name.clone(),
             source,
@@ -143,14 +164,15 @@ impl Slot {
         let stderr = match &self.spec.log_file {
             Some(path) => {
                 if let Some(dir) = path.parent() {
-                    std::fs::create_dir_all(dir).map_err(start_error)?;
+                    tokio::fs::create_dir_all(dir).await.map_err(start_error)?;
                 }
-                let file = OpenOptions::new()
+                let file = tokio::fs::OpenOptions::new()
                     .create(true)
                     .append(true)
                     .open(path)
+                    .await
                     .map_err(start_error)?;
-                Stdio::from(file)
+                Stdio::from(file.into_std().await)
             }
             None => Stdio::null(),
         };
@@ -194,12 +216,28 @@ impl Slot {
         record.next_start = Some(Instant::now() + self.spec.backoff(record.failures_in_row));
     }
 
-    /// Kill a process and return its exit code, if it had one.
-    async fn kill(&self, process: Option<Process>) -> Option<i32> {
-        let mut process = process?;
-        let _ = process.child.start_kill();
-        let status = process.child.wait().await.ok()?;
-        status.code()
+    /// Kill a process the supervisor gave up on.
+    async fn kill(&self, process: Option<Process>) {
+        if let Some(mut process) = process {
+            let _ = process.child.start_kill();
+            let _ = process.child.wait().await;
+        }
+    }
+
+    /// How a process that closed its pipe ended. It gets a moment to exit
+    /// on its own, so its exit code or signal is its own; if it does not,
+    /// it is killed and the cause stays unknown.
+    async fn ended(&self, process: Option<Process>) -> Exit {
+        let Some(mut process) = process else {
+            return Exit::default();
+        };
+        match timeout(Duration::from_secs(1), process.child.wait()).await {
+            Ok(Ok(status)) => Exit::of(status),
+            _ => {
+                self.kill(Some(process)).await;
+                Exit::default()
+            }
+        }
     }
 
     /// Send one request and read its reply.
@@ -232,22 +270,36 @@ impl Slot {
         // Subscribed before waiting for the worker, so a cancel that comes
         // while this call waits stops it too.
         let mut cancelled = self.cancel.subscribe();
-        let mut guard = self.process.lock().await;
+        let cancelled_error = || WorkerError::Cancelled {
+            worker: worker.clone(),
+            method: method.to_string(),
+        };
+        // The wait for the worker gives way to a cancel. A call waits behind
+        // the running call, or behind a heartbeat for at most its
+        // health_limit.
+        let mut guard = tokio::select! {
+            guard = self.process.lock() => guard,
+            _ = cancelled.changed() => return Err(cancelled_error()),
+        };
         if self.record().stopped {
             return Err(WorkerError::Stopped { worker });
         }
         if cancelled.has_changed().unwrap_or(false) {
-            return Err(WorkerError::Cancelled {
-                worker,
-                method: method.to_string(),
-            });
+            return Err(cancelled_error());
         }
         if guard.is_none() {
             let next_start = self.record().next_start;
             if let Some(at) = next_start {
-                sleep_until(at).await;
+                tokio::select! {
+                    () = sleep_until(at) => {}
+                    _ = cancelled.changed() => return Err(cancelled_error()),
+                }
             }
-            match self.start() {
+            // A shutdown during the back-off starts nothing.
+            if self.record().stopped {
+                return Err(WorkerError::Stopped { worker });
+            }
+            match self.start().await {
                 Ok(process) => *guard = Some(process),
                 Err(err) => {
                     self.failed();
@@ -282,13 +334,21 @@ impl Slot {
                 })
             }
             Err(failure) => {
-                let status = self.kill(guard.take()).await;
+                let process = guard.take();
+                let exit = match failure {
+                    Failure::Died => self.ended(process).await,
+                    _ => {
+                        self.kill(process).await;
+                        Exit::default()
+                    }
+                };
                 self.failed();
                 Err(match failure {
                     Failure::Died => WorkerError::Crashed {
                         worker,
                         method,
-                        status,
+                        code: exit.code,
+                        signal: exit.signal,
                     },
                     Failure::Protocol(message) => WorkerError::Protocol { worker, message },
                     Failure::TimedOut => WorkerError::TimedOut {
@@ -320,7 +380,7 @@ impl Slot {
             // Kept warm: only a worker that ran before starts again.
             let due = next_start.is_none_or(|at| Instant::now() >= at);
             if starts > 0 && due {
-                match self.start() {
+                match self.start().await {
                     Ok(process) => *guard = Some(process),
                     Err(_) => self.failed(),
                 }
@@ -333,6 +393,8 @@ impl Slot {
             Self::exchange(process, id, "health", json!({})),
         )
         .await;
+        // A worker that does not answer health, or answers it with an
+        // error, is not fit for the next call.
         if !matches!(health, Ok(Ok(Reply::Result(_)))) {
             self.kill(guard.take()).await;
             self.failed();

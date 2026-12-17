@@ -73,9 +73,9 @@ async fn a_worker_that_dies_mid_call_is_restarted() {
         .await
         .unwrap_err();
     match &err {
-        WorkerError::Crashed { method, status, .. } => {
+        WorkerError::Crashed { method, code, .. } => {
             assert_eq!(method, "crash");
-            assert_eq!(*status, Some(3));
+            assert_eq!(*code, Some(3));
         }
         other => panic!("{other:?}"),
     }
@@ -201,13 +201,7 @@ async fn a_crash_is_retried_once_on_a_fresh_worker() {
         .await
         .unwrap_err();
     assert!(
-        matches!(
-            err,
-            WorkerError::Crashed {
-                status: Some(4),
-                ..
-            }
-        ),
+        matches!(err, WorkerError::Crashed { code: Some(4), .. }),
         "{err:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -303,11 +297,76 @@ async fn the_worker_log_gets_its_standard_error() {
     let dir = std::env::temp_dir().join(format!("acw-workers-log-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut logged = spec("geometry");
-    logged.log_file = Some(dir.join("logs/geometry.log"));
+    let log = dir.join("logs/geometry.log");
+    logged.log_file = Some(log.clone());
     let sup = one(logged);
-    // A broken frame makes the test worker write to standard error.
-    let _ = sup.call("geometry", "garbage", json!({})).await;
+    sup.call("geometry", "log", json!({"text": "kernel says hello"}))
+        .await
+        .unwrap();
     sup.shutdown().await;
-    assert!(dir.join("logs/geometry.log").is_file());
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(text, "kernel says hello\n");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A worker killed by a signal says so: a kernel crash or the
+/// out-of-memory killer is the likeliest way a geometry worker dies.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_worker_killed_by_a_signal_names_it() {
+    let sup = one(spec("geometry"));
+    let err = sup.call("geometry", "abort", json!({})).await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            WorkerError::Crashed {
+                code: None,
+                signal: Some(6),
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+    assert!(err.to_string().ends_with("(signal 6)"), "{err}");
+    sup.shutdown().await;
+}
+
+/// A cancel reaches a call that waits out the back-off, and no worker is
+/// started for it; a shutdown during the wait starts nothing either.
+#[tokio::test]
+async fn a_cancel_or_shutdown_stops_the_back_off_wait() {
+    let mut slow = spec("geometry");
+    slow.backoff_first = Duration::from_secs(30);
+    slow.backoff_max = Duration::from_secs(30);
+    let sup = std::sync::Arc::new(one(slow));
+    let _ = sup.call("geometry", "crash", json!({"code": 1})).await;
+    assert_eq!(sup.status("geometry").unwrap().starts, 1);
+
+    let waiting = {
+        let sup = std::sync::Arc::clone(&sup);
+        tokio::spawn(async move { sup.call("geometry", "health", json!({})).await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let started = Instant::now();
+    sup.cancel("geometry").unwrap();
+    let err = waiting.await.unwrap().unwrap_err();
+    assert!(matches!(err, WorkerError::Cancelled { .. }), "{err:?}");
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(sup.status("geometry").unwrap().starts, 1);
+
+    let waiting = {
+        let sup = std::sync::Arc::clone(&sup);
+        tokio::spawn(async move { sup.call("geometry", "health", json!({})).await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    sup.shutdown().await;
+    let err = waiting.await.unwrap().unwrap_err();
+    assert!(
+        matches!(
+            err,
+            WorkerError::Cancelled { .. } | WorkerError::Stopped { .. }
+        ),
+        "{err:?}"
+    );
+    assert_eq!(sup.status("geometry").unwrap().starts, 1);
 }

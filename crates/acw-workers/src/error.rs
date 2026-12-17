@@ -25,7 +25,10 @@ pub enum WorkerError {
         worker: String,
         method: String,
         /// The exit code, when the process ended with one.
-        status: Option<i32>,
+        code: Option<i32>,
+        /// The signal that ended the process, on Unix: a segmentation fault
+        /// in the kernel, or the out-of-memory killer.
+        signal: Option<i32>,
     },
     /// The call ran past its time limit; the worker was killed.
     TimedOut {
@@ -75,13 +78,18 @@ impl fmt::Display for WorkerError {
             Self::Crashed {
                 worker,
                 method,
-                status,
-            } => match status {
-                Some(code) => write!(
+                code,
+                signal,
+            } => match (code, signal) {
+                (Some(code), _) => write!(
                     f,
                     "the {worker} worker died during {method} (exit code {code})"
                 ),
-                None => write!(f, "the {worker} worker died during {method}"),
+                (None, Some(signal)) => write!(
+                    f,
+                    "the {worker} worker died during {method} (signal {signal})"
+                ),
+                (None, None) => write!(f, "the {worker} worker died during {method}"),
             },
             Self::TimedOut {
                 worker,

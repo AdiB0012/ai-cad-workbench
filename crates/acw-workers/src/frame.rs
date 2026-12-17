@@ -32,6 +32,12 @@ const MAX_HEADER_LINE: usize = 128;
 /// Write one message.
 pub async fn write<W: AsyncWrite + Unpin>(writer: &mut W, body: &Value) -> io::Result<()> {
     let body = serde_json::to_vec(body).map_err(io::Error::other)?;
+    if body.len() > MAX_BODY {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("a message of {} bytes is over the limit", body.len()),
+        ));
+    }
     let header = format!("Content-Length: {}\r\n\r\n", body.len());
     writer.write_all(header.as_bytes()).await?;
     writer.write_all(&body).await?;

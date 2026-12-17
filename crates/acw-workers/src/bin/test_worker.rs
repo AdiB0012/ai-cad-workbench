@@ -13,6 +13,8 @@
 //! - `wrong_id`: answers with another request's id
 //! - `fail`: answers with a tool error whose data names `KERNEL_FAILED`
 //! - `stall_health`: answers; every later `health` never answers
+//! - `log` `{"text": t}`: writes t to standard error, then answers
+//! - `abort`: ends the process with a signal on Unix (SIGABRT)
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -78,6 +80,12 @@ async fn main() -> ExitCode {
                 "fillet failed",
                 Some(json!({ "code": "KERNEL_FAILED", "feature": "edge_round" })),
             ),
+            "log" => {
+                let text = params.get("text").and_then(Value::as_str).unwrap_or("");
+                eprintln!("{text}");
+                rpc::result(&id, json!({}))
+            }
+            "abort" => std::process::abort(),
             "stall_health" => {
                 health_stalls = true;
                 rpc::result(&id, json!({}))
