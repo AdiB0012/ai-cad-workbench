@@ -1,13 +1,30 @@
-//! The tool catalogue of Appendix A, one module per tool.
+//! The tool catalogue of Appendix A: its 20 full definitions, one module
+//! per tool.
 //!
 //! The list below is the one place a tool is registered. It builds
 //! [`Call`], the typed call an executor receives, and the registry's
 //! entries.
 
+pub mod add_chamfer;
 mod add_extrude;
+pub mod add_fillet;
 mod add_hole;
+pub mod add_mirror;
+pub mod add_pattern;
+pub mod add_revolve;
+pub mod add_shell;
+pub mod add_sketch;
+pub mod ask_questions;
+pub mod check_printability;
+pub mod edit_sketch;
+pub mod export;
+pub mod find_faces;
 mod get_model_summary;
+pub mod mass_properties;
+pub mod measure;
+pub mod set_feature;
 mod set_parameter;
+pub mod submit_plan;
 
 pub use add_extrude::{AddExtrude, AddExtrudeInput, Direction};
 pub use add_hole::{AddHole, AddHoleInput, Depth, HoleAt, HoleKind, HoleMeasure, HolePoint};
@@ -52,8 +69,30 @@ macro_rules! catalogue {
 }
 
 catalogue! {
+    // Query
     GetModelSummary => GetModelSummary,
+    Measure => measure::Measure,
+    FindFaces => find_faces::FindFaces,
+    // Analysis
+    MassProperties => mass_properties::MassProperties,
+    // Project and agent flow
+    AskQuestions => ask_questions::AskQuestions,
+    SubmitPlan => submit_plan::SubmitPlan,
+    // Modeling
     SetParameter => SetParameter,
+    SetFeature => set_feature::SetFeature,
+    AddSketch => add_sketch::AddSketch,
+    EditSketch => edit_sketch::EditSketch,
     AddExtrude => AddExtrude,
+    AddRevolve => add_revolve::AddRevolve,
+    AddFillet => add_fillet::AddFillet,
+    AddChamfer => add_chamfer::AddChamfer,
+    AddShell => add_shell::AddShell,
+    AddPattern => add_pattern::AddPattern,
+    AddMirror => add_mirror::AddMirror,
+    // Manufacturing
     AddHole => AddHole,
+    CheckPrintability => check_printability::CheckPrintability,
+    // Export
+    Export => export::Export,
 }

@@ -227,20 +227,21 @@ fn plan_and_clarify_offer_only_read_tools() {
     let registry = Registry::new();
     let ids =
         |ctx: &Context| -> Vec<String> { registry.offered(ctx).iter().map(|s| s.id()).collect() };
-    assert_eq!(ids(&Context::agent(Phase::Plan)), ["get_model_summary@1"]);
-    assert_eq!(
-        ids(&Context::agent(Phase::Clarify)),
-        ["get_model_summary@1"]
-    );
-    assert_eq!(
-        ids(&Context::agent(Phase::Act)),
-        [
-            "add_extrude@1",
-            "add_hole@1",
-            "get_model_summary@1",
-            "set_parameter@1"
-        ]
-    );
+    // Appendix A, 2.3: Clarify and Plan offer only read tools,
+    // ask_questions and submit_plan among them.
+    let read = [
+        "ask_questions@1",
+        "check_printability@1",
+        "find_faces@1",
+        "get_model_summary@1",
+        "mass_properties@1",
+        "measure@1",
+        "submit_plan@1",
+    ];
+    assert_eq!(ids(&Context::agent(Phase::Plan)), read);
+    assert_eq!(ids(&Context::agent(Phase::Clarify)), read);
+    // Act adds the propose and io tools: all 20.
+    assert_eq!(ids(&Context::agent(Phase::Act)).len(), 20);
     let err = error_of(registry.check(&Context::agent(Phase::Plan), "add_extrude", &extrude()));
     assert_eq!(err.code, ErrorCode::Denied);
     assert_eq!(err.tool.as_deref(), Some("add_extrude@1"));
@@ -252,8 +253,8 @@ fn plan_and_clarify_offer_only_read_tools() {
         phase: None,
         read_outside_text: false,
     };
-    assert_eq!(ids(&no_phase), ["get_model_summary@1"]);
-    assert_eq!(ids(&Context::mcp_client()).len(), 4);
+    assert_eq!(ids(&no_phase), read);
+    assert_eq!(ids(&Context::mcp_client()).len(), 20);
 }
 
 /// A change from a tool that does not propose is dropped, and measurements

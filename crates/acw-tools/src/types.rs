@@ -413,6 +413,460 @@ impl JsonSchema for PlaneRef {
     }
 }
 
+/// Text of `MIN` to `MAX` characters. `MAX` of `usize::MAX` means no limit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct Text<const MIN: usize, const MAX: usize>(String);
+
+impl<const MIN: usize, const MAX: usize> Text<MIN, MAX> {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de, const MIN: usize, const MAX: usize> Deserialize<'de> for Text<MIN, MAX> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let chars = text.chars().count();
+        if chars < MIN {
+            return Err(de::Error::custom(format!(
+                "the text needs at least {MIN} characters, not {chars}"
+            )));
+        }
+        if chars > MAX {
+            return Err(de::Error::custom(format!(
+                "the text may have at most {MAX} characters, not {chars}"
+            )));
+        }
+        Ok(Self(text))
+    }
+}
+
+impl<const MIN: usize, const MAX: usize> JsonSchema for Text<MIN, MAX> {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> Cow<'static, str> {
+        format!("text_{MIN}_{MAX}").into()
+    }
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        let mut schema = json_schema!({ "type": "string" });
+        if MIN > 0 {
+            schema.insert("minLength".into(), MIN.into());
+        }
+        if MAX != usize::MAX {
+            schema.insert("maxLength".into(), MAX.into());
+        }
+        schema
+    }
+}
+
+/// A list of `MIN` to `MAX` items. `MAX` of `usize::MAX` means no limit.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct List<T, const MIN: usize, const MAX: usize>(pub Vec<T>);
+
+impl<T, const MIN: usize, const MAX: usize> List<T, MIN, MAX> {
+    pub fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.0.iter()
+    }
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl<'de, T: Deserialize<'de>, const MIN: usize, const MAX: usize> Deserialize<'de>
+    for List<T, MIN, MAX>
+{
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let items = Vec::<T>::deserialize(deserializer)?;
+        if items.len() < MIN {
+            return Err(de::Error::custom(format!(
+                "the list needs at least {MIN} item(s), not {}",
+                items.len()
+            )));
+        }
+        if items.len() > MAX {
+            return Err(de::Error::custom(format!(
+                "the list may have at most {MAX} item(s), not {}",
+                items.len()
+            )));
+        }
+        Ok(Self(items))
+    }
+}
+
+impl<T: JsonSchema, const MIN: usize, const MAX: usize> JsonSchema for List<T, MIN, MAX> {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> Cow<'static, str> {
+        format!("list_{}_{MIN}_{MAX}", T::schema_name()).into()
+    }
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let item = generator.subschema_for::<T>();
+        let mut schema = json_schema!({ "type": "array", "items": item });
+        if MIN > 0 {
+            schema.insert("minItems".into(), MIN.into());
+        }
+        if MAX != usize::MAX {
+            schema.insert("maxItems".into(), MAX.into());
+        }
+        schema
+    }
+}
+
+/// A list with no upper bound.
+pub const ANY: usize = usize::MAX;
+
+/// A percentage from 0 to 100.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct Percent(pub f64);
+
+impl<'de> Deserialize<'de> for Percent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = f64::deserialize(deserializer)?;
+        if (0.0..=100.0).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err(de::Error::custom(format!(
+                "{value} is not a percentage from 0 to 100"
+            )))
+        }
+    }
+}
+
+impl JsonSchema for Percent {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> Cow<'static, str> {
+        "percent".into()
+    }
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": "number", "minimum": 0, "maximum": 100 })
+    }
+}
+
+/// An edge, named by the two faces that meet there (Appendix B, 5.2).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct EdgePair(pub [FaceName; 2]);
+
+impl JsonSchema for EdgePair {
+    fn schema_name() -> Cow<'static, str> {
+        "edge_pair".into()
+    }
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let face = generator.subschema_for::<FaceName>();
+        json_schema!({ "type": "array", "items": face, "minItems": 2, "maxItems": 2 })
+    }
+}
+
+/// An edge with an id of its own, so a fillet or chamfer names the faces
+/// it makes on that edge (Appendix B, 5.1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(rename = "named_edge_ref")]
+pub struct NamedEdgeRef {
+    pub id: Id,
+    pub edge: EdgePair,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<Expect>,
+}
+
+/// An edge, by its two faces.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct EdgeRef {
+    pub edge: EdgePair,
+}
+
+/// A face or an edge, by name.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum FaceOrEdge {
+    Face(FaceRef),
+    Edge(EdgeRef),
+}
+
+impl<'de> Deserialize<'de> for FaceOrEdge {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = keyed(deserializer)?;
+        if value.get("face").is_some() {
+            from_keyed(value).map(Self::Face)
+        } else if value.get("edge").is_some() {
+            from_keyed(value).map(Self::Edge)
+        } else {
+            Err(de::Error::custom(
+                "a reference is {\"face\": \"<face name>\"} or {\"edge\": [\"<face>\", \"<face>\"]}",
+            ))
+        }
+    }
+}
+
+impl JsonSchema for FaceOrEdge {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> Cow<'static, str> {
+        "face_or_edge".into()
+    }
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let face = generator.subschema_for::<FaceRef>();
+        let edge = generator.subschema_for::<EdgeRef>();
+        json_schema!({ "oneOf": [face, edge] })
+    }
+}
+
+/// One of the three base axes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[schemars(inline)]
+pub enum BaseAxis {
+    X,
+    Y,
+    Z,
+}
+
+/// True for `sketch.line`: a sketch id and a line id.
+pub fn is_sketch_line(text: &str) -> bool {
+    text.split_once('.')
+        .is_some_and(|(sketch, line)| is_id(sketch) && is_id(line))
+}
+
+/// A line of a sketch, as `sketch.line`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct SketchLine(String);
+
+impl<'de> Deserialize<'de> for SketchLine {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        if is_sketch_line(&text) {
+            Ok(Self(text))
+        } else {
+            Err(de::Error::custom(format!(
+                "{text:?} is not a sketch line: a sketch id, a dot and a line id"
+            )))
+        }
+    }
+}
+
+impl JsonSchema for SketchLine {
+    fn inline_schema() -> bool {
+        true
+    }
+    fn schema_name() -> Cow<'static, str> {
+        "sketch_line".into()
+    }
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": "string", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$" })
+    }
+}
+
+/// A base axis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct OnAxis {
+    pub axis: BaseAxis,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverse: Option<bool>,
+}
+
+/// An axis along an edge.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct OnEdge {
+    pub edge: EdgePair,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverse: Option<bool>,
+}
+
+/// An axis along a sketch line.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct OnSketchLine {
+    pub sketch_line: SketchLine,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reverse: Option<bool>,
+}
+
+/// An axis or a direction: a base axis, an edge or a sketch line, each
+/// optionally reversed (Appendix B, section 5.2).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum AxisRef {
+    Axis(OnAxis),
+    Edge(OnEdge),
+    SketchLine(OnSketchLine),
+}
+
+impl<'de> Deserialize<'de> for AxisRef {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = keyed(deserializer)?;
+        if value.get("axis").is_some() {
+            from_keyed(value).map(Self::Axis)
+        } else if value.get("edge").is_some() {
+            from_keyed(value).map(Self::Edge)
+        } else if value.get("sketch_line").is_some() {
+            from_keyed(value).map(Self::SketchLine)
+        } else {
+            Err(de::Error::custom(
+                "an axis is {\"axis\": \"X\" | \"Y\" | \"Z\"}, {\"edge\": [...]} or \
+                 {\"sketch_line\": \"sketch.line\"}",
+            ))
+        }
+    }
+}
+
+impl JsonSchema for AxisRef {
+    fn schema_name() -> Cow<'static, str> {
+        "axis_ref".into()
+    }
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let axis = generator.subschema_for::<OnAxis>();
+        let edge = generator.subschema_for::<OnEdge>();
+        let line = generator.subschema_for::<OnSketchLine>();
+        json_schema!({ "oneOf": [axis, edge, line] })
+    }
+}
+
+/// Read an object whole, to choose its form by the keys it has.
+fn keyed<'de, D: Deserializer<'de>>(deserializer: D) -> Result<serde_json::Value, D::Error> {
+    let map = serde_json::Map::deserialize(deserializer)?;
+    Ok(serde_json::Value::Object(map))
+}
+
+/// Read a chosen form from an object read by [`keyed`]. The error keeps the
+/// inner field's path in its message.
+fn from_keyed<T: for<'a> Deserialize<'a>, E: de::Error>(value: serde_json::Value) -> Result<T, E> {
+    serde_path_to_error::deserialize(value).map_err(|err| {
+        let path = err.path().to_string();
+        if path == "." {
+            E::custom(err.inner())
+        } else {
+            E::custom(format!("{path}: {}", err.inner()))
+        }
+    })
+}
+
+/// A straight line.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Line {
+    pub from_mm: Point,
+    pub to_mm: Point,
+}
+
+/// An arc through three points.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Arc {
+    pub from_mm: Point,
+    pub through_mm: Point,
+    pub to_mm: Point,
+}
+
+/// A circle by its centre and diameter.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Circle {
+    pub centre_mm: Point,
+    pub d_mm: PositiveLength,
+}
+
+/// A point, such as a hole centre.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct SketchPoint {
+    pub at_mm: Point,
+}
+
+/// The geometry of a sketch entity: exactly one of these.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shape {
+    Line(Line),
+    Arc(Arc),
+    Circle(Circle),
+    Point(SketchPoint),
+}
+
+/// A sketch entity: an id that names the faces made from it, and exactly
+/// one shape (Appendix B, section 4.2).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Entity {
+    pub id: Id,
+    #[serde(flatten)]
+    pub shape: Shape,
+}
+
+impl<'de> Deserialize<'de> for Entity {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let serde_json::Value::Object(mut map) = keyed(deserializer)? else {
+            return Err(de::Error::custom("an entity is an object"));
+        };
+        let id: Id = match map.remove("id") {
+            Some(id) => {
+                from_keyed(id).map_err(|e: D::Error| de::Error::custom(format!("id: {e}")))?
+            }
+            None => return Err(de::Error::custom("missing field `id`")),
+        };
+        let mut shapes = map.into_iter();
+        let (Some((kind, value)), None) = (shapes.next(), shapes.next()) else {
+            return Err(de::Error::custom(
+                "an entity has an id and exactly one of line, arc, circle or point",
+            ));
+        };
+        let in_kind = |e: D::Error| de::Error::custom(format!("{kind}: {e}"));
+        let shape = match kind.as_str() {
+            "line" => Shape::Line(from_keyed(value).map_err(in_kind)?),
+            "arc" => Shape::Arc(from_keyed(value).map_err(in_kind)?),
+            "circle" => Shape::Circle(from_keyed(value).map_err(in_kind)?),
+            "point" => Shape::Point(from_keyed(value).map_err(in_kind)?),
+            other => {
+                return Err(de::Error::custom(format!(
+                    "unknown field `{other}`: an entity is a line, arc, circle or point"
+                )));
+            }
+        };
+        Ok(Self { id, shape })
+    }
+}
+
+impl JsonSchema for Entity {
+    fn schema_name() -> Cow<'static, str> {
+        "entity".into()
+    }
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let id = generator.subschema_for::<Id>();
+        let line = generator.subschema_for::<Line>();
+        let arc = generator.subschema_for::<Arc>();
+        let circle = generator.subschema_for::<Circle>();
+        let point = generator.subschema_for::<SketchPoint>();
+        json_schema!({
+            "type": "object",
+            "required": ["id"],
+            "minProperties": 2,
+            "maxProperties": 2,
+            "additionalProperties": false,
+            "properties": { "id": id, "line": line, "arc": arc, "circle": circle, "point": point }
+        })
+    }
+}
+
 /// Why a feature exists, in one sentence. The core stores it in
 /// `intent.jsonl` (F-207).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -584,6 +1038,82 @@ mod tests {
         let err = read::<PlaneRef>(json!({"axis": "X"})).unwrap_err();
         assert!(err.contains("a plane is"), "{err}");
         assert!(read::<PlaneRef>(json!({"plane": "XY", "face": "a.b"})).is_err());
+    }
+
+    #[test]
+    fn text_and_lists_keep_their_bounds() {
+        assert!(read::<Text<3, 5>>(json!("abc")).is_ok());
+        assert!(
+            read::<Text<3, 5>>(json!("ab"))
+                .unwrap_err()
+                .contains("at least 3")
+        );
+        assert!(
+            read::<Text<3, 5>>(json!("abcdef"))
+                .unwrap_err()
+                .contains("at most 5")
+        );
+        assert!(read::<List<u32, 1, 2>>(json!([1])).is_ok());
+        assert!(
+            read::<List<u32, 1, 2>>(json!([]))
+                .unwrap_err()
+                .contains("at least 1")
+        );
+        assert!(
+            read::<List<u32, 1, 2>>(json!([1, 2, 3]))
+                .unwrap_err()
+                .contains("at most 2")
+        );
+        assert!(read::<Percent>(json!(55.5)).is_ok());
+        assert!(read::<Percent>(json!(100.5)).is_err());
+    }
+
+    #[test]
+    fn entities_have_an_id_and_one_shape() {
+        let circle = read::<Entity>(json!({"id": "c", "circle": {"centre_mm": [0, 0], "d_mm": 3}}));
+        assert!(matches!(circle.unwrap().shape, Shape::Circle(_)));
+        let err = read::<Entity>(json!({"id": "c"})).unwrap_err();
+        assert!(
+            err.contains("exactly one of line, arc, circle or point"),
+            "{err}"
+        );
+        let err = read::<Entity>(json!({"id": "c", "spline": {}})).unwrap_err();
+        assert!(err.contains("unknown field `spline`"), "{err}");
+        let err = read::<Entity>(json!({"circle": {"centre_mm": [0, 0], "d_mm": 3}})).unwrap_err();
+        assert!(err.contains("missing field `id`"), "{err}");
+        // The inner path is in the message.
+        let err = read::<Entity>(json!({"id": "c", "line": {"from_mm": [0, 0], "to_mm": [1]}}))
+            .unwrap_err();
+        assert!(err.starts_with("line: to_mm"), "{err}");
+        // An entity writes itself back in the same form.
+        let input =
+            json!({"id": "l", "line": {"from_mm": [0.0, 0.0], "to_mm": [1.0, {"expr": "w"}]}});
+        let entity: Entity = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&entity).unwrap(), input);
+    }
+
+    #[test]
+    fn axes_name_their_three_forms() {
+        assert!(matches!(
+            read::<AxisRef>(json!({"axis": "Z"})).unwrap(),
+            AxisRef::Axis(_)
+        ));
+        assert!(matches!(
+            read::<AxisRef>(json!({"edge": ["a.b", "c.d"], "reverse": true})).unwrap(),
+            AxisRef::Edge(_)
+        ));
+        assert!(matches!(
+            read::<AxisRef>(json!({"sketch_line": "s.l"})).unwrap(),
+            AxisRef::SketchLine(_)
+        ));
+        let err = read::<AxisRef>(json!({"plane": "XY"})).unwrap_err();
+        assert!(err.contains("an axis is"), "{err}");
+        assert!(read::<AxisRef>(json!({"sketch_line": "s"})).is_err());
+        assert!(
+            is_sketch_line("rail_sketch.r_in")
+                && !is_sketch_line("rail_sketch.")
+                && !is_sketch_line("a.b.c")
+        );
     }
 
     #[test]

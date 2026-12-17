@@ -323,3 +323,378 @@ fn every_error_code_is_documented() {
         );
     }
 }
+
+/// The same agreement for the other tools of Appendix A: bounded lists and
+/// text, sketch entities, axes, pattern layouts, edits.
+#[test]
+fn the_schema_and_the_rust_checks_agree_on_every_tool() {
+    use serde_json::json;
+    let registry = Registry::new();
+    let generated = catalogue::generate(&registry);
+    let sketch = |entities: Value, on: Value| json!({"part": "c", "id": "s", "intent": "A test sketch", "on": on, "entities": entities});
+    let revolve = |axis: Value| json!({"part": "h", "id": "b", "intent": "Hub body", "profile": "p", "axis": axis, "operation": "new"});
+    let pattern = |layout: Value| {
+        let mut input =
+            json!({"part": "c", "id": "v", "intent": "Vents in a row", "features": ["vent"]});
+        for (k, v) in layout.as_object().unwrap() {
+            input[k] = v.clone();
+        }
+        input
+    };
+    let xy = json!({"plane": "XY"});
+    let cases: Vec<(&str, Value, bool)> = vec![
+        ("ask_questions@1", json!({"questions": []}), false),
+        (
+            "ask_questions@1",
+            json!({"questions": [{"question": "Which motor?", "default": "3650"}]}),
+            true,
+        ),
+        (
+            "ask_questions@1",
+            json!({"questions": [{"question": "Why?", "default": "x"}]}),
+            false,
+        ),
+        (
+            "ask_questions@1",
+            json!({"questions": [{"question": "Which motor?", "default": ""}]}),
+            false,
+        ),
+        (
+            "ask_questions@1",
+            json!({"questions": [{"question": "Which motor?", "default": "a", "options": ["a", "b", "c", "d", "e", "f"]}]}),
+            false,
+        ),
+        (
+            "ask_questions@1",
+            json!({"questions": [
+                {"question": "Which motor?", "default": "a"},
+                {"question": "Which servo?", "default": "b"},
+                {"question": "Which wheel?", "default": "c"},
+                {"question": "Which tyre?", "default": "d"}
+            ]}),
+            false,
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": []}),
+            false,
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["ab"], "assertions": [{"id": "a", "kind": "size"}]}),
+            false,
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "weight"}]}),
+            false,
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "hole", "ref": "floor.end", "size": "M3"}]}),
+            true,
+        ),
+        (
+            "submit_plan@1",
+            json!({"summary": "x".repeat(501), "steps": ["Floor"], "assertions": [{"id": "a", "kind": "size"}]}),
+            false,
+        ),
+        (
+            "mass_properties@1",
+            json!({"part": "chassis", "infill_pct": 100}),
+            true,
+        ),
+        (
+            "mass_properties@1",
+            json!({"part": "chassis", "infill_pct": 101}),
+            false,
+        ),
+        (
+            "mass_properties@1",
+            json!({"part": "chassis", "infill_pct": -1}),
+            false,
+        ),
+        (
+            "measure@1",
+            json!({"part": "chassis", "what": "bbox"}),
+            true,
+        ),
+        (
+            "measure@1",
+            json!({"part": "c", "what": "distance", "refs": [{"face": "a.b"}, {"edge": ["a.b", "c.d"]}]}),
+            true,
+        ),
+        (
+            "measure@1",
+            json!({"part": "c", "what": "area", "refs": [{"face": "a.b"}, {"face": "a.c"}, {"face": "a.d"}]}),
+            false,
+        ),
+        (
+            "measure@1",
+            json!({"part": "c", "what": "area", "refs": [{"edge": ["a.b"]}]}),
+            false,
+        ),
+        ("measure@1", json!({"part": "c", "what": "volume"}), false),
+        (
+            "find_faces@1",
+            json!({"part": "c", "normal": "+Z", "role": "end"}),
+            true,
+        ),
+        ("find_faces@1", json!({"part": "c", "normal": "Z"}), false),
+        ("find_faces@1", json!({"part": "c", "role": "End"}), false),
+        (
+            "find_faces@1",
+            json!({"part": "c", "near_mm": [1, 2]}),
+            false,
+        ),
+        (
+            "find_faces@1",
+            json!({"part": "c", "near_mm": [1, 2, {"expr": "h"}]}),
+            true,
+        ),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "circle": {"centre_mm": [0, 0], "d_mm": 5}}]),
+                xy.clone(),
+            ),
+            true,
+        ),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "circle": {"centre_mm": [0, 0], "d_mm": 0}}]),
+                xy.clone(),
+            ),
+            false,
+        ),
+        (
+            "add_sketch@1",
+            sketch(json!([{"id": "a"}]), xy.clone()),
+            false,
+        ),
+        ("add_sketch@1", sketch(json!([]), xy.clone()), false),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "point": {"at_mm": [0, 0]}, "line": {"from_mm": [0, 0], "to_mm": [1, 1]}}]),
+                xy.clone(),
+            ),
+            false,
+        ),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "point": {"at_mm": [0, 0]}}]),
+                json!({"plane": "XW"}),
+            ),
+            false,
+        ),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "arc": {"from_mm": [0, 0], "through_mm": [1, 1], "to_mm": [2, 0]}}]),
+                json!({"face": "floor.end", "expect": "one"}),
+            ),
+            true,
+        ),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "point": {"at_mm": [0, 0]}}]),
+                json!({"plane": "XY", "offset_mm": -2}),
+            ),
+            true,
+        ),
+        (
+            "add_revolve@1",
+            revolve(json!({"sketch_line": "p.axis", "reverse": true})),
+            true,
+        ),
+        (
+            "add_revolve@1",
+            revolve(json!({"sketch_line": "axis"})),
+            false,
+        ),
+        (
+            "add_revolve@1",
+            revolve(json!({"edge": ["a.b", "c.d"]})),
+            true,
+        ),
+        ("add_revolve@1", revolve(json!({"axis": "W"})), false),
+        (
+            "add_revolve@1",
+            revolve(json!({"axis": "Z", "edge": ["a.b", "c.d"]})),
+            false,
+        ),
+        (
+            "add_pattern@1",
+            pattern(json!({"polar": {"axis": {"axis": "Z"}, "count": 6}})),
+            true,
+        ),
+        ("add_pattern@1", pattern(json!({})), false),
+        (
+            "add_pattern@1",
+            pattern(json!({
+                "polar": {"axis": {"axis": "Z"}, "count": 6},
+                "linear": {"direction": {"axis": "X"}, "count": 2, "spacing_mm": 3}
+            })),
+            false,
+        ),
+        (
+            "add_pattern@1",
+            pattern(json!({"linear": {"direction": {"axis": "X"}, "count": 0, "spacing_mm": 3}})),
+            false,
+        ),
+        (
+            "add_pattern@1",
+            pattern(json!({"linear": {"direction": {"axis": "X"}, "count": 2.5, "spacing_mm": 3}})),
+            false,
+        ),
+        (
+            "add_pattern@1",
+            pattern(json!({"polar": {"axis": {"axis": "Z"}, "count": 4, "angle_deg": 0}})),
+            false,
+        ),
+        (
+            "add_fillet@1",
+            json!({"part": "c", "id": "r", "intent": "Round the nose", "edges": [], "radius_mm": 1}),
+            false,
+        ),
+        (
+            "add_fillet@1",
+            json!({"part": "c", "id": "r", "intent": "Round the nose", "edges": [{"id": "e", "edge": ["a.b", "c d"]}], "radius_mm": 1}),
+            false,
+        ),
+        (
+            "add_chamfer@1",
+            json!({"part": "c", "id": "r", "intent": "Lead-in chamfer",
+                   "edges": [{"id": "e", "edge": ["a.b", "c.d"], "expect": "all"}], "distance_mm": 0.4, "distance2_mm": 0.8}),
+            true,
+        ),
+        (
+            "add_shell@1",
+            json!({"part": "c", "id": "h", "intent": "Hollow box", "open": [{"face": "body.end"}], "thickness_mm": 2, "direction": "sideways"}),
+            false,
+        ),
+        (
+            "add_shell@1",
+            json!({"part": "c", "id": "h", "intent": "Hollow box", "open": [], "thickness_mm": 2}),
+            false,
+        ),
+        (
+            "add_mirror@1",
+            json!({"part": "c", "id": "m", "intent": "Left rail", "features": ["rail"], "plane": {"face": "a.b"}}),
+            true,
+        ),
+        (
+            "add_mirror@1",
+            json!({"part": "c", "id": "m", "intent": "Left rail", "features": ["rail"], "plane": {}}),
+            false,
+        ),
+        (
+            "set_feature@1",
+            json!({"part": "c", "id": "floor", "set": {"distance_mm": 3.5}}),
+            true,
+        ),
+        (
+            "set_feature@1",
+            json!({"part": "c", "id": "floor", "suppressed": true}),
+            true,
+        ),
+        (
+            "set_feature@1",
+            json!({"part": "c", "id": "floor", "set": {}}),
+            false,
+        ),
+        (
+            "set_feature@1",
+            json!({"part": "c", "id": "floor", "move_after": "start"}),
+            true,
+        ),
+        (
+            "edit_sketch@1",
+            json!({"part": "c", "id": "s", "delete": ["a"]}),
+            true,
+        ),
+        (
+            "edit_sketch@1",
+            json!({"part": "c", "id": "s", "upsert": [{"id": "a", "point": {"at_mm": [1, 1]}}]}),
+            true,
+        ),
+        ("export@1", json!({"part": "c", "format": "3mf"}), true),
+        ("export@1", json!({"part": "c", "format": "obj"}), false),
+        (
+            "check_printability@1",
+            json!({"part": "c", "checks": ["overhang"], "orientation": "best"}),
+            true,
+        ),
+        (
+            "check_printability@1",
+            json!({"part": "c", "checks": ["colour"]}),
+            false,
+        ),
+    ];
+    for (id, input, valid) in cases {
+        let schema = validator(&input_document(&generated, id).unwrap());
+        let by_schema = schema.is_valid(&input);
+        let by_rust = registry.check(&Context::user(), id, &input);
+        assert_eq!(by_schema, valid, "schema, {id}: {input}");
+        assert_eq!(by_rust.is_ok(), valid, "rust, {id}: {input} -> {by_rust:?}");
+    }
+}
+
+/// The rules across fields that a schema cannot say: Rust refuses these
+/// although the schema lets them through. Each is listed so the difference
+/// is deliberate.
+#[test]
+fn rules_only_rust_can_check() {
+    use serde_json::json;
+    let registry = Registry::new();
+    let cases: Vec<(&str, Value, &str)> = vec![
+        (
+            "add_hole@1",
+            json!({"part": "c", "id": "h", "intent": "Two inserts", "on": {"face": "a.b"},
+                   "at": [{"id": "a", "at_mm": [0, 0]}, {"id": "a", "at_mm": [1, 0]}], "kind": "heat_insert", "size": "M3"}),
+            "at[1].id",
+        ),
+        (
+            "add_sketch@1",
+            json!({"part": "c", "id": "s", "intent": "A test sketch", "on": {"plane": "XY"},
+                   "entities": [{"id": "a", "point": {"at_mm": [0, 0]}}, {"id": "a", "point": {"at_mm": [1, 0]}}]}),
+            "entities[1].id",
+        ),
+        (
+            "add_fillet@1",
+            json!({"part": "c", "id": "r", "intent": "Round two edges", "radius_mm": 1,
+                   "edges": [{"id": "e", "edge": ["a.b", "c.d"]}, {"id": "e", "edge": ["a.b", "c.e"]}]}),
+            "edges[1].id",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "size", "min_mm": 5, "max_mm": 4}]}),
+            "assertions[0].min_mm",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "size"}, {"id": "a", "kind": "checks_pass"}]}),
+            "assertions[1].id",
+        ),
+        ("set_feature@1", json!({"part": "c", "id": "floor"}), ""),
+        (
+            "set_feature@1",
+            json!({"part": "c", "id": "floor", "set": {"id": "base"}}),
+            "set.id",
+        ),
+        ("edit_sketch@1", json!({"part": "c", "id": "s"}), ""),
+        (
+            "edit_sketch@1",
+            json!({"part": "c", "id": "s", "upsert": [{"id": "a", "point": {"at_mm": [1, 1]}}], "delete": ["a"]}),
+            "delete[0]",
+        ),
+    ];
+    for (id, input, field) in cases {
+        let err = registry.check(&Context::user(), id, &input).unwrap_err();
+        assert_eq!(err.field.as_deref(), Some(field), "{id}: {input} -> {err}");
+    }
+}
