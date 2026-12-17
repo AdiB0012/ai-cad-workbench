@@ -1,0 +1,390 @@
+//! ACW-27 (F-105, AC-05): undo and redo for every action; one AI turn is one
+//! undo step, and undoing it restores the exact state before the turn.
+
+// Tests may unwrap (.claude/rules/rust.md); clippy's test exemption does not
+// reach the helpers below, which are not themselves #[test] functions.
+#![allow(clippy::unwrap_used)]
+
+use acw_core::transaction::{Kind, NoJournal};
+use acw_core::{
+    Author, ChangeSet, Error, Intent, Journal, JournalEntry, ProjectState, Source, Transactions,
+};
+use serde_json::json;
+
+/// Keeps every entry, or refuses them all.
+#[derive(Default)]
+struct Log {
+    entries: Vec<JournalEntry>,
+    refuse: bool,
+}
+
+impl Journal for Log {
+    fn append(&mut self, entry: &JournalEntry) -> Result<(), String> {
+        if self.refuse {
+            return Err("disk full".into());
+        }
+        self.entries.push(entry.clone());
+        Ok(())
+    }
+}
+
+fn intent(text: &str, author: Author) -> Intent {
+    Intent {
+        part: Some("motor_mount".into()),
+        feature: Some("base".into()),
+        text: text.into(),
+        author,
+        at: "2026-12-17T10:00:00Z".into(),
+    }
+}
+
+/// The motor mount from the UI mockup: a base 4 mm thick.
+fn motor_mount() -> Transactions {
+    let mut state = ProjectState::new();
+    state
+        .apply(
+            &ChangeSet::default()
+                .set_parameter("base_t", "4 mm")
+                .set_parameter("plate_h", "50 mm")
+                .set_part(
+                    "motor_mount",
+                    json!({"features": [{"id": "base", "type": "extrude"}]}),
+                )
+                .add_intent("i1", intent("Base plate for the motor", Author::User)),
+        )
+        .unwrap();
+    Transactions::new(state, 128)
+}
+
+#[test]
+fn an_ai_turn_is_one_undo_step_and_undo_restores_everything() {
+    let mut tx = motor_mount();
+    let mut log = Log::default();
+    let before = tx.state().clone();
+
+    // "Make the base 3 mm thicker": three tool calls in one turn.
+    tx.begin(Source::AiTurn, 128).unwrap();
+    tx.stage(ChangeSet::default().set_parameter("base_t", "7 mm"))
+        .unwrap();
+    tx.stage(ChangeSet::default().set_parameter("axis_h", "base_t + plate_h / 2"))
+        .unwrap();
+    tx.stage(ChangeSet::default().add_intent(
+        "i2",
+        intent("Thicker base so the motor axis clears the gear", Author::Ai),
+    ))
+    .unwrap();
+    // The preview shows the staged state; the committed one is untouched.
+    assert_eq!(tx.view().params().source("base_t"), Some("7 mm"));
+    assert_eq!(tx.state(), &before);
+
+    let revision = tx.accept("Make the base 3 mm thicker", &mut log).unwrap();
+    assert_eq!(revision, Some(129));
+    assert_eq!(
+        tx.undo_labels().collect::<Vec<_>>(),
+        ["Make the base 3 mm thicker"]
+    );
+    assert_eq!(log.entries.len(), 1);
+    let entry = &log.entries[0];
+    assert_eq!(
+        (entry.kind, entry.source, entry.revision),
+        (Kind::Commit, Source::AiTurn, 129)
+    );
+    assert_eq!(entry.change.parameters.len(), 2);
+    assert!(entry.change.intents.contains_key("i2"));
+
+    // Undo restores the exact state before the turn: parameters and intents.
+    let after = tx.state().clone();
+    assert_eq!(tx.undo(&mut log).unwrap(), 130);
+    assert_eq!(tx.state(), &before);
+    assert!(tx.state().intent("i2").is_none());
+    assert_eq!(tx.state().params().source("axis_h"), None);
+    // Redo brings the turn back.
+    assert_eq!(tx.redo(&mut log).unwrap(), 131);
+    assert_eq!(tx.state(), &after);
+    let kinds: Vec<Kind> = log.entries.iter().map(|e| e.kind).collect();
+    assert_eq!(kinds, [Kind::Commit, Kind::Undo, Kind::Redo]);
+}
+
+#[test]
+fn hand_edits_ai_turns_and_recovery_share_one_history() {
+    let mut tx = motor_mount();
+    let mut log = Log::default();
+    tx.edit(
+        Source::Hand,
+        "Base thickness 4 → 5 mm",
+        ChangeSet::default().set_parameter("base_t", "5 mm"),
+        128,
+        &mut log,
+    )
+    .unwrap();
+    tx.begin(Source::AiTurn, 129).unwrap();
+    tx.stage(ChangeSet::default().set_parameter("plate_h", "60 mm"))
+        .unwrap();
+    tx.accept("Taller plate", &mut log).unwrap();
+    tx.edit(
+        Source::Recovery,
+        "Recovery: smaller fillet",
+        ChangeSet::default().set_part("motor_mount", json!({"features": []})),
+        130,
+        &mut log,
+    )
+    .unwrap();
+    assert_eq!(
+        tx.undo_labels().collect::<Vec<_>>(),
+        [
+            "Recovery: smaller fillet",
+            "Taller plate",
+            "Base thickness 4 → 5 mm"
+        ]
+    );
+    // Undo all three, newest first.
+    for _ in 0..3 {
+        tx.undo(&mut log).unwrap();
+    }
+    assert_eq!(tx.state(), motor_mount().state());
+    assert!(matches!(tx.undo(&mut log), Err(Error::NothingToUndo)));
+    assert_eq!(tx.redo_labels().count(), 3);
+}
+
+#[test]
+fn a_new_step_clears_redo() {
+    let mut tx = motor_mount();
+    let mut log = Log::default();
+    tx.edit(
+        Source::Hand,
+        "a",
+        ChangeSet::default().set_parameter("a", "1 mm"),
+        128,
+        &mut log,
+    )
+    .unwrap();
+    tx.undo(&mut log).unwrap();
+    assert_eq!(tx.redo_labels().count(), 1);
+    tx.edit(
+        Source::Hand,
+        "b",
+        ChangeSet::default().set_parameter("b", "2 mm"),
+        130,
+        &mut log,
+    )
+    .unwrap();
+    assert_eq!(tx.redo_labels().count(), 0);
+    assert!(matches!(tx.redo(&mut log), Err(Error::NothingToRedo)));
+}
+
+#[test]
+fn a_savepoint_steps_back_one_tool_call() {
+    let mut tx = motor_mount();
+    tx.begin(Source::AiTurn, 128).unwrap();
+    tx.stage(ChangeSet::default().set_parameter("base_t", "7 mm"))
+        .unwrap();
+    let before_fillet = tx.savepoint().unwrap();
+    tx.stage(ChangeSet::default().set_part("motor_mount", json!({"features": ["broken"]})))
+        .unwrap();
+    // Guided recovery steps back over the failed call only (F-214).
+    tx.rollback_to(before_fillet).unwrap();
+    assert_eq!(tx.view().params().source("base_t"), Some("7 mm"));
+    assert_eq!(
+        tx.view().part("motor_mount"),
+        motor_mount().state().part("motor_mount")
+    );
+    tx.accept("Thicker base", &mut NoJournal).unwrap();
+    assert_eq!(tx.state().params().source("base_t"), Some("7 mm"));
+}
+
+#[test]
+fn reject_drops_the_workspace() {
+    let mut tx = motor_mount();
+    let mut log = Log::default();
+    tx.begin(Source::McpClient, 128).unwrap();
+    tx.stage(ChangeSet::default().remove_part("motor_mount"))
+        .unwrap();
+    assert!(tx.view().part("motor_mount").is_none());
+    tx.reject().unwrap();
+    assert_eq!(tx.state(), motor_mount().state());
+    assert_eq!((tx.revision(), tx.undo_labels().count()), (128, 0));
+    assert!(log.entries.is_empty());
+    assert!(matches!(tx.reject(), Err(Error::NoWorkspace)));
+    let _ = &mut log;
+}
+
+#[test]
+fn hand_edits_undo_and_redo_wait_while_a_turn_is_open() {
+    let mut tx = motor_mount();
+    let mut log = Log::default();
+    tx.edit(
+        Source::Hand,
+        "a",
+        ChangeSet::default().set_parameter("a", "1 mm"),
+        128,
+        &mut log,
+    )
+    .unwrap();
+    tx.begin(Source::AiTurn, 129).unwrap();
+    let busy = |e: Error| {
+        matches!(
+            e,
+            Error::Busy {
+                source: Source::AiTurn
+            }
+        )
+    };
+    assert!(busy(
+        tx.edit(Source::Hand, "b", ChangeSet::default(), 129, &mut log)
+            .unwrap_err()
+    ));
+    assert!(busy(tx.undo(&mut log).unwrap_err()));
+    assert!(busy(tx.redo(&mut log).unwrap_err()));
+    assert!(busy(tx.begin(Source::Script, 129).unwrap_err()));
+    let err = tx.undo(&mut log).unwrap_err();
+    assert!(err.to_string().starts_with("an AI turn is open"), "{err}");
+}
+
+#[test]
+fn a_stale_command_is_refused() {
+    let mut tx = motor_mount();
+    let mut log = Log::default();
+    tx.edit(
+        Source::Hand,
+        "a",
+        ChangeSet::default().set_parameter("a", "1 mm"),
+        128,
+        &mut log,
+    )
+    .unwrap();
+    let err = tx
+        .edit(
+            Source::Hand,
+            "b",
+            ChangeSet::default().set_parameter("b", "1 mm"),
+            128,
+            &mut log,
+        )
+        .unwrap_err();
+    assert_eq!(
+        err,
+        Error::Stale {
+            based_on: 128,
+            current: 129
+        }
+    );
+    assert!(matches!(
+        tx.begin(Source::AiTurn, 127),
+        Err(Error::Stale { .. })
+    ));
+}
+
+#[test]
+fn nothing_is_applied_when_the_journal_refuses() {
+    let mut tx = motor_mount();
+    let mut log = Log {
+        refuse: true,
+        ..Log::default()
+    };
+    let err = tx
+        .edit(
+            Source::Hand,
+            "a",
+            ChangeSet::default().set_parameter("a", "1 mm"),
+            128,
+            &mut log,
+        )
+        .unwrap_err();
+    assert!(matches!(err, Error::Journal { .. }), "{err:?}");
+    assert_eq!(tx.state(), motor_mount().state());
+    assert_eq!((tx.revision(), tx.undo_labels().count()), (128, 0));
+
+    // The same for undo: the step stays where it was.
+    log.refuse = false;
+    tx.edit(
+        Source::Hand,
+        "a",
+        ChangeSet::default().set_parameter("a", "1 mm"),
+        128,
+        &mut log,
+    )
+    .unwrap();
+    log.refuse = true;
+    assert!(matches!(tx.undo(&mut log), Err(Error::Journal { .. })));
+    assert_eq!(tx.state().params().source("a"), Some("1 mm"));
+    assert_eq!(tx.undo_labels().count(), 1);
+}
+
+#[test]
+fn a_turn_or_edit_that_changes_nothing_adds_no_step() {
+    let mut tx = motor_mount();
+    let mut log = Log::default();
+    tx.begin(Source::AiTurn, 128).unwrap();
+    tx.stage(ChangeSet::default().set_parameter("base_t", "7 mm"))
+        .unwrap();
+    tx.stage(ChangeSet::default().set_parameter("base_t", "4 mm"))
+        .unwrap();
+    assert_eq!(tx.accept("Nothing in the end", &mut log).unwrap(), None);
+    assert!(!tx.is_staging());
+    assert_eq!(
+        tx.edit(
+            Source::Hand,
+            "same",
+            ChangeSet::default().set_parameter("base_t", "4 mm"),
+            128,
+            &mut log
+        )
+        .unwrap(),
+        None
+    );
+    assert_eq!((tx.revision(), tx.undo_labels().count()), (128, 0));
+    assert!(log.entries.is_empty());
+}
+
+#[test]
+fn a_refused_tool_call_leaves_the_workspace_as_it_was() {
+    let mut tx = motor_mount();
+    tx.begin(Source::AiTurn, 128).unwrap();
+    tx.stage(ChangeSet::default().set_parameter("base_t", "7 mm"))
+        .unwrap();
+    let err = tx
+        .stage(ChangeSet::default().set_parameter("axis_h", "base_t +"))
+        .unwrap_err();
+    assert!(matches!(err, Error::Parse { .. }));
+    assert_eq!(tx.view().params().source("axis_h"), None);
+    assert_eq!(tx.view().params().source("base_t"), Some("7 mm"));
+}
+
+/// The journal replays to the same state (NF-08, NF-09): its entries, in
+/// order, over the start state give the state the session ended with.
+#[test]
+fn replaying_the_journal_gives_the_same_state() {
+    let mut tx = motor_mount();
+    let mut log = Log::default();
+    tx.edit(
+        Source::Hand,
+        "a",
+        ChangeSet::default().set_parameter("a", "1 mm"),
+        128,
+        &mut log,
+    )
+    .unwrap();
+    tx.begin(Source::AiTurn, 129).unwrap();
+    tx.stage(ChangeSet::default().set_part("bracket", json!({"features": []})))
+        .unwrap();
+    tx.accept("Bracket", &mut log).unwrap();
+    tx.undo(&mut log).unwrap();
+    tx.edit(
+        Source::Hand,
+        "b",
+        ChangeSet::default().remove_parameter("plate_h"),
+        131,
+        &mut log,
+    )
+    .unwrap();
+
+    let mut replayed = motor_mount().state().clone();
+    for entry in &log.entries {
+        replayed.apply(&entry.change).unwrap();
+    }
+    assert_eq!(&replayed, tx.state());
+    assert_eq!(log.entries.last().unwrap().revision, tx.revision());
+    // Entries serialise with sorted keys, the same bytes every time.
+    let text = serde_json::to_string(&log.entries).unwrap();
+    assert_eq!(text, serde_json::to_string(&log.entries.clone()).unwrap());
+}

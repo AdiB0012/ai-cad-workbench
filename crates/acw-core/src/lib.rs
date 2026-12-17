@@ -10,13 +10,21 @@
 //! - [`expr`]: the expression language: parse, evaluate, list the names used.
 //! - [`params`]: a project's parameter set, evaluated in dependency order, and
 //!   the index of which features a parameter change rebuilds.
+//! - [`state`]: the project state in memory, and change sets with exact
+//!   inverses.
+//! - [`transaction`]: the one writer: the staged workspace, commits, and
+//!   undo and redo (F-105).
 
 pub mod error;
 pub mod expr;
 pub mod params;
+pub mod state;
+pub mod transaction;
 pub mod units;
 
 pub use error::Error;
 pub use expr::Expr;
 pub use params::{Evaluation, FeatureUses, ParameterSet};
+pub use state::{Author, ChangeSet, Intent, ProjectState};
+pub use transaction::{Journal, JournalEntry, Source, Transactions};
 pub use units::{Dimension, Quantity};
