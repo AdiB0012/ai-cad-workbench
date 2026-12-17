@@ -1,0 +1,161 @@
+# Appendix A – Tool catalogue
+
+Dec 17, 2026
+
+## Document information
+
+**Version.** 0.1, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+
+**Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
+
+**Not yet in.** Two inputs named on ACW-20 come later: the spike parts (ACW-14) and the list of tools the test prints show missing (ACW-15). Version 0.2 takes them in. The choice of the 20 full definitions may change then.
+
+**Files.**
+
+- `docs/appendix-a/tools-v1.json` holds the 20 full definitions and the other catalogue entries. Each full definition has an input schema, its measurements, its errors and an example.
+- `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
+
+From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.1
+
+| Area | Change |
+| --- | --- |
+| All | First draft, written after the R0 spike. Open points are in section 4. |
+
+## 1. What a tool is
+
+The contract is in `docs/architecture.md`, "Tool layer contract":
+
+- a tool has a `name@version`, a `group`, an `input` schema, an `effect`, a `risk` and an `executor`;
+- its result comes in one envelope;
+- it fails with one of the fixed error codes.
+
+This appendix adds the rules in section 2 and fills the catalogue in section 3.
+
+## 2. Rules this appendix adds
+
+### 2.1 Inputs
+
+- **Units in field names.** A length field ends in `_mm` and an angle in `_deg`, points included (`from_mm`, `at_mm`). A value is a number in that unit, or an expression with units such as `{"expr": "rail_h"}` (F-102, NF-21). The core writes it into the feature graph as a quantity with units under the name without the suffix: a `6` in `distance_mm` becomes `"distance": "6 mm"` (Appendix B, section 3). Integer fields are counts and are named as counts.
+- **Bounds.** A radius, distance, thickness, spacing, diameter or depth is above zero. An angle of a revolve or a polar pattern lies above 0 and at most 360 degrees. The schema checks numbers, and the core checks an expression's resolved value against the same bounds (`INVALID_INPUT`).
+- **What a feature tool takes.** A tool that adds a feature takes the part, the feature's `id`, and `intent`: one sentence on why the feature exists. The core stores the sentence in `intent.jsonl` and writes its id into the graph (F-207).
+- **References by name.** A reference is a face name or alias, an edge named by its two faces, a plane or an axis, as in Appendix B, section 5.2. A tool never takes a face index (F-106).
+- **No fit-critical numbers.** `add_hole` takes a kind and a size, and the rules engine takes the diameter from the part's fit table in `targets.lock`. For heat inserts, tapped holes, captive nuts and bearing seats it takes the depth too, and the tool refuses a `depth_mm`. Only a `plain` hole takes a diameter, and only `plain` and `clearance` holes take a depth (AD-04, AD-13, F-503). A tool like this is marked `fit_critical`.
+- **Edits keep the rules.** `set_feature` merges its `set` into the feature's current inputs and validates the result against the add tool's input schema. Every rule of the add tool holds for edits too.
+
+### 2.2 Results
+
+- **The envelope** is the architecture's: `ok`, `change`, `measure`, `warnings`, `affected`.
+- **Measurements.** Each definition fixes its `measure` fields, with their units in their names, so Verify can compare them with the plan's assertions (AD-18).
+- **Feature tools** report the part's volume and its change, the bounding box, and `faces_made`: the names the feature made. The agent refers to faces by those names in later calls.
+- **Fit-critical tools** report where their numbers came from (`fit_source`). They warn with `FIT_UNCALIBRATED` while the fit table is still a default (F-501).
+
+### 2.3 Phases and risk
+
+- **By phase.** Clarify and Plan offer only `read` tools, `ask_questions` and `submit_plan` among them. Act adds the `propose` and `io` tools (architecture, "Agent phases").
+- **`confirm`** tools wait for the user's click.
+- **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904). `start_print` (R2) stays out of reach (F-810).
+- **After outside text.** Once a turn has read text from outside, every `io` tool and every settings change needs a click. The tool gate enforces this, not the catalogue (NF-12).
+
+### 2.4 Not tools
+
+Undo, redo, accepting or rejecting a preview, and the stop button act on transactions, not on the model. They are core commands (F-105, F-205, F-209).
+
+### 2.5 What the R0 spike changed
+
+ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wrong there shaped these rules:
+
+| In ACW-13 | Here |
+| --- | --- |
+| The server ran free Python, and a failed script came back as text, not as an error | Every input is typed, and every error is one of the fixed codes |
+| The model picked a hole's diameter itself | A fit-critical size is never an input |
+| Faces had no stable names | Every reference is a name from Appendix B |
+| It offered 47 tools at once (spike notes on ACW-13) | Each phase offers only its own tools, and R1 has the 40 below |
+
+## 3. Catalogue
+
+"Full" marks the 20 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, the F-101 features a printed part needs, holes, checks and export. The others have one-line entries and get full definitions in a later version.
+
+### 3.1 Query
+
+| Tool | Full | Effect | Risk | Does | Requirements |
+| --- | --- | --- | --- | --- | --- |
+| `get_model_summary@1` | yes | read | safe | The compact model summary the agent works from: parts, feature trees with names, parameters, targets, open warnings (F-307). | F-307, F-110 |
+| `measure@1` | yes | read | safe | Exact measurements of named faces, edges or a whole part from the kernel, never from the mesh (F-109): size, distance, angle, radius, area. | F-109, F-201 |
+| `find_faces@1` | yes | read | safe | Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106). | F-106, F-110 |
+
+### 3.2 Analysis
+
+| Tool | Full | Effect | Risk | Does | Requirements |
+| --- | --- | --- | --- | --- | --- |
+| `mass_properties@1` | yes | read | safe | Volume, mass for the part's material and infill, centre of mass and inertia (F-600). Density comes from the material in targets.lock. | F-600, F-502 |
+
+### 3.3 Modeling
+
+| Tool | Full | Effect | Risk | Does | Requirements |
+| --- | --- | --- | --- | --- | --- |
+| `set_parameter@1` | yes | propose | safe | Create or change a named parameter with units, as a value or an expression (F-102). Every feature that uses it rebuilds. | F-102, F-107 |
+| `set_feature@1` | yes | propose | safe | Change inputs of an existing feature, suppress it or move it (F-107). Fields the call leaves out keep their value. | F-107 |
+| `add_sketch@1` | yes | propose | safe | A sketch on a base plane or a planar face, with lines, arcs, circles and points that each carry an id (Appendix B, 4.2). | F-101, F-106 |
+| `edit_sketch@1` | yes | propose | safe | Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id (Appendix B, 5.1 rule 1). | F-101, F-106, F-107 |
+| `add_extrude@1` | yes | propose | safe | Extrude a sketch's closed loops: a new body, or add, cut or intersect. distance_mm is the total length (Appendix B, 4.3). | F-101 |
+| `add_revolve@1` | yes | propose | safe | Revolve a sketch's closed loops about an axis with a sense (Appendix B, 5.2). | F-101 |
+| `add_fillet@1` | yes | propose | safe | Round edges named by the two faces they lie between. Each edge reference has an id that names its faces (Appendix B, 4.3). | F-101, F-106 |
+| `add_chamfer@1` | yes | propose | safe | Bevel edges named by their two faces, by one or two distances. On FDM parts a chamfer often replaces an overhanging fillet (F-505). | F-101, F-106 |
+| `add_shell@1` | yes | propose | safe | Hollow a body to a wall thickness, opening the named faces. Inner faces are named after the outer faces they offset. | F-101, F-504 |
+| `add_pattern@1` | yes | propose | safe | Repeat earlier features along a direction or around an axis. Copy i is named f[i]/<name> (Appendix B, 4.3). | F-101 |
+| `add_mirror@1` | yes | propose | safe | Mirror earlier features across a plane. The copy's names are f[1]/<name>. | F-101 |
+| `add_loft@1` |  | propose | safe | Loft through two or more sketches; sides are named after the first sketch's entities. | F-101 |
+| `add_sweep@1` |  | propose | safe | Sweep a sketch along a path sketch. | F-101 |
+| `add_boolean@1` |  | propose | safe | Add, cut or intersect a helper body into a body; the helper body is used up. | F-101 |
+| `delete_feature@1` |  | propose | safe | Remove a feature. References to its names fail loudly and start guided recovery. | F-107 |
+| `set_alias@1` |  | propose | safe | Give a face name a short alias, such as top. | F-106, F-110 |
+
+### 3.4 Manufacturing
+
+| Tool | Full | Effect | Risk | Does | Requirements |
+| --- | --- | --- | --- | --- | --- |
+| `add_hole@1` | yes | propose | safe | Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter from the part's fit table in targets.lock, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter. | F-503, F-501, F-101 |
+| `check_printability@1` | yes | read | safe | R1 print checks against the part's target: overhangs, minimum wall and smallest feature against the nozzle (F-504), and the fit in the usable build volume (F-802). | F-504, F-802, F-801 |
+| `add_pin@1` |  | propose | safe | A pin by size and fit class; sizes from targets.lock. | F-503 |
+| `add_snap_fit@1` |  | propose | safe | A cantilever snap fit; strain limits from the material. | F-503 |
+| `add_dovetail@1` |  | propose | safe | A dovetail joint by size and fit class. | F-503 |
+| `add_alignment_pin@1` |  | propose | safe | Alignment pin and socket pair by size and fit class. | F-503 |
+| `get_fit@1` |  | read | safe | What a hole kind and size, or a fit class, resolves to in the part's targets.lock, with its source. | F-501, F-503 |
+| `propose_fit_correction@1` |  | propose | safe | From the user's fit report, propose a fit-table change or a local change, and list the parts a table change affects. | F-904, F-501 |
+| `apply_calibration@1` |  | propose | confirm | Move the project to a newer fit table; lists the parts it changes. | F-501, AD-13 |
+
+### 3.5 Components
+
+| Tool | Full | Effect | Risk | Does | Requirements |
+| --- | --- | --- | --- | --- | --- |
+| `add_standard_part@1` |  | propose | safe | A screw, nut, heat insert, bearing or shaft from the built-in generators. | F-401 |
+
+### 3.6 Export
+
+| Tool | Full | Effect | Risk | Does | Requirements |
+| --- | --- | --- | --- | --- | --- |
+| `export@1` | yes | io | safe | Write a part as STEP, STL or 3MF to exports/ (F-702). The file name carries the part's version hash, so an export never overwrites another version (AD-14, F-209). | F-702, F-509 |
+| `export_slicer_3mf@1` |  | io | safe | A 3MF with plates, orientation, material and suggested settings for OrcaSlicer, Bambu Studio or PrusaSlicer. | F-509 |
+| `open_in_slicer@1` |  | io | confirm | Open the project's 3MF in the installed slicer. | F-509, section 4.8 |
+
+### 3.7 Project and agent flow
+
+| Tool | Full | Effect | Risk | Does | Requirements |
+| --- | --- | --- | --- | --- | --- |
+| `ask_questions@1` | yes | read | safe | Clarify phase: at most 3 focused questions, each with a proposed default. The turn ends and waits for the user (F-203). | F-203 |
+| `submit_plan@1` | yes | read | safe | Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval. | F-204 |
+| `create_part@1` |  | propose | safe | Add an empty part file, optionally with its own manufacturing target. | F-100, F-800 |
+| `set_target@1` |  | propose | confirm | Change the project's or a part's manufacturing target; every check runs again and the app lists what changed. | F-800, F-805 |
+| `record_print@1` |  | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
+| `report_fit@1` |  | propose | never_ai | The user reports for each hole, seat or joint: fits, too tight or too loose. | F-904 |
+| `delete_part@1` |  | propose | confirm | Remove a part file. | F-209 |
+
+## 4. Open points for the owner
+
+1. **Spike inputs.** ACW-14 and ACW-15 will show which tools are missing and which are used most. Version 0.2 revisits the catalogue and the 20 full definitions.
+2. **Pins, snap fits, dovetails and alignment pins** (F-503). Their inputs are defined after the first prints, together with their feature types in Appendix B.
+3. **Clarify and plan as tools.** This draft makes `ask_questions` and `submit_plan` tool calls, so every model reports them the same way, and Verify reads the plan's assertions as data. The assertion kinds follow the architecture's open question: size, hole, clearance, passed checks, fit in the build volume. The R1 evaluation tasks will show which are missing.
+4. **Export file names.** A name with the version hash never overwrites another version (F-209), but it is not easy to read. A readable name would need a confirmation before it overwrites.
+5. **Standard parts in R1** (F-401). They could be reference bodies inside a part, or wait for assemblies in R2.

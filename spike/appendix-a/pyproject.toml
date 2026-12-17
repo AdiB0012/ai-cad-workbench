@@ -1,0 +1,21 @@
+[project]
+name = "acw-spike-appendix-a"
+version = "0.0.0"
+description = "R0 (ACW-20): checks the tool definitions of Appendix A. Never shipped."
+requires-python = "==3.12.*"
+dependencies = [
+    "jsonschema==4.26.0",
+    "pytest==9.2.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["F", "I", "UP", "E", "W", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["check_tools"]
