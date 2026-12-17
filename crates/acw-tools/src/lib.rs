@@ -24,7 +24,7 @@ pub mod spec;
 pub mod tools;
 pub mod types;
 
-pub use command::{CommandPath, Diverged, Request, Sinks};
+pub use command::{CommandPath, Diverged, ReplayPolicy, Request, Sinks};
 pub use core_executor::CoreExecutor;
 pub use envelope::{Envelope, Outcome, Warning};
 pub use error::{ErrorCode, Fix, ToolError};

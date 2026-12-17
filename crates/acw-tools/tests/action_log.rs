@@ -11,7 +11,7 @@ use acw_core::{ChangeSet, ProjectState, Transactions};
 use acw_tools::log::{REDACTED, export, from_lines, to_line};
 use acw_tools::{
     ActionLog, Actor, CommandPath, Context, CoreExecutor, Event, FileActionLog, MemoryLog, Phase,
-    Registry, Request, Sinks,
+    Registry, ReplayPolicy, Request, Sinks,
 };
 use serde_json::{Value, json};
 
@@ -136,7 +136,7 @@ fn session(path: &mut CommandPath, log: &mut dyn ActionLog) {
 #[test]
 fn replaying_the_log_reproduces_the_model() {
     let dir = tempfile::tempdir().unwrap();
-    let mut file = FileActionLog::new(dir.path(), "2026-12-17T10:00:00Z");
+    let mut file = FileActionLog::create(dir.path(), "2026-12-17T10:00:00Z");
     let mut memory = MemoryLog::default();
     let mut path = start();
     session(
@@ -160,6 +160,7 @@ fn replaying_the_log_reproduces_the_model() {
     replayed
         .replay(
             &events,
+            ReplayPolicy::default(),
             &mut Sinks {
                 journal: &mut NoJournal,
                 log: &mut again,
@@ -189,6 +190,7 @@ fn a_log_that_no_longer_matches_is_caught_where_it_diverges() {
     let err = start()
         .replay(
             &events,
+            ReplayPolicy::default(),
             &mut Sinks {
                 journal: &mut NoJournal,
                 log: &mut MemoryLog::default(),
@@ -196,7 +198,7 @@ fn a_log_that_no_longer_matches_is_caught_where_it_diverges() {
         )
         .unwrap_err();
     assert_eq!(err.index, 1);
-    assert!(err.message.contains("fails now"), "{}", err.message);
+    assert!(err.message.contains("ok, error differ"), "{}", err.message);
 }
 
 /// The log names the tool's version, so it replays only on the version
@@ -223,13 +225,22 @@ fn secrets_never_reach_the_log() {
         input: json!({
             "name": "a", "value": "1 mm",
             "api_key": "abc123", "nested": {"Access_Code": "12345678"},
-            "note": "Bearer eyJhbGciOi", "list": ["sk-ant-xyz", "fine"]
+            "note": "Bearer eyJhbGciOiJIUzI1NiJ9xyz",
+            "list": ["sk-ant-api03-ZZZZZZZZZZZZZZZZZZZZ", "fine"]
         }),
         confirmed: false,
         result: json!({ "ok": false, "headers": { "Authorization": "Bearer t" } }),
     };
     let line = to_line(&event);
-    for secret in ["abc123", "12345678", "eyJhbGciOi", "sk-ant-xyz", "Bearer t"] {
+    // Real keys are long; the patterns need that length, so a short name
+    // such as sk_plate is never taken for one (see redaction_keeps_what_replay_needs).
+    for secret in [
+        "abc123",
+        "12345678",
+        "eyJhbGciOiJIUzI1NiJ9xyz",
+        "sk-ant-api03",
+        "Bearer t",
+    ] {
         assert!(!line.contains(secret), "{secret} in {line}");
     }
     assert!(line.contains(REDACTED));
@@ -254,16 +265,297 @@ fn a_torn_line_is_left_out_and_a_broken_one_named() {
 }
 
 #[test]
-fn the_session_name_is_always_a_plain_file_name() {
+fn every_session_gets_a_file_of_its_own() {
     let dir = tempfile::tempdir().unwrap();
-    let log = FileActionLog::new(dir.path(), "../../etc/passwd");
-    assert_eq!(log.path().parent().unwrap(), dir.path().join("logs/agent"));
-    assert_eq!(log.path().file_name().unwrap(), "------etc-passwd.jsonl");
-    let log = FileActionLog::new(dir.path(), "2026-12-17T10:00:00Z");
+    let agent = dir.path().join("logs/agent");
+    let name = |session: &str| {
+        let log = FileActionLog::create(dir.path(), session);
+        assert_eq!(log.path().parent().unwrap(), agent);
+        log.path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    };
+    // No traversal, and no two names in one file.
+    assert!(!name("../../etc/passwd").contains('/'));
+    assert_ne!(name("a/b"), name("a-b"));
+    assert_ne!(name("Sitzung ä"), name("Sitzung ö"));
+    // A long name is cut and tagged with a hash, and still writable.
+    let long = "x".repeat(400);
+    let mut log = FileActionLog::create(dir.path(), &long);
+    assert!(log.path().file_name().unwrap().len() < 120);
+    log.record(&Event::Reject {
+        at: at(1),
+        by: Actor::User,
+    });
+    assert!(log.last_error.is_none(), "{:?}", log.last_error);
+    // A name already taken gets a file of its own.
+    let first = FileActionLog::create(dir.path(), &long);
+    assert_ne!(first.path(), log.path());
+}
+
+/// After a crash in the middle of a line, the next write cuts the torn
+/// tail first, so the log stays readable.
+#[test]
+fn a_torn_tail_is_cut_before_the_next_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut log = FileActionLog::create(dir.path(), "s");
+    log.record(&Event::Reject {
+        at: at(1),
+        by: Actor::User,
+    });
+    let path = log.path().to_path_buf();
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str("{\"schema_version\":1,\"event\":\"rej");
+    std::fs::write(&path, text).unwrap();
+
+    let mut again = FileActionLog::open(&path);
+    again.record(&Event::Reject {
+        at: at(2),
+        by: Actor::User,
+    });
+    let events = again.read().unwrap();
     assert_eq!(
-        log.path().file_name().unwrap(),
-        "2026-12-17T10-00-00Z.jsonl"
+        events,
+        [
+            Event::Reject {
+                at: at(1),
+                by: Actor::User
+            },
+            Event::Reject {
+                at: at(2),
+                by: Actor::User
+            },
+        ]
     );
+}
+
+/// Redaction never touches what a replay needs: a parameter whose name
+/// starts like a key prefix replays from the file.
+#[test]
+fn redaction_keeps_what_replay_needs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut file = FileActionLog::create(dir.path(), "s");
+    let mut path = start();
+    let input = param("sk_plate", "3 mm");
+    let t = at(1);
+    let envelope = path.hand(
+        Request {
+            tool: "set_parameter",
+            input: &input,
+            confirmation: None,
+            at: &t,
+        },
+        "Skid plate",
+        128,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut file,
+        },
+    );
+    assert!(envelope.ok);
+    let events = file.read().unwrap();
+    let mut replayed = start();
+    replayed
+        .replay(
+            &events,
+            ReplayPolicy::default(),
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        )
+        .unwrap();
+    assert_eq!(replayed.transactions().state(), path.transactions().state());
+}
+
+/// NF-13: secrets in other key spellings, inside longer strings, in error
+/// messages that quote an input, and in labels never reach the file.
+#[test]
+fn secrets_are_found_wherever_they_hide() {
+    let token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    let mut path = start();
+    let mut log = MemoryLog::default();
+    // A model pastes a key as a parameter name: refused, and the error
+    // message quotes it.
+    let input = json!({ "name": token, "value": "3 mm" });
+    let t = at(1);
+    let label = format!("set with {token}");
+    path.hand(
+        Request {
+            tool: "set_parameter",
+            input: &input,
+            confirmation: None,
+            at: &t,
+        },
+        &label,
+        128,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut log,
+        },
+    );
+    let line = to_line(&log.events[0]);
+    assert!(!line.contains(token), "{line}");
+    assert!(
+        line.contains("is not an id") || line.contains(REDACTED),
+        "{line}"
+    );
+
+    let event = Event::Call {
+        at: at(2),
+        actor: Actor::McpClient,
+        phase: None,
+        read_outside_text: false,
+        tool: "set_parameter@1".into(),
+        input: json!({
+            "x-api-key": "k1", "access-code": "k2", "accesscode": "k3", "pw": "k4",
+            "note": "use bearer eyJhbGciOiJIUzI1NiJ9.payload now",
+            "text": "the key sk-ant-api03-AAAAAAAAAAAAAAAAAAAA was pasted",
+            "plain": "load bearer plate", "id": "sk_plate"
+        }),
+        confirmed: false,
+        result: json!({ "ok": false }),
+    };
+    let line = to_line(&event);
+    for secret in [
+        "\"k1\"",
+        "\"k2\"",
+        "\"k3\"",
+        "\"k4\"",
+        "eyJhbGciOiJIUzI1NiJ9",
+        "sk-ant-api03",
+    ] {
+        assert!(!line.contains(secret), "{secret} in {line}");
+    }
+    assert!(line.contains("load bearer plate"), "{line}");
+    assert!(line.contains("\"sk_plate\""), "{line}");
+    assert!(line.contains("the key [redacted] was pasted"), "{line}");
+}
+
+/// A call whose input held a secret cannot be replayed exactly: replay
+/// says so instead of running it with the placeholder.
+#[test]
+fn a_redacted_input_stops_the_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut file = FileActionLog::create(dir.path(), "s");
+    let mut path = start();
+    let input = json!({ "name": "note", "value": "3 mm", "intent": "key sk-ant-api03-AAAAAAAAAAAAAAAAAAAA" });
+    let t = at(1);
+    path.hand(
+        Request {
+            tool: "set_parameter",
+            input: &input,
+            confirmation: None,
+            at: &t,
+        },
+        "Note",
+        128,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut file,
+        },
+    );
+    let err = start()
+        .replay(
+            &file.read().unwrap(),
+            ReplayPolicy::default(),
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.index, 0);
+    assert!(err.message.contains("held a secret"), "{}", err.message);
+}
+
+/// A replay compares the whole result, measurements included.
+#[test]
+fn a_changed_measurement_is_a_divergence() {
+    let mut memory = MemoryLog::default();
+    session(&mut start(), &mut memory);
+    let mut events = memory.events.clone();
+    if let Event::Edit { result, .. } = &mut events[0] {
+        result["measure"]["value_resolved"] = json!(6.0);
+    }
+    let err = start()
+        .replay(
+            &events,
+            ReplayPolicy::default(),
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.index, 0);
+    assert!(err.message.contains("measure"), "{}", err.message);
+}
+
+/// A logged confirmation is not the user's click: replay repeats it only
+/// when told to. Outside actions are not repeated unless asked.
+#[test]
+fn replay_repeats_clicks_and_exports_only_when_asked() {
+    let mut log = MemoryLog::default();
+    let mut path = start();
+    let tainted = Context {
+        read_outside_text: true,
+        ..Context::agent(Phase::Act)
+    };
+    path.begin(&tainted, 128, &at(1), &mut log).unwrap();
+    let export = json!({ "part": "motor_mount", "format": "stl" });
+    let checked = path.registry().check(&tainted, "export", &export).unwrap();
+    let click = acw_tools::Confirmation::user_clicked(&checked);
+    let t = at(2);
+    path.call(
+        &tainted,
+        Request {
+            tool: "export",
+            input: &export,
+            confirmation: Some(&click),
+            at: &t,
+        },
+        &mut log,
+    );
+    path.reject(&Context::user(), &at(3), &mut log).unwrap();
+
+    let replay = |policy: ReplayPolicy| {
+        let mut again = MemoryLog::default();
+        let result = start().replay(
+            &log.events,
+            policy,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut again,
+            },
+        );
+        (result, again.events)
+    };
+    let (refused, _) = replay(ReplayPolicy::default());
+    let err = refused.unwrap_err();
+    assert_eq!(err.index, 1);
+    assert!(
+        err.message.contains("the user confirmed this call"),
+        "{}",
+        err.message
+    );
+
+    let trust = ReplayPolicy {
+        trust_confirmations: true,
+        run_io: false,
+    };
+    let (skipped, events) = replay(trust);
+    skipped.unwrap();
+    assert_eq!(events, log.events);
+
+    let (rerun, events) = replay(ReplayPolicy {
+        trust_confirmations: true,
+        run_io: true,
+    });
+    rerun.unwrap();
+    assert_eq!(events, log.events);
 }
 
 /// A turn that began after reading outside text replays with the same
@@ -302,6 +594,7 @@ fn a_turn_that_read_outside_text_replays_the_same() {
     start()
         .replay(
             &log.events,
+            ReplayPolicy::default(),
             &mut Sinks {
                 journal: &mut NoJournal,
                 log: &mut again,

@@ -106,39 +106,103 @@ impl ActionLog for MemoryLog {
 /// The version of the log line format.
 pub const LOG_SCHEMA_VERSION: u32 = 1;
 
-/// Field names whose values are secrets, in any case (NF-13).
-const SECRET_KEYS: [&str; 8] = [
-    "api_key",
+/// Parts of field names that mark a secret. A field name is compared in
+/// lower case with `-` and `_` taken out, so `x-api-key`, `Access_Code`
+/// and `accesscode` all match (NF-13).
+const SECRET_KEY_PARTS: [&str; 10] = [
     "apikey",
     "token",
     "secret",
     "password",
-    "access_code",
+    "passwd",
+    "accesscode",
     "authorization",
-    "private_key",
+    "privatekey",
+    "credential",
+    "cookie",
 ];
+
+/// Field names that are a secret on their own.
+const SECRET_KEYS: [&str; 5] = ["pw", "pwd", "pin", "key", "auth"];
 
 /// What a secret is replaced with.
 pub const REDACTED: &str = "[redacted]";
 
 fn is_secret_key(key: &str) -> bool {
-    let key = key.to_ascii_lowercase();
-    SECRET_KEYS.iter().any(|s| key.contains(s))
+    let key: String = key
+        .chars()
+        .filter(|c| *c != '-' && *c != '_')
+        .flat_map(char::to_lowercase)
+        .collect();
+    SECRET_KEYS.contains(&key.as_str()) || SECRET_KEY_PARTS.iter().any(|s| key.contains(s))
 }
 
-/// A string that looks like a credential, whatever its field is called:
-/// a bearer token or a provider key.
-fn looks_like_secret(text: &str) -> bool {
-    let t = text.trim();
-    t.starts_with("Bearer ")
-        || t.starts_with("sk-")
-        || t.starts_with("sk_")
-        || t.starts_with("ghp_")
-        || t.starts_with("xoxb-")
+/// True for a word with the shape of a credential: a provider prefix and a
+/// long random tail. The tail is long enough that no part id or parameter
+/// name has the shape (they are at most 64 characters of a-z, 0-9 and `_`,
+/// and never contain `-`), so redaction never touches the data a replay
+/// needs.
+fn is_credential(word: &str) -> bool {
+    const PREFIXES: [(&str, usize); 7] = [
+        ("sk-", 20),
+        ("sk_live_", 16),
+        ("sk_test_", 16),
+        ("ghp_", 30),
+        ("github_pat_", 30),
+        ("xoxb-", 20),
+        ("xoxp-", 20),
+    ];
+    PREFIXES.iter().any(|(prefix, tail)| {
+        word.strip_prefix(prefix).is_some_and(|rest| {
+            rest.len() >= *tail
+                && rest
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+    })
 }
 
-/// Replace every secret in a value: fields named like one, and strings
-/// that look like one. Secrets never reach a log (NF-13).
+/// Replace every credential-shaped word in a text, and a token-shaped word
+/// after `Bearer`, in any case. The rest of the text stays, so an error message
+/// that quotes a bad input keeps its meaning without the secret.
+pub fn redact_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut word = String::new();
+    let mut after_bearer = false;
+    let flush = |word: &mut String, out: &mut String, after_bearer: &mut bool| {
+        if word.is_empty() {
+            return;
+        }
+        // After "Bearer", only a token-shaped word is a secret, so "load
+        // bearer plate" stays as it is.
+        let token = *after_bearer && word.len() >= 16;
+        if token || is_credential(word) {
+            out.push_str(REDACTED);
+            *after_bearer = false;
+        } else {
+            *after_bearer = word.eq_ignore_ascii_case("bearer");
+            out.push_str(word);
+        }
+        word.clear();
+    };
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out, &mut after_bearer);
+            if !c.is_whitespace() {
+                after_bearer = false;
+            }
+            out.push(c);
+        }
+    }
+    flush(&mut word, &mut out, &mut after_bearer);
+    out
+}
+
+/// Replace every secret in a value: the values of fields named like one,
+/// and credential-shaped words in any string. Secrets never reach a log
+/// (NF-13).
 pub fn redact(value: &mut Value) {
     match value {
         Value::Object(map) => {
@@ -151,21 +215,45 @@ pub fn redact(value: &mut Value) {
             }
         }
         Value::Array(items) => items.iter_mut().for_each(redact),
-        Value::String(text) if looks_like_secret(text) => {
-            *text = REDACTED.to_string();
+        Value::String(text) => {
+            let clean = redact_text(text);
+            if clean != *text {
+                *text = clean;
+            }
         }
         _ => {}
     }
 }
 
-/// An event with its secrets replaced.
+/// True when a value holds something redaction replaced.
+pub fn was_redacted(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains(REDACTED),
+        Value::Array(items) => items.iter().any(was_redacted),
+        Value::Object(map) => map.values().any(was_redacted),
+        _ => false,
+    }
+}
+
+/// An event with its secrets replaced: inputs, results and labels.
 pub fn redacted(event: &Event) -> Event {
     let mut event = event.clone();
     match &mut event {
-        Event::Edit { input, result, .. } | Event::Call { input, result, .. } => {
+        Event::Edit {
+            input,
+            result,
+            label,
+            ..
+        } => {
+            redact(input);
+            redact(result);
+            *label = redact_text(label);
+        }
+        Event::Call { input, result, .. } => {
             redact(input);
             redact(result);
         }
+        Event::Accept { label, .. } => *label = redact_text(label),
         _ => {}
     }
     event
@@ -228,39 +316,77 @@ pub fn export(events: &[Event]) -> String {
     text
 }
 
+/// The longest session part of a log file name, before its hash.
+const MAX_NAME: usize = 80;
+
+/// A session name as a file name, without loss: letters, digits and `_`
+/// stay, every other character becomes `-` and its code in hex, so two
+/// names never meet in one file. A long name keeps its start and gets a
+/// hash of the whole.
+fn file_name(session: &str) -> String {
+    let mut name = String::new();
+    for c in session.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            name.push(c);
+        } else {
+            name.push_str(&format!("-{:x}-", u32::from(c)));
+        }
+    }
+    if name.is_empty() {
+        name.push_str("session");
+    }
+    if name.len() > MAX_NAME {
+        // FNV-1a over the whole name: a short, stable tag, not a security
+        // hash.
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in session.bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let mut cut = MAX_NAME;
+        while !name.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        name = format!("{}~{hash:016x}", &name[..cut]);
+    }
+    name
+}
+
 /// The log of one session: `logs/agent/<session>.jsonl` in the project
 /// folder (architecture, "Files"). Each event is one line, with secrets
 /// replaced. A write that fails is kept as `last_error` and never stops an
 /// edit: the journal keeps the edits.
 pub struct FileActionLog {
     path: std::path::PathBuf,
+    /// A torn last line from a crash is cut once, before the first write.
+    tail_checked: bool,
     pub last_error: Option<String>,
 }
 
 impl FileActionLog {
-    /// The log for a session in a project folder. The session name keeps
-    /// only letters, digits, `-` and `_`, so it is always a plain file name.
-    pub fn new(project_root: &std::path::Path, session: &str) -> Self {
-        let name: String = session
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '-'
-                }
-            })
-            .collect();
-        let name = if name.is_empty() {
-            "session".into()
-        } else {
-            name
-        };
+    /// A new log for a session. A session never writes into another
+    /// session's file: if the name is taken, `-2`, `-3` and so on are added.
+    pub fn create(project_root: &std::path::Path, session: &str) -> Self {
+        let dir = project_root.join("logs").join("agent");
+        let base = file_name(session);
+        let mut path = dir.join(format!("{base}.jsonl"));
+        let mut n = 2;
+        while path.exists() {
+            path = dir.join(format!("{base}-{n}.jsonl"));
+            n += 1;
+        }
         Self {
-            path: project_root
-                .join("logs")
-                .join("agent")
-                .join(format!("{name}.jsonl")),
+            path,
+            tail_checked: true,
+            last_error: None,
+        }
+    }
+
+    /// An existing log, to read or to go on writing after a restart.
+    pub fn open(path: &std::path::Path) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            tail_checked: false,
             last_error: None,
         }
     }
@@ -278,10 +404,29 @@ impl FileActionLog {
         }
     }
 
-    fn append(&self, line: &str) -> std::io::Result<()> {
+    /// Cut a torn last line, so the next event starts a line of its own.
+    fn cut_torn_tail(&self) -> std::io::Result<()> {
+        let text = match std::fs::read(&self.path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        if text.is_empty() || text.ends_with(b"\n") {
+            return Ok(());
+        }
+        let keep = text.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        let file = std::fs::OpenOptions::new().write(true).open(&self.path)?;
+        file.set_len(keep as u64)
+    }
+
+    fn append(&mut self, line: &str) -> std::io::Result<()> {
         use std::io::Write;
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
+        }
+        if !self.tail_checked {
+            self.cut_torn_tail()?;
+            self.tail_checked = true;
         }
         let mut file = std::fs::OpenOptions::new()
             .create(true)
@@ -293,7 +438,8 @@ impl FileActionLog {
 
 impl ActionLog for FileActionLog {
     fn record(&mut self, event: &Event) {
-        if let Err(e) = self.append(&to_line(event)) {
+        let line = to_line(event);
+        if let Err(e) = self.append(&line) {
             self.last_error = Some(format!("{}: {e}", self.path.display()));
         }
     }

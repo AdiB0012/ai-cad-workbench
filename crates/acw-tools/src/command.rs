@@ -20,9 +20,10 @@ use serde_json::Value;
 use crate::core_executor::from_core;
 use crate::envelope::Envelope;
 use crate::error::ToolError;
-use crate::log::{ActionLog, Event};
+use crate::log::{ActionLog, Event, redact, was_redacted};
 use crate::policy::{Actor, Context};
 use crate::registry::{Confirmation, Executor, Registry};
+use crate::spec::Effect;
 
 /// One call as a caller makes it.
 #[derive(Clone, Copy)]
@@ -434,9 +435,52 @@ impl CommandPath {
     /// works, a refused one is refused, and each commit, undo and redo
     /// makes the same revision. Replaying on the starting state therefore
     /// reproduces the model.
-    pub fn replay(&mut self, events: &[Event], sinks: &mut Sinks<'_>) -> Result<(), Diverged> {
+    pub fn replay(
+        &mut self,
+        events: &[Event],
+        policy: ReplayPolicy,
+        sinks: &mut Sinks<'_>,
+    ) -> Result<(), Diverged> {
         for (index, event) in events.iter().enumerate() {
             let diverged = |message: String| Diverged { index, message };
+            if let Event::Edit {
+                tool,
+                input,
+                confirmed,
+                ..
+            }
+            | Event::Call {
+                tool,
+                input,
+                confirmed,
+                ..
+            } = event
+            {
+                if was_redacted(input) {
+                    return Err(diverged(
+                        "the input held a secret, which the log replaced; it cannot be replayed \
+                         exactly"
+                            .into(),
+                    ));
+                }
+                if *confirmed && !policy.trust_confirmations {
+                    return Err(diverged(
+                        "the user confirmed this call; a replay repeats the click only when \
+                         asked to trust the log's confirmations"
+                            .into(),
+                    ));
+                }
+                let io = self
+                    .registry
+                    .find(tool)
+                    .is_some_and(|e| e.spec.effect == Effect::Io);
+                if io && !policy.run_io {
+                    // Exports and other outside actions change no model;
+                    // the log keeps them, the replay does not repeat them.
+                    sinks.log.record(event);
+                    continue;
+                }
+            }
             match event {
                 Event::Edit {
                     at,
@@ -597,25 +641,40 @@ fn actor_of(source: Source) -> Actor {
     }
 }
 
-/// A replayed call must work, or fail with the same code, as logged.
+/// A replayed call must give the result the log holds: the same `ok`, the
+/// same change, measurements, warnings, affected parts and error. Both
+/// sides are compared with secrets replaced, as the log stores them.
 fn same_outcome(envelope: &Envelope, logged: &Value) -> Result<(), String> {
-    let logged_ok = logged.get("ok").and_then(Value::as_bool).unwrap_or(false);
-    if envelope.ok != logged_ok {
-        return Err(format!(
-            "the call {} now, the log says it {}",
-            if envelope.ok { "works" } else { "fails" },
-            if logged_ok { "worked" } else { "failed" }
-        ));
+    let mut now = serde_json::to_value(envelope).unwrap_or_default();
+    redact(&mut now);
+    let mut then = logged.clone();
+    redact(&mut then);
+    if now == then {
+        return Ok(());
     }
-    let code = envelope
-        .error
-        .as_ref()
-        .map(|e| Value::String(e.code.as_str().into()));
-    let logged_code = logged.get("error").and_then(|e| e.get("code")).cloned();
-    if code != logged_code {
-        return Err(format!(
-            "the call fails with {code:?} now, the log says {logged_code:?}"
-        ));
-    }
-    Ok(())
+    let keys = ["ok", "error", "change", "measure", "warnings", "affected"];
+    let differs: Vec<&str> = keys
+        .into_iter()
+        .filter(|k| now.get(*k) != then.get(*k))
+        .collect();
+    Err(format!(
+        "the call's {} differ from the log",
+        if differs.is_empty() {
+            "results".to_string()
+        } else {
+            differs.join(", ")
+        }
+    ))
+}
+
+/// What a replay may do that the log alone cannot prove.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ReplayPolicy {
+    /// Repeat the user's click for a call the log says was confirmed. Off,
+    /// a confirmed call stops the replay: a log is a file, and a file is
+    /// not the user's click.
+    pub trust_confirmations: bool,
+    /// Run `io` tools, such as an export, again. Off, they are kept in the
+    /// log and not repeated; they change no model.
+    pub run_io: bool,
 }
