@@ -5,17 +5,27 @@
 
 use std::fmt;
 
+use crate::transaction::Source;
 use crate::units::Dimension;
 
-/// Everything that can go wrong with a parameter or an expression.
+/// Everything that can go wrong with a parameter, an expression or a
+/// transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     /// The text is not a valid expression. `at` is a byte offset into it.
-    Parse { at: usize, message: String },
+    Parse {
+        at: usize,
+        message: String,
+    },
     /// A parameter name is not allowed.
-    BadName { name: String, reason: &'static str },
+    BadName {
+        name: String,
+        reason: &'static str,
+    },
     /// An expression names a parameter that does not exist.
-    UnknownName { name: String },
+    UnknownName {
+        name: String,
+    },
     /// Two sides of `+`, `-`, `min` or `max` have different units.
     UnitMismatch {
         op: &'static str,
@@ -42,9 +52,39 @@ pub enum Error {
     /// Parameters that depend on each other in a loop, in order:
     /// `["a", "b", "a"]` means a uses b and b uses a. A loop longer than
     /// `params::MAX_LOOP_SHOWN` names has `…` in place of the rest.
-    Cycle { path: Vec<String> },
+    Cycle {
+        path: Vec<String>,
+    },
     /// A parameter depends on another parameter that has an error.
-    Upstream { failed: String },
+    Upstream {
+        failed: String,
+    },
+    /// A workspace is open: an AI turn, a script or an MCP session runs, or
+    /// its preview waits. Accept or reject it first (AD-16).
+    Busy {
+        source: Source,
+    },
+    /// A part's feature graph is not allowed.
+    BadPart {
+        id: String,
+        reason: &'static str,
+    },
+    /// There is no open workspace to stage into, accept or reject.
+    NoWorkspace,
+    /// The command was based on an older revision than the current one.
+    Stale {
+        based_on: u64,
+        current: u64,
+    },
+    NothingToUndo,
+    NothingToRedo,
+    /// The savepoint is not in the open workspace.
+    UnknownSavepoint,
+    /// The journal could not record the transaction, so it was not applied
+    /// (NF-08).
+    Journal {
+        message: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -72,6 +112,34 @@ impl fmt::Display for Error {
                 write!(f, "parameters depend on each other: {}", path.join(" → "))
             }
             Self::Upstream { failed } => write!(f, "it uses {failed:?}, which has an error"),
+            Self::Busy { source } => {
+                let what = match source {
+                    Source::AiTurn => "an AI turn",
+                    Source::Script => "a script",
+                    Source::McpClient => "an MCP client",
+                    Source::Recovery => "a recovery",
+                    Source::Hand => "an edit",
+                };
+                write!(
+                    f,
+                    "{what} is open: stop it, or accept or reject its preview first"
+                )
+            }
+            Self::BadPart { id, reason } => write!(f, "part {id:?}: {reason}"),
+            Self::NoWorkspace => write!(f, "nothing is staged"),
+            Self::Stale { based_on, current } => write!(
+                f,
+                "the change was made on revision {based_on}, but the model is at {current} now"
+            ),
+            Self::NothingToUndo => write!(f, "there is nothing to undo"),
+            Self::NothingToRedo => write!(f, "there is nothing to redo"),
+            Self::UnknownSavepoint => write!(f, "that savepoint is not in the open workspace"),
+            Self::Journal { message } => {
+                write!(
+                    f,
+                    "the change was not saved to the journal, so it was not made: {message}"
+                )
+            }
         }
     }
 }
