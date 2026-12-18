@@ -1,0 +1,173 @@
+{
+  "aliases": {
+    "floor": "tray.inner[box.start]",
+    "rim": "box.end"
+  },
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from": [
+              "-tray_l / 2",
+              "-tray_w / 2"
+            ],
+            "to": [
+              "tray_l / 2",
+              "-tray_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from": [
+              "tray_l / 2",
+              "-tray_w / 2"
+            ],
+            "to": [
+              "tray_l / 2",
+              "tray_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from": [
+              "tray_l / 2",
+              "tray_w / 2"
+            ],
+            "to": [
+              "-tray_l / 2",
+              "tray_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from": [
+              "-tray_l / 2",
+              "tray_w / 2"
+            ],
+            "to": [
+              "-tray_l / 2",
+              "-tray_w / 2"
+            ]
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "t1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "tray_h",
+      "id": "box",
+      "intent": "t1",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "edges": [
+        {
+          "edge": [
+            "box.side[e_front]",
+            "box.side[e_right]"
+          ],
+          "id": "c_front_right"
+        },
+        {
+          "edge": [
+            "box.side[e_right]",
+            "box.side[e_back]"
+          ],
+          "id": "c_right_back"
+        },
+        {
+          "edge": [
+            "box.side[e_back]",
+            "box.side[e_left]"
+          ],
+          "id": "c_back_left"
+        },
+        {
+          "edge": [
+            "box.side[e_left]",
+            "box.side[e_front]"
+          ],
+          "id": "c_left_front"
+        }
+      ],
+      "id": "corners",
+      "intent": "t2",
+      "radius": "corner_r",
+      "type": "fillet"
+    },
+    {
+      "id": "tray",
+      "intent": "t3",
+      "open": [
+        {
+          "face": "rim"
+        }
+      ],
+      "thickness": "wall_t",
+      "type": "shell"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "post_d"
+          },
+          "id": "p"
+        }
+      ],
+      "id": "post_sketch",
+      "intent": "t4",
+      "on": {
+        "face": "floor"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "post_h",
+      "id": "post",
+      "intent": "t4",
+      "operation": "add",
+      "profile": "post_sketch",
+      "type": "extrude"
+    },
+    {
+      "distance": "lip_c",
+      "edges": [
+        {
+          "edge": [
+            "rim",
+            "box.side[e_front]"
+          ],
+          "id": "outer"
+        }
+      ],
+      "id": "lip",
+      "intent": "t5",
+      "type": "chamfer"
+    }
+  ],
+  "part": "tray",
+  "schema_version": 1
+}

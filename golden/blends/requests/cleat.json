@@ -1,0 +1,122 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from_mm": [
+              -15.0,
+              -5.0
+            ],
+            "to_mm": [
+              15.0,
+              -5.0
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from_mm": [
+              15.0,
+              -5.0
+            ],
+            "to_mm": [
+              15.0,
+              5.0
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from_mm": [
+              15.0,
+              5.0
+            ],
+            "to_mm": [
+              -15.0,
+              5.0
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from_mm": [
+              -15.0,
+              5.0
+            ],
+            "to_mm": [
+              -15.0,
+              -5.0
+            ]
+          }
+        }
+      ],
+      "hash": "d5b24fbfeb9876e656100c83292a814ea1cb074d43f03b2b2e46659f38c315b4",
+      "id": "footprint",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 8.0,
+      "hash": "103005a19b73ff587c48f6d5689fa474eb58895e74656c4e637f6749355a6bc6",
+      "id": "block",
+      "operation": "new",
+      "profile": "footprint",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "distance2_mm": 4.0,
+      "distance_mm": 2.0,
+      "edges": [
+        {
+          "edge": [
+            "block.end",
+            "block.side[e_front]"
+          ],
+          "expect": "one",
+          "id": "top"
+        }
+      ],
+      "hash": "d2f7072caa3142bbd8cb1ee7dee62dda032021f999b630e6292fb68c7ac96eaa",
+      "id": "bevel",
+      "type": "chamfer"
+    },
+    {
+      "body": "main",
+      "edges": [
+        {
+          "edge": [
+            "block.start",
+            "block.side[e_left]"
+          ],
+          "expect": "one",
+          "id": "left"
+        },
+        {
+          "edge": [
+            "block.start",
+            "block.side[e_right]"
+          ],
+          "expect": "one",
+          "id": "right"
+        }
+      ],
+      "hash": "c983c7afcdd15370a4e25b165e2fd1c5e2cf4726e28e88a5ebb0c0eb92d52085",
+      "id": "feet",
+      "radius_mm": 1.0,
+      "type": "fillet"
+    }
+  ],
+  "part": "cleat"
+}

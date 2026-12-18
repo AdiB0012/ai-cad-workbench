@@ -23,8 +23,9 @@ use sha2::{Digest, Sha256};
 
 use crate::error::Error;
 use crate::graph::{
-    AxisRef, BaseAxis, BasePlane, Direction, Entity, Expect, Extrude, FaceRef, Feature, Loft,
-    MAIN_BODY, Operation, PartGraph, PlaneRef, Point, Revolve, SCHEMA_VERSION, Sketch, Sweep,
+    AxisRef, BaseAxis, BasePlane, Chamfer, Direction, Entity, Expect, Extrude, FaceRef, Feature,
+    Fillet, Loft, MAIN_BODY, NamedEdgeRef, Operation, PartGraph, PlaneRef, Point, Revolve,
+    SCHEMA_VERSION, Shell, ShellDirection, Sketch, Sweep,
 };
 use crate::names::{FaceName, Role, Tail, is_identifier};
 use crate::params::Evaluation;
@@ -74,6 +75,9 @@ pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
             Feature::Revolve(f) => r.revolve(f)?,
             Feature::Loft(f) => r.loft(f)?,
             Feature::Sweep(f) => r.sweep(f)?,
+            Feature::Fillet(f) => r.fillet(f)?,
+            Feature::Chamfer(f) => r.chamfer(f)?,
+            Feature::Shell(f) => r.shell(f)?,
             other => {
                 return Err(r.error(
                     common.id,
@@ -349,6 +353,10 @@ impl<'g> Resolver<'g> {
                 true,
                 "a sweep makes start, end and side[<entity>]",
             ),
+            Feature::Fillet(Fillet { edges, .. }) | Feature::Chamfer(Chamfer { edges, .. }) => {
+                return Self::edge_faces(feature, edges, name);
+            }
+            Feature::Shell(f) => return self.inner_faces(f, name),
             _ => return Ok(()),
         };
         let role = match (&name.key, &name.tail) {
@@ -454,6 +462,61 @@ impl<'g> Resolver<'g> {
             BasePlane::Xz => [a, -offset, b],
             BasePlane::Yz => [offset, a, b],
         })
+    }
+
+    /// A fillet's or a chamfer's names: `face` for every new face, and
+    /// `face[<id>]` for those made from one edge reference.
+    fn edge_faces(
+        feature: &Feature,
+        edges: &[NamedEdgeRef],
+        name: &FaceName,
+    ) -> Result<(), String> {
+        let roles = format!("{} makes face and face[<edge reference id>]", kind(feature));
+        match (&name.key, &name.tail) {
+            (None, Tail::Role(Role::Face)) => Ok(()),
+            (None, Tail::Role(Role::FaceOf(edge))) => {
+                if edges.iter().any(|e| &e.id == edge) {
+                    Ok(())
+                } else {
+                    Err(format!("it has no edge reference {edge:?}"))
+                }
+            }
+            _ => Err(roles),
+        }
+    }
+
+    /// A shell's names: `inner[<name>]` for the face offset from a face
+    /// named `<name>` that an earlier feature makes and the shell leaves
+    /// closed (Appendix B, 4.3).
+    fn inner_faces(&self, f: &Shell, name: &FaceName) -> Result<(), String> {
+        let roles = "a shell makes inner[<face name>]";
+        let outer = match (&name.key, &name.tail) {
+            (None, Tail::Role(Role::Inner(outer))) => outer,
+            _ => return Err(roles.into()),
+        };
+        let at = |id: &str| self.index.get(id).map(|&(at, _)| at);
+        if at(&outer.feature) >= at(&f.id) {
+            return Err(format!(
+                "inner[{outer}]: feature {:?} does not come before the shell",
+                outer.feature
+            ));
+        }
+        self.makes(outer)
+            .map_err(|m| format!("inner[{outer}]: {m}"))?;
+        let text = outer.to_string();
+        let opened = f.open.iter().any(|o| {
+            self.graph
+                .aliases
+                .get(&o.face)
+                .map_or(o.face.as_str(), String::as_str)
+                == text
+        });
+        if opened {
+            return Err(format!(
+                "the shell opens {text:?}, so that face has no inner face"
+            ));
+        }
+        Ok(())
     }
 
     /// Whether a revolve turns all the way round, so it has no caps. An
@@ -567,21 +630,7 @@ impl<'g> Resolver<'g> {
                 // is checked first: it says more when its feature is gone.
                 let on = self.face(id, "on.face", face)?;
                 self.body(id, body, false)?;
-                let name = self.graph.aliases.get(&face.face).unwrap_or(&face.face);
-                let owner = FaceName::parse(name)
-                    .ok()
-                    .and_then(|n| self.faces_on.get(n.feature.as_str()).copied());
-                if let Some(owner) = owner
-                    && owner != body
-                {
-                    return Err(self.error(
-                        id,
-                        "body",
-                        format!(
-                            "face {name:?} lies on body {owner:?}, and the sketch works on body {body:?}"
-                        ),
-                    ));
-                }
+                self.lies_on(id, "body", &on["face"], body)?;
                 on
             }
         };
@@ -724,6 +773,152 @@ impl<'g> Resolver<'g> {
             "id": id, "type": "sweep", "body": body, "profile": f.profile,
             "path": f.path, "operation": operation(f.operation),
         }))
+    }
+
+    fn fillet(&mut self, f: &'g Fillet) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        let body = self.worked_on(id, f.body.as_deref())?;
+        let edges = self.named_edges(id, &f.edges, body)?;
+        let radius = self.positive(id, "radius", &f.radius)?;
+        self.faces_on.insert(id, body);
+        Ok(json!({
+            "id": id, "type": "fillet", "body": body, "edges": edges, "radius_mm": radius,
+        }))
+    }
+
+    fn chamfer(&mut self, f: &'g Chamfer) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        let body = self.worked_on(id, f.body.as_deref())?;
+        let edges = self.named_edges(id, &f.edges, body)?;
+        let distance = self.positive(id, "distance", &f.distance)?;
+        let mut out = json!({
+            "id": id, "type": "chamfer", "body": body, "edges": edges, "distance_mm": distance,
+        });
+        // `distance2` is measured on the edge's second face (Appendix B, 4.3).
+        if let Some(source) = &f.distance2 {
+            out["distance2_mm"] = json!(self.positive(id, "distance2", source)?);
+        }
+        self.faces_on.insert(id, body);
+        Ok(out)
+    }
+
+    fn shell(&mut self, f: &'g Shell) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        let body = self.worked_on(id, f.body.as_deref())?;
+        if f.open.is_empty() {
+            return Err(self.error(
+                id,
+                "open",
+                "a shell opens one or more faces; with none the kernel makes no hollow",
+            ));
+        }
+        let mut open = Vec::new();
+        let mut seen = BTreeSet::new();
+        for (i, face) in f.open.iter().enumerate() {
+            let field = format!("open[{i}]");
+            let resolved = self.face(id, &field, face)?;
+            self.lies_on(id, &field, &resolved["face"], body)?;
+            let text = resolved["face"].as_str().unwrap_or_default().to_owned();
+            if !seen.insert(text.clone()) {
+                return Err(self.error(id, &field, format!("{text:?} is opened twice")));
+            }
+            open.push(resolved);
+        }
+        let thickness = self.positive(id, "thickness", &f.thickness)?;
+        let direction = match f.direction.unwrap_or(ShellDirection::Inward) {
+            ShellDirection::Inward => "inward",
+            ShellDirection::Outward => {
+                // Which faces keep their names in an outward shell is open
+                // (Appendix B, section 8, point 7).
+                return Err(self.error(
+                    id,
+                    "direction",
+                    "outward shells wait for the owner's naming decision (Appendix B, open point 7)",
+                ));
+            }
+        };
+        self.faces_on.insert(id, body);
+        Ok(json!({
+            "id": id, "type": "shell", "body": body, "open": open,
+            "thickness_mm": thickness, "direction": direction,
+        }))
+    }
+
+    /// The body a feature changes, which an earlier feature made.
+    fn worked_on(&mut self, id: &str, body: Option<&'g str>) -> Result<&'g str, Error> {
+        let body = body.unwrap_or(MAIN_BODY);
+        self.body(id, body, false)?;
+        Ok(body)
+    }
+
+    /// A fillet's or a chamfer's edge references, each with an id that is
+    /// unique in the list and two different faces of `body` (rule 1).
+    fn named_edges(
+        &self,
+        id: &str,
+        edges: &'g [NamedEdgeRef],
+        body: &str,
+    ) -> Result<Vec<Value>, Error> {
+        if edges.is_empty() {
+            return Err(self.error(id, "edges", "name one or more edges"));
+        }
+        let mut ids = BTreeSet::new();
+        let mut out = Vec::new();
+        for (i, edge) in edges.iter().enumerate() {
+            let field = format!("edges[{i}]");
+            if !is_identifier(&edge.id) {
+                return Err(self.error(
+                    id,
+                    &format!("{field}.id"),
+                    "an edge reference id matches [a-z][a-z0-9_]*",
+                ));
+            }
+            if !ids.insert(edge.id.as_str()) {
+                return Err(self.error(
+                    id,
+                    &format!("{field}.id"),
+                    format!("another edge reference has id {:?}", edge.id),
+                ));
+            }
+            let mut names = Vec::new();
+            for side in 0..2 {
+                let at = format!("{field}.edge[{side}]");
+                let name = self.face_name(id, &at, &edge.edge[side])?;
+                self.lies_on(id, &at, &json!(name), body)?;
+                names.push(name);
+            }
+            if names[0] == names[1] {
+                return Err(self.error(
+                    id,
+                    &format!("{field}.edge"),
+                    format!(
+                        "both faces are {:?}; an edge lies between two faces",
+                        names[0]
+                    ),
+                ));
+            }
+            out.push(json!({ "id": edge.id, "edge": names, "expect": expect(edge.expect) }));
+        }
+        Ok(out)
+    }
+
+    /// Checks that the face named `name` lies on `body`, as far as the
+    /// features resolved so far say: a feature works on one body's faces.
+    fn lies_on(&self, id: &str, field: &str, name: &Value, body: &str) -> Result<(), Error> {
+        let name = name.as_str().unwrap_or_default();
+        let owner = FaceName::parse(name)
+            .ok()
+            .and_then(|n| self.faces_on.get(n.feature.as_str()).copied());
+        match owner {
+            Some(owner) if owner != body => Err(self.error(
+                id,
+                field,
+                format!(
+                    "face {name:?} lies on body {owner:?}, and this feature works on body {body:?}"
+                ),
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// An earlier sketch that is not suppressed, for a profile or a path.
@@ -1397,17 +1592,210 @@ mod tests {
         }
     }
 
+    /// The plate and one more feature of `kind` with `patch` applied.
+    fn finished(kind: &str, patch: Value) -> Vec<Value> {
+        let mut more = match kind {
+            "fillet" => json!({ "type": "fillet", "id": "round", "intent": "i-6",
+                "edges": [{ "id": "e", "edge": ["top", "plate.side[a]"] }], "radius": "1 mm" }),
+            "chamfer" => json!({ "type": "chamfer", "id": "round", "intent": "i-6",
+                "edges": [{ "id": "e", "edge": ["top", "plate.side[a]"] }], "distance": "1 mm" }),
+            _ => json!({ "type": "shell", "id": "hollow", "intent": "i-6",
+                "open": [{ "face": "top" }], "thickness": "1 mm" }),
+        };
+        for (k, v) in patch.as_object().unwrap() {
+            more[k] = v.clone();
+        }
+        let mut features = plate();
+        features.push(more);
+        features
+    }
+
+    #[test]
+    fn fillets_and_chamfers_resolve_named_edges() {
+        let out = request(&graph(Value::Array(finished("fillet", json!({})))), &ok()).unwrap();
+        let round = &out["features"][2];
+        assert_eq!(
+            round["edges"],
+            json!([{ "id": "e", "edge": ["plate.end", "plate.side[a]"], "expect": "one" }])
+        );
+        assert_eq!(
+            (&round["radius_mm"], &round["body"]),
+            (&json!(1.0), &json!("main"))
+        );
+
+        let out = request(&graph(Value::Array(finished("chamfer", json!({})))), &ok()).unwrap();
+        assert_eq!(out["features"][2]["distance_mm"], json!(1.0));
+        assert!(out["features"][2].get("distance2_mm").is_none());
+        let two = finished("chamfer", json!({ "distance2": "t" }));
+        let out = request(&graph(Value::Array(two)), &ok()).unwrap();
+        assert_eq!(out["features"][2]["distance2_mm"], json!(3.0));
+
+        for kind in ["fillet", "chamfer"] {
+            for face in ["round.face", "round.face[e]"] {
+                request(
+                    &graph(with(finished(kind, json!({})), on_face(face))),
+                    &ok(),
+                )
+                .unwrap();
+            }
+            for (face, says) in [
+                ("round.face[z]", "no edge reference \"z\""),
+                ("round.end", "makes face and face[<edge reference id>]"),
+            ] {
+                let err = request(
+                    &graph(with(finished(kind, json!({})), on_face(face))),
+                    &ok(),
+                );
+                let msg = feature_error(err.unwrap_err()).2;
+                assert!(msg.contains(says), "{kind} {face}: {msg:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn fillet_inputs_that_cannot_be_rebuilt_name_the_field() {
+        let edge = |id: &str, a: &str, b: &str| json!({ "id": id, "edge": [a, b] });
+        for (patch, field, says) in [
+            (json!({ "edges": [] }), "edges", "one or more edges"),
+            (
+                json!({ "edges": [edge("E", "top", "plate.side[a]")] }),
+                "edges[0].id",
+                "matches [a-z]",
+            ),
+            (
+                json!({ "edges": [edge("e", "top", "plate.side[a]"), edge("e", "top", "plate.side[b]")] }),
+                "edges[1].id",
+                "another edge reference has id",
+            ),
+            (
+                json!({ "edges": [edge("e", "top", "plate.end")] }),
+                "edges[0].edge",
+                "an edge lies between two faces",
+            ),
+            (
+                json!({ "edges": [edge("e", "s.end", "plate.end")] }),
+                "edges[0].edge[0]",
+                "a sketch, which makes no faces",
+            ),
+            (
+                json!({ "edges": [edge("e", "top", "round.face")] }),
+                "edges[0].edge[1]",
+                "comes later",
+            ),
+            (json!({ "radius": "0 mm" }), "radius", "above zero"),
+            (
+                json!({ "body": "tool" }),
+                "body",
+                "not in the part's bodies",
+            ),
+        ] {
+            let (feature, at, msg) = fails_at(finished("fillet", patch.clone()));
+            assert_eq!(
+                (feature.as_str(), at.as_str()),
+                ("round", field),
+                "{patch}: {msg}"
+            );
+            assert!(msg.contains(says), "{patch}: {msg:?} lacks {says:?}");
+        }
+
+        // A feature works on one body's faces.
+        let mut features = finished(
+            "fillet",
+            json!({
+            "edges": [edge("e", "cutter.end", "cutter.side[a]")] }),
+        );
+        features.insert(
+            2,
+            json!({ "type": "extrude", "id": "cutter", "intent": "i-1",
+            "profile": "s", "distance": "1 mm", "operation": "new", "body": "tool" }),
+        );
+        let mut g = graph(Value::Array(features));
+        g.bodies.push("tool".into());
+        let (feature, at, msg) = feature_error(request(&g, &ok()).unwrap_err());
+        assert_eq!(
+            (feature.as_str(), at.as_str()),
+            ("round", "edges[0].edge[0]")
+        );
+        assert!(msg.contains("lies on body \"tool\""), "{msg}");
+    }
+
+    #[test]
+    fn a_shell_opens_faces_and_names_the_inner_ones() {
+        let out = request(&graph(Value::Array(finished("shell", json!({})))), &ok()).unwrap();
+        let hollow = &out["features"][2];
+        assert_eq!(
+            hollow["open"],
+            json!([{ "face": "plate.end", "expect": "one" }])
+        );
+        assert_eq!(hollow["thickness_mm"], json!(1.0));
+        assert_eq!(hollow["direction"], "inward");
+
+        for face in ["hollow.inner[plate.start]", "hollow.inner[plate.side[a]]"] {
+            request(
+                &graph(with(finished("shell", json!({})), on_face(face))),
+                &ok(),
+            )
+            .unwrap();
+        }
+        for (face, says) in [
+            ("hollow.inner[plate.end]", "the shell opens \"plate.end\""),
+            ("hollow.inner[plate.wall]", "an extrude makes start, end"),
+            ("hollow.inner[s.end]", "a sketch, which makes no faces"),
+            ("hollow.inner[ghost.end]", "no feature \"ghost\""),
+            (
+                "hollow.inner[hollow.inner[plate.start]]",
+                "does not come before the shell",
+            ),
+            ("hollow.end", "a shell makes inner[<face name>]"),
+        ] {
+            let err = request(
+                &graph(with(finished("shell", json!({})), on_face(face))),
+                &ok(),
+            );
+            let msg = feature_error(err.unwrap_err()).2;
+            assert!(msg.contains(says), "{face}: {msg:?} lacks {says:?}");
+        }
+
+        for (patch, field, says) in [
+            (json!({ "open": [] }), "open", "opens one or more faces"),
+            (
+                json!({ "open": [{ "face": "top" }, { "face": "plate.end" }] }),
+                "open[1]",
+                "opened twice",
+            ),
+            (
+                json!({ "open": [{ "face": "roof" }] }),
+                "open[0]",
+                "neither an alias",
+            ),
+            (json!({ "thickness": "-1 mm" }), "thickness", "above zero"),
+            (
+                json!({ "direction": "outward" }),
+                "direction",
+                "naming decision",
+            ),
+        ] {
+            let (feature, at, msg) = fails_at(finished("shell", patch.clone()));
+            assert_eq!(
+                (feature.as_str(), at.as_str()),
+                ("hollow", field),
+                "{patch}: {msg}"
+            );
+            assert!(msg.contains(says), "{patch}: {msg:?} lacks {says:?}");
+        }
+    }
+
     #[test]
     fn types_not_rebuilt_yet_are_refused_by_name() {
         let features = with(
             plate(),
-            json!({ "type": "fillet", "id": "round", "intent": "i-1",
-                    "edges": [{ "id": "e", "edge": ["plate.end", "plate.side[a]"] }], "radius": "1 mm" }),
+            json!({ "type": "boolean", "id": "join", "intent": "i-1",
+                    "operation": "add", "tool": "tool" }),
         );
         let err = request(&graph(features), &ok()).unwrap_err();
         let (feature, field, msg) = feature_error(err);
-        assert_eq!((feature.as_str(), field.as_str()), ("round", "type"));
-        assert!(msg.contains("fillet features are not rebuilt yet"));
+        assert_eq!((feature.as_str(), field.as_str()), ("join", "type"));
+        assert!(msg.contains("boolean features are not rebuilt yet"));
     }
 
     #[test]

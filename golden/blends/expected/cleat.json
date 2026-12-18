@@ -1,0 +1,74 @@
+{
+  "bodies": {
+    "main": {
+      "area_mm2": 1176.721598,
+      "bbox_mm": {
+        "max": [
+          15.0,
+          5.0,
+          8.0
+        ],
+        "min": [
+          -15.0,
+          -5.0,
+          0.0
+        ],
+        "size": [
+          30.0,
+          10.0,
+          8.0
+        ]
+      },
+      "edges": 21,
+      "faces": 9,
+      "names": {
+        "bevel.face": 1,
+        "bevel.face[top]": 1,
+        "block.end": 1,
+        "block.side[e_back]": 1,
+        "block.side[e_front]": 1,
+        "block.side[e_left]": 1,
+        "block.side[e_right]": 1,
+        "block.start": 1,
+        "feet.face": 2,
+        "feet.face[left]": 1,
+        "feet.face[right]": 1
+      },
+      "solids": 1,
+      "volume_mm3": 2275.707963
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "footprint"
+    },
+    {
+      "faces_made": [
+        "block.end",
+        "block.side[e_back]",
+        "block.side[e_front]",
+        "block.side[e_left]",
+        "block.side[e_right]",
+        "block.start"
+      ],
+      "id": "block"
+    },
+    {
+      "faces_made": [
+        "bevel.face",
+        "bevel.face[top]"
+      ],
+      "id": "bevel"
+    },
+    {
+      "faces_made": [
+        "feet.face",
+        "feet.face[left]",
+        "feet.face[right]"
+      ],
+      "id": "feet"
+    }
+  ],
+  "part": "cleat"
+}

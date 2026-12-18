@@ -1,0 +1,116 @@
+{
+  "bodies": {
+    "main": {
+      "area_mm2": 8356.301424,
+      "bbox_mm": {
+        "max": [
+          30.0,
+          15.0,
+          15.0
+        ],
+        "min": [
+          -30.0,
+          -15.0,
+          0.0
+        ],
+        "size": [
+          60.0,
+          30.0,
+          15.0
+        ]
+      },
+      "edges": 67,
+      "faces": 29,
+      "names": {
+        "box.end": 1,
+        "box.side[e_back]": 1,
+        "box.side[e_front]": 1,
+        "box.side[e_left]": 1,
+        "box.side[e_right]": 1,
+        "box.start": 1,
+        "corners.face": 4,
+        "corners.face[c_back_left]": 1,
+        "corners.face[c_front_right]": 1,
+        "corners.face[c_left_front]": 1,
+        "corners.face[c_right_back]": 1,
+        "lip.face": 8,
+        "lip.face[outer]": 8,
+        "post.end": 1,
+        "post.side[p]": 1,
+        "tray.inner[box.side[e_back]]": 1,
+        "tray.inner[box.side[e_front]]": 1,
+        "tray.inner[box.side[e_left]]": 1,
+        "tray.inner[box.side[e_right]]": 1,
+        "tray.inner[box.start]": 1,
+        "tray.inner[corners.face[c_back_left]]": 1,
+        "tray.inner[corners.face[c_front_right]]": 1,
+        "tray.inner[corners.face[c_left_front]]": 1,
+        "tray.inner[corners.face[c_right_back]]": 1,
+        "tray.inner[corners.face]": 4
+      },
+      "solids": 1,
+      "volume_mm3": 6509.823667
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "outline"
+    },
+    {
+      "faces_made": [
+        "box.end",
+        "box.side[e_back]",
+        "box.side[e_front]",
+        "box.side[e_left]",
+        "box.side[e_right]",
+        "box.start"
+      ],
+      "id": "box"
+    },
+    {
+      "faces_made": [
+        "corners.face",
+        "corners.face[c_back_left]",
+        "corners.face[c_front_right]",
+        "corners.face[c_left_front]",
+        "corners.face[c_right_back]"
+      ],
+      "id": "corners"
+    },
+    {
+      "faces_made": [
+        "tray.inner[box.side[e_back]]",
+        "tray.inner[box.side[e_front]]",
+        "tray.inner[box.side[e_left]]",
+        "tray.inner[box.side[e_right]]",
+        "tray.inner[box.start]",
+        "tray.inner[corners.face[c_back_left]]",
+        "tray.inner[corners.face[c_front_right]]",
+        "tray.inner[corners.face[c_left_front]]",
+        "tray.inner[corners.face[c_right_back]]",
+        "tray.inner[corners.face]"
+      ],
+      "id": "tray"
+    },
+    {
+      "faces_made": [],
+      "id": "post_sketch"
+    },
+    {
+      "faces_made": [
+        "post.end",
+        "post.side[p]"
+      ],
+      "id": "post"
+    },
+    {
+      "faces_made": [
+        "lip.face",
+        "lip.face[outer]"
+      ],
+      "id": "lip"
+    }
+  ],
+  "part": "tray"
+}
