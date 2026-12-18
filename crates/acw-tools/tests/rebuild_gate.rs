@@ -706,12 +706,15 @@ fn the_view_shows_a_part_the_core_cannot_request_as_refused() {
 }
 
 fn read(path: &mut CommandPath, tool: &str, input: &Value) -> Envelope {
-    path.read(Request {
-        tool,
-        input,
-        confirmation: None,
-        at: AT,
-    })
+    path.read(
+        Request {
+            tool,
+            input,
+            confirmation: None,
+            at: AT,
+        },
+        &mut MemoryLog::default(),
+    )
 }
 
 #[test]
@@ -795,4 +798,52 @@ fn a_part_that_does_not_rebuild_cannot_be_measured() {
         (ErrorCode::InvalidInput, Some("plate"))
     );
     assert!(err.message.contains("does not rebuild"), "{}", err.message);
+}
+
+#[test]
+fn a_measurement_is_logged_with_its_answer_and_replays() {
+    let mut path = project("4 mm", Box::new(Kernel::default()));
+    let input = json!({ "part": "plate", "what": "distance",
+        "refs": [{ "face": "plate.start" }, { "face": "plate.end" }] });
+    let mut log = MemoryLog::default();
+    let request = Request {
+        tool: "measure",
+        input: &input,
+        confirmation: None,
+        at: AT,
+    };
+    assert!(path.read(request, &mut log).ok);
+    // F-213: every tool call is stored with its inputs and outputs.
+    let [Event::Read { tool, result, .. }] = log.events.as_slice() else {
+        panic!("one read is logged: {:?}", log.events);
+    };
+    assert_eq!(tool, "measure@1");
+    assert_eq!(result["measure"]["distance_mm"], 4.0);
+    // A replay on the same model gives the same answer.
+    let mut again = project("4 mm", Box::new(Kernel::default()));
+    let mut replayed = MemoryLog::default();
+    again
+        .replay(
+            &log.events,
+            ReplayPolicy::default(),
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut replayed,
+            },
+        )
+        .unwrap();
+    assert_eq!(replayed.events, log.events);
+    // On another model it diverges at the read.
+    let mut other = project("6 mm", Box::new(Kernel::default()));
+    let diverged = other
+        .replay(
+            &log.events,
+            ReplayPolicy::default(),
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(diverged.index, 0);
 }

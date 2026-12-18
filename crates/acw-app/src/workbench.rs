@@ -651,14 +651,14 @@ impl Workbench {
     /// changes nothing; a tool that is not a read is refused with the
     /// tool's `DENIED` error.
     pub fn read(&mut self, tool: &str, input: &Value, at: &str) -> Result<EditResult, Failure> {
-        let Open { path, .. } = self.open_mut()?;
+        let Open { path, log, .. } = self.open_mut()?;
         let request = Request {
             tool,
             input,
             confirmation: None,
             at,
         };
-        Ok(path.read(request).into())
+        Ok(path.read(request, log).into())
     }
 
     /// A hand edit of one parameter, as the parameter table makes it

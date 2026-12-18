@@ -319,12 +319,15 @@ fn a_part_is_measured_on_the_worker_from_its_named_faces() {
     let scratch = tempfile::tempdir().unwrap();
     let mut path = open("bracket", scratch.path());
     let mut measure = |input: Value| {
-        path.read(Request {
-            tool: "measure",
-            input: &input,
-            confirmation: None,
-            at: "2026-12-18T10:00:00Z",
-        })
+        path.read(
+            Request {
+                tool: "measure",
+                input: &input,
+                confirmation: None,
+                at: "2026-12-18T10:00:00Z",
+            },
+            &mut MemoryLog::default(),
+        )
     };
     let close = |got: &Value, want: f64| {
         let got = got.as_f64().unwrap();

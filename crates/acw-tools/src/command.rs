@@ -166,9 +166,21 @@ impl CommandPath {
 
     /// A read tool the user's window calls, such as `measure` (F-109). It
     /// is checked and dispatched like every call, on the committed model,
-    /// and changes nothing, so nothing is journaled. A tool the geometry
-    /// worker runs goes to the gate's worker; the rest to the core.
-    pub fn read(&mut self, request: Request<'_>) -> Envelope {
+    /// and changes nothing, so nothing is journaled; the action log keeps
+    /// it with its answer (F-213). A tool the geometry worker runs goes to
+    /// the gate's worker; the rest to the core.
+    pub fn read(&mut self, request: Request<'_>, log: &mut dyn ActionLog) -> Envelope {
+        let envelope = self.read_inner(request);
+        log.record(&Event::Read {
+            at: request.at.to_string(),
+            tool: self.tool_id(request.tool),
+            input: request.input.clone(),
+            result: serde_json::to_value(&envelope).unwrap_or_default(),
+        });
+        envelope
+    }
+
+    fn read_inner(&mut self, request: Request<'_>) -> Envelope {
         let ctx = Context::user();
         let checked = match self.registry.check(&ctx, request.tool, request.input) {
             Ok(checked) => checked,
@@ -651,6 +663,28 @@ impl CommandPath {
                             "the edit made revision {now:?}, the log says {revision:?}"
                         )));
                     }
+                }
+                Event::Read {
+                    at,
+                    tool,
+                    input,
+                    result,
+                } => {
+                    if was_redacted(input) {
+                        return Err(diverged(
+                            "the input held a secret, which the log replaced; it cannot be \
+                             replayed exactly"
+                                .into(),
+                        ));
+                    }
+                    let request = Request {
+                        tool,
+                        input,
+                        confirmation: None,
+                        at,
+                    };
+                    let envelope = self.read(request, sinks.log);
+                    same_outcome(&envelope, result).map_err(diverged)?;
                 }
                 Event::Begin {
                     at,

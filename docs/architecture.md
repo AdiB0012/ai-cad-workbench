@@ -4,7 +4,17 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.16, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.17, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.17
+
+Version 0.17 adds measuring (ACW-30).
+
+| Area | Change |
+| --- | --- |
+| Worker API | The `query` request, its result and its errors. |
+| Talking to the core | `read_call` runs a read tool, such as `measure@1`, on the committed model. The action log keeps it as a `read` event. |
+| Viewport | Measuring: picking faces, and the measurements shown for one or two. |
 
 ### Changes in version 0.16
 
@@ -367,7 +377,7 @@ The core rebuilds before a hand edit commits, and before a call of a turn is sta
 | --- | --- |
 | `rebuild_part` | Replay the feature list sent with the call, from the first feature that is not in the cache |
 | `preview_change` | The same replay for a staged revision; returns meshes and measurements and commits nothing |
-| `query` | Measure distances, bounding box, mass properties (F-600) |
+| `query` | Measure named faces and edges for `measure@1` (F-109); mass properties follow (F-600) |
 | `check` | Printability checks against the target’s nozzle, material and volume (F-504, F-802) |
 | `export` | STEP, STL and 3MF geometry (F-702) |
 | `health`, `shutdown` | Heartbeat and clean stop for the supervisor |
@@ -434,6 +444,21 @@ The worker refuses geometry the request alone cannot rule out. These are `INVALI
 Any body left without volume is `KERNEL_FAILED`.
 
 A malformed request is JSON-RPC error `-32602`, and so is a `mesh_dir` the worker refuses ("Caches and meshes"). A rebuild that stops is error `-32000`, whose `data` holds `code` (`INVALID_INPUT`, `REF_NOT_FOUND`, `REF_AMBIGUOUS` or `KERNEL_FAILED`), `feature`, `message` and, for a reference, `reference`. The core turns it into the tool error of the same code.
+
+#### `query`
+
+The request is a `rebuild_part` request without `mesh_dir`, plus `measure`: the `what` and `refs` of `measure@1` (Appendix A, 3.1). The worker replays the part and measures the kernel's shapes, never the mesh. A face reference is one face, as in Appendix B, 5, unless it says `"expect": "all"`. Then its faces are measured together.
+
+| `what` | References | Result |
+| --- | --- | --- |
+| `bbox` | none (the part), or one | `bbox_mm`: `min`, `max`, `size` |
+| `area` | none (every face of the part), or one face | `area_mm2` |
+| `distance` | two | `distance_mm`, the shortest distance between them |
+| `angle` | two planar faces or straight edges | `angle_deg`: between two faces, the angle between their outward normals, 0 to 180 degrees; with an edge, the smaller angle between the lines or planes, 0 to 90 degrees |
+| `radius` | one cylindrical or spherical face, or circular edge | `radius_mm` |
+| `thickness` | one planar face, or none | `thickness_mm`: the distance from the face straight into its body to the body's other side; with none, the smallest over the part's planar faces |
+
+A request the worker cannot read is `-32602`. A measurement that cannot be made, such as the radius of a flat face, is `-32000` with `INVALID_INPUT` and the reference; a name no feature made is `REF_NOT_FOUND`, as in a rebuild. `measure@1` lists no `KERNEL_FAILED`: a part that does not rebuild is `INVALID_INPUT`, naming the part.
 
 ### Caches and meshes
 
@@ -594,6 +619,7 @@ The Svelte UI is a thin view. It renders state the core pushes, sends commands b
 
 - **Commands** (Tauri `invoke`) for requests: run a tool, accept or reject a preview, undo, send a chat message.
 - **Hand edits** go through `edit_call`, with the tool, its input, the label for the history and the model revision the window showed. The core takes only a tool whose effect is `propose`, runs it through the registry like any other call and answers with the tool's result; a refusal is the result's error, not a failed command. `edit_preview` answers the same for a live preview and commits nothing (F-107, F-902).
+- **Reads** go through `read_call`, with the tool and its input. The core takes only a tool whose effect is `read`, checks it in the registry like any other call, and runs it on the committed model in its turn of the queue (AD-16). A tool whose executor is the geometry worker, such as `measure@1`, goes to the worker. A read changes nothing, so it is not journaled. The action log keeps it with its answer as a `read` event, and a replay compares the answer (F-213).
 - **Events** for pushes: `state:patch` (JSON diffs tagged with the revision), `agent:stream` (tokens and tool-call trace), `checks:update`, `lifecycle:update`. The UI drops a patch older than the revision it holds. If a revision is missing in between, it asks the core for a full snapshot.
 - **Meshes** through a custom scheme: `mesh://localhost/<handle>`, or `http://mesh.localhost/<handle>` on Windows. The core serves the file straight from the open project's `.cache/mesh/`, and looks up only a handle of 64 hex digits, so the scheme reads no other file. It reads on a pool of threads off the webview's, and refuses a file over 256 MiB, which no viewport could draw (NF-01). A handle names its content, so the answer may be kept for good. The reply lets only the app's own page read it the origin Tauri gives that page: `tauri://localhost`, or `http://tauri.localhost` on Windows, or the dev server in a dev build. No other page can read the project's meshes (F-810). Binary buffers load into Three.js without passing through JSON (AD-05). The content security policy lets the window fetch from the scheme.
 
@@ -612,6 +638,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - **Ghost preview:** the pending change set’s meshes are drawn see-through over the current model, beside the list of changed parameters (F-205).
 - **Section view and measuring:** clipping planes in Three.js for the view; exact distances come from the worker’s `query`, not from the mesh (F-109).
 - **Section view and transparency** are settings of the window, not of the model (AD-01). The section view cuts along X, Y or Z and hides what lies above the cut. It starts through the middle of the model and keeps its share of the model when the axis changes. It stays where it is, inside the model, when the model changes, and ends when the project closes. Its slider moves in steps of 1, 2 or 5 times a power of ten, about a 500th of the model. The inside the cut shows is the bodies' back faces in their own colour; the view computes no cap. Transparency draws every body see-through, with every edge, the hidden ones too; with a cut, the inside shows no colour of its own. Both are actions with a button and a key (F-109, NF-20).
+- **Measuring** is a mode of the viewport, an action with a button and a key (F-109, NF-20). A click without a drag picks the face under the pointer. The hit triangle's range in the mesh gives the face, and the meshes slice gives its names. The window sends a name only that face of its body carries, or else its first name with `"expect": "all"`. One face shows its area and, when it is round, its radius. Two faces of one part show their distance and, when they are flat, their angle. A third click starts again. The numbers come from `measure@1` on the worker, shown to 0.01 (NF-21). A pick finds its face again by name when the part changes. Faces of two parts are not measured: `measure@1` takes one part.
 - **Speed:** level of detail per part, frustum culling and instancing for repeated fasteners keep 60 fps at 1 million triangles (NF-01).
 - **Fallback:** if a system webview is too slow, a native wgpu viewer can replace the viewport behind the same mesh and picking interface.
 
