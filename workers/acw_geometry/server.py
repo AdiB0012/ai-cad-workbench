@@ -1,0 +1,196 @@
+"""The worker's message loop: `health` and `shutdown` (Worker API).
+
+The protocol has the pipe to itself. At start the worker keeps a private copy
+of standard output for messages and points file descriptor 1, and on Windows
+the process's standard output handle, at standard error, which the
+supervisor sends to the worker's log file. A `print` in
+Python or in the kernel's C++ code then lands in the log and can never
+corrupt a reply.
+
+`rebuild_part`, `preview_change`, `query`, `check` and `export` follow with
+the feature replay (ACW-24 and later); until then they answer "method not
+found".
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import sys
+import threading
+from importlib import metadata
+from typing import Any, BinaryIO
+
+from acw_geometry import __version__, frame
+
+# JSON-RPC 2.0 error codes.
+PARSE_ERROR = -32700
+INVALID_REQUEST = -32600
+METHOD_NOT_FOUND = -32601
+
+# Windows' STD_OUTPUT_HANDLE, (DWORD)-11.
+STD_OUTPUT_HANDLE = 0xFFFFFFF5
+
+# The OpenCascade bindings; their version goes into every cache key (AD-15).
+OCP_DISTRIBUTION = "cadquery-ocp-novtk"
+
+
+class Kernel:
+    """build123d and OpenCascade, loaded in the background.
+
+    Loading takes seconds on a cold start. The worker answers `health` while
+    it loads, so the supervisor's heartbeat never kills a worker that is
+    still warming up.
+    """
+
+    def __init__(self) -> None:
+        # The state and, after a failure, its reason. One tuple, replaced in
+        # one step, so a `health` answer never shows "failed" without why.
+        self._status: tuple[str, str | None] = ("loading", None)
+        self._ready = threading.Event()
+
+    def status(self) -> tuple[str, str | None]:
+        """The state (`loading`, `ready` or `failed`) and the failure's reason."""
+        return self._status
+
+    def start(self) -> None:
+        """Load the kernel on a background thread."""
+        threading.Thread(target=self._load, name="kernel-load", daemon=True).start()
+
+    def wait(self, seconds: float | None = None) -> bool:
+        """Wait until loading has ended, either way."""
+        return self._ready.wait(seconds)
+
+    def _load(self) -> None:
+        try:
+            self_test()
+            self._status = ("ready", None)
+        except Exception as err:  # noqa: BLE001 - any failure is reported, not raised
+            self._status = ("failed", f"{type(err).__name__}: {err}")
+        finally:
+            self._ready.set()
+
+
+def self_test() -> None:
+    """Load the kernel, build a 10 mm cube and check its volume.
+
+    Raises when the kernel cannot load or measures wrong.
+    """
+    from build123d import Box  # noqa: PLC0415 - loading late is the point
+
+    volume = Box(10, 10, 10).volume
+    if abs(volume - 1000.0) > 1e-6:
+        raise RuntimeError(f"a 10 mm cube measured {volume} mm³")
+
+
+def versions() -> dict[str, str]:
+    """The worker build and the versions its results depend on."""
+    return {
+        "worker": __version__,
+        "python": platform.python_version(),
+        "build123d": metadata.version("build123d"),
+        "ocp": metadata.version(OCP_DISTRIBUTION),
+    }
+
+
+def health(kernel: Kernel) -> dict[str, Any]:
+    """The `health` result: versions and the kernel's state."""
+    state, reason = kernel.status()
+    result: dict[str, Any] = {**versions(), "kernel": state}
+    if reason is not None:
+        result["kernel_error"] = reason
+    return result
+
+
+def error(id_: Any, code: int, message: str) -> dict[str, Any]:
+    """A JSON-RPC error reply."""
+    return {"jsonrpc": "2.0", "id": id_, "error": {"code": code, "message": message}}
+
+
+def serve(inp: BinaryIO, out: BinaryIO, kernel: Kernel) -> int:
+    """Answer messages until `shutdown` or the end of input. Returns the exit code."""
+    while True:
+        try:
+            body = frame.read_body(inp)
+        except frame.FrameError as err:
+            print(f"protocol error: {err}", file=sys.stderr, flush=True)
+            return 2
+        if body is None:
+            return 0
+        try:
+            message = json.loads(body)
+        except (UnicodeDecodeError, json.JSONDecodeError) as err:
+            frame.write(out, error(None, PARSE_ERROR, f"the body is not JSON: {err}"))
+            continue
+        if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" \
+                or not isinstance(message.get("method"), str):
+            id_ = message.get("id") if isinstance(message, dict) else None
+            frame.write(out, error(id_, INVALID_REQUEST, "not a JSON-RPC 2.0 request"))
+            continue
+        if "id" not in message:
+            continue  # a notification: no reply
+        id_, method = message["id"], message["method"]
+        if method == "health":
+            frame.write(out, {"jsonrpc": "2.0", "id": id_, "result": health(kernel)})
+        elif method == "shutdown":
+            frame.write(out, {"jsonrpc": "2.0", "id": id_, "result": {}})
+            return 0
+        else:
+            frame.write(out, error(id_, METHOD_NOT_FOUND, f"method not found: {method}"))
+
+
+def claim_stdout() -> BinaryIO:
+    """Keep standard output for messages and send everything else to the log.
+
+    The message stream is buffered: a buffered write goes on until every
+    byte is out, where a raw write to a pipe may stop part way and cut a
+    message in two. `frame.write` flushes after each message.
+    """
+    sys.stdout.flush()
+    protocol = os.fdopen(os.dup(1), "wb")
+    os.dup2(2, 1)
+    if sys.platform == "win32":
+        _std_output_to_log()
+    sys.stdout = sys.stderr
+    return protocol
+
+
+def _std_output_to_log() -> None:
+    """Windows: point the process's standard output handle at the log too.
+
+    `dup2` moves the C runtime's descriptor 1. Native code that writes
+    through `GetStdHandle(STD_OUTPUT_HANDLE)`, or a DLL with its own C
+    runtime, would still reach the pipe. The kernel's DLLs load after this,
+    so they start with the log as their standard output.
+    """
+    import ctypes  # noqa: PLC0415 - Windows only
+    import msvcrt  # noqa: PLC0415 - Windows only
+    from ctypes import wintypes  # noqa: PLC0415 - Windows only
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    set_std_handle = kernel32.SetStdHandle
+    set_std_handle.argtypes = (wintypes.DWORD, wintypes.HANDLE)
+    set_std_handle.restype = wintypes.BOOL
+    log = msvcrt.get_osfhandle(2)  # type: ignore[attr-defined]
+    if not set_std_handle(STD_OUTPUT_HANDLE, log):
+        raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the worker, or with `--self-test` load the kernel and print versions."""
+    parser = argparse.ArgumentParser(prog="python -m acw_geometry")
+    parser.add_argument("--self-test", action="store_true",
+                        help="load the kernel, build a cube, print versions as JSON and exit")
+    args = parser.parse_args(argv)
+
+    if args.self_test:
+        self_test()
+        print(json.dumps({**versions(), "kernel": "ready"}, sort_keys=True))
+        return 0
+
+    protocol = claim_stdout()
+    kernel = Kernel()
+    kernel.start()
+    return serve(sys.stdin.buffer, protocol, kernel)

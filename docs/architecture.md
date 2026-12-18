@@ -4,7 +4,16 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.5, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.6, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.6
+
+Version 0.6 records the owner's choice of the bundled Python and closes that open question (ACW-71).
+
+| Area | Change |
+| --- | --- |
+| Decisions | New AD-19: CPython 3.12 from python-build-standalone, pinned by SHA-256, with the worker packages locked by uv with hashes and installed as wheels only. |
+| Packaging | The installer job stages the runtime and checks the installed geometry worker with `acw-app --check-geometry`. The stage script removes Tk, IDLE and turtle, and its licence audit also fails on a package that names no licence, unless it was checked by hand. A release build runs only its bundled Python. The geometry worker's heartbeat allows 10 s, since loading OCP holds the interpreter. The repository layout names the runtime pin, the stage script and the pinned build tool. |
 
 ### Changes in version 0.5
 
@@ -486,7 +495,10 @@ ai-cad-workbench/
     acw_geometry/         # build123d replay, naming, tessellation
     acw_analysis/         # Gmsh and CalculiX driver, SIMP optimizer (R3)
     acw_sandbox/          # restricted script runner (R3)
-    pyproject.toml        # dependencies; a lock file beside it holds the hashes
+    pyproject.toml        # dependencies; uv.lock beside it holds the hashes
+    runtime.toml          # the standalone Python each installer ships, pinned by SHA-256
+    stage_runtime.py      # builds that runtime: Python, locked packages, worker code
+    build-tools.txt       # uv, the build tool for CI, pinned by hash
   ui/                     # Svelte, TypeScript, Three.js
   schemas/                # generated JSON Schemas: tools, feature graph, files
   eval/tasks/             # evaluation tasks with hidden checks
@@ -499,7 +511,8 @@ ai-cad-workbench/
 
 - Tauri’s bundler makes the Windows installer and the Linux AppImage and .deb; macOS follows in R2.
 - CI installs each installer and starts the app twice with `--smoke`. The app waits until the UI has painted its first frame, prints the start time and exits; the warm start fails CI above 5 s (NF-06).
-- A pinned standalone Python with build123d and OCP ships inside the installer, so no system Python is needed. The supervisor starts the geometry worker lazily and keeps it warm (NF-06).
+- A pinned standalone Python with build123d and OCP ships inside the installer, so no system Python is needed (AD-19). The supervisor starts the geometry worker lazily and keeps it warm (NF-06). The worker runs in Python's isolated mode, so environment variables and the user's packages cannot change what it loads. A release build runs only its bundled Python; a debug build can name another one with `ACW_PYTHON`. Loading OCP holds the interpreter for a moment, so the geometry worker's heartbeat allows 10 s per answer.
+- The installer job stages the runtime with `workers/stage_runtime.py`: it checks the archive's hash, removes Tk, IDLE and turtle, installs the locked wheels and runs the kernel's self-test. Its licence audit reads each package's licence expression, whole License field and classifiers. It fails on GPL or AGPL (NF-25) and on a package that names no licence. A package checked by hand is listed with its version in `workers/runtime.toml`. After install, `acw-app --check-geometry` starts the worker on the bundled Python and records its start time and its slowest `health` answer, which fails the check above the heartbeat's limit; the job also records the install size per OS.
 - Rust and Python dependencies are locked with hashes, and releases are signed (NF-14).
 - A licence check in CI confirms that GPL and AGPL tools are only called as separate programs (NF-25).
 
@@ -560,6 +573,7 @@ Each decision has one status. **From spec:** taken from the Pflichtenheft. **Acc
 | AD-16 | One writer at a time: a single command queue and one staged workspace | The user, the agent and MCP clients cannot interleave half-finished changes | Accepted |
 | AD-17 | Only a failed rebuild blocks a commit; a check finding holds the lifecycle status instead | Unfinished work can always be saved, and a hand edit returns in rebuild time (NF-02) | Accepted |
 | AD-18 | Verify runs in the core: the plan carries its assertions as data, and the model cannot mark its own work as done | A result counts as done only when code has measured it (spec section 1) | Accepted |
+| AD-19 | The bundled Python is CPython 3.12 from python-build-standalone, pinned by SHA-256. The worker packages are locked with uv, with hashes, and installed into it as wheels only | build123d and OCP have wheels for 3.12 on Windows and Linux; a relocatable standalone build needs no system Python, and uv's lock file carries the hashes NF-14 asks for | Accepted |
 
 ### Open questions
 
@@ -568,5 +582,4 @@ Each decision has one status. **From spec:** taken from the Pflichtenheft. **Acc
 - Is the owner’s printer a P1P or a P1S, and is an AMS attached? This decides material routing (F-806).
 - Does the planegcs port’s licence allow shipping inside an Apache 2.0 app?
 - Which kinds of assertion does the plan card need beyond size, hole diameter, clearance and passed checks? The R1 evaluation tasks will show.
-- Which Python version, lock tool and standalone Python build ship with the app? The build123d and OCP wheels set the version range, and the lock file must carry hashes (NF-14). Decided in R0.
 - Which OS mechanism isolates the R3 script sandbox? A separate process does not block the network by itself (NF-11). Candidates are an AppContainer with a job object on Windows, Landlock with seccomp on Linux and a sandbox profile on macOS; the geometry workers could reuse the same one.

@@ -35,6 +35,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $TAURI_LINUX_PACKAGES
       # rustup installs the toolchain that rust-toolchain.toml pins.
       - uses: Swatinem/rust-cache@v2
+      # The geometry check's tests run a fake worker on Python (ACW-71).
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
@@ -67,19 +71,44 @@ jobs:
       - name: UI flows against the mocked core
         run: npm run test:ui
 
+  python:
+    name: Python worker (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: uv
+        run: python -m pip install --require-hashes --only-binary=":all:" -r workers/build-tools.txt
+      - name: Lock file is current
+        working-directory: workers
+        run: uv lock --check
+      - name: Tests
+        working-directory: workers
+        run: uv run --frozen pytest -q
+
   installer:
     name: Installer (${{ matrix.os }})
-    needs: [rust, ui]
+    needs: [rust, ui, python]
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-24.04
             bundles: deb,appimage
+            target: x86_64-unknown-linux-gnu
           - os: windows-2025
             bundles: nsis
+            target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # The bundled Python makes the packages large to compress (ACW-71).
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - name: Linux packages
@@ -94,9 +123,23 @@ jobs:
       - name: UI packages
         working-directory: ui
         run: npm ci
+      # ACW-71: the pinned standalone Python with the locked packages and the
+      # geometry worker, staged where tauri.bundle.json takes it from.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: uv
+        run: python -m pip install --require-hashes --only-binary=":all:" -r workers/build-tools.txt
+      - name: Python runtime
+        run: python workers/stage_runtime.py --target ${{ matrix.target }} --out target/python-runtime
+      # Tauri adds resource files but never removes old ones, and the cache
+      # may bring back an earlier build's.
+      - name: No stale bundle files
+        shell: bash
+        run: rm -rf target/release/bundle target/release/python
       - name: Build installers
         working-directory: ui
-        run: npm run tauri -- build --ci --bundles ${{ matrix.bundles }}
+        run: npm run tauri -- build --ci --bundles ${{ matrix.bundles }} --config ../crates/acw-app/tauri.bundle.json
       # NF-06: install each package and start the app twice with --smoke. The
       # first, cold start only has to come up (exit 0, or 3 when over 5 s); the
       # second, warm start must be usable within 5 s (exit 0).
@@ -122,10 +165,39 @@ jobs:
           rc=0; smoke "$appimage" || rc=$?
           [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]
           smoke "$appimage"
+      # ACW-71: the installed geometry worker runs on the bundled Python with
+      # no extra steps. The first run after install is cold, the second warm.
+      - name: Geometry worker and sizes (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          set -eu
+          bundle=target/release/bundle
+          appimage="$(ls $bundle/appimage/*.AppImage)"
+          deb="$(ls $bundle/deb/*.deb)"
+          runtime="$(python -c "import json; r = json.load(open('target/python-runtime/runtime.json')); print(f'{r[\"size_bytes\"] / 1e6:.0f} MB in {r[\"files\"]} files')")"
+          installed_kb="$(dpkg-query -W -f='${Installed-Size}' "$(dpkg-deb -f "$deb" Package)")"
+          deb_cold="$(acw-app --check-geometry)"
+          deb_warm="$(acw-app --check-geometry)"
+          appimage_check="$(APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --check-geometry)"
+          {
+            echo "### Bundled Python (Linux)"
+            echo
+            echo "| What | Result |"
+            echo "| --- | --- |"
+            echo "| Staged runtime | $runtime |"
+            echo "| .deb package | $(du -m "$deb" | cut -f1) MB |"
+            echo "| AppImage | $(du -m "$appimage" | cut -f1) MB |"
+            echo "| Installed from .deb | $((installed_kb / 1024)) MB |"
+            echo "| .deb, cold check | \`$deb_cold\` |"
+            echo "| .deb, warm check | \`$deb_warm\` |"
+            echo "| AppImage check | \`$appimage_check\` |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Install and start (Windows)
         if: runner.os == 'Windows'
         shell: bash
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: |
           set -u
           setup="$(ls target/release/bundle/nsis/*-setup.exe)"
@@ -150,6 +222,23 @@ jobs:
           rc=0; smoke "$app" || rc=$?
           [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]
           smoke "$app"
+          # ACW-71: the installed geometry worker runs on the bundled Python
+          # with no extra steps. The first check after install is cold, the
+          # second warm.
+          runtime="$(python -c "import json; r = json.load(open('target/python-runtime/runtime.json')); print(f'{r[\"size_bytes\"] / 1e6:.0f} MB in {r[\"files\"]} files')")"
+          cold="$("$app" --check-geometry)"
+          warm="$("$app" --check-geometry)"
+          {
+            echo "### Bundled Python (Windows)"
+            echo
+            echo "| What | Result |"
+            echo "| --- | --- |"
+            echo "| Staged runtime | $runtime |"
+            echo "| Installer | $(du -m "$setup" | cut -f1) MB |"
+            echo "| Installed | $(du -sm "$dir" | cut -f1) MB |"
+            echo "| Cold check | \`$cold\` |"
+            echo "| Warm check | \`$warm\` |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Checksums
         shell: bash
         run: |

@@ -1,0 +1,10 @@
+# The build tool that locks and installs the worker packages (ACW-71, NF-14).
+# It is not shipped. CI installs it by hash:
+#
+#     python -m pip install --require-hashes --only-binary=":all:" -r workers/build-tools.txt
+#
+# To move to a new uv, copy the SHA-256 of its manylinux x86_64 and win_amd64
+# wheels from its page on PyPI.
+uv==0.11.32 \
+    --hash=sha256:3da76cd4e2697de30928b8a8524bd39183ac1e08cb7e72833807c022b7cba6c4 \
+    --hash=sha256:855632ee1d2a8491986efa54c562b806cd32477761889a1e13624b519d98a45e

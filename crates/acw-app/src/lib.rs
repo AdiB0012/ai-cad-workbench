@@ -8,6 +8,7 @@ pub mod args;
 pub mod clock;
 pub mod commands;
 mod error;
+pub mod geometry;
 pub mod startup;
 pub mod workbench;
 
@@ -174,8 +175,12 @@ where
             return EXIT_USAGE;
         }
     };
+    let context = tauri::generate_context!();
+    if options.check_geometry {
+        return geometry::run_check(context.package_info());
+    }
     let shell = Shell::new(options, clock);
-    match builder(tauri::Builder::default(), shell).build(tauri::generate_context!()) {
+    match builder(tauri::Builder::default(), shell).build(context) {
         Ok(app) => app.run_return(|handle, event| save_on_exit(handle, &event)),
         Err(err) => {
             eprintln!("{}", Error::from(err));
@@ -206,7 +211,10 @@ mod tests {
 
     #[test]
     fn ready_in_a_smoke_run_reports_and_picks_the_exit_code() {
-        let smoke = Options { smoke: true };
+        let smoke = Options {
+            smoke: true,
+            ..Options::default()
+        };
         let fast = Shell::new(smoke, StartClock::start());
         let (_, report) = fast.ready();
         assert_eq!(report.map(|r| r.exit_code()), Some(EXIT_OK));

@@ -9,6 +9,11 @@ pub struct Options {
     /// [`SmokeReport`](crate::startup::SmokeReport) and exit. CI uses it to
     /// check that an installed build runs and starts within NF-06.
     pub smoke: bool,
+    /// `--check-geometry`: start the geometry worker on the bundled Python,
+    /// wait until its kernel has loaded, print a
+    /// [`CheckReport`](crate::geometry::CheckReport) and exit. No window
+    /// opens. CI runs it on every installed package (ACW-71).
+    pub check_geometry: bool,
 }
 
 impl Options {
@@ -23,8 +28,12 @@ impl Options {
         for arg in args {
             match arg.as_ref() {
                 "--smoke" => options.smoke = true,
+                "--check-geometry" => options.check_geometry = true,
                 other => return Err(Error::UnknownArgument(other.to_owned())),
             }
+        }
+        if options.smoke && options.check_geometry {
+            return Err(Error::ConflictingArguments);
         }
         Ok(options)
     }
@@ -45,6 +54,18 @@ mod tests {
     #[test]
     fn smoke_flag() {
         assert!(Options::parse(["--smoke"]).unwrap().smoke);
+    }
+
+    #[test]
+    fn check_geometry_flag() {
+        let options = Options::parse(["--check-geometry"]).unwrap();
+        assert!(options.check_geometry && !options.smoke);
+    }
+
+    #[test]
+    fn smoke_and_check_geometry_do_not_mix() {
+        let err = Options::parse(["--smoke", "--check-geometry"]).unwrap_err();
+        assert!(matches!(err, Error::ConflictingArguments));
     }
 
     #[test]
