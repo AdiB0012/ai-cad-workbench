@@ -28,6 +28,10 @@ use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 
+/// Windows: start a console program without a console window.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 use crate::error::WorkerError;
 use crate::frame;
 use crate::rpc::{self, Reply};
@@ -176,14 +180,18 @@ impl Slot {
             }
             None => Stdio::null(),
         };
-        let mut child = Command::new(&self.spec.program)
+        let mut command = Command::new(&self.spec.program);
+        command
             .args(&self.spec.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(stderr)
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(start_error)?;
+            .kill_on_drop(true);
+        // The release app on Windows has no console, so a console program
+        // such as python.exe would open a window of its own.
+        #[cfg(windows)]
+        command.creation_flags(CREATE_NO_WINDOW);
+        let mut child = command.spawn().map_err(start_error)?;
         let missing = || {
             start_error(std::io::Error::other(
                 "the worker's standard input or output is not a pipe",

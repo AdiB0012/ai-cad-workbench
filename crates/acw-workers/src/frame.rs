@@ -4,7 +4,7 @@
 //! A message is a header line, a blank line and the JSON body:
 //!
 //! ```text
-//! Content-Length: 52\r\n
+//! Content-Length: 54\r\n
 //! \r\n
 //! {"jsonrpc":"2.0","id":1,"method":"health","params":{}}
 //! ```

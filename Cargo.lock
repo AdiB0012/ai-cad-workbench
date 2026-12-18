@@ -8,12 +8,14 @@ version = "0.1.0"
 dependencies = [
  "acw-store",
  "acw-tools",
+ "acw-workers",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

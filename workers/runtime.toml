@@ -1,0 +1,25 @@
+# The Python runtime that ships inside the installer (ACW-71, AD-19).
+#
+# A standalone CPython build from python-build-standalone: relocatable, no
+# system Python needed. Each archive is pinned by its SHA-256, copied from the
+# release's SHA256SUMS file, and `stage_runtime.py` refuses any other bytes
+# (NF-14). The packages come from `uv.lock` beside this file, with hashes.
+#
+# To move to a new Python or release: change `version` and `release`, copy
+# both archive names and checksums from the new release's SHA256SUMS, and run
+# the stage script on Windows and Linux.
+
+[python]
+version = "3.12.13"
+release = "20260718"
+source = "https://github.com/astral-sh/python-build-standalone/releases/download"
+
+[python.targets.x86_64-unknown-linux-gnu]
+archive = "cpython-3.12.13+20260718-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
+sha256 = "5854aa6ec71cad00334d5065633c210b2e7feb40956767a59a91791cadcf0b79"
+python = "bin/python3"
+
+[python.targets.x86_64-pc-windows-msvc]
+archive = "cpython-3.12.13+20260718-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
+sha256 = "0d422a1439ec308e03f47df551bc30f5994727c456e414b026d202bcda9b7c1c"
+python = "python.exe"

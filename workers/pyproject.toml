@@ -1,0 +1,22 @@
+[project]
+name = "acw-workers"
+version = "0.1.0"
+description = "Worker processes of the AI CAD Workbench: the geometry worker in R1."
+requires-python = "==3.12.*"
+dependencies = [
+    "build123d==0.13.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==8.4.2",
+]
+
+[tool.uv]
+# The worker packages are copied into the bundled runtime as they are; uv
+# only resolves and locks their dependencies (NF-14).
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

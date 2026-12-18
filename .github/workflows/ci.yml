@@ -16,6 +16,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # The uv release that locks and installs the worker packages (NF-14).
+  UV_VERSION: "0.11.32"
   # Linux packages Tauri needs to build the app and its WebKitGTK webview.
   TAURI_LINUX_PACKAGES: libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
 
@@ -67,19 +69,45 @@ jobs:
       - name: UI flows against the mocked core
         run: npm run test:ui
 
+  python:
+    name: Python worker (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: uv
+        run: python -m pip install "uv==$UV_VERSION"
+        shell: bash
+      - name: Lock file is current
+        working-directory: workers
+        run: uv lock --check
+      - name: Tests
+        working-directory: workers
+        run: uv run --frozen pytest -q
+
   installer:
     name: Installer (${{ matrix.os }})
-    needs: [rust, ui]
+    needs: [rust, ui, python]
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-24.04
             bundles: deb,appimage
+            target: x86_64-unknown-linux-gnu
           - os: windows-2025
             bundles: nsis
+            target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # The bundled Python makes the packages large to compress (ACW-71).
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - name: Linux packages
@@ -94,9 +122,19 @@ jobs:
       - name: UI packages
         working-directory: ui
         run: npm ci
+      # ACW-71: the pinned standalone Python with the locked packages and the
+      # geometry worker, staged where tauri.bundle.json takes it from.
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: uv
+        run: python -m pip install "uv==$UV_VERSION"
+        shell: bash
+      - name: Python runtime
+        run: python workers/stage_runtime.py --target ${{ matrix.target }} --out target/python-runtime
       - name: Build installers
         working-directory: ui
-        run: npm run tauri -- build --ci --bundles ${{ matrix.bundles }}
+        run: npm run tauri -- build --ci --bundles ${{ matrix.bundles }} --config ../crates/acw-app/tauri.bundle.json
       # NF-06: install each package and start the app twice with --smoke. The
       # first, cold start only has to come up (exit 0, or 3 when over 5 s); the
       # second, warm start must be usable within 5 s (exit 0).
@@ -122,10 +160,39 @@ jobs:
           rc=0; smoke "$appimage" || rc=$?
           [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]
           smoke "$appimage"
+      # ACW-71: the installed geometry worker runs on the bundled Python with
+      # no extra steps. The first run after install is cold, the second warm.
+      - name: Geometry worker and sizes (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        timeout-minutes: 15
+        run: |
+          set -eu
+          bundle=target/release/bundle
+          appimage="$(ls $bundle/appimage/*.AppImage)"
+          deb="$(ls $bundle/deb/*.deb)"
+          runtime="$(python -c "import json; r = json.load(open('target/python-runtime/runtime.json')); print(f'{r[\"size_bytes\"] / 1e6:.0f} MB in {r[\"files\"]} files')")"
+          installed_kb="$(dpkg-query -W -f='${Installed-Size}' "$(dpkg-deb -f "$deb" Package)")"
+          deb_cold="$(acw-app --check-geometry)"
+          deb_warm="$(acw-app --check-geometry)"
+          appimage_check="$(APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --check-geometry)"
+          {
+            echo "### Bundled Python (Linux)"
+            echo
+            echo "| What | Result |"
+            echo "| --- | --- |"
+            echo "| Staged runtime | $runtime |"
+            echo "| .deb package | $(du -m "$deb" | cut -f1) MB |"
+            echo "| AppImage | $(du -m "$appimage" | cut -f1) MB |"
+            echo "| Installed from .deb | $((installed_kb / 1024)) MB |"
+            echo "| .deb, cold check | \`$deb_cold\` |"
+            echo "| .deb, warm check | \`$deb_warm\` |"
+            echo "| AppImage check | \`$appimage_check\` |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Install and start (Windows)
         if: runner.os == 'Windows'
         shell: bash
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: |
           set -u
           setup="$(ls target/release/bundle/nsis/*-setup.exe)"
@@ -150,6 +217,23 @@ jobs:
           rc=0; smoke "$app" || rc=$?
           [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]
           smoke "$app"
+          # ACW-71: the installed geometry worker runs on the bundled Python
+          # with no extra steps. The first check after install is cold, the
+          # second warm.
+          runtime="$(python -c "import json; r = json.load(open('target/python-runtime/runtime.json')); print(f'{r[\"size_bytes\"] / 1e6:.0f} MB in {r[\"files\"]} files')")" || exit 1
+          cold="$("$app" --check-geometry)" || exit 1
+          warm="$("$app" --check-geometry)" || exit 1
+          {
+            echo "### Bundled Python (Windows)"
+            echo
+            echo "| What | Result |"
+            echo "| --- | --- |"
+            echo "| Staged runtime | $runtime |"
+            echo "| Installer | $(du -m "$setup" | cut -f1) MB |"
+            echo "| Installed | $(du -sm "$dir" | cut -f1) MB |"
+            echo "| Cold check | \`$cold\` |"
+            echo "| Warm check | \`$warm\` |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Checksums
         shell: bash
         run: |

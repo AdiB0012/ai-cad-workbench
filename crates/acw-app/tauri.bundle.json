@@ -1,0 +1,7 @@
+{
+  "bundle": {
+    "resources": {
+      "../../target/python-runtime/python/": "python/"
+    }
+  }
+}
