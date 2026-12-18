@@ -14,6 +14,7 @@ import type {
   History,
   ParameterView,
   PartMesh,
+  PrivacyView,
   PartView,
   Patch,
   Piece,
@@ -61,6 +62,8 @@ export class CoreState {
   selectedRefs = $state<Selected[]>([]);
   /** The assistant panel's conversation (F-200): the core's chat slice. */
   chat = $state<ChatView>({ model: null, messages: [], draft: [], turn: null });
+  /** Local-only mode and the connection log (F-304, NF-17): the core's privacy slice. */
+  privacy = $state<PrivacyView>({ local_only: false, connections: [], settings_error: null });
   /**
    * The pieces of the reply under way that came after the chat slice, as
    * `agent:stream` events (F-309). A piece that skips one stops it: the
@@ -198,6 +201,7 @@ export class CoreState {
     if (set.meshes !== undefined) this.meshes = set.meshes;
     if (set.selection !== undefined) this.selectedRefs = set.selection;
     if (set.chat !== undefined) this.chat = set.chat;
+    if (set.privacy !== undefined) this.privacy = set.privacy;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -376,6 +380,11 @@ export class CoreState {
 
   detachImage(id: number): Promise<boolean> {
     return this.run('chat_detach_image', { id });
+  }
+
+  /** Turns local-only mode on or off (F-304). */
+  setLocalOnly(on: boolean): Promise<boolean> {
+    return this.run('privacy_set_local_only', { on });
   }
 
   /**

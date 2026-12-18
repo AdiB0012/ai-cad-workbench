@@ -19,9 +19,12 @@ use std::sync::Arc;
 use acw_store::{Opened, Opening, Project, Recovery, Session};
 
 use crate::chat::{ChatView, to_agent};
+use crate::privacy::PrivacyView;
 use crate::selection::{Selected, Target};
+use crate::settings::AppSettings;
 use acw_agent::{Conversation, Outcome};
 use acw_gateway::{ChatRequest, Provider};
+use acw_net::Net;
 use acw_tools::spec::Effect;
 use acw_tools::{
     Actor, CommandPath, CoreExecutor, Envelope, FileActionLog, Geometry, NoWorker, Registry,
@@ -47,6 +50,8 @@ pub struct Slices {
     pub selection: Vec<Selected>,
     /// The assistant panel's conversation (F-200).
     pub chat: ChatView,
+    /// Local-only mode and the connection log (F-304, NF-17).
+    pub privacy: PrivacyView,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -415,6 +420,14 @@ pub struct Workbench {
     chat: Conversation,
     /// The model the assistant talks to, once one is connected.
     provider: Option<Arc<dyn Provider>>,
+    /// The egress guard every request goes through (AD-08).
+    net: Option<Arc<Net>>,
+    /// Where the app's settings file lives, if the system gives a folder.
+    settings_folder: Option<PathBuf>,
+    /// Local-only mode as the settings file holds it.
+    local_only: bool,
+    /// Why the settings file could not be read or written.
+    settings_error: Option<String>,
 }
 
 /// A reply to stream: what [`Workbench::chat_send`] answers.
@@ -446,7 +459,59 @@ impl Workbench {
             selection: Vec::new(),
             chat: Conversation::starting_at(1),
             provider: None,
+            net: None,
+            settings_folder: None,
+            local_only: false,
+            settings_error: None,
         }
+    }
+
+    /// The egress guard, the settings folder it was set up from, and why
+    /// the settings file could not be read (F-304).
+    pub fn set_net(
+        &mut self,
+        net: Option<Arc<Net>>,
+        folder: Option<PathBuf>,
+        local_only: bool,
+        unreadable: Option<String>,
+    ) {
+        self.net = net;
+        self.settings_folder = folder;
+        self.local_only = local_only;
+        self.settings_error = unreadable;
+    }
+
+    /// The egress guard, for everything that goes online (AD-08).
+    pub fn net(&self) -> Option<Arc<Net>> {
+        self.net.clone()
+    }
+
+    /// Turns local-only mode on or off, and keeps it in the settings file
+    /// (F-304). Turning it on takes effect even when the file cannot be
+    /// written; turning it off waits for the file, so a failed save never
+    /// leaves the app sending more than the user asked for.
+    pub fn set_local_only(&mut self, on: bool) -> Result<(), Failure> {
+        let saved = match &self.settings_folder {
+            Some(folder) => crate::settings::save(
+                folder,
+                &AppSettings {
+                    local_only: on,
+                    ..AppSettings::default()
+                },
+            ),
+            None => Err(Failure::new(
+                "io",
+                "the system gives the app no settings folder",
+            )),
+        };
+        if on || saved.is_ok() {
+            self.local_only = on;
+            if let Some(net) = &self.net {
+                net.set_local_only(on);
+            }
+        }
+        self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
+        saved
     }
 
     /// The model the assistant talks to, or none (F-300).
@@ -822,6 +887,11 @@ impl Workbench {
     fn slices(&self) -> Slices {
         let mut slices = self.model_slices();
         slices.chat = crate::chat::view(&self.chat, self.provider.as_ref().map(|p| p.model()));
+        slices.privacy = crate::privacy::view(
+            self.net.as_deref(),
+            self.local_only,
+            self.settings_error.as_deref(),
+        );
         slices
     }
 
@@ -876,6 +946,7 @@ impl Workbench {
                     },
                     recovery: None,
                     chat: ChatView::default(),
+                    privacy: PrivacyView::default(),
                 }
             }
         }

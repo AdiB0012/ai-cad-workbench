@@ -18,6 +18,9 @@ use std::sync::{Arc, Mutex, Once, PoisonError};
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::{Client, Request, Response, Url};
 
+/// The HTTP methods a request takes.
+pub use reqwest::Method;
+
 /// One connection the core asked for: made, or refused by the guard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Connection {

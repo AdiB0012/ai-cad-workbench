@@ -168,6 +168,7 @@ describe('project actions', () => {
       'feature.moveUp',
       'feature.suppress',
       'notice.dismiss',
+      'privacy.localOnly',
       'project.close',
       'project.new',
       'project.open',
@@ -178,6 +179,20 @@ describe('project actions', () => {
     expect(actions.forShortcut('Ctrl+Shift+Z')?.id).toBe('edit.redo');
     expect(actions.forShortcut('Ctrl+N')?.id).toBe('project.new');
     expect(actions.forShortcut('Ctrl+O')?.id).toBe('project.open');
+  });
+
+  it('switch local-only mode through the core and show its state (F-304)', async () => {
+    const { core, state, actions } = project();
+    await state.start();
+    expect(actions.get('privacy.localOnly').pressed?.()).toBe(false);
+    actions.run('privacy.localOnly');
+    await expect.poll(() => actions.get('privacy.localOnly').pressed?.()).toBe(true);
+    actions.run('privacy.localOnly');
+    await expect.poll(() => actions.get('privacy.localOnly').pressed?.()).toBe(false);
+    expect(core.calls.filter((c) => c.command === 'privacy_set_local_only').map((c) => c.args)).toEqual([
+      { on: true },
+      { on: false },
+    ]);
   });
 
   it('follow the core state, and send undo based on the model revision', async () => {

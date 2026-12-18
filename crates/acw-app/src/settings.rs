@@ -114,7 +114,10 @@ mod tests {
         save(&folder, &on).unwrap();
         assert_eq!(load(&folder).settings, on);
         let text = fs::read_to_string(folder.join(FILE)).unwrap();
-        assert_eq!(text, "{\n  \"schema_version\": 1,\n  \"local_only\": true\n}\n");
+        assert_eq!(
+            text,
+            "{\n  \"schema_version\": 1,\n  \"local_only\": true\n}\n"
+        );
     }
 
     #[test]

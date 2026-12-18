@@ -4,6 +4,7 @@
   // privacy with the local-only switch and the connection log. Each section
   // fills in with its own feature; until then it says what is missing.
   import { getContext } from 'svelte';
+  import type { CoreState } from '../lib/core-state.svelte';
   import { LOCALES, t } from '../lib/i18n/index.svelte';
   import { SETTINGS_SECTIONS, THEMES, type View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -11,6 +12,7 @@
   import Modal from './Modal.svelte';
 
   const view = getContext<View>('view');
+  const core = getContext<CoreState>('core');
   const section = $derived(view.settingsSection);
 </script>
 
@@ -45,6 +47,42 @@
               {/each}
             </div>
           </div>
+        {:else if section === 'privacy'}
+          <div class="choice" role="group" aria-labelledby="settings-local-only">
+            <span id="settings-local-only">{t('privacy.localOnlyTitle')}</span>
+            <div class="options">
+              <ActionButton id="privacy.localOnly" variant="text" />
+            </div>
+          </div>
+          {#if core.privacy.settings_error}
+            <p class="bad" role="alert">{t('privacy.settingsError', { detail: core.privacy.settings_error })}</p>
+          {/if}
+          <h4 id="settings-log">{t('privacy.log')}</h4>
+          {#if core.privacy.connections.length === 0}
+            <p class="empty">{t('privacy.logEmpty')}</p>
+          {:else}
+            <table class="log" aria-labelledby="settings-log">
+              <thead>
+                <tr>
+                  <th scope="col">{t('privacy.at')}</th>
+                  <th scope="col">{t('privacy.host')}</th>
+                  <th scope="col">{t('privacy.purpose')}</th>
+                  <th scope="col">{t('privacy.result')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each core.privacy.connections as c, i (i)}
+                  <tr>
+                    <td class="num">{c.at}</td>
+                    <td>{c.host}:{c.port}</td>
+                    <td>{c.purpose}</td>
+                    <td class={c.allowed ? '' : 'bad'}>{t(c.allowed ? 'privacy.sent' : 'privacy.refused')}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          {/if}
+          <p class="note">{t('privacy.outside')}</p>
         {:else}
           <p class="empty">{t(`settings.${section}.empty`)}</p>
         {/if}
@@ -135,5 +173,33 @@
     color: var(--text);
     background: var(--panel);
     box-shadow: 0 1px 2px var(--shadow);
+  }
+  h4 {
+    margin: 8px 0 0;
+    font-size: 13px;
+  }
+  .log {
+    border-collapse: collapse;
+    font-size: 12px;
+    width: 100%;
+  }
+  .log th,
+  .log td {
+    text-align: left;
+    padding: 4px 8px 4px 0;
+    border-bottom: 1px solid var(--divider);
+    overflow-wrap: anywhere;
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .bad {
+    color: var(--bad);
+  }
+  .note {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted);
   }
 </style>

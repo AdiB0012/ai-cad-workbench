@@ -23,6 +23,7 @@ tauri-build = { version = "2.8.1", features = [] }
 [dependencies]
 acw-agent = { path = "../acw-agent" }
 acw-gateway = { path = "../acw-gateway" }
+acw-net = { path = "../acw-net" }
 acw-store = { path = "../acw-store" }
 acw-tools = { path = "../acw-tools" }
 acw-workers = { path = "../acw-workers" }

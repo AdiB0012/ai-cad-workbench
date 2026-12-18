@@ -32,7 +32,7 @@ test('Ctrl+K opens the palette; typing filters and Enter runs the command', asyn
 test('arrow keys pick a command, and a disabled one does not run', async ({ page }) => {
   await open(page);
   await page.keyboard.press('Control+K');
-  await page.keyboard.type('mode');
+  await page.keyboard.type('switch mode');
   await expect(titles(page)).toHaveText(['Switch to Design mode', 'Switch to Print prep mode']);
   await expect(options(page).nth(1).locator('kbd')).toHaveText(['Ctrl', '2']);
   await expect(options(page).nth(0)).toHaveAttribute('aria-selected', 'true');
@@ -205,7 +205,8 @@ test('settings show their six sections', async ({ page }) => {
   await sections.nth(5).click();
   await expect(sections.nth(5)).toHaveAttribute('aria-pressed', 'true');
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText('Privacy');
-  await expect(dialog).toContainText('Local-only mode and the connection log are not set up yet.');
+  await expect(dialog.getByRole('button', { name: 'Local-only mode' })).toHaveAttribute('aria-pressed', 'false');
+  await expect(dialog).toContainText('Connections in this session');
 
   // The window behind a modal dialog takes no clicks.
   const behind = page.getByRole('button', { name: 'Show or hide the project panel' });

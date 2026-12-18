@@ -154,6 +154,55 @@ impl Bench {
         }
     }
 
+    /// Starts the egress guard with local-only mode as the settings in
+    /// `folder` hold it, and sends the window the connection log as it
+    /// grows (F-304, NF-17). Without the guard nothing can go online.
+    pub fn start_net<R: Runtime>(&self, app: &AppHandle<R>, folder: Option<PathBuf>) {
+        let loaded = match &folder {
+            Some(folder) => crate::settings::load(folder),
+            None => crate::settings::Loaded {
+                settings: crate::settings::AppSettings::default(),
+                unreadable: Some("the system gives the app no settings folder".into()),
+            },
+        };
+        let local_only = loaded.settings.local_only;
+        let net = match acw_net::Net::new(local_only, clock::now) {
+            Ok(net) => {
+                let bench = self.clone();
+                let app = app.clone();
+                // A connection can be asked for inside a change, so the new
+                // log goes out in a change of its own, later.
+                net.on_log(Box::new(move || {
+                    let bench = bench.clone();
+                    let app = app.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        let _ = bench.change(&app, |_, _| Ok(()));
+                    });
+                }));
+                Some(Arc::new(net))
+            }
+            Err(err) => {
+                eprintln!("nothing can go online in this session: {err}");
+                None
+            }
+        };
+        let mut bench = self
+            .workbench
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        bench.set_net(net, folder, local_only, loaded.unreadable);
+        // As with the model: the window's first snapshot holds the mode.
+        if bench.publish().is_some() {
+            *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
+        }
+    }
+
+    /// The egress guard every request of the core goes through (AD-08),
+    /// once [`Bench::start_net`] has started it.
+    pub fn net(&self) -> Option<Arc<acw_net::Net>> {
+        self.read(Workbench::net)
+    }
+
     /// The geometry for projects opened from now on (F-104).
     pub fn set_geometry(&self, geometry: MakeGeometry) {
         self.workbench
@@ -717,6 +766,17 @@ pub async fn chat_detach_image<R: Runtime>(
     id: u64,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| wb.chat_detach(id)).await
+}
+
+/// Turns local-only mode on or off, and keeps the choice in the app's
+/// settings file (F-304).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn privacy_set_local_only<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    on: bool,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.set_local_only(on)).await
 }
 
 /// Prints one JSON line. A Windows GUI build may have no standard output;
