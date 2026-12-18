@@ -1,0 +1,28 @@
+[package]
+name = "acw-net"
+description = "The one place that opens sockets: egress guard, local-only mode and connection log (docs/architecture.md, AD-08)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# HTTPS for models (owner decision on ACW-45, AD-20): rustls with the
+# aws-lc-rs provider, for its post-quantum key exchange; no native-tls and no
+# ring. Certificates are checked against the system's trust store.
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+# Already in the tree through rustls. Windows builds use the crate's
+# prebuilt NASM objects, so the build needs no NASM (AD-20).
+aws-lc-rs = { version = "1.20", features = ["prebuilt-nasm"] }
+# Already in the tree through reqwest; the host of a request's address.
+url = "2.5"
+# Already in the tree through acw-workers and Tauri; name lookups for the
+# local-only resolver.
+tokio = { version = "1.54.2", features = ["macros", "net", "sync"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }

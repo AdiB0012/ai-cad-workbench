@@ -3,6 +3,7 @@ import type {
   Applied,
   ChatImage,
   ChatMessage,
+  ConnectionView,
   CommandName,
   Commands,
   Core,
@@ -248,6 +249,10 @@ export interface MockCore extends Core {
   scriptReply(script: MockReply): void;
   /** The image the next image picker returns; `null` cancels it. */
   pickImage(image: MockImage | null): void;
+  /** Adds a connection to the log, as a request through the guard would (NF-17). */
+  logConnection(connection: ConnectionView): void;
+  /** Counts `count` older connections as dropped from the core's log. */
+  dropConnections(count: number): void;
 }
 
 /** A scripted reply of the mocked model. */
@@ -378,6 +383,7 @@ function emptySlices(): Slices {
     meshes: [],
     selection: [],
     chat: { model: null, messages: [], draft: [], turn: null },
+    privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
   };
 }
 
@@ -424,6 +430,8 @@ export function createMockCore(
   const boxes = new Map<string, MockBox>();
   const pieceHandlers = new Set<(piece: Piece) => void>();
   let model: string | null = connected;
+  /** Local-only mode and the log belong to the app, not to a project. */
+  let privacy: Slices['privacy'] = { local_only: false, connections: [], dropped: 0, settings_error: null };
   const scripts: MockReply[] = [];
   let nextImage: MockImage | null = null;
   /** Ids of messages and images; a new conversation goes on counting. */
@@ -491,6 +499,7 @@ export function createMockCore(
     // the meshes are ready at once: no part waits as `building`.
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
     state.chat = { ...state.chat, model };
+    state.privacy = structuredClone(privacy);
     state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
@@ -532,6 +541,7 @@ export function createMockCore(
       meshes: [],
       selection: [],
       chat: { model, messages: [], draft: [], turn: null },
+      privacy: structuredClone(privacy),
     };
   }
 
@@ -694,6 +704,10 @@ export function createMockCore(
       state.chat = { ...state.chat, draft: [...state.chat.draft, image] };
       return applied();
     },
+    privacy_set_local_only: ({ on }) => {
+      privacy = { ...privacy, local_only: on };
+      return applied();
+    },
     chat_detach_image: ({ id }) => {
       if (!state.project) return fail('no_project', 'no project is open');
       if (!state.chat.draft.some((i) => i.id === id)) return fail('no_image', `no image ${id} is attached`);
@@ -808,6 +822,14 @@ export function createMockCore(
     },
     pickImage(image) {
       nextImage = image;
+    },
+    logConnection(connection) {
+      privacy = { ...privacy, connections: [...privacy.connections, connection] };
+      publish();
+    },
+    dropConnections(count) {
+      privacy = { ...privacy, dropped: privacy.dropped + count };
+      publish();
     },
     failSaves(failure) {
       if (state.project) {

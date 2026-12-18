@@ -25,6 +25,10 @@
   <!-- The live region stays in the page, so a screen reader announces the text when it appears. -->
   <span class="live" role="status">{core.pending > 0 ? t('status.working') : ''}</span>
   <span class="fill"></span>
+  <!-- F-304: always in view while the mode is on; it opens the privacy settings. -->
+  {#if core.privacy.local_only}
+    <span class="local-only"><ActionButton id="settings.section.privacy" variant="text">{t('status.localOnly')}</ActionButton></span>
+  {/if}
   <span>{t('status.units')}</span>
   <span class="language"><ActionButton id="language.toggle" variant="text" /></span>
   {#if info}<span class="num">{t('status.version', { version: info.version })}</span>{/if}
@@ -49,6 +53,14 @@
   }
   .bad {
     color: var(--bad);
+  }
+  .local-only :global(.tb) {
+    padding: 0 6px;
+    line-height: 18px;
+    font-size: 12px;
+    color: var(--accent);
+    border: 1px solid currentColor;
+    border-radius: 9px;
   }
   .language :global(.tb) {
     /* 18 px high, so the 28 px bar keeps its height. */

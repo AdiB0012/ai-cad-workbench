@@ -10,6 +10,14 @@ import { t } from './i18n/index.svelte';
 export function registerProjectActions(actions: Actions, state: CoreState): void {
   // While a recovery waits, nothing else happens to a project (F-115).
   const free = () => state.recovery === null;
+  // F-304: a toggle in Settings, Privacy; the status bar shows it while on.
+  actions.register({
+    id: 'privacy.localOnly',
+    label: () => 'privacy.localOnly',
+    title: () => 'privacy.localOnlyTitle',
+    pressed: () => state.privacy.local_only,
+    run: () => void state.setLocalOnly(!state.privacy.local_only),
+  });
   actions.register({
     id: 'project.new',
     label: () => 'project.new',

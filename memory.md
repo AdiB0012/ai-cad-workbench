@@ -23,7 +23,6 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 
 | Decision | Ticket | Goes into |
 | --- | --- | --- |
-| HTTPS in `acw-net`: reqwest with rustls and the ring provider; no native-tls, no aws-lc-rs | ACW-45 | Architecture: new AD |
 | Data for fits, materials and printers may come from vendor sites (Bambu Lab, filament datasheets). Every value cites its source | ACW-55, ACW-60, ACW-54 | The data files' source fields. The cloud environment must allow those hosts |
 
 ## Waiting on the owner

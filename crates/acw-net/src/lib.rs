@@ -1,0 +1,608 @@
+//! The one place that opens sockets (docs/architecture.md, AD-08): every
+//! outgoing request of the core goes through [`Net`], so local-only mode
+//! and the connection log cover it (F-304, NF-17).
+//!
+//! In local-only mode a request goes to this computer only. The guard
+//! checks the request's host before anything is sent, a name lookup keeps
+//! only loopback addresses, and no proxy is used, so a name that points
+//! elsewhere, or a proxy, cannot take the request off the computer. No
+//! client follows a redirect: a caller that wants the next hop sends it
+//! through the guard again, so each hop is checked and logged. Turning the
+//! mode on cuts every request still under way to another computer, its
+//! reply included.
+//!
+//! HTTPS uses rustls with the aws-lc-rs provider (AD-20), and the system's
+//! trust store checks certificates.
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex, Once, PoisonError};
+
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use reqwest::header::HeaderMap;
+use reqwest::{Client, Request, Response, StatusCode, Url, redirect};
+use rustls::NamedGroup;
+use tokio::sync::watch;
+
+/// How many connections the log keeps. Older ones are dropped and counted,
+/// so a long session cannot grow the log, or each update of it, without
+/// end.
+pub const LOG_LIMIT: usize = 1000;
+
+/// The HTTP methods a request takes.
+pub use reqwest::Method;
+
+/// One connection the core asked for: made, or refused by the guard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Connection {
+    /// When it was asked for, as the app's clock gives it.
+    pub at: String,
+    /// What it was for, such as a provider's name.
+    pub purpose: String,
+    /// The host the request named, and its port.
+    pub host: String,
+    pub port: u16,
+    /// Whether the guard let it go. A request let go can still fail.
+    pub allowed: bool,
+    /// Whether local-only mode was on.
+    pub local_only: bool,
+}
+
+/// Why a request did not go out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NetError {
+    /// Local-only mode is on, and the host is not this computer (F-304).
+    LocalOnly { host: String },
+    /// The request has no host, or a scheme other than http and https.
+    BadUrl(String),
+    /// The request went out and failed: no connection, TLS, time-out.
+    Failed(String),
+    /// The HTTP client could not be built.
+    Client(String),
+}
+
+impl NetError {
+    /// The code the window names the failure by.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::LocalOnly { .. } => "local_only",
+            Self::BadUrl(_) => "bad_url",
+            Self::Failed(_) => "network",
+            Self::Client(_) => "network_client",
+        }
+    }
+}
+
+impl fmt::Display for NetError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::LocalOnly { host } => {
+                write!(f, "local-only mode is on, and {host} is not this computer")
+            }
+            Self::BadUrl(url) => write!(f, "{url} is not an http or https address with a host"),
+            Self::Failed(detail) => write!(f, "the request failed: {detail}"),
+            Self::Client(detail) => write!(f, "the network client could not start: {detail}"),
+        }
+    }
+}
+
+impl std::error::Error for NetError {}
+
+/// What the log calls when it gains a connection: the app sends the
+/// window the new log.
+pub type OnLog = Box<dyn Fn() + Send + Sync>;
+
+/// The egress guard and its log, shared by everything that goes online.
+pub struct Net {
+    /// Local-only mode; a request under way watches it, so turning the
+    /// mode on cuts it.
+    mode: watch::Sender<bool>,
+    log: Mutex<Log>,
+    clock: Box<dyn Fn() -> String + Send + Sync>,
+    on_log: Mutex<Option<OnLog>>,
+    /// For requests while local-only mode is off: proxies from the
+    /// environment apply.
+    open: Client,
+    /// For requests while it is on: loopback addresses only, no proxy.
+    local: Client,
+}
+
+impl fmt::Debug for Net {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Net")
+            .field("local_only", &self.local_only())
+            .field("connections", &self.log().connections.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The connection log: the newest [`LOG_LIMIT`] connections, and how many
+/// older ones were dropped.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Log {
+    pub connections: VecDeque<Connection>,
+    pub dropped: u64,
+}
+
+static PROVIDER: Once = Once::new();
+
+impl Net {
+    /// The guard, with local-only mode as given. `clock` stamps each
+    /// connection in the log.
+    pub fn new(
+        local_only: bool,
+        clock: impl Fn() -> String + Send + Sync + 'static,
+    ) -> Result<Self, NetError> {
+        // reqwest takes the process's rustls provider: aws-lc-rs, which
+        // offers the post-quantum key exchange (AD-20, owner decision on
+        // ACW-45).
+        PROVIDER.call_once(|| {
+            // Another part of the process may have installed one already;
+            // the check below refuses it unless it can do the same.
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        });
+        if !post_quantum_provider() {
+            return Err(NetError::Client(
+                "the process's TLS provider offers no post-quantum key exchange (AD-20)".into(),
+            ));
+        }
+        let open = Client::builder()
+            .redirect(redirect::Policy::none())
+            .build()
+            .map_err(|e| NetError::Client(e.to_string()))?;
+        let local = Client::builder()
+            .redirect(redirect::Policy::none())
+            .no_proxy()
+            .dns_resolver(Arc::new(LoopbackOnly))
+            .build()
+            .map_err(|e| NetError::Client(e.to_string()))?;
+        Ok(Self {
+            mode: watch::Sender::new(local_only),
+            log: Mutex::new(Log::default()),
+            clock: Box::new(clock),
+            on_log: Mutex::new(None),
+            open,
+            local,
+        })
+    }
+
+    /// Whether requests go to this computer only (F-304).
+    pub fn local_only(&self) -> bool {
+        *self.mode.borrow()
+    }
+
+    /// Turns local-only mode on or off for every request from now on.
+    /// Turning it on also cuts every request to another computer that is
+    /// still under way, and its reply (F-304).
+    pub fn set_local_only(&self, on: bool) {
+        self.mode.send_replace(on);
+    }
+
+    /// The connections of this session, oldest first, and how many older
+    /// ones the log dropped (NF-17).
+    pub fn log(&self) -> Log {
+        self.log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Calls `on_log` whenever the log gains a connection.
+    pub fn on_log(&self, on_log: OnLog) {
+        *self.on_log.lock().unwrap_or_else(PoisonError::into_inner) = Some(on_log);
+    }
+
+    /// A request to `url`, for [`Net::send`].
+    pub fn request(&self, method: reqwest::Method, url: &str) -> Result<Request, NetError> {
+        let parsed = Url::parse(url).map_err(|_| NetError::BadUrl(url.to_string()))?;
+        Ok(Request::new(method, parsed))
+    }
+
+    /// Sends `request`, for `purpose`, if the guard lets it go, and logs
+    /// it either way. A redirect comes back as the reply; it is not
+    /// followed.
+    pub async fn send(&self, purpose: &str, request: Request) -> Result<Reply, NetError> {
+        let url = request.url();
+        let (host, port) = match (url.scheme(), url.host(), url.port_or_known_default()) {
+            ("http" | "https", Some(host), Some(port)) => (host.to_owned(), port),
+            _ => return Err(NetError::BadUrl(url.to_string())),
+        };
+        let local_only = self.local_only();
+        let allowed = !local_only || is_this_computer(&host);
+        self.record(Connection {
+            at: (self.clock)(),
+            purpose: purpose.to_string(),
+            host: host.to_string(),
+            port,
+            allowed,
+            local_only,
+        });
+        if !allowed {
+            return Err(NetError::LocalOnly {
+                host: host.to_string(),
+            });
+        }
+        if local_only {
+            let response = self
+                .local
+                .execute(request)
+                .await
+                .map_err(|e| NetError::Failed(e.to_string()))?;
+            return Ok(Reply {
+                response,
+                cut_by: None,
+            });
+        }
+        // Off this computer, possibly: turning local-only mode on cuts the
+        // request, here and while its reply is read.
+        let mut mode = self.mode.subscribe();
+        let response = tokio::select! {
+            sent = self.open.execute(request) => sent.map_err(|e| NetError::Failed(e.to_string()))?,
+            () = switched_on(&mut mode) => return Err(NetError::LocalOnly { host: host.to_string() }),
+        };
+        Ok(Reply {
+            response,
+            cut_by: Some((mode, host.to_string())),
+        })
+    }
+
+    fn record(&self, connection: Connection) {
+        {
+            let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
+            if log.connections.len() == LOG_LIMIT {
+                log.connections.pop_front();
+                log.dropped += 1;
+            }
+            log.connections.push_back(connection);
+        }
+        if let Some(on_log) = &*self.on_log.lock().unwrap_or_else(PoisonError::into_inner) {
+            on_log();
+        }
+    }
+}
+
+/// A reply from [`Net::send`]. Its body is read through it, so turning
+/// local-only mode on cuts a reply from another computer mid-stream.
+#[derive(Debug)]
+pub struct Reply {
+    response: Response,
+    /// For a request sent with the mode off: the mode to watch, and the
+    /// host, for the error.
+    cut_by: Option<(watch::Receiver<bool>, String)>,
+}
+
+impl Reply {
+    pub fn status(&self) -> StatusCode {
+        self.response.status()
+    }
+
+    pub fn headers(&self) -> &HeaderMap {
+        self.response.headers()
+    }
+
+    /// The next piece of the body, or `None` at its end.
+    pub async fn chunk(&mut self) -> Result<Option<Vec<u8>>, NetError> {
+        let next = match &mut self.cut_by {
+            None => self.response.chunk().await,
+            Some((mode, host)) => tokio::select! {
+                next = self.response.chunk() => next,
+                () = switched_on(mode) => return Err(NetError::LocalOnly { host: host.clone() }),
+            },
+        };
+        next.map(|c| c.map(|b| b.to_vec()))
+            .map_err(|e| NetError::Failed(e.to_string()))
+    }
+
+    /// The whole body, as text.
+    pub async fn text(mut self) -> Result<String, NetError> {
+        let mut body = Vec::new();
+        while let Some(piece) = self.chunk().await? {
+            body.extend_from_slice(&piece);
+        }
+        String::from_utf8(body).map_err(|e| NetError::Failed(e.to_string()))
+    }
+}
+
+/// Returns once local-only mode is on; never, if the guard is gone.
+async fn switched_on(mode: &mut watch::Receiver<bool>) {
+    if mode.wait_for(|on| *on).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Whether the process's rustls provider offers the post-quantum key
+/// exchange AD-20 chose aws-lc-rs for.
+fn post_quantum_provider() -> bool {
+    rustls::crypto::CryptoProvider::get_default().is_some_and(|p| {
+        p.kx_groups
+            .iter()
+            .any(|g| g.name() == NamedGroup::X25519MLKEM768)
+    })
+}
+
+/// Whether `host` names this computer: a loopback address, or `localhost`,
+/// whose lookup the local-only resolver holds to loopback. The same rule as
+/// the resolver's, so an IPv4 loopback address written as IPv6 counts.
+fn is_this_computer(host: &url::Host<String>) -> bool {
+    match host {
+        url::Host::Domain(name) => {
+            let name = name.strip_suffix('.').unwrap_or(name);
+            name.eq_ignore_ascii_case("localhost")
+        }
+        url::Host::Ipv4(ip) => is_loopback(IpAddr::V4(*ip)),
+        url::Host::Ipv6(ip) => is_loopback(IpAddr::V6(*ip)),
+    }
+}
+
+/// Looks a name up and keeps only its loopback addresses, so a name that
+/// points elsewhere cannot leave the computer in local-only mode.
+struct LoopbackOnly;
+
+impl Resolve for LoopbackOnly {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let found = tokio::net::lookup_host((host.as_str(), 0)).await?;
+            let loopback: Vec<SocketAddr> = found.filter(|a| is_loopback(a.ip())).collect();
+            if loopback.is_empty() {
+                return Err(NetError::LocalOnly { host }.into());
+            }
+            let addrs: Addrs = Box::new(loopback.into_iter());
+            Ok(addrs)
+        })
+    }
+}
+
+fn is_loopback(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    /// A server on this computer that answers every request with `ok`.
+    async fn server() -> u16 {
+        answering(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok").await
+    }
+
+    /// A server on this computer that sends `answer` and then keeps the
+    /// connection open without a word more.
+    async fn answering(answer: &'static [u8]) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 1024];
+                    let _ = socket.read(&mut buf).await;
+                    let _ = socket.write_all(answer).await;
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                });
+            }
+        });
+        port
+    }
+
+    fn net(local_only: bool) -> Net {
+        Net::new(local_only, || "2026-12-18T20:00:00Z".to_string()).unwrap()
+    }
+
+    async fn get(net: &Net, url: &str) -> Result<String, NetError> {
+        let request = net.request(reqwest::Method::GET, url)?;
+        net.send("test", request).await?.text().await
+    }
+
+    #[tokio::test]
+    async fn local_only_mode_lets_requests_reach_this_computer() {
+        let port = server().await;
+        let net = net(true);
+        let here = format!("http://127.0.0.1:{port}/");
+        assert_eq!(get(&net, &here).await, Ok("ok".into()));
+        let named = format!("http://localhost:{port}/");
+        assert_eq!(get(&net, &named).await, Ok("ok".into()));
+        let log = net.log().connections;
+        assert_eq!(log.len(), 2);
+        assert_eq!(
+            log[0],
+            Connection {
+                at: "2026-12-18T20:00:00Z".into(),
+                purpose: "test".into(),
+                host: "127.0.0.1".into(),
+                port,
+                allowed: true,
+                local_only: true,
+            }
+        );
+        assert_eq!(log[1].host, "localhost");
+    }
+
+    #[tokio::test]
+    async fn local_only_mode_refuses_every_other_host_before_sending() {
+        let net = net(true);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&calls);
+        net.on_log(Box::new(move || {
+            counted.fetch_add(1, Ordering::AcqRel);
+        }));
+        for url in [
+            "https://api.example.com/v1/messages",
+            "http://192.0.2.1:11434/v1/chat",
+            "http://[2001:db8::1]/",
+            "http://localhost.example.com/",
+        ] {
+            let refused = get(&net, url).await.unwrap_err();
+            assert_eq!(refused.code(), "local_only", "{url}");
+        }
+        let log = net.log().connections;
+        assert_eq!(log.len(), 4);
+        assert!(log.iter().all(|c| !c.allowed && c.local_only));
+        assert_eq!(log[0].host, "api.example.com");
+        assert_eq!(log[0].port, 443);
+        assert_eq!(log[1].port, 11434);
+        assert_eq!(calls.load(Ordering::Acquire), 4);
+        assert_eq!(
+            NetError::LocalOnly {
+                host: "api.example.com".into()
+            }
+            .to_string(),
+            "local-only mode is on, and api.example.com is not this computer"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_mode_switches_for_the_next_request_and_both_are_logged() {
+        let port = server().await;
+        let net = net(false);
+        assert!(!net.local_only());
+        let here = format!("http://127.0.0.1:{port}/");
+        assert_eq!(get(&net, &here).await, Ok("ok".into()));
+        net.set_local_only(true);
+        assert!(get(&net, "http://192.0.2.1/").await.is_err());
+        let log = net.log().connections;
+        assert_eq!(
+            log.iter()
+                .map(|c| (c.allowed, c.local_only))
+                .collect::<Vec<_>>(),
+            [(true, false), (false, true)]
+        );
+        let bad = get(&net, "ftp://example.com/").await.unwrap_err();
+        assert_eq!(bad.code(), "bad_url");
+        assert_eq!(
+            net.log().connections.len(),
+            2,
+            "a bad address is not a connection"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_local_only_lookup_keeps_loopback_addresses_only() {
+        let found: Vec<SocketAddr> = LoopbackOnly
+            .resolve("localhost".parse().unwrap())
+            .await
+            .unwrap()
+            .collect();
+        assert!(!found.is_empty());
+        assert!(found.iter().all(|a| a.ip().is_loopback()));
+        assert!(is_loopback("::ffff:127.0.0.1".parse().unwrap()));
+        assert!(!is_loopback("::ffff:192.0.2.1".parse().unwrap()));
+        assert!(!is_loopback("192.0.2.1".parse().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn no_redirect_is_followed_so_each_hop_meets_the_guard() {
+        let port = answering(
+            b"HTTP/1.1 302 Found\r\nlocation: http://192.0.2.1/\r\ncontent-length: 0\r\n\r\n",
+        )
+        .await;
+        for local_only in [true, false] {
+            let net = net(local_only);
+            let request = net
+                .request(reqwest::Method::GET, &format!("http://127.0.0.1:{port}/"))
+                .unwrap();
+            let reply = net.send("test", request).await.unwrap();
+            assert_eq!(reply.status(), StatusCode::FOUND, "local_only {local_only}");
+            assert_eq!(reply.headers()["location"], "http://192.0.2.1/");
+            assert_eq!(net.log().connections.len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_guard_and_the_lookup_agree_on_what_is_this_computer() {
+        let port = server().await;
+        let net = net(true);
+        for here in [
+            format!("http://[::ffff:127.0.0.1]:{port}/"),
+            format!("http://localhost.:{port}/"),
+            format!("http://LOCALHOST:{port}/"),
+            // The address parser reads a plain number as an IPv4 address.
+            format!("http://2130706433:{port}/"),
+        ] {
+            let host = Url::parse(&here).unwrap().host().unwrap().to_owned();
+            assert!(is_this_computer(&host), "{here}");
+        }
+        // The guard lets it go; whether it connects depends on the system's
+        // dual-stack sockets.
+        let _ = get(&net, &format!("http://[::ffff:127.0.0.1]:{port}/")).await;
+        assert!(net.log().connections[0].allowed);
+        for away in [
+            "http://127.0.0.1@example.com/",
+            "http://[::ffff:192.0.2.1]/",
+            "http://localhost.example./",
+        ] {
+            assert_eq!(
+                get(&net, away).await.unwrap_err().code(),
+                "local_only",
+                "{away}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn turning_the_mode_on_cuts_a_request_under_way() {
+        // Accepts, reads and never answers: a reply that has not started.
+        let port = answering(b"").await;
+        let net = Arc::new(net(false));
+        let sending = {
+            let net = Arc::clone(&net);
+            tokio::spawn(async move { get(&net, &format!("http://127.0.0.1:{port}/")).await })
+        };
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        net.set_local_only(true);
+        let cut = tokio::time::timeout(Duration::from_secs(5), sending)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(cut.unwrap_err().code(), "local_only");
+    }
+
+    #[tokio::test]
+    async fn turning_the_mode_on_cuts_a_reply_mid_stream() {
+        // Sends its headers and the first piece, then waits.
+        let port =
+            answering(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n5\r\nhello\r\n").await;
+        let net = net(false);
+        let request = net
+            .request(reqwest::Method::GET, &format!("http://127.0.0.1:{port}/"))
+            .unwrap();
+        let mut reply = net.send("test", request).await.unwrap();
+        assert_eq!(reply.chunk().await, Ok(Some(b"hello".to_vec())));
+        net.set_local_only(true);
+        let cut = tokio::time::timeout(Duration::from_secs(5), reply.chunk())
+            .await
+            .unwrap();
+        assert_eq!(cut.unwrap_err().code(), "local_only");
+    }
+
+    #[tokio::test]
+    async fn the_log_keeps_the_newest_connections_and_counts_the_rest() {
+        let net = net(true);
+        for _ in 0..LOG_LIMIT + 3 {
+            let _ = get(&net, "http://192.0.2.1/").await;
+        }
+        let log = net.log();
+        assert_eq!(log.connections.len(), LOG_LIMIT);
+        assert_eq!(log.dropped, 3);
+    }
+
+    #[test]
+    fn the_provider_offers_the_post_quantum_key_exchange() {
+        let _ = net(false);
+        assert!(post_quantum_provider());
+    }
+}

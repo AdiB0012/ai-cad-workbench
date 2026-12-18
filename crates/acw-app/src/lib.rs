@@ -11,7 +11,9 @@ pub mod commands;
 mod error;
 pub mod geometry;
 pub mod mesh;
+pub mod privacy;
 pub mod selection;
+pub mod settings;
 pub mod startup;
 pub mod workbench;
 
@@ -21,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use acw_gateway::Provider;
 use acw_store::AutosaveClock;
-use tauri::{AppHandle, RunEvent, Runtime};
+use tauri::{AppHandle, Manager, RunEvent, Runtime};
 
 pub use args::Options;
 use commands::Bench;
@@ -91,6 +93,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
     let saver = bench.clone();
     let rebuilder = bench.clone();
     let meshes = bench.clone();
+    let networker = bench.clone();
     builder
         .plugin(tauri_plugin_dialog::init())
         // Meshes reach the viewport as binary buffers (AD-05). The file is
@@ -138,6 +141,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::chat_stop,
             commands::chat_attach_image,
             commands::chat_detach_image,
+            commands::privacy_set_local_only,
         ])
         .setup(move |app| {
             if let Some((clock, timeout)) = watchdog {
@@ -145,6 +149,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
                 watch_smoke_run(clock, timeout, move |code| handle.exit(code));
             }
             autosave_in_background(app.handle().clone(), saver);
+            // F-304: every request goes through the guard, from the start.
+            networker.start_net(app.handle(), app.path().app_config_dir().ok());
             // Without the worker, parameters still change; parts do not
             // (F-104).
             match geometry::start(app.handle()) {

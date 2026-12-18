@@ -130,6 +130,32 @@ export interface Slices {
   selection: Selected[];
   /** The assistant panel's conversation (F-200). */
   chat: ChatView;
+  /** Local-only mode and the connection log (F-304, NF-17). */
+  privacy: PrivacyView;
+}
+
+/** One connection the core asked for: sent, or refused by the guard. */
+export interface ConnectionView {
+  at: string;
+  /** What it was for, such as a provider's name. */
+  purpose: string;
+  host: string;
+  port: number;
+  allowed: boolean;
+  /** Whether local-only mode was on. */
+  local_only: boolean;
+}
+
+/** The privacy slice. */
+export interface PrivacyView {
+  /** No network traffic except to this computer (F-304). */
+  local_only: boolean;
+  /** The newest connections of this session, oldest first (NF-17). */
+  connections: ConnectionView[];
+  /** How many older connections the log dropped. */
+  dropped: number;
+  /** Why the app's settings file could not be read or written. */
+  settings_error: string | null;
 }
 
 /** An image attached to a message: the window shows its name, not its pixels. */
@@ -270,6 +296,8 @@ export interface Commands {
   /** The core's own file picker for an image; `images` names its file filter. Nothing changes when the user cancels. */
   chat_attach_image: { args: { title: string; images: string }; result: Applied };
   chat_detach_image: { args: { id: number }; result: Applied };
+  /** Turns local-only mode on or off; the core keeps it in the app's settings (F-304). */
+  privacy_set_local_only: { args: { on: boolean }; result: Applied };
 }
 
 /** The commands that change what the window shows; each answers with {@link Applied}. */
@@ -285,7 +313,8 @@ export type ChangeCommand =
   | 'chat_send'
   | 'chat_stop'
   | 'chat_attach_image'
-  | 'chat_detach_image';
+  | 'chat_detach_image'
+  | 'privacy_set_local_only';
 
 export type CommandName = keyof Commands;
 
