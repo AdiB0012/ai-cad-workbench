@@ -115,6 +115,9 @@ struct Resolver<'g> {
     at: usize,
     /// Bodies made so far.
     made: BTreeSet<&'g str>,
+    /// The body that carries each face-making feature's faces. A sketch on
+    /// a face works on that body.
+    faces_on: BTreeMap<&'g str, &'g str>,
 }
 
 impl<'g> Resolver<'g> {
@@ -131,6 +134,7 @@ impl<'g> Resolver<'g> {
             index: BTreeMap::new(),
             at: 0,
             made: BTreeSet::new(),
+            faces_on: BTreeMap::new(),
         };
         // Rule 1: ids are identifiers and unique.
         let mut bodies = BTreeSet::new();
@@ -379,6 +383,21 @@ impl<'g> Resolver<'g> {
                 // is checked first: it says more when its feature is gone.
                 let on = self.face(id, "on.face", face)?;
                 self.body(id, body, false)?;
+                let name = self.graph.aliases.get(&face.face).unwrap_or(&face.face);
+                let owner = FaceName::parse(name)
+                    .ok()
+                    .and_then(|n| self.faces_on.get(n.feature.as_str()).copied());
+                if let Some(owner) = owner
+                    && owner != body
+                {
+                    return Err(self.error(
+                        id,
+                        "body",
+                        format!(
+                            "face {name:?} lies on body {owner:?}, and the sketch works on body {body:?}"
+                        ),
+                    ));
+                }
                 on
             }
         };
@@ -453,6 +472,7 @@ impl<'g> Resolver<'g> {
         let distance = self.positive(id, "distance", &f.distance)?;
         let body = f.body.as_deref().unwrap_or(MAIN_BODY);
         self.body(id, body, f.operation == Operation::New)?;
+        self.faces_on.insert(id, body);
         let direction = match f.direction.unwrap_or_default() {
             Direction::Normal => "normal",
             Direction::Reverse => "reverse",
@@ -742,6 +762,29 @@ mod tests {
         let mut features = plate();
         features[0]["entities"][1]["id"] = json!("a");
         assert_eq!(fails(graph(Value::Array(features))).1, "entities[1].id");
+    }
+
+    #[test]
+    fn a_sketch_on_a_face_works_on_the_body_that_carries_it() {
+        let mut g = graph(with(
+            plate(),
+            json!({ "type": "extrude", "id": "cutter", "intent": "i-1", "profile": "s",
+                    "distance": "1 mm", "operation": "new", "body": "tool" }),
+        ));
+        g.bodies.push("tool".into());
+        let mut on_cutter = on_face("cutter.end");
+        let (feature, field, msg) =
+            feature_error(request(&with_graph(&g, on_cutter.clone()), &ok()).unwrap_err());
+        assert_eq!((feature.as_str(), field.as_str()), ("s2", "body"));
+        assert!(msg.contains("lies on body \"tool\""), "{msg}");
+        on_cutter["body"] = json!("tool");
+        request(&with_graph(&g, on_cutter), &ok()).unwrap();
+    }
+
+    fn with_graph(g: &PartGraph, more: Value) -> PartGraph {
+        let mut g = g.clone();
+        g.features.push(serde_json::from_value(more).unwrap());
+        g
     }
 
     #[test]

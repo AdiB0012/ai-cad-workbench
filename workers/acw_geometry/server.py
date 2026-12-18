@@ -121,6 +121,11 @@ def rebuild(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     if not isinstance(params, dict) or not isinstance(params.get("part"), str) \
             or not isinstance(params.get("features"), list):
         return error(id_, INVALID_PARAMS, "rebuild_part takes a part id and a feature list")
+    for i, f in enumerate(params["features"]):
+        if not isinstance(f, dict) or not isinstance(f.get("id"), str) \
+                or not isinstance(f.get("type"), str):
+            return error(id_, INVALID_PARAMS,
+                         f"features[{i}] is not an object with a string id and type")
     kernel.wait()
     state, reason = kernel.status()
     if state != "ready":

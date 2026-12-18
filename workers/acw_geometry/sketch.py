@@ -33,6 +33,7 @@ from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeWire,
 )
 from OCP.BRepClass import BRepClass_FaceClassifier
+from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepGProp import BRepGProp
 from OCP.GC import GC_MakeArcOfCircle
 from OCP.GeomAbs import GeomAbs_Plane
@@ -263,12 +264,15 @@ def profile(sketch: Sketch, feature: str) -> Profile:
     """The faces of a sketch's closed loops; nested loops become holes.
 
     A loop inside an odd number of other loops is a hole in the smallest
-    loop around it. Point entities take no part.
+    loop around it. Loops lie apart or one inside another: loops that cross
+    or touch are refused, since the faces they would bound overlap. Point
+    entities take no part.
     """
     if not sketch.edges:
         raise RebuildError("INVALID_INPUT", feature, f"sketch {sketch.id!r} has no curves")
     plane = sketch.frame.plane()
     loops = []
+    firsts: list[str] = []
     for eids in _loops(sketch, feature):
         maker = BRepBuilderAPI_MakeWire()
         for eid in eids:
@@ -280,6 +284,20 @@ def profile(sketch: Sketch, feature: str) -> Profile:
         props = GProp_GProps()
         BRepGProp.SurfaceProperties_s(face, props)
         loops.append((wire, face, abs(props.Mass()), sketch.edges[eids[0]]))
+        firsts.append(eids[0])
+
+    for i in range(len(loops)):
+        for j in range(i + 1, len(loops)):
+            gap = BRepExtrema_DistShapeShape(loops[i][0], loops[j][0])
+            if not gap.IsDone():
+                raise RebuildError("KERNEL_FAILED", feature,
+                                   f"sketch {sketch.id!r}: the gap between two loops failed")
+            if gap.Value() < JOIN_MM:
+                raise RebuildError(
+                    "INVALID_INPUT", feature,
+                    f"sketch {sketch.id!r}: the loops through {firsts[i]!r} and {firsts[j]!r}"
+                    " cross or touch; loops lie apart or one inside the other",
+                )
 
     def inside(inner: int, outer: int) -> bool:
         if loops[inner][2] >= loops[outer][2]:

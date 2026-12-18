@@ -136,9 +136,14 @@ def test_a_stopped_rebuild_carries_the_code_feature_and_reference() -> None:
 
 
 def test_rebuild_part_needs_a_part_and_features() -> None:
-    for params in [None, [], {"part": "p"}, {"features": []}, {"part": 1, "features": []}]:
+    for params in [None, [], {"part": "p"}, {"features": []}, {"part": 1, "features": []},
+                   {"part": "p", "features": ["x"]},
+                   {"part": "p", "features": [{"id": "s"}]},
+                   {"part": "p", "features": [{"id": 1, "type": "sketch"}]}]:
         reply = server.rebuild(1, params, ready_kernel())
         assert reply["error"]["code"] == server.INVALID_PARAMS, params
+    reply = server.rebuild(1, {"part": "p", "features": ["x"]}, ready_kernel())
+    assert "features[0]" in reply["error"]["message"]
 
 
 def test_rebuild_part_on_a_failed_kernel_says_why() -> None:

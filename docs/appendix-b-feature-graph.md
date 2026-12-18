@@ -1,6 +1,6 @@
 # Appendix B – Feature-graph schema
 
-Dec 17, 2026
+Dec 18, 2026
 
 ## Document information
 
@@ -21,6 +21,7 @@ From R1, the schema in `schemas/` is generated from the Rust definition, and it 
 | Area | Change |
 | --- | --- |
 | 4.2 | The frames of the base planes are fixed, and a sketch on every piece of a split face is defined. |
+| 6 | A sketch on a face works on the body that carries the face. |
 | 8 | New open point 6: when the one-body rule of section 6 holds. |
 
 ### Changes in version 0.1
@@ -219,7 +220,7 @@ The JSON Schema checks the structure. The core then checks:
 1. **Unique ids.** Feature ids, body ids and aliases are unique. Ids are also unique within each sketch's entities, each hole's points and each fillet's or chamfer's edge references.
 2. **References.** Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). The key in a `side[...]`, `face[...]` or hole name is an id the feature has. A pattern copy's index lies below the pattern's count.
 3. **Targets.** `profile`, `profiles`, `path`, `features`, `tool` and a hole's `at.sketch` name earlier sketches, features or bodies of the right kind. A hole's sketch has point entities.
-4. **Bodies.** `new` makes a body that does not exist yet. Every other feature works on a body that an earlier feature made and no `boolean` has used up. A `boolean` tool is such a body, other than the feature's own, and the `boolean` uses it up. An R1 part ends with exactly one body.
+4. **Bodies.** `new` makes a body that does not exist yet. Every other feature works on a body that an earlier feature made and no `boolean` has used up. A sketch on a face works on the body that carries the face. A `boolean` tool is such a body, other than the feature's own, and the `boolean` uses it up. An R1 part ends with exactly one body.
 5. **Aliases.** Every alias points at a face name that some feature makes.
 6. **Intent.** Every `intent` id exists in `intent.jsonl`.
 7. **R1.** In R1, a cross-part reference is `INVALID_INPUT` (section 5.3).

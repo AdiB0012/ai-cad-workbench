@@ -11,7 +11,7 @@ from OCP.BRepGProp import BRepGProp
 from OCP.GProp import GProp_GProps
 
 from acw_geometry.errors import RebuildError
-from acw_geometry.rebuild import rebuild_part, replay
+from acw_geometry.rebuild import measure, rebuild_part, replay
 
 
 def rect(prefix: str, x0: float, y0: float, x1: float, y1: float) -> list[dict[str, Any]]:
@@ -106,6 +106,9 @@ def test_caps_follow_the_direction() -> None:
         [end] = names.resolve("x.end", "one", "t")
         assert centre(start)[2] == pytest.approx(start_z), direction
         assert centre(end)[2] == pytest.approx(end_z), direction
+        box = measure(state.bodies["main"].shape)["bbox_mm"]
+        assert [box["min"][2], box["max"][2]] == pytest.approx(sorted([start_z, end_z])), \
+            direction
 
 
 @pytest.mark.parametrize(("plane", "lo", "hi"), [
@@ -169,6 +172,29 @@ def test_a_loop_inside_a_loop_is_a_hole_and_one_inside_that_a_new_solid() -> Non
     assert body["volume_mm3"] == pytest.approx((400 - math.pi * 36 + 16) * 2)
     assert body["names"]["x.side[ring]"] == 1
     assert body["names"]["x.start"] == 2  # one cap per solid
+
+
+@pytest.mark.parametrize("entities", [
+    # Two circles that overlap.
+    [{"id": "a", "circle": {"centre_mm": [0, 0], "d_mm": 10}},
+     {"id": "b", "circle": {"centre_mm": [5, 0], "d_mm": 10}}],
+    # A circle across a rectangle's edge.
+    [*rect("r", 0, 0, 10, 10), {"id": "c", "circle": {"centre_mm": [5, 10], "d_mm": 10}}],
+    # A circle inside a rectangle, touching its edge.
+    [*rect("r", 0, 0, 10, 10), {"id": "c", "circle": {"centre_mm": [5, 5], "d_mm": 10}}],
+])
+def test_loops_that_cross_or_touch_are_refused(entities: list[dict[str, Any]]) -> None:
+    err = stops(part(sketch("s", entities), extrude("x", "s", 5.0)))
+    assert (err.code, err.feature) == ("INVALID_INPUT", "x")
+    assert "cross or touch" in err.detail
+
+
+def test_loops_side_by_side_make_one_solid_each() -> None:
+    entities = [{"id": "a", "circle": {"centre_mm": [0, 0], "d_mm": 10}},
+                {"id": "b", "circle": {"centre_mm": [20, 0], "d_mm": 10}}]
+    body = main(rebuild_part(part(sketch("s", entities), extrude("x", "s", 5.0))))
+    assert body["solids"] == 2
+    assert body["volume_mm3"] == pytest.approx(2 * math.pi * 25 * 5)
 
 
 def test_point_entities_take_no_part_in_a_profile() -> None:
@@ -290,6 +316,23 @@ def test_an_open_profile_says_where() -> None:
 def test_degenerate_entities_are_refused(entity: dict[str, Any], says: str) -> None:
     err = stops(part(sketch("s", [entity])))
     assert (err.code, err.feature) == ("INVALID_INPUT", "s")
+    assert says in err.detail
+
+
+def test_a_feature_that_is_not_an_object_is_refused() -> None:
+    err = stops({"part": "p", "features": ["x"]})
+    assert (err.code, err.feature) == ("INVALID_INPUT", "features[0]")
+
+
+@pytest.mark.parametrize(("feature", "says"), [
+    (extrude("x", "s", 1.0, direction="sideways"), "unknown direction 'sideways'"),
+    ({**sketch("t", rect("f", 0, 0, 1, 1)), "on": {"plane": "XW"}}, "unknown base plane 'XW'"),
+    (sketch("t", rect("f", 0, 0, 1, 1), face="x.end", expect="some"), "not 'some'"),
+])
+def test_unknown_values_are_named(feature: dict[str, Any], says: str) -> None:
+    err = stops(part(sketch("s", rect("e", 0, 0, 5, 5)), extrude("x", "s", 1.0), feature)
+                if feature["id"] == "t" else part(sketch("s", rect("e", 0, 0, 5, 5)), feature))
+    assert err.code == "INVALID_INPUT"
     assert says in err.detail
 
 

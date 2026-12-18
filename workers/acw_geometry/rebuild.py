@@ -149,10 +149,15 @@ def do_sketch(replay: Replay, f: dict[str, Any]) -> None:
     on = f["on"]
     frame: Frame
     if "plane" in on:
+        if on["plane"] not in ("XY", "XZ", "YZ"):
+            raise RebuildError("INVALID_INPUT", fid, f"unknown base plane {on['plane']!r}")
         frame = base_frame(on["plane"], on.get("offset_mm", 0.0))
     else:
         body = replay.body(f.get("body", "main"), fid)
-        faces = body.names.resolve(on["face"], on.get("expect", "one"), fid)
+        expect = on.get("expect", "one")
+        if expect not in ("one", "all"):
+            raise RebuildError("INVALID_INPUT", fid, f"expect is 'one' or 'all', not {expect!r}")
+        faces = body.names.resolve(on["face"], expect, fid)
         frame = face_frame(faces[0], fid, on["face"])
         # `expect: all` accepts every piece of a split face. The pieces must
         # lie on one plane, so they give one frame (Appendix B, 4.2).
@@ -173,8 +178,12 @@ def do_extrude(replay: Replay, f: dict[str, Any]) -> None:
     distance = f["distance_mm"]
     if distance <= 0:
         raise RebuildError("INVALID_INPUT", fid, "distance must be above zero")
-    sense = {"normal": 1.0, "reverse": -1.0, "symmetric": 1.0}[f.get("direction", "normal")]
-    if f.get("direction") == "symmetric":
+    senses = {"normal": 1.0, "reverse": -1.0, "symmetric": 1.0}
+    kind = f.get("direction", "normal")
+    if kind not in senses:
+        raise RebuildError("INVALID_INPUT", fid, f"unknown direction {kind!r}")
+    sense = senses[kind]
+    if kind == "symmetric":
         # Start half the distance behind the sketch plane. The profile is
         # built on the moved plane, so its edges are the ones swept.
         frame = sketch.frame
@@ -251,7 +260,9 @@ def replay(params: dict[str, Any]) -> tuple[Replay, list[dict[str, Any]]]:
     """Build every feature of `params` in order; the replay and what each made."""
     state = Replay()
     features = []
-    for f in params["features"]:
+    for i, f in enumerate(params["features"]):
+        if not isinstance(f, dict):
+            raise RebuildError("INVALID_INPUT", f"features[{i}]", "a feature is an object")
         fid = f.get("id", "?")
         kind = f.get("type")
         handler = HANDLERS.get(kind)  # type: ignore[arg-type]
