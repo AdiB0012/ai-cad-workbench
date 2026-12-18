@@ -1,0 +1,149 @@
+//! A part rebuilds through the core and the real geometry worker (F-104,
+//! NF-02, NF-09).
+//!
+//! The tests need the geometry worker's Python, named by `ACW_PYTHON`: a
+//! runtime staged with `workers/stage_runtime.py`. CI runs them in the
+//! installer job on Linux, which stages one. Locally:
+//!
+//! ```text
+//! ACW_PYTHON=target/python-runtime/python/bin/python3 \
+//!     cargo test -p acw-app --test rebuild -- --ignored --nocapture
+//! ```
+
+// Tests may unwrap (.claude/rules/rust.md).
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use acw_app::geometry::{WorkerGeometry, worker_spec};
+use acw_core::Transactions;
+use acw_core::transaction::NoJournal;
+use acw_store::Project;
+use acw_store::session::load_state;
+use acw_tools::{
+    CommandPath, CoreExecutor, Envelope, ErrorCode, MemoryLog, Registry, Request, Sinks,
+};
+use acw_workers::Supervisor;
+use serde_json::json;
+
+/// NF-02: a part with up to 50 features rebuilds in under 2 s.
+const BUDGET: Duration = Duration::from_secs(2);
+
+fn golden(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../golden")
+        .join(name)
+        .join("project")
+}
+
+/// Opening a project writes its folders, so the test opens a copy.
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// The golden project `name` with the real worker behind its gate.
+fn open(name: &str, scratch: &Path) -> CommandPath {
+    let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
+    let root = scratch.join(name);
+    copy_dir(&golden(name), &root);
+    let state = load_state(&Project::open(&root).unwrap()).unwrap();
+    let runtime = tauri::async_runtime::handle().inner().clone();
+    let supervisor = {
+        let _entered = runtime.enter();
+        let mut spec = worker_spec(PathBuf::from(python), None);
+        // The first rebuild waits for the kernel to load.
+        spec.call_limit = Duration::from_secs(180);
+        Supervisor::new([spec])
+    };
+    CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(WorkerGeometry::new(Arc::new(supervisor), runtime)),
+        Transactions::new(state, 1),
+    )
+}
+
+fn set(path: &mut CommandPath, name: &str, value: &str) -> (Envelope, Duration) {
+    let input = json!({ "name": name, "value": value });
+    let based_on = path.transactions().revision();
+    let started = Instant::now();
+    let envelope = path.hand(
+        Request {
+            tool: "set_parameter",
+            input: &input,
+            confirmation: None,
+            at: "2026-12-18T10:00:00Z",
+        },
+        "edit",
+        based_on,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    );
+    (envelope, started.elapsed())
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn fifty_features_rebuild_within_the_budget_through_the_core() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("fifty", scratch.path());
+    // The first edit starts the worker and waits for its kernel.
+    let (warm, _) = set(&mut path, "deck_t", "4.5 mm");
+    assert!(warm.ok, "{warm:?}");
+    // The plate's thickness feeds the first features, so all 50 replay:
+    // the worst case (architecture, "Performance budgets").
+    let mut times = Vec::new();
+    for value in ["5 mm", "5.5 mm", "6 mm"] {
+        let (edit, took) = set(&mut path, "deck_t", value);
+        assert!(edit.ok, "{edit:?}");
+        times.push(took);
+    }
+    times.sort();
+    let median = times[1];
+    eprintln!(
+        "NF-02 through the core: 50 features rebuilt in {:.3} s (median of {:?}; budget {} s)",
+        median.as_secs_f64(),
+        times,
+        BUDGET.as_secs()
+    );
+    assert!(median < BUDGET);
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn an_edit_that_breaks_the_part_is_refused_at_the_feature() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("fifty", scratch.path());
+    // A corner radius wider than half the deck: the fillet fails.
+    let (refused, _) = set(&mut path, "corner_r", "60 mm");
+    assert!(!refused.ok);
+    let err = refused.error.unwrap();
+    assert_eq!(err.code, ErrorCode::KernelFailed, "{err}");
+    assert_eq!(err.part.as_deref(), Some("deck"));
+    assert_eq!(err.feature.as_deref(), Some("corners"));
+    assert_eq!(path.transactions().revision(), 1);
+    // The core stops a request it cannot make before the worker sees it.
+    let (refused, _) = set(&mut path, "standoff_h", "0 mm");
+    let err = refused.error.unwrap();
+    assert_eq!(err.code, ErrorCode::InvalidInput, "{err}");
+    assert_eq!(err.part.as_deref(), Some("deck"));
+    assert_eq!(err.feature.as_deref(), Some("standoff0"));
+    assert_eq!(err.field.as_deref(), Some("distance"));
+    // And a good edit still goes through.
+    let (edit, _) = set(&mut path, "corner_r", "8 mm");
+    assert!(edit.ok, "{edit:?}");
+    assert_eq!(path.transactions().revision(), 2);
+}

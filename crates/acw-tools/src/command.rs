@@ -13,6 +13,8 @@
 //!   [`CommandPath::accept`] (one undo step) or [`CommandPath::reject`].
 //!   [`CommandPath::step_back`] drops the last call's change (F-214).
 //! - **Undo and redo** are commands too, for any source.
+//! - **A change that breaks a part is refused** before it is committed or
+//!   staged: the [`Gate`] rebuilds the parts it touches (F-104, AD-17).
 
 use acw_core::{ChangeSet, Journal, Source, Transactions, transaction::Savepoint};
 use serde_json::Value;
@@ -20,6 +22,7 @@ use serde_json::Value;
 use crate::core_executor::from_core;
 use crate::envelope::Envelope;
 use crate::error::ToolError;
+use crate::geometry::{Gate, Geometry};
 use crate::log::{ActionLog, Event, redact, was_redacted};
 use crate::policy::{Actor, Context};
 use crate::registry::{Confirmation, Executor, Registry};
@@ -72,6 +75,7 @@ struct Turn {
 pub struct CommandPath {
     registry: Registry,
     executor: Box<dyn Executor + Send>,
+    gate: Gate,
     transactions: Transactions,
     turn: Option<Turn>,
 }
@@ -80,14 +84,33 @@ impl CommandPath {
     pub fn new(
         registry: Registry,
         executor: Box<dyn Executor + Send>,
+        geometry: Box<dyn Geometry + Send>,
         transactions: Transactions,
     ) -> Self {
         Self {
             registry,
             executor,
+            gate: Gate::new(geometry),
             transactions,
             turn: None,
         }
+    }
+
+    /// Refuse `change` if it breaks a part: on top of the committed state
+    /// for a hand edit, on top of the workspace for a call of a turn. A
+    /// change that does not apply passes, so the transaction refuses it
+    /// with its own error.
+    fn gated(&mut self, staged: bool, change: &ChangeSet) -> Result<(), ToolError> {
+        let before = if staged {
+            self.transactions.view()
+        } else {
+            self.transactions.state()
+        };
+        let mut after = before.clone();
+        if after.apply(change).is_err() {
+            return Ok(());
+        }
+        self.gate.check(before, &after)
     }
 
     pub fn registry(&self) -> &Registry {
@@ -170,15 +193,18 @@ impl CommandPath {
                     match Self::change_of(&mut envelope, request.at) {
                         Err(err) => (Self::failed(&id, err), None),
                         Ok(None) => (envelope, None),
-                        Ok(Some(change)) => match self.transactions.edit(
-                            Source::Hand,
-                            label,
-                            change,
-                            based_on,
-                            sinks.journal,
-                        ) {
-                            Ok(revision) => (envelope, revision),
-                            Err(err) => (Self::failed(&id, from_core(err)), None),
+                        Ok(Some(change)) => match self.gated(false, &change) {
+                            Err(err) => (Self::failed(&id, err), None),
+                            Ok(()) => match self.transactions.edit(
+                                Source::Hand,
+                                label,
+                                change,
+                                based_on,
+                                sinks.journal,
+                            ) {
+                                Ok(revision) => (envelope, revision),
+                                Err(err) => (Self::failed(&id, from_core(err)), None),
+                            },
                         },
                     }
                 }
@@ -292,6 +318,9 @@ impl CommandPath {
             Ok(None) => return envelope,
             Err(err) => return Self::failed(&id, err),
         };
+        if let Err(err) = self.gated(true, &change) {
+            return Self::failed(&id, err);
+        }
         let savepoint = match self.transactions.savepoint() {
             Ok(savepoint) => savepoint,
             Err(err) => return Self::failed(&id, from_core(err)),

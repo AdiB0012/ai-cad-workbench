@@ -67,6 +67,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
         .then(|| (Arc::clone(&shell.clock), shell.smoke_timeout));
     let bench = Bench::default();
     let saver = bench.clone();
+    let rebuilder = bench.clone();
     builder
         .plugin(tauri_plugin_dialog::init())
         .manage(shell)
@@ -89,6 +90,12 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
                 watch_smoke_run(clock, timeout, move |code| handle.exit(code));
             }
             autosave_in_background(app.handle().clone(), saver);
+            // Without the worker, parameters still change; parts do not
+            // (F-104).
+            match geometry::start(app.handle()) {
+                Ok(make) => rebuilder.set_geometry(make),
+                Err(err) => eprintln!("parts cannot be rebuilt in this session: {err}"),
+            }
             Ok(())
         })
 }

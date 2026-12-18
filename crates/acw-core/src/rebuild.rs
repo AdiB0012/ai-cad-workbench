@@ -18,6 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
+use serde::Deserialize as _;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -30,6 +31,7 @@ use crate::graph::{
 };
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
+use crate::state::ProjectState;
 use crate::units::Dimension;
 
 /// A revolve's default angle, and the most it may turn.
@@ -97,6 +99,48 @@ pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
         features.push(resolved);
     }
     Ok(json!({ "part": graph.part, "features": features }))
+}
+
+/// The `rebuild_part` request for part `id` of `state`, or None when the
+/// state has no such part. `values` are the state's parameters, evaluated
+/// once for all its parts. A graph that does not read as Appendix B says is
+/// an [`Error::Feature`] that names the part.
+pub fn part_request(
+    state: &ProjectState,
+    id: &str,
+    values: &Evaluation,
+) -> Result<Option<Value>, Error> {
+    let Some(graph) = state.part(id) else {
+        return Ok(None);
+    };
+    let graph = PartGraph::deserialize(graph).map_err(|e| Error::Feature {
+        part: id.to_string(),
+        feature: String::new(),
+        field: String::new(),
+        message: format!("the feature graph does not read: {e}"),
+    })?;
+    request(&graph, values).map(Some)
+}
+
+/// What a request's rebuild depends on, as one string: the part and the
+/// hash of each feature in order. Two requests with the same key rebuild
+/// to the same solid (NF-09), so a result can be kept under it.
+pub fn request_key(request: &Value) -> String {
+    let mut key = request
+        .get("part")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    for feature in request
+        .get("features")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        key.push(' ');
+        key.push_str(feature.get("hash").and_then(Value::as_str).unwrap_or("-"));
+    }
+    key
 }
 
 /// The SHA-256 of a resolved feature, as lowercase hex, over its JSON with
@@ -2714,5 +2758,63 @@ mod tests {
         }
         .to_string();
         assert_eq!(shown, "part \"plate\", aliases.top: m");
+    }
+    fn plate_state() -> ProjectState {
+        let graph = json!({
+            "schema_version": 1, "part": "plate", "bodies": ["main"],
+            "features": with(plate(), on_face("plate.end")),
+        });
+        let mut state = ProjectState::new();
+        state
+            .apply(&crate::state::ChangeSet::default().set_part("plate", graph))
+            .unwrap();
+        state
+    }
+
+    #[test]
+    fn a_part_request_comes_from_the_state() {
+        let state = plate_state();
+        let made = part_request(&state, "plate", &ok()).unwrap().unwrap();
+        assert_eq!(made["part"], "plate");
+        assert_eq!(made["features"].as_array().unwrap().len(), 3);
+        assert_eq!(part_request(&state, "ghost", &ok()).unwrap(), None);
+    }
+
+    #[test]
+    fn a_graph_that_does_not_read_names_its_part() {
+        let mut state = ProjectState::new();
+        let bad = json!({ "schema_version": 1, "part": "plate", "features": 3 });
+        state
+            .apply(&crate::state::ChangeSet::default().set_part("plate", bad))
+            .unwrap();
+        match part_request(&state, "plate", &ok()).unwrap_err() {
+            Error::Feature { part, message, .. } => {
+                assert_eq!(part, "plate");
+                assert!(
+                    message.starts_with("the feature graph does not read"),
+                    "{message}"
+                );
+            }
+            other => panic!("not a feature error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_request_key_follows_every_feature_and_nothing_else() {
+        let state = plate_state();
+        let a = part_request(&state, "plate", &ok()).unwrap().unwrap();
+        let again = part_request(&state, "plate", &ok()).unwrap().unwrap();
+        assert_eq!(request_key(&a), request_key(&again));
+        let key = request_key(&a);
+        assert!(key.starts_with("plate "), "{key}");
+        assert_eq!(key.split(' ').count(), 4);
+        // A parameter only the second feature reads changes only its hash.
+        let thicker = values(&[("w", "40 mm"), ("t", "4 mm")]);
+        let b = part_request(&state, "plate", &thicker).unwrap().unwrap();
+        let (ka, kb) = (request_key(&a), request_key(&b));
+        let (pa, pb): (Vec<_>, Vec<_>) = (ka.split(' ').collect(), kb.split(' ').collect());
+        assert_eq!(pa[1], pb[1]);
+        assert_ne!(pa[2], pb[2]);
+        assert_ne!(ka, kb);
     }
 }

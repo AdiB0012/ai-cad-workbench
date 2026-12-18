@@ -4,7 +4,17 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.9, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.10, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.10
+
+Version 0.10 says how a change reaches the model only if its parts still rebuild (ACW-26).
+
+| Area | Change |
+| --- | --- |
+| Runtime processes | A second crash is found at its feature by rebuilding shorter prefixes of the feature list. A call that runs out of time twice is `LIMIT_EXCEEDED` at the part. A rebuild holds the command queue; to stop one, the core must run it outside the queue. |
+| Rebuild pipeline | Step 7 says when the core rebuilds: before a hand edit commits and before a call of a turn is staged. A change that breaks a part is refused; a part that failed already does not block a change. Undo and redo are not rebuilt. |
+| Performance budgets | `golden/fifty` is the NF-02 worst case. CI measures it in the worker on every run, and through the core on Linux. |
 
 ### Changes in version 0.9
 
@@ -146,7 +156,9 @@ The UI and every worker can be restarted at any time, because the core holds the
 
 The supervisor in the core sends a heartbeat to each worker, puts a time limit on every call and restarts a dead worker with back-off. A worker never writes project files; it writes only to `.cache/` and returns handles.
 
-A running kernel call cannot be stopped reliably from outside, so the stop button and a newer edit cancel it by killing the worker; the disk cache keeps the restart cheap. Rebuilds are deterministic, so a call that crashed or ran out of time is retried once. A second failure at the same feature hash is reported as a kernel failure at that feature and goes to guided recovery (F-214).
+A running kernel call cannot be stopped reliably from outside, so the stop button and a newer edit cancel it by killing the worker; the disk cache keeps the restart cheap. Rebuilds are deterministic, so a call that crashed or ran out of time is retried once. A second crash is found at its feature: the core rebuilds ever shorter prefixes of the feature list, about log2(n) rebuilds for n features, and reports `KERNEL_FAILED` at the feature that kills the worker. Guided recovery takes over from there (F-214). A call that runs out of time twice is `LIMIT_EXCEEDED` at the part, as the error codes say: finding its feature would cost a full time limit for each try.
+
+A rebuild runs inside the command that asked for it, and that command holds the queue (AD-16). Commands behind it wait, at most two time limits plus the search for a crash. The window keeps answering from the last state it was sent, which never waits for a command (NF-05). To stop a rebuild with the stop button (F-209) or a newer edit, the core must run it outside the queue, and commit the change afterwards only if the model has not changed in between.
 
 ## Rust core components
 
@@ -268,6 +280,14 @@ Each part is a JSON feature graph that the Python worker replays through build12
 5. The reference check confirms that every name used further down resolves to as many entities as it expects. If not, the rebuild stops at that feature with `REF_NOT_FOUND` or `REF_AMBIGUOUS`.
 6. The worker tessellates changed parts, writes the meshes to the content-addressed cache and returns handles, measurements and the name map.
 7. The core accepts or rejects the change on the rebuild result alone. The checks for the part’s manufacturing target then run off that path and never block it.
+
+The core rebuilds before a hand edit commits, and before a call of a turn is staged, so a failure stops at the call that caused it. It rebuilds each part whose request the change alters. A change that makes such a part fail is refused with the failure, which names the part, the feature and any reference. The model stays at its last good state, and guided recovery starts from the error (F-104, F-214).
+
+- A part that failed before the change does not block it, so a part opened broken can be mended step by step. A part the change adds must rebuild.
+- A worker that crashed or ran out of time, or a failure that names no feature (a kernel that did not load, a bug in the worker), says nothing about the part. The change is refused until a rebuild shows the part works, and such a failure is not kept.
+- Undo and redo return to states the model held, and are not rebuilt.
+- A session without the worker can change parameters that no part uses, but no part.
+- Rebuilds are deterministic (NF-09), so the core keeps recent results under the part and its feature hashes and does not ask twice.
 
 ### Stable naming
 
@@ -536,7 +556,7 @@ Four gates guard the core: one for tool calls, one for imported text, one for sc
 | --- | --- | --- |
 | UI response while work runs | < 100 ms | All heavy work off the UI thread; async IPC (NF-05) |
 | Tool-call overhead | < 50 ms | Warm worker, small JSON, meshes passed by handle (NF-04) |
-| Rebuild, part with up to 50 features | < 2 s | Replay from the first dirty feature with cached solids (NF-02). An edit to the first feature replays all 50, so R0 measures that worst case |
+| Rebuild, part with up to 50 features | < 2 s | Replay from the first dirty feature with cached solids (NF-02). An edit to the first feature replays all 50, so R0 measures that worst case. `golden/fifty` is that case: CI measures it in the worker on every run, and through the core on Linux |
 | Rebuild, 150-part assembly after one change | < 10 s | Only affected parts, spread across a worker pool (NF-03, R2) |
 | Viewport, 1 million triangles | ≥ 60 fps | Level of detail, culling, instancing (NF-01) |
 | Warm start until usable | < 5 s | Lazy worker start, cached meshes (NF-06) |

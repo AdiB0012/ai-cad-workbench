@@ -14,7 +14,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::Shell;
 use crate::clock;
 use crate::startup::SmokeReport;
-use crate::workbench::{Applied, Failure, Snapshot, Workbench};
+use crate::workbench::{Applied, Failure, MakeGeometry, Snapshot, Workbench};
 
 /// The event that carries a [`crate::workbench::Patch`] to the UI.
 pub const STATE_PATCH: &str = "state:patch";
@@ -90,9 +90,19 @@ impl Default for Bench {
 }
 
 impl Bench {
+    /// The geometry for projects opened from now on (F-104).
+    pub fn set_geometry(&self, geometry: MakeGeometry) {
+        self.workbench
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_geometry(geometry);
+    }
+
     /// Runs `op` with the time now, then sends the patch it caused, also
     /// when `op` failed. One command runs at a time, and the lock is held
-    /// until the patch is sent, so patches reach the UI in order.
+    /// until the patch is sent, so patches reach the UI in order. The lock
+    /// is held through any rebuild the change needs (architecture, "Runtime
+    /// processes"); [`Bench::snapshot`] never waits for it.
     pub fn change<R: Runtime>(
         &self,
         app: &AppHandle<R>,

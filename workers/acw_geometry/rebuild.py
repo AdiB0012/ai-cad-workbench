@@ -65,6 +65,7 @@ from acw_geometry.errors import RebuildError
 from acw_geometry.naming import (
     BuilderHistory,
     Expect,
+    FaceIndex,
     Names,
     ToolsHistory,
     bound,
@@ -487,7 +488,7 @@ def do_revolve(replay: Replay, f: dict[str, Any]) -> None:
         # curves square to the axis; the sweep's own record has every one.
         # A curve on the axis sweeps nothing: a null shape. Only this face's
         # own curves are asked, since the record holds no others.
-        present = faces_of(builder.Shape())
+        present = FaceIndex(builder.Shape())
         sweep = builder.Revol()
         own = edges_of(face)
         for eid, edge in prof.edges.items():
@@ -628,7 +629,7 @@ def _blend(replay: Replay, f: dict[str, Any], kind: str) -> None:
             made[rid].extend(g for g in builder.Generated(builder.Edge(chain, j))
                              if g.ShapeType() == TopAbs_FACE)
     body.names.carry(BuilderHistory(builder), result, fid)
-    present = faces_of(result)
+    present = FaceIndex(result)
     for rid, faces in made.items():
         kept = bound(unique(faces), present)
         if not kept:
@@ -688,7 +689,11 @@ class _Outward:
 
     Names stay on the outside: a face's name moves to the face offset
     outward from it, and an opened face's name to the rim (Appendix B, 4.3).
+    The original faces stay in the result as the inside, yet their names
+    move: a face kept is not a face left alone.
     """
+
+    keeps_present = False
 
     def __init__(self, builder: BRepOffsetAPI_MakeThickSolid) -> None:
         self.builder = builder
@@ -741,7 +746,7 @@ def do_shell(replay: Replay, f: dict[str, Any]) -> None:
     # with no error: no face offset and the same volume. An inward shell
     # must remove material.
     offsets = [g for face in faces_of(body.shape) for g in _offsets(builder, face)]
-    present = faces_of(result)
+    present = FaceIndex(result)
     before, after = _volume(body.shape), _volume(result)
     unchanged = math.isclose(after, before, rel_tol=1e-9)
     if not bound(unique(offsets), present) or unchanged or (not outward and after > before):

@@ -17,13 +17,16 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use acw_workers::{Supervisor, WorkerSpec};
+use acw_tools::{ErrorCode, Geometry, ToolError};
+use acw_workers::{Supervisor, WorkerError, WorkerSpec, rpc};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::Error;
+use crate::workbench::MakeGeometry;
 
 /// The environment variable that names a Python for development.
 pub const PYTHON_ENV: &str = "ACW_PYTHON";
@@ -207,6 +210,171 @@ async fn check_with(
 
 fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Start the geometry supervisor for the app's session and return what
+/// makes each project's geometry. The worker itself starts on the first
+/// rebuild and is kept warm (architecture, "Runtime processes"); its own
+/// output goes to `geometry.log` in the app's log folder.
+pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<MakeGeometry, Error> {
+    use tauri::Manager as _;
+    let resource_dir = app
+        .path()
+        .resource_dir()
+        .map_err(|e| Error::Geometry(format!("the app's resource folder is unknown: {e}")))?;
+    let python = python(&resource_dir, python_override());
+    if !python.exists() {
+        return Err(Error::Geometry(format!(
+            "no Python at {}: the installer ships one; a debug build reads {PYTHON_ENV}",
+            python.display()
+        )));
+    }
+    let log = app.path().app_log_dir().ok().and_then(|dir| {
+        std::fs::create_dir_all(&dir)
+            .ok()
+            .map(|()| dir.join("geometry.log"))
+    });
+    let runtime = tauri::async_runtime::handle().inner().clone();
+    let supervisor = {
+        // The supervisor's heartbeat runs on the app's runtime.
+        let _entered = runtime.enter();
+        Arc::new(Supervisor::new([worker_spec(python, log)]))
+    };
+    Ok(Arc::new(move || {
+        Box::new(WorkerGeometry::new(
+            Arc::clone(&supervisor),
+            runtime.clone(),
+        ))
+    }))
+}
+
+/// The worker's method that replays a part.
+pub const REBUILD: &str = "rebuild_part";
+
+/// Rebuilds parts on the geometry worker for the command path's gate
+/// (F-104). It waits for the worker's answer, so it runs off the async
+/// runtime: the app's commands run on Tauri's blocking threads (NF-05).
+pub struct WorkerGeometry {
+    supervisor: Arc<Supervisor>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl WorkerGeometry {
+    pub fn new(supervisor: Arc<Supervisor>, runtime: tokio::runtime::Handle) -> Self {
+        Self {
+            supervisor,
+            runtime,
+        }
+    }
+
+    fn call(&self, request: Value, retry: bool) -> Result<Value, WorkerError> {
+        let supervisor = &self.supervisor;
+        self.runtime.block_on(async move {
+            if retry {
+                supervisor.call_with_retry(WORKER, REBUILD, request).await
+            } else {
+                supervisor.call(WORKER, REBUILD, request).await
+            }
+        })
+    }
+}
+
+impl Geometry for WorkerGeometry {
+    /// A call that crashed or ran out of time is tried once more on a fresh
+    /// worker. A second crash is found at its feature (see [`crashed_at`]).
+    fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+        match self.call(request.clone(), true) {
+            Ok(result) => Ok(result),
+            Err(err @ (WorkerError::Crashed { .. } | WorkerError::Protocol { .. })) => {
+                Err(crashed_at(request, &err, |prefix| self.call(prefix, false)))
+            }
+            Err(err) => Err(tool_error(&err)),
+        }
+    }
+}
+
+/// The tool error for a worker's failure (architecture, "Error codes"). A
+/// rebuild that stopped carries the worker's code, feature and reference
+/// in the error's `data`.
+pub fn tool_error(err: &WorkerError) -> ToolError {
+    match err {
+        WorkerError::Rpc {
+            code: rpc::code::TOOL_FAILED,
+            data: Some(data),
+            message,
+            ..
+        } => {
+            let text = |key: &str| data.get(key).and_then(Value::as_str);
+            let code = text("code")
+                .and_then(|c| ErrorCode::ALL.into_iter().find(|k| k.as_str() == c))
+                .unwrap_or(ErrorCode::KernelFailed);
+            let mut out = ToolError::new(code, text("message").unwrap_or(message));
+            if let Some(feature) = text("feature") {
+                out = out.at_feature(feature);
+            }
+            if let Some(reference) = text("reference") {
+                out = out.at_reference(reference);
+            }
+            out
+        }
+        WorkerError::Rpc { .. } => ToolError::new(
+            ErrorCode::InvalidInput,
+            format!("the worker refused the request: {err}"),
+        ),
+        WorkerError::TimedOut { .. } | WorkerError::Cancelled { .. } => {
+            ToolError::new(ErrorCode::LimitExceeded, err.to_string())
+        }
+        WorkerError::Unknown { .. }
+        | WorkerError::Start { .. }
+        | WorkerError::Crashed { .. }
+        | WorkerError::Protocol { .. }
+        | WorkerError::Stopped { .. } => ToolError::new(ErrorCode::WorkerCrashed, err.to_string()),
+    }
+}
+
+/// Find the feature a twice-crashed rebuild died at (architecture,
+/// "Runtime processes"). Rebuilds are deterministic, so the first `n`
+/// features crash if and only if the feature that kills the worker is
+/// among them: halving the list finds it in about log2(n) rebuilds, each
+/// on a fresh worker. `rebuild` replays a request once, without a retry.
+///
+/// The answer is `KERNEL_FAILED` at that feature, so guided recovery
+/// offers its fixes (F-214). A shorter rebuild that stops with an error of
+/// its own reports that error.
+pub fn crashed_at(
+    request: &Value,
+    crash: &WorkerError,
+    mut rebuild: impl FnMut(Value) -> Result<Value, WorkerError>,
+) -> ToolError {
+    let features = request
+        .get("features")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if features.is_empty() {
+        return tool_error(crash);
+    }
+    // No feature: nothing to crash. All of them: crashed twice.
+    let (mut works, mut crashes) = (0, features.len());
+    while crashes - works > 1 {
+        let mid = works + (crashes - works) / 2;
+        let mut prefix = request.clone();
+        prefix["features"] = Value::Array(features[..mid].to_vec());
+        match rebuild(prefix) {
+            Ok(_) => works = mid,
+            Err(WorkerError::Crashed { .. } | WorkerError::Protocol { .. }) => crashes = mid,
+            Err(err) => return tool_error(&err),
+        }
+    }
+    let feature = features[crashes - 1]
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("?");
+    ToolError::new(
+        ErrorCode::KernelFailed,
+        format!("the geometry worker died twice while it rebuilt this feature: {crash}"),
+    )
+    .at_feature(feature)
 }
 
 /// `--check-geometry`: finds the Python, runs [`check`], prints the report
@@ -398,5 +566,163 @@ mod tests {
         let spec = worker_spec(PathBuf::from("no-such-python-for-acw"), None);
         let err = tauri::async_runtime::block_on(check(spec, Duration::from_secs(5))).unwrap_err();
         assert!(err.to_string().contains("geometry worker failed"), "{err}");
+    }
+
+    fn crash() -> WorkerError {
+        WorkerError::Crashed {
+            worker: WORKER.into(),
+            method: REBUILD.into(),
+            code: Some(3),
+            signal: None,
+        }
+    }
+
+    fn part(ids: &[&str]) -> Value {
+        let features: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
+        json!({ "part": "plate", "features": features })
+    }
+
+    fn ids(request: &Value) -> Vec<String> {
+        request["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["id"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_stopped_rebuild_keeps_the_worker_s_code_feature_and_reference() {
+        let err = tool_error(&WorkerError::Rpc {
+            worker: WORKER.into(),
+            method: REBUILD.into(),
+            code: rpc::code::TOOL_FAILED,
+            message: "REF_NOT_FOUND in feature 'cut'".into(),
+            data: Some(json!({ "code": "REF_NOT_FOUND", "feature": "cut",
+                               "message": "no feature made a face with this name",
+                               "reference": "plate.top" })),
+        });
+        assert_eq!(err.code, ErrorCode::RefNotFound);
+        assert_eq!(err.feature.as_deref(), Some("cut"));
+        assert_eq!(err.reference.as_deref(), Some("plate.top"));
+        assert_eq!(err.message, "no feature made a face with this name");
+    }
+
+    #[test]
+    fn worker_failures_map_to_the_fixed_codes() {
+        let worker = || WORKER.to_string();
+        let method = || REBUILD.to_string();
+        let cases = [
+            (crash(), ErrorCode::WorkerCrashed),
+            (
+                WorkerError::Protocol {
+                    worker: worker(),
+                    message: "a stray line".into(),
+                },
+                ErrorCode::WorkerCrashed,
+            ),
+            (
+                WorkerError::TimedOut {
+                    worker: worker(),
+                    method: method(),
+                    limit: Duration::from_secs(60),
+                },
+                ErrorCode::LimitExceeded,
+            ),
+            (
+                WorkerError::Cancelled {
+                    worker: worker(),
+                    method: method(),
+                },
+                ErrorCode::LimitExceeded,
+            ),
+            (
+                WorkerError::Rpc {
+                    worker: worker(),
+                    method: method(),
+                    code: rpc::code::INVALID_PARAMS,
+                    message: "rebuild_part takes a part id and a feature list".into(),
+                    data: None,
+                },
+                ErrorCode::InvalidInput,
+            ),
+        ];
+        for (err, code) in cases {
+            assert_eq!(tool_error(&err).code, code, "{err}");
+        }
+    }
+
+    #[test]
+    fn a_double_crash_is_found_at_its_feature() {
+        let all = ["a", "b", "c", "d", "e", "f", "g", "h"];
+        for (at, culprit) in all.iter().enumerate() {
+            let mut probes = 0;
+            let err = crashed_at(&part(&all), &crash(), |prefix| {
+                probes += 1;
+                if ids(&prefix).len() > at {
+                    Err(crash())
+                } else {
+                    Ok(json!({}))
+                }
+            });
+            assert_eq!(err.code, ErrorCode::KernelFailed);
+            assert_eq!(err.feature.as_deref(), Some(*culprit));
+            assert!(err.message.contains("died twice"), "{}", err.message);
+            // About log2(8) rebuilds.
+            assert!(probes <= 3, "{probes} rebuilds to find {culprit}");
+        }
+    }
+
+    #[test]
+    fn a_shorter_rebuild_that_stops_reports_its_own_error() {
+        let err = crashed_at(&part(&["a", "b", "c", "d"]), &crash(), |_| {
+            Err(WorkerError::Rpc {
+                worker: WORKER.into(),
+                method: REBUILD.into(),
+                code: rpc::code::TOOL_FAILED,
+                message: "KERNEL_FAILED".into(),
+                data: Some(json!({ "code": "KERNEL_FAILED", "feature": "b",
+                                   "message": "the fillet failed" })),
+            })
+        });
+        assert_eq!(err.feature.as_deref(), Some("b"));
+        assert_eq!(err.message, "the fillet failed");
+        // A request without features has nothing to look for.
+        let err = crashed_at(&part(&[]), &crash(), |_| unreachable!());
+        assert_eq!(err.code, ErrorCode::WorkerCrashed);
+    }
+
+    /// The fake worker's geometry on the app's runtime, as a session has it.
+    fn fake_geometry() -> WorkerGeometry {
+        let runtime = tauri::async_runtime::handle().inner().clone();
+        let _entered = runtime.enter();
+        let mut spec = fake_worker("loads");
+        spec.backoff_first = Duration::from_millis(10);
+        WorkerGeometry::new(Arc::new(Supervisor::new([spec])), runtime)
+    }
+
+    #[test]
+    fn the_worker_rebuilds_a_part_or_says_where_it_stopped() {
+        let mut geometry = fake_geometry();
+        let built = geometry.rebuild_part(&part(&["outline", "plate"])).unwrap();
+        assert_eq!(built["features"][1]["id"], "plate");
+        let err = geometry
+            .rebuild_part(&part(&["outline", "bad", "plate"]))
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::KernelFailed);
+        assert_eq!(err.feature.as_deref(), Some("bad"));
+        assert_eq!(err.reference.as_deref(), Some("plate.end"));
+    }
+
+    #[test]
+    fn a_worker_that_dies_at_a_feature_is_found_out() {
+        let mut geometry = fake_geometry();
+        let err = geometry
+            .rebuild_part(&part(&["outline", "plate", "pocket", "boom", "vents"]))
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::KernelFailed);
+        assert_eq!(err.feature.as_deref(), Some("boom"));
+        // The worker is fit for the next rebuild.
+        assert!(geometry.rebuild_part(&part(&["outline"])).is_ok());
     }
 }
