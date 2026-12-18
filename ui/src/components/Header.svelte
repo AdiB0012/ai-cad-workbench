@@ -27,6 +27,7 @@
     <ActionButton id="edit.undo"><Icon name="undo" /></ActionButton>
     <ActionButton id="edit.redo"><Icon name="redo" /></ActionButton>
     <ActionButton id="view.toggleTheme"><Icon name={view.theme === 'dark' ? 'sun' : 'moon'} /></ActionButton>
+    <ActionButton id="settings.open"><Icon name="settings" /></ActionButton>
   </div>
 </header>
 
