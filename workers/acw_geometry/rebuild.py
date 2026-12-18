@@ -1,0 +1,296 @@
+"""`rebuild_part`: replay a part's resolved features (Worker API).
+
+The core sends every feature with its numbers already resolved: lengths in
+millimetres under `<name>_mm`, angles in degrees under `<name>_deg` (AD-04,
+NF-21). The worker keeps no model between calls (AD-15); it builds the part
+from the first feature on, names each feature's faces when it makes them,
+and carries every name through each later operation by the kernel's history
+(AD-06).
+
+The result holds, for each body, its measurements and the names of its faces
+with how many faces each resolves to, and for each feature the names it
+made. A failure stops the rebuild at the feature that failed, with one of
+the fixed error codes.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from OCP.BRep import BRep_Builder
+from OCP.BRepAlgoAPI import (
+    BRepAlgoAPI_BooleanOperation,
+    BRepAlgoAPI_Common,
+    BRepAlgoAPI_Cut,
+    BRepAlgoAPI_Fuse,
+)
+from OCP.BRepBndLib import BRepBndLib
+from OCP.BRepCheck import BRepCheck_Analyzer
+from OCP.BRepGProp import BRepGProp
+from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+from OCP.collections import List_TopoDS_Shape
+from OCP.Bnd import Bnd_Box
+from OCP.GProp import GProp_GProps
+from OCP.Standard import Standard_Failure
+from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+from OCP.TopAbs import TopAbs_SOLID
+from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
+
+from acw_geometry.errors import RebuildError
+from acw_geometry.naming import BuilderHistory, Names, ToolsHistory, edges_of, faces_of, subshapes
+from acw_geometry.sketch import (
+    Frame,
+    Sketch,
+    base_frame,
+    build_sketch,
+    direction,
+    face_frame,
+    profile,
+)
+
+# Feature types this worker build replays (F-101). The others follow.
+SUPPORTED = ("sketch", "extrude")
+
+
+@dataclass
+class Body:
+    """One body of the part: its shape and the names of its faces."""
+
+    shape: TopoDS_Shape
+    names: Names
+
+
+@dataclass
+class Replay:
+    """What the features built so far."""
+
+    bodies: dict[str, Body] = field(default_factory=dict)
+    sketches: dict[str, tuple[Sketch, dict[str, Any]]] = field(default_factory=dict)
+    made: dict[str, list[str]] = field(default_factory=dict)
+
+    def body(self, name: str, feature: str) -> Body:
+        found = self.bodies.get(name)
+        if found is None:
+            raise RebuildError("INVALID_INPUT", feature, f"body {name!r} does not exist yet")
+        return found
+
+
+def _compound(shapes: list[TopoDS_Shape]) -> TopoDS_Shape:
+    if len(shapes) == 1:
+        return shapes[0]
+    builder = BRep_Builder()
+    compound = TopoDS_Compound()
+    builder.MakeCompound(compound)
+    for shape in shapes:
+        builder.Add(compound, shape)
+    return compound
+
+
+def _shapes(shapes: list[TopoDS_Shape]) -> List_TopoDS_Shape:
+    out = List_TopoDS_Shape()
+    for shape in shapes:
+        out.Append(shape)
+    return out
+
+
+def _check(shape: TopoDS_Shape, feature: str) -> None:
+    if not BRepCheck_Analyzer(shape).IsValid():
+        raise RebuildError("KERNEL_FAILED", feature, "the kernel made a shape that is not valid")
+    if not subshapes(shape, TopAbs_SOLID):
+        raise RebuildError("KERNEL_FAILED", feature, "the result has no solid left")
+
+
+def combine(replay: Replay, feature: str, body_name: str, operation: str,
+            tool: TopoDS_Shape, tool_names: Names) -> None:
+    """Make a body from a tool, or add, cut or intersect the tool into it.
+
+    The body's names and the tool's names both follow the boolean's history,
+    and then the merge of faces that lie in one surface, as build123d's
+    `clean()` does. A merged face answers to every name of its pieces
+    (Appendix B, 5.1, rule 3).
+    """
+    if operation == "new":
+        if body_name in replay.bodies:
+            raise RebuildError("INVALID_INPUT", feature, f"body {body_name!r} exists already")
+        tool_names.bind(tool)
+        replay.bodies[body_name] = Body(tool, tool_names)
+        return
+    body = replay.body(body_name, feature)
+    makers: dict[str, Callable[[], BRepAlgoAPI_BooleanOperation]] = {
+        "add": BRepAlgoAPI_Fuse, "cut": BRepAlgoAPI_Cut, "intersect": BRepAlgoAPI_Common,
+    }
+    if operation not in makers:
+        raise RebuildError("INVALID_INPUT", feature, f"unknown operation {operation!r}")
+    builder = makers[operation]()
+    builder.SetArguments(_shapes([body.shape]))
+    builder.SetTools(_shapes([tool]))
+    builder.Build()
+    if not builder.IsDone():
+        raise RebuildError("KERNEL_FAILED", feature, f"the {operation} failed in the kernel")
+    result = builder.Shape()
+    body.names.carry(BuilderHistory(builder), result, feature)
+    tool_names.carry(BuilderHistory(builder), result, feature)
+    body.names.absorb(tool_names)
+    unify = ShapeUpgrade_UnifySameDomain(result, True, True, True)
+    unify.Build()
+    merged = unify.Shape()
+    body.names.carry(ToolsHistory(unify.History()), merged, feature)
+    body.names.bind(merged)
+    body.shape = merged
+
+
+# ---- Feature types --------------------------------------------------------
+
+
+def do_sketch(replay: Replay, f: dict[str, Any]) -> None:
+    fid = f["id"]
+    on = f["on"]
+    frame: Frame
+    if "plane" in on:
+        if on["plane"] not in ("XY", "XZ", "YZ"):
+            raise RebuildError("INVALID_INPUT", fid, f"unknown base plane {on['plane']!r}")
+        frame = base_frame(on["plane"], on.get("offset_mm", 0.0))
+    else:
+        body = replay.body(f.get("body", "main"), fid)
+        expect = on.get("expect", "one")
+        if expect not in ("one", "all"):
+            raise RebuildError("INVALID_INPUT", fid, f"expect is 'one' or 'all', not {expect!r}")
+        faces = body.names.resolve(on["face"], expect, fid)
+        frame = face_frame(faces[0], fid, on["face"])
+        # `expect: all` accepts every piece of a split face. The pieces must
+        # lie on one plane, so they give one frame (Appendix B, 4.2).
+        for piece in faces[1:]:
+            other = face_frame(piece, fid, on["face"])
+            if not frame.same_plane(other):
+                raise RebuildError("INVALID_INPUT", fid,
+                                   f"the {len(faces)} pieces do not lie on one plane",
+                                   reference=on["face"])
+    replay.sketches[fid] = (build_sketch(f, frame), f)
+
+
+def do_extrude(replay: Replay, f: dict[str, Any]) -> None:
+    fid = f["id"]
+    if f["profile"] not in replay.sketches:
+        raise RebuildError("INVALID_INPUT", fid, f"no earlier sketch {f['profile']!r}")
+    sketch, sketch_feature = replay.sketches[f["profile"]]
+    distance = f["distance_mm"]
+    if distance <= 0:
+        raise RebuildError("INVALID_INPUT", fid, "distance must be above zero")
+    senses = {"normal": 1.0, "reverse": -1.0, "symmetric": 1.0}
+    kind = f.get("direction", "normal")
+    if kind not in senses:
+        raise RebuildError("INVALID_INPUT", fid, f"unknown direction {kind!r}")
+    sense = senses[kind]
+    if kind == "symmetric":
+        # Start half the distance behind the sketch plane. The profile is
+        # built on the moved plane, so its edges are the ones swept.
+        frame = sketch.frame
+        n = frame.normal
+        moved = Frame(
+            (frame.origin[0] - n[0] * distance / 2, frame.origin[1] - n[1] * distance / 2,
+             frame.origin[2] - n[2] * distance / 2),
+            frame.x, frame.y, frame.normal,
+        )
+        sketch = build_sketch(sketch_feature, moved)
+    prof = profile(sketch, fid)
+    names = Names()
+    solids = []
+    vector = direction(sketch.frame, sense * distance)
+    for face in prof.faces:
+        prism = BRepPrimAPI_MakePrism(face, vector)
+        prism.Build()
+        if not prism.IsDone():
+            raise RebuildError("KERNEL_FAILED", fid, "the extrusion failed in the kernel")
+        solids.append(prism.Shape())
+        names.add(f"{fid}.start", [prism.FirstShape()])
+        names.add(f"{fid}.end", [prism.LastShape()])
+        for eid, edge in prof.edges.items():
+            made = list(prism.Generated(edge))
+            if made:
+                names.add(f"{fid}.side[{eid}]", made)
+    tool = _compound(solids)
+    combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
+
+
+HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
+    "sketch": do_sketch,
+    "extrude": do_extrude,
+}
+
+
+# ---- The whole part --------------------------------------------------------
+
+
+def measure(shape: TopoDS_Shape) -> dict[str, Any]:
+    """Volume, area, bounding box and topology counts of a body."""
+    volume = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, volume)
+    area = GProp_GProps()
+    BRepGProp.SurfaceProperties_s(shape, area)
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape, box, False, False)
+    low, high = box.CornerMin(), box.CornerMax()
+    xmin, ymin, zmin = low.X(), low.Y(), low.Z()
+    xmax, ymax, zmax = high.X(), high.Y(), high.Z()
+    return {
+        "volume_mm3": volume.Mass(),
+        "area_mm2": area.Mass(),
+        "bbox_mm": {
+            "min": [xmin, ymin, zmin],
+            "max": [xmax, ymax, zmax],
+            "size": [xmax - xmin, ymax - ymin, zmax - zmin],
+        },
+        "solids": len(subshapes(shape, TopAbs_SOLID)),
+        "faces": len(faces_of(shape)),
+        "edges": len(edges_of(shape)),
+    }
+
+
+def _made_by(fid: str, replay: Replay) -> list[str]:
+    prefixes = (f"{fid}.", f"{fid}[")
+    return sorted({
+        name for body in replay.bodies.values() for name in body.names.faces
+        if name.startswith(prefixes)
+    })
+
+
+def replay(params: dict[str, Any]) -> tuple[Replay, list[dict[str, Any]]]:
+    """Build every feature of `params` in order; the replay and what each made."""
+    state = Replay()
+    features = []
+    for i, f in enumerate(params["features"]):
+        if not isinstance(f, dict):
+            raise RebuildError("INVALID_INPUT", f"features[{i}]", "a feature is an object")
+        fid = f.get("id", "?")
+        kind = f.get("type")
+        handler = HANDLERS.get(kind)  # type: ignore[arg-type]
+        if handler is None:
+            raise RebuildError("INVALID_INPUT", fid,
+                               f"this worker build does not replay {kind!r} features yet")
+        try:
+            handler(state, f)
+        except RebuildError:
+            raise
+        except KeyError as err:
+            raise RebuildError("INVALID_INPUT", fid, f"the request lacks {err}") from err
+        except Standard_Failure as err:
+            raise RebuildError("KERNEL_FAILED", fid, f"the kernel failed: {err}") from err
+        except Exception as err:  # noqa: BLE001 - reported where the rebuild stopped
+            raise RebuildError("KERNEL_FAILED", fid,
+                               f"the worker failed: {type(err).__name__}: {err}") from err
+        for body in state.bodies.values():
+            _check(body.shape, fid)
+        features.append({"id": fid, "faces_made": _made_by(fid, state)})
+    return state, features
+
+
+def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
+    """Replay the features of `params` and describe the result."""
+    state, features = replay(params)
+    bodies = {
+        name: {**measure(body.shape), "names": body.names.counts()}
+        for name, body in sorted(state.bodies.items())
+    }
+    return {"part": params["part"], "bodies": bodies, "features": features}

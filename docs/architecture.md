@@ -4,7 +4,16 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.6, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.7, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.7
+
+Version 0.7 writes down the `rebuild_part` call that ACW-24 builds.
+
+| Area | Change |
+| --- | --- |
+| Worker API | The `rebuild_part` request, result and error are specified: resolved numbers under unit-suffixed keys, face names with aliases replaced, suppressed features left out, and a hash per feature over its canonical JSON. |
+| Tests | Golden projects hold the project folder, the requests the core makes from it and the solids the worker makes from those. A Rust test keeps the requests current; pytest rebuilds them. |
 
 ### Changes in version 0.6
 
@@ -269,6 +278,40 @@ The worker keeps no model between calls. Every call carries the full feature lis
 
 The protocol has the pipe to itself. At start the worker sends Python’s and the kernel’s own output to a log file, and every message is length-prefixed, so a stray print cannot corrupt a reply.
 
+#### `rebuild_part`
+
+The core builds the request in `acw-core` (`rebuild::request`) from the part's feature graph and the project's parameters:
+
+```json
+{"part": "base_plate", "features": [
+  {"id": "outline", "type": "sketch", "body": "main", "on": {"plane": "XY", "offset_mm": 0.0},
+   "entities": [{"id": "e_front", "line": {"from_mm": [-30.0, -20.0], "to_mm": [30.0, -20.0]}}],
+   "hash": "<64 hex digits>"},
+  {"id": "plate", "type": "extrude", "body": "main", "profile": "outline", "distance_mm": 4.0,
+   "direction": "normal", "operation": "new", "hash": "<64 hex digits>"}
+]}
+```
+
+- Every quantity is a number. A length is in millimetres under `<name>_mm`, an angle in degrees under `<name>_deg` (NF-21). Defaults are written out, such as `direction` and `body`.
+- A face reference is `{"face": <name>, "expect": "one" | "all"}`, with any alias replaced by its face name.
+- Suppressed features are left out, so their names do not exist (F-107).
+- `hash` is the SHA-256 of the feature's other fields as canonical JSON: keys sorted, no spaces. The solid cache builds on it (steps 2 and 3).
+- Before it sends anything, the core checks the rules of Appendix B, section 6. A broken rule is `INVALID_INPUT` and names the part, the feature and the field. A reference to the faces of a suppressed feature is `REF_NOT_FOUND`.
+
+The result describes each body and the names each feature made:
+
+```json
+{"part": "base_plate",
+ "bodies": {"main": {"volume_mm3": 9503.03, "area_mm2": 5954.34,
+   "bbox_mm": {"min": [-30.0, -20.0, 0.0], "max": [30.0, 20.0, 10.0], "size": [60.0, 40.0, 10.0]},
+   "solids": 1, "faces": 18, "edges": 42, "names": {"plate.end": 1, "plate.side[e_front]": 1}}},
+ "features": [{"id": "plate", "faces_made": ["plate.end", "plate.side[e_front]"]}]}
+```
+
+`names` maps each face name to the number of faces that carry it. Mesh handles join the result with tessellation (step 6).
+
+A malformed request is JSON-RPC error `-32602`. A rebuild that stops is error `-32000`, whose `data` holds `code` (`INVALID_INPUT`, `REF_NOT_FOUND`, `REF_AMBIGUOUS` or `KERNEL_FAILED`), `feature`, `message` and, for a reference, `reference`. The core turns it into the tool error of the same code.
+
 ### Caches and meshes
 
 - Solids are cached in worker memory (bounded, least-recently-used) and in `.cache/brep/`, keyed by hash.
@@ -502,7 +545,7 @@ ai-cad-workbench/
   ui/                     # Svelte, TypeScript, Three.js
   schemas/                # generated JSON Schemas: tools, feature graph, files
   eval/tasks/             # evaluation tasks with hidden checks
-  golden/                 # reference projects for geometry golden tests
+  golden/                 # golden tests: each project folder, its rebuild_part requests and the expected solids
   spike/                  # R0 only: spike scripts and the two reference tests; never shipped
   .github/                # pull request template
 ```
@@ -521,7 +564,7 @@ ai-cad-workbench/
 | Level | What it checks | Tool | When |
 | --- | --- | --- | --- |
 | Unit | Fit and material math, expressions, schemas, migrations | cargo test, pytest | Every commit |
-| Geometry golden | Reference projects rebuild with equal volume, size and face count | pytest on `golden/` | Every commit |
+| Geometry golden | Reference projects rebuild with equal volume, size and face count. The requests the core makes from each project are recorded, so a change to either side shows | pytest on `golden/`; cargo test for the requests | Every commit |
 | Gateway contract | Each adapter against recorded responses | cargo test | Every commit; live weekly |
 | Crash | The core and each worker are killed in the middle of a transaction; every committed edit is back after the restart (NF-08) | cargo test with a kill harness | Every commit |
 | UI | Main flows against a mocked core in a browser; a few smoke flows in the real app | Playwright; [WebdriverIO](https://v2.tauri.app/develop/tests/webdriver/) for the real app | Every commit |

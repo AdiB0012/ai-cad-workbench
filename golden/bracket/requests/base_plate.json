@@ -1,0 +1,372 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from_mm": [
+              -30.0,
+              -20.0
+            ],
+            "to_mm": [
+              30.0,
+              -20.0
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from_mm": [
+              30.0,
+              -20.0
+            ],
+            "to_mm": [
+              30.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from_mm": [
+              30.0,
+              20.0
+            ],
+            "to_mm": [
+              -30.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from_mm": [
+              -30.0,
+              20.0
+            ],
+            "to_mm": [
+              -30.0,
+              -20.0
+            ]
+          }
+        }
+      ],
+      "hash": "54e9b8c4bc5c4e46e5626c9c5a9924a2e51b8fdb4c3e863db02553ff5b90d7a3",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 4.0,
+      "hash": "066d42f8f38fc1410f0853723a44ab8595d204a46813ee47b22a7e99261ea601",
+      "id": "plate",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              15.0,
+              0.0
+            ],
+            "d_mm": 10.0
+          },
+          "id": "c"
+        }
+      ],
+      "hash": "6498447be45caa4c7cf79dc07f04b947e49f5ea072cc46cba92ac94201723378",
+      "id": "pocket_sketch",
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "reverse",
+      "distance_mm": 2.0,
+      "hash": "2e43f54d78f6621a5e9124ff7bd97533b74cc97e2dc415271bf608497630532f",
+      "id": "pocket",
+      "operation": "cut",
+      "profile": "pocket_sketch",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "l_right",
+          "line": {
+            "from_mm": [
+              -12.0,
+              -7.0
+            ],
+            "to_mm": [
+              -12.0,
+              7.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -12.0,
+              7.0
+            ],
+            "through_mm": [
+              -15.0,
+              10.0
+            ],
+            "to_mm": [
+              -18.0,
+              7.0
+            ]
+          },
+          "id": "a_back"
+        },
+        {
+          "id": "l_left",
+          "line": {
+            "from_mm": [
+              -18.0,
+              7.0
+            ],
+            "to_mm": [
+              -18.0,
+              -7.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -18.0,
+              -7.0
+            ],
+            "through_mm": [
+              -15.0,
+              -10.0
+            ],
+            "to_mm": [
+              -12.0,
+              -7.0
+            ]
+          },
+          "id": "a_front"
+        },
+        {
+          "id": "slot_centre",
+          "point": {
+            "at_mm": [
+              -15.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "2c486c4290033c096024d7751dc1be9afe977e4e0aea1c58c9dc2c36f8b664b3",
+      "id": "slot_sketch",
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "reverse",
+      "distance_mm": 4.0,
+      "hash": "ee09763cfcf40d63cd63056b59fbc9c0bb3581fefa100e6c1b4255970a8606ad",
+      "id": "slot",
+      "operation": "cut",
+      "profile": "slot_sketch",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "b_front",
+          "line": {
+            "from_mm": [
+              -5.0,
+              -5.0
+            ],
+            "to_mm": [
+              5.0,
+              -5.0
+            ]
+          }
+        },
+        {
+          "id": "b_right",
+          "line": {
+            "from_mm": [
+              5.0,
+              -5.0
+            ],
+            "to_mm": [
+              5.0,
+              5.0
+            ]
+          }
+        },
+        {
+          "id": "b_back",
+          "line": {
+            "from_mm": [
+              5.0,
+              5.0
+            ],
+            "to_mm": [
+              -5.0,
+              5.0
+            ]
+          }
+        },
+        {
+          "id": "b_left",
+          "line": {
+            "from_mm": [
+              -5.0,
+              5.0
+            ],
+            "to_mm": [
+              -5.0,
+              -5.0
+            ]
+          }
+        }
+      ],
+      "hash": "c353847ebad14e9e88f6a5bbf7fed83880a7cbd010309e1c0492bcf66008b63a",
+      "id": "boss_sketch",
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 6.0,
+      "hash": "85bf4579e2f57edc4ab9c421e609cf92448878e958cdd68ea09f99d39905ba8f",
+      "id": "boss",
+      "operation": "add",
+      "profile": "boss_sketch",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "t_bottom",
+          "line": {
+            "from_mm": [
+              -5.0,
+              0.0
+            ],
+            "to_mm": [
+              5.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "t_right",
+          "line": {
+            "from_mm": [
+              5.0,
+              0.0
+            ],
+            "to_mm": [
+              5.0,
+              4.0
+            ]
+          }
+        },
+        {
+          "id": "t_top",
+          "line": {
+            "from_mm": [
+              5.0,
+              4.0
+            ],
+            "to_mm": [
+              -5.0,
+              4.0
+            ]
+          }
+        },
+        {
+          "id": "t_left",
+          "line": {
+            "from_mm": [
+              -5.0,
+              4.0
+            ],
+            "to_mm": [
+              -5.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "5ad1e37b217f9d9e94d78c14ab8af7106eb786712b7fc9c7dd43d6badfeb4d99",
+      "id": "tab_sketch",
+      "on": {
+        "expect": "one",
+        "face": "plate.side[e_right]"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 3.4
+          },
+          "id": "h"
+        }
+      ],
+      "hash": "b35519edf84be6392d089cb3ffe04cc877918a34a87857a27fae13b14b134b2e",
+      "id": "bore_sketch",
+      "on": {
+        "expect": "one",
+        "face": "boss.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "reverse",
+      "distance_mm": 10.0,
+      "hash": "ee127da21608d468745c4be40f921248d74eedd06ec77cb1ed5f6b9856a20d87",
+      "id": "bore",
+      "operation": "cut",
+      "profile": "bore_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "base_plate"
+}

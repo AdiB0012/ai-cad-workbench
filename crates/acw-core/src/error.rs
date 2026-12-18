@@ -85,6 +85,25 @@ pub enum Error {
     Journal {
         message: String,
     },
+    /// A feature of a part's graph cannot be rebuilt as written: `field`
+    /// names the input, such as `distance` or `entities[2].line.from`
+    /// (Appendix B, section 6).
+    Feature {
+        part: String,
+        feature: String,
+        field: String,
+        message: String,
+    },
+    /// A face reference names faces that do not exist at its feature: the
+    /// feature that makes them is suppressed (Appendix B, section 5.4). The
+    /// tool error is `REF_NOT_FOUND`.
+    Reference {
+        part: String,
+        feature: String,
+        field: String,
+        reference: String,
+        message: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -134,6 +153,31 @@ impl fmt::Display for Error {
             Self::NothingToUndo => write!(f, "there is nothing to undo"),
             Self::NothingToRedo => write!(f, "there is nothing to redo"),
             Self::UnknownSavepoint => write!(f, "that savepoint is not in the open workspace"),
+            Self::Feature {
+                part,
+                feature,
+                field,
+                message,
+            } => {
+                write!(f, "part {part:?}")?;
+                if !feature.is_empty() {
+                    write!(f, ", feature {feature:?}")?;
+                }
+                if !field.is_empty() {
+                    write!(f, ", {field}")?;
+                }
+                write!(f, ": {message}")
+            }
+            Self::Reference {
+                part,
+                feature,
+                field,
+                reference,
+                message,
+            } => write!(
+                f,
+                "part {part:?}, feature {feature:?}, {field}: {reference:?}: {message}"
+            ),
             Self::Journal { message } => {
                 write!(
                     f,

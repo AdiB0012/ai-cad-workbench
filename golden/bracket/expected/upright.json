@@ -1,0 +1,84 @@
+{
+  "bodies": {
+    "main": {
+      "area_mm2": 2794.969101,
+      "bbox_mm": {
+        "max": [
+          30.0,
+          10.0,
+          25.0
+        ],
+        "min": [
+          0.0,
+          -10.0,
+          0.0
+        ],
+        "size": [
+          30.0,
+          20.0,
+          25.0
+        ]
+      },
+      "edges": 30,
+      "faces": 12,
+      "names": {
+        "angle.end": 1,
+        "angle.side[e_foot]": 1,
+        "angle.side[e_foot_top]": 1,
+        "angle.side[e_inner]": 1,
+        "angle.side[e_outer]": 1,
+        "angle.side[e_toe]": 1,
+        "angle.side[e_top]": 1,
+        "angle.start": 1,
+        "hole.side[h]": 1,
+        "rib.end": 1,
+        "rib.side[r_slope]": 1,
+        "rib.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 3381.762392
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "profile"
+    },
+    {
+      "faces_made": [
+        "angle.end",
+        "angle.side[e_foot]",
+        "angle.side[e_foot_top]",
+        "angle.side[e_inner]",
+        "angle.side[e_outer]",
+        "angle.side[e_toe]",
+        "angle.side[e_top]",
+        "angle.start"
+      ],
+      "id": "angle"
+    },
+    {
+      "faces_made": [],
+      "id": "hole_sketch"
+    },
+    {
+      "faces_made": [
+        "hole.side[h]"
+      ],
+      "id": "hole"
+    },
+    {
+      "faces_made": [],
+      "id": "rib_sketch"
+    },
+    {
+      "faces_made": [
+        "rib.end",
+        "rib.side[r_slope]",
+        "rib.start"
+      ],
+      "id": "rib"
+    }
+  ],
+  "part": "upright"
+}

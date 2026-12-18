@@ -1,0 +1,87 @@
+"""Geometry golden tests: the golden projects rebuild to the recorded solids (NF-09).
+
+`golden/<name>/requests/<part>.json` holds the `rebuild_part` request the
+core makes from the project in `golden/<name>/project/`. The Rust test
+`crates/acw-store/tests/golden.rs` keeps it equal to what the core makes.
+This test rebuilds each request and compares the result with
+`golden/<name>/expected/<part>.json`:
+
+- volume, area and size within 0.01%, and the box corners within 0.01% of
+  the box's largest size (.claude/rules/testing.md);
+- solids, faces and edges exactly;
+- every face name and its number of pieces exactly, and the names each
+  feature made.
+
+Run with `ACW_UPDATE_GOLDEN=1` to write the expected files, then check the
+diff: a changed number is a changed solid.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from acw_geometry.rebuild import rebuild_part
+
+GOLDEN = Path(__file__).resolve().parents[2] / "golden"
+REQUESTS = sorted(GOLDEN.glob("*/requests/*.json"))
+TOLERANCE = 1e-4
+UPDATE = os.environ.get("ACW_UPDATE_GOLDEN") == "1"
+
+
+def rounded(value: Any) -> Any:
+    """Floats to 6 decimals, so an expected file changes only with the solid."""
+    if isinstance(value, float):
+        return round(value, 6) + 0.0
+    if isinstance(value, dict):
+        return {k: rounded(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [rounded(v) for v in value]
+    return value
+
+
+def expected_path(request: Path) -> Path:
+    return request.parent.parent / "expected" / request.name
+
+
+def test_there_are_golden_requests() -> None:
+    assert REQUESTS, f"no requests under {GOLDEN}"
+
+
+def test_every_expected_file_has_its_request() -> None:
+    expected = sorted(GOLDEN.glob("*/expected/*.json"))
+    assert [p.name for p in expected] == [p.name for p in REQUESTS]
+
+
+@pytest.mark.parametrize("request_path", REQUESTS,
+                         ids=[f"{p.parent.parent.name}/{p.stem}" for p in REQUESTS])
+def test_a_golden_part_rebuilds_to_its_recorded_solid(request_path: Path) -> None:
+    params = json.loads(request_path.read_text(encoding="utf-8"))
+    result = rounded(rebuild_part(params))
+    path = expected_path(request_path)
+    if UPDATE:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return
+    expected = json.loads(path.read_text(encoding="utf-8"))
+
+    assert result["part"] == expected["part"]
+    assert result["features"] == expected["features"]
+    assert sorted(result["bodies"]) == sorted(expected["bodies"])
+    for name, want in expected["bodies"].items():
+        got = result["bodies"][name]
+        where = f"{request_path.parent.parent.name}/{params['part']}, body {name}"
+        for key in ("solids", "faces", "edges", "names"):
+            assert got[key] == want[key], f"{where}: {key}"
+        for key in ("volume_mm3", "area_mm2"):
+            assert got[key] == pytest.approx(want[key], rel=TOLERANCE), f"{where}: {key}"
+        assert got["bbox_mm"]["size"] == pytest.approx(want["bbox_mm"]["size"], rel=TOLERANCE), \
+            f"{where}: size"
+        reach = TOLERANCE * max(want["bbox_mm"]["size"])
+        for corner in ("min", "max"):
+            assert got["bbox_mm"][corner] == pytest.approx(want["bbox_mm"][corner], abs=reach), \
+                f"{where}: box {corner}"

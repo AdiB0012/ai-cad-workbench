@@ -1,10 +1,10 @@
 # Appendix B – Feature-graph schema
 
-Dec 17, 2026
+Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.1, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.2, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,14 @@ Dec 17, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.2
+
+| Area | Change |
+| --- | --- |
+| 4.2 | The frames of the base planes are fixed, and a sketch on every piece of a split face is defined. |
+| 6 | A sketch on a face works on the body that carries the face. |
+| 8 | New open point 6: when the one-body rule of section 6 holds. |
 
 ### Changes in version 0.1
 
@@ -76,13 +84,23 @@ The file is pretty-printed with stable key order, so a git diff shows only what 
 
 A sketch lies on a base plane (`XY`, `XZ`, `YZ`) with an optional offset, or on a planar face.
 
+A base plane's frame has the part origin as its origin. Its axes, and the normal that an offset and an extrude's `normal` direction follow, are:
+
+| Plane | First axis | Second axis | Normal |
+| --- | --- | --- | --- |
+| `XY` | +X | +Y | +Z |
+| `XZ` | +X | +Z | −Y |
+| `YZ` | +Y | +Z | +X |
+
+The normal is the first axis crossed with the second, so every frame is right-handed.
+
 On a face, the frame is fixed by rules, never by the kernel:
 
 - The origin is the part origin projected onto the face plane.
 - The first axis is the part X axis projected onto the plane. If X is normal to the plane, the part Y axis is used.
 - The second axis is the face normal crossed with the first.
 
-The frame follows the face when an upstream edit moves it.
+The frame follows the face when an upstream edit moves it. A face reference with `"expect": "all"` accepts every piece of a split face; the pieces must lie on one plane, and then give one frame.
 
 Hole positions use the same frame on the face they are drilled into.
 
@@ -202,7 +220,7 @@ The JSON Schema checks the structure. The core then checks:
 1. **Unique ids.** Feature ids, body ids and aliases are unique. Ids are also unique within each sketch's entities, each hole's points and each fillet's or chamfer's edge references.
 2. **References.** Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). The key in a `side[...]`, `face[...]` or hole name is an id the feature has. A pattern copy's index lies below the pattern's count.
 3. **Targets.** `profile`, `profiles`, `path`, `features`, `tool` and a hole's `at.sketch` name earlier sketches, features or bodies of the right kind. A hole's sketch has point entities.
-4. **Bodies.** `new` makes a body that does not exist yet. Every other feature works on a body that an earlier feature made and no `boolean` has used up. A `boolean` tool is such a body, other than the feature's own, and the `boolean` uses it up. An R1 part ends with exactly one body.
+4. **Bodies.** `new` makes a body that does not exist yet. Every other feature works on a body that an earlier feature made and no `boolean` has used up. A sketch on a face works on the body that carries the face. A `boolean` tool is such a body, other than the feature's own, and the `boolean` uses it up. An R1 part ends with exactly one body.
 5. **Aliases.** Every alias points at a face name that some feature makes.
 6. **Intent.** Every `intent` id exists in `intent.jsonl`.
 7. **R1.** In R1, a cross-part reference is `INVALID_INPUT` (section 5.3).
@@ -222,3 +240,4 @@ A failed check is `INVALID_INPUT` and names the feature and the field.
 3. **Pins, snap fits, dovetails and alignment pins** (F-503) are missing from section 4.3. Their inputs depend on their tools, so they come with Appendix A (ACW-20).
 4. **Script features** (F-116, F-210, R3) get a type `script` with declared output names. They are left out of version 1.
 5. **Body patterns.** `pattern` and `mirror` copy features, not whole bodies. Copying a body would need its own form.
+6. **When the one-body rule holds.** Section 6, rule 4 says an R1 part ends with exactly one body. Checked before every rebuild, it would refuse a part right after `add_sketch@1` (no body yet) and right after a helper body is made (its `boolean` comes in a later call). The core checks the rest of rule 4 before each rebuild, and leaves this sentence out until it is decided. The draft proposes to check it when a turn's transaction commits, as a failed rebuild, so it blocks that commit (AD-17).

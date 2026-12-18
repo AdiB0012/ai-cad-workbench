@@ -1,0 +1,603 @@
+//! A part's feature graph, `parts/<part>.feat.json`, schema version 1
+//! (Appendix B; F-101, D-03, D-04).
+//!
+//! These types hold the file as written: quantities are expression strings
+//! with units, references are names. The core resolves both before anything
+//! reaches a worker ([`crate::rebuild`]). Unknown keys are refused, so a typo
+//! in a file never silently drops an input.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+/// The schema version this module reads and writes.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// The body a feature works on when it names none.
+pub const MAIN_BODY: &str = "main";
+
+/// An expression with units, such as `"6 mm"` or `"floor_t + 2 mm"`.
+pub type Quantity = String;
+
+/// A point in a sketch frame: two lengths.
+pub type Point = [Quantity; 2];
+
+/// One part's feature graph.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartGraph {
+    pub schema_version: u32,
+    pub part: String,
+    /// A manufacturing target that overrides the project default (F-800).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    pub bodies: Vec<String>,
+    /// Short names that point at a face name, such as `top`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub aliases: BTreeMap<String, String>,
+    pub features: Vec<Feature>,
+}
+
+/// The fields every feature has (Appendix B, 4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Common<'a> {
+    pub id: &'a str,
+    pub intent: &'a str,
+    pub suppressed: bool,
+    pub body: &'a str,
+}
+
+/// Declares one feature type's struct: the common fields, then its own.
+macro_rules! feature_type {
+    ($(#[$meta:meta])* $name:ident { $($(#[$fmeta:meta])* pub $field:ident : $ty:ty,)* }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub struct $name {
+            pub id: String,
+            /// The id of the feature's record in `intent.jsonl` (F-207).
+            pub intent: String,
+            /// `true` leaves the feature out of the rebuild (F-107).
+            #[serde(default, skip_serializing_if = "is_false")]
+            pub suppressed: bool,
+            /// The body the feature works on; `main` when absent.
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            pub body: Option<String>,
+            $($(#[$fmeta])* pub $field: $ty,)*
+        }
+    };
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// One feature, by its `type` (Appendix B, 4.3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Feature {
+    Sketch(Sketch),
+    Extrude(Extrude),
+    Revolve(Revolve),
+    Loft(Loft),
+    Sweep(Sweep),
+    Fillet(Fillet),
+    Chamfer(Chamfer),
+    Shell(Shell),
+    Boolean(Boolean),
+    Pattern(Pattern),
+    Mirror(Mirror),
+    Hole(Hole),
+}
+
+impl Feature {
+    /// The feature type as the file writes it.
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Self::Sketch(_) => "sketch",
+            Self::Extrude(_) => "extrude",
+            Self::Revolve(_) => "revolve",
+            Self::Loft(_) => "loft",
+            Self::Sweep(_) => "sweep",
+            Self::Fillet(_) => "fillet",
+            Self::Chamfer(_) => "chamfer",
+            Self::Shell(_) => "shell",
+            Self::Boolean(_) => "boolean",
+            Self::Pattern(_) => "pattern",
+            Self::Mirror(_) => "mirror",
+            Self::Hole(_) => "hole",
+        }
+    }
+
+    /// The fields every feature has.
+    pub fn common(&self) -> Common<'_> {
+        macro_rules! common {
+            ($f:expr) => {
+                Common {
+                    id: &$f.id,
+                    intent: &$f.intent,
+                    suppressed: $f.suppressed,
+                    body: $f.body.as_deref().unwrap_or(MAIN_BODY),
+                }
+            };
+        }
+        match self {
+            Self::Sketch(f) => common!(f),
+            Self::Extrude(f) => common!(f),
+            Self::Revolve(f) => common!(f),
+            Self::Loft(f) => common!(f),
+            Self::Sweep(f) => common!(f),
+            Self::Fillet(f) => common!(f),
+            Self::Chamfer(f) => common!(f),
+            Self::Shell(f) => common!(f),
+            Self::Boolean(f) => common!(f),
+            Self::Pattern(f) => common!(f),
+            Self::Mirror(f) => common!(f),
+            Self::Hole(f) => common!(f),
+        }
+    }
+}
+
+/// `new` makes a body; the others change one an earlier feature made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Operation {
+    New,
+    Add,
+    Cut,
+    Intersect,
+}
+
+/// Whether a reference expects one face or edge, or every piece.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Expect {
+    #[default]
+    One,
+    All,
+}
+
+/// `{"face": "floor.end"}` (Appendix B, 5.2).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FaceRef {
+    pub face: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<Expect>,
+}
+
+/// The edge two named faces share.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EdgeRef {
+    pub edge: [String; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<Expect>,
+}
+
+/// An edge reference with an id that names the faces made from it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamedEdgeRef {
+    pub id: String,
+    pub edge: [String; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<Expect>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BasePlane {
+    #[serde(rename = "XY")]
+    Xy,
+    #[serde(rename = "XZ")]
+    Xz,
+    #[serde(rename = "YZ")]
+    Yz,
+}
+
+/// A base plane with an optional offset along its normal.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BasePlaneRef {
+    pub plane: BasePlane,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<Quantity>,
+}
+
+/// A sketch or mirror plane: a base plane or a planar face.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum PlaneRef {
+    Base(BasePlaneRef),
+    Face(FaceRef),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BaseAxis {
+    X,
+    Y,
+    Z,
+}
+
+/// An axis with a sense (Appendix B, 5.2).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum AxisRef {
+    Base(BaseAxisRef),
+    Edge(EdgeAxisRef),
+    SketchLine(SketchLineRef),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BaseAxisRef {
+    pub axis: BaseAxis,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reverse: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EdgeAxisRef {
+    pub edge: [String; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expect: Option<Expect>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reverse: bool,
+}
+
+/// `{"sketch_line": "outline.e_axis"}`: a sketch line, from `from` to `to`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SketchLineRef {
+    pub sketch_line: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reverse: bool,
+}
+
+/// A reference to the skeleton, an interface or a component. Reserved in R1:
+/// the file may hold one, and the R1 core refuses it (Appendix B, 5.3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CrossPartRef {
+    Skeleton {
+        skeleton: String,
+    },
+    Interface {
+        interface: String,
+        item: String,
+        side: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frame: Option<String>,
+    },
+    Component {
+        component: String,
+        item: String,
+    },
+}
+
+/// One sketch entity with its id (Appendix B, 4.3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Entity {
+    Line(LineEntity),
+    Arc(ArcEntity),
+    Circle(CircleEntity),
+    Point(PointEntity),
+}
+
+impl Entity {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Line(e) => &e.id,
+            Self::Arc(e) => &e.id,
+            Self::Circle(e) => &e.id,
+            Self::Point(e) => &e.id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LineEntity {
+    pub id: String,
+    pub line: Line,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Line {
+    pub from: Point,
+    pub to: Point,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArcEntity {
+    pub id: String,
+    pub arc: Arc,
+}
+
+/// A circular arc through three points.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Arc {
+    pub from: Point,
+    pub through: Point,
+    pub to: Point,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CircleEntity {
+    pub id: String,
+    pub circle: Circle,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Circle {
+    pub centre: Point,
+    /// The diameter.
+    pub d: Quantity,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PointEntity {
+    pub id: String,
+    pub point: PointAt,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PointAt {
+    pub at: Point,
+}
+
+/// Which way an extrusion runs from the sketch plane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Direction {
+    #[default]
+    Normal,
+    Reverse,
+    /// Half the distance each way.
+    Symmetric,
+}
+
+/// A count: a positive integer or an expression without a unit.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Count {
+    Number(u32),
+    Expr(Quantity),
+}
+
+feature_type!(
+    /// Lines, arcs, circles and points on a plane or a planar face.
+    Sketch {
+        pub on: PlaneRef,
+        pub entities: Vec<Entity>,
+        /// Reserved for F-108 (R2); empty in R1.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub constraints: Vec<serde_json::Value>,
+    }
+);
+
+feature_type!(
+    /// A sketch's closed loops pushed along the sketch normal.
+    Extrude {
+        pub profile: String,
+        /// The total length, also for a symmetric extrusion.
+        pub distance: Quantity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub direction: Option<Direction>,
+        pub operation: Operation,
+    }
+);
+
+feature_type!(
+    Revolve {
+        pub profile: String,
+        pub axis: AxisRef,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub angle: Option<Quantity>,
+        pub operation: Operation,
+    }
+);
+
+feature_type!(
+    Loft {
+        pub profiles: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub ruled: Option<bool>,
+        pub operation: Operation,
+    }
+);
+
+feature_type!(
+    Sweep {
+        pub profile: String,
+        pub path: String,
+        pub operation: Operation,
+    }
+);
+
+feature_type!(
+    Fillet {
+        pub edges: Vec<NamedEdgeRef>,
+        pub radius: Quantity,
+    }
+);
+
+feature_type!(
+    Chamfer {
+        pub edges: Vec<NamedEdgeRef>,
+        pub distance: Quantity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub distance2: Option<Quantity>,
+    }
+);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShellDirection {
+    Inward,
+    Outward,
+}
+
+feature_type!(
+    Shell {
+        pub open: Vec<FaceRef>,
+        pub thickness: Quantity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub direction: Option<ShellDirection>,
+    }
+);
+
+/// A boolean's operation; a helper body is never made by one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BooleanOperation {
+    Add,
+    Cut,
+    Intersect,
+}
+
+feature_type!(
+    /// Adds, cuts or intersects a helper body, which it uses up.
+    Boolean {
+        pub operation: BooleanOperation,
+        pub tool: String,
+    }
+);
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Linear {
+    pub direction: AxisRef,
+    pub count: Count,
+    pub spacing: Quantity,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Polar {
+    pub axis: AxisRef,
+    pub count: Count,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<Quantity>,
+}
+
+feature_type!(
+    /// Copies of earlier features along a direction or around an axis.
+    Pattern {
+        pub features: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub linear: Option<Linear>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub polar: Option<Polar>,
+    }
+);
+
+feature_type!(
+    Mirror {
+        pub features: Vec<String>,
+        pub plane: PlaneRef,
+    }
+);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoleKind {
+    Plain,
+    Clearance,
+    HeatInsert,
+    Tapped,
+    CaptiveNut,
+    BearingSeat,
+}
+
+/// One hole position with its id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HolePoint {
+    pub id: String,
+    pub at: Point,
+}
+
+/// Where holes go: listed points, a sketch's point entities, or (R2) an
+/// interface's hole points.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum HoleAt {
+    Points(Vec<HolePoint>),
+    Sketch { sketch: String },
+    CrossPart(CrossPartRef),
+}
+
+feature_type!(
+    /// Holes by kind (F-503). Only a `plain` hole takes a diameter; the
+    /// others take a size name, and the core takes the numbers from
+    /// `targets.lock` (AD-04).
+    Hole {
+        pub on: FaceRef,
+        pub at: HoleAt,
+        pub kind: HoleKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub size: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub diameter: Option<Quantity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub depth: Option<Quantity>,
+    }
+);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = include_str!("../../../docs/appendix-b/chassis.feat.json");
+
+    #[test]
+    fn the_appendix_b_sample_reads_and_writes_back_unchanged() {
+        let graph: PartGraph = serde_json::from_str(SAMPLE).unwrap();
+        assert_eq!(graph.schema_version, SCHEMA_VERSION);
+        assert_eq!(graph.features.len(), 25);
+        let types: Vec<_> = graph.features.iter().map(Feature::type_name).collect();
+        for kind in [
+            "sketch", "extrude", "hole", "mirror", "fillet", "chamfer", "pattern",
+        ] {
+            assert!(types.contains(&kind), "{kind} missing");
+        }
+        let original: serde_json::Value = serde_json::from_str(SAMPLE).unwrap();
+        assert_eq!(serde_json::to_value(&graph).unwrap(), original);
+    }
+
+    #[test]
+    fn common_fields_default_to_the_main_body() {
+        let graph: PartGraph = serde_json::from_str(SAMPLE).unwrap();
+        let first = graph.features[0].common();
+        assert_eq!(
+            (first.id, first.body, first.suppressed),
+            ("outline", MAIN_BODY, false)
+        );
+    }
+
+    #[test]
+    fn unknown_keys_and_types_are_refused() {
+        let extra = r#"{"schema_version":1,"part":"p","bodies":["main"],"features":[
+            {"type":"extrude","id":"x","intent":"i-1","profile":"s","distance":"1 mm",
+             "operation":"new","height":"2 mm"}]}"#;
+        assert!(serde_json::from_str::<PartGraph>(extra).is_err());
+        let kind = r#"{"schema_version":1,"part":"p","bodies":["main"],"features":[
+            {"type":"script","id":"x","intent":"i-1"}]}"#;
+        assert!(serde_json::from_str::<PartGraph>(kind).is_err());
+        let entity = r#"{"schema_version":1,"part":"p","bodies":["main"],"features":[
+            {"type":"sketch","id":"s","intent":"i-1","on":{"plane":"XY"},
+             "entities":[{"id":"e","line":{"from":["0 mm","0 mm"],"to":["1 mm","0 mm"]},
+                          "circle":{"centre":["0 mm","0 mm"],"d":"1 mm"}}]}]}"#;
+        assert!(serde_json::from_str::<PartGraph>(entity).is_err());
+    }
+}

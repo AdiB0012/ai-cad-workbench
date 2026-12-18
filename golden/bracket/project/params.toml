@@ -1,0 +1,13 @@
+schema_version = 1
+
+[parameters]
+boss_h = "6 mm"
+hole_d = "3.4 mm"
+plate_d = "40 mm"
+plate_t = "4 mm"
+plate_w = "60 mm"
+rib_t = "2 mm"
+slot_l = "20 mm"
+slot_w = "6 mm"
+upright_h = "25 mm"
+wall_t = "3 mm"
