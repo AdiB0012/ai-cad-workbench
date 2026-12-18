@@ -184,8 +184,10 @@ class Names:
             for face in faces:
                 # Not asking the history about a face the operation left
                 # alone saves most of the time a rebuild spends on names
-                # (NF-02).
-                if history.keeps_present and present.find(face) is not None:
+                # (NF-02). A history that does not say whether it may skip
+                # is asked about every face.
+                if getattr(history, "keeps_present", False) \
+                        and present.find(face) is not None:
                     images.append(face)
                     continue
                 if history.removed(face):

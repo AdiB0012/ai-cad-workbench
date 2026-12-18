@@ -12,7 +12,7 @@ Version 0.10 says how a change reaches the model only if its parts still rebuild
 
 | Area | Change |
 | --- | --- |
-| Runtime processes | A second crash is found at its feature by rebuilding shorter prefixes of the feature list. A call that runs out of time twice is `LIMIT_EXCEEDED` at the part. |
+| Runtime processes | A second crash is found at its feature by rebuilding shorter prefixes of the feature list. A call that runs out of time twice is `LIMIT_EXCEEDED` at the part. A rebuild holds the command queue; to stop one, the core must run it outside the queue. |
 | Rebuild pipeline | Step 7 says when the core rebuilds: before a hand edit commits and before a call of a turn is staged. A change that breaks a part is refused; a part that failed already does not block a change. Undo and redo are not rebuilt. |
 | Performance budgets | `golden/fifty` is the NF-02 worst case. CI measures it in the worker on every run, and through the core on Linux. |
 
@@ -158,6 +158,8 @@ The supervisor in the core sends a heartbeat to each worker, puts a time limit o
 
 A running kernel call cannot be stopped reliably from outside, so the stop button and a newer edit cancel it by killing the worker; the disk cache keeps the restart cheap. Rebuilds are deterministic, so a call that crashed or ran out of time is retried once. A second crash is found at its feature: the core rebuilds ever shorter prefixes of the feature list, about log2(n) rebuilds for n features, and reports `KERNEL_FAILED` at the feature that kills the worker. Guided recovery takes over from there (F-214). A call that runs out of time twice is `LIMIT_EXCEEDED` at the part, as the error codes say: finding its feature would cost a full time limit for each try.
 
+A rebuild runs inside the command that asked for it, and that command holds the queue (AD-16). Commands behind it wait, at most two time limits plus the search for a crash. The window keeps answering from the last state it was sent, which never waits for a command (NF-05). To stop a rebuild with the stop button (F-209) or a newer edit, the core must run it outside the queue, and commit the change afterwards only if the model has not changed in between.
+
 ## Rust core components
 
 *Diagram: Every entry point changes a part through one tool registry (Rust core · 12 crates in 3 layers)*
@@ -282,7 +284,7 @@ Each part is a JSON feature graph that the Python worker replays through build12
 The core rebuilds before a hand edit commits, and before a call of a turn is staged, so a failure stops at the call that caused it. It rebuilds each part whose request the change alters. A change that makes such a part fail is refused with the failure, which names the part, the feature and any reference. The model stays at its last good state, and guided recovery starts from the error (F-104, F-214).
 
 - A part that failed before the change does not block it, so a part opened broken can be mended step by step. A part the change adds must rebuild.
-- A worker that crashed or ran out of time says nothing about the part, so the change is refused until a rebuild shows the part works.
+- A worker that crashed or ran out of time, or a failure that names no feature (a kernel that did not load, a bug in the worker), says nothing about the part. The change is refused until a rebuild shows the part works, and such a failure is not kept.
 - Undo and redo return to states the model held, and are not rebuilt.
 - A session without the worker can change parameters that no part uses, but no part.
 - Rebuilds are deterministic (NF-09), so the core keeps recent results under the part and its feature hashes and does not ask twice.

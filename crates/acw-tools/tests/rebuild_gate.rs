@@ -18,12 +18,14 @@ use serde_json::{Value, json};
 const AT: &str = "2026-12-18T10:00:00Z";
 
 /// A stand-in for the worker. Its kernel fails an extrude longer than
-/// 10 mm, as a fillet too large for its edge would fail; a crash comes
-/// first when asked for. It counts the rebuilds it is asked for.
+/// 10 mm, as a fillet too large for its edge would fail. When asked for, a
+/// crash or a kernel that did not load comes first. It counts the rebuilds
+/// it is asked for.
 #[derive(Clone, Default)]
 struct Kernel {
     rebuilds: Arc<Mutex<Vec<f64>>>,
     crashes: Arc<Mutex<u32>>,
+    unloaded: Arc<Mutex<u32>>,
 }
 
 impl Kernel {
@@ -41,6 +43,14 @@ impl Geometry for Kernel {
         if *crashes > 0 {
             *crashes -= 1;
             return Err(ToolError::new(ErrorCode::WorkerCrashed, "the worker died"));
+        }
+        let mut unloaded = self.unloaded.lock().unwrap();
+        if *unloaded > 0 {
+            *unloaded -= 1;
+            return Err(ToolError::new(
+                ErrorCode::KernelFailed,
+                "the kernel did not load",
+            ));
         }
         if distance > 10.0 {
             return Err(
@@ -195,6 +205,25 @@ fn a_crash_is_not_kept_as_the_part_s_verdict() {
     // The same edit again asks the worker again, and goes through.
     assert!(hand(&mut path, &set("t", "6 mm")).ok);
     assert_eq!(kernel.rebuilt(), [6.0, 4.0, 6.0]);
+}
+
+#[test]
+fn a_failure_at_no_feature_is_the_worker_s_and_never_lets_a_change_through() {
+    let kernel = Kernel::default();
+    *kernel.unloaded.lock().unwrap() = 2;
+    let mut path = project("4 mm", Box::new(kernel.clone()));
+    // Both rebuilds fail before any feature. That says nothing about the
+    // part, so the change is refused, and the failure is not kept.
+    let refused = hand(&mut path, &set("t", "12 mm"));
+    assert_eq!(error(&refused).code, ErrorCode::KernelFailed);
+    assert_eq!(error(&refused).feature, None);
+    assert_eq!(error(&refused).part.as_deref(), Some("plate"));
+    // Once the kernel loads, both are asked again: the edit breaks the part.
+    let refused = hand(&mut path, &set("t", "12 mm"));
+    assert_eq!(error(&refused).feature.as_deref(), Some("body"));
+    assert!(hand(&mut path, &set("t", "6 mm")).ok);
+    assert_eq!(kernel.rebuilt(), [12.0, 4.0, 12.0, 4.0, 6.0]);
+    assert_eq!(t(&path).as_deref(), Some("6 mm"));
 }
 
 #[test]

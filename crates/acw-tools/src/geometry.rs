@@ -115,8 +115,8 @@ impl Gate {
                     }
                 }
             };
-            // A worker that crashed or ran out of time says nothing about
-            // the part, so the change cannot be shown to be harmless.
+            // A failure that is not the part's own says nothing about the
+            // part, so the change cannot be shown to be harmless.
             let worked = match &was {
                 Request::Absent => true,
                 Request::Refused(_) => false,
@@ -163,12 +163,15 @@ impl Gate {
     }
 }
 
-/// Whether a failure is the part's own: the kernel's verdict, which every
-/// rebuild of the same request repeats. A worker that crashed or ran out of
-/// time may do better on the next try.
+/// Whether a failure is the part's own: the kernel's verdict at a feature,
+/// which every rebuild of the same request repeats. A worker that crashed
+/// or ran out of time may do better on the next try, and a failure that
+/// names no feature is the worker's, not the part's: a kernel that did not
+/// load, or a bug in the worker.
 fn lasting(err: &ToolError) -> bool {
-    !matches!(
-        err.code,
-        ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded
-    )
+    err.feature.is_some()
+        && !matches!(
+            err.code,
+            ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded
+        )
 }
