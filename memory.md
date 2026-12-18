@@ -42,5 +42,5 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 - Building `acw-app` on Linux needs the WebKitGTK packages listed in `.github/workflows/ci.yml`. Use `xvfb-run` to start it without a display.
 - In a cloud container, Playwright uses the preinstalled browser: `ACW_CHROMIUM=/opt/pw-browsers/chromium npm run test:ui`.
 - `acw-app --smoke` starts the app, prints the start time and exits. The exit codes are in `crates/acw-app/src/startup.rs`.
-- The geometry worker needs the bundled Python. Stage it with `python3.12 workers/stage_runtime.py --target x86_64-unknown-linux-gnu --out target/python-runtime`, then point the app at it with `ACW_PYTHON=target/python-runtime/python/bin/python3`. `acw-app --check-geometry` starts the worker and prints its start time.
+- The geometry worker needs the bundled Python. Stage it with `python3.12 workers/stage_runtime.py --target x86_64-unknown-linux-gnu --out target/python-runtime`, then point a debug build at it with `ACW_PYTHON=target/python-runtime/python/bin/python3`. `acw-app --check-geometry` starts the worker and prints its start time.
 - Driving the real app under Xvfb: without a window manager, keys sent with `xdotool` do not reach the window, so click instead. The folder picker starts at Home: start the app with `HOME` set to a scratch folder and pick by clicking.

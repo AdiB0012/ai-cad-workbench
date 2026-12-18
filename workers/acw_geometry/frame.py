@@ -29,8 +29,7 @@ def write(stream: BinaryIO, message: Any) -> None:
     body = json.dumps(message, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     if len(body) > MAX_BODY:
         raise FrameError(f"a message of {len(body)} bytes is over the limit")
-    stream.write(b"Content-Length: %d\r\n\r\n" % len(body))
-    stream.write(body)
+    stream.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
     stream.flush()
 
 

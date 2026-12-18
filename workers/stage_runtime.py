@@ -6,19 +6,24 @@ Steps:
 
 1. Download the standalone CPython archive named in `runtime.toml`, or take
    it from the download cache. Refuse it unless its SHA-256 matches.
-2. Unpack it to `DIR/python`.
+2. Unpack it to `DIR/python` and remove what the worker never loads: Tk,
+   IDLE and turtle (the `prune` list of the target). Tk would also pull
+   its Tcl libraries into the Linux AppImage.
 3. Install the packages from `uv.lock` into it: hashes required, wheels only,
    no dependencies beyond the lock file (NF-14).
 4. Copy the worker packages in and compile everything to bytecode. The
    installed app may sit in a read-only folder, and compiled files start
    faster.
 5. Check the licence of every installed package. GPL and AGPL code is never
-   linked into the app (NF-25), so it fails the run.
+   linked into the app (NF-25), so it fails the run, and so does a package
+   whose metadata names no licence. A package checked by hand is listed in
+   `[[licences.reviewed]]` in `runtime.toml`, for one version.
 6. Start the geometry worker's self-test with the staged Python.
 7. Write `DIR/runtime.json`: versions, size and file count, for the
    installer job's record.
 
-It runs with any Python 3.11 or newer and needs `uv` on the PATH. It stages
+It runs with Python 3.11.4 or newer (for tar extraction filters) and needs
+`uv` on the PATH. It stages
 for the machine it runs on: Windows wheels are installed on Windows.
 """
 
@@ -28,6 +33,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -37,14 +43,24 @@ import tomllib
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 # The worker packages that go into the runtime, by their folder name here.
 WORKER_PACKAGES = ("acw_geometry",)
-# Licence words that fail the run. LGPL is allowed: OpenCascade is LGPL 2.1
-# with an exception and loads as a shared library (security rules).
-FORBIDDEN = ("GPL", "AGPL", "GNU General Public", "GNU Affero")
-ALLOWED = ("LGPL", "GNU Lesser", "GNU Library")
+# Licence words that fail the run, matched in lower case anywhere in the
+# licence expression, the whole License field and the classifiers. LGPL is
+# allowed: OpenCascade is LGPL 2.1 with an exception and loads as a shared
+# library (security rules). Its names are taken out first, longest first.
+ALLOWED = (
+    "gnu library or lesser general public licen",
+    "gnu lesser general public licen",
+    "gnu library general public licen",
+    "lgpl",
+)
+FORBIDDEN = ("gpl", "general public licen", "affero")
+# License field values that name no licence.
+NO_LICENCE = ("", "unknown", "none")
 
 
 def sha256_of(path: Path) -> str:
@@ -84,7 +100,7 @@ def unpack(archive: Path, out: Path) -> None:
 
 def run(*args: str | Path, **kwargs: object) -> subprocess.CompletedProcess[str]:
     """Run a command, echo it, and stop on failure."""
-    printable = " ".join(str(a) for a in args)
+    printable = " ".join("<script>" if "\n" in str(a) else str(a) for a in args)
     print(f"$ {printable}")
     return subprocess.run([str(a) for a in args], check=True, text=True, **kwargs)  # type: ignore[call-overload]
 
@@ -103,11 +119,31 @@ def install_packages(python: Path, work: Path) -> None:
     )
 
 
-def site_packages(python: Path) -> Path:
-    """The runtime's own site-packages folder."""
-    out = run(python, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))",
+def sysconfig_path(python: Path, name: str) -> Path:
+    """One of the runtime's own install paths, such as `stdlib` or `purelib`."""
+    out = run(python, "-I", "-c", f"import sysconfig; print(sysconfig.get_path({name!r}))",
               capture_output=True)
     return Path(out.stdout.strip())
+
+
+def prune(root: Path, patterns: list[str]) -> list[str]:
+    """Remove the files and folders under `root` that match `patterns`.
+
+    Every pattern must match: one that matches nothing means the archive
+    changed, and the list in `runtime.toml` needs a look.
+    """
+    removed = []
+    for pattern in patterns:
+        matches = sorted(root.glob(pattern))
+        if not matches:
+            raise SystemExit(f"prune: {pattern!r} matches nothing; update runtime.toml")
+        for path in matches:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
+            removed.append(path.relative_to(root).as_posix())
+    return removed
 
 
 def copy_workers(target: Path) -> None:
@@ -125,34 +161,93 @@ from importlib import metadata
 rows = []
 for dist in metadata.distributions():
     meta = dist.metadata
-    classifiers = [c.split(" :: ")[-1] for c in (meta.get_all("Classifier") or [])
-                   if c.startswith("License ::")]
-    licence = meta.get("License-Expression") or meta.get("License") or ""
-    licence = licence.strip().splitlines()[0] if licence.strip() else ""
-    rows.append({"name": meta["Name"], "version": meta["Version"],
-                 "licence": licence, "classifiers": classifiers})
+    rows.append({
+        "name": meta["Name"],
+        "version": meta["Version"],
+        "expression": meta.get("License-Expression") or "",
+        "licence": meta.get("License") or "",
+        "classifiers": [c for c in (meta.get_all("Classifier") or []) if c.startswith("License ::")],
+    })
 print(json.dumps(sorted(rows, key=lambda r: r["name"].lower())))
 """
 
 
-def check_licences(python: Path) -> list[dict[str, object]]:
-    """Every installed package with its licence. GPL or AGPL fails the run."""
-    out = run(python, "-I", "-c", LICENCES, capture_output=True)
-    rows: list[dict[str, object]] = json.loads(out.stdout)
-    bad = []
+def normalise(name: str) -> str:
+    """A package name as Python packaging compares it."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def licence_words(row: dict[str, Any]) -> str:
+    """Everything the package says about its licence, in lower case, with the
+    LGPL names taken out."""
+    text = " ".join([row["expression"], row["licence"], *row["classifiers"]]).lower()
+    text = " ".join(text.split())
+    for allowed in ALLOWED:
+        text = text.replace(allowed, " ")
+    return text
+
+
+def names_a_licence(row: dict[str, Any]) -> bool:
+    """Whether the metadata names any licence at all."""
+    specific = [c for c in row["classifiers"] if c.strip() != "License :: OSI Approved"]
+    return bool(row["expression"].strip() or specific
+                or row["licence"].strip().lower() not in NO_LICENCE)
+
+
+def shown(row: dict[str, Any]) -> str:
+    """A short form of the licence for the log and `runtime.json`."""
+    if row["expression"].strip():
+        return row["expression"].strip()
+    first = row["licence"].strip().splitlines()[0] if row["licence"].strip() else ""
+    if first and first.lower() not in NO_LICENCE:
+        return first[:80]
+    classifiers = [c.split(" :: ")[-1] for c in row["classifiers"]]
+    return ", ".join(classifiers) or "(none given)"
+
+
+def audit(rows: list[dict[str, Any]], reviewed: list[dict[str, str]]) -> list[dict[str, str]]:
+    """The licence of every package: `ok`, or `reviewed` for one checked by
+    hand. A GPL or AGPL package, a package that names no licence and a
+    review that matches no installed package stop the run (NF-25)."""
+    by_key = {(normalise(r["name"]), r["version"]): r for r in reviewed}
+    used = set()
+    record, forbidden, unknown = [], [], []
     for row in rows:
-        words = " ".join([str(row["licence"]), *map(str, row["classifiers"])])  # type: ignore[arg-type]
-        cleaned = words
-        for allowed in ALLOWED:
-            cleaned = cleaned.replace(allowed, "")
-        if any(word in cleaned for word in FORBIDDEN):
-            bad.append(row)
-        shown = row["licence"] or ", ".join(map(str, row["classifiers"])) or "(none given)"  # type: ignore[arg-type]
-        print(f"  {row['name']} {row['version']}: {shown}")
-    if bad:
-        names = ", ".join(str(r["name"]) for r in bad)
-        raise SystemExit(f"GPL or AGPL packages in the runtime (NF-25): {names}")
-    return rows
+        key = (normalise(row["name"]), row["version"])
+        review = by_key.get(key)
+        if review is not None:
+            used.add(key)
+            verdict, licence = "reviewed", review["licence"]
+        elif any(word in licence_words(row) for word in FORBIDDEN):
+            verdict, licence = "forbidden", shown(row)
+            forbidden.append(f"{row['name']} {row['version']}")
+        elif not names_a_licence(row):
+            verdict, licence = "unknown", shown(row)
+            unknown.append(f"{row['name']} {row['version']}")
+        else:
+            verdict, licence = "ok", shown(row)
+        print(f"  {row['name']} {row['version']}: {licence} [{verdict}]")
+        record.append({"name": row["name"], "version": row["version"],
+                       "licence": licence, "audit": verdict})
+    stale = [f"{r['name']} {r['version']}" for r in reviewed
+             if (normalise(r["name"]), r["version"]) not in used]
+    problems = []
+    if forbidden:
+        problems.append("GPL or AGPL in the licence: " + ", ".join(forbidden))
+    if unknown:
+        problems.append("no licence in the metadata: " + ", ".join(unknown))
+    if stale:
+        problems.append("reviewed in runtime.toml but not installed: " + ", ".join(stale))
+    if problems:
+        raise SystemExit("licence audit (NF-25): " + "; ".join(problems)
+                         + ". Check each by hand and list it in [[licences.reviewed]].")
+    return record
+
+
+def check_licences(python: Path, reviewed: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Read every installed package's licence from the runtime and audit it."""
+    out = run(python, "-I", "-c", LICENCES, capture_output=True)
+    return audit(json.loads(out.stdout), reviewed)
 
 
 def folder_size(path: Path) -> tuple[int, int]:
@@ -176,7 +271,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="where downloads are kept (default: OUT/../python-download)")
     args = parser.parse_args(argv)
 
-    config = tomllib.loads((HERE / "runtime.toml").read_text(encoding="utf-8"))["python"]
+    settings = tomllib.loads((HERE / "runtime.toml").read_text(encoding="utf-8"))
+    config = settings["python"]
+    reviewed = settings.get("licences", {}).get("reviewed", [])
     target = config["targets"].get(args.target)
     if target is None:
         known = ", ".join(sorted(config["targets"]))
@@ -194,14 +291,18 @@ def main(argv: list[str] | None = None) -> int:
     python = out / "python" / target["python"]
     if not python.exists():
         raise SystemExit(f"the archive has no {target['python']}")
+    removed = prune(out / "python", target.get("prune", []))
+    print(f"pruned: {', '.join(removed)}")
 
     with tempfile.TemporaryDirectory() as work:
         install_packages(python, Path(work))
-    copy_workers(site_packages(python))
-    run(python, "-I", "-m", "compileall", "-q", "-j", "0", out / "python")
+    copy_workers(sysconfig_path(python, "purelib"))
+    # The standard library and site-packages; the rest of the tree is not
+    # Python code.
+    run(python, "-I", "-m", "compileall", "-q", "-j", "0", sysconfig_path(python, "stdlib"))
 
     print("licences:")
-    licences = check_licences(python)
+    licences = check_licences(python, reviewed)
 
     check = run(python, "-I", "-m", "acw_geometry", "--self-test", capture_output=True)
     report = json.loads(check.stdout)

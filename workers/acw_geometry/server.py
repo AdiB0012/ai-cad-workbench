@@ -1,8 +1,9 @@
 """The worker's message loop: `health` and `shutdown` (Worker API).
 
 The protocol has the pipe to itself. At start the worker keeps a private copy
-of standard output for messages and points file descriptor 1 at standard
-error, which the supervisor sends to the worker's log file. A `print` in
+of standard output for messages and points file descriptor 1, and on Windows
+the process's standard output handle, at standard error, which the
+supervisor sends to the worker's log file. A `print` in
 Python or in the kernel's C++ code then lands in the log and can never
 corrupt a reply.
 
@@ -29,6 +30,9 @@ PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
 
+# Windows' STD_OUTPUT_HANDLE, (DWORD)-11.
+STD_OUTPUT_HANDLE = 0xFFFFFFF5
+
 # The OpenCascade bindings; their version goes into every cache key (AD-15).
 OCP_DISTRIBUTION = "cadquery-ocp-novtk"
 
@@ -42,9 +46,14 @@ class Kernel:
     """
 
     def __init__(self) -> None:
-        self.state = "loading"
-        self.error: str | None = None
+        # The state and, after a failure, its reason. One tuple, replaced in
+        # one step, so a `health` answer never shows "failed" without why.
+        self._status: tuple[str, str | None] = ("loading", None)
         self._ready = threading.Event()
+
+    def status(self) -> tuple[str, str | None]:
+        """The state (`loading`, `ready` or `failed`) and the failure's reason."""
+        return self._status
 
     def start(self) -> None:
         """Load the kernel on a background thread."""
@@ -57,10 +66,9 @@ class Kernel:
     def _load(self) -> None:
         try:
             self_test()
-            self.state = "ready"
+            self._status = ("ready", None)
         except Exception as err:  # noqa: BLE001 - any failure is reported, not raised
-            self.state = "failed"
-            self.error = f"{type(err).__name__}: {err}"
+            self._status = ("failed", f"{type(err).__name__}: {err}")
         finally:
             self._ready.set()
 
@@ -89,9 +97,10 @@ def versions() -> dict[str, str]:
 
 def health(kernel: Kernel) -> dict[str, Any]:
     """The `health` result: versions and the kernel's state."""
-    result: dict[str, Any] = {**versions(), "kernel": kernel.state}
-    if kernel.error is not None:
-        result["kernel_error"] = kernel.error
+    state, reason = kernel.status()
+    result: dict[str, Any] = {**versions(), "kernel": state}
+    if reason is not None:
+        result["kernel_error"] = reason
     return result
 
 
@@ -133,12 +142,40 @@ def serve(inp: BinaryIO, out: BinaryIO, kernel: Kernel) -> int:
 
 
 def claim_stdout() -> BinaryIO:
-    """Keep standard output for messages and send everything else to the log."""
+    """Keep standard output for messages and send everything else to the log.
+
+    The message stream is buffered: a buffered write goes on until every
+    byte is out, where a raw write to a pipe may stop part way and cut a
+    message in two. `frame.write` flushes after each message.
+    """
     sys.stdout.flush()
-    protocol = os.fdopen(os.dup(1), "wb", buffering=0)
+    protocol = os.fdopen(os.dup(1), "wb")
     os.dup2(2, 1)
+    if sys.platform == "win32":
+        _std_output_to_log()
     sys.stdout = sys.stderr
     return protocol
+
+
+def _std_output_to_log() -> None:
+    """Windows: point the process's standard output handle at the log too.
+
+    `dup2` moves the C runtime's descriptor 1. Native code that writes
+    through `GetStdHandle(STD_OUTPUT_HANDLE)`, or a DLL with its own C
+    runtime, would still reach the pipe. The kernel's DLLs load after this,
+    so they start with the log as their standard output.
+    """
+    import ctypes  # noqa: PLC0415 - Windows only
+    import msvcrt  # noqa: PLC0415 - Windows only
+    from ctypes import wintypes  # noqa: PLC0415 - Windows only
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    set_std_handle = kernel32.SetStdHandle
+    set_std_handle.argtypes = (wintypes.DWORD, wintypes.HANDLE)
+    set_std_handle.restype = wintypes.BOOL
+    log = msvcrt.get_osfhandle(2)  # type: ignore[attr-defined]
+    if not set_std_handle(STD_OUTPUT_HANDLE, log):
+        raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
 
 
 def main(argv: list[str] | None = None) -> int:

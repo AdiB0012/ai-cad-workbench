@@ -16,8 +16,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # The uv release that locks and installs the worker packages (NF-14).
-  UV_VERSION: "0.11.32"
   # Linux packages Tauri needs to build the app and its WebKitGTK webview.
   TAURI_LINUX_PACKAGES: libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
 
@@ -37,6 +35,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $TAURI_LINUX_PACKAGES
       # rustup installs the toolchain that rust-toolchain.toml pins.
       - uses: Swatinem/rust-cache@v2
+      # The geometry check's tests run a fake worker on Python (ACW-71).
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
@@ -83,8 +85,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: uv
-        run: python -m pip install "uv==$UV_VERSION"
-        shell: bash
+        run: python -m pip install --require-hashes --only-binary=":all:" -r workers/build-tools.txt
       - name: Lock file is current
         working-directory: workers
         run: uv lock --check
@@ -128,10 +129,14 @@ jobs:
         with:
           python-version: "3.12"
       - name: uv
-        run: python -m pip install "uv==$UV_VERSION"
-        shell: bash
+        run: python -m pip install --require-hashes --only-binary=":all:" -r workers/build-tools.txt
       - name: Python runtime
         run: python workers/stage_runtime.py --target ${{ matrix.target }} --out target/python-runtime
+      # Tauri adds resource files but never removes old ones, and the cache
+      # may bring back an earlier build's.
+      - name: No stale bundle files
+        shell: bash
+        run: rm -rf target/release/bundle target/release/python
       - name: Build installers
         working-directory: ui
         run: npm run tauri -- build --ci --bundles ${{ matrix.bundles }} --config ../crates/acw-app/tauri.bundle.json
@@ -220,9 +225,9 @@ jobs:
           # ACW-71: the installed geometry worker runs on the bundled Python
           # with no extra steps. The first check after install is cold, the
           # second warm.
-          runtime="$(python -c "import json; r = json.load(open('target/python-runtime/runtime.json')); print(f'{r[\"size_bytes\"] / 1e6:.0f} MB in {r[\"files\"]} files')")" || exit 1
-          cold="$("$app" --check-geometry)" || exit 1
-          warm="$("$app" --check-geometry)" || exit 1
+          runtime="$(python -c "import json; r = json.load(open('target/python-runtime/runtime.json')); print(f'{r[\"size_bytes\"] / 1e6:.0f} MB in {r[\"files\"]} files')")"
+          cold="$("$app" --check-geometry)"
+          warm="$("$app" --check-geometry)"
           {
             echo "### Bundled Python (Windows)"
             echo

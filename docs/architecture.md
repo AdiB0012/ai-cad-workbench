@@ -13,7 +13,7 @@ Version 0.6 records the owner's choice of the bundled Python and closes that ope
 | Area | Change |
 | --- | --- |
 | Decisions | New AD-19: CPython 3.12 from python-build-standalone, pinned by SHA-256, with the worker packages locked by uv with hashes and installed as wheels only. |
-| Packaging | The installer job stages the runtime and checks the installed geometry worker with `acw-app --check-geometry`. The repository layout names the runtime pin and the stage script. |
+| Packaging | The installer job stages the runtime and checks the installed geometry worker with `acw-app --check-geometry`. The stage script removes Tk, IDLE and turtle, and its licence audit also fails on a package that names no licence, unless it was checked by hand. A release build runs only its bundled Python. The geometry worker's heartbeat allows 10 s, since loading OCP holds the interpreter. The repository layout names the runtime pin, the stage script and the pinned build tool. |
 
 ### Changes in version 0.5
 
@@ -498,6 +498,7 @@ ai-cad-workbench/
     pyproject.toml        # dependencies; uv.lock beside it holds the hashes
     runtime.toml          # the standalone Python each installer ships, pinned by SHA-256
     stage_runtime.py      # builds that runtime: Python, locked packages, worker code
+    build-tools.txt       # uv, the build tool for CI, pinned by hash
   ui/                     # Svelte, TypeScript, Three.js
   schemas/                # generated JSON Schemas: tools, feature graph, files
   eval/tasks/             # evaluation tasks with hidden checks
@@ -510,8 +511,8 @@ ai-cad-workbench/
 
 - Tauri’s bundler makes the Windows installer and the Linux AppImage and .deb; macOS follows in R2.
 - CI installs each installer and starts the app twice with `--smoke`. The app waits until the UI has painted its first frame, prints the start time and exits; the warm start fails CI above 5 s (NF-06).
-- A pinned standalone Python with build123d and OCP ships inside the installer, so no system Python is needed (AD-19). The supervisor starts the geometry worker lazily and keeps it warm (NF-06). The worker runs in Python's isolated mode, so environment variables and the user's packages cannot change what it loads.
-- The installer job stages the runtime with `workers/stage_runtime.py`: it checks the archive's hash, installs the locked wheels, fails on a GPL or AGPL package (NF-25) and runs the kernel's self-test. After install, `acw-app --check-geometry` starts the worker on the bundled Python and records its start time; the job also records the install size per OS.
+- A pinned standalone Python with build123d and OCP ships inside the installer, so no system Python is needed (AD-19). The supervisor starts the geometry worker lazily and keeps it warm (NF-06). The worker runs in Python's isolated mode, so environment variables and the user's packages cannot change what it loads. A release build runs only its bundled Python; a debug build can name another one with `ACW_PYTHON`. Loading OCP holds the interpreter for a moment, so the geometry worker's heartbeat allows 10 s per answer.
+- The installer job stages the runtime with `workers/stage_runtime.py`: it checks the archive's hash, removes Tk, IDLE and turtle, installs the locked wheels and runs the kernel's self-test. Its licence audit reads each package's licence expression, whole License field and classifiers. It fails on GPL or AGPL (NF-25) and on a package that names no licence. A package checked by hand is listed with its version in `workers/runtime.toml`. After install, `acw-app --check-geometry` starts the worker on the bundled Python and records its start time and its slowest `health` answer, which fails the check above the heartbeat's limit; the job also records the install size per OS.
 - Rust and Python dependencies are locked with hashes, and releases are signed (NF-14).
 - A licence check in CI confirms that GPL and AGPL tools are only called as separate programs (NF-25).
 

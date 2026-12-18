@@ -5,6 +5,11 @@
 # release's SHA256SUMS file, and `stage_runtime.py` refuses any other bytes
 # (NF-14). The packages come from `uv.lock` beside this file, with hashes.
 #
+# `prune` lists what is removed after unpacking, as globs under `python/`: Tk,
+# IDLE and turtle, which the worker never loads. Tk would also pull its Tcl
+# libraries into the Linux AppImage, and the Windows Tcl tree holds Python 2
+# files that do not compile. Every pattern must match.
+#
 # To move to a new Python or release: change `version` and `release`, copy
 # both archive names and checksums from the new release's SHA256SUMS, and run
 # the stage script on Windows and Linux.
@@ -18,8 +23,50 @@ source = "https://github.com/astral-sh/python-build-standalone/releases/download
 archive = "cpython-3.12.13+20260718-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
 sha256 = "5854aa6ec71cad00334d5065633c210b2e7feb40956767a59a91791cadcf0b79"
 python = "bin/python3"
+prune = [
+    "bin/idle*",
+    "lib/libtcl*",
+    "lib/tcl[0-9]*",
+    "lib/tk[0-9]*",
+    "lib/itcl[0-9]*",
+    "lib/thread[0-9]*",
+    "lib/python3.12/lib-dynload/_tkinter.*",
+    "lib/python3.12/tkinter",
+    "lib/python3.12/idlelib",
+    "lib/python3.12/turtledemo",
+    "lib/python3.12/turtle.py",
+]
 
 [python.targets.x86_64-pc-windows-msvc]
 archive = "cpython-3.12.13+20260718-x86_64-pc-windows-msvc-install_only_stripped.tar.gz"
 sha256 = "0d422a1439ec308e03f47df551bc30f5994727c456e414b026d202bcda9b7c1c"
 python = "python.exe"
+prune = [
+    "tcl",
+    "DLLs/_tkinter.pyd",
+    "DLLs/tcl*.dll",
+    "DLLs/tk*.dll",
+    "libs/_tkinter.lib",
+    "Lib/tkinter",
+    "Lib/idlelib",
+    "Lib/turtledemo",
+    "Lib/turtle.py",
+]
+
+# Packages whose licence the audit in `stage_runtime.py` cannot settle from
+# their metadata, checked by hand (NF-25). An entry holds for its version
+# only: a new version is audited again.
+
+[[licences.reviewed]]
+name = "scipy"
+version = "1.18.1"
+licence = "BSD-3-Clause"
+note = """The License field also carries the licences of the libraries the \
+wheel bundles. libgfortran is GPL-3.0-or-later WITH GCC-exception-3.1: the \
+exception allows shipping the runtime library with code under any licence."""
+
+[[licences.reviewed]]
+name = "ocpsvg"
+version = "0.7.0"
+licence = "Apache-2.0"
+note = "The metadata names no licence. The wheel's LICENSE file is the Apache License 2.0."
