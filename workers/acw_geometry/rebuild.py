@@ -50,6 +50,7 @@ from acw_geometry.naming import (
     Expect,
     Names,
     ToolsHistory,
+    bound,
     edges_of,
     faces_of,
     subshapes,
@@ -354,7 +355,22 @@ def do_revolve(replay: Replay, f: dict[str, Any]) -> None:
         if angle < 360:
             names.add(f"{fid}.start", [builder.FirstShape()])
             names.add(f"{fid}.end", [builder.LastShape()])
-        _name_sides(names, fid, builder, prof)
+        # In a full turn, MakeRevol's Generated() misses the faces swept by
+        # curves square to the axis; the sweep's own record has every one.
+        # A curve on the axis sweeps nothing: a null shape. Only this face's
+        # own curves are asked, since the record holds no others.
+        present = faces_of(builder.Shape())
+        sweep = builder.Revol()
+        own = edges_of(face)
+        for eid, edge in prof.edges.items():
+            if not any(edge.IsSame(e) for e in own):
+                continue
+            made = sweep.Shape(edge)
+            if made.IsNull():
+                continue
+            kept = bound(faces_of(made), present)
+            if kept:
+                names.add(f"{fid}.side[{eid}]", kept)
     tool = _compound(solids)
     _check(tool, fid)
     combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)

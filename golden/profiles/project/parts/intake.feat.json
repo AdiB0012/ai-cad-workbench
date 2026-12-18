@@ -1,0 +1,209 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "a",
+          "line": {
+            "from": [
+              "-mouth_w / 2",
+              "-mouth_h / 2"
+            ],
+            "to": [
+              "mouth_w / 2",
+              "-mouth_h / 2"
+            ]
+          }
+        },
+        {
+          "id": "b",
+          "line": {
+            "from": [
+              "mouth_w / 2",
+              "-mouth_h / 2"
+            ],
+            "to": [
+              "mouth_w / 2",
+              "mouth_h / 2"
+            ]
+          }
+        },
+        {
+          "id": "c",
+          "line": {
+            "from": [
+              "mouth_w / 2",
+              "mouth_h / 2"
+            ],
+            "to": [
+              "-mouth_w / 2",
+              "mouth_h / 2"
+            ]
+          }
+        },
+        {
+          "id": "d",
+          "line": {
+            "from": [
+              "-mouth_w / 2",
+              "mouth_h / 2"
+            ],
+            "to": [
+              "-mouth_w / 2",
+              "-mouth_h / 2"
+            ]
+          }
+        }
+      ],
+      "id": "mouth",
+      "intent": "n1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "id": "a",
+          "line": {
+            "from": [
+              "-waist_w / 2",
+              "-waist_h / 2"
+            ],
+            "to": [
+              "waist_w / 2",
+              "-waist_h / 2"
+            ]
+          }
+        },
+        {
+          "id": "b",
+          "line": {
+            "from": [
+              "waist_w / 2",
+              "-waist_h / 2"
+            ],
+            "to": [
+              "waist_w / 2",
+              "waist_h / 2"
+            ]
+          }
+        },
+        {
+          "id": "c",
+          "line": {
+            "from": [
+              "waist_w / 2",
+              "waist_h / 2"
+            ],
+            "to": [
+              "-waist_w / 2",
+              "waist_h / 2"
+            ]
+          }
+        },
+        {
+          "id": "d",
+          "line": {
+            "from": [
+              "-waist_w / 2",
+              "waist_h / 2"
+            ],
+            "to": [
+              "-waist_w / 2",
+              "-waist_h / 2"
+            ]
+          }
+        }
+      ],
+      "id": "waist",
+      "intent": "n1",
+      "on": {
+        "offset": "intake_l / 2",
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "id": "a",
+          "line": {
+            "from": [
+              "-outlet_w / 2",
+              "-outlet_h / 2"
+            ],
+            "to": [
+              "outlet_w / 2",
+              "-outlet_h / 2"
+            ]
+          }
+        },
+        {
+          "id": "b",
+          "line": {
+            "from": [
+              "outlet_w / 2",
+              "-outlet_h / 2"
+            ],
+            "to": [
+              "outlet_w / 2",
+              "outlet_h / 2"
+            ]
+          }
+        },
+        {
+          "id": "c",
+          "line": {
+            "from": [
+              "outlet_w / 2",
+              "outlet_h / 2"
+            ],
+            "to": [
+              "-outlet_w / 2",
+              "outlet_h / 2"
+            ]
+          }
+        },
+        {
+          "id": "d",
+          "line": {
+            "from": [
+              "-outlet_w / 2",
+              "outlet_h / 2"
+            ],
+            "to": [
+              "-outlet_w / 2",
+              "-outlet_h / 2"
+            ]
+          }
+        }
+      ],
+      "id": "outlet",
+      "intent": "n1",
+      "on": {
+        "offset": "intake_l",
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "id": "intake",
+      "intent": "n1",
+      "operation": "new",
+      "profiles": [
+        "mouth",
+        "waist",
+        "outlet"
+      ],
+      "type": "loft"
+    }
+  ],
+  "part": "intake",
+  "schema_version": 1
+}

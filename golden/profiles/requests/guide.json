@@ -1,0 +1,233 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from_mm": [
+              -30.0,
+              -10.0
+            ],
+            "to_mm": [
+              30.0,
+              -10.0
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from_mm": [
+              30.0,
+              -10.0
+            ],
+            "to_mm": [
+              30.0,
+              10.0
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from_mm": [
+              30.0,
+              10.0
+            ],
+            "to_mm": [
+              -30.0,
+              10.0
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from_mm": [
+              -30.0,
+              10.0
+            ],
+            "to_mm": [
+              -30.0,
+              -10.0
+            ]
+          }
+        }
+      ],
+      "hash": "e3c5d8f6d841e354757366a0fbf1b122e1a0b84555d40388c8d2bac6dd866bae",
+      "id": "base_sketch",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 4.0,
+      "hash": "70ddb8fb882fc2f62e5c3b0d49b0e9f03fe13df5b544d064f936f919a69478f5",
+      "id": "base",
+      "operation": "new",
+      "profile": "base_sketch",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              4.0
+            ],
+            "d_mm": 6.0
+          },
+          "id": "t"
+        }
+      ],
+      "hash": "2c927f0c279afb763d86a3105b39416a5950404c5ce118d9fb44c636ed7c61b6",
+      "id": "tube_section",
+      "on": {
+        "offset_mm": -25.0,
+        "plane": "YZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "run",
+          "line": {
+            "from_mm": [
+              -25.0,
+              4.0
+            ],
+            "to_mm": [
+              5.0,
+              4.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              5.0,
+              4.0
+            ],
+            "through_mm": [
+              12.071067811865476,
+              6.9289321881345245
+            ],
+            "to_mm": [
+              15.0,
+              14.0
+            ]
+          },
+          "id": "bend"
+        }
+      ],
+      "hash": "2b8a6af9ffca509a482a7dedbcd0b696aabf23ff97cca1b1fddfe925e40816e9",
+      "id": "route",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "hash": "f7e8e20e6646df199723e77379caff26968e99ce87d5ec4d5e14a540bdd3cee5",
+      "id": "tube",
+      "operation": "add",
+      "path": "route",
+      "profile": "tube_section",
+      "type": "sweep"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "l_foot",
+          "line": {
+            "from_mm": [
+              -5.0,
+              4.0
+            ],
+            "to_mm": [
+              5.0,
+              4.0
+            ]
+          }
+        },
+        {
+          "id": "l_side",
+          "line": {
+            "from_mm": [
+              5.0,
+              4.0
+            ],
+            "to_mm": [
+              5.0,
+              10.0
+            ]
+          }
+        },
+        {
+          "id": "l_top",
+          "line": {
+            "from_mm": [
+              5.0,
+              10.0
+            ],
+            "to_mm": [
+              -5.0,
+              10.0
+            ]
+          }
+        },
+        {
+          "id": "l_back",
+          "line": {
+            "from_mm": [
+              -5.0,
+              10.0
+            ],
+            "to_mm": [
+              -5.0,
+              4.0
+            ]
+          }
+        }
+      ],
+      "hash": "d88cfe90ee91ce537fff76a9e4e26c48d98b34b73ea4d212604488add931c8ff",
+      "id": "lug_section",
+      "on": {
+        "offset_mm": 30.0,
+        "plane": "YZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "angle_deg": 90.0,
+      "axis": {
+        "edge": [
+          "base.end",
+          "base.side[e_right]"
+        ],
+        "expect": "one",
+        "reverse": true
+      },
+      "body": "main",
+      "hash": "089b2e55453c0eadf122caaf0c17a4cd085935eca5c5ebbbae6978aaea1c27d9",
+      "id": "lug",
+      "operation": "add",
+      "profile": "lug_section",
+      "type": "revolve"
+    }
+  ],
+  "part": "guide"
+}

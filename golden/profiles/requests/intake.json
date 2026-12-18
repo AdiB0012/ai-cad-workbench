@@ -1,0 +1,210 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "a",
+          "line": {
+            "from_mm": [
+              -20.0,
+              -12.0
+            ],
+            "to_mm": [
+              20.0,
+              -12.0
+            ]
+          }
+        },
+        {
+          "id": "b",
+          "line": {
+            "from_mm": [
+              20.0,
+              -12.0
+            ],
+            "to_mm": [
+              20.0,
+              12.0
+            ]
+          }
+        },
+        {
+          "id": "c",
+          "line": {
+            "from_mm": [
+              20.0,
+              12.0
+            ],
+            "to_mm": [
+              -20.0,
+              12.0
+            ]
+          }
+        },
+        {
+          "id": "d",
+          "line": {
+            "from_mm": [
+              -20.0,
+              12.0
+            ],
+            "to_mm": [
+              -20.0,
+              -12.0
+            ]
+          }
+        }
+      ],
+      "hash": "2c22cceb4f9f3558fc813b7948957040e750e2112139726f52605a36ebe03270",
+      "id": "mouth",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "a",
+          "line": {
+            "from_mm": [
+              -15.0,
+              -8.0
+            ],
+            "to_mm": [
+              15.0,
+              -8.0
+            ]
+          }
+        },
+        {
+          "id": "b",
+          "line": {
+            "from_mm": [
+              15.0,
+              -8.0
+            ],
+            "to_mm": [
+              15.0,
+              8.0
+            ]
+          }
+        },
+        {
+          "id": "c",
+          "line": {
+            "from_mm": [
+              15.0,
+              8.0
+            ],
+            "to_mm": [
+              -15.0,
+              8.0
+            ]
+          }
+        },
+        {
+          "id": "d",
+          "line": {
+            "from_mm": [
+              -15.0,
+              8.0
+            ],
+            "to_mm": [
+              -15.0,
+              -8.0
+            ]
+          }
+        }
+      ],
+      "hash": "80768e42460e54ac40abed1115c7ebe1343cd6df912cd9e2471105ec20d796f6",
+      "id": "waist",
+      "on": {
+        "offset_mm": 20.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "a",
+          "line": {
+            "from_mm": [
+              -18.0,
+              -6.0
+            ],
+            "to_mm": [
+              18.0,
+              -6.0
+            ]
+          }
+        },
+        {
+          "id": "b",
+          "line": {
+            "from_mm": [
+              18.0,
+              -6.0
+            ],
+            "to_mm": [
+              18.0,
+              6.0
+            ]
+          }
+        },
+        {
+          "id": "c",
+          "line": {
+            "from_mm": [
+              18.0,
+              6.0
+            ],
+            "to_mm": [
+              -18.0,
+              6.0
+            ]
+          }
+        },
+        {
+          "id": "d",
+          "line": {
+            "from_mm": [
+              -18.0,
+              6.0
+            ],
+            "to_mm": [
+              -18.0,
+              -6.0
+            ]
+          }
+        }
+      ],
+      "hash": "2e3d477013ebb14c11ed598b66f9280a155864db1b410114187fc6a3225fb52a",
+      "id": "outlet",
+      "on": {
+        "offset_mm": 40.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "hash": "35ccae767e5154e9e1cc9ccdf66443cbb43f5d38d88310eb9a20b7ebf149d5ab",
+      "id": "intake",
+      "operation": "new",
+      "profiles": [
+        "mouth",
+        "waist",
+        "outlet"
+      ],
+      "ruled": false,
+      "type": "loft"
+    }
+  ],
+  "part": "intake"
+}

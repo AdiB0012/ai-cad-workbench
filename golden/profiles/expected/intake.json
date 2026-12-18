@@ -1,0 +1,62 @@
+{
+  "bodies": {
+    "main": {
+      "area_mm2": 5413.814207,
+      "bbox_mm": {
+        "max": [
+          20.0,
+          12.0,
+          40.0
+        ],
+        "min": [
+          -20.0,
+          -12.0,
+          0.0
+        ],
+        "size": [
+          40.0,
+          24.0,
+          40.0
+        ]
+      },
+      "edges": 12,
+      "faces": 6,
+      "names": {
+        "intake.end": 1,
+        "intake.side[a]": 1,
+        "intake.side[b]": 1,
+        "intake.side[c]": 1,
+        "intake.side[d]": 1,
+        "intake.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 21984.172159
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "mouth"
+    },
+    {
+      "faces_made": [],
+      "id": "waist"
+    },
+    {
+      "faces_made": [],
+      "id": "outlet"
+    },
+    {
+      "faces_made": [
+        "intake.end",
+        "intake.side[a]",
+        "intake.side[b]",
+        "intake.side[c]",
+        "intake.side[d]",
+        "intake.start"
+      ],
+      "id": "intake"
+    }
+  ],
+  "part": "intake"
+}

@@ -115,7 +115,10 @@ def test_a_revolve_cuts_around_an_edge() -> None:
     body = main(result)
     # A quarter of the cylinder lies inside the plate.
     assert body["volume_mm3"] == pytest.approx(40 * 20 * 6 - math.pi * 2**2 * 4 / 4)
-    assert body["names"]["groove.side[r_front]"] == 0 or "groove.side[r_back]" in body["names"]
+    # r_front lies on the axis and sweeps no face; the others bound the groove.
+    assert "groove.side[r_front]" not in body["names"]
+    assert {"groove.side[r_back]", "groove.side[r_left]", "groove.side[r_right]"} \
+        <= set(body["names"])
 
 
 @pytest.mark.parametrize(("edge", "code", "says"), [
@@ -272,5 +275,6 @@ def test_a_swept_side_carries_its_name_into_a_later_sketch() -> None:
         extrude("hole", "hole_sketch", 4.0, "cut", "reverse"),
     ))
     body = main(result)
-    assert body["volume_mm3"] == pytest.approx(4 * 4 * 20 - math.pi * 1.5**2 * 4)
+    # A 1.5 mm hole, 4 mm through the bar.
+    assert body["volume_mm3"] == pytest.approx(4 * 4 * 20 - math.pi * 0.75**2 * 4)
     assert body["names"]["hole.side[h]"] == 1

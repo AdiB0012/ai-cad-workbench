@@ -1,0 +1,7 @@
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"hub","id":"h1","part":"hub","schema_version":1,"text":"A wheel hub turned from its half section"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"spoke","id":"h2","part":"hub","schema_version":1,"text":"A quarter-turn spoke on the hub's rim"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"bore","id":"h3","part":"hub","schema_version":1,"text":"The axle bore through the hub"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"intake","id":"n1","part":"intake","schema_version":1,"text":"An air intake that narrows from a wide mouth"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"base","id":"g1","part":"guide","schema_version":1,"text":"The plate the cable guide stands on"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"tube","id":"g2","part":"guide","schema_version":1,"text":"A tube that leads the cable up off the plate"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"lug","id":"g3","part":"guide","schema_version":1,"text":"A quarter-round lug on the plate's right edge"}

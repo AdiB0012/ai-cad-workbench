@@ -23,12 +23,19 @@ use sha2::{Digest, Sha256};
 
 use crate::error::Error;
 use crate::graph::{
-    BasePlane, Direction, Entity, Expect, Extrude, FaceRef, Feature, MAIN_BODY, Operation,
-    PartGraph, PlaneRef, Point, SCHEMA_VERSION, Sketch,
+    AxisRef, BaseAxis, BasePlane, Direction, Entity, Expect, Extrude, FaceRef, Feature, Loft,
+    MAIN_BODY, Operation, PartGraph, PlaneRef, Point, Revolve, SCHEMA_VERSION, Sketch, Sweep,
 };
 use crate::names::{FaceName, Role, Tail, is_identifier};
 use crate::params::Evaluation;
 use crate::units::Dimension;
+
+/// A revolve's default angle, and the most it may turn.
+const FULL_TURN_DEG: f64 = 360.0;
+
+/// How close to 360 deg an angle counts as a full turn, so `2 * pi rad`
+/// is one whatever the rounding (NF-09).
+const TURN_EPS_DEG: f64 = 1e-9;
 
 /// The `rebuild_part` parameters for `graph`, with `values` from the
 /// project's parameters.
@@ -44,6 +51,9 @@ pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
         let mut resolved = match feature {
             Feature::Sketch(f) => r.sketch(f)?,
             Feature::Extrude(f) => r.extrude(f)?,
+            Feature::Revolve(f) => r.revolve(f)?,
+            Feature::Loft(f) => r.loft(f)?,
+            Feature::Sweep(f) => r.sweep(f)?,
             other => {
                 return Err(r.error(
                     common.id,
@@ -103,6 +113,33 @@ fn canonical(value: &Value, out: &mut String) {
             out.push(']');
         }
         other => out.push_str(&other.to_string()),
+    }
+}
+
+fn expect(expect: Option<Expect>) -> &'static str {
+    match expect.unwrap_or_default() {
+        Expect::One => "one",
+        Expect::All => "all",
+    }
+}
+
+/// A feature's type with its article: "an extrude", "a loft".
+fn kind(feature: &Feature) -> String {
+    let name = feature.type_name();
+    let article = if name.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        "an"
+    } else {
+        "a"
+    };
+    format!("{article} {name}")
+}
+
+fn operation(op: Operation) -> &'static str {
+    match op {
+        Operation::New => "new",
+        Operation::Add => "add",
+        Operation::Cut => "cut",
+        Operation::Intersect => "intersect",
     }
 }
 
@@ -253,55 +290,115 @@ impl<'g> Resolver<'g> {
         let Some(&(_, feature)) = self.index.get(name.feature.as_str()) else {
             return Err(format!("no feature {:?} in this part", name.feature));
         };
-        match feature {
-            Feature::Sketch(_) => Err(format!(
-                "{:?} is a sketch, which makes no faces; the feature made from it does",
-                name.feature
-            )),
-            Feature::Extrude(f) => {
-                let roles = "an extrude makes start, end and side[<entity>]";
-                let role = match (&name.key, &name.tail) {
-                    (None, Tail::Role(role)) => role,
-                    _ => return Err(roles.into()),
-                };
-                match role {
-                    Role::Start | Role::End => Ok(()),
-                    Role::Side(entity) => {
-                        let Some(&(_, Feature::Sketch(sketch))) =
-                            self.index.get(f.profile.as_str())
-                        else {
-                            return Err(format!("its profile {:?} is not a sketch", f.profile));
-                        };
-                        let makes_side = sketch
-                            .entities
-                            .iter()
-                            .any(|e| e.id() == entity && !matches!(e, Entity::Point(_)));
-                        if makes_side {
-                            Ok(())
-                        } else {
-                            Err(format!(
-                                "sketch {:?} has no line, arc or circle {entity:?}",
-                                f.profile
-                            ))
-                        }
-                    }
-                    _ => Err(roles.into()),
-                }
+        // The sketch whose entities name the sides, whether there are caps,
+        // and the roles to list when the name asks for another.
+        let (profile, caps, roles) = match feature {
+            Feature::Sketch(_) => {
+                return Err(format!(
+                    "{:?} is a sketch, which makes no faces; the feature made from it does",
+                    name.feature
+                ));
             }
-            _ => Ok(()),
+            Feature::Extrude(f) => (
+                f.profile.as_str(),
+                true,
+                "an extrude makes start, end and side[<entity>]",
+            ),
+            Feature::Revolve(f) if self.full_turn(f) => (
+                f.profile.as_str(),
+                false,
+                "a full turn makes side[<entity>] only; start and end need an angle below 360 deg",
+            ),
+            Feature::Revolve(f) => (
+                f.profile.as_str(),
+                true,
+                "a revolve makes start, end and side[<entity>]",
+            ),
+            Feature::Loft(f) => {
+                let Some(first) = f.profiles.first() else {
+                    return Err(format!("loft {:?} has no profiles", name.feature));
+                };
+                (
+                    first.as_str(),
+                    true,
+                    "a loft makes start, end and side[<entity of its first profile>]",
+                )
+            }
+            Feature::Sweep(f) => (
+                f.profile.as_str(),
+                true,
+                "a sweep makes start, end and side[<entity>]",
+            ),
+            _ => return Ok(()),
+        };
+        let role = match (&name.key, &name.tail) {
+            (None, Tail::Role(role)) => role,
+            _ => return Err(roles.into()),
+        };
+        match role {
+            Role::Start | Role::End if caps => Ok(()),
+            Role::Side(entity) => {
+                let Some(&(_, Feature::Sketch(sketch))) = self.index.get(profile) else {
+                    return Err(format!("its profile {profile:?} is not a sketch"));
+                };
+                let makes_side = sketch
+                    .entities
+                    .iter()
+                    .any(|e| e.id() == entity && !matches!(e, Entity::Point(_)));
+                if !makes_side {
+                    return Err(format!(
+                        "sketch {profile:?} has no line, arc or circle {entity:?}"
+                    ));
+                }
+                // A line on the axis sweeps nothing, so it names no face.
+                if let Feature::Revolve(f) = feature
+                    && let AxisRef::SketchLine(line) = &f.axis
+                    && line.sketch_line == format!("{profile}.{entity}")
+                {
+                    return Err(format!(
+                        "{entity:?} lies on the revolve axis, so it sweeps no face"
+                    ));
+                }
+                Ok(())
+            }
+            _ => Err(roles.into()),
+        }
+    }
+
+    /// Whether a revolve turns all the way round, so it has no caps. An
+    /// angle that does not resolve counts as below 360 deg: the revolve
+    /// reports it when it is resolved.
+    fn full_turn(&self, f: &Revolve) -> bool {
+        match &f.angle {
+            None => true,
+            Some(source) => self
+                .values
+                .resolve(source, Dimension::ANGLE)
+                .is_ok_and(|deg| (deg - FULL_TURN_DEG).abs() <= TURN_EPS_DEG),
         }
     }
 
     /// A face reference as the worker gets it: any alias replaced, and the
     /// name checked against what earlier features make (rule 2).
     fn face(&self, id: &str, field: &str, face: &FaceRef) -> Result<Value, Error> {
-        let text = self.graph.aliases.get(&face.face).unwrap_or(&face.face);
+        let text = self.face_name(id, field, &face.face)?;
+        Ok(json!({ "face": text, "expect": expect(face.expect) }))
+    }
+
+    /// The face name behind `reference`, an alias or a name, checked
+    /// against what earlier features make (rule 2).
+    fn face_name(&self, id: &str, field: &str, reference: &'g str) -> Result<&'g str, Error> {
+        let text = self
+            .graph
+            .aliases
+            .get(reference)
+            .map_or(reference, String::as_str);
         let name = FaceName::parse(text).map_err(|m| {
-            if is_identifier(&face.face) {
+            if is_identifier(reference) {
                 self.error(
                     id,
                     field,
-                    format!("{:?} is neither an alias nor a face name", face.face),
+                    format!("{reference:?} is neither an alias nor a face name"),
                 )
             } else {
                 self.error(id, field, m)
@@ -313,7 +410,7 @@ impl<'g> Resolver<'g> {
                 part: self.graph.part.clone(),
                 feature: id.to_owned(),
                 field: field.to_owned(),
-                reference: face.face.clone(),
+                reference: reference.to_owned(),
                 message: format!(
                     "feature {:?} is suppressed, so its faces do not exist (F-107)",
                     name.feature
@@ -322,11 +419,7 @@ impl<'g> Resolver<'g> {
         }
         self.makes(&name)
             .map_err(|m| self.error(id, field, format!("{text:?}: {m}")))?;
-        let expect = match face.expect.unwrap_or_default() {
-            Expect::One => "one",
-            Expect::All => "all",
-        };
-        Ok(json!({ "face": text, "expect": expect }))
+        Ok(text)
     }
 
     /// The body a feature works on: listed in `bodies`, and made earlier
@@ -448,46 +541,180 @@ impl<'g> Resolver<'g> {
 
     fn extrude(&mut self, f: &'g Extrude) -> Result<Value, Error> {
         let id = f.id.as_str();
-        match self.earlier(id, "profile", &f.profile)? {
-            Feature::Sketch(s) if s.suppressed => {
-                return Err(self.error(
-                    id,
-                    "profile",
-                    format!("sketch {:?} is suppressed", f.profile),
-                ));
-            }
-            Feature::Sketch(_) => {}
-            other => {
-                return Err(self.error(
-                    id,
-                    "profile",
-                    format!(
-                        "{:?} is a {} feature, not a sketch",
-                        f.profile,
-                        other.type_name()
-                    ),
-                ));
-            }
-        }
+        self.sketch_ref(id, "profile", &f.profile)?;
         let distance = self.positive(id, "distance", &f.distance)?;
-        let body = f.body.as_deref().unwrap_or(MAIN_BODY);
-        self.body(id, body, f.operation == Operation::New)?;
-        self.faces_on.insert(id, body);
+        let body = self.solid(id, f.body.as_deref(), f.operation)?;
         let direction = match f.direction.unwrap_or_default() {
             Direction::Normal => "normal",
             Direction::Reverse => "reverse",
             Direction::Symmetric => "symmetric",
         };
-        let operation = match f.operation {
-            Operation::New => "new",
-            Operation::Add => "add",
-            Operation::Cut => "cut",
-            Operation::Intersect => "intersect",
-        };
         Ok(json!({
             "id": id, "type": "extrude", "body": body, "profile": f.profile,
-            "distance_mm": distance, "direction": direction, "operation": operation,
+            "distance_mm": distance, "direction": direction,
+            "operation": operation(f.operation),
         }))
+    }
+
+    fn revolve(&mut self, f: &'g Revolve) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        self.sketch_ref(id, "profile", &f.profile)?;
+        let axis = self.axis(id, "axis", &f.axis)?;
+        let angle = match &f.angle {
+            None => FULL_TURN_DEG,
+            Some(source) => {
+                let deg = self.quantity(id, "angle", source, Dimension::ANGLE)?;
+                if (deg - FULL_TURN_DEG).abs() <= TURN_EPS_DEG {
+                    FULL_TURN_DEG
+                } else if deg > 0.0 && deg < FULL_TURN_DEG {
+                    deg
+                } else {
+                    return Err(self.error(
+                        id,
+                        "angle",
+                        format!(
+                            "{source:?} is {deg} deg; a revolve turns above 0 and at most 360 deg"
+                        ),
+                    ));
+                }
+            }
+        };
+        let body = self.solid(id, f.body.as_deref(), f.operation)?;
+        Ok(json!({
+            "id": id, "type": "revolve", "body": body, "profile": f.profile,
+            "axis": axis, "angle_deg": angle, "operation": operation(f.operation),
+        }))
+    }
+
+    fn loft(&mut self, f: &'g Loft) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        if f.profiles.len() < 2 {
+            return Err(self.error(id, "profiles", "a loft needs two or more profiles"));
+        }
+        let mut seen = BTreeSet::new();
+        for (i, profile) in f.profiles.iter().enumerate() {
+            let field = format!("profiles[{i}]");
+            self.sketch_ref(id, &field, profile)?;
+            if !seen.insert(profile.as_str()) {
+                return Err(self.error(id, &field, format!("sketch {profile:?} is listed twice")));
+            }
+        }
+        let body = self.solid(id, f.body.as_deref(), f.operation)?;
+        Ok(json!({
+            "id": id, "type": "loft", "body": body, "profiles": f.profiles,
+            "ruled": f.ruled.unwrap_or(false), "operation": operation(f.operation),
+        }))
+    }
+
+    fn sweep(&mut self, f: &'g Sweep) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        self.sketch_ref(id, "profile", &f.profile)?;
+        let path = self.sketch_ref(id, "path", &f.path)?;
+        if f.path == f.profile {
+            return Err(self.error(id, "path", "the path is another sketch than the profile"));
+        }
+        if let Some(circle) = path
+            .entities
+            .iter()
+            .find(|e| matches!(e, Entity::Circle(_)))
+        {
+            return Err(self.error(
+                id,
+                "path",
+                format!(
+                    "path {:?} has circle {:?}, which is closed; a path is open lines and arcs",
+                    f.path,
+                    circle.id()
+                ),
+            ));
+        }
+        let body = self.solid(id, f.body.as_deref(), f.operation)?;
+        Ok(json!({
+            "id": id, "type": "sweep", "body": body, "profile": f.profile,
+            "path": f.path, "operation": operation(f.operation),
+        }))
+    }
+
+    /// An earlier sketch that is not suppressed, for a profile or a path.
+    fn sketch_ref(&self, id: &str, field: &str, target: &str) -> Result<&'g Sketch, Error> {
+        match self.earlier(id, field, target)? {
+            Feature::Sketch(s) if s.suppressed => {
+                Err(self.error(id, field, format!("sketch {target:?} is suppressed")))
+            }
+            Feature::Sketch(s) => Ok(s),
+            other => Err(self.error(
+                id,
+                field,
+                format!("{target:?} is {}, not a sketch", kind(other)),
+            )),
+        }
+    }
+
+    /// The body a profile feature makes or changes (rule 4). Its faces lie
+    /// on that body, which a sketch on one of them works on.
+    fn solid(
+        &mut self,
+        id: &'g str,
+        body: Option<&'g str>,
+        op: Operation,
+    ) -> Result<&'g str, Error> {
+        let body = body.unwrap_or(MAIN_BODY);
+        self.body(id, body, op == Operation::New)?;
+        self.faces_on.insert(id, body);
+        Ok(body)
+    }
+
+    /// An axis as the worker gets it, with its sense spelt out (Appendix B,
+    /// 5.2).
+    fn axis(&self, id: &str, field: &str, axis: &'g AxisRef) -> Result<Value, Error> {
+        Ok(match axis {
+            AxisRef::Base(base) => {
+                let name = match base.axis {
+                    BaseAxis::X => "X",
+                    BaseAxis::Y => "Y",
+                    BaseAxis::Z => "Z",
+                };
+                json!({ "axis": name, "reverse": base.reverse })
+            }
+            AxisRef::SketchLine(line) => {
+                let field = format!("{field}.sketch_line");
+                let Some((sketch, entity)) = line.sketch_line.split_once('.') else {
+                    return Err(self.error(
+                        id,
+                        &field,
+                        format!("{:?} is not <sketch>.<line>", line.sketch_line),
+                    ));
+                };
+                let found = self.sketch_ref(id, &field, sketch)?;
+                if !found
+                    .entities
+                    .iter()
+                    .any(|e| e.id() == entity && matches!(e, Entity::Line(_)))
+                {
+                    return Err(self.error(
+                        id,
+                        &field,
+                        format!("sketch {sketch:?} has no line {entity:?}"),
+                    ));
+                }
+                json!({ "sketch_line": line.sketch_line, "reverse": line.reverse })
+            }
+            AxisRef::Edge(edge) => {
+                let first = self.face_name(id, &format!("{field}.edge[0]"), &edge.edge[0])?;
+                let second = self.face_name(id, &format!("{field}.edge[1]"), &edge.edge[1])?;
+                if first == second {
+                    return Err(self.error(
+                        id,
+                        &format!("{field}.edge"),
+                        format!("both faces are {first:?}; an edge lies between two faces"),
+                    ));
+                }
+                json!({
+                    "edge": [first, second], "expect": expect(edge.expect),
+                    "reverse": edge.reverse,
+                })
+            }
+        })
     }
 }
 
@@ -785,6 +1012,273 @@ mod tests {
         let mut g = g.clone();
         g.features.push(serde_json::from_value(more).unwrap());
         g
+    }
+
+    /// The plate, a half section on XZ closed by a line on the axis, and
+    /// a revolve of it with `patch` applied.
+    fn turned(patch: Value) -> Vec<Value> {
+        let mut features = plate();
+        features.push(
+            json!({ "type": "sketch", "id": "r", "intent": "i-3", "on": { "plane": "XZ" },
+            "entities": [
+                { "id": "ax", "line": { "from": ["0 mm", "0 mm"], "to": ["0 mm", "20 mm"] } },
+                { "id": "top", "line": { "from": ["0 mm", "20 mm"], "to": ["8 mm", "20 mm"] } },
+                { "id": "rim", "line": { "from": ["8 mm", "20 mm"], "to": ["8 mm", "0 mm"] } },
+                { "id": "foot", "line": { "from": ["8 mm", "0 mm"], "to": ["0 mm", "0 mm"] } },
+            ] }),
+        );
+        let mut revolve = json!({ "type": "revolve", "id": "rev", "intent": "i-3", "profile": "r",
+            "axis": { "sketch_line": "r.ax" }, "operation": "add" });
+        for (k, v) in patch.as_object().unwrap() {
+            revolve[k] = v.clone();
+        }
+        features.push(revolve);
+        features
+    }
+
+    fn fails_at(features: Vec<Value>) -> (String, String, String) {
+        feature_error(request(&graph(Value::Array(features)), &ok()).unwrap_err())
+    }
+
+    #[test]
+    fn a_revolve_resolves_its_angle_and_axis() {
+        let out = request(&graph(Value::Array(turned(json!({})))), &ok()).unwrap();
+        let rev = &out["features"][3];
+        assert_eq!(rev["angle_deg"], json!(360.0), "the default is a full turn");
+        assert_eq!(
+            rev["axis"],
+            json!({ "sketch_line": "r.ax", "reverse": false })
+        );
+        assert_eq!(
+            (&rev["profile"], &rev["body"], &rev["operation"]),
+            (&json!("r"), &json!("main"), &json!("add"))
+        );
+
+        let cases = [
+            (json!({ "angle": "90 deg" }), "angle_deg", json!(90.0)),
+            // 2 pi rad is a full turn whatever the rounding.
+            (
+                json!({ "angle": "6.283185307179586 rad" }),
+                "angle_deg",
+                json!(360.0),
+            ),
+            (
+                json!({ "axis": { "axis": "Z", "reverse": true } }),
+                "axis",
+                json!({ "axis": "Z", "reverse": true }),
+            ),
+            (
+                json!({ "axis": { "edge": ["top", "plate.side[a]"], "expect": "all" } }),
+                "axis",
+                json!({ "edge": ["plate.end", "plate.side[a]"], "expect": "all", "reverse": false }),
+            ),
+        ];
+        for (patch, key, want) in cases {
+            let out = request(&graph(Value::Array(turned(patch.clone()))), &ok()).unwrap();
+            assert_eq!(out["features"][3][key], want, "{patch}");
+        }
+    }
+
+    #[test]
+    fn a_revolve_names_caps_only_below_a_full_turn() {
+        let on =
+            |patch: Value, face: &str| request(&graph(with(turned(patch), on_face(face))), &ok());
+        on(json!({}), "rev.side[rim]").unwrap();
+        on(json!({ "angle": "90 deg" }), "rev.start").unwrap();
+        on(json!({ "angle": "90 deg" }), "rev.end").unwrap();
+        for (patch, face, says) in [
+            (
+                json!({}),
+                "rev.start",
+                "a full turn makes side[<entity>] only",
+            ),
+            (
+                json!({ "angle": "6.283185307179586 rad" }),
+                "rev.end",
+                "a full turn",
+            ),
+            (json!({}), "rev.side[ax]", "lies on the revolve axis"),
+            (json!({}), "rev.wall", "a full turn makes side"),
+            (
+                json!({ "angle": "90 deg" }),
+                "rev.wall",
+                "a revolve makes start, end and side",
+            ),
+        ] {
+            let (feature, field, msg) = feature_error(on(patch, face).unwrap_err());
+            assert_eq!((feature.as_str(), field.as_str()), ("s2", "on.face"));
+            assert!(msg.contains(says), "{face}: {msg:?} lacks {says:?}");
+        }
+        // On another axis the line is an ordinary side.
+        on(json!({ "axis": { "axis": "Z" } }), "rev.side[ax]").unwrap();
+    }
+
+    #[test]
+    fn revolve_inputs_that_cannot_be_rebuilt_name_the_field() {
+        for (patch, field, says) in [
+            (
+                json!({ "angle": "0 deg" }),
+                "angle",
+                "above 0 and at most 360",
+            ),
+            (
+                json!({ "angle": "361 deg" }),
+                "angle",
+                "above 0 and at most 360",
+            ),
+            (json!({ "angle": "5 mm" }), "angle", "this needs an angle"),
+            (
+                json!({ "axis": { "sketch_line": "r" } }),
+                "axis.sketch_line",
+                "not <sketch>.<line>",
+            ),
+            (
+                json!({ "axis": { "sketch_line": "r.zz" } }),
+                "axis.sketch_line",
+                "sketch \"r\" has no line \"zz\"",
+            ),
+            (
+                json!({ "axis": { "sketch_line": "plate.a" } }),
+                "axis.sketch_line",
+                "\"plate\" is an extrude, not a sketch",
+            ),
+            (
+                json!({ "axis": { "edge": ["top", "plate.end"] } }),
+                "axis.edge",
+                "an edge lies between two faces",
+            ),
+            (
+                json!({ "axis": { "edge": ["s.end", "plate.end"] } }),
+                "axis.edge[0]",
+                "a sketch, which makes no faces",
+            ),
+            (
+                json!({ "axis": { "edge": ["plate.end", "rev.start"] } }),
+                "axis.edge[1]",
+                "\"rev\" comes later",
+            ),
+            (json!({ "profile": "plate" }), "profile", "not a sketch"),
+            (json!({ "operation": "new" }), "operation", "exists already"),
+        ] {
+            let (feature, at, msg) = fails_at(turned(patch.clone()));
+            assert_eq!(
+                (feature.as_str(), at.as_str()),
+                ("rev", field),
+                "{patch}: {msg}"
+            );
+            assert!(msg.contains(says), "{patch}: {msg:?} lacks {says:?}");
+        }
+    }
+
+    /// The plate, two circles 20 mm apart, and a loft through them.
+    fn lofted(profiles: Value) -> Vec<Value> {
+        let mut features = plate();
+        for (id, offset, d) in [("l1", "6 mm", "8 mm"), ("l2", "26 mm", "4 mm")] {
+            features.push(json!({ "type": "sketch", "id": id, "intent": "i-4",
+                "on": { "plane": "XY", "offset": offset },
+                "entities": [{ "id": format!("c{}", &id[1..]),
+                               "circle": { "centre": ["0 mm", "5 mm"], "d": d } }] }));
+        }
+        features.push(json!({ "type": "loft", "id": "neck", "intent": "i-4",
+            "profiles": profiles, "operation": "add" }));
+        features
+    }
+
+    #[test]
+    fn a_loft_lists_two_or_more_profiles_and_names_the_first_ones_sides() {
+        let out = request(&graph(Value::Array(lofted(json!(["l1", "l2"])))), &ok()).unwrap();
+        let neck = &out["features"][4];
+        assert_eq!(neck["profiles"], json!(["l1", "l2"]));
+        assert_eq!(neck["ruled"], json!(false));
+        assert_eq!(neck["operation"], "add");
+
+        for face in ["neck.start", "neck.end", "neck.side[c1]"] {
+            request(
+                &graph(with(lofted(json!(["l1", "l2"])), on_face(face))),
+                &ok(),
+            )
+            .unwrap();
+        }
+        let err = request(
+            &graph(with(lofted(json!(["l1", "l2"])), on_face("neck.side[c2]"))),
+            &ok(),
+        )
+        .unwrap_err();
+        let msg = feature_error(err).2;
+        assert!(
+            msg.contains("sketch \"l1\" has no line, arc or circle \"c2\""),
+            "{msg}"
+        );
+
+        for (profiles, field, says) in [
+            (json!(["l1"]), "profiles", "two or more profiles"),
+            (json!(["l1", "l1"]), "profiles[1]", "listed twice"),
+            (json!(["l1", "plate"]), "profiles[1]", "not a sketch"),
+            (
+                json!(["l1", "ghost"]),
+                "profiles[1]",
+                "no feature \"ghost\"",
+            ),
+        ] {
+            let (feature, at, msg) = fails_at(lofted(profiles));
+            assert_eq!((feature.as_str(), at.as_str()), ("neck", field), "{msg}");
+            assert!(msg.contains(says), "{msg:?} lacks {says:?}");
+        }
+    }
+
+    /// The plate, a ring profile on XZ, an open path on XY, and a sweep.
+    fn swept(patch: Value) -> Vec<Value> {
+        let mut features = plate();
+        features.push(
+            json!({ "type": "sketch", "id": "ring", "intent": "i-5", "on": { "plane": "YZ" },
+            "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "3 mm"], "d": "2 mm" } }] }),
+        );
+        features.push(
+            json!({ "type": "sketch", "id": "route", "intent": "i-5", "on": { "plane": "XY" },
+            "entities": [
+                { "id": "run", "line": { "from": ["0 mm", "0 mm"], "to": ["30 mm", "0 mm"] } },
+                { "id": "bend", "arc": { "from": ["30 mm", "0 mm"], "through": ["37 mm", "3 mm"],
+                                          "to": ["40 mm", "10 mm"] } },
+            ] }),
+        );
+        let mut sweep = json!({ "type": "sweep", "id": "pipe", "intent": "i-5",
+            "profile": "ring", "path": "route", "operation": "add" });
+        for (k, v) in patch.as_object().unwrap() {
+            sweep[k] = v.clone();
+        }
+        features.push(sweep);
+        features
+    }
+
+    #[test]
+    fn a_sweep_takes_an_open_path_from_another_sketch() {
+        let out = request(&graph(Value::Array(swept(json!({})))), &ok()).unwrap();
+        let pipe = &out["features"][4];
+        assert_eq!(
+            (&pipe["profile"], &pipe["path"]),
+            (&json!("ring"), &json!("route"))
+        );
+        for face in ["pipe.start", "pipe.end", "pipe.side[c]"] {
+            request(&graph(with(swept(json!({})), on_face(face))), &ok()).unwrap();
+        }
+
+        let mut closed = swept(json!({}));
+        closed[3]["entities"][1] = json!({ "id": "loop",
+            "circle": { "centre": ["0 mm", "0 mm"], "d": "4 mm" } });
+        for (features, field, says) in [
+            (
+                swept(json!({ "path": "ring" })),
+                "path",
+                "another sketch than the profile",
+            ),
+            (swept(json!({ "path": "plate" })), "path", "not a sketch"),
+            (closed, "path", "circle \"loop\", which is closed"),
+            (swept(json!({ "path": "pipe" })), "path", "comes later"),
+        ] {
+            let (feature, at, msg) = fails_at(features);
+            assert_eq!((feature.as_str(), at.as_str()), ("pipe", field), "{msg}");
+            assert!(msg.contains(says), "{msg:?} lacks {says:?}");
+        }
     }
 
     #[test]
