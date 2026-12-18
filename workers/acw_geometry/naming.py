@@ -26,16 +26,47 @@ from acw_geometry.errors import RebuildError
 Expect = Literal["one", "all"]
 
 
+class ShapeSet:
+    """Shapes told apart the way `IsSame` does it: by their geometry record
+    and location, not their orientation.
+
+    A shape's hash follows the same rule, so a lookup compares a shape only
+    with those that share its hash, where comparing it with every other took
+    time in proportion to the faces of the part (NF-02). Hashes only pick the
+    bucket: the order of `items` is the order shapes were added, so results
+    do not depend on them (NF-09).
+    """
+
+    def __init__(self, shapes: Iterable[TopoDS_Shape] = ()) -> None:
+        self._buckets: dict[int, list[TopoDS_Shape]] = {}
+        self.items: list[TopoDS_Shape] = []
+        for shape in shapes:
+            self.add(shape)
+
+    def find(self, shape: TopoDS_Shape) -> TopoDS_Shape | None:
+        """The member that is the same shape as `shape`, if any."""
+        for member in self._buckets.get(hash(shape), ()):
+            if member.IsSame(shape):
+                return member
+        return None
+
+    def add(self, shape: TopoDS_Shape) -> bool:
+        """Add `shape` unless the same shape is a member; whether it was."""
+        if self.find(shape) is not None:
+            return False
+        self._buckets.setdefault(hash(shape), []).append(shape)
+        self.items.append(shape)
+        return True
+
+
 def subshapes(shape: TopoDS_Shape, kind: TopAbs_ShapeEnum) -> list[TopoDS_Shape]:
     """Distinct sub-shapes of one kind, in the kernel's explorer order."""
-    found: list[TopoDS_Shape] = []
+    found = ShapeSet()
     explorer = TopExp_Explorer(shape, kind)
     while explorer.More():
-        current = explorer.Current()
-        if not any(current.IsSame(s) for s in found):
-            found.append(current)
+        found.add(explorer.Current())
         explorer.Next()
-    return found
+    return found.items
 
 
 def faces_of(shape: TopoDS_Shape) -> list[TopoDS_Face]:
@@ -50,30 +81,43 @@ def edges_of(shape: TopoDS_Shape) -> list[TopoDS_Edge]:
 
 def unique(shapes: Iterable[TopoDS_Shape]) -> list[TopoDS_Shape]:
     """The shapes without repeats, in their first order."""
-    out: list[TopoDS_Shape] = []
-    for shape in shapes:
-        if not any(shape.IsSame(s) for s in out):
-            out.append(shape)
-    return out
+    return ShapeSet(shapes).items
 
 
-def bound(shapes: Iterable[TopoDS_Shape], present: list[TopoDS_Face]) -> list[TopoDS_Face]:
+class FaceIndex:
+    """The distinct faces of a result, to look up by identity."""
+
+    def __init__(self, shape: TopoDS_Shape) -> None:
+        self._faces = ShapeSet(faces_of(shape))
+
+    def find(self, shape: TopoDS_Shape) -> TopoDS_Face | None:
+        """The result's own copy of `shape`, or None when it is no face of it."""
+        match = self._faces.find(shape)
+        return None if match is None else TopoDS.Face(match)
+
+
+def bound(shapes: Iterable[TopoDS_Shape], present: FaceIndex) -> list[TopoDS_Face]:
     """The result's own copy of each shape that is a face of the result.
 
     History answers with a face as the operation made it. Inside the solid
     the same face can be reversed, and only the solid's copy has the outward
     normal.
     """
-    out: list[TopoDS_Face] = []
+    kept = ShapeSet()
     for shape in shapes:
-        match = next((p for p in present if p.IsSame(shape)), None)
-        if match is not None and not any(match.IsSame(o) for o in out):
-            out.append(match)
-    return out
+        match = present.find(shape)
+        if match is not None:
+            kept.add(match)
+    return [TopoDS.Face(f) for f in kept.items]
 
 
 class History(Protocol):
     """What an operation says about one sub-shape of its input."""
+
+    # Whether a face still in the result was left alone. True for the
+    # kernel's own history: the kernel gives every face it changes a new
+    # identity. A history that moves names off faces it keeps says False.
+    keeps_present: bool
 
     def modified(self, shape: TopoDS_Shape) -> list[TopoDS_Shape]: ...
 
@@ -82,6 +126,8 @@ class History(Protocol):
 
 class BuilderHistory:
     """History from a `BRepBuilderAPI_MakeShape`: booleans, fillets, prisms."""
+
+    keeps_present = True
 
     def __init__(self, builder: object) -> None:
         self.builder = builder
@@ -95,6 +141,8 @@ class BuilderHistory:
 
 class ToolsHistory:
     """History from a `BRepTools_History`, as `UnifySameDomain` keeps it."""
+
+    keeps_present = True
 
     def __init__(self, history: BRepTools_History) -> None:
         self.history = history
@@ -129,11 +177,17 @@ class Names:
 
     def carry(self, history: History, result: TopoDS_Shape, feature: str) -> None:
         """Move every name to the faces its faces became in `result`."""
-        present = faces_of(result)
+        present = FaceIndex(result)
         carried: dict[str, list[TopoDS_Face]] = {}
         for name, faces in self.faces.items():
             images: list[TopoDS_Shape] = []
             for face in faces:
+                # Not asking the history about a face the operation left
+                # alone saves most of the time a rebuild spends on names
+                # (NF-02).
+                if history.keeps_present and present.find(face) is not None:
+                    images.append(face)
+                    continue
                 if history.removed(face):
                     continue
                 made = [m for m in history.modified(face) if m.ShapeType() == TopAbs_FACE]
@@ -149,7 +203,7 @@ class Names:
 
     def bind(self, result: TopoDS_Shape) -> None:
         """Point every name at the result's own copy of its faces."""
-        present = faces_of(result)
+        present = FaceIndex(result)
         bound_faces = {name: bound(faces, present) for name, faces in self.faces.items()}
         self.faces = {name: faces for name, faces in bound_faces.items() if faces}
 

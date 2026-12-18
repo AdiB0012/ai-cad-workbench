@@ -1,0 +1,20 @@
+schema_version = 1
+
+[parameters]
+corner_r = "5 mm"
+deck_l = "160 mm"
+deck_t = "4 mm"
+deck_w = "100 mm"
+pilot_d = "2.5 mm"
+pilot_depth = "5 mm"
+pitch = "25 mm"
+pocket_depth = "2 mm"
+pocket_l = "16 mm"
+pocket_w = "14 mm"
+rim = "0.5 mm"
+standoff_d = "7 mm"
+standoff_h = "6 mm"
+vent_d = "4 mm"
+vent_depth = "1.5 mm"
+vent_pitch = "10 mm"
+vents_n = "4"

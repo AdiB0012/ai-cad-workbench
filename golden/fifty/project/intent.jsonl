@@ -1,0 +1,7 @@
+{"at": "2026-12-18T00:00:00Z", "author": "user", "feature": "plate", "id": "d1", "part": "deck", "schema_version": 1, "text": "A deck plate for the electronics"}
+{"at": "2026-12-18T00:00:00Z", "author": "user", "feature": "corners", "id": "d2", "part": "deck", "schema_version": 1, "text": "Round corners"}
+{"at": "2026-12-18T00:00:00Z", "author": "user", "feature": "p0", "id": "d3", "part": "deck", "schema_version": 1, "text": "Twelve pockets that take the wiring"}
+{"at": "2026-12-18T00:00:00Z", "author": "user", "feature": "s0", "id": "d4", "part": "deck", "schema_version": 1, "text": "Six standoffs for the boards"}
+{"at": "2026-12-18T00:00:00Z", "author": "user", "feature": "pilot0", "id": "d5", "part": "deck", "schema_version": 1, "text": "A pilot hole in each standoff for a self-tapping screw"}
+{"at": "2026-12-18T00:00:00Z", "author": "user", "feature": "rims", "id": "d6", "part": "deck", "schema_version": 1, "text": "Break the standoff rims"}
+{"at": "2026-12-18T00:00:00Z", "author": "user", "feature": "vent", "id": "d7", "part": "deck", "schema_version": 1, "text": "Two rows of vents, one on each side"}
