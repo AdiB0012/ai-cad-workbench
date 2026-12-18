@@ -20,7 +20,7 @@ From R1, the schema in `schemas/` is generated from the Rust definition, and it 
 
 | Area | Change |
 | --- | --- |
-| 4.3 | A chamfer's `distance` lies on the edge's first face and `distance2` on its second. A fillet or chamfer follows the tangent chain of each named edge. A shell opens one or more faces, and its names stay on the outside of the part in both directions (owner decision, ACW-24). |
+| 4.3 | A chamfer's `distance` lies on the edge's first face and `distance2` on its second. A fillet or chamfer follows the tangent chain of each named edge. A shell opens one or more faces, and its names stay on the outside of the part in both directions (owner decision, ACW-24). A shell cannot open a face that meets a kept face smoothly. |
 
 ### Changes in version 0.2
 
@@ -140,7 +140,7 @@ A profile feature names its caps `start` and `end`. For the `normal` and `revers
 
 A fillet or chamfer blends each named edge together with the edges tangent to it, as the kernel does. Every new face along that chain takes the name of the edge reference, so a reference to the top edge of a box with rounded corners rounds the whole rim. Two references whose edges lie on one chain are refused with `INVALID_INPUT`.
 
-A shell with no opened face would give no hollow, so `open` names one face at least. A shell's names stay on the outside of the part. Inward, the faces the shell leaves alone keep their names, and the face offset from a face named `n` is `f.inner[n]`. Outward, `n` moves to the face offset from it, and the original face, now inside, becomes `f.inner[n]`.
+A shell with no opened face would give no hollow, so `open` names one face at least. A shell's names stay on the outside of the part. Inward, the faces the shell leaves alone keep their names, and the face offset from a face named `n` is `f.inner[n]`. Outward, `n` moves to the face offset from it, and the original face, now inside, becomes `f.inner[n]`. The kernel cannot open a face that meets a kept face smoothly, as a rim rounded before the shell does. The rebuild then stops with `KERNEL_FAILED` and names both faces. Round such a rim after the shell.
 
 List entries that make faces carry ids: a hole's points, and a fillet's or chamfer's edge references. Names use these ids, never positions in a list. Deleting an entry therefore leaves the other names alone, and a reference to the deleted entry is `REF_NOT_FOUND`.
 

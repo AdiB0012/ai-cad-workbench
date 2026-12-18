@@ -309,6 +309,14 @@ def shared_edges(lookup: Callable[[str], list[TopoDS_Face]], pair: list[str], ex
     return shared, faces_a, reference
 
 
+def _normal_at(edge: TopoDS_Edge, face: TopoDS_Face, t: float) -> gp_Vec:
+    """The outward normal of `face` at parameter `t` of one of its edges."""
+    uv = BRepAdaptor_Curve2d(edge, face).Value(t)
+    point, vec = gp_Pnt(), gp_Vec()
+    BRepGProp_Face(face).Normal(uv.X(), uv.Y(), point, vec)
+    return vec
+
+
 def _edge_axis(replay: Replay, spec: dict[str, Any], fid: str) -> gp_Ax1:
     """The axis along the straight edge two named faces share.
 
@@ -336,10 +344,7 @@ def _edge_axis(replay: Replay, spec: dict[str, Any], fid: str) -> gp_Ax1:
 
     def normal(face_list: list[TopoDS_Face]) -> gp_Vec:
         face = next(f for f in face_list if any(edge.IsSame(e) for e in edges_of(f)))
-        uv = BRepAdaptor_Curve2d(edge, face).Value(t)
-        point, vec = gp_Pnt(), gp_Vec()
-        BRepGProp_Face(face).Normal(uv.X(), uv.Y(), point, vec)
-        return vec
+        return _normal_at(edge, face, t)
 
     sense = normal(faces_a).Crossed(normal(faces_b))
     if sense.Magnitude() < 1e-9:
@@ -509,6 +514,12 @@ def _blend(replay: Replay, f: dict[str, Any], kind: str) -> None:
     faces the blend trims keep their names (Appendix B, 4.3 and 5.1).
     """
     fid = f["id"]
+    ids = [ref["id"] for ref in f["edges"]]
+    repeated = sorted({rid for rid in ids if ids.count(rid) > 1})
+    if repeated:
+        # Names use the ids, so one id on two entries names two blends.
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"edge reference id {repeated[0]!r} is used twice; ids are unique")
     body = replay.body(f.get("body", "main"), fid)
     builder: Any
     if kind == "fillet":
@@ -583,6 +594,32 @@ def do_chamfer(replay: Replay, f: dict[str, Any]) -> None:
     _blend(replay, f, "chamfer")
 
 
+# Two faces whose normals differ by less than this along their shared edge
+# meet smoothly (rad).
+SMOOTH_RAD = 1e-6
+
+
+def _smooth_join(shape: TopoDS_Shape,
+                 opened: list[TopoDS_Face]) -> tuple[TopoDS_Face, TopoDS_Face] | None:
+    """An opened face and a kept face that meet smoothly along an edge."""
+    faces = faces_of(shape)
+    for face in opened:
+        for edge in edges_of(face):
+            curve = BRepAdaptor_Curve(edge, face)
+            t = (curve.FirstParameter() + curve.LastParameter()) / 2
+            n_open = _normal_at(edge, face, t)
+            for other in faces:
+                if other.IsSame(face) or any(other.IsSame(o) for o in opened):
+                    continue
+                if not any(edge.IsSame(e) for e in edges_of(other)):
+                    continue
+                n_kept = _normal_at(edge, other, t)
+                if (n_open.Magnitude() > 0 and n_kept.Magnitude() > 0
+                        and n_open.Angle(n_kept) < SMOOTH_RAD):
+                    return face, other
+    return None
+
+
 def _offsets(builder: BRepOffsetAPI_MakeThickSolid, face: TopoDS_Shape) -> list[TopoDS_Shape]:
     """The faces a shell offset from `face`: none for an opened face."""
     return [g for g in builder.Generated(face) if g.ShapeType() == TopAbs_FACE]
@@ -650,6 +687,16 @@ def do_shell(replay: Replay, f: dict[str, Any]) -> None:
     before, after = _volume(body.shape), _volume(result)
     unchanged = math.isclose(after, before, rel_tol=1e-9)
     if not bound(unique(offsets), present) or unchanged or (not outward and after > before):
+        smooth = _smooth_join(body.shape, opened)
+        if smooth is not None:
+            # The kernel's offset cannot open a face that runs smoothly
+            # into a face it keeps; no join type or wall helps.
+            name_a, name_b = (", ".join(body.names.names_of(x)) or "an unnamed face"
+                              for x in smooth)
+            raise RebuildError(
+                "KERNEL_FAILED", fid,
+                f"the kernel cannot open {name_a!r}: it meets {name_b!r} smoothly, as a "
+                "rounded rim does; round that edge after the shell")
         raise RebuildError("KERNEL_FAILED", fid,
                            "the shell made no wall; a thinner wall may fit")
     history: Any

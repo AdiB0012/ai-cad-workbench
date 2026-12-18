@@ -237,3 +237,24 @@ def test_a_wall_too_thick_for_the_body_fails_in_the_kernel(thickness_mm: float) 
     stopped = stops(part(*plate(), shell("hollow", ["plate.end"], thickness_mm)))
     assert (stopped.code, stopped.feature) == ("KERNEL_FAILED", "hollow")
     assert "a thinner wall may fit" in stopped.detail
+
+
+def test_one_edge_reference_id_twice_is_refused() -> None:
+    stopped = stops(part(*plate(), fillet("round", [edge("e", FRONT), edge("e", BACK)], 1.0)))
+    assert stopped.code == "INVALID_INPUT"
+    assert "edge reference id 'e' is used twice" in stopped.detail
+
+
+def test_a_shell_cannot_open_a_face_with_a_rounded_rim() -> None:
+    # The kernel's offset cannot open a face that runs smoothly into a face
+    # it keeps; the error says so instead of asking for a thinner wall.
+    stopped = stops(part(*plate(), fillet("round", [edge("e", FRONT)], 2.0),
+                         shell("hollow", ["plate.end"], 1.0)))
+    assert stopped.code == "KERNEL_FAILED"
+    assert stopped.feature == "hollow"
+    assert "cannot open 'plate.end': it meets 'round.face, round.face[e]' smoothly" in stopped.detail
+    assert "round that edge after the shell" in stopped.detail
+    # Rounding the rim after the shell works.
+    body = main(rebuild_part(part(*plate(), shell("hollow", ["plate.end"], 2.0),
+                                  fillet("round", [edge("e", FRONT)], 0.5))))
+    assert body["names"]["round.face[e]"] == 1
