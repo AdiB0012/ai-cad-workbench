@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { boxMesh } from '../core/mock-mesh';
-import { MeshError, edgeSegments, parseMesh } from './mesh';
+import { MeshError, edgeSegments, parseMesh, segmentEdges } from './mesh';
 
 /** A plate with a hole, 60 × 40 × 6 mm, as the geometry worker wrote it. */
 function workerPlate(): ArrayBuffer {
@@ -107,6 +107,19 @@ describe('faceOf', () => {
       for (let t = plate.faceStart[f]!; t < plate.faceStart[f + 1]!; t += 1) {
         expect(faceOf(plate.faceStart, t)).toBe(f);
       }
+    }
+  });
+});
+
+describe('segmentEdges', () => {
+  it('names the edge of each segment, seams left out as edgeSegments leaves them', () => {
+    const box = parseMesh(boxMesh([0, 0, 0], [1, 1, 1]));
+    expect(Array.from(segmentEdges(box))).toEqual([...Array(12).keys()]);
+    const plate = parseMesh(workerPlate());
+    const owners = segmentEdges(plate);
+    expect(owners.length * 6).toBe(edgeSegments(plate).length);
+    for (const edge of owners) {
+      expect(plate.edgeFaces[2 * edge]).not.toBe(plate.edgeFaces[2 * edge + 1]);
     }
   });
 });

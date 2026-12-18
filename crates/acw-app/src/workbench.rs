@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use acw_store::{Opened, Opening, Project, Recovery, Session};
+
+use crate::selection::{Selected, Target};
 use acw_tools::spec::Effect;
 use acw_tools::{
     Actor, CommandPath, CoreExecutor, Envelope, FileActionLog, Geometry, NoWorker, Registry,
@@ -37,6 +39,9 @@ pub struct Slices {
     pub recovery: Option<RecoveryView>,
     /// What the viewport shows of each part, in the model's order (F-109).
     pub meshes: Vec<PartMesh>,
+    /// The faces, edges and parts the user picked, as named references
+    /// (F-110).
+    pub selection: Vec<Selected>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -383,6 +388,8 @@ pub struct Workbench {
     /// The rebuilds let go of because their mesh files were gone from the
     /// cache, by key: each is made again once.
     remade: BTreeSet<String>,
+    /// What the user selected (F-110). It belongs to the open project.
+    selection: Vec<Selected>,
 }
 
 impl Default for Workbench {
@@ -403,6 +410,7 @@ impl Workbench {
             geometry: Arc::new(|_: &Path| Box::new(NoWorker)),
             view: Vec::new(),
             remade: BTreeSet::new(),
+            selection: Vec::new(),
         }
     }
 
@@ -459,6 +467,7 @@ impl Workbench {
         // what the last one showed.
         self.view.clear();
         self.remade.clear();
+        self.selection.clear();
         self.phase = match opening {
             Opening::Ready(opened) => {
                 let geometry = (self.geometry)(opened.session.project().root());
@@ -545,6 +554,7 @@ impl Workbench {
         self.save_error = None;
         self.view.clear();
         self.remade.clear();
+        self.selection.clear();
         Ok(())
     }
 
@@ -661,6 +671,27 @@ impl Workbench {
         Ok(path.read(request, log).into())
     }
 
+    /// Select what `target` names, in place of the selection, or, with
+    /// `add`, as well: a thing already selected is then taken out (F-110).
+    pub fn select(&mut self, target: &Target, add: bool) -> Result<(), Failure> {
+        self.open_mut()?;
+        let meshes: Vec<PartMesh> = self.view.iter().map(|v| v.mesh.clone()).collect();
+        let selected = crate::selection::resolve(target, &meshes)?;
+        if !add {
+            self.selection = vec![selected];
+        } else if let Some(at) = self.selection.iter().position(|s| *s == selected) {
+            self.selection.remove(at);
+        } else {
+            self.selection.push(selected);
+        }
+        Ok(())
+    }
+
+    /// Select nothing.
+    pub fn clear_selection(&mut self) {
+        self.selection.clear();
+    }
+
     /// A hand edit of one parameter, as the parameter table makes it
     /// (F-107). Tests use it to put edits in the history.
     #[cfg(test)]
@@ -722,6 +753,7 @@ impl Workbench {
                         save_error: self.save_error.clone(),
                     }),
                     meshes: self.view.iter().map(|v| v.mesh.clone()).collect(),
+                    selection: self.selection.clone(),
                     parts: state
                         .part_ids()
                         .map(|id| PartView {
@@ -755,6 +787,10 @@ impl Workbench {
     /// can change the state too, such as a recovery that could not replay.
     pub fn publish(&mut self) -> Option<Patch> {
         self.update_view(None);
+        // A selection lasts while the model has its names (F-106).
+        let meshes: Vec<PartMesh> = self.view.iter().map(|v| v.mesh.clone()).collect();
+        self.selection
+            .retain(|selected| crate::selection::still_there(selected, &meshes));
         let now = self.slices();
         let patch = diff(&self.shown, &now)?;
         let base = self.revision;
@@ -1184,6 +1220,79 @@ mod tests {
         assert!(!wb.view_waiting());
         assert!(wb.publish().is_none());
         assert_eq!(geometry.rebuilds(), 2);
+    }
+
+    #[test]
+    fn a_click_selects_named_faces_edges_and_parts_which_outlive_an_edit() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        assert!(wb.build_view());
+        wb.publish();
+        let handle = mesh_of(&wb).bodies[0].handle.clone();
+        let face = Target::Face {
+            handle: handle.clone(),
+            face: 1,
+        };
+        wb.select(&face, false).unwrap();
+        let edge = Target::Edge {
+            handle: handle.clone(),
+            faces: [0, 1],
+        };
+        wb.select(&edge, true).unwrap();
+        wb.select(
+            &Target::Part {
+                part: "plate".into(),
+            },
+            true,
+        )
+        .unwrap();
+        wb.publish();
+        let selection = wb.snapshot().slices.selection;
+        let json = serde_json::to_value(&selection).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!([
+                { "part": "plate", "kind": "face", "reference": { "face": "body.side[c]" } },
+                { "part": "plate", "kind": "edge", "reference": { "edge": ["body.end", "body.side[c]"] } },
+                { "part": "plate", "kind": "part", "reference": null }
+            ])
+        );
+        // Shift+click on a selected thing takes it out; a plain click starts again.
+        wb.select(&edge, true).unwrap();
+        wb.publish();
+        assert_eq!(wb.snapshot().slices.selection.len(), 2);
+        // An edit gives a new mesh; the names, and so the selection, stay.
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        while wb.build_view() {}
+        wb.publish();
+        assert_ne!(mesh_of(&wb).bodies[0].handle, handle);
+        assert_eq!(wb.snapshot().slices.selection.len(), 2);
+        // The old mesh's click comes too late.
+        assert_eq!(wb.select(&face, false).unwrap_err().code, "not_shown");
+        wb.clear_selection();
+        wb.publish();
+        assert!(wb.snapshot().slices.selection.is_empty());
+        wb.select(
+            &Target::Part {
+                part: "plate".into(),
+            },
+            false,
+        )
+        .unwrap();
+        wb.close().unwrap();
+        wb.publish();
+        assert!(wb.snapshot().slices.selection.is_empty());
+        assert_eq!(
+            wb.select(
+                &Target::Part {
+                    part: "plate".into()
+                },
+                false
+            )
+            .unwrap_err()
+            .code,
+            "no_project"
+        );
     }
 
     #[test]

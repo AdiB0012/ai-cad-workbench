@@ -10,6 +10,7 @@ pub mod commands;
 mod error;
 pub mod geometry;
 pub mod mesh;
+pub mod selection;
 pub mod startup;
 pub mod workbench;
 
@@ -111,6 +112,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::edit_call,
             commands::edit_preview,
             commands::read_call,
+            commands::selection_set,
+            commands::selection_clear,
         ])
         .setup(move |app| {
             if let Some((clock, timeout)) = watchdog {

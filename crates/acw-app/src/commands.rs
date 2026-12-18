@@ -16,6 +16,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::Shell;
 use crate::clock;
+use crate::selection::Target;
 use crate::startup::SmokeReport;
 use crate::workbench::{Applied, EditResult, Failure, MakeGeometry, Snapshot, Workbench};
 
@@ -437,6 +438,32 @@ pub async fn read_call<R: Runtime>(
     .await
     .map_err(|err| Failure::new("io", err.to_string()))?
     .map(|(result, _)| result)
+}
+
+/// Selects a face, an edge or a part (F-110): `target` names what the
+/// window clicked, and the core turns it into named references. With
+/// `add`, it joins the selection, or leaves it when it was there.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn selection_set<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    target: Target,
+    add: bool,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.select(&target, add)).await
+}
+
+/// Selects nothing.
+#[tauri::command]
+pub async fn selection_clear<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, |wb, _| {
+        wb.clear_selection();
+        Ok(())
+    })
+    .await
 }
 
 /// Prints one JSON line. A Windows GUI build may have no standard output;

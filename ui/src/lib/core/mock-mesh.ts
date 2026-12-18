@@ -2,7 +2,7 @@
 // worker uses (docs/architecture.md, "Caches and meshes"). The app never
 // runs this; the real meshes come from the worker.
 import { brokenInput, resolve } from './mock-model';
-import type { EditResult, InputValue, ParameterView, PartMesh, PartView } from './types';
+import type { EditResult, Failure, InputValue, ParameterView, PartMesh, PartView, SelectTarget, Selected } from './types';
 
 type Vec3 = [number, number, number];
 
@@ -236,4 +236,60 @@ export function mockMeasure(input: unknown, boxes: Map<string, MockBox>): EditRe
     default:
       return refuse('INVALID_INPUT', `the mocked core does not measure ${String(args.what)}`);
   }
+}
+
+/** The name for a face of a body whose faces carry `names`, as the core picks it: one only it carries, else its first. */
+function nameOf(names: string[][], face: number): { name: string; own: boolean } | null {
+  const counts = new Map<string, number>();
+  for (const list of names) {
+    for (const name of new Set(list)) {
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  }
+  const mine = names[face] ?? [];
+  const own = mine.find((name) => counts.get(name) === 1);
+  if (own) {
+    return { name: own, own: true };
+  }
+  return mine[0] ? { name: mine[0], own: false } : null;
+}
+
+/** What `target` selects, named as the core names it (F-110), or the failure the core answers. */
+export function mockSelect(target: SelectTarget, meshes: PartMesh[]): Selected | Failure {
+  const gone: Failure = { code: 'not_shown', detail: 'the view changed before the click arrived; click again' };
+  const unnamed: Failure = { code: 'no_name', detail: 'that face has no name, so it cannot be selected' };
+  if ('part' in target) {
+    return meshes.some((m) => m.part === target.part.part)
+      ? { part: target.part.part, kind: 'part', reference: null }
+      : gone;
+  }
+  const handle = 'face' in target ? target.face.handle : target.edge.handle;
+  for (const part of meshes) {
+    const body = part.bodies.find((b) => b.handle === handle);
+    if (!body) {
+      continue;
+    }
+    if ('face' in target) {
+      const named = nameOf(body.faces, target.face.face);
+      if (!named) return unnamed;
+      return {
+        part: part.part,
+        kind: 'face',
+        reference: named.own ? { face: named.name } : { face: named.name, expect: 'all' },
+      };
+    }
+    const [a, b] = target.edge.faces.map((f) => nameOf(body.faces, f));
+    if (!a || !b) return unnamed;
+    return { part: part.part, kind: 'edge', reference: { edge: [a.name, b.name] } };
+  }
+  return gone;
+}
+
+/** Whether `selected` still names something the meshes show, as the core decides it. */
+export function stillSelected(selected: Selected, meshes: PartMesh[]): boolean {
+  const part = meshes.find((m) => m.part === selected.part);
+  if (!part) return false;
+  if (selected.kind === 'part' || part.state !== 'ready' || !selected.reference) return true;
+  const names = 'face' in selected.reference ? [selected.reference.face] : selected.reference.edge;
+  return names.every((name) => part.bodies.some((b) => b.faces.some((list) => list.includes(name))));
 }

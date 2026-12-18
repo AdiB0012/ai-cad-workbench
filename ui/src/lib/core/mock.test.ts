@@ -186,4 +186,27 @@ describe('mocked core', () => {
     await core.invoke('project_close');
     expect((await core.invoke('project_snapshot')).slices.meshes).toEqual([]);
   });
+
+  it('names what a click selects, as the core does, and keeps it while the names last', async () => {
+    const core = createMockCore();
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    const handle = (await core.invoke('project_snapshot')).slices.meshes[0]?.bodies[0]?.handle ?? '';
+    await core.invoke('selection_set', { target: { face: { handle, face: 1 } }, add: false });
+    await core.invoke('selection_set', { target: { edge: { handle, faces: [1, 2] } }, add: true });
+    await core.invoke('selection_set', { target: { part: { part: 'spur_gear' } }, add: true });
+    const selected = (await core.invoke('project_snapshot')).slices.selection;
+    expect(selected).toEqual([
+      { part: 'motor_mount', kind: 'face', reference: { face: 'base.end' } },
+      { part: 'motor_mount', kind: 'edge', reference: { edge: ['base.end', 'base.side[front]'] } },
+      { part: 'spur_gear', kind: 'part', reference: null },
+    ]);
+    // Adding what is there takes it out.
+    await core.invoke('selection_set', { target: { part: { part: 'spur_gear' } }, add: true });
+    expect((await core.invoke('project_snapshot')).slices.selection).toHaveLength(2);
+    await expect(
+      core.invoke('selection_set', { target: { face: { handle: 'gone', face: 0 } }, add: false }),
+    ).rejects.toMatchObject({ code: 'not_shown' });
+    await core.invoke('selection_clear');
+    expect((await core.invoke('project_snapshot')).slices.selection).toEqual([]);
+  });
 });

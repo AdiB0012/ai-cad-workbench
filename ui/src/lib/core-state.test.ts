@@ -3,7 +3,7 @@ import { createMockCore } from './core/mock';
 import type { CommandName, Core, Patch, Slices, Snapshot } from './core/types';
 import { CoreState } from './core-state.svelte';
 
-const EMPTY: Slices = { project: null, parts: [], parameters: [], history: { undo: [], redo: [] }, recovery: null, meshes: [] };
+const EMPTY: Slices = { project: null, parts: [], parameters: [], history: { undo: [], redo: [] }, recovery: null, meshes: [], selection: [] };
 
 function project(name: string, revision = 0): Slices['project'] {
   return { name, folder: `/projects/${name}`, revision, saved: true, save_error: null };

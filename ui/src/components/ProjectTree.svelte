@@ -67,7 +67,15 @@
         <ul class="parts">
           {#each core.parts as part (part.id)}
             <li>
-              <span class="part">{part.id}</span>
+              <button
+                type="button"
+                class="part"
+                title={t('selection.selectPart', { part: part.id })}
+                aria-pressed={core.selectedRefs.some((s) => s.kind === 'part' && s.part === part.id)}
+                onclick={(event) => void core.selectTarget({ part: { part: part.id } }, event.shiftKey)}
+              >
+                {part.id}
+              </button>
               {#if part.features.length > 0}
                 {@const ids = part.features.map((f) => f.id)}
                 <ul class="features" role="listbox" aria-label={t('project.featuresOf', { part: part.id })}>
@@ -139,7 +147,16 @@
     padding: 3px 0;
   }
   .part {
+    font: inherit;
     font-weight: 500;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  .part[aria-pressed='true'] {
+    color: var(--accent);
   }
   .features {
     margin: 2px 0 0 6px;

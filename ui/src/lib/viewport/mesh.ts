@@ -112,3 +112,21 @@ export function edgeSegments(mesh: ParsedMesh): Float32Array {
   }
   return out;
 }
+
+/**
+ * The edge each segment of {@link edgeSegments} belongs to, in the same
+ * order: a picked line segment names its edge, and so its two faces.
+ */
+export function segmentEdges(mesh: ParsedMesh): Uint32Array {
+  const edges = mesh.edgeStart.length - 1;
+  const out: number[] = [];
+  for (let i = 0; i < edges; i += 1) {
+    if (mesh.edgeFaces[2 * i] === mesh.edgeFaces[2 * i + 1]) {
+      continue;
+    }
+    for (let k = mesh.edgeStart[i]!; k + 1 < mesh.edgeStart[i + 1]!; k += 1) {
+      out.push(i);
+    }
+  }
+  return Uint32Array.from(out);
+}

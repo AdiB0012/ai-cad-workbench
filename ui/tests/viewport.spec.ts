@@ -253,3 +253,72 @@ test('the view tools speak German', async ({ page }) => {
   await expect(panel.getByRole('slider', { name: 'Schnitt bei' })).toHaveAttribute('aria-valuetext', '4.00 mm');
   await expect(page.getByRole('button', { name: 'Transparenz' })).toBeVisible();
 });
+
+test('a click selects a face or an edge as a named reference, and a part from the tree', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
+  await expect(page.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
+  const selection = page.getByRole('region', { name: 'Selection' });
+
+  // The motor mount is 60 × 40 × 4 mm, at x 0 to 60.
+  await clickAt(page, [30, 0, 4]);
+  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end']);
+  await expect(canvas(page)).toHaveAttribute('data-marked', '1');
+  const sent = await page.evaluate(
+    () => window.__acwMockCore?.calls.filter((c) => c.command === 'selection_set').map((c) => c.args) ?? [],
+  );
+  expect(sent).toEqual([{ target: { face: { handle: expect.stringMatching(/^[0-9a-f]{64}$/), face: 1 } }, add: false }]);
+
+  // Shift adds; the core names each.
+  await canvas(page).click({
+    position: await page.evaluate(() => {
+      const [x, y] = window.__acwScene?.screenPoint([30, -20, 2]) ?? [0, 0];
+      return { x, y };
+    }),
+    modifiers: ['Shift'],
+  });
+  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end', 'motor_mount: base.side[front]']);
+  await expect(canvas(page)).toHaveAttribute('data-marked', '2');
+
+  // On an edge, the edge: it lies between the top and the front.
+  await clickAt(page, [30, -20, 4]);
+  await expect(selection.getByRole('listitem')).toHaveText([
+    'motor_mount: the edge between base.end and base.side[front]',
+  ]);
+
+  // The names outlive an edit of the part.
+  const expression = page
+    .getByRole('complementary', { name: 'Project', exact: true })
+    .getByRole('textbox', { name: 'Expression of base_t' });
+  const before = await handles(page);
+  await expression.fill('6 mm');
+  await expression.press('Enter');
+  await expect.poll(() => handles(page)).not.toEqual(before);
+  await expect(selection.getByRole('listitem')).toHaveText([
+    'motor_mount: the edge between base.end and base.side[front]',
+  ]);
+  await expect(canvas(page)).toHaveAttribute('data-marked', '1');
+
+  // A part from the tree; Escape clears; a click beside the model too.
+  const partButton = page.getByRole('button', { name: 'spur_gear', exact: true });
+  await partButton.click();
+  await expect(selection.getByRole('listitem')).toHaveText(['spur_gear (the whole part)']);
+  await expect(partButton).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('main').click({ position: { x: 600, y: 120 } });
+  await expect(selection).toHaveCount(0);
+  await clickAt(page, [30, 0, 6]);
+  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end']);
+  await page.keyboard.press('Escape');
+  await expect(selection).toHaveCount(0);
+  await expect(canvas(page)).toHaveAttribute('data-marked', '0');
+
+  // Measuring hides the selection; Select brings it back.
+  await clickAt(page, [30, 0, 6]);
+  await page.getByRole('button', { name: 'Measure' }).click();
+  await expect(selection).toHaveCount(0);
+  await expect(canvas(page)).toHaveAttribute('data-marked', '0');
+  await page.getByRole('button', { name: 'Select' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-marked', '1');
+  expect(errors).toEqual([]);
+});

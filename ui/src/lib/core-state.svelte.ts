@@ -14,6 +14,8 @@ import type {
   PartMesh,
   PartView,
   Patch,
+  SelectTarget,
+  Selected,
   ProjectInfo,
   RecoveryView,
   Slices,
@@ -48,6 +50,12 @@ export class CoreState {
   recovery = $state<RecoveryView | null>(null);
   /** What the viewport draws: each part's meshes, or why it has none (F-109). */
   meshes = $state<PartMesh[]>([]);
+  /**
+   * The faces, edges and parts the user selected, as the core named them
+   * (F-110): the core's selection slice. Not the picked feature above,
+   * which only says what the properties panel shows.
+   */
+  selectedRefs = $state<Selected[]>([]);
   /** Commands sent and not answered yet. */
   pending = $state(0);
   /** The last command that failed, until the next one works or the user dismisses it. */
@@ -141,6 +149,7 @@ export class CoreState {
     if (set.history !== undefined) this.history = set.history;
     if (set.recovery !== undefined) this.recovery = set.recovery;
     if (set.meshes !== undefined) this.meshes = set.meshes;
+    if (set.selection !== undefined) this.selectedRefs = set.selection;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -290,6 +299,16 @@ export class CoreState {
         return null;
       }
     });
+  }
+
+  /** Selects what the window clicked; with `add`, it joins the selection or leaves it (F-110). */
+  selectTarget(target: SelectTarget, add: boolean): Promise<boolean> {
+    return this.run('selection_set', { target, add });
+  }
+
+  /** Selects nothing. */
+  clearSelection(): Promise<boolean> {
+    return this.run('selection_clear');
   }
 
   /**
