@@ -240,11 +240,11 @@ pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<MakeGeometr
         let _entered = runtime.enter();
         Arc::new(Supervisor::new([worker_spec(python, log)]))
     };
-    Ok(Arc::new(move || {
-        Box::new(WorkerGeometry::new(
-            Arc::clone(&supervisor),
-            runtime.clone(),
-        ))
+    Ok(Arc::new(move |root: &Path| {
+        Box::new(
+            WorkerGeometry::new(Arc::clone(&supervisor), runtime.clone())
+                .with_meshes(acw_store::layout::mesh_dir(root)),
+        )
     }))
 }
 
@@ -257,6 +257,8 @@ pub const REBUILD: &str = "rebuild_part";
 pub struct WorkerGeometry {
     supervisor: Arc<Supervisor>,
     runtime: tokio::runtime::Handle,
+    /// The project's `.cache/mesh/` folder, as text for the request.
+    meshes: Option<String>,
 }
 
 impl WorkerGeometry {
@@ -264,7 +266,18 @@ impl WorkerGeometry {
         Self {
             supervisor,
             runtime,
+            meshes: None,
         }
+    }
+
+    /// Have the worker write each rebuilt body's display mesh to `folder`,
+    /// the project's `.cache/mesh/` (rebuild pipeline, step 6; AD-05). A
+    /// folder whose path is not Unicode cannot travel in JSON: the parts
+    /// still rebuild, without meshes.
+    #[must_use]
+    pub fn with_meshes(mut self, folder: PathBuf) -> Self {
+        self.meshes = folder.to_str().map(str::to_owned);
+        self
     }
 
     fn call(&self, request: Value, retry: bool) -> Result<Value, WorkerError> {
@@ -283,7 +296,7 @@ impl Geometry for WorkerGeometry {
     /// A call that crashed or ran out of time is tried once more on a fresh
     /// worker. A second crash is found at its feature (see [`crashed_at`]).
     fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
-        match self.call(request.clone(), true) {
+        match self.call(with_meshes(request, self.meshes.as_deref()), true) {
             Ok(result) => Ok(result),
             Err(err @ (WorkerError::Crashed { .. } | WorkerError::Protocol { .. })) => {
                 Err(crashed_at(request, &err, |prefix| self.call(prefix, false)))
@@ -291,6 +304,17 @@ impl Geometry for WorkerGeometry {
             Err(err) => Err(tool_error(&err)),
         }
     }
+}
+
+/// `request` with the folder its meshes go to. The search for a crashed
+/// feature replays shorter requests without it, so no mesh of a part cut
+/// short lands in the cache.
+pub fn with_meshes(request: &Value, folder: Option<&str>) -> Value {
+    let mut out = request.clone();
+    if let (Some(folder), Some(fields)) = (folder, out.as_object_mut()) {
+        fields.insert("mesh_dir".into(), Value::from(folder));
+    }
+    out
 }
 
 /// The tool error for a worker's failure (architecture, "Error codes"). A
@@ -712,6 +736,21 @@ mod tests {
         assert_eq!(err.code, ErrorCode::KernelFailed);
         assert_eq!(err.feature.as_deref(), Some("bad"));
         assert_eq!(err.reference.as_deref(), Some("plate.end"));
+    }
+
+    #[test]
+    fn meshes_go_to_the_project_s_cache_folder() {
+        let folder = Path::new("proj").join(".cache").join("mesh");
+        let mut geometry = fake_geometry().with_meshes(folder.clone());
+        let built = geometry.rebuild_part(&part(&["outline"])).unwrap();
+        assert_eq!(built["mesh_dir"], folder.to_str().unwrap());
+        // Without a folder, the worker writes no mesh.
+        let built = fake_geometry().rebuild_part(&part(&["outline"])).unwrap();
+        assert!(built.get("mesh_dir").is_none(), "{built}");
+        // The request is left as it was when there is no folder to add.
+        let request = part(&["outline"]);
+        assert_eq!(with_meshes(&request, None), request);
+        assert_eq!(with_meshes(&json!([1]), Some("x")), json!([1]));
     }
 
     #[test]

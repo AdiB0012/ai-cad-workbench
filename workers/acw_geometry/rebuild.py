@@ -75,6 +75,8 @@ from OCP.TopAbs import (
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
 from acw_geometry.errors import RebuildError
+from acw_geometry.cache import mesh_folder
+from acw_geometry.mesh import tessellate, write
 from acw_geometry.naming import (
     BuilderHistory,
     Expect,
@@ -1180,11 +1182,20 @@ def replay(params: dict[str, Any]) -> tuple[Replay, list[dict[str, Any]]]:
 
 
 def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
-    """Replay the features of `params` and describe the result."""
+    """Replay the features of `params` and describe the result. With a
+    `mesh_dir`, each body's display mesh is written there and the body gains
+    its handle and the names of its faces in the mesh's order."""
+    folder = mesh_folder(params["mesh_dir"]) if params.get("mesh_dir") is not None else None
     state, features = replay(params)
-    bodies = {
-        name: {**measure(body.shape), "names": body.names.counts()}
-        for name, body in sorted(state.bodies.items())
-    }
+    bodies = {}
+    for name, body in sorted(state.bodies.items()):
+        bodies[name] = {**measure(body.shape), "names": body.names.counts()}
+        if folder is not None:
+            mesh = tessellate(body.shape)
+            bodies[name]["mesh"] = {
+                "handle": write(mesh, folder),
+                "triangles": mesh.triangles,
+                "faces": [body.names.names_of(face) for face in mesh.faces],
+            }
     return {"part": params["part"], "bodies": bodies, "features": features,
             "references": list(state.references.values())}

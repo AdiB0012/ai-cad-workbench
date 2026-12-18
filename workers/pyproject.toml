@@ -5,6 +5,8 @@ description = "Worker processes of the AI CAD Workbench: the geometry worker in 
 requires-python = "==3.12.*"
 dependencies = [
     "build123d==0.13.0",
+    # Packs display meshes (mesh.py). Already in the runtime through build123d.
+    "numpy==2.5.5",
 ]
 
 [dependency-groups]

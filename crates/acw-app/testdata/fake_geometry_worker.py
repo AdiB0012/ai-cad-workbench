@@ -14,7 +14,8 @@ MODE:
 In every mode, `rebuild_part` replays nothing but answers as the worker
 does: it dies without an answer at a feature named `boom`, as the kernel
 can crash, and stops at a feature named `bad` with the error the worker
-sends for a kernel failure. Otherwise it describes an empty body.
+sends for a kernel failure. Otherwise it describes an empty body, and
+echoes the request's `mesh_dir`, if any, so a test sees where meshes go.
 """
 
 from __future__ import annotations
@@ -76,8 +77,10 @@ def rebuild(message: dict[str, Any]) -> dict[str, Any]:
                                        "message": "the fillet failed in the kernel",
                                        "reference": "plate.end"}}}
         made.append({"id": feature["id"], "faces_made": []})
-    return {"jsonrpc": "2.0", "id": message["id"],
-            "result": {"part": params["part"], "bodies": {}, "features": made}}
+    result = {"part": params["part"], "bodies": {}, "features": made}
+    if "mesh_dir" in params:
+        result["mesh_dir"] = params["mesh_dir"]
+    return {"jsonrpc": "2.0", "id": message["id"], "result": result}
 
 
 def main() -> int:

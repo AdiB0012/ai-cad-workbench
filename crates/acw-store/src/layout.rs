@@ -15,6 +15,9 @@ pub const EXPORTS: &str = "exports";
 pub const ACW: &str = ".acw";
 /// Meshes, solids and renders. Safe to delete. Not versioned.
 pub const CACHE: &str = ".cache";
+/// Inside `.cache/`: display meshes, each named after the SHA-256 of its
+/// bytes (architecture, "Caches and meshes"; AD-05).
+pub const MESH: &str = "mesh";
 /// Inside `.acw/`: copies of files taken before a migration rewrote them.
 pub const BACKUP: &str = "backup";
 
@@ -33,6 +36,11 @@ pub const GITIGNORE_TEXT: &str = "\
 /// The file that holds a part's feature graph: `parts/<part>.feat.json`.
 pub fn part_file(part: &str) -> String {
     format!("{PARTS}/{part}.feat.json")
+}
+
+/// The folder the geometry worker writes a project's meshes to.
+pub fn mesh_dir(root: &std::path::Path) -> std::path::PathBuf {
+    root.join(CACHE).join(MESH)
 }
 
 /// The longest part id. It becomes a file name, and the whole path must stay

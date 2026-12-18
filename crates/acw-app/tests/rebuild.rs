@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 use acw_app::geometry::{WorkerGeometry, worker_spec};
 use acw_core::Transactions;
 use acw_core::transaction::NoJournal;
-use acw_store::Project;
 use acw_store::session::load_state;
+use acw_store::{Project, layout};
 use acw_tools::{
     CommandPath, CoreExecutor, Envelope, ErrorCode, MemoryLog, Registry, Request, Sinks,
 };
@@ -52,7 +52,8 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// The golden project `name` with the real worker behind its gate.
+/// The golden project `name` with the real worker behind its gate, which
+/// writes meshes to the project's cache as the app's does.
 fn open(name: &str, scratch: &Path) -> CommandPath {
     let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
     let root = scratch.join(name);
@@ -69,7 +70,9 @@ fn open(name: &str, scratch: &Path) -> CommandPath {
     CommandPath::new(
         Registry::new(),
         Box::new(CoreExecutor),
-        Box::new(WorkerGeometry::new(Arc::new(supervisor), runtime)),
+        Box::new(
+            WorkerGeometry::new(Arc::new(supervisor), runtime).with_meshes(layout::mesh_dir(&root)),
+        ),
         Transactions::new(state, 1),
     )
 }
@@ -232,4 +235,38 @@ fn a_hand_edit_of_a_feature_is_measured_on_the_worker_s_rebuild() {
     assert_eq!(edited.measure["faces_made"], json!([]));
     let graph = path.transactions().state().part("grooved").unwrap();
     assert_eq!(graph["features"][3]["distance"], "3 mm");
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_rebuild_writes_the_part_s_mesh_to_the_project_s_cache() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("fifty", scratch.path());
+    let meshes = layout::mesh_dir(&scratch.path().join("fifty"));
+    let files = || -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = std::fs::read_dir(&meshes)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        found.sort();
+        found
+    };
+    let (edit, _) = set(&mut path, "deck_t", "4.5 mm");
+    assert!(edit.ok, "{edit:?}");
+    // The first edit after opening also rebuilds the state before it, for
+    // the reference check: one mesh for each state of the deck's body.
+    let written = files();
+    assert_eq!(written.len(), 2, "{written:?}");
+    for file in &written {
+        let bytes = std::fs::read(file).unwrap();
+        assert_eq!(&bytes[..4], b"ACWM");
+        // Named after its bytes (AD-05): 64 hex digits.
+        let name = file.file_stem().unwrap().to_str().unwrap();
+        assert_eq!(name.len(), 64);
+        assert!(name.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+    // Going back to a state the deck held writes nothing new.
+    let (back, _) = set(&mut path, "deck_t", "4 mm");
+    assert!(back.ok, "{back:?}");
+    assert_eq!(files(), written);
 }
