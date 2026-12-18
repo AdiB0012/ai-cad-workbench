@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { LOCALES, locale, messageKeys, setLocale, t } from './index.svelte';
+import { LOCALES, locale, messageKeys, setLocale, systemLocale, t } from './index.svelte';
 
 afterEach(() => setLocale('en'));
 
@@ -27,5 +27,14 @@ describe('messages', () => {
     expect(t('mode.print')).toBe('Print prep');
     setLocale('de');
     expect(t('mode.print')).toBe('Druckvorbereitung');
+  });
+
+  it('starts in the first system language it has, else English', () => {
+    expect(systemLocale(['de-AT'])).toBe('de');
+    expect(systemLocale(['DE'])).toBe('de');
+    expect(systemLocale(['fr-FR', 'de-DE', 'en-US'])).toBe('de');
+    expect(systemLocale(['en-GB', 'de-DE'])).toBe('en');
+    expect(systemLocale(['fr-FR'])).toBe('en');
+    expect(systemLocale([])).toBe('en');
   });
 });

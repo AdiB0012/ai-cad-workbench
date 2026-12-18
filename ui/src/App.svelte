@@ -13,13 +13,14 @@
   import { Actions } from './lib/actions';
   import { core, type AppInfo } from './lib/core';
   import { CoreState } from './lib/core-state.svelte';
-  import { t } from './lib/i18n/index.svelte';
+  import { locale, setLocale, systemLocale, t } from './lib/i18n/index.svelte';
   import { isTextField, runShortcut } from './lib/keyboard';
   import { registerProjectActions } from './lib/project-actions';
   import { registerShellActions } from './lib/shell-actions';
   import { View, systemTheme } from './lib/view.svelte';
 
   const view = new View(systemTheme());
+  setLocale(systemLocale());
   const coreState = new CoreState(core);
   const actions = new Actions();
   registerShellActions(actions, view);
@@ -60,6 +61,11 @@
   // The page behind the app follows the theme too (scroll bars, overscroll).
   $effect(() => {
     document.documentElement.dataset.theme = view.theme;
+  });
+
+  // Screen readers and hyphenation follow the UI language.
+  $effect(() => {
+    document.documentElement.lang = locale();
   });
 </script>
 

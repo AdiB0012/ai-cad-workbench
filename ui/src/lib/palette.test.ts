@@ -45,7 +45,7 @@ describe('command palette', () => {
     const ids = (query: string) => paletteEntries(actions, query, t, 'en').map((e) => e.id);
     expect(ids('mode print')).toEqual(['mode.print']);
     expect(ids('PRINT mode')).toEqual(['mode.print']);
-    expect(ids('toggleTheme')).toEqual(['view.toggleTheme']);
+    expect(ids('showHistory')).toEqual(['checks.showHistory']);
     expect(ids('no such command')).toEqual([]);
   });
 

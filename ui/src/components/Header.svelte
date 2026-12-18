@@ -4,10 +4,8 @@
   import { availableModes } from '../lib/modes';
   import ActionButton from './ActionButton.svelte';
   import type { CoreState } from '../lib/core-state.svelte';
-  import type { View } from '../lib/view.svelte';
   import Icon from './Icon.svelte';
 
-  const view = getContext<View>('view');
   const core = getContext<CoreState>('core');
 </script>
 
@@ -35,7 +33,6 @@
     <span class="sep"></span>
     <ActionButton id="edit.undo"><Icon name="undo" /></ActionButton>
     <ActionButton id="edit.redo"><Icon name="redo" /></ActionButton>
-    <ActionButton id="view.toggleTheme"><Icon name={view.theme === 'dark' ? 'sun' : 'moon'} /></ActionButton>
     <ActionButton id="settings.open"><Icon name="settings" /></ActionButton>
   </div>
 </header>

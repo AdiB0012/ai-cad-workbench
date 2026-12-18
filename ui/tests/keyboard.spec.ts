@@ -20,8 +20,8 @@ test('Ctrl+K opens the palette; typing filters and Enter runs the command', asyn
   expect(await options(page).count()).toBeGreaterThan(10);
 
   await page.keyboard.type('dark');
-  await expect(titles(page)).toHaveText(['Switch to dark theme']);
-  await expect(search(page)).toHaveAttribute('aria-activedescendant', 'palette-view.toggleTheme');
+  await expect(titles(page)).toHaveText(['Dark theme']);
+  await expect(search(page)).toHaveAttribute('aria-activedescendant', 'palette-theme.dark');
   await page.keyboard.press('Enter');
 
   await expect(palette(page)).toBeHidden();
@@ -177,7 +177,7 @@ test('buttons name their shortcut', async ({ page }) => {
   );
 });
 
-test('settings show their five sections', async ({ page }) => {
+test('settings show their six sections', async ({ page }) => {
   const { errors } = await open(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const dialog = settings(page);
@@ -190,6 +190,7 @@ test('settings show their five sections', async ({ page }) => {
     'Materials',
     'Component library',
     'Privacy',
+    'Appearance',
   ]);
   await expect(sections.nth(0)).toHaveAttribute('aria-pressed', 'true');
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText('AI providers');

@@ -23,6 +23,29 @@ export function setLocale(next: Locale): void {
 }
 
 /**
+ * The language to start in: the first of the system's languages that the
+ * app has, else English (NF-19). Only the language counts, not the region:
+ * `de-AT` is German.
+ */
+export function systemLocale(languages: readonly string[] = systemLanguages()): Locale {
+  for (const tag of languages) {
+    const language = tag.toLowerCase().split('-')[0];
+    const match = LOCALES.find((l) => l === language);
+    if (match) {
+      return match;
+    }
+  }
+  return 'en';
+}
+
+function systemLanguages(): readonly string[] {
+  if (typeof navigator === 'undefined') {
+    return [];
+  }
+  return navigator.languages.length > 0 ? navigator.languages : [navigator.language];
+}
+
+/**
  * The text for `key` in the current language, with each `{name}` replaced
  * by `params[name]`. A missing German text falls back to English.
  */

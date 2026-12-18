@@ -5,7 +5,8 @@ import type { ModeId } from './modes';
 /** A side or bottom panel: open, minimized to a rail, or hidden. */
 export type PanelState = 'open' | 'minimized' | 'hidden';
 export type PanelId = 'project' | 'assistant' | 'checks';
-export type Theme = 'light' | 'dark';
+export const THEMES = ['light', 'dark'] as const;
+export type Theme = (typeof THEMES)[number];
 export type BottomTab = 'checks' | 'history';
 /**
  * A modal dialog over the window. One at a time. A recovery waiting for the
@@ -14,7 +15,7 @@ export type BottomTab = 'checks' | 'history';
 export type Dialog = 'palette' | 'settings' | 'recovery';
 
 /** The sections of the settings dialog (spec section 7, "Settings"). */
-export const SETTINGS_SECTIONS = ['providers', 'printers', 'materials', 'components', 'privacy'] as const;
+export const SETTINGS_SECTIONS = ['providers', 'printers', 'materials', 'components', 'privacy', 'appearance'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export class View {
@@ -63,9 +64,10 @@ export class View {
     this.dialog = null;
   }
 
-  toggleTheme(): void {
-    this.theme = this.theme === 'dark' ? 'light' : 'dark';
+  setTheme(theme: Theme): void {
+    this.theme = theme;
   }
+
 }
 
 /** The system's colour scheme, as the starting theme. */

@@ -1,7 +1,8 @@
-// The shell's own actions: modes, panels, dialogs and theme.
+// The shell's own actions: modes, panels, dialogs, theme and language.
 import type { Actions } from './actions';
+import { LOCALES, locale, setLocale } from './i18n/index.svelte';
 import { availableModes } from './modes';
-import { SETTINGS_SECTIONS, type PanelId, type View } from './view.svelte';
+import { SETTINGS_SECTIONS, THEMES, type PanelId, type View } from './view.svelte';
 
 /** Each panel's toggle and its shortcut. */
 const PANELS: readonly (readonly [PanelId, string])[] = [
@@ -58,11 +59,33 @@ export function registerShellActions(actions: Actions, view: View): void {
     run: () => (view.bottomTab = 'history'),
     pressed: () => view.bottomTab === 'history',
   });
+  // The language button in the status bar switches between the two
+  // languages; the palette also lists each language by its own name, so it
+  // can be found from either one (NF-19).
   actions.register({
-    id: 'view.toggleTheme',
-    label: () => (view.theme === 'dark' ? 'theme.toLight' : 'theme.toDark'),
-    run: () => view.toggleTheme(),
+    id: 'language.toggle',
+    label: () => 'status.language',
+    title: () => (locale() === 'de' ? 'language.toggle.toEn' : 'language.toggle.toDe'),
+    run: () => setLocale(locale() === 'de' ? 'en' : 'de'),
   });
+  for (const lang of LOCALES) {
+    actions.register({
+      id: `language.${lang}`,
+      label: () => `language.${lang}`,
+      title: () => `language.${lang}.title`,
+      run: () => setLocale(lang),
+      pressed: () => locale() === lang,
+    });
+  }
+  for (const theme of THEMES) {
+    actions.register({
+      id: `theme.${theme}`,
+      label: () => `theme.${theme}`,
+      title: () => `theme.${theme}.title`,
+      run: () => view.setTheme(theme),
+      pressed: () => view.theme === theme,
+    });
+  }
   // The palette lists every other action (NF-20). It does not list itself,
   // and it does not open over the settings dialog.
   actions.register({
