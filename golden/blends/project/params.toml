@@ -1,0 +1,17 @@
+schema_version = 1
+
+[parameters]
+bevel_front = "4 mm"
+bevel_top = "2 mm"
+cleat_h = "8 mm"
+cleat_l = "30 mm"
+cleat_w = "10 mm"
+corner_r = "4 mm"
+foot_r = "1 mm"
+lip_c = "0.6 mm"
+post_d = "5 mm"
+post_h = "4 mm"
+tray_h = "15 mm"
+tray_l = "60 mm"
+tray_w = "30 mm"
+wall_t = "1.6 mm"

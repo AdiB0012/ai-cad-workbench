@@ -31,18 +31,24 @@ from OCP.BRepAlgoAPI import (
 )
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepCheck import BRepCheck_Analyzer
+from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
 from OCP.BRepGProp import BRepGProp, BRepGProp_Face
-from OCP.BRepOffsetAPI import BRepOffsetAPI_MakePipe, BRepOffsetAPI_ThruSections
+from OCP.BRepOffset import BRepOffset_Skin
+from OCP.BRepOffsetAPI import (
+    BRepOffsetAPI_MakePipe,
+    BRepOffsetAPI_MakeThickSolid,
+    BRepOffsetAPI_ThruSections,
+)
 from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism, BRepPrimAPI_MakeRevol
 from OCP.BRepTools import BRepTools
 from OCP.collections import List_TopoDS_Shape
-from OCP.GeomAbs import GeomAbs_Line
+from OCP.GeomAbs import GeomAbs_Intersection, GeomAbs_Line
 from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.Standard import Standard_Failure
-from OCP.TopAbs import TopAbs_SOLID, TopAbs_WIRE
-from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Face, TopoDS_Shape
+from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID, TopAbs_WIRE
+from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
 from acw_geometry.errors import RebuildError
 from acw_geometry.naming import (
@@ -69,7 +75,7 @@ from acw_geometry.sketch import (
 )
 
 # Feature types this worker build replays (F-101). The others follow.
-SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep")
+SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell")
 
 
 @dataclass
@@ -277,25 +283,49 @@ def _name_sides(names: Names, fid: str, builder: Any, prof: Profile) -> None:
             names.add(f"{fid}.side[{eid}]", made)
 
 
-def _edge_axis(replay: Replay, spec: dict[str, Any], fid: str) -> gp_Ax1:
-    """The axis along the straight edge two named faces share.
+def shared_edges(lookup: Callable[[str], list[TopoDS_Face]], pair: list[str], expect: str,
+                 fid: str) -> tuple[list[TopoDS_Edge], list[TopoDS_Face], str]:
+    """The edges two named faces share, the first name's faces, and the
+    reference as errors quote it (Appendix B, 5.1, rule 4).
 
-    It points along the first face's outward normal crossed with the
-    second's, taken at the edge's middle (Appendix B, 5.2).
+    `lookup` gives every face that carries a name.
     """
-    first, second = spec["edge"]
+    first, second = pair
     reference = f"edge({first}, {second})"
-    faces_a = replay.faces(first, "all", fid)
-    faces_b = replay.faces(second, "all", fid)
+    if expect not in ("one", "all"):
+        raise RebuildError("INVALID_INPUT", fid, f"expect is 'one' or 'all', not {expect!r}",
+                           reference=reference)
+    faces_a = lookup(first)
+    faces_b = lookup(second)
     on_a = [e for f in faces_a for e in edges_of(f)]
     shared = [TopoDS.Edge(e) for e in unique(
         e for f in faces_b for e in edges_of(f) if any(e.IsSame(x) for x in on_a))]
     if not shared:
         raise RebuildError("REF_NOT_FOUND", fid, "the two faces share no edge",
                            reference=reference)
-    if spec.get("expect", "one") == "one" and len(shared) > 1:
+    if expect == "one" and len(shared) > 1:
         raise RebuildError("REF_AMBIGUOUS", fid,
                            f"expected one edge, found {len(shared)}", reference=reference)
+    return shared, faces_a, reference
+
+
+def _normal_at(edge: TopoDS_Edge, face: TopoDS_Face, t: float) -> gp_Vec:
+    """The outward normal of `face` at parameter `t` of one of its edges."""
+    uv = BRepAdaptor_Curve2d(edge, face).Value(t)
+    point, vec = gp_Pnt(), gp_Vec()
+    BRepGProp_Face(face).Normal(uv.X(), uv.Y(), point, vec)
+    return vec
+
+
+def _edge_axis(replay: Replay, spec: dict[str, Any], fid: str) -> gp_Ax1:
+    """The axis along the straight edge two named faces share.
+
+    It points along the first face's outward normal crossed with the
+    second's, taken at the edge's middle (Appendix B, 5.2).
+    """
+    shared, faces_a, reference = shared_edges(
+        lambda name: replay.faces(name, "all", fid), spec["edge"], spec.get("expect", "one"), fid)
+    faces_b = replay.faces(spec["edge"][1], "all", fid)
     edge = shared[0]
     curve = BRepAdaptor_Curve(edge)
     if curve.GetType() != GeomAbs_Line:
@@ -314,10 +344,7 @@ def _edge_axis(replay: Replay, spec: dict[str, Any], fid: str) -> gp_Ax1:
 
     def normal(face_list: list[TopoDS_Face]) -> gp_Vec:
         face = next(f for f in face_list if any(edge.IsSame(e) for e in edges_of(f)))
-        uv = BRepAdaptor_Curve2d(edge, face).Value(t)
-        point, vec = gp_Pnt(), gp_Vec()
-        BRepGProp_Face(face).Normal(uv.X(), uv.Y(), point, vec)
-        return vec
+        return _normal_at(edge, face, t)
 
     sense = normal(faces_a).Crossed(normal(faces_b))
     if sense.Magnitude() < 1e-9:
@@ -478,12 +505,227 @@ def do_sweep(replay: Replay, f: dict[str, Any]) -> None:
     combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
 
 
+def _blend(replay: Replay, f: dict[str, Any], kind: str) -> None:
+    """A fillet or a chamfer on named edges of one body.
+
+    The kernel blends each named edge together with the edges tangent to
+    it: one contour. Every new face along a reference's contours is named
+    after that reference, `f.face[<id>]`, and all of them `f.face`. The
+    faces the blend trims keep their names (Appendix B, 4.3 and 5.1).
+    """
+    fid = f["id"]
+    ids = [ref["id"] for ref in f["edges"]]
+    repeated = sorted({rid for rid in ids if ids.count(rid) > 1})
+    if repeated:
+        # Names use the ids, so one id on two entries names two blends.
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"edge reference id {repeated[0]!r} is used twice; ids are unique")
+    body = replay.body(f.get("body", "main"), fid)
+    builder: Any
+    if kind == "fillet":
+        builder = BRepFilletAPI_MakeFillet(body.shape)
+    else:
+        builder = BRepFilletAPI_MakeChamfer(body.shape)
+    owner: dict[int, str] = {}  # contour index -> the reference that started it
+    named: list[tuple[TopoDS_Edge, str]] = []
+    for ref in f["edges"]:
+        rid = ref["id"]
+        edges, faces_a, _ = shared_edges(
+            lambda name: body.names.resolve(name, "all", fid),
+            ref["edge"], ref.get("expect", "one"), fid)
+        for edge in edges:
+            same = next((r for e, r in named if e.IsSame(edge)), None)
+            if same is not None and same != rid:
+                raise RebuildError("INVALID_INPUT", fid,
+                                   f"edge references {same!r} and {rid!r} name the same edge")
+            chain = builder.Contour(edge)
+            if chain:
+                if owner[chain] != rid:
+                    raise RebuildError(
+                        "INVALID_INPUT", fid,
+                        f"edge references {owner[chain]!r} and {rid!r} lie on one tangent "
+                        f"chain, which the kernel {kind}s as one; name it once")
+                continue
+            named.append((edge, rid))
+            if kind == "fillet":
+                builder.Add(f["radius_mm"], edge)
+            elif "distance2_mm" in f:
+                # `distance` lies on the edge's first face, `distance2` on
+                # its second (Appendix B, 4.3).
+                first = next(a for a in faces_a if any(edge.IsSame(e) for e in edges_of(a)))
+                builder.Add(f["distance_mm"], f["distance2_mm"], edge, first)
+            else:
+                builder.Add(f["distance_mm"], edge)
+            owner[builder.Contour(edge)] = rid
+    builder.Build()
+    if not builder.IsDone():
+        size = "radius" if kind == "fillet" else "distance"
+        raise RebuildError("KERNEL_FAILED", fid,
+                           f"the {kind} failed in the kernel; a smaller {size} may fit")
+    result = builder.Shape()
+    _check(result, fid)
+    made: dict[str, list[TopoDS_Shape]] = {ref["id"]: [] for ref in f["edges"]}
+    for chain, rid in sorted(owner.items()):
+        for j in range(1, builder.NbEdges(chain) + 1):
+            made[rid].extend(g for g in builder.Generated(builder.Edge(chain, j))
+                             if g.ShapeType() == TopAbs_FACE)
+    body.names.carry(BuilderHistory(builder), result, fid)
+    present = faces_of(result)
+    for rid, faces in made.items():
+        kept = bound(unique(faces), present)
+        if not kept:
+            raise RebuildError("KERNEL_FAILED", fid,
+                               f"the {kind} made no face for edge reference {rid!r}")
+        body.names.add(f"{fid}.face[{rid}]", kept)
+        body.names.add(f"{fid}.face", kept)
+    body.names.bind(result)
+    body.shape = result
+
+
+def do_fillet(replay: Replay, f: dict[str, Any]) -> None:
+    if f["radius_mm"] <= 0:
+        raise RebuildError("INVALID_INPUT", f["id"], "radius must be above zero")
+    _blend(replay, f, "fillet")
+
+
+def do_chamfer(replay: Replay, f: dict[str, Any]) -> None:
+    if f["distance_mm"] <= 0 or f.get("distance2_mm", 1.0) <= 0:
+        raise RebuildError("INVALID_INPUT", f["id"], "distances must be above zero")
+    _blend(replay, f, "chamfer")
+
+
+# Two faces whose normals differ by less than this along their shared edge
+# meet smoothly (rad).
+SMOOTH_RAD = 1e-6
+
+
+def _smooth_join(shape: TopoDS_Shape,
+                 opened: list[TopoDS_Face]) -> tuple[TopoDS_Face, TopoDS_Face] | None:
+    """An opened face and a kept face that meet smoothly along an edge."""
+    faces = faces_of(shape)
+    for face in opened:
+        for edge in edges_of(face):
+            curve = BRepAdaptor_Curve(edge, face)
+            t = (curve.FirstParameter() + curve.LastParameter()) / 2
+            n_open = _normal_at(edge, face, t)
+            for other in faces:
+                if other.IsSame(face) or any(other.IsSame(o) for o in opened):
+                    continue
+                if not any(edge.IsSame(e) for e in edges_of(other)):
+                    continue
+                n_kept = _normal_at(edge, other, t)
+                if (n_open.Magnitude() > 0 and n_kept.Magnitude() > 0
+                        and n_open.Angle(n_kept) < SMOOTH_RAD):
+                    return face, other
+    return None
+
+
+def _offsets(builder: BRepOffsetAPI_MakeThickSolid, face: TopoDS_Shape) -> list[TopoDS_Shape]:
+    """The faces a shell offset from `face`: none for an opened face."""
+    return [g for g in builder.Generated(face) if g.ShapeType() == TopAbs_FACE]
+
+
+class _Outward:
+    """An outward shell's history as the names read it.
+
+    Names stay on the outside: a face's name moves to the face offset
+    outward from it, and an opened face's name to the rim (Appendix B, 4.3).
+    """
+
+    def __init__(self, builder: BRepOffsetAPI_MakeThickSolid) -> None:
+        self.builder = builder
+
+    def modified(self, shape: TopoDS_Shape) -> list[TopoDS_Shape]:
+        return _offsets(self.builder, shape) or list(self.builder.Modified(shape))
+
+    def removed(self, shape: TopoDS_Shape) -> bool:
+        return bool(self.builder.IsDeleted(shape))
+
+
+def do_shell(replay: Replay, f: dict[str, Any]) -> None:
+    """Hollow a body to a wall, opening the named faces.
+
+    Names stay on the outside of the part. Inward, the faces the shell
+    leaves alone keep their names, and the face offset from a face named `N`
+    is `f.inner[N]`. Outward, `N` moves to the face offset from it and the
+    original face becomes `f.inner[N]`. An opened face becomes the rim and
+    keeps its name (Appendix B, 4.3).
+    """
+    fid = f["id"]
+    body = replay.body(f.get("body", "main"), fid)
+    thickness = f["thickness_mm"]
+    if thickness <= 0:
+        raise RebuildError("INVALID_INPUT", fid, "thickness must be above zero")
+    direction = f.get("direction", "inward")
+    if direction not in ("inward", "outward"):
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"direction is 'inward' or 'outward', not {direction!r}")
+    outward = direction == "outward"
+    if not f["open"]:
+        raise RebuildError("INVALID_INPUT", fid, "a shell opens one or more faces")
+    opened: list[TopoDS_Face] = []
+    for ref in f["open"]:
+        expect = ref.get("expect", "one")
+        if expect not in ("one", "all"):
+            raise RebuildError("INVALID_INPUT", fid, f"expect is 'one' or 'all', not {expect!r}")
+        opened.extend(body.names.resolve(ref["face"], expect, fid))
+    builder = BRepOffsetAPI_MakeThickSolid()
+    builder.MakeThickSolidByJoin(body.shape, _shapes(unique(opened)),
+                                 thickness if outward else -thickness, 1e-3,
+                                 BRepOffset_Skin, False, False, GeomAbs_Intersection)
+    builder.Build()
+    if not builder.IsDone():
+        raise RebuildError("KERNEL_FAILED", fid,
+                           "the shell failed in the kernel; a thinner wall may fit")
+    result = builder.Shape()
+    _check(result, fid)
+    # A wall too thick for the body can come back as the body unchanged,
+    # with no error: no face offset and the same volume. An inward shell
+    # must remove material.
+    offsets = [g for face in faces_of(body.shape) for g in _offsets(builder, face)]
+    present = faces_of(result)
+    before, after = _volume(body.shape), _volume(result)
+    unchanged = math.isclose(after, before, rel_tol=1e-9)
+    if not bound(unique(offsets), present) or unchanged or (not outward and after > before):
+        smooth = _smooth_join(body.shape, opened)
+        if smooth is not None:
+            # The kernel's offset cannot open a face that runs smoothly
+            # into a face it keeps; no join type or wall helps.
+            name_a, name_b = (", ".join(body.names.names_of(x)) or "an unnamed face"
+                              for x in smooth)
+            raise RebuildError(
+                "KERNEL_FAILED", fid,
+                f"the kernel cannot open {name_a!r}: it meets {name_b!r} smoothly, as a "
+                "rounded rim does; round that edge after the shell")
+        raise RebuildError("KERNEL_FAILED", fid,
+                           "the shell made no wall; a thinner wall may fit")
+    history: Any
+    if outward:
+        inner = {name: [face for face in faces if _offsets(builder, face)]
+                 for name, faces in body.names.faces.items()}
+        history = _Outward(builder)
+    else:
+        inner = {name: [g for face in faces for g in _offsets(builder, face)]
+                 for name, faces in body.names.faces.items()}
+        history = BuilderHistory(builder)
+    body.names.carry(history, result, fid)
+    for name, faces in inner.items():
+        kept = bound(unique(faces), present)
+        if kept:
+            body.names.add(f"{fid}.inner[{name}]", kept)
+    body.names.bind(result)
+    body.shape = result
+
+
 HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "sketch": do_sketch,
     "extrude": do_extrude,
     "revolve": do_revolve,
     "loft": do_loft,
     "sweep": do_sweep,
+    "fillet": do_fillet,
+    "chamfer": do_chamfer,
+    "shell": do_shell,
 }
 
 

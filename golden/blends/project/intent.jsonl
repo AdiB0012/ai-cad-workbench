@@ -1,0 +1,8 @@
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"box","id":"t1","part":"tray","schema_version":1,"text":"A battery tray for the receiver pack"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"corners","id":"t2","part":"tray","schema_version":1,"text":"Round the upright corners"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"tray","id":"t3","part":"tray","schema_version":1,"text":"Hollow the tray, open at the top"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"post","id":"t4","part":"tray","schema_version":1,"text":"A post on the floor that keeps the pack off the wall"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"lip","id":"t5","part":"tray","schema_version":1,"text":"Break the outer top edge"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"block","id":"c1","part":"cleat","schema_version":1,"text":"A cleat that holds the tray down"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"bevel","id":"c2","part":"cleat","schema_version":1,"text":"A bevel the strap slides over"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"feet","id":"c3","part":"cleat","schema_version":1,"text":"Rounded feet"}

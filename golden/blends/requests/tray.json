@@ -1,0 +1,183 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from_mm": [
+              -30.0,
+              -15.0
+            ],
+            "to_mm": [
+              30.0,
+              -15.0
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from_mm": [
+              30.0,
+              -15.0
+            ],
+            "to_mm": [
+              30.0,
+              15.0
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from_mm": [
+              30.0,
+              15.0
+            ],
+            "to_mm": [
+              -30.0,
+              15.0
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from_mm": [
+              -30.0,
+              15.0
+            ],
+            "to_mm": [
+              -30.0,
+              -15.0
+            ]
+          }
+        }
+      ],
+      "hash": "5f870fa15b7a3345e9e1b44cf23b92aa99cd2ce1b27a5815394315823af8e597",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 15.0,
+      "hash": "2252a811d7b8e2e92da25170690febe3775f317f9585a2be39acb3d93f6e4899",
+      "id": "box",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "edges": [
+        {
+          "edge": [
+            "box.side[e_front]",
+            "box.side[e_right]"
+          ],
+          "expect": "one",
+          "id": "c_front_right"
+        },
+        {
+          "edge": [
+            "box.side[e_right]",
+            "box.side[e_back]"
+          ],
+          "expect": "one",
+          "id": "c_right_back"
+        },
+        {
+          "edge": [
+            "box.side[e_back]",
+            "box.side[e_left]"
+          ],
+          "expect": "one",
+          "id": "c_back_left"
+        },
+        {
+          "edge": [
+            "box.side[e_left]",
+            "box.side[e_front]"
+          ],
+          "expect": "one",
+          "id": "c_left_front"
+        }
+      ],
+      "hash": "f724306b7f46c590fb309cd9e638f5f9c75106ec3e25daad4f6a2d7f5262342c",
+      "id": "corners",
+      "radius_mm": 4.0,
+      "type": "fillet"
+    },
+    {
+      "body": "main",
+      "direction": "inward",
+      "hash": "4238e1d1073e812268fa2198f57add65c7e1b3dfc3c9856118656cc31fb87138",
+      "id": "tray",
+      "open": [
+        {
+          "expect": "one",
+          "face": "box.end"
+        }
+      ],
+      "thickness_mm": 1.6,
+      "type": "shell"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 5.0
+          },
+          "id": "p"
+        }
+      ],
+      "hash": "9c7bb29f1f32e46c6152b6b840f011b412d9a7b6808e3daceadddf1cb2754fe7",
+      "id": "post_sketch",
+      "on": {
+        "expect": "one",
+        "face": "tray.inner[box.start]"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 4.0,
+      "hash": "aad6523ca6ffa3393f9762f51fdab8d1d6e6ff9a8c4bf6ee61139a8629f10fe8",
+      "id": "post",
+      "operation": "add",
+      "profile": "post_sketch",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "distance_mm": 0.6,
+      "edges": [
+        {
+          "edge": [
+            "box.end",
+            "box.side[e_front]"
+          ],
+          "expect": "one",
+          "id": "outer"
+        }
+      ],
+      "hash": "5ccfd627734483d3e3940331a6d5732aca0f6e63dd4eeb61d07ccc5674645dfb",
+      "id": "lip",
+      "type": "chamfer"
+    }
+  ],
+  "part": "tray"
+}

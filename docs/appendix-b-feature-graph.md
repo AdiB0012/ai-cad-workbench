@@ -4,7 +4,7 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.2, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.3, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,12 @@ Dec 18, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.3
+
+| Area | Change |
+| --- | --- |
+| 4.3 | A chamfer's `distance` lies on the edge's first face and `distance2` on its second. A fillet or chamfer follows the tangent chain of each named edge. A shell opens one or more faces, and its names stay on the outside of the part in both directions (owner decision, ACW-24). A shell cannot open a face that meets a kept face smoothly. |
 
 ### Changes in version 0.2
 
@@ -116,8 +122,8 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | `loft` | `profiles` (two or more sketch ids), `ruled`, `operation` | `f.side[<entity of the first profile>]`, `f.start`, `f.end` |
 | `sweep` | `profile`, `path` (a sketch of open entities), `operation` | `f.side[<entity>]`, `f.start`, `f.end` |
 | `fillet` | `edges` (edge references, each with an `id`), `radius` | `f.face`: all new faces; `f.face[<id>]`: those from the edge reference with that id |
-| `chamfer` | `edges`, `distance`, optional `distance2` | as for `fillet` |
-| `shell` | `open` (face references), `thickness`, `direction` (`inward`, `outward`) | `f.inner[<outer face name>]`; an opened face becomes the rim and keeps its name |
+| `chamfer` | `edges`, `distance`, optional `distance2`. `distance` lies on the edge's first face, `distance2` on its second | as for `fillet` |
+| `shell` | `open` (one or more face references), `thickness`, `direction` (`inward`, `outward`) | `f.inner[<outer face name>]`; an opened face becomes the rim and keeps its name |
 | `boolean` | `operation` (`add`, `cut`, `intersect`), `tool` (a body id). The tool body is used up | none; the feature's body takes the names of both bodies |
 | `pattern` | `features` (earlier feature ids), and either `linear` (`direction`, `count`, `spacing`) or `polar` (`axis`, `count`, `angle`) | `f[i]/<name>` for copy `i` (1 to count − 1) of every name of the patterned features; the originals keep their names |
 | `mirror` | `features`, `plane` | `f[1]/<name>` for every name of the mirrored features |
@@ -131,6 +137,10 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 A pocket is an `extrude` with `cut`. A helper body, such as a cutter, is made with `new` and used up by a `boolean`.
 
 A profile feature names its caps `start` and `end`. For the `normal` and `reverse` directions, `start` lies on the sketch plane. A `symmetric` extrude has no cap there: its `start` is the cap on the reverse side, and its `end` the cap on the normal side. `distance` is always the total length. The names stay right when an extrude points down. Aliases such as `top` give the names people use.
+
+A fillet or chamfer blends each named edge together with the edges tangent to it, as the kernel does. Every new face along that chain takes the name of the edge reference, so a reference to the top edge of a box with rounded corners rounds the whole rim. Two references whose edges lie on one chain are refused with `INVALID_INPUT`.
+
+A shell with no opened face would give no hollow, so `open` names one face at least. A shell's names stay on the outside of the part. Inward, the faces the shell leaves alone keep their names, and the face offset from a face named `n` is `f.inner[n]`. Outward, `n` moves to the face offset from it, and the original face, now inside, becomes `f.inner[n]`. The kernel cannot open a face that meets a kept face smoothly, as a rim rounded before the shell does. The rebuild then stops with `KERNEL_FAILED` and names both faces. Round such a rim after the shell.
 
 List entries that make faces carry ids: a hole's points, and a fillet's or chamfer's edge references. Names use these ids, never positions in a list. Deleting an entry therefore leaves the other names alone, and a reference to the deleted entry is `REF_NOT_FOUND`.
 

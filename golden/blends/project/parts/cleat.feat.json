@@ -1,0 +1,118 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from": [
+              "-cleat_l / 2",
+              "-cleat_w / 2"
+            ],
+            "to": [
+              "cleat_l / 2",
+              "-cleat_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from": [
+              "cleat_l / 2",
+              "-cleat_w / 2"
+            ],
+            "to": [
+              "cleat_l / 2",
+              "cleat_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from": [
+              "cleat_l / 2",
+              "cleat_w / 2"
+            ],
+            "to": [
+              "-cleat_l / 2",
+              "cleat_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from": [
+              "-cleat_l / 2",
+              "cleat_w / 2"
+            ],
+            "to": [
+              "-cleat_l / 2",
+              "-cleat_w / 2"
+            ]
+          }
+        }
+      ],
+      "id": "footprint",
+      "intent": "c1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "cleat_h",
+      "id": "block",
+      "intent": "c1",
+      "operation": "new",
+      "profile": "footprint",
+      "type": "extrude"
+    },
+    {
+      "distance": "bevel_top",
+      "distance2": "bevel_front",
+      "edges": [
+        {
+          "edge": [
+            "block.end",
+            "block.side[e_front]"
+          ],
+          "id": "top"
+        }
+      ],
+      "id": "bevel",
+      "intent": "c2",
+      "type": "chamfer"
+    },
+    {
+      "edges": [
+        {
+          "edge": [
+            "block.start",
+            "block.side[e_left]"
+          ],
+          "id": "left"
+        },
+        {
+          "edge": [
+            "block.start",
+            "block.side[e_right]"
+          ],
+          "id": "right"
+        }
+      ],
+      "id": "feet",
+      "intent": "c3",
+      "radius": "foot_r",
+      "type": "fillet"
+    }
+  ],
+  "part": "cleat",
+  "schema_version": 1
+}
