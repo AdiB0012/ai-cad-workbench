@@ -58,8 +58,31 @@ impl Geometry for Kernel {
                     .at_feature(extrude["id"].as_str().unwrap()),
             );
         }
-        Ok(json!({ "part": request["part"], "bodies": {} }))
+        Ok(json!({ "part": request["part"], "bodies": {}, "references": [report(distance)] }))
     }
+}
+
+/// What the fake kernel's one reference resolves to. A plate up to 7 mm
+/// keeps one flat top facing up; above that the top splits in two, turns
+/// by 1 degree, or becomes a cylinder, as an upstream edit might make it.
+fn report(distance: f64) -> Value {
+    let one_degree = 1f64.to_radians();
+    let (faces, kind, facing) = match distance {
+        d if d <= 7.0 => (1, "plane", Some(json!([0.0, 0.0, 1.0]))),
+        d if d <= 8.0 => (2, "plane", Some(json!([0.0, 0.0, 1.0]))),
+        d if d <= 9.0 => (
+            1,
+            "plane",
+            Some(json!([0.0, one_degree.sin(), one_degree.cos()])),
+        ),
+        _ => (1, "cylinder", None),
+    };
+    let mut entry =
+        json!({ "feature": "lid", "reference": "body.end", "faces": faces, "kind": kind });
+    if let Some(facing) = facing {
+        entry["facing"] = facing;
+    }
+    entry
 }
 
 fn plate(distance: &str) -> Value {
@@ -153,9 +176,10 @@ fn an_edit_that_keeps_every_part_whole_is_committed() {
     assert!(hand(&mut path, &set("t", "6 mm")).ok);
     assert_eq!(path.transactions().revision(), 2);
     assert_eq!(t(&path).as_deref(), Some("6 mm"));
-    // A parameter no part uses rebuilds nothing.
+    // The edit rebuilt the new request, then the last good one, to compare
+    // their references (F-106). A parameter no part uses rebuilds nothing.
     assert!(hand(&mut path, &set("spare", "2 mm")).ok);
-    assert_eq!(kernel.rebuilt(), [6.0]);
+    assert_eq!(kernel.rebuilt(), [6.0, 4.0]);
     // A rebuild repeats itself (NF-09), so a result is kept: going back
     // and forth rebuilds each request once.
     assert!(hand(&mut path, &set("t", "4 mm")).ok);
@@ -286,8 +310,113 @@ fn undo_goes_back_without_a_rebuild() {
         journal: &mut NoJournal,
         log: &mut MemoryLog::default(),
     };
+    // The edit rebuilt both states, to compare their references.
+    assert_eq!(kernel.rebuilt(), [6.0, 4.0]);
     path.undo(Actor::User, 2, AT, &mut sinks).unwrap();
     path.redo(Actor::User, 3, AT, &mut sinks).unwrap();
     assert_eq!(t(&path).as_deref(), Some("6 mm"));
-    assert_eq!(kernel.rebuilt(), [6.0]);
+    assert_eq!(kernel.rebuilt(), [6.0, 4.0]);
+}
+
+fn moved(envelope: &Envelope) -> Vec<(String, String, String, String)> {
+    envelope
+        .warnings
+        .iter()
+        .map(|w| {
+            assert_eq!(w.code, "REF_MOVED");
+            (
+                w.part.clone().unwrap(),
+                w.feature.clone().unwrap(),
+                w.reference.clone().unwrap(),
+                w.message.clone().unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn one_warning(envelope: &Envelope) -> String {
+    let mut warnings = moved(envelope);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let (part, feature, reference, message) = warnings.remove(0);
+    assert_eq!(
+        (part.as_str(), feature.as_str(), reference.as_str()),
+        ("plate", "lid", "body.end")
+    );
+    message
+}
+
+#[test]
+fn a_face_that_only_moves_is_no_warning() {
+    let mut path = project("4 mm", Box::new(Kernel::default()));
+    let edited = hand(&mut path, &set("t", "6 mm"));
+    assert!(edited.ok);
+    assert!(edited.warnings.is_empty(), "{:?}", edited.warnings);
+}
+
+#[test]
+fn a_reference_that_splits_is_reported_and_the_change_goes_through() {
+    let mut path = project("4 mm", Box::new(Kernel::default()));
+    let edited = hand(&mut path, &set("t", "7.5 mm"));
+    assert!(edited.ok);
+    assert_eq!(
+        one_warning(&edited),
+        "it resolved to 1 face before this change and to 2 faces now"
+    );
+    assert_eq!(t(&path).as_deref(), Some("7.5 mm"));
+    // Compared with the last good state, which already has two pieces.
+    let edited = hand(&mut path, &set("t", "7.8 mm"));
+    assert!(edited.ok);
+    assert!(edited.warnings.is_empty(), "{:?}", edited.warnings);
+}
+
+#[test]
+fn a_reference_that_turns_or_changes_kind_is_reported() {
+    let mut path = project("4 mm", Box::new(Kernel::default()));
+    let turned = hand(&mut path, &set("t", "9 mm"));
+    assert_eq!(
+        one_warning(&turned),
+        "it faced (0, 0, 1) and faces (0, 0.0175, 0.9998) now, turned by 1 deg"
+    );
+    let curved = hand(&mut path, &set("t", "9.5 mm"));
+    assert_eq!(
+        one_warning(&curved),
+        "its kind changed from plane to cylinder"
+    );
+    let flat = hand(&mut path, &set("t", "7.5 mm"));
+    assert_eq!(
+        one_warning(&flat),
+        "it resolved to 1 face before this change and to 2 faces now; \
+         its kind changed from cylinder to plane"
+    );
+}
+
+#[test]
+fn a_call_of_a_turn_carries_the_warning_too() {
+    let mut path = project("4 mm", Box::new(Kernel::default()));
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    let staged = path.call(
+        &agent,
+        Request {
+            tool: "set_parameter",
+            input: &set("t", "7.5 mm"),
+            confirmation: None,
+            at: AT,
+        },
+        &mut log,
+    );
+    assert!(staged.ok);
+    assert_eq!(
+        one_warning(&staged),
+        "it resolved to 1 face before this change and to 2 faces now"
+    );
+}
+
+#[test]
+fn a_part_that_failed_before_has_nothing_to_compare() {
+    let mut path = project("12 mm", Box::new(Kernel::default()));
+    let mended = hand(&mut path, &set("t", "7.5 mm"));
+    assert!(mended.ok);
+    assert!(mended.warnings.is_empty(), "{:?}", mended.warnings);
 }

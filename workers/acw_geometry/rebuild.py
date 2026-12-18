@@ -48,7 +48,20 @@ from OCP.BRepPrimAPI import (
 )
 from OCP.BRepTools import BRepTools
 from OCP.collections import List_TopoDS_Shape
-from OCP.GeomAbs import GeomAbs_Intersection, GeomAbs_Line, GeomAbs_Plane
+from OCP.GeomAbs import (
+    GeomAbs_BezierSurface,
+    GeomAbs_BSplineSurface,
+    GeomAbs_Cone,
+    GeomAbs_Cylinder,
+    GeomAbs_Intersection,
+    GeomAbs_Line,
+    GeomAbs_OffsetSurface,
+    GeomAbs_Plane,
+    GeomAbs_Sphere,
+    GeomAbs_SurfaceOfExtrusion,
+    GeomAbs_SurfaceOfRevolution,
+    GeomAbs_Torus,
+)
 from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
@@ -133,6 +146,9 @@ class Replay:
     made: dict[str, list[str]] = field(default_factory=dict)
     # What each feature added or cut, in order, for patterns and mirrors.
     copies: dict[str, list[Copyable]] = field(default_factory=dict)
+    # What each face reference resolved to, under (feature, name), in the
+    # order the rebuild met them: the reference check's report (F-106).
+    references: dict[tuple[str, str], dict[str, Any]] = field(default_factory=dict)
 
     def body(self, name: str, feature: str) -> Body:
         found = self.bodies.get(name)
@@ -147,12 +163,19 @@ class Replay:
         """
         for body in self.bodies.values():
             if name in body.names.faces:
-                return body.names.resolve(name, expect, feature)
+                return self.named(body, name, expect, feature)
         for body in self.bodies.values():
             if name in body.names.lost:
-                return body.names.resolve(name, expect, feature)
+                return self.named(body, name, expect, feature)
         raise RebuildError("REF_NOT_FOUND", feature, "no feature made a face with this name",
                            reference=name)
+
+    def named(self, body: Body, name: str, expect: Expect, feature: str) -> list[TopoDS_Face]:
+        """The faces named `name` in `body`, noted in the reference report."""
+        faces = body.names.resolve(name, expect, feature)
+        self.references.setdefault(
+            (feature, name), {"feature": feature, "reference": name, **_resolved(faces)})
+        return faces
 
     def sketch(self, sid: str, feature: str) -> tuple[Sketch, dict[str, Any]]:
         found = self.sketches.get(sid)
@@ -191,6 +214,44 @@ def _volume(shape: TopoDS_Shape) -> float:
     props = GProp_GProps()
     BRepGProp.VolumeProperties_s(shape, props)
     return float(props.Mass())
+
+
+# Surface kinds as the reference report names them.
+SURFACE_KINDS = {
+    GeomAbs_Plane: "plane",
+    GeomAbs_Cylinder: "cylinder",
+    GeomAbs_Cone: "cone",
+    GeomAbs_Sphere: "sphere",
+    GeomAbs_Torus: "torus",
+    GeomAbs_BezierSurface: "bezier",
+    GeomAbs_BSplineSurface: "bspline",
+    GeomAbs_SurfaceOfRevolution: "revolution",
+    GeomAbs_SurfaceOfExtrusion: "extrusion",
+    GeomAbs_OffsetSurface: "offset",
+}
+
+# How far apart two outward normals may be and still face the same way.
+SAME_FACING = 1e-12
+
+
+def _resolved(faces: list[TopoDS_Face]) -> dict[str, Any]:
+    """What a reference resolved to: how many faces, their kind and, when
+    they are planar and all face one way, that way.
+
+    The core compares this with the part's last good rebuild and warns when
+    it changed (Appendix B, 5.4). A face that only moves or grows, as an
+    edit of a dimension makes it, keeps its kind and its facing.
+    """
+    kinds = {SURFACE_KINDS.get(BRepAdaptor_Surface(f).GetType(), "other") for f in faces}
+    kind = kinds.pop() if len(kinds) == 1 else "mixed"
+    report: dict[str, Any] = {"faces": len(faces), "kind": kind}
+    if kind == "plane":
+        normals = [outward_normal(f, BRepAdaptor_Surface(f).Plane()) for f in faces]
+        first = normals[0]
+        if all(sum(a * b for a, b in zip(n, first, strict=True)) >= 1 - SAME_FACING
+               for n in normals):
+            report["facing"] = [c + 0.0 for c in first]
+    return report
 
 
 def _check(shape: TopoDS_Shape, feature: str) -> None:
@@ -263,7 +324,7 @@ def do_sketch(replay: Replay, f: dict[str, Any]) -> None:
         frame = base_frame(on["plane"], on.get("offset_mm", 0.0))
     else:
         body = replay.body(f.get("body", "main"), fid)
-        faces = body.names.resolve(on["face"], _expect(on, fid), fid)
+        faces = replay.named(body, on["face"], _expect(on, fid), fid)
         frame = planar_frame(faces, fid, on["face"])
     replay.sketches[fid] = (build_sketch(f, frame), f)
 
@@ -590,7 +651,7 @@ def _blend(replay: Replay, f: dict[str, Any], kind: str) -> None:
     for ref in f["edges"]:
         rid = ref["id"]
         edges, faces_a, _ = shared_edges(
-            lambda name: body.names.resolve(name, "all", fid),
+            lambda name: replay.named(body, name, "all", fid),
             ref["edge"], ref.get("expect", "one"), fid)
         for edge in edges:
             same = next((r for e, r in named if e.IsSame(edge)), None)
@@ -731,7 +792,7 @@ def do_shell(replay: Replay, f: dict[str, Any]) -> None:
         expect = ref.get("expect", "one")
         if expect not in ("one", "all"):
             raise RebuildError("INVALID_INPUT", fid, f"expect is 'one' or 'all', not {expect!r}")
-        opened.extend(body.names.resolve(ref["face"], expect, fid))
+        opened.extend(replay.named(body, ref["face"], expect, fid))
     builder = BRepOffsetAPI_MakeThickSolid()
     builder.MakeThickSolidByJoin(body.shape, _shapes(unique(opened)),
                                  thickness if outward else -thickness, 1e-3,
@@ -849,7 +910,7 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
     body_name = f.get("body", "main")
     body = replay.body(body_name, fid)
     on = f["on"]
-    faces = body.names.resolve(on["face"], _expect(on, fid), fid)
+    faces = replay.named(body, on["face"], _expect(on, fid), fid)
     frame = planar_frame(faces, fid, on["face"])
     radius = f["diameter_mm"] / 2
     if radius <= 0:
@@ -1112,4 +1173,5 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
         name: {**measure(body.shape), "names": body.names.counts()}
         for name, body in sorted(state.bodies.items())
     }
-    return {"part": params["part"], "bodies": bodies, "features": features}
+    return {"part": params["part"], "bodies": bodies, "features": features,
+            "references": list(state.references.values())}

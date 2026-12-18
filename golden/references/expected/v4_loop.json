@@ -1,0 +1,189 @@
+{
+  "bodies": {
+    "main": {
+      "area_mm2": 6348.791992,
+      "bbox_mm": {
+        "max": [
+          60.0,
+          40.0,
+          10.0
+        ],
+        "min": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "size": [
+          60.0,
+          40.0,
+          10.0
+        ]
+      },
+      "edges": 30,
+      "faces": 16,
+      "names": {
+        "base.end": 1,
+        "base.side[e_back]": 1,
+        "base.side[e_front]": 1,
+        "base.side[e_left]": 1,
+        "base.side[e_right]": 1,
+        "base.start": 1,
+        "boss.end": 1,
+        "boss.side[c]": 1,
+        "h_boss[a].floor": 1,
+        "h_boss[a].wall": 1,
+        "h_front[a].floor": 1,
+        "h_front[a].wall": 1,
+        "h_right[a].floor": 1,
+        "h_right[a].wall": 1,
+        "h_top[a].wall": 1,
+        "round.face": 1,
+        "round.face[r]": 1
+      },
+      "solids": 1,
+      "volume_mm3": 14565.940238
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "outline"
+    },
+    {
+      "faces_made": [
+        "base.end",
+        "base.side[e_back]",
+        "base.side[e_front]",
+        "base.side[e_left]",
+        "base.side[e_right]",
+        "base.start"
+      ],
+      "id": "base"
+    },
+    {
+      "faces_made": [],
+      "id": "boss_s"
+    },
+    {
+      "faces_made": [
+        "boss.end",
+        "boss.side[c]"
+      ],
+      "id": "boss"
+    },
+    {
+      "faces_made": [
+        "h_top[a].wall"
+      ],
+      "id": "h_top"
+    },
+    {
+      "faces_made": [
+        "h_boss[a].floor",
+        "h_boss[a].wall"
+      ],
+      "id": "h_boss"
+    },
+    {
+      "faces_made": [
+        "h_front[a].floor",
+        "h_front[a].wall"
+      ],
+      "id": "h_front"
+    },
+    {
+      "faces_made": [
+        "round.face",
+        "round.face[r]"
+      ],
+      "id": "round"
+    },
+    {
+      "faces_made": [
+        "h_right[a].floor",
+        "h_right[a].wall"
+      ],
+      "id": "h_right"
+    }
+  ],
+  "part": "v4_loop",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "boss_s",
+      "kind": "plane",
+      "reference": "base.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "h_top",
+      "kind": "plane",
+      "reference": "base.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "h_boss",
+      "kind": "plane",
+      "reference": "boss.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "feature": "h_front",
+      "kind": "plane",
+      "reference": "base.side[e_front]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "round",
+      "kind": "plane",
+      "reference": "base.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "feature": "round",
+      "kind": "plane",
+      "reference": "base.side[e_right]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "feature": "h_right",
+      "kind": "plane",
+      "reference": "base.side[e_right]"
+    }
+  ]
+}

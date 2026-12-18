@@ -19,6 +19,14 @@
 //! - **Results are kept.** A rebuild is deterministic (NF-09), so its
 //!   result is kept under the request's key ([`request_key`]); asking
 //!   again costs nothing. The newest [`KEPT`] results are kept.
+//! - **A reference that moved is reported** (F-106; Appendix B, 5.4). The
+//!   worker says what each face reference resolved to: how many faces,
+//!   their kind and, for planar faces, the way they face. When a change
+//!   keeps a part working, the gate compares that report with the part's
+//!   last good rebuild and warns with `REF_MOVED` for each reference that
+//!   now resolves to another number of faces, another kind of face, or a
+//!   face that turned. The change still goes through (AD-17). A reference
+//!   that vanished stops the rebuild with `REF_NOT_FOUND`.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -27,6 +35,7 @@ use acw_core::rebuild::{part_request, request_key};
 use serde_json::Value;
 
 use crate::core_executor::from_core;
+use crate::envelope::Warning;
 use crate::error::{ErrorCode, ToolError};
 
 /// Rebuilds a part from its `rebuild_part` request (architecture, "Worker
@@ -94,9 +103,16 @@ impl Gate {
 
     /// Refuse the change from `before` to `after` if it makes a part fail
     /// that rebuilt before it, or that it adds. The error names the part.
-    pub fn check(&mut self, before: &ProjectState, after: &ProjectState) -> Result<(), ToolError> {
+    /// A change that passes comes with a `REF_MOVED` warning for each
+    /// reference that moved, by part and in the order the rebuild met them.
+    pub fn check(
+        &mut self,
+        before: &ProjectState,
+        after: &ProjectState,
+    ) -> Result<Vec<Warning>, ToolError> {
         let values_before = before.params().evaluate();
         let values_after = after.params().evaluate();
+        let mut warnings = Vec::new();
         for id in after.part_ids() {
             let was = Self::request(before, id, &values_before);
             let now = Self::request(after, id, &values_after);
@@ -110,7 +126,16 @@ impl Gate {
                         continue;
                     }
                     match self.rebuild(request) {
-                        Ok(_) => continue,
+                        Ok(result) => {
+                            // A part that did not rebuild before has no
+                            // references to compare with.
+                            if let Request::Made(old) = &was
+                                && let Ok(last) = self.rebuild(old)
+                            {
+                                warnings.extend(moved(id, &last, &result));
+                            }
+                            continue;
+                        }
                         Err(err) => err,
                     }
                 }
@@ -131,7 +156,7 @@ impl Gate {
                 return Err(failure);
             }
         }
-        Ok(())
+        Ok(warnings)
     }
 
     fn request(state: &ProjectState, id: &str, values: &acw_core::Evaluation) -> Request {
@@ -174,4 +199,194 @@ fn lasting(err: &ToolError) -> bool {
             err.code,
             ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded
         )
+}
+
+/// How far a planar face may turn before its reference counts as moved
+/// (radians): far above the noise of a kernel normal, far below any turn
+/// a person makes.
+pub const TURNED_RAD: f64 = 1e-6;
+
+/// What one reference resolved to, from a rebuild's reference report.
+struct Resolved<'a> {
+    faces: u64,
+    kind: &'a str,
+    facing: Option<[f64; 3]>,
+}
+
+impl<'a> Resolved<'a> {
+    fn read(entry: &'a Value) -> Self {
+        let facing = entry.get("facing").and_then(Value::as_array).and_then(|v| {
+            let c: Vec<f64> = v.iter().filter_map(Value::as_f64).collect();
+            <[f64; 3]>::try_from(c).ok()
+        });
+        Self {
+            faces: entry.get("faces").and_then(Value::as_u64).unwrap_or(0),
+            kind: entry.get("kind").and_then(Value::as_str).unwrap_or("other"),
+            facing,
+        }
+    }
+}
+
+/// A reference in a rebuild's report: its feature and its face name.
+type Key<'v> = (&'v str, &'v str);
+
+fn references(result: &Value) -> Vec<(Key<'_>, &Value)> {
+    result
+        .get("references")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let feature = entry.get("feature")?.as_str()?;
+            let reference = entry.get("reference")?.as_str()?;
+            Some(((feature, reference), entry))
+        })
+        .collect()
+}
+
+/// The references of `now` that resolve otherwise than in `last`, as
+/// `REF_MOVED` warnings of part `part` (Appendix B, 5.4). A reference
+/// only one of the two reports has belongs to a feature the change added,
+/// removed or rewrote, and is not compared.
+fn moved(part: &str, last: &Value, now: &Value) -> Vec<Warning> {
+    let before: BTreeMap<Key<'_>, &Value> = references(last).into_iter().collect();
+    let mut warnings = Vec::new();
+    for ((feature, reference), entry) in references(now) {
+        let Some(old) = before.get(&(feature, reference)) else {
+            continue;
+        };
+        let (was, is) = (Resolved::read(old), Resolved::read(entry));
+        let mut changes = Vec::new();
+        if was.faces != is.faces {
+            changes.push(format!(
+                "it resolved to {} before this change and to {} now",
+                pieces(was.faces),
+                pieces(is.faces)
+            ));
+        }
+        if was.kind != is.kind {
+            changes.push(format!("its kind changed from {} to {}", was.kind, is.kind));
+        } else {
+            match (was.facing, is.facing) {
+                (Some(a), Some(b)) => {
+                    let angle = turned(a, b);
+                    if angle > TURNED_RAD {
+                        changes.push(format!(
+                            "it faced {} and faces {} now, turned by {} deg",
+                            vector(a),
+                            vector(b),
+                            number(angle.to_degrees())
+                        ));
+                    }
+                }
+                (Some(_), None) => changes.push("its pieces no longer face one way".to_string()),
+                (None, Some(_)) => changes.push("its pieces face one way now".to_string()),
+                (None, None) => {}
+            }
+        }
+        if !changes.is_empty() {
+            warnings.push(
+                Warning::new("REF_MOVED")
+                    .in_part(part)
+                    .at_feature(feature)
+                    .at_reference(reference)
+                    .saying(changes.join("; ")),
+            );
+        }
+    }
+    warnings
+}
+
+fn pieces(n: u64) -> String {
+    if n == 1 {
+        "1 face".to_string()
+    } else {
+        format!("{n} faces")
+    }
+}
+
+/// The angle between two directions, in radians. `atan2` keeps small
+/// angles exact where `acos` of a dot product near 1 would lose them.
+fn turned(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let cross = [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ];
+    let sine = cross.iter().map(|c| c * c).sum::<f64>().sqrt();
+    let cosine: f64 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    sine.atan2(cosine)
+}
+
+fn vector(v: [f64; 3]) -> String {
+    format!("({}, {}, {})", number(v[0]), number(v[1]), number(v[2]))
+}
+
+/// A number with at most four decimals and no trailing zeros.
+fn number(x: f64) -> String {
+    let text = format!("{x:.4}");
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    if text == "-0" {
+        "0".to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn report(entries: Value) -> Value {
+        json!({ "references": entries })
+    }
+
+    #[test]
+    fn numbers_read_plainly() {
+        assert_eq!(number(180.0), "180");
+        assert_eq!(number(0.017_452_4), "0.0175");
+        assert_eq!(number(-0.000_01), "0");
+        assert_eq!(number(-1.0), "-1");
+        assert_eq!(vector([0.0, -0.0, 1.0]), "(0, 0, 1)");
+    }
+
+    #[test]
+    fn small_turns_are_measured_exactly() {
+        let tiny = 1e-7_f64;
+        let a = [0.0, 0.0, 1.0];
+        let b = [0.0, tiny.sin(), tiny.cos()];
+        assert!((turned(a, b) - tiny).abs() < 1e-15);
+        assert!(turned(a, b) < TURNED_RAD);
+        assert!((turned(a, [0.0, 0.0, -1.0]) - std::f64::consts::PI).abs() < 1e-15);
+    }
+
+    #[test]
+    fn only_references_both_reports_hold_are_compared() {
+        let last = report(json!([
+            { "feature": "a", "reference": "p.end", "faces": 1, "kind": "plane", "facing": [0.0, 0.0, 1.0] },
+            { "feature": "gone", "reference": "p.end", "faces": 1, "kind": "plane", "facing": [0.0, 0.0, 1.0] },
+        ]));
+        let now = report(json!([
+            { "feature": "new", "reference": "p.end", "faces": 3, "kind": "plane" },
+            { "feature": "a", "reference": "p.end", "faces": 2, "kind": "plane" },
+        ]));
+        let warnings = moved("p", &last, &now);
+        assert_eq!(warnings.len(), 1);
+        let w = &warnings[0];
+        assert_eq!(
+            (w.feature.as_deref(), w.reference.as_deref()),
+            (Some("a"), Some("p.end"))
+        );
+        assert_eq!(
+            w.message.as_deref(),
+            Some(
+                "it resolved to 1 face before this change and to 2 faces now; \
+                 its pieces no longer face one way"
+            )
+        );
+        // A rebuild without a report, as from a stand-in, has none to compare.
+        assert!(moved("p", &Value::Null, &now).is_empty());
+        assert!(moved("p", &last, &Value::Null).is_empty());
+    }
 }

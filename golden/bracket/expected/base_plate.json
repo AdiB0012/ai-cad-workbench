@@ -114,5 +114,62 @@
       "id": "bore"
     }
   ],
-  "part": "base_plate"
+  "part": "base_plate",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "pocket_sketch",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "slot_sketch",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "boss_sketch",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "feature": "tab_sketch",
+      "kind": "plane",
+      "reference": "plate.side[e_right]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "bore_sketch",
+      "kind": "plane",
+      "reference": "boss.end"
+    }
+  ]
 }

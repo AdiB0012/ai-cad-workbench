@@ -1,0 +1,3 @@
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"base","id":"s1","part":"grooved","schema_version":1,"text":"A plate"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"slot","id":"s2","part":"grooved","schema_version":1,"text":"A groove back from the front edge"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"edge","id":"s3","part":"grooved","schema_version":1,"text":"Bevel the top's front edges"}

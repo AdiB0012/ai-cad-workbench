@@ -86,5 +86,29 @@
       "id": "lug"
     }
   ],
-  "part": "guide"
+  "part": "guide",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "lug",
+      "kind": "plane",
+      "reference": "base.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "feature": "lug",
+      "kind": "plane",
+      "reference": "base.side[e_right]"
+    }
+  ]
 }

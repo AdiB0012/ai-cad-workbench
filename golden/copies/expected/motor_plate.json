@@ -115,5 +115,40 @@
       "id": "vents"
     }
   ],
-  "part": "motor_plate"
+  "part": "motor_plate",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "bolt",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "vent_points",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "vent",
+      "kind": "plane",
+      "reference": "plate.end"
+    }
+  ]
 }

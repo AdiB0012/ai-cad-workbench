@@ -70,5 +70,62 @@
       "id": "feet"
     }
   ],
-  "part": "cleat"
+  "part": "cleat",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "bevel",
+      "kind": "plane",
+      "reference": "block.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "feature": "bevel",
+      "kind": "plane",
+      "reference": "block.side[e_front]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "feature": "feet",
+      "kind": "plane",
+      "reference": "block.start"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "feature": "feet",
+      "kind": "plane",
+      "reference": "block.side[e_left]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "feature": "feet",
+      "kind": "plane",
+      "reference": "block.side[e_right]"
+    }
+  ]
 }

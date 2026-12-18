@@ -1,0 +1,170 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              60.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from_mm": [
+              60.0,
+              0.0
+            ],
+            "to_mm": [
+              60.0,
+              40.0
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from_mm": [
+              60.0,
+              40.0
+            ],
+            "to_mm": [
+              0.0,
+              40.0
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from_mm": [
+              0.0,
+              40.0
+            ],
+            "to_mm": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "bcd127e7adfb99922a80c9ab3258ec2d544b79f3e74b267e6093f9656b378b51",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 6.0,
+      "hash": "4889ee5ccfa8b3d135e509666e845378cfb540ef485ec26d5ff915fa1ca08fb0",
+      "id": "base",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "s_front",
+          "line": {
+            "from_mm": [
+              28.0,
+              -1.0
+            ],
+            "to_mm": [
+              32.0,
+              -1.0
+            ]
+          }
+        },
+        {
+          "id": "s_right",
+          "line": {
+            "from_mm": [
+              32.0,
+              -1.0
+            ],
+            "to_mm": [
+              32.0,
+              29.0
+            ]
+          }
+        },
+        {
+          "id": "s_back",
+          "line": {
+            "from_mm": [
+              32.0,
+              29.0
+            ],
+            "to_mm": [
+              28.0,
+              29.0
+            ]
+          }
+        },
+        {
+          "id": "s_left",
+          "line": {
+            "from_mm": [
+              28.0,
+              29.0
+            ],
+            "to_mm": [
+              28.0,
+              -1.0
+            ]
+          }
+        }
+      ],
+      "hash": "ef1f0d140241ea5de53f7d24782813e63231ed4423e0a5dba1ebac2fefd8a20a",
+      "id": "slot_s",
+      "on": {
+        "expect": "one",
+        "face": "base.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "reverse",
+      "distance_mm": 2.0,
+      "hash": "7bd9aa7d4ef2bc73125e89562cb30d3fca09bcc3bd779771d17fa3237c7c136f",
+      "id": "slot",
+      "operation": "cut",
+      "profile": "slot_s",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "distance_mm": 0.5,
+      "edges": [
+        {
+          "edge": [
+            "base.end",
+            "base.side[e_front]"
+          ],
+          "expect": "all",
+          "id": "front"
+        }
+      ],
+      "hash": "fd37f7429582097fcd5a0437cb66933b37bd27003c26dde0bde30910e73a6a03",
+      "id": "edge",
+      "type": "chamfer"
+    }
+  ],
+  "part": "grooved"
+}

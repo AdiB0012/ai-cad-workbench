@@ -10,7 +10,10 @@ This test rebuilds each request and compares the result with
   the box's largest size (.claude/rules/testing.md);
 - solids, faces and edges exactly;
 - every face name and its number of pieces exactly, and the names each
-  feature made.
+  feature made;
+- the reference report: each reference in the order the rebuild met it,
+  with its number of faces and their kind exactly, and the way a planar
+  one faces within 1e-9.
 
 Run with `ACW_UPDATE_GOLDEN=1` to write the expected files, then check the
 diff: a changed number is a changed solid.
@@ -57,6 +60,17 @@ def test_every_expected_file_has_its_request() -> None:
     assert [p.name for p in expected] == [p.name for p in REQUESTS]
 
 
+def assert_same_references(got: list[dict[str, Any]], want: list[dict[str, Any]]) -> None:
+    def plain(r: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in r.items() if k != "facing"}
+
+    assert [plain(r) for r in got] == [plain(r) for r in want]
+    for g, w in zip(got, want, strict=True):
+        assert ("facing" in g) == ("facing" in w), g
+        if "facing" in w:
+            assert g["facing"] == pytest.approx(w["facing"], abs=1e-9), g
+
+
 @pytest.mark.parametrize("request_path", REQUESTS,
                          ids=[f"{p.parent.parent.name}/{p.stem}" for p in REQUESTS])
 def test_a_golden_part_rebuilds_to_its_recorded_solid(request_path: Path) -> None:
@@ -71,6 +85,7 @@ def test_a_golden_part_rebuilds_to_its_recorded_solid(request_path: Path) -> Non
 
     assert result["part"] == expected["part"]
     assert result["features"] == expected["features"]
+    assert_same_references(result["references"], expected["references"])
     assert sorted(result["bodies"]) == sorted(expected["bodies"])
     for name, want in expected["bodies"].items():
         got = result["bodies"][name]

@@ -80,5 +80,18 @@
       "id": "rib"
     }
   ],
-  "part": "upright"
+  "part": "upright",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "feature": "hole_sketch",
+      "kind": "plane",
+      "reference": "angle.side[e_outer]"
+    }
+  ]
 }

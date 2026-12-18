@@ -78,5 +78,6 @@
       "id": "bore"
     }
   ],
-  "part": "hub"
+  "part": "hub",
+  "references": []
 }

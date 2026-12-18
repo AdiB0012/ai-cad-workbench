@@ -1,0 +1,205 @@
+{
+  "aliases": {
+    "top": "base.end"
+  },
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from": [
+              "0 mm",
+              "0 mm"
+            ],
+            "to": [
+              "60 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from": [
+              "60 mm",
+              "0 mm"
+            ],
+            "to": [
+              "60 mm",
+              "40 mm"
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from": [
+              "60 mm",
+              "40 mm"
+            ],
+            "to": [
+              "0 mm",
+              "40 mm"
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from": [
+              "0 mm",
+              "40 mm"
+            ],
+            "to": [
+              "0 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "v0_base-1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "plate_t",
+      "id": "base",
+      "intent": "v0_base-1",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "15 mm",
+              "20 mm"
+            ],
+            "d": "boss_d"
+          },
+          "id": "c"
+        }
+      ],
+      "id": "boss_s",
+      "intent": "v0_base-2",
+      "on": {
+        "face": "top"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "boss_h",
+      "id": "boss",
+      "intent": "v0_base-2",
+      "operation": "add",
+      "profile": "boss_s",
+      "type": "extrude"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "45 mm",
+            "20 mm"
+          ],
+          "id": "a"
+        }
+      ],
+      "depth": "through",
+      "diameter": "bolt_d",
+      "id": "h_top",
+      "intent": "v0_base-3",
+      "kind": "plain",
+      "on": {
+        "face": "top"
+      },
+      "type": "hole"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "15 mm",
+            "20 mm"
+          ],
+          "id": "a"
+        }
+      ],
+      "depth": "boss_depth",
+      "diameter": "pin_d",
+      "id": "h_boss",
+      "intent": "v0_base-4",
+      "kind": "plain",
+      "on": {
+        "face": "boss.end"
+      },
+      "type": "hole"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "20 mm",
+            "3 mm"
+          ],
+          "id": "a"
+        }
+      ],
+      "depth": "pin_depth",
+      "diameter": "pin_d",
+      "id": "h_front",
+      "intent": "v0_base-5",
+      "kind": "plain",
+      "on": {
+        "face": "base.side[e_front]"
+      },
+      "type": "hole"
+    },
+    {
+      "edges": [
+        {
+          "edge": [
+            "top",
+            "base.side[e_right]"
+          ],
+          "id": "r"
+        }
+      ],
+      "id": "round",
+      "intent": "v0_base-6",
+      "radius": "round_r",
+      "type": "fillet"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "20 mm",
+            "2 mm"
+          ],
+          "id": "a"
+        }
+      ],
+      "depth": "pin_depth",
+      "diameter": "pin_d",
+      "id": "h_right",
+      "intent": "v0_base-7",
+      "kind": "plain",
+      "on": {
+        "face": "base.side[e_right]"
+      },
+      "type": "hole"
+    }
+  ],
+  "part": "v0_base",
+  "schema_version": 1
+}

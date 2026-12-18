@@ -1,0 +1,11 @@
+schema_version = 1
+
+[parameters]
+bolt_d = "5 mm"
+boss_d = "12 mm"
+boss_depth = "3 mm"
+boss_h = "4 mm"
+pin_d = "3 mm"
+pin_depth = "8 mm"
+plate_t = "6 mm"
+round_r = "2 mm"
