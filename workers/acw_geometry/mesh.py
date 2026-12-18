@@ -5,8 +5,10 @@ project's `.cache/mesh/` folder. The file is content-addressed: its name is
 the SHA-256 of its bytes. JSON-RPC carries only that handle, so messages stay
 small and a mesh the viewport has seen loads again for free.
 
-The tolerances are fixed (NF-09): the same body gives the same bytes. The
-linear deflection is a share of the body's size, so a small part is as smooth
+The tolerances are fixed (NF-09): the same body gives the same bytes. Any
+triangulation a shape already carries is dropped first, because the mesher
+keeps one that is fine enough, and the bytes would then depend on what was
+meshed before. The linear deflection is a share of the body's size, so a small part is as smooth
 on screen as a large one, with a floor for tiny parts. The mesh is for the
 viewport only; export uses its own, finer tolerances (F-702).
 
@@ -28,6 +30,7 @@ import math
 import os
 import struct
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,6 +40,7 @@ from OCP.BRep import BRep_Tool
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepLib import BRepLib_ToolTriangulatedShape
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.BRepTools import BRepTools
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_REVERSED
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
@@ -53,6 +57,13 @@ HEADER = struct.Struct("<4s7I")
 LINEAR_SHARE = 0.001
 LINEAR_FLOOR_MM = 0.01
 ANGULAR_RAD = math.radians(20.0)
+
+# A temporary file older than this was left by a worker that was killed
+# while it wrote: a write takes milliseconds.
+STALE_PART_S = 600.0
+# The mode of a mesh file, so every user of a shared project can read it.
+FILE_MODE = 0o644
+
 
 @dataclass(frozen=True)
 class Mesh:
@@ -107,6 +118,7 @@ def _edges_between(faces: list[TopoDS_Face]) -> list[tuple[TopoDS_Edge, int, int
 
 def tessellate(shape: TopoDS_Shape) -> Mesh:
     """The display mesh of `shape`."""
+    BRepTools.Clean_s(shape)
     BRepMesh_IncrementalMesh(shape, deflection(shape), False, ANGULAR_RAD, False)
     faces = faces_of(shape)
     positions: list[float] = []
@@ -119,10 +131,16 @@ def tessellate(shape: TopoDS_Shape) -> Mesh:
         if triangulation is None:
             face_start.append(face_start[-1])
             continue
+        # The normals follow the surface's own direction, whatever the
+        # face's orientation, and so does the triangles' winding: a reversed
+        # face, whose material lies on the other side, turns both round.
         BRepLib_ToolTriangulatedShape.ComputeNormals_s(face, triangulation)
         transform = location.Transformation()
         reversed_ = face.Orientation() == TopAbs_REVERSED
         sign = -1.0 if reversed_ else 1.0
+        # A mirroring location turns the winding round once more; the
+        # normals, moved as vectors, need nothing.
+        swap = reversed_ != transform.IsNegative()
         base = len(positions) // 3
         for i in range(1, triangulation.NbNodes() + 1):
             point = triangulation.Node(i).Transformed(transform)
@@ -131,7 +149,7 @@ def tessellate(shape: TopoDS_Shape) -> Mesh:
             normals += (sign * normal.X(), sign * normal.Y(), sign * normal.Z())
         for i in range(1, triangulation.NbTriangles() + 1):
             a, b, c = triangulation.Triangle(i).Get()
-            if reversed_:
+            if swap:
                 b, c = c, b
             triangles += (base + a - 1, base + b - 1, base + c - 1)
         face_start.append(len(triangles) // 3)
@@ -169,19 +187,45 @@ def tessellate(shape: TopoDS_Shape) -> Mesh:
     return Mesh(data=data, faces=faces, triangles=count)
 
 
+_swept: set[Path] = set()
+
+
+def sweep(folder: Path, now: float | None = None) -> None:
+    """Delete temporary files a killed worker left in `folder`. Files
+    younger than `STALE_PART_S` may still be written by another worker."""
+    now = time.time() if now is None else now
+    for leftover in folder.glob(".*.part"):
+        try:
+            if now - leftover.stat().st_mtime > STALE_PART_S:
+                leftover.unlink()
+        except OSError:
+            pass  # Gone already, or still open on Windows: the next sweep.
+
+
 def write(mesh: Mesh, folder: Path) -> str:
-    """Write `mesh` under its handle in `folder`, unless it is there already,
-    and return the handle. A half-written file never takes the name: the
-    bytes go to a temporary file in the same folder, which then replaces it."""
+    """Write `mesh` under its handle in `folder`, unless a file of its size
+    is there already, and return the handle. The bytes go to a temporary
+    file in the same folder, reach the disk, and then take the name, so a
+    crash cannot leave a short file under a handle. The first write to a
+    folder in a worker's life sweeps what killed workers left there."""
     folder.mkdir(parents=True, exist_ok=True)
+    if folder not in _swept:
+        sweep(folder)
+        _swept.add(folder)
     handle = mesh.handle
     target = folder / f"{handle}.bin"
-    if target.is_file():
-        return handle
+    try:
+        if target.stat().st_size == len(mesh.data):
+            return handle
+    except FileNotFoundError:
+        pass
     fd, temporary = tempfile.mkstemp(dir=folder, prefix=".", suffix=".part")
     try:
         with os.fdopen(fd, "wb") as out:
             out.write(mesh.data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.chmod(temporary, FILE_MODE)
         os.replace(temporary, target)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)

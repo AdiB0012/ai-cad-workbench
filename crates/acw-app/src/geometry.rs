@@ -243,7 +243,7 @@ pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<MakeGeometr
     Ok(Arc::new(move |root: &Path| {
         Box::new(
             WorkerGeometry::new(Arc::clone(&supervisor), runtime.clone())
-                .with_meshes(acw_store::layout::mesh_dir(root)),
+                .with_meshes(&acw_store::layout::mesh_dir(root)),
         )
     }))
 }
@@ -273,10 +273,17 @@ impl WorkerGeometry {
     /// Have the worker write each rebuilt body's display mesh to `folder`,
     /// the project's `.cache/mesh/` (rebuild pipeline, step 6; AD-05). A
     /// folder whose path is not Unicode cannot travel in JSON: the parts
-    /// still rebuild, without meshes.
+    /// still rebuild, without meshes, and the log says why.
     #[must_use]
-    pub fn with_meshes(mut self, folder: PathBuf) -> Self {
-        self.meshes = folder.to_str().map(str::to_owned);
+    pub fn with_meshes(mut self, folder: &Path) -> Self {
+        self.meshes = mesh_dir_text(folder);
+        if self.meshes.is_none() {
+            // No path in the log: it may hold the user's name (NF-13).
+            eprintln!(
+                "this project shows no meshes: its folder's path is not Unicode, \
+                 so it cannot be sent to the geometry worker"
+            );
+        }
         self
     }
 
@@ -304,6 +311,15 @@ impl Geometry for WorkerGeometry {
             Err(err) => Err(tool_error(&err)),
         }
     }
+}
+
+/// `folder` as the worker's request names it: absolute, as the worker
+/// requires, and Unicode, as JSON requires. `None` when it cannot be.
+pub fn mesh_dir_text(folder: &Path) -> Option<String> {
+    std::path::absolute(folder)
+        .ok()?
+        .to_str()
+        .map(str::to_owned)
 }
 
 /// `request` with the folder its meshes go to. The search for a crashed
@@ -740,10 +756,13 @@ mod tests {
 
     #[test]
     fn meshes_go_to_the_project_s_cache_folder() {
+        // A relative folder goes out absolute, as the worker requires.
         let folder = Path::new("proj").join(".cache").join("mesh");
-        let mut geometry = fake_geometry().with_meshes(folder.clone());
+        let mut geometry = fake_geometry().with_meshes(&folder);
         let built = geometry.rebuild_part(&part(&["outline"])).unwrap();
-        assert_eq!(built["mesh_dir"], folder.to_str().unwrap());
+        let sent = PathBuf::from(built["mesh_dir"].as_str().unwrap());
+        assert!(sent.is_absolute(), "{sent:?}");
+        assert!(sent.ends_with(&folder), "{sent:?}");
         // Without a folder, the worker writes no mesh.
         let built = fake_geometry().rebuild_part(&part(&["outline"])).unwrap();
         assert!(built.get("mesh_dir").is_none(), "{built}");
@@ -751,6 +770,17 @@ mod tests {
         let request = part(&["outline"]);
         assert_eq!(with_meshes(&request, None), request);
         assert_eq!(with_meshes(&json!([1]), Some("x")), json!([1]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_is_not_unicode_turns_meshes_off() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let folder = Path::new(std::ffi::OsStr::from_bytes(b"/proj\xff/.cache/mesh"));
+        assert_eq!(mesh_dir_text(folder), None);
+        let mut geometry = fake_geometry().with_meshes(folder);
+        let built = geometry.rebuild_part(&part(&["outline"])).unwrap();
+        assert!(built.get("mesh_dir").is_none(), "{built}");
     }
 
     #[test]

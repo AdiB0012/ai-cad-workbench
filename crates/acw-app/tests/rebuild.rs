@@ -71,7 +71,8 @@ fn open(name: &str, scratch: &Path) -> CommandPath {
         Registry::new(),
         Box::new(CoreExecutor),
         Box::new(
-            WorkerGeometry::new(Arc::new(supervisor), runtime).with_meshes(layout::mesh_dir(&root)),
+            WorkerGeometry::new(Arc::new(supervisor), runtime)
+                .with_meshes(&layout::mesh_dir(&root)),
         ),
         Transactions::new(state, 1),
     )
