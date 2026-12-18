@@ -23,11 +23,12 @@ use sha2::{Digest, Sha256};
 
 use crate::error::Error;
 use crate::graph::{
-    AxisRef, BaseAxis, BasePlane, Chamfer, Direction, Entity, Expect, Extrude, FaceRef, Feature,
-    Fillet, Loft, MAIN_BODY, NamedEdgeRef, Operation, PartGraph, PlaneRef, Point, Revolve,
+    AxisRef, BaseAxis, BasePlane, BasePlaneRef, Boolean, BooleanOperation, Chamfer, Count,
+    Direction, Entity, Expect, Extrude, FaceRef, Feature, Fillet, Hole, HoleAt, HoleKind, Loft,
+    MAIN_BODY, Mirror, NamedEdgeRef, Operation, PartGraph, Pattern, PlaneRef, Point, Revolve,
     SCHEMA_VERSION, Shell, ShellDirection, Sketch, Sweep,
 };
-use crate::names::{FaceName, Role, Tail, is_identifier};
+use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
 use crate::units::Dimension;
 
@@ -41,6 +42,12 @@ const TURN_EPS_DEG: f64 = 1e-9;
 /// How close a sketch line must lie to a revolve axis to lie on it: the
 /// kernel's own confusion tolerance, so the core and the worker agree.
 const ON_AXIS_MM: f64 = 1e-7;
+
+/// How far a count may lie from a whole number and still count as one.
+const WHOLE_EPS: f64 = 1e-9;
+
+/// A hole depth that means through the whole part (Appendix B, 4.3).
+const THROUGH: &str = "through";
 
 fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
@@ -78,13 +85,10 @@ pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
             Feature::Fillet(f) => r.fillet(f)?,
             Feature::Chamfer(f) => r.chamfer(f)?,
             Feature::Shell(f) => r.shell(f)?,
-            other => {
-                return Err(r.error(
-                    common.id,
-                    "type",
-                    format!("{} features are not rebuilt yet (F-101)", other.type_name()),
-                ));
-            }
+            Feature::Boolean(f) => r.boolean(f)?,
+            Feature::Pattern(f) => r.pattern(f)?,
+            Feature::Mirror(f) => r.mirror(f)?,
+            Feature::Hole(f) => r.hole(f)?,
         };
         let hash = hash(&resolved);
         if let Value::Object(map) = &mut resolved {
@@ -167,6 +171,34 @@ fn operation(op: Operation) -> &'static str {
     }
 }
 
+fn boolean_operation(op: BooleanOperation) -> &'static str {
+    match op {
+        BooleanOperation::Add => "add",
+        BooleanOperation::Cut => "cut",
+        BooleanOperation::Intersect => "intersect",
+    }
+}
+
+fn hole_kind(kind: HoleKind) -> &'static str {
+    match kind {
+        HoleKind::Plain => "plain",
+        HoleKind::Clearance => "clearance",
+        HoleKind::HeatInsert => "heat_insert",
+        HoleKind::Tapped => "tapped",
+        HoleKind::CaptiveNut => "captive_nut",
+        HoleKind::BearingSeat => "bearing_seat",
+    }
+}
+
+/// Whether a hole runs through the part: its depth is `through`, or a plain
+/// or clearance hole has no depth (Appendix B, 4.3).
+fn through(f: &Hole) -> bool {
+    match &f.depth {
+        Some(depth) => depth.trim() == THROUGH,
+        None => matches!(f.kind, HoleKind::Plain | HoleKind::Clearance),
+    }
+}
+
 struct Resolver<'g> {
     graph: &'g PartGraph,
     values: &'g Evaluation,
@@ -179,6 +211,8 @@ struct Resolver<'g> {
     /// The body that carries each face-making feature's faces. A sketch on
     /// a face works on that body.
     faces_on: BTreeMap<&'g str, &'g str>,
+    /// Bodies a boolean used up, with that boolean's id (rule 4).
+    used: BTreeMap<&'g str, &'g str>,
 }
 
 impl<'g> Resolver<'g> {
@@ -196,6 +230,7 @@ impl<'g> Resolver<'g> {
             at: 0,
             made: BTreeSet::new(),
             faces_on: BTreeMap::new(),
+            used: BTreeMap::new(),
         };
         // Rule 1: ids are identifiers and unique.
         let mut bodies = BTreeSet::new();
@@ -357,7 +392,17 @@ impl<'g> Resolver<'g> {
                 return Self::edge_faces(feature, edges, name);
             }
             Feature::Shell(f) => return self.inner_faces(f, name),
-            _ => return Ok(()),
+            Feature::Boolean(_) => {
+                return Err(
+                    "a boolean makes no faces; its body keeps the names of both bodies".into(),
+                );
+            }
+            Feature::Pattern(f) => {
+                let last = self.instances(f).map(|n| n - 1);
+                return self.copy_faces(feature, &f.features, last, name);
+            }
+            Feature::Mirror(f) => return self.copy_faces(feature, &f.features, Some(1), name),
+            Feature::Hole(f) => return self.hole_faces(f, name),
         };
         let role = match (&name.key, &name.tail) {
             (None, Tail::Role(role)) => role,
@@ -519,6 +564,110 @@ impl<'g> Resolver<'g> {
         Ok(())
     }
 
+    /// A pattern's or a mirror's names: `f[i]/<name>` for copy `i` of a
+    /// name that a feature it copies makes (Appendix B, 4.3). `last` is the
+    /// last copy, when the count resolves.
+    fn copy_faces(
+        &self,
+        feature: &Feature,
+        features: &[String],
+        last: Option<u32>,
+        name: &FaceName,
+    ) -> Result<(), String> {
+        let roles = match feature {
+            Feature::Mirror(_) => format!("a mirror makes {}[1]/<name>", name.feature),
+            _ => format!(
+                "a pattern makes {}[<copy>]/<name>, copy 1 to count - 1",
+                name.feature
+            ),
+        };
+        let (Some(Key::Index(copy)), Tail::Copy(inner)) = (&name.key, &name.tail) else {
+            return Err(roles);
+        };
+        if last == Some(0) {
+            return Err(format!(
+                "{} has a count of 1, so it makes no copies",
+                kind(feature)
+            ));
+        }
+        if *copy < 1 || last.is_some_and(|last| *copy > last) {
+            let range = match last {
+                Some(last) => format!("1 to {last}"),
+                None => "1 on".into(),
+            };
+            return Err(format!(
+                "copy {copy} does not exist; its copies run from {range}"
+            ));
+        }
+        if !features.contains(&inner.feature) {
+            return Err(format!(
+                "{} does not copy feature {:?}",
+                kind(feature),
+                inner.feature
+            ));
+        }
+        self.makes(inner).map_err(|m| format!("{inner}: {m}"))
+    }
+
+    /// A hole's names: `f[<point>].wall` for every hole, `.floor` for a
+    /// blind one, `.nut` and `.seat` for the kinds that make them (Appendix
+    /// B, 4.3).
+    fn hole_faces(&self, f: &Hole, name: &FaceName) -> Result<(), String> {
+        let roles = "a hole makes [<point id>].wall, .floor when it is blind, .nut for a \
+                     captive nut and .seat for a bearing seat";
+        let (Some(Key::Id(point)), Tail::Role(role)) = (&name.key, &name.tail) else {
+            return Err(roles.into());
+        };
+        if let Some(points) = self.hole_points(f)
+            && !points.contains(&point.as_str())
+        {
+            return Err(format!("it has no point {point:?}"));
+        }
+        match role {
+            Role::Wall => Ok(()),
+            Role::Floor if through(f) => Err("a through hole has no floor".into()),
+            Role::Floor => Ok(()),
+            Role::Nut if f.kind == HoleKind::CaptiveNut => Ok(()),
+            Role::Seat if f.kind == HoleKind::BearingSeat => Ok(()),
+            _ => Err(roles.into()),
+        }
+    }
+
+    /// The ids of a hole's points, when the part itself lists them.
+    fn hole_points(&self, f: &'g Hole) -> Option<Vec<&'g str>> {
+        match &f.at {
+            HoleAt::Points(points) => Some(points.iter().map(|p| p.id.as_str()).collect()),
+            HoleAt::Sketch { sketch } => match self.index.get(sketch.as_str()) {
+                Some(&(_, Feature::Sketch(s))) => Some(
+                    s.entities
+                        .iter()
+                        .filter(|e| matches!(e, Entity::Point(_)))
+                        .map(Entity::id)
+                        .collect(),
+                ),
+                _ => None,
+            },
+            HoleAt::CrossPart(_) => None,
+        }
+    }
+
+    /// How many instances a pattern makes, the original included, when its
+    /// count resolves to a whole number.
+    fn instances(&self, f: &Pattern) -> Option<u32> {
+        let count = match (&f.linear, &f.polar) {
+            (Some(linear), None) => &linear.count,
+            (None, Some(polar)) => &polar.count,
+            _ => return None,
+        };
+        let n = match count {
+            Count::Number(n) => f64::from(*n),
+            Count::Expr(source) => self.values.resolve(source, Dimension::NONE).ok()?,
+        };
+        let whole = n.round();
+        ((n - whole).abs() <= WHOLE_EPS && (1.0..=f64::from(u32::MAX)).contains(&whole))
+            .then_some(whole as u32)
+    }
+
     /// Whether a revolve turns all the way round, so it has no caps. An
     /// angle that does not resolve counts as below 360 deg: the revolve
     /// reports it when it is resolved.
@@ -579,8 +728,14 @@ impl<'g> Resolver<'g> {
     /// The body a feature works on: listed in `bodies`, and made earlier
     /// unless the feature makes it (rule 4).
     fn body(&mut self, id: &str, body: &'g str, makes: bool) -> Result<(), Error> {
+        self.body_at(id, "body", body, makes)
+    }
+
+    /// As `body`, for the body named in `field`. A body a boolean used up
+    /// is gone (rule 4).
+    fn body_at(&mut self, id: &str, field: &str, body: &'g str, makes: bool) -> Result<(), Error> {
         if !self.graph.bodies.iter().any(|b| b == body) {
-            return Err(self.error(id, "body", format!("{body:?} is not in the part's bodies")));
+            return Err(self.error(id, field, format!("{body:?} is not in the part's bodies")));
         }
         match (makes, self.made.contains(body)) {
             (true, true) => Err(self.error(
@@ -589,13 +744,18 @@ impl<'g> Resolver<'g> {
                 format!("body {body:?} exists already; `new` makes a body once"),
             )),
             (false, false) => {
-                Err(self.error(id, "body", format!("no earlier feature made body {body:?}")))
+                Err(self.error(id, field, format!("no earlier feature made body {body:?}")))
             }
             (true, false) => {
                 self.made.insert(body);
                 Ok(())
             }
-            (false, true) => Ok(()),
+            (false, true) => match self.used.get(body) {
+                Some(by) => {
+                    Err(self.error(id, field, format!("boolean {by:?} used up body {body:?}")))
+                }
+                None => Ok(()),
+            },
         }
     }
 
@@ -614,16 +774,7 @@ impl<'g> Resolver<'g> {
                         format!("{body:?} is not in the part's bodies"),
                     ));
                 }
-                let offset = match &base.offset {
-                    Some(source) => self.quantity(id, "on.offset", source, Dimension::LENGTH)?,
-                    None => 0.0,
-                };
-                let plane = match base.plane {
-                    BasePlane::Xy => "XY",
-                    BasePlane::Xz => "XZ",
-                    BasePlane::Yz => "YZ",
-                };
-                json!({ "plane": plane, "offset_mm": offset })
+                self.base_plane(id, "on", base)?
             }
             PlaneRef::Face(face) => {
                 // A sketch on a face reads that body's faces. The reference
@@ -700,25 +851,7 @@ impl<'g> Resolver<'g> {
         let id = f.id.as_str();
         self.sketch_ref(id, "profile", &f.profile)?;
         let axis = self.axis(id, "axis", &f.axis)?;
-        let angle = match &f.angle {
-            None => FULL_TURN_DEG,
-            Some(source) => {
-                let deg = self.quantity(id, "angle", source, Dimension::ANGLE)?;
-                if (deg - FULL_TURN_DEG).abs() <= TURN_EPS_DEG {
-                    FULL_TURN_DEG
-                } else if deg > 0.0 && deg < FULL_TURN_DEG {
-                    deg
-                } else {
-                    return Err(self.error(
-                        id,
-                        "angle",
-                        format!(
-                            "{source:?} is {deg} deg; a revolve turns above 0 and at most 360 deg"
-                        ),
-                    ));
-                }
-            }
-        };
+        let angle = self.turn(id, "angle", f.angle.as_deref(), "a revolve turns")?;
         let body = self.solid(id, f.body.as_deref(), f.operation)?;
         Ok(json!({
             "id": id, "type": "revolve", "body": body, "profile": f.profile,
@@ -835,6 +968,314 @@ impl<'g> Resolver<'g> {
             "id": id, "type": "shell", "body": body, "open": open,
             "thickness_mm": thickness, "direction": direction,
         }))
+    }
+
+    fn boolean(&mut self, f: &'g Boolean) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        let body = self.worked_on(id, f.body.as_deref())?;
+        let tool = f.tool.as_str();
+        if tool == body {
+            return Err(self.error(
+                id,
+                "tool",
+                format!("{tool:?} is the body this boolean works on; the tool is another body"),
+            ));
+        }
+        self.body_at(id, "tool", tool, false)?;
+        // The tool is used up, and its faces now lie on the body (rule 4).
+        self.used.insert(tool, id);
+        for owner in self.faces_on.values_mut() {
+            if *owner == tool {
+                *owner = body;
+            }
+        }
+        Ok(json!({
+            "id": id, "type": "boolean", "body": body,
+            "operation": boolean_operation(f.operation), "tool": tool,
+        }))
+    }
+
+    fn pattern(&mut self, f: &'g Pattern) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        let body = self.worked_on(id, f.body.as_deref())?;
+        self.copied(id, "a pattern", &f.features, body)?;
+        let mut out = json!({ "id": id, "type": "pattern", "body": body, "features": f.features });
+        match (&f.linear, &f.polar) {
+            (Some(linear), None) => {
+                let count = self.count(id, "linear.count", &linear.count)?;
+                let direction = self.axis(id, "linear.direction", &linear.direction)?;
+                let spacing = self.positive(id, "linear.spacing", &linear.spacing)?;
+                out["linear"] = json!({
+                    "direction": direction, "count": count, "spacing_mm": spacing,
+                });
+            }
+            (None, Some(polar)) => {
+                let count = self.count(id, "polar.count", &polar.count)?;
+                let axis = self.axis(id, "polar.axis", &polar.axis)?;
+                let angle = self.turn(
+                    id,
+                    "polar.angle",
+                    polar.angle.as_deref(),
+                    "a polar pattern spans",
+                )?;
+                // A full turn spreads the instances evenly round it; a part
+                // turn puts the first and the last at its ends.
+                let gaps = if angle == FULL_TURN_DEG {
+                    count
+                } else {
+                    count - 1
+                };
+                let step = if gaps == 0 {
+                    0.0
+                } else {
+                    angle / f64::from(gaps)
+                };
+                out["polar"] = json!({
+                    "axis": axis, "count": count, "angle_deg": angle, "step_deg": step,
+                });
+            }
+            (Some(_), Some(_)) => {
+                return Err(self.error(id, "polar", "a pattern is linear or polar, not both"));
+            }
+            (None, None) => {
+                return Err(self.error(id, "linear", "a pattern needs linear or polar"));
+            }
+        }
+        self.faces_on.insert(id, body);
+        Ok(out)
+    }
+
+    fn mirror(&mut self, f: &'g Mirror) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        let body = self.worked_on(id, f.body.as_deref())?;
+        self.copied(id, "a mirror", &f.features, body)?;
+        let plane = match &f.plane {
+            PlaneRef::Base(base) => self.base_plane(id, "plane", base)?,
+            PlaneRef::Face(face) => {
+                let on = self.face(id, "plane.face", face)?;
+                self.lies_on(id, "plane.face", &on["face"], body)?;
+                on
+            }
+        };
+        self.faces_on.insert(id, body);
+        Ok(json!({
+            "id": id, "type": "mirror", "body": body, "features": f.features, "plane": plane,
+        }))
+    }
+
+    fn hole(&mut self, f: &'g Hole) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        if f.kind != HoleKind::Plain {
+            return Err(self.error(
+                id,
+                "kind",
+                format!(
+                    "{} holes take their numbers from the fit table, which comes with F-503 \
+                     (ACW-56); this build drills plain holes",
+                    hole_kind(f.kind)
+                ),
+            ));
+        }
+        // The face first: it says more when its feature is gone.
+        let on = self.face(id, "on.face", &f.on)?;
+        let body = self.worked_on(id, f.body.as_deref())?;
+        self.lies_on(id, "on.face", &on["face"], body)?;
+        let diameter = match (&f.diameter, &f.size) {
+            (_, Some(_)) => {
+                return Err(self.error(id, "size", "a plain hole takes a diameter, not a size"));
+            }
+            (None, None) => {
+                return Err(self.error(id, "diameter", "a plain hole needs a diameter"));
+            }
+            (Some(source), None) => self.positive(id, "diameter", source)?,
+        };
+        let mut out = json!({
+            "id": id, "type": "hole", "body": body, "on": on, "kind": hole_kind(f.kind),
+            "diameter_mm": diameter, "through": through(f),
+        });
+        match &f.at {
+            HoleAt::Points(points) => {
+                if points.is_empty() {
+                    return Err(self.error(id, "at", "a hole needs one or more points"));
+                }
+                let mut ids = BTreeSet::new();
+                let mut out_points = Vec::new();
+                for (i, point) in points.iter().enumerate() {
+                    let field = format!("at[{i}]");
+                    if !is_identifier(&point.id) {
+                        return Err(self.error(
+                            id,
+                            &format!("{field}.id"),
+                            "a point id matches [a-z][a-z0-9_]*",
+                        ));
+                    }
+                    if !ids.insert(point.id.as_str()) {
+                        return Err(self.error(
+                            id,
+                            &format!("{field}.id"),
+                            format!("another point has id {:?}", point.id),
+                        ));
+                    }
+                    let at = self.point(id, &format!("{field}.at"), &point.at)?;
+                    out_points.push(json!({ "id": point.id, "at_mm": at }));
+                }
+                out["points"] = Value::Array(out_points);
+            }
+            HoleAt::Sketch { sketch } => {
+                let found = self.sketch_ref(id, "at.sketch", sketch)?;
+                if !found.entities.iter().any(|e| matches!(e, Entity::Point(_))) {
+                    return Err(self.error(
+                        id,
+                        "at.sketch",
+                        format!("sketch {sketch:?} has no points; its points place the holes"),
+                    ));
+                }
+                out["sketch"] = json!(sketch);
+            }
+            HoleAt::CrossPart(_) => {
+                return Err(self.error(
+                    id,
+                    "at",
+                    "holes at an interface's points come in R2 (Appendix B, 5.3)",
+                ));
+            }
+        }
+        if let Some(depth) = f.depth.as_deref().filter(|_| !through(f)) {
+            out["depth_mm"] = json!(self.positive(id, "depth", depth)?);
+        }
+        self.faces_on.insert(id, body);
+        Ok(out)
+    }
+
+    /// The features a pattern or a mirror copies: earlier, listed once,
+    /// not suppressed, on its body, and of a type that adds or cuts
+    /// material (Appendix B, 4.3).
+    fn copied(
+        &self,
+        id: &str,
+        what: &str,
+        features: &'g [String],
+        body: &str,
+    ) -> Result<(), Error> {
+        if features.is_empty() {
+            return Err(self.error(id, "features", "name one or more features to copy"));
+        }
+        let mut seen = BTreeSet::new();
+        for (i, target) in features.iter().enumerate() {
+            let field = format!("features[{i}]");
+            let feature = self.earlier(id, &field, target)?;
+            if !seen.insert(target.as_str()) {
+                return Err(self.error(id, &field, format!("feature {target:?} is listed twice")));
+            }
+            let common = feature.common();
+            if common.suppressed {
+                return Err(Error::Reference {
+                    part: self.graph.part.clone(),
+                    feature: id.to_owned(),
+                    field,
+                    reference: target.clone(),
+                    message: format!(
+                        "feature {target:?} is suppressed, so there is nothing to copy (F-107)"
+                    ),
+                });
+            }
+            let op = match feature {
+                Feature::Extrude(x) => Some(x.operation),
+                Feature::Revolve(x) => Some(x.operation),
+                Feature::Loft(x) => Some(x.operation),
+                Feature::Sweep(x) => Some(x.operation),
+                Feature::Hole(_) | Feature::Pattern(_) | Feature::Mirror(_) => None,
+                other => {
+                    return Err(self.error(
+                        id,
+                        &field,
+                        format!(
+                            "{target:?} is {}; {what} copies extrudes, revolves, lofts, sweeps, \
+                             holes, patterns and mirrors",
+                            kind(other)
+                        ),
+                    ));
+                }
+            };
+            if op == Some(Operation::Intersect) {
+                return Err(self.error(
+                    id,
+                    &field,
+                    format!("{target:?} intersects; a copy adds or cuts material"),
+                ));
+            }
+            if common.body != body {
+                return Err(self.error(
+                    id,
+                    &field,
+                    format!(
+                        "feature {target:?} works on body {:?}, and this feature works on body \
+                         {body:?}",
+                        common.body
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// A pattern's count: a whole number of instances, one or more, the
+    /// original included (Appendix A, `count`). A count too large to build
+    /// in time meets the worker's time limit (`LIMIT_EXCEEDED`).
+    fn count(&self, id: &str, field: &str, count: &Count) -> Result<u32, Error> {
+        let n = match count {
+            Count::Number(n) => f64::from(*n),
+            Count::Expr(source) => self.quantity(id, field, source, Dimension::NONE)?,
+        };
+        let whole = n.round();
+        if (n - whole).abs() > WHOLE_EPS {
+            return Err(self.error(id, field, format!("{n} is not a whole number")));
+        }
+        if !(1.0..=f64::from(u32::MAX)).contains(&whole) {
+            return Err(self.error(
+                id,
+                field,
+                format!("{whole} instances; a pattern makes one or more, the original included"),
+            ));
+        }
+        // A whole number from 1 to u32::MAX fits a u32.
+        Ok(whole as u32)
+    }
+
+    /// An angle above 0 and at most 360 deg, 360 deg when not given; within
+    /// `TURN_EPS_DEG` of 360 deg it is a full turn. `rule` starts the error.
+    fn turn(&self, id: &str, field: &str, source: Option<&str>, rule: &str) -> Result<f64, Error> {
+        let Some(source) = source else {
+            return Ok(FULL_TURN_DEG);
+        };
+        let deg = self.quantity(id, field, source, Dimension::ANGLE)?;
+        if (deg - FULL_TURN_DEG).abs() <= TURN_EPS_DEG {
+            Ok(FULL_TURN_DEG)
+        } else if deg > 0.0 && deg < FULL_TURN_DEG {
+            Ok(deg)
+        } else {
+            Err(self.error(
+                id,
+                field,
+                format!("{source:?} is {deg} deg; {rule} above 0 and at most 360 deg"),
+            ))
+        }
+    }
+
+    /// A base plane with its offset, as the worker gets it.
+    fn base_plane(&self, id: &str, field: &str, base: &BasePlaneRef) -> Result<Value, Error> {
+        let offset = match &base.offset {
+            Some(source) => {
+                self.quantity(id, &format!("{field}.offset"), source, Dimension::LENGTH)?
+            }
+            None => 0.0,
+        };
+        let plane = match base.plane {
+            BasePlane::Xy => "XY",
+            BasePlane::Xz => "XZ",
+            BasePlane::Yz => "YZ",
+        };
+        Ok(json!({ "plane": plane, "offset_mm": offset }))
     }
 
     /// The body a feature changes, which an earlier feature made.
@@ -1776,17 +2217,478 @@ mod tests {
         }
     }
 
+    /// The plate with a plain hole `h` on its top at point `a`, then `more`.
+    fn drilled(hole: Value, more: &[Value]) -> Vec<Value> {
+        let mut features = plate();
+        let mut base = json!({ "type": "hole", "id": "h", "intent": "i-2",
+                               "on": { "face": "plate.end" }, "kind": "plain",
+                               "diameter": "3 mm",
+                               "at": [{ "id": "a", "at": ["-15 mm", "5 mm"] }] });
+        if let (Value::Object(b), Value::Object(patch)) = (&mut base, hole) {
+            b.extend(patch);
+        }
+        features.push(base);
+        features.extend(more.iter().cloned());
+        features
+    }
+
+    fn resolved(features: Vec<Value>) -> Value {
+        request(&graph(Value::Array(features)), &ok()).unwrap()
+    }
+
+    /// A graph with `alias` pointing at `target`.
+    fn aliased(features: Vec<Value>, target: &str) -> PartGraph {
+        let mut g = graph(Value::Array(features));
+        g.aliases.insert("probe".into(), target.into());
+        g
+    }
+
     #[test]
-    fn types_not_rebuilt_yet_are_refused_by_name() {
-        let features = with(
-            plate(),
-            json!({ "type": "boolean", "id": "join", "intent": "i-1",
-                    "operation": "add", "tool": "tool" }),
+    fn a_plain_hole_resolves_its_points_and_depth() {
+        let out = resolved(drilled(json!({}), &[]));
+        let hole = &out["features"][2];
+        assert_eq!(hole["on"], json!({ "face": "plate.end", "expect": "one" }));
+        assert_eq!(
+            hole["points"],
+            json!([{ "id": "a", "at_mm": [-15.0, 5.0] }])
         );
-        let err = request(&graph(features), &ok()).unwrap_err();
-        let (feature, field, msg) = feature_error(err);
-        assert_eq!((feature.as_str(), field.as_str()), ("join", "type"));
-        assert!(msg.contains("boolean features are not rebuilt yet"));
+        assert_eq!(hole["diameter_mm"], json!(3.0));
+        assert_eq!(hole["through"], json!(true));
+        assert!(hole.get("depth_mm").is_none());
+
+        let out = resolved(drilled(json!({ "depth": "t" }), &[]));
+        assert_eq!(out["features"][2]["through"], json!(false));
+        assert_eq!(out["features"][2]["depth_mm"], json!(3.0));
+        let out = resolved(drilled(json!({ "depth": "through" }), &[]));
+        assert_eq!(out["features"][2]["through"], json!(true));
+
+        // The sketch's point entities place the holes.
+        let out = resolved(drilled(json!({ "at": { "sketch": "s" } }), &[]));
+        assert_eq!(out["features"][2]["sketch"], json!("s"));
+        assert!(out["features"][2].get("points").is_none());
+    }
+
+    #[test]
+    fn a_hole_names_its_faces_by_point() {
+        let request_with =
+            |hole: Value, target: &str| request(&aliased(drilled(hole, &[]), target), &ok());
+        request_with(json!({}), "h[a].wall").unwrap();
+        request_with(json!({ "depth": "2 mm" }), "h[a].floor").unwrap();
+        request_with(json!({ "at": { "sketch": "s" } }), "h[mid].wall").unwrap();
+        for (hole, target, says) in [
+            (json!({}), "h[a].floor", "a through hole has no floor"),
+            (json!({}), "h[b].wall", "it has no point \"b\""),
+            (
+                json!({ "at": { "sketch": "s" } }),
+                "h[a].wall",
+                "it has no point \"a\"",
+            ),
+            (json!({}), "h.wall", "a hole makes [<point id>].wall"),
+            (json!({}), "h[a].seat", "a hole makes"),
+            (json!({}), "h[1].wall", "a hole makes"),
+        ] {
+            let (_, field, msg) = feature_error(request_with(hole, target).unwrap_err());
+            assert_eq!(field, "aliases.probe");
+            assert!(msg.contains(says), "{target}: {msg}");
+        }
+    }
+
+    #[test]
+    fn hole_inputs_that_cannot_be_rebuilt_name_the_field() {
+        let fails = |hole: Value| fails_at(drilled(hole, &[]));
+        for (hole, field, says) in [
+            (
+                json!({ "kind": "heat_insert", "size": "M3", "diameter": null }),
+                "kind",
+                "heat_insert holes take their numbers from the fit table",
+            ),
+            (
+                json!({ "size": "M3" }),
+                "size",
+                "takes a diameter, not a size",
+            ),
+            (json!({ "diameter": null }), "diameter", "needs a diameter"),
+            (json!({ "diameter": "0 mm" }), "diameter", "above zero"),
+            (json!({ "depth": "-1 mm" }), "depth", "above zero"),
+            (json!({ "at": [] }), "at", "one or more points"),
+            (
+                json!({ "at": [{ "id": "a", "at": ["0 mm", "1 mm"] },
+                            { "id": "a", "at": ["1 mm", "1 mm"] }] }),
+                "at[1].id",
+                "another point has id",
+            ),
+            (
+                json!({ "at": [{ "id": "A", "at": ["0 mm", "1 mm"] }] }),
+                "at[0].id",
+                "matches",
+            ),
+            (
+                json!({ "at": [{ "id": "a", "at": ["0 deg", "1 mm"] }] }),
+                "at[0].at[0]",
+                "",
+            ),
+            (
+                json!({ "at": { "sketch": "plate" } }),
+                "at.sketch",
+                "not a sketch",
+            ),
+            (
+                json!({ "at": { "interface": "mount", "item": "hole_points", "side": "base" } }),
+                "at",
+                "come in R2",
+            ),
+            (
+                json!({ "on": { "face": "plate.wall" } }),
+                "on.face",
+                "an extrude makes",
+            ),
+        ] {
+            let (feature, got, msg) = fails(hole.clone());
+            assert_eq!(
+                (feature.as_str(), got.as_str()),
+                ("h", field),
+                "{hole}: {msg}"
+            );
+            assert!(msg.contains(says), "{hole}: {msg}");
+        }
+        // A sketch with no points places no holes.
+        let mut features = drilled(json!({ "at": { "sketch": "s" } }), &[]);
+        features[0]["entities"].as_array_mut().unwrap().pop();
+        let (_, field, msg) = fails_at(features);
+        assert_eq!(field, "at.sketch");
+        assert!(msg.contains("has no points"), "{msg}");
+    }
+
+    fn cutter() -> Vec<Value> {
+        let mut features = plate();
+        features.push(json!({ "type": "extrude", "id": "cutter", "intent": "i-1",
+                              "profile": "s", "distance": "1 mm", "operation": "new",
+                              "body": "tool" }));
+        features
+    }
+
+    fn two_bodies(features: Value) -> PartGraph {
+        let mut g = graph(features);
+        g.bodies.push("tool".into());
+        g
+    }
+
+    #[test]
+    fn a_boolean_uses_up_its_tool_body() {
+        let cut = json!({ "type": "boolean", "id": "join", "intent": "i-1",
+                          "operation": "cut", "tool": "tool" });
+        let out = request(&two_bodies(with(cutter(), cut.clone())), &ok()).unwrap();
+        assert_eq!(
+            out["features"][3],
+            json!({ "id": "join", "type": "boolean", "body": "main", "operation": "cut",
+                    "tool": "tool", "hash": out["features"][3]["hash"] })
+        );
+        // The tool's faces now lie on main, and the tool body is gone.
+        let mut features = cutter();
+        features.push(cut.clone());
+        features.push(on_face("cutter.end"));
+        request(&two_bodies(Value::Array(features.clone())), &ok()).unwrap();
+        features.pop();
+        let mut on_tool = on_face("plate.end");
+        on_tool["body"] = json!("tool");
+        features.push(on_tool);
+        let (feature, field, msg) =
+            feature_error(request(&two_bodies(Value::Array(features)), &ok()).unwrap_err());
+        assert_eq!((feature.as_str(), field.as_str()), ("s2", "body"));
+        assert!(
+            msg.contains("boolean \"join\" used up body \"tool\""),
+            "{msg}"
+        );
+
+        // A boolean names no faces.
+        let mut g = two_bodies(with(cutter(), cut.clone()));
+        g.aliases.insert("probe".into(), "join.end".into());
+        let (_, _, msg) = feature_error(request(&g, &ok()).unwrap_err());
+        assert!(msg.contains("a boolean makes no faces"), "{msg}");
+
+        for (patch, field, says) in [
+            (
+                json!({ "tool": "main" }),
+                "tool",
+                "the tool is another body",
+            ),
+            (
+                json!({ "tool": "ghost" }),
+                "tool",
+                "not in the part's bodies",
+            ),
+            (
+                json!({ "body": "spare" }),
+                "body",
+                "no earlier feature made body \"spare\"",
+            ),
+        ] {
+            let mut b = cut.clone();
+            b.as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            let mut g = two_bodies(with(cutter(), b));
+            g.bodies.push("spare".into());
+            let (_, got, msg) = feature_error(request(&g, &ok()).unwrap_err());
+            assert_eq!(got, field, "{patch}: {msg}");
+            assert!(msg.contains(says), "{patch}: {msg}");
+        }
+        // The tool must be made before the boolean.
+        let mut g = two_bodies(with(plate(), cut.clone()));
+        g.bodies.push("spare".into());
+        let (_, field, msg) = feature_error(request(&g, &ok()).unwrap_err());
+        assert_eq!(field, "tool");
+        assert!(
+            msg.contains("no earlier feature made body \"tool\""),
+            "{msg}"
+        );
+        // A body is used up once.
+        let mut features = cutter();
+        features.push(cut.clone());
+        let mut again = cut;
+        again["id"] = json!("again");
+        features.push(again);
+        let (feature, field, msg) =
+            feature_error(request(&two_bodies(Value::Array(features)), &ok()).unwrap_err());
+        assert_eq!((feature.as_str(), field.as_str()), ("again", "tool"));
+        assert!(msg.contains("used up"), "{msg}");
+    }
+
+    fn linear(count: Value) -> Value {
+        json!({ "type": "pattern", "id": "row", "intent": "i-3", "features": ["h"],
+                "linear": { "direction": { "axis": "X" }, "count": count,
+                            "spacing": "10 mm" } })
+    }
+
+    #[test]
+    fn a_pattern_resolves_its_count_spacing_and_steps() {
+        let out = resolved(drilled(json!({}), &[linear(json!(3))]));
+        assert_eq!(
+            out["features"][3]["linear"],
+            json!({ "direction": { "axis": "X", "reverse": false }, "count": 3,
+                    "spacing_mm": 10.0 })
+        );
+        assert_eq!(out["features"][3]["features"], json!(["h"]));
+        let out = resolved(drilled(json!({}), &[linear(json!("w / 10 mm"))]));
+        assert_eq!(out["features"][3]["linear"]["count"], json!(4));
+        // A count of 1 is the original alone: no copies, so no names.
+        let out = resolved(drilled(json!({}), &[linear(json!(1))]));
+        assert_eq!(out["features"][3]["linear"]["count"], json!(1));
+        let (_, _, msg) = feature_error(
+            request(
+                &aliased(drilled(json!({}), &[linear(json!(1))]), "row[1]/h[a].wall"),
+                &ok(),
+            )
+            .unwrap_err(),
+        );
+        assert!(
+            msg.contains("a pattern has a count of 1, so it makes no copies"),
+            "{msg}"
+        );
+
+        let polar = |angle: Value| {
+            let mut p = json!({ "type": "pattern", "id": "ring", "intent": "i-3",
+                                "features": ["h"],
+                                "polar": { "axis": { "axis": "Z" }, "count": 4 } });
+            if !angle.is_null() {
+                p["polar"]["angle"] = angle;
+            }
+            resolved(drilled(json!({}), &[p]))["features"][3]["polar"].clone()
+        };
+        let full = polar(Value::Null);
+        assert_eq!(
+            (full["angle_deg"].as_f64(), full["step_deg"].as_f64()),
+            (Some(360.0), Some(90.0))
+        );
+        let mut one = json!({ "type": "pattern", "id": "ring", "intent": "i-3",
+                              "features": ["h"],
+                              "polar": { "axis": { "axis": "Z" }, "count": 1,
+                                         "angle": "90 deg" } });
+        let alone = resolved(drilled(json!({}), &[one.take()]))["features"][3]["polar"].clone();
+        assert_eq!(alone["step_deg"].as_f64(), Some(0.0));
+        let part = polar(json!("90 deg"));
+        assert_eq!(
+            (part["angle_deg"].as_f64(), part["step_deg"].as_f64()),
+            (Some(90.0), Some(30.0))
+        );
+    }
+
+    #[test]
+    fn pattern_inputs_that_cannot_be_rebuilt_name_the_field() {
+        let fails = |pattern: Value| fails_at(drilled(json!({}), &[pattern]));
+        for (count, says) in [
+            (json!(0), "a pattern makes one or more"),
+            (json!("0 - 2"), "a pattern makes one or more"),
+            (json!("w / 3 mm"), "is not a whole number"),
+            (json!("w"), ""),
+        ] {
+            let (feature, field, msg) = fails(linear(count.clone()));
+            assert_eq!(
+                (feature.as_str(), field.as_str()),
+                ("row", "linear.count"),
+                "{count}"
+            );
+            assert!(msg.contains(says), "{count}: {msg}");
+        }
+        let mut both = linear(json!(2));
+        both["polar"] = json!({ "axis": { "axis": "Z" }, "count": 2 });
+        assert_eq!(fails(both).1, "polar");
+        let mut neither = linear(json!(2));
+        neither.as_object_mut().unwrap().remove("linear");
+        assert_eq!(fails(neither).1, "linear");
+        let mut spacing = linear(json!(2));
+        spacing["linear"]["spacing"] = json!("0 mm");
+        assert_eq!(fails(spacing).1, "linear.spacing");
+        let mut turn = linear(json!(2));
+        turn.as_object_mut().unwrap().remove("linear");
+        turn["polar"] = json!({ "axis": { "axis": "Z" }, "count": 3, "angle": "400 deg" });
+        let (_, field, msg) = fails(turn);
+        assert_eq!(field, "polar.angle");
+        assert!(msg.contains("a polar pattern spans above 0"), "{msg}");
+
+        for (features, field, says) in [
+            (json!([]), "features", "one or more features"),
+            (json!(["h", "h"]), "features[1]", "listed twice"),
+            (
+                json!(["s"]),
+                "features[0]",
+                "is a sketch; a pattern copies extrudes",
+            ),
+            (json!(["ghost"]), "features[0]", "no feature \"ghost\""),
+            (json!(["row"]), "features[0]", "comes later"),
+        ] {
+            let mut p = linear(json!(2));
+            p["features"] = features.clone();
+            let (_, got, msg) = fails(p);
+            assert_eq!(got, field, "{features}: {msg}");
+            assert!(msg.contains(says), "{features}: {msg}");
+        }
+    }
+
+    #[test]
+    fn a_copy_adds_or_cuts_on_the_copying_body() {
+        // An intersecting feature is not copied.
+        let mut features = plate();
+        features.push(json!({ "type": "extrude", "id": "trim", "intent": "i-1",
+                              "profile": "s", "distance": "1 mm", "operation": "intersect" }));
+        let mut p = linear(json!(2));
+        p["features"] = json!(["trim"]);
+        features.push(p.clone());
+        let (_, field, msg) = fails_at(features);
+        assert_eq!(field, "features[0]");
+        assert!(msg.contains("intersects"), "{msg}");
+
+        // A feature on another body is not copied onto this one.
+        let mut features = cutter();
+        p["features"] = json!(["cutter"]);
+        features.push(p.clone());
+        let (_, field, msg) =
+            feature_error(request(&two_bodies(Value::Array(features)), &ok()).unwrap_err());
+        assert_eq!(field, "features[0]");
+        assert!(msg.contains("works on body \"tool\""), "{msg}");
+
+        // A suppressed feature leaves nothing to copy.
+        let mut features = drilled(json!({ "suppressed": true }), &[linear(json!(2))]);
+        features.truncate(4);
+        let err = request(&graph(Value::Array(features)), &ok()).unwrap_err();
+        match err {
+            Error::Reference {
+                feature,
+                field,
+                reference,
+                message,
+                ..
+            } => {
+                assert_eq!(
+                    (feature.as_str(), field.as_str(), reference.as_str()),
+                    ("row", "features[0]", "h")
+                );
+                assert!(message.contains("suppressed"), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn mirrored(plane: Value) -> Value {
+        json!({ "type": "mirror", "id": "flip", "intent": "i-4", "features": ["h", "row"],
+                "plane": plane })
+    }
+
+    #[test]
+    fn a_mirror_resolves_its_plane_and_copies_patterns() {
+        let out = resolved(drilled(
+            json!({}),
+            &[linear(json!(3)), mirrored(json!({ "plane": "YZ" }))],
+        ));
+        assert_eq!(
+            out["features"][4]["plane"],
+            json!({ "plane": "YZ", "offset_mm": 0.0 })
+        );
+        assert_eq!(out["features"][4]["features"], json!(["h", "row"]));
+        let out = resolved(drilled(
+            json!({}),
+            &[
+                linear(json!(3)),
+                mirrored(json!({ "face": "plate.side[b]" })),
+            ],
+        ));
+        assert_eq!(
+            out["features"][4]["plane"],
+            json!({ "face": "plate.side[b]", "expect": "one" })
+        );
+
+        let features = || {
+            drilled(
+                json!({}),
+                &[linear(json!(3)), mirrored(json!({ "plane": "YZ" }))],
+            )
+        };
+        for target in [
+            "row[1]/h[a].wall",
+            "row[2]/h[a].wall",
+            "flip[1]/h[a].wall",
+            "flip[1]/row[2]/h[a].wall",
+        ] {
+            request(&aliased(features(), target), &ok()).unwrap();
+        }
+        for (target, says) in [
+            (
+                "row[3]/h[a].wall",
+                "copy 3 does not exist; its copies run from 1 to 2",
+            ),
+            ("row[0]/h[a].wall", "copy 0 does not exist"),
+            ("row[1]/s.end", "a pattern does not copy feature \"s\""),
+            ("row[1]/h[z].wall", "row[1]/h[z].wall"),
+            ("row[1]/h[a].floor", "a through hole has no floor"),
+            ("row[1].start", "a pattern makes row[<copy>]/<name>"),
+            ("flip[2]/h[a].wall", "copies run from 1 to 1"),
+            ("flip[1]/row[3]/h[a].wall", "copy 3 does not exist"),
+            (
+                "flip[1]/plate.end",
+                "a mirror does not copy feature \"plate\"",
+            ),
+            ("flip/h[a].wall", "a mirror makes flip[1]/<name>"),
+        ] {
+            let (_, field, msg) =
+                feature_error(request(&aliased(features(), target), &ok()).unwrap_err());
+            assert_eq!(field, "aliases.probe");
+            assert!(msg.contains(says), "{target}: {msg}");
+        }
+
+        let (feature, field, msg) = fails_at(drilled(
+            json!({}),
+            &[linear(json!(2)), mirrored(json!({ "face": "ghost.end" }))],
+        ));
+        assert_eq!((feature.as_str(), field.as_str()), ("flip", "plane.face"));
+        assert!(msg.contains("no feature \"ghost\""), "{msg}");
+        let (_, field, _) = fails_at(drilled(
+            json!({}),
+            &[
+                linear(json!(2)),
+                mirrored(json!({ "plane": "XY", "offset": "1 deg" })),
+            ],
+        ));
+        assert_eq!(field, "plane.offset");
     }
 
     #[test]

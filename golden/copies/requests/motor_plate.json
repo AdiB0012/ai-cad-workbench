@@ -1,0 +1,217 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from_mm": [
+              -25.0,
+              -25.0
+            ],
+            "to_mm": [
+              25.0,
+              -25.0
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from_mm": [
+              25.0,
+              -25.0
+            ],
+            "to_mm": [
+              25.0,
+              25.0
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from_mm": [
+              25.0,
+              25.0
+            ],
+            "to_mm": [
+              -25.0,
+              25.0
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from_mm": [
+              -25.0,
+              25.0
+            ],
+            "to_mm": [
+              -25.0,
+              -25.0
+            ]
+          }
+        }
+      ],
+      "hash": "bb7bd62adea24c76b32e8336a103d13d8418bc1e680689962c2df9e4eba7c456",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 5.0,
+      "hash": "dde459095f3d0770abb92203bb9a58271f9bfde3bcd3ac34f69d2d86620cbf1c",
+      "id": "plate",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              0.0
+            ],
+            "d_mm": 12.0
+          },
+          "id": "c"
+        }
+      ],
+      "hash": "60b842e06653e91fcbb8b44a4829c8154006e340da846880023c46559529d978",
+      "id": "bore_sketch",
+      "on": {
+        "offset_mm": -1.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "cutter",
+      "direction": "normal",
+      "distance_mm": 7.0,
+      "hash": "9feef537d81ef2896fb1db4cd05018dabd18bc5a8b71b5f2817e399d19863445",
+      "id": "bore_cutter",
+      "operation": "new",
+      "profile": "bore_sketch",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "hash": "aabc33eb255c8fe45ef69d2d88eb977b6e243a1dba0d0412cd58880382761a5d",
+      "id": "bore",
+      "operation": "cut",
+      "tool": "cutter",
+      "type": "boolean"
+    },
+    {
+      "body": "main",
+      "diameter_mm": 3.2,
+      "hash": "c39e9bb7af6b79976e787ac0ada613924c181bfff8108b8955095580a7992526",
+      "id": "bolt",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "points": [
+        {
+          "at_mm": [
+            17.0,
+            0.0
+          ],
+          "id": "a"
+        }
+      ],
+      "through": true,
+      "type": "hole"
+    },
+    {
+      "body": "main",
+      "features": [
+        "bolt"
+      ],
+      "hash": "1cf668fd7ce7447c7bf5ff1ac332b99627171630ddefc9606cb2181ef785dc2e",
+      "id": "bolts",
+      "polar": {
+        "angle_deg": 360.0,
+        "axis": {
+          "axis": "Z",
+          "reverse": false
+        },
+        "count": 4,
+        "step_deg": 90.0
+      },
+      "type": "pattern"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "p_right",
+          "point": {
+            "at_mm": [
+              15.0,
+              15.0
+            ]
+          }
+        },
+        {
+          "id": "p_left",
+          "point": {
+            "at_mm": [
+              -15.0,
+              15.0
+            ]
+          }
+        }
+      ],
+      "hash": "9c798dc44bf8cb3ab708978bd0eff96acda932506fd3dd3dcb1baed6d5f90d80",
+      "id": "vent_points",
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "depth_mm": 2.0,
+      "diameter_mm": 4.0,
+      "hash": "fa81a257c74695a974e12dddf5e89af3cef3bfe412cf419c2db4fe49c2d879e1",
+      "id": "vent",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "sketch": "vent_points",
+      "through": false,
+      "type": "hole"
+    },
+    {
+      "body": "main",
+      "features": [
+        "vent"
+      ],
+      "hash": "75ecd7b9089327975885ace9fa4b1775feaba632f4314b867139cd96fc2c0bca",
+      "id": "vents",
+      "plane": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "mirror"
+    }
+  ],
+  "part": "motor_plate"
+}

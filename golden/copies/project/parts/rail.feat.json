@@ -1,0 +1,160 @@
+{
+  "aliases": {},
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from": [
+              "-rail_l / 2",
+              "-rail_w / 2"
+            ],
+            "to": [
+              "rail_l / 2",
+              "-rail_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from": [
+              "rail_l / 2",
+              "-rail_w / 2"
+            ],
+            "to": [
+              "rail_l / 2",
+              "rail_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from": [
+              "rail_l / 2",
+              "rail_w / 2"
+            ],
+            "to": [
+              "-rail_l / 2",
+              "rail_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from": [
+              "-rail_l / 2",
+              "rail_w / 2"
+            ],
+            "to": [
+              "-rail_l / 2",
+              "-rail_w / 2"
+            ]
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "r1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "rail_t",
+      "id": "rail",
+      "intent": "r1",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "-30 mm",
+              "0 mm"
+            ],
+            "d": "boss_d"
+          },
+          "id": "c"
+        }
+      ],
+      "id": "boss_sketch",
+      "intent": "r2",
+      "on": {
+        "face": "rail.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "boss_h",
+      "id": "boss",
+      "intent": "r2",
+      "operation": "add",
+      "profile": "boss_sketch",
+      "type": "extrude"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "-30 mm",
+            "0 mm"
+          ],
+          "id": "a"
+        }
+      ],
+      "depth": "pilot_depth",
+      "diameter": "pilot_d",
+      "id": "pilot",
+      "intent": "r2",
+      "kind": "plain",
+      "on": {
+        "face": "boss.end"
+      },
+      "type": "hole"
+    },
+    {
+      "features": [
+        "boss",
+        "pilot"
+      ],
+      "id": "bosses",
+      "intent": "r3",
+      "linear": {
+        "count": 2,
+        "direction": {
+          "edge": [
+            "rail.end",
+            "rail.side[e_front]"
+          ]
+        },
+        "spacing": "boss_pitch"
+      },
+      "type": "pattern"
+    },
+    {
+      "features": [
+        "boss",
+        "pilot",
+        "bosses"
+      ],
+      "id": "far_side",
+      "intent": "r4",
+      "plane": {
+        "plane": "YZ"
+      },
+      "type": "mirror"
+    }
+  ],
+  "part": "rail",
+  "schema_version": 1
+}

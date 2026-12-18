@@ -1,0 +1,314 @@
+"""`rebuild_part` with holes, booleans, patterns and mirrors: shapes, names, errors."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import pytest
+from test_rebuild import centre, extrude, main, part, plate, rect, sketch, stops
+
+from acw_geometry.rebuild import rebuild_part, replay
+
+PLATE_MM3 = 40 * 20 * 6
+
+
+def hole(fid: str, at: list[tuple[str, float, float]] | str, d_mm: float,
+         depth_mm: float | None = None, on: str = "plate.end",
+         expect: str = "one") -> dict[str, Any]:
+    """A plain hole at listed points (id, u, v), or at a sketch's points."""
+    out: dict[str, Any] = {"id": fid, "type": "hole", "body": "main",
+                           "on": {"face": on, "expect": expect}, "kind": "plain",
+                           "diameter_mm": d_mm, "through": depth_mm is None}
+    if isinstance(at, str):
+        out["sketch"] = at
+    else:
+        out["points"] = [{"id": pid, "at_mm": [u, v]} for pid, u, v in at]
+    if depth_mm is not None:
+        out["depth_mm"] = depth_mm
+    return out
+
+
+def linear(fid: str, features: list[str], count: int, spacing_mm: float,
+           direction: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {"id": fid, "type": "pattern", "body": "main", "features": features,
+            "linear": {"direction": direction or {"axis": "X", "reverse": False},
+                       "count": count, "spacing_mm": spacing_mm}}
+
+
+def polar(fid: str, features: list[str], count: int, step_deg: float) -> dict[str, Any]:
+    return {"id": fid, "type": "pattern", "body": "main", "features": features,
+            "polar": {"axis": {"axis": "Z", "reverse": False}, "count": count,
+                      "angle_deg": 360.0, "step_deg": step_deg}}
+
+
+def mirror(fid: str, features: list[str], plane: dict[str, Any]) -> dict[str, Any]:
+    return {"id": fid, "type": "mirror", "body": "main", "features": features, "plane": plane}
+
+
+def point(pid: str, u: float, v: float) -> dict[str, Any]:
+    return {"id": pid, "point": {"at_mm": [u, v]}}
+
+
+def circle(cid: str, u: float, v: float, d_mm: float) -> dict[str, Any]:
+    return {"id": cid, "circle": {"centre_mm": [u, v], "d_mm": d_mm}}
+
+
+def where(params: dict[str, Any], name: str) -> tuple[float, float, float]:
+    """The centre of the one face named `name` in the main body."""
+    state, _ = replay(params)
+    faces = state.bodies["main"].names.faces[name]
+    assert len(faces) == 1, name
+    return centre(faces[0])
+
+
+def drilled(r_mm: float, depth_mm: float) -> float:
+    return math.pi * r_mm * r_mm * depth_mm
+
+
+# ---- Holes ---------------------------------------------------------------
+
+
+def test_a_through_hole_names_its_wall_after_its_point() -> None:
+    result = rebuild_part(part(*plate(), hole("h", [("a", -10.0, 0.0)], 4.0)))
+    body = main(result)
+    assert body["volume_mm3"] == pytest.approx(PLATE_MM3 - drilled(2, 6))
+    assert body["faces"] == 7
+    assert body["names"]["h[a].wall"] == 1
+    assert "h[a].floor" not in body["names"]
+    assert result["features"][-1] == {"id": "h", "faces_made": ["h[a].wall"]}
+
+
+def test_a_blind_hole_has_a_floor_at_its_depth() -> None:
+    params = part(*plate(), hole("h", [("a", -10.0, 0.0), ("b", 10.0, 0.0)], 4.0, 2.0))
+    body = main(rebuild_part(params))
+    assert body["volume_mm3"] == pytest.approx(PLATE_MM3 - 2 * drilled(2, 2))
+    assert body["faces"] == 10
+    for pid in ("a", "b"):
+        assert body["names"][f"h[{pid}].wall"] == 1
+        assert body["names"][f"h[{pid}].floor"] == 1
+    # The face frame on the top puts u along X and v along Y.
+    assert where(params, "h[b].floor") == pytest.approx((10.0, 0.0, 4.0))
+
+
+def test_a_sketch_on_the_face_plane_places_holes_at_its_points() -> None:
+    params = part(*plate(),
+                  sketch("pts", [point("p", 5.0, 2.0), point("q", -5.0, -2.0),
+                                 circle("c", 0.0, 0.0, 1.0)], face="plate.end"),
+                  hole("h", "pts", 2.0, 1.0))
+    body = main(rebuild_part(params))
+    assert {n for n in body["names"] if n.startswith("h[")} == {
+        "h[p].wall", "h[p].floor", "h[q].wall", "h[q].floor"}
+    assert where(params, "h[q].floor") == pytest.approx((-5.0, -2.0, 5.0))
+    # A base-plane sketch at the face's height gives the same points.
+    on_xy = part(*plate(), sketch("pts", [point("p", 5.0, 2.0)], offset_mm=6.0),
+                 hole("h", "pts", 2.0, 1.0))
+    assert where(on_xy, "h[p].floor") == pytest.approx((5.0, 2.0, 5.0))
+
+
+def test_a_sketch_off_the_face_plane_places_no_holes() -> None:
+    stopped = stops(part(*plate(), sketch("pts", [point("p", 5.0, 2.0)], offset_mm=3.0),
+                         hole("h", "pts", 2.0)))
+    assert stopped.code == "INVALID_INPUT"
+    assert "point 'p' of sketch 'pts' lies 3 mm off the face's plane" in stopped.detail
+
+
+@pytest.mark.parametrize(("u", "v"), [(25.0, 0.0), (20.0, 0.0), (0.0, 10.0)])
+def test_a_hole_centre_off_its_face_stops_the_rebuild(u: float, v: float) -> None:
+    stopped = stops(part(*plate(), hole("h", [("a", u, v)], 2.0)))
+    assert stopped.code == "INVALID_INPUT"
+    assert stopped.feature == "h"
+    assert "point 'a'" in stopped.detail
+    assert "lies off the face it is drilled into" in stopped.detail
+
+
+def test_a_hole_in_an_earlier_hole_is_off_the_face() -> None:
+    stopped = stops(part(*plate(), hole("h", [("a", 0.0, 0.0)], 6.0),
+                         hole("h2", [("a", 1.0, 0.0)], 2.0)))
+    assert stopped.code == "INVALID_INPUT"
+    assert stopped.feature == "h2"
+
+
+def test_only_plain_holes_are_drilled_by_this_build() -> None:
+    bad = hole("h", [("a", 0.0, 0.0)], 2.0)
+    bad["kind"] = "heat_insert"
+    stopped = stops(part(*plate(), bad))
+    assert stopped.code == "INVALID_INPUT"
+    assert "plain holes" in stopped.detail
+
+
+# ---- Booleans ------------------------------------------------------------
+
+
+def cutter(operation: str) -> list[dict[str, Any]]:
+    """A 10 x 10 x 10 mm block as body `tool`, then a boolean of it into main."""
+    return [sketch("c", rect("c", -5, -5, 5, 5), offset_mm=-2.0),
+            extrude("cutter", "c", 10.0, body="tool"),
+            {"id": "join", "type": "boolean", "body": "main", "operation": operation,
+             "tool": "tool"}]
+
+
+@pytest.mark.parametrize(("operation", "volume", "pieces"), [
+    ("cut", PLATE_MM3 - 10 * 10 * 6, 1),
+    # The plate splits the tool's side in two: below it and above it.
+    ("add", PLATE_MM3 + 10 * 10 * 4, 2),
+    ("intersect", 10 * 10 * 6, 1),
+])
+def test_a_boolean_uses_up_its_tool_body(operation: str, volume: float, pieces: int) -> None:
+    result = rebuild_part(part(*plate(), *cutter(operation)))
+    assert list(result["bodies"]) == ["main"]
+    body = main(result)
+    assert body["volume_mm3"] == pytest.approx(volume)
+    assert result["features"][-1] == {"id": "join", "faces_made": []}
+    # The body answers to the names of both bodies.
+    assert body["names"]["cutter.side[c_front]"] == pieces
+
+
+def test_a_boolean_tool_must_exist_and_differ_from_its_body() -> None:
+    join = {"id": "join", "type": "boolean", "body": "main", "operation": "cut", "tool": "tool"}
+    stopped = stops(part(*plate(), join))
+    assert stopped.code == "INVALID_INPUT"
+    assert "body 'tool' does not exist yet" in stopped.detail
+    stopped = stops(part(*plate(), {**join, "tool": "main"}))
+    assert "the tool is another body" in stopped.detail
+
+
+# ---- Patterns ------------------------------------------------------------
+
+
+def test_a_linear_pattern_names_each_copy_by_its_step() -> None:
+    params = part(*plate(), hole("h", [("a", -15.0, 0.0)], 2.0), linear("row", ["h"], 4, 10.0))
+    result = rebuild_part(params)
+    body = main(result)
+    assert body["volume_mm3"] == pytest.approx(PLATE_MM3 - 4 * drilled(1, 6))
+    assert body["faces"] == 10
+    assert result["features"][-1] == {
+        "id": "row", "faces_made": ["row[1]/h[a].wall", "row[2]/h[a].wall", "row[3]/h[a].wall"]}
+    # The original keeps its name.
+    assert body["names"]["h[a].wall"] == 1
+    assert where(params, "row[3]/h[a].wall")[:2] == pytest.approx((15.0, 0.0))
+
+
+def test_a_linear_pattern_follows_an_edge_with_its_sense() -> None:
+    along_front = {"edge": ["plate.end", "plate.side[e_front]"], "expect": "one",
+                   "reverse": True}
+    params = part(*plate(), hole("h", [("a", 15.0, 0.0)], 2.0),
+                  linear("row", ["h"], 2, 10.0, along_front))
+    # The front edge runs along +X (top normal x front normal); reversed, -X.
+    assert where(params, "row[1]/h[a].wall")[:2] == pytest.approx((5.0, 0.0))
+
+
+def test_a_copy_off_every_face_stops_the_rebuild() -> None:
+    stopped = stops(part(*plate(), hole("h", [("a", -15.0, 0.0)], 2.0),
+                         linear("row", ["h"], 5, 10.0)))
+    assert stopped.code == "INVALID_INPUT"
+    assert stopped.feature == "row"
+    assert "copy row[4]/h[a] lands at (25, 0, 6) mm" in stopped.detail
+
+
+def square() -> list[dict[str, Any]]:
+    """A 40 x 40 x 6 mm plate on XY."""
+    return [sketch("outline", rect("e", -20, -20, 20, 20)), extrude("plate", "outline", 6.0)]
+
+
+def test_a_polar_pattern_turns_each_copy_by_its_step() -> None:
+    params = part(*square(), hole("h", [("a", 10.0, 0.0)], 2.0), polar("ring", ["h"], 4, 90.0))
+    body = main(rebuild_part(params))
+    assert body["volume_mm3"] == pytest.approx(40 * 40 * 6 - 4 * drilled(1, 6))
+    for copy, (x, y) in [(1, (0.0, 10.0)), (2, (-10.0, 0.0)), (3, (0.0, -10.0))]:
+        assert where(params, f"ring[{copy}]/h[a].wall")[:2] == pytest.approx((x, y), abs=1e-9)
+    part_turn = part(*square(), hole("h", [("a", 10.0, 0.0)], 2.0), polar("ring", ["h"], 3, 45.0))
+    s = 10 / math.sqrt(2)
+    assert where(part_turn, "ring[1]/h[a].wall")[:2] == pytest.approx((s, s))
+
+
+def test_a_pattern_copies_a_boss_with_every_name() -> None:
+    params = part(*plate(),
+                  sketch("b", [circle("c", -15.0, 0.0, 4.0)], face="plate.end"),
+                  extrude("boss", "b", 2.0, "add"),
+                  linear("row", ["boss"], 3, 15.0))
+    result = rebuild_part(params)
+    body = main(result)
+    assert body["volume_mm3"] == pytest.approx(PLATE_MM3 + 3 * drilled(2, 2))
+    for copy in (1, 2):
+        for role in ("side[c]", "end"):
+            assert body["names"][f"row[{copy}]/boss.{role}"] == 1
+    assert where(params, "row[2]/boss.end") == pytest.approx((15.0, 0.0, 8.0))
+
+
+def test_a_pattern_of_a_feature_that_copies_nothing_is_refused() -> None:
+    sketch_only = linear("row", ["outline"], 2, 10.0)
+    stopped = stops(part(*plate(), sketch_only))
+    assert stopped.code == "INVALID_INPUT"
+    assert "feature 'outline' left nothing to copy" in stopped.detail
+
+
+# ---- Mirrors -------------------------------------------------------------
+
+
+def test_a_mirror_copies_features_and_their_patterns() -> None:
+    params = part(*plate(), hole("h", [("a", -17.0, 0.0)], 2.0),
+                  linear("row", ["h"], 3, 4.0),
+                  mirror("flip", ["h", "row"], {"plane": "YZ", "offset_mm": 0.0}))
+    result = rebuild_part(params)
+    body = main(result)
+    assert body["volume_mm3"] == pytest.approx(PLATE_MM3 - 6 * drilled(1, 6))
+    assert result["features"][-1]["faces_made"] == [
+        "flip[1]/h[a].wall", "flip[1]/row[1]/h[a].wall", "flip[1]/row[2]/h[a].wall"]
+    assert where(params, "flip[1]/h[a].wall")[:2] == pytest.approx((17.0, 0.0))
+    assert where(params, "flip[1]/row[2]/h[a].wall")[:2] == pytest.approx((9.0, 0.0))
+
+
+def test_a_mirror_keeps_a_copied_boss_solid() -> None:
+    params = part(*plate(),
+                  sketch("b", [circle("c", -12.0, 4.0, 4.0)], face="plate.end"),
+                  extrude("boss", "b", 3.0, "add"),
+                  mirror("flip", ["boss"], {"plane": "XZ", "offset_mm": 0.0}))
+    body = main(rebuild_part(params))
+    # A mirror image keeps the volume and faces outward.
+    assert body["volume_mm3"] == pytest.approx(PLATE_MM3 + 2 * drilled(2, 3))
+    assert where(params, "flip[1]/boss.end") == pytest.approx((-12.0, -4.0, 9.0))
+
+
+def test_a_mirror_across_a_face_uses_the_face_plane() -> None:
+    # A slot across the top: its left wall lies on x = -5, and splits the top.
+    params = part(*plate(),
+                  sketch("s", rect("s", -5, -12, 5, 12), face="plate.end"),
+                  extrude("slot", "s", 3.0, "cut", "reverse"),
+                  hole("h", [("a", -17.0, 0.0)], 2.0, on="plate.end", expect="all"),
+                  mirror("flip", ["h"], {"face": "slot.side[s_left]", "expect": "one"}))
+    body = main(rebuild_part(params))
+    assert body["names"]["flip[1]/h[a].wall"] == 1
+    assert where(params, "flip[1]/h[a].wall")[:2] == pytest.approx((7.0, 0.0))
+
+
+def test_a_mirrored_copy_into_an_earlier_hole_is_refused() -> None:
+    stopped = stops(part(*plate(), hole("h", [("a", -15.0, 0.0)], 2.0),
+                         hole("g", [("a", 15.0, 0.0)], 4.0),
+                         mirror("flip", ["h"], {"plane": "YZ", "offset_mm": 0.0})))
+    assert stopped.code == "INVALID_INPUT"
+    assert "copy flip[1]/h[a] lands at (15, 0, 6) mm" in stopped.detail
+
+
+def test_a_mirrored_face_faces_outward_for_sketches_and_holes() -> None:
+    # A mirror leaves a left-handed plane under the copied faces; it still
+    # faces out of the part, so work on it goes the right way.
+    boss = [sketch("b", [circle("c", -12.0, 4.0, 4.0)], face="plate.end"),
+            extrude("boss", "b", 3.0, "add"),
+            mirror("flip", ["boss"], {"plane": "XZ", "offset_mm": 0.0})]
+    on_top = part(*plate(), *boss,
+                  sketch("cap", [circle("k", -12.0, -4.0, 2.0)], face="flip[1]/boss.end"),
+                  extrude("knob", "cap", 1.0, "add"))
+    body = main(rebuild_part(on_top))
+    assert body["volume_mm3"] == pytest.approx(PLATE_MM3 + 2 * drilled(2, 3) + drilled(1, 1))
+    assert body["bbox_mm"]["max"][2] == pytest.approx(10.0)
+    drilled_in = part(*plate(), *boss,
+                      hole("h", [("a", -12.0, -4.0)], 2.0, 1.0, on="flip[1]/boss.end"))
+    assert where(drilled_in, "h[a].floor") == pytest.approx((-12.0, -4.0, 8.0))
+
+
+def test_a_pattern_of_one_instance_makes_no_copies() -> None:
+    result = rebuild_part(part(*plate(), hole("h", [("a", -15.0, 0.0)], 2.0),
+                               linear("row", ["h"], 1, 10.0)))
+    assert main(result)["volume_mm3"] == pytest.approx(PLATE_MM3 - drilled(1, 6))
+    assert result["features"][-1] == {"id": "row", "faces_made": []}

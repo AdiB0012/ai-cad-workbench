@@ -1,0 +1,8 @@
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"plate","id":"m1","part":"motor_plate","schema_version":1,"text":"A square motor plate"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"bore","id":"m2","part":"motor_plate","schema_version":1,"text":"A bore for the motor shaft, cut with a helper body"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"bolt","id":"m3","part":"motor_plate","schema_version":1,"text":"Four bolt holes on a circle round the bore"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"vent","id":"m4","part":"motor_plate","schema_version":1,"text":"Blind vents in the corners"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"rail","id":"r1","part":"rail","schema_version":1,"text":"A servo rail"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"boss","id":"r2","part":"rail","schema_version":1,"text":"A screw boss with a pilot hole"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"bosses","id":"r3","part":"rail","schema_version":1,"text":"A second boss along the front edge"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"far_side","id":"r4","part":"rail","schema_version":1,"text":"The same bosses at the other end"}
