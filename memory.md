@@ -1,0 +1,45 @@
+# Memory
+
+What a new session needs that the documents and the code do not say: how the owner wants agents to work, owner decisions not yet in the documents, and questions that wait on the owner. Ticket status lives in Jira, pull requests on GitHub, history in `git log`.
+
+- Point, don't copy. Once a decision is in the documents, or a question is answered, delete it here.
+- Update this file in the pull request whose work changes it.
+- The repository is public: no secrets, no personal data, no local paths.
+
+## How the owner wants agents to work
+
+Only the owner changes this section. An agent proposes a change and waits (`CLAUDE.md` §2).
+
+- Work through the Jira board `ACW`. When a ticket is done, take the next one and keep going until the owner says stop.
+- Every ticket that touches code gets a pull request (names: `.claude/rules/git.md`). Notify the owner when it opens.
+- A separate review agent reviews each pull request and posts one review with inline comments. It writes the review to a new file named after the pull request and checks that the commit is the pull request's head.
+- Fix every finding, reply to each comment, resolve its thread, then merge. Fixes do not get a second review unless the owner asks.
+- Move the ticket from In Progress to In Review to Done, with a comment at each step.
+- Owner decisions often arrive in chat. Record each on its Jira ticket, and in the documents with the next pull request that touches them (architecture AD table, spec section 11).
+- When the owner says stop, commit and push the work in progress to its branch, comment on the ticket and stop.
+- The UI mockups set the direction, not the rules: [mockups](https://claude.ai/artifact/DrU5sC6wtKvjRiVRybpWGB) (public link). Where they conflict with the documents, the documents win. Record each difference on the ticket and in the pull request.
+
+## Owner decisions not yet in the documents
+
+| Decision | Ticket | Goes into |
+| --- | --- | --- |
+| Python runtime: CPython 3.12 from python-build-standalone, locked with uv and hashes | ACW-71 | Architecture: new AD, and the open question on Python closes |
+| HTTPS in `acw-net`: reqwest with rustls and the ring provider; no native-tls, no aws-lc-rs | ACW-45 | Architecture: new AD |
+| Data for fits, materials and printers may come from vendor sites (Bambu Lab, filament datasheets). Every value cites its source | ACW-55, ACW-60, ACW-54 | The data files' source fields. The cloud environment must allow those hosts |
+
+## Waiting on the owner
+
+- ACW-14: which motor, servo and wheel the three spike parts are designed for.
+- ACW-15: print the three spike parts and log every wrong dimension and missing tool (after ACW-14).
+- ACW-16: print the fit coupon, which is ready, and record the working clearances.
+- ACW-19: the questions asked on the ticket. The planegcs licence question is in `docs/architecture.md`, "Decisions and open questions".
+- ACW-22: logged hours.
+- Installer signing (NF-14): a Windows code-signing certificate and a key for the Linux packages.
+- The bundle identifier in `crates/acw-app/tauri.conf.json` decides the app-data folder: confirm it before the first public release.
+- Two proposals for the F1 body, not decided: a deviation check of a part against a reference mesh, and loft sections sliced from a mesh. Both would extend F-704; the second feeds the lofts of F-101. Priority and release are the owner's call.
+
+## Session notes
+
+- Building `acw-app` on Linux needs the WebKitGTK packages listed in `.github/workflows/ci.yml`. Use `xvfb-run` to start it without a display.
+- In a cloud container, Playwright uses the preinstalled browser: `ACW_CHROMIUM=/opt/pw-browsers/chromium npm run test:ui`.
+- `acw-app --smoke` starts the app, prints the start time and exits. The exit codes are in `crates/acw-app/src/startup.rs`.
