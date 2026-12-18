@@ -24,6 +24,7 @@ from importlib import metadata
 from typing import Any, BinaryIO
 
 from acw_geometry import __version__, frame
+from acw_geometry.cache import mesh_folder
 
 # JSON-RPC 2.0 error codes.
 PARSE_ERROR = -32700
@@ -126,6 +127,12 @@ def rebuild(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
                 or not isinstance(f.get("type"), str):
             return error(id_, INVALID_PARAMS,
                          f"features[{i}] is not an object with a string id and type")
+    if params.get("mesh_dir") is not None:
+        # It names where this worker may write (architecture rule 7).
+        try:
+            mesh_folder(params["mesh_dir"])
+        except ValueError as err:
+            return error(id_, INVALID_PARAMS, str(err))
     kernel.wait()
     state, reason = kernel.status()
     if state != "ready":

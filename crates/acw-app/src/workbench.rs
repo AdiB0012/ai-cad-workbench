@@ -217,8 +217,9 @@ enum Phase {
     Open(Box<Open>),
 }
 
-/// Makes the geometry each opened project rebuilds its parts with.
-pub type MakeGeometry = Arc<dyn Fn() -> Box<dyn Geometry + Send> + Send + Sync>;
+/// Makes the geometry each opened project rebuilds its parts with, given
+/// the project's folder.
+pub type MakeGeometry = Arc<dyn Fn(&Path) -> Box<dyn Geometry + Send> + Send + Sync>;
 
 /// The window's view of the core: at most one project at a time.
 pub struct Workbench {
@@ -245,7 +246,7 @@ impl Workbench {
             revision: 0,
             shown: Slices::default(),
             save_error: None,
-            geometry: Arc::new(|| Box::new(NoWorker)),
+            geometry: Arc::new(|_: &Path| Box::new(NoWorker)),
         }
     }
 
@@ -300,7 +301,8 @@ impl Workbench {
         self.save_error = None;
         self.phase = match opening {
             Opening::Ready(opened) => {
-                Phase::Open(Box::new(Open::new(opened, at, (self.geometry)())))
+                let geometry = (self.geometry)(opened.session.project().root());
+                Phase::Open(Box::new(Open::new(opened, at, geometry)))
             }
             Opening::Recover(recovery) => Phase::Recovering(Box::new(recovery)),
         };
@@ -724,7 +726,7 @@ mod tests {
             serde_json::to_string_pretty(&part).unwrap(),
         )
         .unwrap();
-        wb.set_geometry(Arc::new(|| Box::new(acw_tools::Unchecked)));
+        wb.set_geometry(Arc::new(|_: &Path| Box::new(acw_tools::Unchecked)));
         wb.open(&folder, AT).unwrap();
         wb.publish();
         wb

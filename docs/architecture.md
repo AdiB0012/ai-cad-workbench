@@ -4,7 +4,16 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.13, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.14, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.14
+
+Version 0.14 writes down the display meshes the worker writes (ACW-30).
+
+| Area | Change |
+| --- | --- |
+| Caches and meshes | The mesh file's layout and its fixed tolerances. A face is a range of triangles, not a face id on each triangle, and an edge is the pair of faces it lies between, not an edge id of its own. |
+| Worker API | The `rebuild_part` request gains `mesh_dir`, and each body of the result gains `mesh`, or `mesh_error` when the mesh could not be made or written. |
 
 ### Changes in version 0.13
 
@@ -369,6 +378,7 @@ The core builds the request in `acw-core` (`rebuild::request`) from the part's f
 - A `hole` sends `diameter_mm`, `through`, and `depth_mm` when it is blind. Its points come as `points` (each with `id` and `at_mm` in the face's frame) or as the `sketch` whose points place it.
 - Suppressed features are left out, so their names do not exist (F-107).
 - `hash` is the SHA-256 of the feature's other fields as canonical JSON: keys sorted, no spaces. The solid cache builds on it (steps 2 and 3).
+- `mesh_dir`, when present, is the absolute path of the project's `.cache/mesh` folder, and the worker writes each body's display mesh there ("Caches and meshes"). The core sends it with every rebuild of an open project, except the shorter replays that look for the feature that crashed the worker.
 - Before it sends anything, the core checks the rules of Appendix B, section 6. A broken rule is `INVALID_INPUT` and names the part, the feature and the field. A reference to the faces of a suppressed feature is `REF_NOT_FOUND`.
 
 The result describes each body and the names each feature made:
@@ -383,7 +393,14 @@ The result describes each body and the names each feature made:
    "facing": [0.0, 0.0, 1.0]}]}
 ```
 
-`names` maps each face name to the number of faces that carry it. `references` lists each face reference once per feature, in the order the rebuild met them, with what it resolved to: the number of faces, their kind and, for planar faces that all face one way, the outward normal (Appendix B, 5.4). Mesh handles join the result with tessellation (step 6).
+`names` maps each face name to the number of faces that carry it. `references` lists each face reference once per feature, in the order the rebuild met them, with what it resolved to: the number of faces, their kind and, for planar faces that all face one way, the outward normal (Appendix B, 5.4). With `mesh_dir`, each body also holds its `mesh` (step 6):
+
+```json
+"mesh": {"handle": "<64 hex digits>", "triangles": 3660,
+  "faces": [["plate.end"], ["plate.side[e_front]"], ["plate.start"]]}
+```
+
+`handle` names the file. `faces` gives the names of each face in the order the mesh numbers them; a face no feature named has an empty list. A mesh that could not be made or written leaves `"mesh_error"` with the reason in place of `mesh`, and the rebuild still counts.
 
 The worker refuses geometry the request alone cannot rule out. These are `INVALID_INPUT`:
 
@@ -396,12 +413,30 @@ The worker refuses geometry the request alone cannot rule out. These are `INVALI
 
 Any body left without volume is `KERNEL_FAILED`.
 
-A malformed request is JSON-RPC error `-32602`. A rebuild that stops is error `-32000`, whose `data` holds `code` (`INVALID_INPUT`, `REF_NOT_FOUND`, `REF_AMBIGUOUS` or `KERNEL_FAILED`), `feature`, `message` and, for a reference, `reference`. The core turns it into the tool error of the same code.
+A malformed request is JSON-RPC error `-32602`, and so is a `mesh_dir` the worker refuses ("Caches and meshes"). A rebuild that stops is error `-32000`, whose `data` holds `code` (`INVALID_INPUT`, `REF_NOT_FOUND`, `REF_AMBIGUOUS` or `KERNEL_FAILED`), `feature`, `message` and, for a reference, `reference`. The core turns it into the tool error of the same code.
 
 ### Caches and meshes
 
 - Solids are cached in worker memory (bounded, least-recently-used) and in `.cache/brep/`, keyed by hash.
-- Meshes go to `.cache/mesh/<hash>.bin` (positions, indices, a face id per triangle, and edge lines with edge ids, so the viewport can pick edges as well as faces, F-110). JSON-RPC carries only the handle, which keeps messages small and makes repeat views free.
+- Meshes go to `.cache/mesh/<hash>.bin`, where the hash is the SHA-256 of the file's bytes. JSON-RPC carries only the handle, which keeps messages small and makes repeat views free.
+- The worker writes meshes only to the folder the request names ("Runtime processes"). It refuses the folder unless the path is absolute, holds no `..`, and ends in `.cache/mesh` inside a folder that holds `project.toml`. Neither `.cache` nor `mesh` may be a link.
+- A mesh file is written under a temporary name, flushed to disk and then renamed, so a crash cannot leave a short file under a handle. A file of the wrong size is written again. The first write to a folder in a worker's life deletes temporary files older than ten minutes, which a killed worker left behind.
+- A mesh is a view. One that cannot be made or written does not fail the rebuild: the body carries `mesh_error` in place of `mesh`.
+- A mesh is for the viewport only, and its tolerances are fixed (NF-09): a facet strays from the surface by at most 0.1% of the body's diagonal, but the limit is never below 0.01 mm, and neighbouring facets differ by at most 20°. The worker drops any mesh a shape already carries before it meshes it, so the bytes depend on the body alone. Export uses its own, finer tolerances (F-702).
+- A mesh file holds these sections, little-endian, each 4-byte aligned:
+
+  | Section | Type | Count |
+  | --- | --- | --- |
+  | magic `ACWM`, layout version 1, V, T, F, E, P, 0 | 4 bytes, then u32 | 8 |
+  | positions in mm | f32 x, y, z | V |
+  | normals, pointing out of the material | f32 x, y, z | V |
+  | triangles, counter-clockwise seen from outside | u32 a, b, c | T |
+  | first triangle of each face, then T | u32 | F + 1 |
+  | the two faces each edge lies between | u32 a, b | E |
+  | first point of each edge, then P | u32 | E + 1 |
+  | edge polyline points in mm | f32 x, y, z | P |
+
+- Triangles are grouped by face, so a face is a range of triangles: one draw group per face, and a picked triangle finds its face by the range it falls in. The face numbers index the result's `faces`. An edge is the pair of faces it lies between, which is how an edge reference names it (Appendix B, 5.2), so the viewport can pick edges as well as faces (F-110). An edge on the seam of one face, such as a cylinder's, lies between that face and itself.
 - From R3, a `script` feature runs its build123d code in the sandbox worker and must still declare its named output faces (F-116, F-210).
 
 ## Data and storage

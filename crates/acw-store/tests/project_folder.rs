@@ -65,6 +65,17 @@ fn a_new_project_has_the_layout_from_spec_section_5() {
 }
 
 #[test]
+fn meshes_go_to_the_cache_which_git_leaves_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, _) = new_project(&dir);
+    let meshes = layout::mesh_dir(&root);
+    assert_eq!(meshes, root.join(".cache").join("mesh"));
+    // The worker makes the folder; the project's own folder holds it.
+    assert!(meshes.parent().unwrap().is_dir());
+    assert!(layout::GITIGNORE_TEXT.contains("/.cache/"));
+}
+
+#[test]
 fn the_files_are_readable_text_with_a_schema_version() {
     let dir = tempfile::tempdir().unwrap();
     let (root, _) = new_project(&dir);
