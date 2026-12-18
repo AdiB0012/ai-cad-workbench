@@ -26,10 +26,19 @@ export interface ProjectInfo {
   save_error: Failure | null;
 }
 
+/** A value as a tool takes it: a number in the field's unit, an expression, or a word. */
+export type InputValue = string | number | boolean | null | { expr: string } | InputValue[] | { [key: string]: InputValue };
+
 export interface FeatureView {
   id: string;
   /** The feature type from the feature graph, such as `extrude`. */
   kind: string;
+  /** Left out of the rebuild (F-107). */
+  suppressed: boolean;
+  /** The inputs as the feature's add tool takes them, units in the names (`distance_mm`). */
+  inputs: Record<string, InputValue>;
+  /** Whether `set_feature` can change the inputs; every feature can be suppressed and moved. */
+  settable: boolean;
 }
 
 export interface PartView {
@@ -95,6 +104,43 @@ export interface Applied {
   revision: number;
 }
 
+/** A warning on a tool's result, such as `REF_MOVED`. */
+export interface ToolWarning {
+  code: string;
+  part?: string;
+  feature?: string;
+  reference?: string;
+  message?: string;
+}
+
+/** Why a tool refused a call (F-214): one of the fixed codes, and where. */
+export interface ToolError {
+  code: string;
+  message: string;
+  tool?: string;
+  part?: string;
+  feature?: string;
+  reference?: string;
+  /** For `INVALID_INPUT`: the input field at fault. */
+  field?: string;
+  fixes: { label: string; input?: unknown }[];
+}
+
+/** What a hand edit or its preview answers (Appendix A, 2.2). */
+export interface EditResult {
+  ok: boolean;
+  measure: Record<string, unknown>;
+  warnings: ToolWarning[];
+  affected: string[];
+  error: ToolError | null;
+}
+
+/** `edit_call`: the view revision its patch reaches, and the tool's result. */
+export interface Edited {
+  revision: number;
+  result: EditResult;
+}
+
 /** Why a command did not work. `code` picks the message the UI shows. */
 export interface Failure {
   code: string;
@@ -117,6 +163,10 @@ export interface Commands {
   project_close: { args: NoArgs; result: Applied };
   edit_undo: { args: { based_on: number }; result: Applied };
   edit_redo: { args: { based_on: number }; result: Applied };
+  /** A hand edit through the tool registry (F-107, F-902). `label` names it in the history. */
+  edit_call: { args: { tool: string; input: unknown; label: string; based_on: number }; result: Edited };
+  /** What `edit_call` would answer, committing nothing (architecture, "Live edits"). */
+  edit_preview: { args: { tool: string; input: unknown; based_on: number }; result: EditResult };
 }
 
 /** The commands that change what the window shows; each answers with {@link Applied}. */

@@ -1,6 +1,7 @@
-// Actions on the project: new, open, close, undo and redo, and the answer
-// to a crash recovery. Each sends a command to the core and waits for its
-// patch; none changes the window's state itself (F-107).
+// Actions on the project: new, open, close, undo and redo, suppressing and
+// moving the picked feature, and the answer to a crash recovery. Each sends
+// a command to the core and waits for its patch; none changes the window's
+// state itself (F-107).
 import type { Actions } from './actions';
 import type { CoreState } from './core-state.svelte';
 import { t } from './i18n/index.svelte';
@@ -45,6 +46,56 @@ export function registerProjectActions(actions: Actions, state: CoreState): void
     shortcut: 'Ctrl+Shift+Z',
     run: () => void state.redo(),
     enabled: () => state.project !== null && state.history.redo.length > 0,
+  });
+  // Hand edits of the picked feature, through set_feature (F-107, F-902).
+  const picked = () => (state.recovery === null ? state.selection : null);
+  const name = (part: string, feature: string) => `${part}.${feature}`;
+  actions.register({
+    id: 'feature.suppress',
+    label: () => 'feature.suppress',
+    title: () => 'feature.suppress.title',
+    run: () => {
+      const sel = picked();
+      if (sel) {
+        const suppressed = !sel.feature.suppressed;
+        const label = t(suppressed ? 'edit.suppress' : 'edit.unsuppress', { feature: name(sel.part, sel.feature.id) });
+        void state.edit('set_feature', { part: sel.part, id: sel.feature.id, suppressed }, label);
+      }
+    },
+    enabled: () => picked() !== null,
+    pressed: () => picked()?.feature.suppressed ?? false,
+  });
+  actions.register({
+    id: 'feature.moveUp',
+    label: () => 'feature.moveUp',
+    title: () => 'feature.moveUp.title',
+    run: () => {
+      const sel = picked();
+      if (sel && sel.index > 0) {
+        // Behind the feature two places up, or to the start (Appendix A, 2.1).
+        const after = sel.index >= 2 ? (sel.features[sel.index - 2]?.id ?? 'start') : 'start';
+        const label = t('edit.move', { feature: name(sel.part, sel.feature.id) });
+        void state.edit('set_feature', { part: sel.part, id: sel.feature.id, move_after: after }, label);
+      }
+    },
+    enabled: () => (picked()?.index ?? 0) > 0,
+  });
+  actions.register({
+    id: 'feature.moveDown',
+    label: () => 'feature.moveDown',
+    title: () => 'feature.moveDown.title',
+    run: () => {
+      const sel = picked();
+      const next = sel?.features[sel.index + 1];
+      if (sel && next) {
+        const label = t('edit.move', { feature: name(sel.part, sel.feature.id) });
+        void state.edit('set_feature', { part: sel.part, id: sel.feature.id, move_after: next.id }, label);
+      }
+    },
+    enabled: () => {
+      const sel = picked();
+      return sel !== null && sel.index < sel.features.length - 1;
+    },
   });
   actions.register({
     id: 'recovery.restore',

@@ -4,10 +4,13 @@ import type {
   CommandName,
   Commands,
   Core,
+  EditResult,
   EventName,
   Events,
   Failure,
+  FeatureView,
   History,
+  InputValue,
   ParameterView,
   PartView,
   Patch,
@@ -16,6 +19,7 @@ import type {
   Slices,
   Snapshot,
 } from './types';
+import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 
 /** A call the mocked core received. */
 export interface MockCall {
@@ -36,6 +40,191 @@ export interface MockProject {
   before?: Record<string, ParameterView>;
   /** Set when a crash left edits that wait for the user (F-115). */
   recovery?: Pick<RecoveryView, 'edits' | 'damaged' | 'can_discard'>;
+}
+
+/** The model as the mocked core keeps it: what an edit changes and undo puts back. */
+interface Model {
+  parts: PartView[];
+  parameters: ParameterView[];
+}
+
+/** What a hand edit makes of `model`: the new model, or none when the tool refuses. */
+type Proposed = { model: Model; result: EditResult } | { model: null; result: EditResult };
+
+function refusal(
+  tool: string,
+  code: string,
+  message: string,
+  where: { part?: string; feature?: string; field?: string } = {},
+): Proposed {
+  return {
+    model: null,
+    result: { ok: false, measure: {}, warnings: [], affected: [], error: { code, message, tool, fixes: [], ...where } },
+  };
+}
+
+/** Runs `set_parameter` or `set_feature` on `model` the way the core answers it (Appendix A, 2.1 and 2.2). */
+function proposeEdit(tool: string, input: unknown, model: Model): Proposed {
+  const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
+  return tool === 'set_parameter' ? setParameter(args, model) : setFeature(args, model);
+}
+
+function rebuilds(tool: string, model: Model): Proposed | null {
+  for (const part of model.parts) {
+    const broken = brokenInput(part, model.parameters);
+    if (broken) {
+      const [feature, field, message] = broken;
+      return refusal(tool, 'KERNEL_FAILED', message, { part: part.id, feature, field });
+    }
+  }
+  return null;
+}
+
+function setParameter(args: Record<string, unknown>, model: Model): Proposed {
+  const tool = 'set_parameter';
+  const { name, value } = args;
+  if (typeof name !== 'string' || !/^[a-z_][a-z0-9_]*$/.test(name)) {
+    return refusal(tool, 'INVALID_INPUT', 'a parameter name is lower case letters, digits and _', { field: 'name' });
+  }
+  if (typeof value !== 'string' || value.trim() === '') {
+    return refusal(tool, 'INVALID_INPUT', 'the value is an expression', { field: 'value' });
+  }
+  const known = model.parameters.some((p) => p.name === name);
+  const before = model.parameters;
+  const written = known
+    ? before.map((p) => (p.name === name ? { ...p, expression: value.trim() } : p))
+    : [...before, { name, expression: value.trim(), value: null, error: null }];
+  const parameters = evaluated(written);
+  const own = parameters.find((p) => p.name === name);
+  if (own?.error) {
+    return refusal(tool, 'INVALID_INPUT', own.error, { field: 'value' });
+  }
+  // A change that breaks a parameter that worked is refused, naming it.
+  for (const p of parameters) {
+    if (p.error && !before.find((b) => b.name === p.name)?.error) {
+      return refusal(tool, 'INVALID_INPUT', `${p.name} would fail: ${p.error}`, { field: 'value' });
+    }
+  }
+  const next = { parts: model.parts, parameters };
+  const failed = rebuilds(tool, next);
+  if (failed) {
+    return failed;
+  }
+  const used = model.parts.flatMap((part) =>
+    part.features
+      .filter((f) => Object.values(f.inputs).some((v) => namesIn(v).includes(name)))
+      .map((f) => `${part.id}/${f.id}`),
+  );
+  const resolved = valueOf(name, parameters);
+  return {
+    model: next,
+    result: {
+      ok: true,
+      measure: { value_resolved: resolved?.n ?? null, unit: resolved?.unit ?? '1', used_by: used },
+      warnings: [],
+      affected: [...new Set(used.map((u) => u.split('/')[0] as string))],
+      error: null,
+    },
+  };
+}
+
+/** Whether `feature` names feature `id` in its inputs, as `id` or `id.face`. */
+function uses(feature: FeatureView, id: string): boolean {
+  const named = (value: InputValue): boolean =>
+    typeof value === 'string'
+      ? value === id || value.startsWith(`${id}.`)
+      : Array.isArray(value)
+        ? value.some(named)
+        : false;
+  return Object.entries(feature.inputs).some(([field, value]) => field !== 'id' && named(value));
+}
+
+/** Fields `set` never takes: they name the feature, or say why it exists. */
+const FIXED_FIELDS = ['part', 'id', 'intent', 'type'];
+
+function setFeature(args: Record<string, unknown>, model: Model): Proposed {
+  const tool = 'set_feature';
+  const part = model.parts.find((p) => p.id === args.part);
+  if (!part) {
+    return refusal(tool, 'INVALID_INPUT', `no part ${String(args.part)}`, { field: 'part' });
+  }
+  const index = part.features.findIndex((f) => f.id === args.id);
+  const old = part.features[index];
+  if (!old) {
+    return refusal(tool, 'INVALID_INPUT', `no feature ${String(args.id)} in ${part.id}`, { part: part.id, field: 'id' });
+  }
+  const where = { part: part.id, feature: old.id };
+  let changed: FeatureView = { ...old, inputs: { ...old.inputs } };
+  if (typeof args.suppressed === 'boolean') {
+    changed.suppressed = args.suppressed;
+  }
+  if (args.set !== undefined) {
+    if (!old.settable) {
+      return refusal(tool, 'INVALID_INPUT', `a ${old.kind} cannot be changed in this version`, { ...where, field: 'set' });
+    }
+    for (const [field, value] of Object.entries(args.set as Record<string, InputValue>)) {
+      if (FIXED_FIELDS.includes(field)) {
+        return refusal(tool, 'INVALID_INPUT', `${field} cannot be set`, { ...where, field: `set.${field}` });
+      }
+      if (!(field in old.inputs)) {
+        return refusal(tool, 'INVALID_INPUT', `a ${old.kind} has no field ${field}`, { ...where, field: `set.${field}` });
+      }
+      // A length takes a word only where the tool knows one, such as a through hole.
+      if (field.endsWith('_mm') && typeof value === 'string' && typeof old.inputs[field] !== 'string') {
+        return refusal(tool, 'INVALID_INPUT', `${field} takes a number in mm or an expression, not "${value}"`, {
+          ...where,
+          field: `set.${field}`,
+        });
+      }
+      const unknown = namesIn(value).find((n) => !model.parameters.some((p) => p.name === n));
+      if (unknown) {
+        return refusal(tool, 'INVALID_INPUT', `unknown parameter ${unknown}`, { ...where, field: `set.${field}` });
+      }
+      if (value === null) {
+        const { [field]: _gone, ...kept } = changed.inputs;
+        changed = { ...changed, inputs: kept };
+      } else {
+        changed.inputs[field] = value;
+      }
+    }
+  }
+  let features = part.features.map((f, i) => (i === index ? changed : f));
+  if (typeof args.move_after === 'string') {
+    const others = features.filter((f) => f.id !== old.id);
+    const after = args.move_after === 'start' ? -1 : others.findIndex((f) => f.id === args.move_after);
+    if (after < -1 || (args.move_after !== 'start' && after === -1)) {
+      return refusal(tool, 'INVALID_INPUT', `no feature ${args.move_after} in ${part.id}`, { ...where, field: 'move_after' });
+    }
+    features = [...others.slice(0, after + 1), changed, ...others.slice(after + 1)];
+    // A feature comes after the ones it names (Appendix A, 2.1).
+    for (const [i, f] of features.entries()) {
+      const later = features.slice(i + 1).find((other) => uses(f, other.id));
+      if (later) {
+        return refusal(tool, 'INVALID_INPUT', `${f.id} uses ${later.id}, which comes later`, {
+          ...where,
+          field: 'move_after',
+        });
+      }
+    }
+  }
+  const parts = model.parts.map((p) => (p.id === part.id ? { ...p, features } : p));
+  const next = { parts, parameters: model.parameters };
+  const failed = rebuilds(tool, next);
+  if (failed) {
+    return failed;
+  }
+  const after = volume({ ...part, features }, model.parameters);
+  const before = volume(part, model.parameters);
+  return {
+    model: next,
+    result: {
+      ok: true,
+      measure: { volume_mm3: after, volume_change_mm3: Math.round((after - before) * 10) / 10, faces_made: [] },
+      warnings: [],
+      affected: [part.id],
+      error: null,
+    },
+  };
 }
 
 /** A mocked core that records every call and that tests can steer. */
@@ -67,16 +256,55 @@ export function mockProjects(): Record<string, MockProject> {
       {
         id: 'motor_mount',
         features: [
-          { id: 'base', kind: 'extrude' },
-          { id: 'bolt_holes', kind: 'hole' },
+          feature('outline', 'sketch', {
+            on: { plane: 'XY' },
+            entities: [{ id: 'r', rect: { centre_mm: [0, 0], w_mm: 60, h_mm: 40 } }],
+          }),
+          feature('base', 'extrude', { profile: 'outline', distance_mm: { expr: 'base_t' }, operation: 'new' }),
+          feature('bolt_holes', 'hole', {
+            face: 'base.end',
+            kind: 'plain',
+            diameter_mm: 3.2,
+            depth_mm: 'through',
+            at: [
+              { id: 'h1', at_mm: [-24, -14] },
+              { id: 'h2', at_mm: [24, -14] },
+              { id: 'h3', at_mm: [24, 14] },
+              { id: 'h4', at_mm: [-24, 14] },
+            ],
+          }),
+          feature('corners', 'fillet', { edges: ['base.side.e1', 'base.side.e3'], radius_mm: 2 }),
         ],
       },
-      { id: 'spur_gear', features: [{ id: 'blank', kind: 'extrude' }] },
+      {
+        id: 'spur_gear',
+        features: [
+          feature('gear_outline', 'sketch', {
+            on: { plane: 'XY' },
+            entities: [{ id: 'c', circle: { centre_mm: [0, 0], d_mm: 40 } }],
+          }),
+          feature('blank', 'extrude', { profile: 'gear_outline', distance_mm: 8, operation: 'new' }),
+          feature('lightening', 'hole', {
+            face: 'blank.end',
+            kind: 'plain',
+            diameter_mm: 6,
+            depth_mm: 'through',
+            at: [{ id: 'l1', at_mm: [12, 0] }],
+          }),
+          feature('ring', 'pattern', {
+            features: ['lightening'],
+            polar: { axis: { axis: 'Z' }, count: { expr: 'hole_n' }, angle_deg: 360 },
+          }),
+          // The loft tool cannot change a loft's inputs in this version (Appendix A, 2.1).
+          { ...feature('hub', 'loft', { sections: ['hub_low', 'hub_high'], ruled: false }), settable: false },
+        ],
+      },
     ],
     parameters: [
       { name: 'base_t', expression: '4 mm', value: '4.00 mm', error: null },
       { name: 'plate_h', expression: 'base_t * 12', value: '48.00 mm', error: null },
       { name: 'wall_t', expression: 'shell_t + 1 mm', value: null, error: 'unknown parameter shell_t' },
+      { name: 'hole_n', expression: '6', value: '6.00', error: null },
     ],
     history: { undo: ['Set plate_h', 'Set base_t'], redo: [] },
     before: {
@@ -99,6 +327,10 @@ export function mockProjects(): Record<string, MockProject> {
       recovery: { edits: ['Set base_t'], damaged: true, can_discard: false },
     },
   };
+}
+
+function feature(id: string, kind: string, inputs: Record<string, InputValue>): FeatureView {
+  return { id, kind, suppressed: false, inputs: { id, ...inputs }, settable: true };
 }
 
 function emptySlices(): Slices {
@@ -135,6 +367,12 @@ export function createMockCore(
   let modelRevision = 0;
   // Each open of a project starts from its files.
   let open: MockProject | null = null;
+  /**
+   * The model before each undo step and after each redo step, beside
+   * `history`. A step from the project's files has none: undo and redo swap
+   * its parameter with `before`.
+   */
+  let steps: { undo: (Model | null)[]; redo: (Model | null)[] } = { undo: [], redo: [] };
 
   /** Sends the slices that changed since the last patch, as the core does. */
   function publish(): void {
@@ -168,6 +406,7 @@ export function createMockCore(
   }
 
   function showOpen(project: MockProject, at: string, saved: boolean): void {
+    steps = { undo: project.history.undo.map(() => null), redo: project.history.redo.map(() => null) };
     state = {
       project: { name: project.name, folder: at, revision: modelRevision, saved, save_error: null },
       parts: structuredClone(project.parts),
@@ -216,12 +455,20 @@ export function createMockCore(
     }
     const to = from === 'undo' ? 'redo' : 'undo';
     state.history = { ...state.history, [from]: rest, [to]: [label, ...state.history[to]] } as History;
-    const name = label.replace(/^Set /, '');
-    const index = state.parameters.findIndex((p) => p.name === name);
-    const other = open?.before?.[name];
-    if (open?.before && other && index >= 0) {
-      open.before[name] = state.parameters[index] as ParameterView;
-      state.parameters = state.parameters.map((p, i) => (i === index ? other : p));
+    const model = steps[from].shift() ?? null;
+    if (model) {
+      steps[to].unshift({ parts: state.parts, parameters: state.parameters });
+      state.parts = model.parts;
+      state.parameters = model.parameters;
+    } else {
+      steps[to].unshift(null);
+      const name = label.replace(/^Set /, '');
+      const index = state.parameters.findIndex((p) => p.name === name);
+      const other = open?.before?.[name];
+      if (open?.before && other && index >= 0) {
+        open.before[name] = state.parameters[index] as ParameterView;
+        state.parameters = state.parameters.map((p, i) => (i === index ? other : p));
+      }
     }
     modelRevision += 1;
     state.project = { ...state.project, revision: modelRevision, saved: false };
@@ -274,7 +521,46 @@ export function createMockCore(
     },
     edit_undo: ({ based_on }) => step('undo', based_on),
     edit_redo: ({ based_on }) => step('redo', based_on),
+    edit_call: ({ tool, input, label, based_on }) => {
+      const refused = editable(tool, based_on);
+      if (refused) {
+        return refused;
+      }
+      const { model, result } = proposeEdit(tool, input, { parts: state.parts, parameters: state.parameters });
+      if (!model || !state.project) {
+        return Promise.resolve({ revision, result });
+      }
+      steps = { undo: [{ parts: state.parts, parameters: state.parameters }, ...steps.undo], redo: [] };
+      state.history = { undo: [label, ...state.history.undo], redo: [] };
+      state.parts = model.parts;
+      state.parameters = model.parameters;
+      modelRevision += 1;
+      state.project = { ...state.project, revision: modelRevision, saved: false };
+      publish();
+      return Promise.resolve({ revision, result });
+    },
+    edit_preview: ({ tool, input, based_on }) => {
+      const refused = editable(tool, based_on);
+      return refused ?? Promise.resolve(proposeEdit(tool, input, { parts: state.parts, parameters: state.parameters }).result);
+    },
   };
+
+  /** Why a hand edit cannot be sent now, as the core's command refuses it, or `null`. */
+  function editable(tool: string, based_on: number): Promise<never> | null {
+    if (state.recovery) {
+      return fail('recovery_waiting', 'decide about the recovered edits first');
+    }
+    if (!state.project) {
+      return fail('no_project', 'no project is open');
+    }
+    if (tool !== 'set_parameter' && tool !== 'set_feature') {
+      return fail('not_an_edit', `${tool} does not change the model`);
+    }
+    if (based_on !== modelRevision) {
+      return fail('stale', `the command was made on revision ${based_on}, but the model is at ${modelRevision} now`);
+    }
+    return null;
+  }
 
   return {
     calls,
@@ -294,7 +580,10 @@ export function createMockCore(
       }
     },
     async invoke(command, args) {
-      calls.push({ command, args: args ?? {} });
+      // Arguments cross the IPC as JSON, as Tauri sends them: the core never
+      // holds the window's own objects.
+      const sent = args === undefined ? {} : (JSON.parse(JSON.stringify(args)) as typeof args);
+      calls.push({ command, args: sent ?? {} });
       const answer = answers[command] as Answer<typeof command> | undefined;
       if (!answer) {
         throw new Error(`Command ${String(command)} not found`);
@@ -305,7 +594,7 @@ export function createMockCore(
       }
       // The core sends the patch, also after a failure, then answers.
       try {
-        return await answer((args ?? {}) as Commands[typeof command]['args']);
+        return await answer((sent ?? {}) as Commands[typeof command]['args']);
       } finally {
         publish();
       }

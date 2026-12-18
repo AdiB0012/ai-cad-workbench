@@ -190,4 +190,55 @@ describe('core state', () => {
     expect(await state.pickAnd('project_open', 'Choose')).toBe(true);
     expect(core.calls.at(-1)).toEqual({ command: 'project_open', args: { folder: '/projects/gearbox' } });
   });
+
+  it('sends a hand edit based on the state the commands before it left, and waits for its patch (F-107)', async () => {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    await state.start();
+    await state.run('project_open', { folder: '/projects/gearbox' });
+
+    const undo = state.undo();
+    const edit = state.edit('set_parameter', { name: 'base_t', value: '5 mm' }, 'Set base_t = 5 mm');
+    await undo;
+    const result = await edit;
+    expect(result?.ok).toBe(true);
+    expect(result?.measure).toMatchObject({ value_resolved: 5, used_by: ['motor_mount/base'] });
+    // The answer arrives with its patch already applied.
+    expect(state.parameters.find((p) => p.name === 'base_t')?.expression).toBe('5 mm');
+    expect(state.history.undo[0]).toBe('Set base_t = 5 mm');
+    expect(core.calls.find((c) => c.command === 'edit_call')?.args).toMatchObject({ based_on: 1 });
+  });
+
+  it('answers a refused edit with the tool error, and a failed command as a failure', async () => {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    await state.start();
+    await state.run('project_open', { folder: '/projects/gearbox' });
+
+    const refused = await state.edit('set_parameter', { name: 'base_t', value: '0 mm' }, 'Set base_t = 0 mm');
+    expect(refused?.error).toMatchObject({ code: 'KERNEL_FAILED', feature: 'base' });
+    expect(state.failure).toBeNull();
+    expect(state.history.undo).toEqual(['Set plate_h', 'Set base_t']);
+
+    expect(await state.edit('add_extrude', {}, 'x')).toBeNull();
+    expect(state.failure?.code).toBe('not_an_edit');
+  });
+
+  it('previews an edit without changing anything, and keeps a failed preview quiet', async () => {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    await state.start();
+    await state.run('project_open', { folder: '/projects/gearbox' });
+    const revision = state.revision;
+
+    const shown = await state.preview('set_parameter', { name: 'base_t', value: '6 mm' });
+    expect(shown?.measure).toMatchObject({ value_resolved: 6 });
+    expect(state.parameters.find((p) => p.name === 'base_t')?.expression).toBe('4 mm');
+    expect(state.revision).toBe(revision);
+
+    expect(await state.preview('add_extrude', {})).toBeNull();
+    expect(state.failure).toBeNull();
+    expect(state.pending).toBe(0);
+  });
 });
+

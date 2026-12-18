@@ -16,8 +16,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use acw_store::{Opened, Opening, Project, Recovery, Session};
+use acw_tools::spec::Effect;
 use acw_tools::{
-    Actor, CommandPath, CoreExecutor, FileActionLog, Geometry, NoWorker, Registry, Sinks,
+    Actor, CommandPath, CoreExecutor, Envelope, FileActionLog, Geometry, NoWorker, Registry,
+    Request, Sinks, ToolError, Warning,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -58,6 +60,14 @@ pub struct FeatureView {
     pub id: String,
     /// The feature type from the feature graph, such as `extrude`.
     pub kind: String,
+    /// Left out of the rebuild (F-107).
+    pub suppressed: bool,
+    /// The feature's inputs as its add tool takes them, with units in the
+    /// names (`distance_mm`): what `set_feature` changes (Appendix A, 2.1).
+    pub inputs: Value,
+    /// Whether `set_feature` can change the inputs. A feature without an
+    /// add tool can still be suppressed and moved.
+    pub settable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -114,6 +124,30 @@ pub struct Patch {
     pub base: u64,
     pub revision: u64,
     pub set: Map<String, Value>,
+}
+
+/// What a hand edit or its preview answers: the tool's measurements and
+/// warnings, or its error (Appendix A, 2.2). The UI shows them as text
+/// (F-810). The change itself reaches the window as a patch.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EditResult {
+    pub ok: bool,
+    pub measure: Map<String, Value>,
+    pub warnings: Vec<Warning>,
+    pub affected: Vec<String>,
+    pub error: Option<ToolError>,
+}
+
+impl From<Envelope> for EditResult {
+    fn from(envelope: Envelope) -> Self {
+        Self {
+            ok: envelope.ok,
+            measure: envelope.measure,
+            warnings: envelope.warnings,
+            affected: envelope.affected,
+            error: envelope.error,
+        }
+    }
 }
 
 /// Why a command did not work. `code` picks the message the UI shows in
@@ -400,18 +434,24 @@ impl Workbench {
         Ok(())
     }
 
-    /// A hand edit of one parameter, as the parameter table will make it
-    /// (F-107). Tests use it to put edits in the history.
-    #[cfg(test)]
-    pub(crate) fn set_parameter(&mut self, name: &str, value: &str, at: &str) -> bool {
-        let Ok(Open { session, path, log }) = self.open_mut() else {
-            return false;
-        };
-        let based_on = path.transactions().revision();
-        let input = serde_json::json!({ "name": name, "value": value });
-        let request = acw_tools::Request {
-            tool: "set_parameter",
-            input: &input,
+    /// A hand edit: one call of a `propose` tool as the user's, committed
+    /// at once as one undo step (F-107, F-902). `label` names it in the
+    /// history, in the UI's language. A refused call is an answer, not a
+    /// failure: its error comes back in the result.
+    pub fn edit(
+        &mut self,
+        tool: &str,
+        input: &Value,
+        label: &str,
+        based_on: u64,
+        at: &str,
+    ) -> Result<EditResult, Failure> {
+        let Open { session, path, log } = self.open_mut()?;
+        an_edit(path, tool)?;
+        check_base(path, based_on)?;
+        let request = Request {
+            tool,
+            input,
             confirmation: None,
             at,
         };
@@ -419,7 +459,43 @@ impl Workbench {
             journal: session.journal(),
             log,
         };
-        path.hand(request, "Hand edit", based_on, &mut sinks).ok
+        Ok(path.hand(request, label, based_on, &mut sinks).into())
+    }
+
+    /// What [`Workbench::edit`] would answer, without committing: a slider
+    /// drag shows each value this way and commits once, on release
+    /// (architecture, "Live edits"). Nothing reaches the journal, the
+    /// action log or the history.
+    pub fn preview(
+        &mut self,
+        tool: &str,
+        input: &Value,
+        based_on: u64,
+        at: &str,
+    ) -> Result<EditResult, Failure> {
+        let Open { path, .. } = self.open_mut()?;
+        an_edit(path, tool)?;
+        check_base(path, based_on)?;
+        let request = Request {
+            tool,
+            input,
+            confirmation: None,
+            at,
+        };
+        Ok(path.preview(request, based_on).into())
+    }
+
+    /// A hand edit of one parameter, as the parameter table makes it
+    /// (F-107). Tests use it to put edits in the history.
+    #[cfg(test)]
+    pub(crate) fn set_parameter(&mut self, name: &str, value: &str, at: &str) -> bool {
+        let Ok(open) = self.open_mut() else {
+            return false;
+        };
+        let based_on = open.path.transactions().revision();
+        let input = serde_json::json!({ "name": name, "value": value });
+        self.edit("set_parameter", &input, "Hand edit", based_on, at)
+            .is_ok_and(|r| r.ok)
     }
 
     fn open_mut(&mut self) -> Result<&mut Open, Failure> {
@@ -514,6 +590,22 @@ impl Workbench {
     }
 }
 
+/// The window's edits change the model: only `propose` tools go this way.
+/// Reading, exporting and printing have commands of their own.
+fn an_edit(path: &CommandPath, tool: &str) -> Result<(), Failure> {
+    match path.registry().find(tool) {
+        Some(entry) if entry.spec.effect == Effect::Propose => Ok(()),
+        Some(_) => Err(Failure::new(
+            "not_an_edit",
+            format!("{tool} does not change the model"),
+        )),
+        None => Err(Failure::new(
+            "not_an_edit",
+            format!("there is no tool {tool:?}"),
+        )),
+    }
+}
+
 fn check_base(path: &CommandPath, based_on: u64) -> Result<(), Failure> {
     let current = path.transactions().revision();
     if based_on == current {
@@ -536,9 +628,15 @@ fn features_of(graph: Option<&Value>) -> Vec<FeatureView> {
         .map(|features| {
             features
                 .iter()
-                .map(|f| FeatureView {
-                    id: text(f, "id"),
-                    kind: text(f, "type"),
+                .map(|f| {
+                    let kind = text(f, "type");
+                    FeatureView {
+                        id: text(f, "id"),
+                        suppressed: f.get("suppressed").and_then(Value::as_bool) == Some(true),
+                        inputs: acw_tools::edit::to_input(f),
+                        settable: acw_tools::edit::SETTABLE.contains(&kind.as_str()),
+                        kind,
+                    }
                 })
                 .collect()
         })
@@ -604,6 +702,110 @@ mod tests {
         assert!(wb.set_parameter("base_t", "4 mm", AT));
         wb.publish();
         (wb, folder)
+    }
+
+    /// A project with a plate: a sketch and an extrude as thick as
+    /// `base_t`, rebuilt by a geometry that takes every request as built.
+    fn plate(dir: &TempDir) -> Workbench {
+        let folder = dir.path().join("plate");
+        let mut wb = Workbench::new();
+        wb.create(&folder, AT).unwrap();
+        assert!(wb.set_parameter("base_t", "4 mm", AT));
+        wb.close().unwrap();
+        let part = serde_json::json!({
+            "schema_version": 1, "part": "plate", "bodies": ["main"], "aliases": {},
+            "features": [
+                { "type": "sketch", "id": "outline", "intent": "i-1", "on": { "plane": "XY" },
+                  "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "20 mm" } }] },
+                { "type": "extrude", "id": "body", "intent": "i-1", "profile": "outline",
+                  "distance": "base_t", "operation": "new" }
+            ]
+        });
+        fs::write(
+            folder.join("parts/plate.feat.json"),
+            serde_json::to_string_pretty(&part).unwrap(),
+        )
+        .unwrap();
+        wb.set_geometry(Arc::new(|| Box::new(acw_tools::Unchecked)));
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        wb
+    }
+
+    #[test]
+    fn a_feature_shows_its_inputs_as_its_add_tool_takes_them() {
+        let dir = TempDir::new().unwrap();
+        let wb = plate(&dir);
+        let parts = wb.snapshot().slices.parts;
+        let body = &parts[0].features[1];
+        assert_eq!((body.id.as_str(), body.kind.as_str()), ("body", "extrude"));
+        assert!(!body.suppressed);
+        assert!(body.settable);
+        assert_eq!(
+            body.inputs,
+            serde_json::json!({ "id": "body", "profile": "outline",
+                "distance_mm": { "expr": "base_t" }, "operation": "new" })
+        );
+    }
+
+    #[test]
+    fn a_hand_edit_of_a_feature_reaches_the_window_and_the_history() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let based_on = shown_revision(&wb);
+        let input = serde_json::json!({ "part": "plate", "id": "body", "suppressed": true });
+        let edited = wb
+            .edit("set_feature", &input, "Suppress body", based_on, AT)
+            .unwrap();
+        assert!(edited.ok, "{:?}", edited.error);
+        let patch = wb.publish().unwrap();
+        assert_eq!(keys(&patch), ["history", "parts", "project"]);
+        let shown = wb.snapshot().slices;
+        assert!(shown.parts[0].features[1].suppressed);
+        assert_eq!(shown.history.undo[0], "Suppress body");
+    }
+
+    #[test]
+    fn a_preview_answers_and_changes_nothing() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let based_on = shown_revision(&wb);
+        let input = serde_json::json!({ "name": "base_t", "value": "6 mm" });
+        let shown = wb.preview("set_parameter", &input, based_on, AT).unwrap();
+        assert!(shown.ok, "{:?}", shown.error);
+        assert_eq!(wb.publish(), None);
+        assert_eq!(shown_revision(&wb), based_on);
+        // A refused value answers with its error.
+        let bad = serde_json::json!({ "name": "base_t", "value": "6 parsecs" });
+        let refused = wb.preview("set_parameter", &bad, based_on, AT).unwrap();
+        assert!(!refused.ok);
+        assert_eq!(
+            refused.error.as_ref().map(|e| e.code),
+            Some(acw_tools::ErrorCode::InvalidInput)
+        );
+    }
+
+    #[test]
+    fn only_tools_that_change_the_model_are_hand_edits() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let based_on = shown_revision(&wb);
+        let input = serde_json::json!({});
+        for tool in ["get_model_summary", "start_print"] {
+            let err = wb.edit(tool, &input, "x", based_on, AT).unwrap_err();
+            assert_eq!(err.code, "not_an_edit", "{tool}");
+            let err = wb.preview(tool, &input, based_on, AT).unwrap_err();
+            assert_eq!(err.code, "not_an_edit", "{tool}");
+        }
+        let input = serde_json::json!({ "name": "base_t", "value": "5 mm" });
+        let err = wb
+            .edit("set_parameter", &input, "x", based_on + 1, AT)
+            .unwrap_err();
+        assert_eq!(err.code, "stale");
+        let err = wb
+            .preview("set_parameter", &input, based_on + 1, AT)
+            .unwrap_err();
+        assert_eq!(err.code, "stale");
     }
 
     #[test]

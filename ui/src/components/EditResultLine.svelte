@@ -1,0 +1,56 @@
+<script lang="ts">
+  // What the core answered for an edit or its preview: the refusal, the
+  // warnings, and the measurements that say what changed (Appendix A, 2.2).
+  // Text from the core is shown as text, never as HTML (F-810).
+  import type { EditResult } from '../lib/core';
+  import { t } from '../lib/i18n/index.svelte';
+
+  let { result }: { result: EditResult } = $props();
+
+  const lines = $derived.by(() => {
+    const out: { text: string; bad: boolean }[] = [];
+    if (result.error) {
+      const where = [result.error.feature, result.error.field].filter(Boolean).join(' · ');
+      const message = where ? `${result.error.message} (${where})` : result.error.message;
+      out.push({ text: t('edit.refused', { message }), bad: true });
+      return out;
+    }
+    for (const warning of result.warnings) {
+      out.push({ text: t('edit.warning', { code: warning.code, message: warning.message ?? '' }), bad: true });
+    }
+    const m = result.measure;
+    if (typeof m.volume_mm3 === 'number' && typeof m.volume_change_mm3 === 'number') {
+      out.push({
+        text: t('edit.volume', { volume: m.volume_mm3.toFixed(1), change: m.volume_change_mm3.toFixed(1) }),
+        bad: false,
+      });
+    }
+    if (Array.isArray(m.used_by)) {
+      const used = m.used_by.map(String);
+      out.push({ text: used.length > 0 ? t('edit.usedBy', { features: used.join(', ') }) : t('edit.unused'), bad: false });
+    }
+    return out;
+  });
+</script>
+
+{#if lines.length > 0}
+  <ul class="result" role="status">
+    {#each lines as line, i (i)}
+      <li class:bad={line.bad}>{line.text}</li>
+    {/each}
+  </ul>
+{/if}
+
+<style>
+  .result {
+    list-style: none;
+    margin: 2px 0 0;
+    padding: 0;
+    font-size: 12px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .bad {
+    color: var(--bad);
+  }
+</style>

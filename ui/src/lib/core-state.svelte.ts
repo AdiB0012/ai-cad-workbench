@@ -6,7 +6,9 @@ import type {
   ChangeCommand,
   Commands,
   Core,
+  EditResult,
   Failure,
+  FeatureView,
   History,
   ParameterView,
   PartView,
@@ -47,6 +49,17 @@ export class CoreState {
   pending = $state(0);
   /** The last command that failed, until the next one works or the user dismisses it. */
   failure = $state<Failure | null>(null);
+  /**
+   * The feature the user picked in the project tree. It is not model state:
+   * it names a feature, and names nothing once the core no longer shows it.
+   */
+  selected = $state<{ part: string; feature: string } | null>(null);
+  /**
+   * The core's answer to the last hand edit, with the call it answers, so
+   * the panel that made it can show what changed or why it was refused.
+   * It holds until the model or the project changes.
+   */
+  answer = $state<{ tool: string; input: unknown; result: EditResult } | null>(null);
 
   private readonly core: Core;
   /** The newest revision any patch or command has named. */
@@ -107,7 +120,19 @@ export class CoreState {
   }
 
   private take(revision: number, set: Partial<Slices>): void {
-    if (set.project !== undefined) this.project = set.project;
+    if (set.project !== undefined) {
+      const before = this.project;
+      // A pick names a feature of the project it was made in.
+      if (set.project?.folder !== before?.folder) {
+        this.selected = null;
+      }
+      // An answer is about the model it was given on. The patch of the edit
+      // that gave it arrives before it is kept (see `edit`).
+      if (set.project?.folder !== before?.folder || set.project?.revision !== before?.revision) {
+        this.answer = null;
+      }
+      this.project = set.project;
+    }
     if (set.parts !== undefined) this.parts = set.parts;
     if (set.parameters !== undefined) this.parameters = set.parameters;
     if (set.history !== undefined) this.history = set.history;
@@ -196,5 +221,72 @@ export class CoreState {
 
   dismissFailure(): void {
     this.failure = null;
+  }
+
+  /** The picked feature as the core shows it now, with its part's features, or `null`. */
+  get selection(): { part: string; feature: FeatureView; index: number; features: FeatureView[] } | null {
+    const picked = this.selected;
+    const part = picked && this.parts.find((p) => p.id === picked.part);
+    const index = part ? part.features.findIndex((f) => f.id === picked?.feature) : -1;
+    const feature = part?.features[index];
+    return part && feature ? { part: part.id, feature, index, features: part.features } : null;
+  }
+
+  select(part: string, feature: string): void {
+    this.selected = { part, feature };
+  }
+
+  /**
+   * A hand edit through the tool registry (F-107, F-902): one call, one undo
+   * step, in the action log. It is sent like {@link run}, based on the model
+   * revision the commands before it left, and waits for its patch. Resolves
+   * to the tool's result, which carries a refusal as its error, or to `null`
+   * when the command failed; that shows as `failure`.
+   */
+  edit(tool: string, input: unknown, label: string): Promise<EditResult | null> {
+    return this.send(async () => {
+      try {
+        const edited = await this.core.invoke('edit_call', {
+          tool,
+          input,
+          label,
+          based_on: this.project?.revision ?? 0,
+        });
+        this.failure = null;
+        await this.caughtUp(edited.revision);
+        this.answer = { tool, input, result: edited.result };
+        return edited.result;
+      } catch (err) {
+        this.answer = null;
+        this.failed(err);
+        return null;
+      }
+    });
+  }
+
+  /**
+   * What {@link edit} would answer, committing nothing: a slider shows each
+   * value of a drag this way (architecture, "Live edits"). It is sent in turn
+   * with the commands. A failed preview resolves to `null` and shows nowhere:
+   * the next value, or the commit, answers again.
+   */
+  preview(tool: string, input: unknown): Promise<EditResult | null> {
+    return this.send(async () => {
+      try {
+        return await this.core.invoke('edit_preview', { tool, input, based_on: this.project?.revision ?? 0 });
+      } catch {
+        return null;
+      }
+    });
+  }
+
+  /** Queues `work` behind the commands sent before it, counting it as pending. */
+  private send<T>(work: () => Promise<T>): Promise<T> {
+    this.pending += 1;
+    const sent = this.queue.then(work).finally(() => {
+      this.pending -= 1;
+    });
+    this.queue = sent.catch(() => undefined);
+    return sent;
   }
 }

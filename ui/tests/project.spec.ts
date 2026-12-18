@@ -44,13 +44,16 @@ test('a project opens from the folder picker and fills the project panel', async
   await expect(parts.locator('.features').first()).toContainText('base extrude');
   await expect(parts.locator('.features').first()).toContainText('bolt_holes hole');
 
-  const table = panel(page).getByRole('table', { name: 'Parameters' });
-  await expect(table.getByRole('row')).toHaveCount(4);
-  await expect(table.getByRole('row', { name: /plate_h/ })).toContainText('base_t * 12');
-  await expect(table.getByRole('row', { name: /plate_h/ })).toContainText('48.00 mm');
+  const parameters = panel(page).getByRole('list', { name: 'Parameters' });
+  await expect(parameters.getByRole('group')).toHaveCount(4);
+  const plate = parameters.getByRole('group', { name: 'plate_h' });
+  await expect(plate.getByRole('textbox', { name: 'Expression of plate_h' })).toHaveValue('base_t * 12');
+  await expect(plate).toContainText('48.00 mm');
+  // A plain number gets a slider; an expression does not.
+  await expect(parameters.getByRole('slider', { name: 'Value of base_t' })).toHaveValue('4');
+  await expect(plate.getByRole('slider')).toHaveCount(0);
   // A parameter that does not evaluate says so, and why in its tooltip.
-  const broken = table.getByRole('row', { name: /wall_t/ }).getByRole('cell').last();
-  await expect(broken).toHaveText('Does not evaluate');
+  const broken = parameters.getByRole('group', { name: 'wall_t' }).getByText('Does not evaluate');
   await expect(broken).toHaveAttribute('title', 'unknown parameter shell_t');
   expect(errors).toEqual([]);
 });
@@ -73,8 +76,7 @@ test('undo and redo go to the core and the history follows its patches', async (
   await page.keyboard.press('Control+Z');
   await expect(history.getByRole('listitem')).toHaveText(['Set plate_h undone', 'Set base_t']);
   // The parameter comes back as the core sends it.
-  const table = panel(page).getByRole('table', { name: 'Parameters' });
-  await expect(table.getByRole('row', { name: /plate_h/ })).toContainText('base_t * 10');
+  await expect(panel(page).getByRole('textbox', { name: 'Expression of plate_h' })).toHaveValue('base_t * 10');
   await expect(header(page).getByRole('img', { name: 'Unsaved changes' })).toBeVisible();
   await expect(status(page)).toContainText('Unsaved changes');
   await expect(redo).toBeEnabled();
