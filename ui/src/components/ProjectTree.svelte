@@ -1,17 +1,58 @@
 <script lang="ts">
-  // The project panel: parts with their features, and the parameters with
-  // their values (spec section 7). It shows the core's slices as they are;
-  // each part's lifecycle status joins once the core derives it (AD-14).
-  import { getContext } from 'svelte';
+  // The project panel: parts with their features, the picked feature's
+  // properties, and the parameters (spec section 7). It shows the core's
+  // slices as they are; each part's lifecycle status joins once the core
+  // derives it (AD-14). Click a feature to pick it, double-click to edit
+  // it; the arrow keys move the pick within a part.
+  import { getContext, tick } from 'svelte';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import ActionButton from './ActionButton.svelte';
+  import FeatureProperties from './FeatureProperties.svelte';
+  import ParameterEditor from './ParameterEditor.svelte';
 
   const core = getContext<CoreState>('core');
+  let tree = $state<HTMLElement>();
+
+  function isPicked(part: string, feature: string): boolean {
+    return core.selected?.part === part && core.selected.feature === feature;
+  }
+
+  /** The option a part's list reaches with Tab: the picked one, else the first. */
+  function reachable(part: string, feature: string, index: number): boolean {
+    return core.selected?.part === part ? core.selected.feature === feature : index === 0;
+  }
+
+  async function pick(part: string, feature: string): Promise<void> {
+    core.select(part, feature);
+    await tick();
+    tree?.querySelector<HTMLElement>(`[data-feature="${CSS.escape(`${part}.${feature}`)}"]`)?.focus();
+  }
+
+  async function edit(part: string, feature: string): Promise<void> {
+    await pick(part, feature);
+    tree?.querySelector<HTMLInputElement>('.properties input')?.focus();
+  }
+
+  function onkeydown(event: KeyboardEvent, part: string, ids: string[], index: number): void {
+    const to = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: ids.length - 1 }[event.key];
+    const target = to === undefined ? undefined : ids[to];
+    if (target !== undefined) {
+      event.preventDefault();
+      void pick(part, target);
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (event.key === 'Enter' && isPicked(part, ids[index] ?? '')) {
+        void edit(part, ids[index] ?? '');
+      } else {
+        void pick(part, ids[index] ?? '');
+      }
+    }
+  }
 </script>
 
 {#if core.project}
-  <div class="tree">
+  <div class="tree" bind:this={tree}>
     <section aria-labelledby="project-parts">
       <h3 id="project-parts">{t('project.parts')}</h3>
       {#if core.parts.length === 0}
@@ -22,9 +63,23 @@
             <li>
               <span class="part">{part.id}</span>
               {#if part.features.length > 0}
-                <ul class="features">
-                  {#each part.features as feature (feature.id)}
-                    <li><span>{feature.id}</span> <span class="kind">{feature.kind}</span></li>
+                {@const ids = part.features.map((f) => f.id)}
+                <ul class="features" role="listbox" aria-label={t('project.featuresOf', { part: part.id })}>
+                  {#each part.features as feature, index (feature.id)}
+                    <li
+                      role="option"
+                      aria-selected={isPicked(part.id, feature.id)}
+                      tabindex={reachable(part.id, feature.id, index) ? 0 : -1}
+                      data-feature={`${part.id}.${feature.id}`}
+                      class:suppressed={feature.suppressed}
+                      onclick={() => pick(part.id, feature.id)}
+                      ondblclick={() => edit(part.id, feature.id)}
+                      onkeydown={(event) => onkeydown(event, part.id, ids, index)}
+                    >
+                      <span class="id">{feature.id}</span>
+                      <span class="kind">{feature.kind}</span>
+                      {#if feature.suppressed}<span class="kind">· {t('feature.suppressedMark')}</span>{/if}
+                    </li>
                   {/each}
                 </ul>
               {/if}
@@ -33,29 +88,17 @@
         </ul>
       {/if}
     </section>
+    <FeatureProperties />
     <section aria-labelledby="project-parameters">
       <h3 id="project-parameters">{t('project.parameters')}</h3>
       {#if core.parameters.length === 0}
         <p class="empty">{t('project.noParameters')}</p>
       {:else}
-        <table aria-labelledby="project-parameters">
-          <thead>
-            <tr>
-              <th scope="col">{t('project.parameter')}</th>
-              <th scope="col">{t('project.expression')}</th>
-              <th scope="col">{t('project.value')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each core.parameters as parameter (parameter.name)}
-              <tr class:error={parameter.error !== null}>
-                <th scope="row">{parameter.name}</th>
-                <td>{parameter.expression}</td>
-                <td class="num" title={parameter.error ?? undefined}>{parameter.value ?? t('project.noValue')}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+        <ul class="parameters" aria-labelledby="project-parameters">
+          {#each core.parameters as parameter (parameter.name)}
+            <li><ParameterEditor {parameter} /></li>
+          {/each}
+        </ul>
       {/if}
     </section>
   </div>
@@ -98,36 +141,27 @@
     border-left: 1px solid var(--divider);
   }
   .features li {
-    padding: 2px 0;
+    padding: 2px 4px;
+    border-radius: 4px;
+    cursor: default;
+  }
+  .features li[aria-selected='true'] {
+    background: var(--accent-soft);
+  }
+  .features li:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .suppressed .id {
+    text-decoration: line-through;
+    color: var(--muted);
   }
   .kind {
     color: var(--muted);
     font-size: 12px;
   }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 12px;
-  }
-  th,
-  td {
-    text-align: left;
-    padding: 3px 6px 3px 0;
-    vertical-align: top;
-    overflow-wrap: anywhere;
-  }
-  thead th {
-    color: var(--muted);
-    font-weight: 500;
-  }
-  tbody th {
-    font-weight: 500;
-  }
-  .num {
-    font-variant-numeric: tabular-nums;
-  }
-  tr.error td.num {
-    color: var(--bad);
+  .parameters > li + li {
+    border-top: 1px solid var(--divider);
   }
   .empty {
     color: var(--muted);

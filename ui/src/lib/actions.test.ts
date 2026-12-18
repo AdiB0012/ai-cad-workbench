@@ -159,11 +159,14 @@ describe('project actions', () => {
     return { core, state, actions };
   }
 
-  it('cover new, open, close, undo, redo and the recovery answer', () => {
+  it('cover new, open, close, undo, redo, the picked feature and the recovery answer', () => {
     const { actions } = project();
     expect(actions.all().map((a) => a.id)).toEqual([
       'edit.redo',
       'edit.undo',
+      'feature.moveDown',
+      'feature.moveUp',
+      'feature.suppress',
       'notice.dismiss',
       'project.close',
       'project.new',
@@ -217,6 +220,50 @@ describe('project actions', () => {
     await expect.poll(() => state.recovery).toBeNull();
     expect(state.history.undo).toEqual(['Set base_t']);
     expect(core.calls.at(-1)).toEqual({ command: 'project_recover', args: { restore: true } });
+  });
+
+  it('suppress and move the picked feature through set_feature', async () => {
+    const { core, state, actions } = project();
+    await state.start();
+    await state.run('project_open', { folder: '/projects/gearbox' });
+    expect(actions.isEnabled('feature.suppress')).toBe(false);
+
+    state.select('motor_mount', 'corners');
+    expect(actions.isEnabled('feature.moveUp')).toBe(true);
+    expect(actions.isEnabled('feature.moveDown')).toBe(false);
+    expect(actions.get('feature.suppress').pressed?.()).toBe(false);
+
+    actions.run('feature.suppress');
+    await expect.poll(() => state.selection?.feature.suppressed).toBe(true);
+    expect(core.calls.at(-1)).toEqual({
+      command: 'edit_call',
+      args: {
+        tool: 'set_feature',
+        input: { part: 'motor_mount', id: 'corners', suppressed: true },
+        label: 'Suppress motor_mount.corners',
+        based_on: 0,
+      },
+    });
+    expect(actions.get('feature.suppress').pressed?.()).toBe(true);
+
+    actions.run('feature.moveUp');
+    await expect.poll(() => state.selection?.index).toBe(2);
+    expect(core.calls.at(-1)?.args).toMatchObject({ input: { move_after: 'base' }, based_on: 1 });
+    expect(state.history.undo.slice(0, 2)).toEqual(['Move motor_mount.corners', 'Suppress motor_mount.corners']);
+
+    // A refused move answers with the tool's error and changes nothing.
+    actions.run('feature.moveUp');
+    expect(state.pending).toBe(1);
+    await expect.poll(() => state.pending).toBe(0);
+    expect(core.calls.at(-1)?.args).toMatchObject({ input: { move_after: 'outline' } });
+    expect(state.selection?.index).toBe(2);
+    expect(state.failure).toBeNull();
+
+    state.select('motor_mount', 'outline');
+    expect(actions.isEnabled('feature.moveUp')).toBe(false);
+    state.select('motor_mount', 'gone');
+    expect(state.selection).toBeNull();
+    expect(actions.isEnabled('feature.suppress')).toBe(false);
   });
 
   it('leave the state alone when the picker is cancelled', async () => {

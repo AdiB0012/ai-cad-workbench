@@ -86,4 +86,70 @@ describe('mocked core', () => {
     expect(slices.project).toMatchObject({ name: 'chassis', saved: true });
     expect(slices.parts).toEqual([]);
   });
+
+  it('answers a hand edit with its measurements, and undoes it in one step', async () => {
+    const core = createMockCore();
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    const edit = { tool: 'set_parameter', input: { name: 'base_t', value: '5 mm' }, label: 'Set base_t = 5 mm' };
+
+    const preview = await core.invoke('edit_preview', { tool: edit.tool, input: edit.input, based_on: 0 });
+    expect(preview).toMatchObject({ ok: true, measure: { value_resolved: 5, unit: 'mm', used_by: ['motor_mount/base'] } });
+    expect((await core.invoke('project_snapshot')).slices.history.undo).toHaveLength(2);
+
+    const edited = await core.invoke('edit_call', { ...edit, based_on: 0 });
+    expect(edited.result.ok).toBe(true);
+    const { slices } = await core.invoke('project_snapshot');
+    expect(slices.history.undo[0]).toBe('Set base_t = 5 mm');
+    expect(slices.project?.revision).toBe(1);
+    // plate_h follows base_t.
+    expect(slices.parameters.find((p) => p.name === 'plate_h')?.value).toBe('60.00 mm');
+
+    await core.invoke('edit_undo', { based_on: 1 });
+    const undone = (await core.invoke('project_snapshot')).slices;
+    expect(undone.parameters.find((p) => p.name === 'base_t')?.expression).toBe('4 mm');
+    expect(undone.parameters.find((p) => p.name === 'plate_h')?.value).toBe('48.00 mm');
+  });
+
+  it('refuses an edit the way the tool does, and changes nothing', async () => {
+    const core = createMockCore();
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    const zero = await core.invoke('edit_call', {
+      tool: 'set_parameter',
+      input: { name: 'base_t', value: '0 mm' },
+      label: 'Set base_t = 0 mm',
+      based_on: 0,
+    });
+    expect(zero.result.error).toMatchObject({ code: 'KERNEL_FAILED', part: 'motor_mount', feature: 'base' });
+    const loft = await core.invoke('edit_preview', {
+      tool: 'set_feature',
+      input: { part: 'spur_gear', id: 'hub', set: { ruled: true } },
+      based_on: 0,
+    });
+    expect(loft.error).toMatchObject({ code: 'INVALID_INPUT', field: 'set' });
+    expect((await core.invoke('project_snapshot')).slices.history.undo).toEqual(['Set plate_h', 'Set base_t']);
+    await expect(
+      core.invoke('edit_call', { tool: 'add_extrude', input: {}, label: 'x', based_on: 0 }),
+    ).rejects.toMatchObject({ code: 'not_an_edit' });
+    await expect(
+      core.invoke('edit_preview', { tool: 'set_feature', input: {}, based_on: 4 }),
+    ).rejects.toMatchObject({ code: 'stale' });
+  });
+
+  it('suppresses, moves and changes a feature', async () => {
+    const core = createMockCore();
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    const call = (input: unknown, based_on: number) =>
+      core.invoke('edit_call', { tool: 'set_feature', input, label: 'edit', based_on });
+    const holes = await call({ part: 'motor_mount', id: 'bolt_holes', suppressed: true }, 0);
+    expect(holes.result.measure.volume_change_mm3).toBeGreaterThan(0);
+    // The holes sit on the base's end face, so they stay behind the base.
+    const early = await call({ part: 'motor_mount', id: 'bolt_holes', move_after: 'outline' }, 1);
+    expect(early.result.error).toMatchObject({ field: 'move_after', message: 'bolt_holes uses base, which comes later' });
+    await call({ part: 'motor_mount', id: 'bolt_holes', move_after: 'corners' }, 1);
+    const wider = await call({ part: 'motor_mount', id: 'bolt_holes', set: { diameter_mm: 4 } }, 2);
+    expect(wider.result.ok).toBe(true);
+    const part = (await core.invoke('project_snapshot')).slices.parts[0];
+    expect(part?.features.map((f) => f.id)).toEqual(['outline', 'base', 'corners', 'bolt_holes']);
+    expect(part?.features[3]).toMatchObject({ suppressed: true, inputs: { diameter_mm: 4 } });
+  });
 });

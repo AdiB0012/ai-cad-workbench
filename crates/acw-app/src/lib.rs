@@ -83,6 +83,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::project_close,
             commands::edit_undo,
             commands::edit_redo,
+            commands::edit_call,
+            commands::edit_preview,
         ])
         .setup(move |app| {
             if let Some((clock, timeout)) = watchdog {

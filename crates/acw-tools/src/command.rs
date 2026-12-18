@@ -204,41 +204,21 @@ impl CommandPath {
         based_on: u64,
         sinks: &mut Sinks<'_>,
     ) -> Envelope {
-        let ctx = Context::user();
-        let (envelope, revision) = match self.registry.check(&ctx, request.tool, request.input) {
-            Err(err) => (Envelope::from(Err(err)), None),
-            Ok(checked) => {
-                let id = checked.spec().id();
-                let mut envelope = self.registry.dispatch(
-                    &checked,
-                    &ctx,
-                    request.confirmation,
-                    self.executor.as_ref(),
-                    self.transactions.state(),
-                );
-                if !envelope.ok {
-                    (envelope, None)
-                } else {
-                    match Self::change_of(&mut envelope, request.at) {
-                        Err(err) => (Self::failed(&id, err), None),
-                        Ok(None) => (envelope, None),
-                        Ok(Some(change)) => match self.gated(false, &change, &id, &mut envelope) {
-                            Err(err) => (Self::failed(&id, err), None),
-                            Ok(warnings) => match self.transactions.edit(
-                                Source::Hand,
-                                label,
-                                change,
-                                based_on,
-                                sinks.journal,
-                            ) {
-                                Ok(revision) => {
-                                    envelope.warnings.extend(warnings);
-                                    (envelope, revision)
-                                }
-                                Err(err) => (Self::failed(&id, from_core(err)), None),
-                            },
-                        },
+        let (envelope, revision) = match self.propose_hand(request) {
+            (envelope, None) => (envelope, None),
+            (mut envelope, Some((change, warnings))) => {
+                match self
+                    .transactions
+                    .edit(Source::Hand, label, change, based_on, sinks.journal)
+                {
+                    Ok(revision) => {
+                        envelope.warnings.extend(warnings);
+                        (envelope, revision)
                     }
+                    Err(err) => (
+                        Self::failed(&self.tool_id(request.tool), from_core(err)),
+                        None,
+                    ),
                 }
             }
         };
@@ -253,6 +233,59 @@ impl CommandPath {
             revision,
         });
         envelope
+    }
+
+    /// What a hand edit would do, without doing it: the registry checks the
+    /// call, the executor proposes, and the gate rebuilds and measures, but
+    /// nothing is committed, journaled or logged. A slider drag previews
+    /// this way and commits once, on release, with [`CommandPath::hand`].
+    /// The gate keeps the rebuild, so that commit costs none (architecture,
+    /// "Live edits"). Refused, as the commit would be, while a workspace is
+    /// open or when `based_on` is not the model's revision.
+    pub fn preview(&mut self, request: Request<'_>, based_on: u64) -> Envelope {
+        if let Err(err) = self.transactions.can_edit(based_on) {
+            return Self::failed(&self.tool_id(request.tool), from_core(err));
+        }
+        match self.propose_hand(request) {
+            (envelope, None) => envelope,
+            (mut envelope, Some((_, warnings))) => {
+                envelope.warnings.extend(warnings);
+                envelope
+            }
+        }
+    }
+
+    /// A hand edit up to its commit: the user's call checked, run against
+    /// the committed model and gated. The change and its warnings come back
+    /// when the call proposes one that passes.
+    fn propose_hand(
+        &mut self,
+        request: Request<'_>,
+    ) -> (Envelope, Option<(ChangeSet, Vec<Warning>)>) {
+        let ctx = Context::user();
+        let checked = match self.registry.check(&ctx, request.tool, request.input) {
+            Ok(checked) => checked,
+            Err(err) => return (Envelope::from(Err(err)), None),
+        };
+        let id = checked.spec().id();
+        let mut envelope = self.registry.dispatch(
+            &checked,
+            &ctx,
+            request.confirmation,
+            self.executor.as_ref(),
+            self.transactions.state(),
+        );
+        if !envelope.ok {
+            return (envelope, None);
+        }
+        match Self::change_of(&mut envelope, request.at) {
+            Err(err) => (Self::failed(&id, err), None),
+            Ok(None) => (envelope, None),
+            Ok(Some(change)) => match self.gated(false, &change, &id, &mut envelope) {
+                Err(err) => (Self::failed(&id, err), None),
+                Ok(warnings) => (envelope, Some((change, warnings))),
+            },
+        }
     }
 
     /// Open the staged workspace for an AI turn, a script or an MCP
