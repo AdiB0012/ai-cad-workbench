@@ -23,6 +23,14 @@ export interface Action {
   enabled?: () => boolean;
   /** For toggles: whether the action's state is on. */
   pressed?: () => boolean;
+  /** Values for the label's and title's `{name}` places, such as a part's id. */
+  params?: () => Record<string, string>;
+  /**
+   * Whether a press of the shortcut goes on to the webview while the
+   * action is disabled. Default: false, so Ctrl+Z with nothing to undo
+   * does not reach it; Escape with nothing to clear may.
+   */
+  passWhenDisabled?: boolean;
 }
 
 export class Actions {

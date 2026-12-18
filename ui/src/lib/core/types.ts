@@ -86,6 +86,8 @@ export interface BodyMesh {
   triangles: number;
   /** The names of each face, in the order the mesh numbers them (F-110). */
   faces: string[][];
+  /** The two faces of each edge, by their numbers: which faces meet. */
+  edges: [number, number][];
 }
 
 /** What the viewport shows of one part (F-109). */
@@ -98,6 +100,23 @@ export interface PartMesh {
   error: string | null;
 }
 
+/** What a selected thing is. */
+export type SelectedKind = 'face' | 'edge' | 'part';
+
+/** One selected thing, as the AI gets it (F-110). */
+export interface Selected {
+  part: string;
+  kind: SelectedKind;
+  /** `{face, expect?}` or `{edge: [face, face]}` as tools take them (Appendix B, 5); `null` for a part. */
+  reference: { face: string; expect?: 'all' } | { edge: [string, string] } | null;
+}
+
+/** What the window clicked, for the core to name (F-110). */
+export type SelectTarget =
+  | { face: { handle: string; face: number } }
+  | { edge: { handle: string; faces: [number, number] } }
+  | { part: { part: string } };
+
 /** What the window shows. Each slice has its own store in the UI. */
 export interface Slices {
   project: ProjectInfo | null;
@@ -107,6 +126,8 @@ export interface Slices {
   recovery: RecoveryView | null;
   /** Each part in the model's order, as the viewport shows it. */
   meshes: PartMesh[];
+  /** The selected faces, edges and parts, as named references (F-110). */
+  selection: Selected[];
 }
 
 export type SliceName = keyof Slices;
@@ -192,12 +213,23 @@ export interface Commands {
   edit_call: { args: { tool: string; input: unknown; label: string; based_on: number }; result: Edited };
   /** What `edit_call` would answer, committing nothing (architecture, "Live edits"). */
   edit_preview: { args: { tool: string; input: unknown; based_on: number }; result: EditResult };
+  /** Selects what the window clicked; with `add`, it joins the selection or leaves it (F-110). */
+  selection_set: { args: { target: SelectTarget; add: boolean }; result: Applied };
+  selection_clear: { args: NoArgs; result: Applied };
   /** A read tool on the committed model, such as `measure` (F-109); it changes nothing. */
   read_call: { args: { tool: string; input: unknown }; result: EditResult };
 }
 
 /** The commands that change what the window shows; each answers with {@link Applied}. */
-export type ChangeCommand = 'project_create' | 'project_open' | 'project_recover' | 'project_close' | 'edit_undo' | 'edit_redo';
+export type ChangeCommand =
+  | 'project_create'
+  | 'project_open'
+  | 'project_recover'
+  | 'project_close'
+  | 'edit_undo'
+  | 'edit_redo'
+  | 'selection_set'
+  | 'selection_clear';
 
 export type CommandName = keyof Commands;
 

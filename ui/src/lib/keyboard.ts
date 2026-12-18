@@ -33,7 +33,8 @@ export function isTextField(target: EventTarget | null): boolean {
  * - While a dialog is open, the window behind it takes no shortcuts. Only
  *   the palette's own shortcut still works, to close it again.
  * - A disabled action uses the press too: Ctrl+Z with nothing to undo must
- *   not fall through to the webview.
+ *   not fall through to the webview. An action may let its press through
+ *   while disabled, as Escape with nothing to clear does.
  */
 export function runShortcut(press: KeyPress, target: KeyTarget, actions: Actions, view: View): boolean {
   const shortcut = shortcutOf(press);
@@ -48,6 +49,9 @@ export function runShortcut(press: KeyPress, target: KeyTarget, actions: Actions
     return false;
   }
   if (view.dialog !== null && !(view.dialog === 'palette' && action.id === 'palette.toggle')) {
+    return false;
+  }
+  if (action.passWhenDisabled && !actions.isEnabled(action.id)) {
     return false;
   }
   actions.run(action.id);

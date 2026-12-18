@@ -5,6 +5,7 @@
   // derives it (AD-14). Click a feature to pick it, double-click to edit
   // it; the arrow keys move the pick within a part.
   import { getContext, tick } from 'svelte';
+  import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -12,6 +13,24 @@
   import ParameterEditor from './ParameterEditor.svelte';
 
   const core = getContext<CoreState>('core');
+  const actions = getContext<Actions>('actions');
+
+  // Each part can be selected whole (F-110): an action, so the palette
+  // lists it and a key reaches it (NF-20). It is registered before the
+  // tree draws the part's button, which looks it up.
+  $effect.pre(() => {
+    const ids = core.parts.map((part) => part.id);
+    const removes = ids.map((id) =>
+      actions.register({
+        id: `selection.part.${id}`,
+        label: () => 'selection.selectPart',
+        params: () => ({ part: id }),
+        pressed: () => core.selectedRefs.some((s) => s.kind === 'part' && s.part === id),
+        run: () => void core.selectTarget({ part: { part: id } }, false),
+      }),
+    );
+    return () => removes.forEach((remove) => remove());
+  });
   let tree = $state<HTMLElement>();
 
   function isPicked(part: string, feature: string): boolean {
@@ -67,7 +86,7 @@
         <ul class="parts">
           {#each core.parts as part (part.id)}
             <li>
-              <span class="part">{part.id}</span>
+              <span class="part"><ActionButton id={`selection.part.${part.id}`} variant="text">{part.id}</ActionButton></span>
               {#if part.features.length > 0}
                 {@const ids = part.features.map((f) => f.id)}
                 <ul class="features" role="listbox" aria-label={t('project.featuresOf', { part: part.id })}>
@@ -138,8 +157,17 @@
   .parts > li {
     padding: 3px 0;
   }
-  .part {
+  .part :global(button) {
+    font: inherit;
     font-weight: 500;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  .part :global(button[aria-pressed='true']) {
+    color: var(--accent);
   }
   .features {
     margin: 2px 0 0 6px;

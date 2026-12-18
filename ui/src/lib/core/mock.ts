@@ -19,7 +19,7 @@ import type {
   Slices,
   Snapshot,
 } from './types';
-import { mockMeasure, partMeshes, type MockBox } from './mock-mesh';
+import { mockMeasure, mockSelect, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 
 /** A call the mocked core received. */
@@ -335,7 +335,15 @@ function feature(id: string, kind: string, inputs: Record<string, InputValue>): 
 }
 
 function emptySlices(): Slices {
-  return { project: null, parts: [], parameters: [], history: { undo: [], redo: [] }, recovery: null, meshes: [] };
+  return {
+    project: null,
+    parts: [],
+    parameters: [],
+    history: { undo: [], redo: [] },
+    recovery: null,
+    meshes: [],
+    selection: [],
+  };
 }
 
 function fail(code: string, detail: string): Promise<never> {
@@ -384,6 +392,7 @@ export function createMockCore(
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
+    state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
       if (JSON.stringify(state[key]) !== JSON.stringify(shown[key])) {
@@ -422,6 +431,7 @@ export function createMockCore(
       history: structuredClone(project.history),
       recovery: null,
       meshes: [],
+      selection: [],
     };
   }
 
@@ -547,6 +557,29 @@ export function createMockCore(
       state.project = { ...state.project, revision: modelRevision, saved: false };
       publish();
       return Promise.resolve({ revision, result });
+    },
+    selection_set: ({ target, add }) => {
+      if (state.recovery) {
+        return fail('recovery_waiting', 'decide about the recovered edits first');
+      }
+      if (!state.project) {
+        return fail('no_project', 'no project is open');
+      }
+      const selected = mockSelect(target, state.meshes);
+      if ('code' in selected) {
+        return Promise.reject(selected);
+      }
+      const at = state.selection.findIndex((s) => JSON.stringify(s) === JSON.stringify(selected));
+      state.selection = !add
+        ? [selected]
+        : at >= 0
+          ? state.selection.filter((_, i) => i !== at)
+          : [...state.selection, selected];
+      return applied();
+    },
+    selection_clear: () => {
+      state.selection = [];
+      return applied();
     },
     read_call: ({ tool, input }) => {
       if (state.recovery) {

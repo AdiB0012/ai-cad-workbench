@@ -1196,6 +1196,8 @@ def _mesh(body: Body, folder: Path) -> dict[str, Any]:
         "handle": handle,
         "triangles": mesh.triangles,
         "faces": [body.names.names_of(face) for face in mesh.faces],
+        # Which faces meet: the core names an edge by its two faces (F-110).
+        "edges": [list(pair) for pair in mesh.edges],
     }}
 
 

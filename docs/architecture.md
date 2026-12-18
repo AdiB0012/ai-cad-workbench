@@ -4,7 +4,19 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.17, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.18, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.18
+
+Version 0.18 adds the selection (ACW-31).
+
+| Area | Change |
+| --- | --- |
+| Talking to the core | `selection_set` and `selection_clear`. |
+| State in the UI | The selection slice: named references the core keeps. |
+| Viewport | Picking faces and edges for the selection, and a part from the project tree. |
+| Worker API | Each body's `mesh` gains `edges`, the pair of faces each edge of the mesh lies between. |
+| Open questions | Whether an edge reference takes `expect`: Appendix B says so, the tool type has none. |
 
 ### Changes in version 0.17
 
@@ -427,10 +439,11 @@ The result describes each body and the names each feature made:
 
 ```json
 "mesh": {"handle": "<64 hex digits>", "triangles": 3660,
-  "faces": [["plate.end"], ["plate.side[e_front]"], ["plate.start"]]}
+  "faces": [["plate.end"], ["plate.side[e_front]"], ["plate.start"]],
+  "edges": [[0, 1], [1, 2]]}
 ```
 
-`handle` names the file. `faces` gives the names of each face in the order the mesh numbers them; a face no feature named has an empty list. A mesh that could not be made or written leaves `"mesh_error"` with the reason in place of `mesh`, and the rebuild still counts.
+`handle` names the file. `faces` gives the names of each face in the order the mesh numbers them; a face no feature named has an empty list. `edges` gives the two faces each edge of the mesh lies between, in the mesh's order, so the core can tell whether two faces meet. A mesh that could not be made or written leaves `"mesh_error"` with the reason in place of `mesh`, and the rebuild still counts.
 
 The worker refuses geometry the request alone cannot rule out. These are `INVALID_INPUT`:
 
@@ -619,6 +632,7 @@ The Svelte UI is a thin view. It renders state the core pushes, sends commands b
 
 - **Commands** (Tauri `invoke`) for requests: run a tool, accept or reject a preview, undo, send a chat message.
 - **Hand edits** go through `edit_call`, with the tool, its input, the label for the history and the model revision the window showed. The core takes only a tool whose effect is `propose`, runs it through the registry like any other call and answers with the tool's result; a refusal is the result's error, not a failed command. `edit_preview` answers the same for a live preview and commits nothing (F-107, F-902).
+- **Selection** goes through `selection_set`, with what the window clicked: a face or an edge of a body's mesh, by the mesh's handle and its face numbers, or a part by its id, and whether to add it. The core names it from the meshes slice (F-110). `selection_clear` selects nothing.
 - **Reads** go through `read_call`, with the tool and its input. The core takes only a tool whose effect is `read`, checks it in the registry like any other call, and runs it on the committed model in its turn of the queue (AD-16). A tool whose executor is the geometry worker, such as `measure@1`, goes to the worker. A read changes nothing, so it is not journaled. The action log keeps it with its answer as a `read` event, and a replay compares the answer (F-213).
 - **Events** for pushes: `state:patch` (JSON diffs tagged with the revision), `agent:stream` (tokens and tool-call trace), `checks:update`, `lifecycle:update`. The UI drops a patch older than the revision it holds. If a revision is missing in between, it asks the core for a full snapshot.
 - **Meshes** through a custom scheme: `mesh://localhost/<handle>`, or `http://mesh.localhost/<handle>` on Windows. The core serves the file straight from the open project's `.cache/mesh/`, and looks up only a handle of 64 hex digits, so the scheme reads no other file. It reads on a pool of threads off the webview's, and refuses a file over 256 MiB, which no viewport could draw (NF-01). A handle names its content, so the answer may be kept for good. The reply lets only the app's own page read it the origin Tauri gives that page: `tauri://localhost`, or `http://tauri.localhost` on Windows, or the dev server in a dev build. No other page can read the project's meshes (F-810). Binary buffers load into Three.js without passing through JSON (AD-05). The content security policy lets the window fetch from the scheme.
@@ -628,17 +642,18 @@ The Svelte UI is a thin view. It renders state the core pushes, sends commands b
 One Svelte store per slice, each fed only by events: project tree with lifecycle status, parameters, selection, chat and plan card, checks, settings. A hand edit such as a slider drag sends a tool call; the UI never edits its own copy (F-107, F-902).
 
 - **Feature properties.** Each feature carries its inputs as its add tool takes them, units in the names, and whether `set_feature` can change them. A changed field sends `set_feature` with that one field. A field of a group, such as a pattern's `linear.count`, sends its group with that one field changed, because `set` takes whole fields. Lists are shown, not edited.
+- **Selection.** The selection slice lists what the user selected, as the AI will get it (F-110): the part, the kind (`face`, `edge` or `part`) and the reference as tools take it (Appendix B, 5). A face is named by a name only it carries in its body. Without one, it is named by the name the fewest faces of its body carry, the first in name order on a tie, with `"expect": "all"`. An edge is named by the names of its two faces, and only when each face has a name of its own: an edge reference has no `expect` in the tool types (see "Open questions"), so the core refuses the pick with `edge_unnamed`. A part has no reference. The core owns the selection (AD-01). It keeps a reference while the model has its names, so an edit that keeps a name keeps the selection (F-106). A face whose name now names several faces, as after a cut splits it, is kept with `"expect": "all"`. An edge is kept while each name is carried by one face and the two faces still meet. The core drops a reference whose part is gone, or whose part was rebuilt without the name; a part that waits for its rebuild, or failed, keeps its selection. A project that closes or opens starts with none.
 - **Meshes.** The meshes slice lists each part in the model's order with its state: `ready`, `building` while it waits for its rebuild (still with the meshes it had), or `failed`. Each body with a mesh gives its handle, its triangle count and the names of each face in the mesh's order. `error` says why a part failed or a body has no mesh.
 - **Sliders.** A parameter written as a plain number with a unit gets a slider. Its range is a view choice, not model data: from zero to twice the value, so it moves back to the middle after each commit.
 
 ### Viewport
 
 - **Drawing:** each body's mesh is drawn with its edges. A seam, an edge with the same face on both sides, is not drawn. A part that waits for its rebuild is drawn see-through. The view fits the model when the first meshes of a project appear. The window keeps a mesh it read under its handle, with the meshes of the view before, so an undo draws without reading again. Parts waiting for a rebuild, and parts or meshes it cannot show with the reason, are listed in a corner of the viewport (F-109).
-- **Picking:** the hit triangle gives a face id; the core turns it into a named reference such as `motor_mount.top`, which goes into the selection and the chat context (F-110).
+- **Picking:** the hit triangle gives a face id; the core turns it into a named reference such as `motor_mount.top`, which goes into the selection and the chat context (F-110). Select is the viewport's default tool, an action with a button and a key. A click without a drag picks the edge that passes within 5 pixels of the pointer on screen, or else the face. A face nearer the eye hides an edge; an edge less than 1.5 pixels deep behind a face still counts as on it. Shift adds to the selection, or takes out what is there. A click beside the model, or Escape, clears it. While measuring, and in a text field or dialog, Escape keeps its own meaning. A part's name in the project tree selects the whole part; each name is an action of its own, so the palette lists it (NF-20). The selected faces and edges are drawn in the accent colour and listed in a corner of the viewport. Measuring hides them until Select is back.
 - **Ghost preview:** the pending change set’s meshes are drawn see-through over the current model, beside the list of changed parameters (F-205).
 - **Section view and measuring:** clipping planes in Three.js for the view; exact distances come from the worker’s `query`, not from the mesh (F-109).
 - **Section view and transparency** are settings of the window, not of the model (AD-01). The section view cuts along X, Y or Z and hides what lies above the cut. It starts through the middle of the model and keeps its share of the model when the axis changes. It stays where it is, inside the model, when the model changes, and ends when the project closes. Its slider moves in steps of 1, 2 or 5 times a power of ten, about a 500th of the model. The inside the cut shows is the bodies' back faces in their own colour; the view computes no cap. Transparency draws every body see-through, with every edge, the hidden ones too; with a cut, the inside shows no colour of its own. Both are actions with a button and a key (F-109, NF-20).
-- **Measuring** is a mode of the viewport, an action with a button and a key (F-109, NF-20). A click without a drag picks the face under the pointer. The hit triangle's range in the mesh gives the face, and the meshes slice gives its names. The window sends a name only that face of its body carries, or else its first name with `"expect": "all"`. One face shows its area and, when it is round, its radius. Two faces of one part show their distance and, when they are flat, their angle. A third click starts again. The numbers come from `measure@1` on the worker, shown to 0.01 (NF-21). A pick finds its face again by name when the part changes. Faces of two parts are not measured: `measure@1` takes one part.
+- **Measuring** is a mode of the viewport, an action with a button and a key (F-109, NF-20). A click without a drag picks the face under the pointer. The hit triangle's range in the mesh gives the face, and the meshes slice gives its names. The window sends a name only that face of its body carries, or else its first name with `"expect": "all"`. One face shows its area and, when it is round, its radius. Two faces of one part show their distance and, when they are flat, their angle. A third click starts again, and an action with a button clears the picks. The numbers come from `measure@1` on the worker, shown to 0.01 (NF-21). A pick finds its face again by name when the part changes. Faces of two parts are not measured: `measure@1` takes one part.
 - **Speed:** level of detail per part, frustum culling and instancing for repeated fasteners keep 60 fps at 1 million triangles (NF-01).
 - **Fallback:** if a system webview is too slow, a native wgpu viewer can replace the viewport behind the same mesh and picking interface.
 
@@ -799,5 +814,6 @@ Each decision has one status. **From spec:** taken from the Pflichtenheft. **Acc
 - Is the mesh path fast enough on Windows for a 1-million-triangle part: the cache file from the worker, then `mesh://` into the webview? R0 measures both legs. The fallbacks are binary frames from the worker and Tauri’s raw binary IPC.
 - Is the owner’s printer a P1P or a P1S, and is an AMS attached? This decides material routing (F-806).
 - Does the planegcs port’s licence allow shipping inside an Apache 2.0 app?
+- Does an edge reference take `expect`? Appendix B, 5.2 says it does, as for faces; the tool type `EdgeRef` takes only `edge`. Until the owner decides, the selection names an edge only by faces with names of their own.
 - Which kinds of assertion does the plan card need beyond size, hole diameter, clearance and passed checks? The R1 evaluation tasks will show.
 - Which OS mechanism isolates the R3 script sandbox? A separate process does not block the network by itself (NF-11). Candidates are an AppContainer with a job object on Windows, Landlock with seccomp on Linux and a sandbox profile on macOS; the geometry workers could reuse the same one.

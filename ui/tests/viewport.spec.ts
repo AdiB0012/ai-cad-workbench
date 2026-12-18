@@ -253,3 +253,132 @@ test('the view tools speak German', async ({ page }) => {
   await expect(panel.getByRole('slider', { name: 'Schnitt bei' })).toHaveAttribute('aria-valuetext', '4.00 mm');
   await expect(page.getByRole('button', { name: 'Transparenz' })).toBeVisible();
 });
+
+test('a click selects a face or an edge as a named reference, and a part from the tree', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
+  await expect(page.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
+  const selection = page.getByRole('region', { name: 'Selection' });
+
+  // The motor mount is 60 × 40 × 4 mm, at x 0 to 60.
+  await clickAt(page, [30, 0, 4]);
+  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end']);
+  await expect(canvas(page)).toHaveAttribute('data-marked', '1');
+  const sent = await page.evaluate(
+    () => window.__acwMockCore?.calls.filter((c) => c.command === 'selection_set').map((c) => c.args) ?? [],
+  );
+  expect(sent).toEqual([{ target: { face: { handle: expect.stringMatching(/^[0-9a-f]{64}$/), face: 1 } }, add: false }]);
+
+  // Shift adds; the core names each.
+  await canvas(page).click({
+    position: await page.evaluate(() => {
+      const [x, y] = window.__acwScene?.screenPoint([30, -20, 2]) ?? [0, 0];
+      return { x, y };
+    }),
+    modifiers: ['Shift'],
+  });
+  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end', 'motor_mount: base.side[front]']);
+  await expect(canvas(page)).toHaveAttribute('data-marked', '2');
+
+  // On an edge, the edge: it lies between the top and the front.
+  await clickAt(page, [30, -20, 4]);
+  await expect(selection.getByRole('listitem')).toHaveText([
+    'motor_mount: the edge between base.end and base.side[front]',
+  ]);
+
+  // The names outlive an edit of the part.
+  const expression = page
+    .getByRole('complementary', { name: 'Project', exact: true })
+    .getByRole('textbox', { name: 'Expression of base_t' });
+  const before = await handles(page);
+  await expression.fill('6 mm');
+  await expression.press('Enter');
+  await expect.poll(() => handles(page)).not.toEqual(before);
+  await expect(selection.getByRole('listitem')).toHaveText([
+    'motor_mount: the edge between base.end and base.side[front]',
+  ]);
+  await expect(canvas(page)).toHaveAttribute('data-marked', '1');
+
+  // A part from the tree; Escape clears; a click beside the model too.
+  const partButton = page.getByRole('button', { name: 'spur_gear', exact: true });
+  await partButton.click();
+  await expect(selection.getByRole('listitem')).toHaveText(['spur_gear (the whole part)']);
+  await expect(partButton).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('main').click({ position: { x: 600, y: 120 } });
+  await expect(selection).toHaveCount(0);
+  await clickAt(page, [30, 0, 6]);
+  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end']);
+  await page.keyboard.press('Escape');
+  await expect(selection).toHaveCount(0);
+  await expect(canvas(page)).toHaveAttribute('data-marked', '0');
+
+  // Measuring hides the selection, and Escape leaves the hidden one alone;
+  // Select brings it back.
+  await clickAt(page, [30, 0, 6]);
+  await page.getByRole('button', { name: 'Measure' }).click();
+  await expect(selection).toHaveCount(0);
+  await expect(canvas(page)).toHaveAttribute('data-marked', '0');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Select' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-marked', '1');
+  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end']);
+
+  // Escape in a text field, or with a dialog open, is theirs.
+  await expression.focus();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+,');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end']);
+  expect(errors).toEqual([]);
+});
+
+test('an edge behind a face cannot be picked through it', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
+  // The mount's bottom back edge lies behind the 4 mm plate, seen from above.
+  await clickAt(page, [30, 20, 0]);
+  const selection = page.getByRole('region', { name: 'Selection' });
+  await expect(selection.getByRole('listitem')).toHaveCount(1);
+  await expect(selection).not.toContainText('base.start');
+});
+
+test('with a project open, every button runs an action the palette lists (NF-20)', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
+  const actionsOf = async () => {
+    const buttons = page.getByRole('button');
+    const count = await buttons.count();
+    const ids: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const id = await buttons.nth(i).getAttribute('data-action');
+      expect(id, (await buttons.nth(i).textContent()) ?? '').not.toBeNull();
+      ids.push(id ?? '');
+    }
+    return ids;
+  };
+  // The selection's and the measure panel's buttons show only with something picked.
+  await clickAt(page, [30, 0, 4]);
+  const shown = new Set(await actionsOf());
+  await page.getByRole('button', { name: 'Measure' }).click();
+  await clickAt(page, [30, 0, 4]);
+  for (const id of await actionsOf()) shown.add(id);
+  expect(shown).toContain('selection.part.motor_mount');
+  expect(shown).toContain('measure.clear');
+
+  await page.keyboard.press('Control+K');
+  const listed = new Set(
+    await page
+      .getByRole('dialog', { name: 'Command palette' })
+      .getByRole('option')
+      .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action-id') ?? '')),
+  );
+  const notListed = new Set(['settings.close', 'language.toggle']);
+  for (const id of shown) {
+    expect(listed.has(id) || notListed.has(id), id).toBe(true);
+  }
+});

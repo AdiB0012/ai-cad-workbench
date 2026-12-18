@@ -72,6 +72,8 @@ class Mesh:
     data: bytes
     faces: list[TopoDS_Face]
     triangles: int
+    # The two faces of each edge, by their numbers, in the file's order.
+    edges: list[tuple[int, int]]
 
     @property
     def handle(self) -> str:
@@ -184,7 +186,8 @@ def tessellate(shape: TopoDS_Shape) -> Mesh:
         np.asarray(edge_start, dtype="<u4").tobytes(),
         np.asarray(points, dtype="<f4").tobytes(),
     ])
-    return Mesh(data=data, faces=faces, triangles=count)
+    pairs = [(edge_faces[i], edge_faces[i + 1]) for i in range(0, len(edge_faces), 2)]
+    return Mesh(data=data, faces=faces, triangles=count, edges=pairs)
 
 
 _swept: set[Path] = set()

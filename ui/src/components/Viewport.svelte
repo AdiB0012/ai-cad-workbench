@@ -11,10 +11,12 @@
     ViewportScene,
     hasWebGL2,
     type Axis,
+    type EdgesBetween,
     type FaceAt,
     type SceneColors,
     type Section,
   } from '../lib/viewport/scene';
+  import type { Selected } from '../lib/core';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
 
@@ -47,6 +49,54 @@
   let asked = 0;
   /** Where the pointer went down, to tell a click from a turn of the view. */
   let down: [number, number] | null = null;
+
+  /** How many faces and edges the selection marks in the scene, for tests. */
+  let marked = $state(0);
+
+  /** Selects the edge or face under the canvas point `x`, `y`; nothing there clears the selection (F-110). */
+  function selectAt(x: number, y: number, add: boolean): void {
+    const at = scene?.pickEdgeOrFace(x, y);
+    if (!at) {
+      if (!add && core.selectedRefs.length > 0) {
+        void core.clearSelection();
+      }
+      return;
+    }
+    const target =
+      'face' in at ? { face: { handle: at.handle, face: at.face } } : { edge: { handle: at.handle, faces: at.faces } };
+    void core.selectTarget(target, add);
+  }
+
+  /** The faces and edges of the drawn meshes that the selection names. */
+  function marks(selection: Selected[]): { faces: FaceAt[]; edges: EdgesBetween[] } {
+    const faces: FaceAt[] = [];
+    const edges: EdgesBetween[] = [];
+    for (const selected of selection) {
+      const part = core.meshes.find((m) => m.part === selected.part);
+      for (const body of part?.bodies ?? []) {
+        const carrying = (name: string) => body.faces.flatMap((names, i) => (names.includes(name) ? [i] : []));
+        const reference = selected.reference;
+        if (!reference) {
+          body.faces.forEach((_, face) => faces.push({ handle: body.handle, face }));
+        } else if ('face' in reference) {
+          for (const face of carrying(reference.face)) faces.push({ handle: body.handle, face });
+        } else {
+          edges.push({ handle: body.handle, a: carrying(reference.edge[0]), b: carrying(reference.edge[1]) });
+        }
+      }
+    }
+    return { faces, edges };
+  }
+
+  /** A selected thing as the selection list names it. */
+  function label(selected: Selected): string {
+    const reference = selected.reference;
+    if (!reference) return t('selection.part', { part: selected.part });
+    if ('face' in reference) {
+      return t(reference.expect ? 'selection.faceAll' : 'selection.face', { part: selected.part, name: reference.face });
+    }
+    return t('selection.edge', { part: selected.part, a: reference.edge[0], b: reference.edge[1] });
+  }
 
   /** The part and the faces' names of the body whose mesh is `handle`. */
   function bodyOf(handle: string): { part: string; faces: string[][] } | null {
@@ -183,6 +233,35 @@
         run: () => (section ? (section = null) : cutAlong('z')),
       }),
       actions.register({
+        id: 'viewport.select',
+        label: () => 'viewport.select',
+        shortcut: 'V',
+        pressed: () => !measuring,
+        run: () => {
+          measuring = false;
+          picks = [];
+        },
+      }),
+      actions.register({
+        id: 'selection.clear',
+        label: () => 'selection.clear',
+        shortcut: 'Escape',
+        // Only a selection the user can see is cleared; otherwise Escape
+        // goes on, so nothing hidden changes.
+        enabled: () => !measuring && core.selectedRefs.length > 0,
+        passWhenDisabled: true,
+        run: () => void core.clearSelection(),
+      }),
+      actions.register({
+        id: 'measure.clear',
+        label: () => 'viewport.measureClear',
+        title: () => 'viewport.measureClearTitle',
+        enabled: () => measuring && picks.length > 0,
+        run: () => {
+          picks = [];
+        },
+      }),
+      actions.register({
         id: 'viewport.measure',
         label: () => 'viewport.measure',
         shortcut: 'M',
@@ -244,6 +323,14 @@
     });
   });
 
+  // The selection shows over its bodies; while measuring, the picks do.
+  $effect(() => {
+    void drawn;
+    const { faces, edges } = measuring ? { faces: [], edges: [] } : marks(core.selectedRefs);
+    scene?.setSelected(faces, edges);
+    marked = scene?.marked ?? 0;
+  });
+
   // The picked faces show over their bodies, and the core measures them.
   $effect(() => {
     scene?.setPicked(picks.map((p) => p.at));
@@ -291,6 +378,7 @@
     data-section={section ? `${section.axis}:${section.at.toFixed(2)}` : undefined}
     data-transparent={transparent}
     data-picked={picks.length}
+    data-marked={marked}
     class:measuring
     onpointerdown={(event) => {
       // Only the primary button picks; the others turn and move the view.
@@ -299,8 +387,13 @@
     onpointerup={(event) => {
       const start = down;
       down = null;
-      if (measuring && start && event.button === 0 && Math.hypot(event.offsetX - start[0], event.offsetY - start[1]) < 4) {
+      if (!start || event.button !== 0 || Math.hypot(event.offsetX - start[0], event.offsetY - start[1]) >= 4) {
+        return;
+      }
+      if (measuring) {
         pickAt(event.offsetX, event.offsetY);
+      } else {
+        selectAt(event.offsetX, event.offsetY, event.shiftKey);
       }
     }}
     onpointercancel={() => (down = null)}
@@ -309,6 +402,7 @@
   {#if webgl}
     {#if scene}
       <div class="tools" role="toolbar" aria-label={t('viewport.tools')} aria-orientation="vertical">
+        <ActionButton id="viewport.select"><Icon name="select" /></ActionButton>
         <ActionButton id="viewport.measure"><Icon name="measure" /></ActionButton>
         <ActionButton id="viewport.section"><Icon name="section" /></ActionButton>
         <ActionButton id="viewport.transparency"><Icon name="transparency" /></ActionButton>
@@ -373,8 +467,18 @@
               </li>
             {/each}
           </ul>
-          <button type="button" class="tb" onclick={() => (picks = [])}>{t('viewport.measureClear')}</button>
+          <ActionButton id="measure.clear" variant="text" />
         {/if}
+      </section>
+    {/if}
+    {#if !measuring && core.selectedRefs.length > 0}
+      <section class="selection" aria-label={t('selection.panel')}>
+        <ul>
+          {#each core.selectedRefs as selected, i (i)}
+            <li>{label(selected)}</li>
+          {/each}
+        </ul>
+        <ActionButton id="selection.clear" variant="text" />
       </section>
     {/if}
     {#if waiting > 0 || notShown.length > 0}
@@ -456,6 +560,23 @@
   }
   canvas.measuring {
     cursor: crosshair;
+  }
+  .selection {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    max-width: min(360px, calc(100% - 24px));
+    padding: 8px 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 12px;
+  }
+  .selection ul {
+    margin: 0 0 6px;
+    padding: 0;
+    list-style: none;
+    overflow-wrap: anywhere;
   }
   .measure {
     position: absolute;
