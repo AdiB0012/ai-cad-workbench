@@ -23,6 +23,20 @@
   } = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
+  let pressedOnBackdrop = false;
+
+  /**
+   * Whether a pointer event is on the backdrop. The backdrop's events land
+   * on the dialog element, outside its box; an empty spot inside the dialog
+   * lands there too, but inside the box.
+   */
+  function onBackdrop(event: MouseEvent): boolean {
+    if (!dialog || event.target !== dialog) {
+      return false;
+    }
+    const box = dialog.getBoundingClientRect();
+    return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+  }
 
   onMount(() => {
     const opener = document.activeElement;
@@ -46,18 +60,14 @@
     event.preventDefault();
     onclose();
   }}
+  onpointerdown={(event) => (pressedOnBackdrop = onBackdrop(event))}
   onclick={(event) => {
-    // A click on the backdrop lands on the dialog element, outside its box.
-    // An empty spot inside the dialog lands there too, but inside the box.
-    if (event.target !== dialog || !dialog) {
-      return;
-    }
-    const box = dialog.getBoundingClientRect();
-    const inside =
-      event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
-    if (!inside) {
+    // Only a press and a release both on the backdrop close the dialog. A
+    // text selection dragged out of the box also ends on the backdrop.
+    if (pressedOnBackdrop && onBackdrop(event)) {
       onclose();
     }
+    pressedOnBackdrop = false;
   }}
 >
   {@render children()}

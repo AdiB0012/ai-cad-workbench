@@ -6,7 +6,7 @@ import type { KeyPress } from './shortcuts';
 import { View } from './view.svelte';
 
 function press(key: string, mods: Partial<Omit<KeyPress, 'key'>> = {}): KeyPress {
-  return { key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods };
+  return { key, code: '', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods };
 }
 
 const ctrl = { ctrlKey: true };

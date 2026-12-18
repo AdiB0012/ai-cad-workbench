@@ -21,16 +21,32 @@ const NAMED_KEYS: Record<string, string> = {
 };
 
 /** The parts of a `KeyboardEvent` that make a shortcut. */
-export type KeyPress = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'>;
+export type KeyPress = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey'>;
+
+function isNamed(name: string): boolean {
+  return Object.values(NAMED_KEYS).includes(name) || /^F\d{1,2}$/.test(name);
+}
+
+function isLetter(name: string): boolean {
+  return name.length === 1 && /\p{L}/u.test(name);
+}
+
+/** A typed character as a shortcut names it: upper case where it has one. */
+function charName(key: string): string {
+  const upper = key.toUpperCase();
+  return upper.length === 1 ? upper : key;
+}
 
 /**
  * The shortcut text for a key press, or `null` for a press of a modifier
  * alone. Letters come from `event.key`, so Ctrl+Z is the key labelled Z on
- * any keyboard layout. The Meta key never forms a shortcut: Windows and Linux
- * keep it for the system.
+ * a QWERTY, QWERTZ or AZERTY keyboard. On a layout without Latin letters,
+ * such as Russian, the key's place names it instead, as on a US keyboard.
+ * The Meta key never forms a shortcut: Windows and Linux keep it for the
+ * system.
  */
 export function shortcutOf(event: KeyPress): string | null {
-  const key = event.key;
+  let key = event.key;
   if (event.metaKey || key === 'Control' || key === 'Shift' || key === 'Alt' || key === 'Meta') {
     return null;
   }
@@ -39,27 +55,41 @@ export function shortcutOf(event: KeyPress): string | null {
   if (event.ctrlKey && event.altKey) {
     return null;
   }
-  const name = NAMED_KEYS[key] ?? (/^F\d{1,2}$/.test(key) ? key : key.length === 1 ? key.toUpperCase() : null);
+  const place = /^Key([A-Z])$/.exec(event.code);
+  if (isLetter(key) && !/[a-z]/i.test(key) && place?.[1]) {
+    key = place[1];
+  }
+  const name = NAMED_KEYS[key] ?? (/^F\d{1,2}$/.test(key) ? key : key.length === 1 ? charName(key) : null);
   if (name === null) {
     return null;
   }
   const held: Record<Modifier, boolean> = { Ctrl: event.ctrlKey, Alt: event.altKey, Shift: event.shiftKey };
-  // Shift is part of a typed character such as `?` or `:`, so it only counts
-  // for letters, digits and named keys.
-  if (key.length === 1 && !/[a-z0-9 ]/i.test(key)) {
+  // For digits and symbols, Shift only picks the character: `?` is Shift+/
+  // on a US keyboard, and the digits need Shift on a French one. So Shift
+  // counts for letters and named keys only.
+  if (!isLetter(name) && !isNamed(name)) {
     held.Shift = false;
   }
   return [...MODIFIERS.filter((m) => held[m]), name].join('+');
 }
 
-/** Whether `text` is a shortcut in the fixed form that `shortcutOf` gives. */
+/**
+ * Whether `text` is a shortcut that `shortcutOf` can give: modifiers in the
+ * fixed order, then one key; never Ctrl and Alt together, and Shift only
+ * with a letter or a named key.
+ */
 export function isShortcut(text: string): boolean {
-  const parts = text.split('+');
-  const key = parts.pop() ?? '';
+  const match = /^((?:(?:Ctrl|Alt|Shift)\+)*)(.+)$/u.exec(text);
+  const key = match?.[2];
+  if (!match || key === undefined) {
+    return false;
+  }
+  const parts = (match[1] ?? '').split('+').filter(Boolean);
   const order = parts.map((p) => MODIFIERS.indexOf(p as Modifier));
-  const sorted = order.every((n, i) => n >= 0 && n > (order[i - 1] ?? -1));
-  const known = Object.values(NAMED_KEYS).includes(key) || /^F\d{1,2}$/.test(key) || /^[^a-z]$/.test(key);
-  return sorted && known && !(parts.includes('Ctrl') && parts.includes('Alt'));
+  const sorted = order.every((n, i) => n > (order[i - 1] ?? -1));
+  const known = isNamed(key) || (key.length === 1 && key.trim() !== '' && charName(key) === key);
+  const shiftAllowed = !parts.includes('Shift') || isLetter(key) || isNamed(key);
+  return sorted && known && shiftAllowed && !(parts.includes('Ctrl') && parts.includes('Alt'));
 }
 
 /** Whether a press of `shortcut` in a text field belongs to the field. */

@@ -74,8 +74,18 @@ test('the palette closes on Escape, on Ctrl+K and beside it, and gives the focus
   await page.keyboard.press('Control+K');
   await expect(palette(page)).toBeHidden();
 
+  // A text selection dragged out of the box ends on the backdrop, but the
+  // press started inside: the palette stays.
   await page.keyboard.press('Control+K');
+  await page.keyboard.type('selection');
+  const field = await search(page).boundingBox();
+  if (!field) throw new Error('the search field has no box');
+  await page.mouse.move(field.x + 20, field.y + field.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(5, 5, { steps: 5 });
+  await page.mouse.up();
   await expect(palette(page)).toBeVisible();
+
   await page.mouse.click(5, 5);
   await expect(palette(page)).toBeHidden();
   await expect(page.getByRole('complementary', { name: 'Project', exact: true })).toBeVisible();
@@ -87,6 +97,11 @@ test('every button is in the palette (NF-20)', async ({ page }) => {
     page.locator(selector).evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action') ?? ''));
 
   const buttons = new Set(await actionsOf('button[data-action]'));
+  // Each mode can show its own buttons.
+  for (const mode of ['Print prep', 'Design']) {
+    await page.getByRole('button', { name: mode, exact: true }).click();
+    for (const action of await actionsOf('button[data-action]')) buttons.add(action);
+  }
   await page.keyboard.press('Control+,');
   await expect(settings(page)).toBeVisible();
   for (const action of await actionsOf('dialog button[data-action]')) buttons.add(action);
@@ -131,6 +146,24 @@ test('shortcuts run actions in the window, and stop while a dialog is open', asy
   await page.keyboard.press('Escape');
   await expect(settings(page)).toBeHidden();
   await expect(project).toBeVisible();
+});
+
+test('F fits the view again after an orbit', async ({ page }) => {
+  await open(page);
+  const canvas = page.locator('canvas');
+  await expect(page.getByRole('button', { name: 'Fit view' })).toBeVisible();
+  const fitted = await canvas.screenshot();
+
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error('the canvas has no box');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 160, box.y + box.height / 2 + 40, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(async () => (await canvas.screenshot()).equals(fitted)).toBe(false);
+
+  await page.keyboard.press('f');
+  await expect.poll(async () => (await canvas.screenshot()).equals(fitted)).toBe(true);
 });
 
 test('buttons name their shortcut', async ({ page }) => {
