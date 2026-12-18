@@ -1,4 +1,4 @@
-"""Where the worker may write: the project's `.cache/` (architecture rule 7).
+"""Where the worker may write: the project's `.cache/` (architecture, "Runtime processes").
 
 This module needs no kernel, so the message loop checks a request's folder
 before the kernel has loaded.

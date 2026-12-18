@@ -10,18 +10,9 @@ linear deflection is a share of the body's size, so a small part is as smooth
 on screen as a large one, with a floor for tiny parts. The mesh is for the
 viewport only; export uses its own, finer tolerances (F-702).
 
-A file holds, little-endian, every section 4-byte aligned (layout version 1):
-
-| Section | Type | Count |
-| --- | --- | --- |
-| magic `ACWM`, version, V, T, F, E, P, 0 | 4 bytes, then u32 | 8 |
-| positions in mm | f32 x, y, z | V |
-| normals | f32 x, y, z | V |
-| triangles, wound counter-clockwise seen from outside | u32 a, b, c | T |
-| first triangle of each face, then T | u32 | F + 1 |
-| the two faces each edge lies between | u32 a, b | E |
-| first point of each edge, then P | u32 | E + 1 |
-| edge polyline points in mm | f32 x, y, z | P |
+The file's layout is in the architecture, "Caches and meshes". Triangles
+are grouped by face, so a face is a range of triangles, and an edge is
+written as the two faces it lies between.
 
 Faces and edges are numbered in the order the kernel's explorer meets them.
 The face numbers index the `faces` list of the rebuild result, which holds

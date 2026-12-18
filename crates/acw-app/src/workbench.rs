@@ -726,7 +726,7 @@ mod tests {
             serde_json::to_string_pretty(&part).unwrap(),
         )
         .unwrap();
-        wb.set_geometry(Arc::new(|| Box::new(acw_tools::Unchecked)));
+        wb.set_geometry(Arc::new(|_: &Path| Box::new(acw_tools::Unchecked)));
         wb.open(&folder, AT).unwrap();
         wb.publish();
         wb
