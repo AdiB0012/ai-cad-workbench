@@ -200,7 +200,7 @@ test('settings show their six sections', async ({ page }) => {
 
   await sections.nth(1).click();
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText('AI providers');
-  await expect(dialog).toContainText('No AI provider is set up yet.');
+  await expect(dialog.getByRole('list', { name: 'API keys' }).getByRole('listitem')).toHaveCount(2);
 
   await sections.nth(5).click();
   await expect(sections.nth(5)).toHaveAttribute('aria-pressed', 'true');

@@ -12,7 +12,7 @@ Version 0.21 keeps the providers' API keys in the OS keychain (ACW-47).
 
 | Area | Change |
 | --- | --- |
-| Decisions | AD-21: the keychain is reached through keyring-core, with Windows Credential Manager and the Secret Service over zbus. |
+| Decisions | AD-21: the keychain is reached through keyring-core, with Windows Credential Manager and the Secret Service over zbus (owner decision on ACW-47). |
 | Talking to the core | `keys_save` and `keys_remove`. |
 | State in the UI | The keys slice: which providers have a key, never the key. |
 | Security and privacy | How a key reaches the keychain, and what happens without one. |
@@ -732,7 +732,7 @@ Four gates guard the core: one for tool calls, one for imported text, one for sc
 ### Security and privacy
 
 - API keys and the printer access code are read from the OS keychain at the moment of use; logs pass a redaction filter (NF-13).
-- `acw-net` reaches the keychain through keyring-core: Windows Credential Manager on Windows, and the Secret Service (GNOME Keyring, KWallet) over D-Bus on Linux; macOS follows in R2 (AD-21). Keys are filed under the service "AI CAD Workbench", one account per provider. There is no fallback to a file: without a keychain, saving a key fails and says why. A key in the core's memory is wiped when it is dropped, never prints in debug output, and no error carries one.
+- `acw-net` reaches the keychain through keyring-core: Windows Credential Manager on Windows, and the Secret Service (GNOME Keyring, KWallet) over D-Bus on Linux; macOS follows in R2 (AD-21). Keys are filed under the service "AI CAD Workbench", one account per provider. There is no fallback to a file: without a keychain, saving a key fails and says why. The core's own copy of a key is wiped when it is dropped and never prints in debug output, and no error carries a key. Copies the app does not own, such as the window's request buffer and the keychain library's, are not wiped. The keychain is opened once and kept, and asked one call at a time. On Windows a key is saved with Local persistence, so it stays on this computer.
 - No telemetry by default; crash reports are opt-in (NF-16).
 - `acw-net` guards every socket the core opens. Local-only mode therefore also turns the LAN printer path off, because the printer is not localhost (F-304).
 - In local-only mode the guard checks a request's host before anything is sent: only `localhost` and loopback addresses pass. The client it then uses resolves names to loopback addresses only and uses no proxy, so a name that points elsewhere, or a proxy setting, cannot take the request off the computer. No client follows a redirect: a caller that wants the next hop sends it through the guard again, so each hop is checked and logged. Turning the mode on cuts every request to another computer still under way, and the rest of its reply. Every request, sent or refused, goes into the connection log (NF-17).
@@ -868,7 +868,7 @@ Each decision has one status. **From spec:** taken from the Pflichtenheft. **Acc
 | AD-18 | Verify runs in the core: the plan carries its assertions as data, and the model cannot mark its own work as done | A result counts as done only when code has measured it (spec section 1) | Accepted |
 | AD-19 | The bundled Python is CPython 3.12 from python-build-standalone, pinned by SHA-256. The worker packages are locked with uv, with hashes, and installed into it as wheels only | build123d and OCP have wheels for 3.12 on Windows and Linux; a relocatable standalone build needs no system Python, and uv's lock file carries the hashes NF-14 asks for | Accepted |
 | AD-20 | HTTPS in `acw-net` is reqwest on rustls with the aws-lc-rs crypto provider; no native-tls and no ring | rustls 0.23.48 deprecates its ring provider, which has no post-quantum key exchange. aws-lc-rs is rustls's default provider and builds with the C compiler alone: no CMake, and with the crate's prebuilt NASM objects on Windows | Accepted |
-| AD-21 | The OS keychain in `acw-net` is keyring-core with one store crate per system: windows-native-keyring-store, and zbus-secret-service-keyring-store with RustCrypto. No file fallback | keyring-core is the maintained successor of the keyring crate, MIT or Apache 2.0. zbus speaks D-Bus in Rust, so Linux needs no libdbus at build or run time | Proposed |
+| AD-21 | The OS keychain in `acw-net` is keyring-core with one store crate per system: windows-native-keyring-store, and zbus-secret-service-keyring-store with RustCrypto. No file fallback | keyring-core is the maintained successor of the keyring crate, MIT or Apache 2.0. zbus speaks D-Bus in Rust, so Linux needs no libdbus at build or run time. On Windows a key is saved with Local persistence, so it never roams to other computers of a domain. The owner accepted this on ACW-47 | Accepted |
 
 ### Open questions
 

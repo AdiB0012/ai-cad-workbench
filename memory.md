@@ -35,7 +35,7 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 - Installer signing (NF-14): a Windows code-signing certificate and a key for the Linux packages.
 - ACW-30: the viewport's 60 fps with 1 million triangles (NF-01), and the viewport on the Windows and Linux webviews, need a real GPU and the owner's machines.
 - ACW-31: whether an edge reference takes `expect`. Appendix B and the tool type disagree; the question is in `docs/architecture.md`, "Open questions".
-- ACW-47: AD-21 (the keychain crates) is Proposed until the owner agrees, and the keychain needs a check on Windows: `cargo test -p acw-net --test system_keychain -- --ignored`.
+- ACW-47: the keychain needs a check on Windows: `cargo test -p acw-net --test system_keychain -- --ignored`.
 - The bundle identifier in `crates/acw-app/tauri.conf.json` decides the app-data folder: confirm it before the first public release.
 - Two proposals for the F1 body, not decided: a deviation check of a part against a reference mesh, and loft sections sliced from a mesh. Both would extend F-704; the second feeds the lofts of F-101. Priority and release are the owner's call.
 

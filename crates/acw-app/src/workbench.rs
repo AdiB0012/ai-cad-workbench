@@ -523,7 +523,9 @@ impl Workbench {
     }
 
     /// The keychain the providers' keys live in, and which providers have
-    /// one (F-306).
+    /// one (F-306). The status replaces any before it: only start-up calls
+    /// this, and no save or removal can run before it, since they need the
+    /// keychain it sets.
     pub fn set_keychain(&mut self, keychain: Keychain, status: KeyStatus) {
         self.keychain = Some(keychain);
         self.keys = status;

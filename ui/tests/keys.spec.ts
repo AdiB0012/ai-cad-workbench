@@ -58,8 +58,15 @@ test('a locked keychain says so in the settings', async ({ page }) => {
   await field.fill('qwertzuiop9876543210mnbvcxylkjhg');
   await rows.filter({ hasText: 'OpenAI-compatible' }).getByRole('button', { name: 'Save' }).click();
   await expect(settings(page).getByRole('alert')).toContainText('The system keychain is locked');
+  await expect(settings(page).getByRole('alert')).toContainText('The key was not changed.');
   await expect(rows.filter({ hasText: 'OpenAI-compatible' })).toContainText('No key');
+  // The key was not saved, so it stays in the field to try again.
+  await expect(field).toHaveValue('qwertzuiop9876543210mnbvcxylkjhg');
+  await page.evaluate(() => window.__acwMockCore?.failKeychain(null));
+  await rows.filter({ hasText: 'OpenAI-compatible' }).getByRole('button', { name: 'Save' }).click();
+  await expect(rows.filter({ hasText: 'OpenAI-compatible' })).toContainText('Key saved');
   await expect(field).toHaveValue('');
+  await expect(settings(page).getByRole('alert')).toHaveCount(0);
 });
 
 test('the command palette removes a saved key', async ({ page }) => {

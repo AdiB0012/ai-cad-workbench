@@ -29,9 +29,11 @@
     const key = typed[provider] ?? '';
     saving = provider;
     try {
-      // The field empties either way: a key never waits in the window.
-      typed[provider] = '';
-      await core.saveKey(provider, key);
+      // Once the keychain has it, the field empties: a saved key never
+      // stays in the window. A key that was not saved stays to try again.
+      if ((await core.saveKey(provider, key)) && typed[provider] === key) {
+        typed[provider] = '';
+      }
     } finally {
       saving = null;
     }
@@ -99,17 +101,16 @@
             </div>
           </div>
         {:else if section === 'providers'}
-          <p class="empty">{t('settings.providers.empty')}</p>
           <h4 id="settings-keys">{t('keys.title')}</h4>
           <p class="note">{t('keys.where')}</p>
           {#if core.keys.error}
-            <p class="bad" role="alert">{failureMessage(core.keys.error.code)}</p>
+            <p class="bad" role="alert">{failureMessage(core.keys.error.code)} {t('keys.notSaved')}</p>
           {/if}
           <ul class="keys" aria-labelledby="settings-keys">
             {#each core.keys.providers.filter((k) => KEY_PROVIDERS.some((p) => p === k.provider)) as k (k.provider)}
               <li>
                 <span class="name">{t(providerName(k.provider))}</span>
-                <span class={k.saved === null ? 'state bad' : 'state'}>{t(status(k.saved))}</span>
+                <span class={k.saved === null ? 'state bad' : 'state'} aria-live="polite">{t(status(k.saved))}</span>
                 <input
                   type="password"
                   autocomplete="off"

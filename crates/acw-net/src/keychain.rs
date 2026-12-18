@@ -14,7 +14,7 @@
 //! it. Call it from a blocking thread, never from the async runtime.
 
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use zeroize::Zeroizing;
 
@@ -30,8 +30,9 @@ pub const MAX_KEY_CHARS: usize = 1024;
 /// The most characters a provider's name may have.
 const MAX_PROVIDER_CHARS: usize = 64;
 
-/// An API key. Its value never shows in `Debug` output, and its memory is
-/// wiped when it is dropped.
+/// An API key. Its value never shows in `Debug` output, and this copy is
+/// wiped when it is dropped. Copies outside the app's own code, such as
+/// the window's request buffer or the keychain library's, are not.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(Zeroizing<String>);
 
@@ -104,7 +105,7 @@ impl Keychain {
     /// The system's keychain. Nothing is opened until the first call, so
     /// a keychain that starts later in the session still works.
     pub fn system() -> Self {
-        Self::with_store(Arc::new(SystemStore))
+        Self::with_store(Arc::new(SystemStore::default()))
     }
 
     /// Keys kept in `store`.
@@ -151,24 +152,68 @@ fn account(provider: &str) -> Result<String, NetError> {
 }
 
 /// The OS keychain, through keyring-core and the system's store crate.
-struct SystemStore;
+///
+/// The store opens at the first call and is kept: on Linux it is a D-Bus
+/// connection and a Secret Service session. A call that fails drops it,
+/// so the next call opens it again, as after a keyring daemon restarted.
+/// One call runs at a time: Windows Credential Manager does not promise
+/// that two threads can use one credential at once.
+#[derive(Default)]
+struct SystemStore {
+    store: Mutex<Option<Arc<keyring_core::CredentialStore>>>,
+}
 
 impl SystemStore {
-    fn entry(account: &str) -> Result<keyring_core::Entry, NetError> {
-        let store = system_store()?;
-        keyring_core::Entry::new_in_store(&store, SERVICE, account).map_err(from_keyring)
+    /// Runs `op` on the entry for `account`, one call at a time.
+    fn with_entry<T>(
+        &self,
+        account: &str,
+        op: impl FnOnce(&keyring_core::Entry) -> Result<T, NetError>,
+    ) -> Result<T, NetError> {
+        let mut open = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let store = match &*open {
+            Some(store) => store.clone(),
+            None => {
+                let store = system_store()?;
+                *open = Some(store.clone());
+                store
+            }
+        };
+        let answer = entry(&store, account).and_then(|entry| op(&entry));
+        if answer.is_err() {
+            *open = None;
+        }
+        answer
     }
+}
+
+/// The entry for `account`. On Windows the key stays on this computer:
+/// the store's default would let it roam to other computers of a domain.
+fn entry(
+    store: &Arc<keyring_core::CredentialStore>,
+    account: &str,
+) -> Result<keyring_core::Entry, NetError> {
+    #[cfg(target_os = "windows")]
+    let entry = keyring_core::Entry::new_in_store_with_modifiers(
+        store,
+        SERVICE,
+        account,
+        &std::collections::HashMap::from([("persistence", "Local")]),
+    );
+    #[cfg(not(target_os = "windows"))]
+    let entry = keyring_core::Entry::new_in_store(store, SERVICE, account);
+    entry.map_err(from_keyring)
 }
 
 impl KeyStore for SystemStore {
     fn set(&self, account: &str, key: &Secret) -> Result<(), NetError> {
-        Self::entry(account)?
-            .set_password(key.expose())
-            .map_err(from_keyring)
+        self.with_entry(account, |entry| {
+            entry.set_password(key.expose()).map_err(from_keyring)
+        })
     }
 
     fn get(&self, account: &str) -> Result<Option<Secret>, NetError> {
-        match Self::entry(account)?.get_password() {
+        self.with_entry(account, |entry| match entry.get_password() {
             Ok(text) => {
                 let text = Zeroizing::new(text);
                 Secret::new(&text).map(Some).map_err(|_| {
@@ -179,22 +224,22 @@ impl KeyStore for SystemStore {
             }
             Err(keyring_core::Error::NoEntry) => Ok(None),
             Err(err) => Err(from_keyring(err)),
-        }
+        })
     }
 
     fn has(&self, account: &str) -> Result<bool, NetError> {
-        match Self::entry(account)?.get_credential() {
+        self.with_entry(account, |entry| match entry.get_credential() {
             Ok(_) => Ok(true),
             Err(keyring_core::Error::NoEntry) => Ok(false),
             Err(err) => Err(from_keyring(err)),
-        }
+        })
     }
 
     fn delete(&self, account: &str) -> Result<(), NetError> {
-        match Self::entry(account)?.delete_credential() {
+        self.with_entry(account, |entry| match entry.delete_credential() {
             Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
             Err(err) => Err(from_keyring(err)),
-        }
+        })
     }
 }
 
