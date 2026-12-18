@@ -141,6 +141,9 @@ export class ViewportScene {
    * colour closes the cut to the eye; the core computes no cap.
    */
   private readonly cut = new MeshBasicMaterial({ side: BackSide });
+  private readonly waitingCut = this.cut.clone();
+  /** The one clipping plane, moved in place as the cut moves. */
+  private readonly plane = new Plane();
   private section: Section | null = null;
   private transparent = false;
   /** Picked faces, drawn over their bodies. */
@@ -212,7 +215,8 @@ export class ViewportScene {
       }
       drawn.mesh.material = body.waiting ? this.waitingFaces : this.faces;
       drawn.edges.material = body.waiting ? this.waitingEdges : this.edges;
-      drawn.cut.visible = this.section !== null;
+      drawn.cut.material = body.waiting ? this.waitingCut : this.cut;
+      drawn.cut.visible = this.showsCut();
     }
     if (wasEmpty && this.bodies.size > 0) {
       this.fitView();
@@ -231,19 +235,25 @@ export class ViewportScene {
 
   /** Cuts the model, or shows it whole with `null`. */
   setSection(section: Section | null): void {
+    const was = this.section !== null;
     this.section = section;
-    this.look();
+    if (section) {
+      // Moving the cut changes only the plane: no material is rebuilt.
+      this.plane.copy(clipPlane(section));
+    }
+    if (was !== (section !== null)) {
+      this.look();
+    } else {
+      this.requestRender();
+    }
   }
 
   /** Draws every body see-through, or solid again. */
   setTransparent(on: boolean): void {
-    this.transparent = on;
-    this.look();
-  }
-
-  /** The view settings the scene draws with, for tests. */
-  get view(): { section: Section | null; transparent: boolean } {
-    return { section: this.section, transparent: this.transparent };
+    if (this.transparent !== on) {
+      this.transparent = on;
+      this.look();
+    }
   }
 
   /** Where the bodies drawn begin and end along `axis`, in mm, or `null` with none. */
@@ -317,29 +327,40 @@ export class ViewportScene {
     return [((p.x + 1) / 2) * canvas.clientWidth, ((1 - p.y) / 2) * canvas.clientHeight];
   }
 
+  /**
+   * Whether the inside a cut shows is drawn: while cutting, and not in
+   * the transparent view, where the bodies' own back faces show through.
+   */
+  private showsCut(): boolean {
+    return this.section !== null && !this.transparent;
+  }
+
   /** Sets every material for the section and the transparency, then redraws. */
   private look(): void {
-    const planes = this.section
-      ? [new Plane(AXES[this.section.axis].clone().negate(), this.section.at)]
-      : null;
-    const faces: [Material, number][] = [
-      [this.faces, this.transparent ? TRANSPARENT_OPACITY : 1],
-      [this.waitingFaces, (this.transparent ? TRANSPARENT_OPACITY : 1) * WAITING_OPACITY],
+    const planes = this.section ? [this.plane] : null;
+    const looks: [Material, ReturnType<typeof faceLook>][] = [
+      [this.faces, faceLook(this.transparent, false)],
+      [this.waitingFaces, faceLook(this.transparent, true)],
+      [this.waitingEdges, faceLook(false, true)],
+      [this.waitingCut, faceLook(false, true)],
     ];
-    for (const [material, opacity] of faces) {
-      material.transparent = opacity < 1;
-      material.opacity = opacity;
-      // A see-through face must not hide what lies behind it.
-      material.depthWrite = opacity === 1;
+    for (const [material, look] of looks) {
+      Object.assign(material, look);
     }
-    this.waitingEdges.transparent = true;
-    this.waitingEdges.opacity = WAITING_OPACITY;
-    for (const material of [this.faces, this.waitingFaces, this.edges, this.waitingEdges, this.cut, this.pickedFaces]) {
+    for (const material of [
+      this.faces,
+      this.waitingFaces,
+      this.edges,
+      this.waitingEdges,
+      this.cut,
+      this.waitingCut,
+      this.pickedFaces,
+    ]) {
       material.clippingPlanes = planes;
       material.needsUpdate = true;
     }
     for (const drawn of this.bodies.values()) {
-      drawn.cut.visible = planes !== null;
+      drawn.cut.visible = this.showsCut();
     }
     this.requestRender();
   }
@@ -356,7 +377,7 @@ export class ViewportScene {
     const mesh = new Mesh(geometry, this.faces);
     const edges = new LineSegments(lines, this.edges);
     const cut = new Mesh(geometry, this.cut);
-    cut.visible = this.section !== null;
+    cut.visible = this.showsCut();
     group.add(mesh, cut, edges);
     return { group, mesh, edges, cut, parsed };
   }
@@ -381,6 +402,7 @@ export class ViewportScene {
     }
     this.cut.color.set(colors.modelCut);
     this.pickedFaces.color.set(colors.picked);
+    this.waitingCut.color.set(colors.modelCut);
     this.requestRender();
   }
 
@@ -446,7 +468,15 @@ export class ViewportScene {
     }
     this.setBodies([]);
     this.setPicked([]);
-    for (const material of [this.faces, this.waitingFaces, this.edges, this.waitingEdges, this.cut, this.pickedFaces]) {
+    for (const material of [
+      this.faces,
+      this.waitingFaces,
+      this.edges,
+      this.waitingEdges,
+      this.cut,
+      this.waitingCut,
+      this.pickedFaces,
+    ]) {
       material.dispose();
     }
     this.renderer.dispose();
@@ -475,4 +505,23 @@ export function faceOf(faceStart: Uint32Array, triangle: number): number {
 function dropHighlight(mesh: Mesh): void {
   mesh.geometry.deleteAttribute('position');
   mesh.geometry.dispose();
+}
+
+/** The clipping plane of `section`: Three.js hides what lies on its negative side, above the cut. */
+export function clipPlane(section: Section): Plane {
+  return new Plane(AXES[section.axis].clone().negate(), section.at);
+}
+
+/**
+ * How a face is drawn: see-through in the transparent view or while its
+ * part waits for a rebuild, and then it writes no depth, so what lies
+ * behind it shows.
+ */
+export function faceLook(transparent: boolean, waiting: boolean): {
+  transparent: boolean;
+  opacity: number;
+  depthWrite: boolean;
+} {
+  const opacity = (transparent ? TRANSPARENT_OPACITY : 1) * (waiting ? WAITING_OPACITY : 1);
+  return { transparent: opacity < 1, opacity, depthWrite: opacity === 1 };
 }

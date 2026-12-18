@@ -47,6 +47,7 @@
   "viewport.sectionPanel": "Schnitt",
   "viewport.sectionAxis": "Schnittachse",
   "viewport.sectionAt": "Schnitt bei",
+  "viewport.sectionValue": "{value} mm",
   "viewport.measure": "Messen",
   "viewport.measurePanel": "Messwerte",
   "viewport.measureHint": "Klicken Sie eine Fläche an, um sie zu messen, dann eine zweite, um zwischen beiden zu messen.",
