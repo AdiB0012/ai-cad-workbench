@@ -8,13 +8,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Serialize;
+use serde_json::Value;
 use tauri::{AppHandle, Emitter, Runtime, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::Shell;
 use crate::clock;
 use crate::startup::SmokeReport;
-use crate::workbench::{Applied, Failure, MakeGeometry, Snapshot, Workbench};
+use crate::workbench::{Applied, EditResult, Failure, MakeGeometry, Snapshot, Workbench};
 
 /// The event that carries a [`crate::workbench::Patch`] to the UI.
 pub const STATE_PATCH: &str = "state:patch";
@@ -108,6 +109,15 @@ impl Bench {
         app: &AppHandle<R>,
         op: impl FnOnce(&mut Workbench, &str) -> Result<(), Failure>,
     ) -> Result<Applied, Failure> {
+        self.change_with(app, op).map(|((), applied)| applied)
+    }
+
+    /// As [`Bench::change`], and gives back what `op` answered.
+    pub fn change_with<R: Runtime, T>(
+        &self,
+        app: &AppHandle<R>,
+        op: impl FnOnce(&mut Workbench, &str) -> Result<T, Failure>,
+    ) -> Result<(T, Applied), Failure> {
         let mut bench = self
             .workbench
             .lock()
@@ -121,8 +131,13 @@ impl Bench {
                 eprintln!("state:patch {} not sent: {err}", patch.revision);
             }
         }
-        result.map(|()| Applied {
-            revision: bench.revision(),
+        result.map(|answer| {
+            (
+                answer,
+                Applied {
+                    revision: bench.revision(),
+                },
+            )
         })
     }
 
@@ -247,6 +262,58 @@ pub async fn edit_redo<R: Runtime>(
     based_on: u64,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, at| wb.redo(based_on, at)).await
+}
+
+/// What a hand edit answers: the view revision its change reached, as
+/// [`Applied`], and the tool's result.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Edited {
+    pub revision: u64,
+    pub result: EditResult,
+}
+
+/// A hand edit: one call of a tool that changes the model, as the user's
+/// (F-107, F-902). It goes through the tool registry and the rebuild gate,
+/// lands in the action log and is one undo step. `label` names it in the
+/// history, in the UI's language. A refused call answers with its error.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn edit_call<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    tool: String,
+    input: Value,
+    label: String,
+    based_on: u64,
+) -> Result<Edited, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change_with(&app, |wb, at| wb.edit(&tool, &input, &label, based_on, at))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+    .map(|(result, applied)| Edited {
+        revision: applied.revision,
+        result,
+    })
+}
+
+/// What [`edit_call`] would answer, without committing anything: a slider
+/// shows each value of a drag this way (architecture, "Live edits").
+#[tauri::command(rename_all = "snake_case")]
+pub async fn edit_preview<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    tool: String,
+    input: Value,
+    based_on: u64,
+) -> Result<EditResult, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change_with(&app, |wb, at| wb.preview(&tool, &input, based_on, at))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+    .map(|(result, _)| result)
 }
 
 /// Prints one JSON line. A Windows GUI build may have no standard output;

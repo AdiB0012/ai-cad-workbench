@@ -531,3 +531,63 @@ fn a_replay_repeats_the_warnings_of_the_same_worker() {
     assert_eq!(diverged.index, 0);
     assert_eq!(diverged.message, "the call's warnings differ from the log");
 }
+
+fn preview(path: &mut CommandPath, input: &Value, based_on: u64) -> Envelope {
+    path.preview(
+        Request {
+            tool: "set_parameter",
+            input,
+            confirmation: None,
+            at: AT,
+        },
+        based_on,
+    )
+}
+
+#[test]
+fn a_preview_shows_what_an_edit_would_do_and_commits_nothing() {
+    let kernel = Kernel::default();
+    let mut path = project("4 mm", Box::new(kernel.clone()));
+    // A slider drag: each value is rebuilt and answered, nothing commits
+    // (architecture, "Live edits").
+    for value in ["5 mm", "6 mm"] {
+        let shown = preview(&mut path, &set("t", value), 1);
+        assert!(shown.ok, "{:?}", shown.error);
+    }
+    assert_eq!(path.transactions().revision(), 1);
+    assert_eq!(t(&path).as_deref(), Some("4 mm"));
+    assert_eq!(path.transactions().undo_labels().count(), 0);
+    // A value that breaks the part says so at its feature, as the commit
+    // would.
+    let broken = preview(&mut path, &set("t", "12 mm"), 1);
+    let err = error(&broken);
+    assert_eq!(err.code, ErrorCode::KernelFailed);
+    assert_eq!(
+        (err.part.as_deref(), err.feature.as_deref()),
+        (Some("plate"), Some("body"))
+    );
+    assert_eq!(kernel.rebuilt(), [4.0, 5.0, 6.0, 12.0]);
+    // On release the last value commits, from the rebuild the preview
+    // kept.
+    let committed = hand(&mut path, &set("t", "6 mm"));
+    assert!(committed.ok, "{:?}", committed.error);
+    assert_eq!(path.transactions().revision(), 2);
+    assert_eq!(kernel.rebuilt(), [4.0, 5.0, 6.0, 12.0]);
+}
+
+#[test]
+fn a_preview_is_refused_when_its_commit_would_be() {
+    let mut path = project("4 mm", Box::new(Kernel::default()));
+    assert!(hand(&mut path, &set("t", "5 mm")).ok);
+    // Based on a revision the model has left.
+    let stale = preview(&mut path, &set("t", "6 mm"), 1);
+    assert_eq!(error(&stale).code, ErrorCode::Denied);
+    assert_eq!(error(&stale).tool.as_deref(), Some("set_parameter@1"));
+    // While an AI turn is open, hand edits wait, and so do their previews.
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 2, AT, &mut MemoryLog::default())
+        .unwrap();
+    let busy = preview(&mut path, &set("t", "6 mm"), 2);
+    assert_eq!(error(&busy).code, ErrorCode::Denied);
+    assert_eq!(t(&path).as_deref(), Some("5 mm"));
+}

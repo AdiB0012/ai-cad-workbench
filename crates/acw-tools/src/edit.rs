@@ -211,6 +211,12 @@ fn apply_set(part: &str, feature: &Value, set: &Map<String, Value>) -> Result<Va
     Ok(Value::Object(out))
 }
 
+/// The feature types whose inputs `set` can change: those with an add tool
+/// in this version. The others can still be suppressed and moved.
+pub const SETTABLE: [&str; 9] = [
+    "sketch", "extrude", "revolve", "fillet", "chamfer", "shell", "pattern", "mirror", "hole",
+];
+
 /// Read `input` with the add tool of a feature of type `kind`, and give it
 /// back as the add tool writes it. Lofts, sweeps and booleans have no add
 /// tool in this version, so `set` cannot change them; they can still be
@@ -394,6 +400,21 @@ fn graph_quantity(value: &Value, unit: &str) -> Value {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn every_settable_kind_has_an_add_tool() {
+        let no_tool = |kind: &str| {
+            read_as(kind, &json!({}))
+                .err()
+                .is_some_and(|e| e.message.contains("no add tool"))
+        };
+        for kind in SETTABLE {
+            assert!(!no_tool(kind), "{kind}");
+        }
+        for kind in ["loft", "sweep", "boolean"] {
+            assert!(no_tool(kind), "{kind}");
+        }
+    }
 
     #[test]
     fn quantities_cross_with_their_units() {

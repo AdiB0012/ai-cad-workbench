@@ -173,6 +173,14 @@ impl Transactions {
         }
     }
 
+    /// Whether a hand edit based on `based_on` could commit now: no
+    /// workspace is open and the model is still at that revision. A preview
+    /// of a hand edit asks this first, so it shows what the commit would do.
+    pub fn can_edit(&self, based_on: u64) -> Result<(), Error> {
+        self.not_staging()?;
+        self.check_base(based_on)
+    }
+
     /// Open the staged workspace for an AI turn, a script or an MCP session,
     /// on top of revision `based_on`.
     pub fn begin(&mut self, source: Source, based_on: u64) -> Result<(), Error> {
@@ -266,8 +274,7 @@ impl Transactions {
         based_on: u64,
         journal: &mut dyn Journal,
     ) -> Result<Option<u64>, Error> {
-        self.not_staging()?;
-        self.check_base(based_on)?;
+        self.can_edit(based_on)?;
         let mut after = self.state.clone();
         after.apply(&change)?;
         let net = self.state.diff(&after);

@@ -4,7 +4,16 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.12, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.13, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.13
+
+Version 0.13 says how a hand edit and its live preview reach the core (ACW-29).
+
+| Area | Change |
+| --- | --- |
+| Staging and concurrency | A live preview runs the tool up to the commit and answers its result. It changes nothing, and the commit after it costs no second rebuild. The UI sends the next value only once the last has answered. |
+| UI architecture | A hand edit is the command `edit_call`; its preview is `edit_preview`. Both take only a tool that proposes a change. A slider's range is a view choice. |
 
 ### Changes in version 0.12
 
@@ -413,7 +422,7 @@ The project folder on disk is the durable truth. The core holds one in-memory co
 - **One writer at a time.** Commands from the UI, the agent and MCP clients enter one queue in the core, each with the revision it was based on.
 - **One staged workspace.** An AI turn or an MCP session edits a staged copy on top of a committed revision. A savepoint before every tool call lets recovery roll back one step instead of the whole turn (F-214).
 - **Hand edits wait.** While a turn runs or a preview is open, the user stops the turn or accepts or rejects the preview first. A commit underneath would change what the preview showed.
-- **Live edits.** A slider drag previews through the staged path and only the newest value is rebuilt. The commit, the journal entry and the undo step happen once, on release.
+- **Live edits.** A slider drag previews through the staged path and only the newest value is rebuilt. A preview runs the tool and the rebuild gate as the commit would, answers the result, and changes nothing: no journal entry, no action-log line, no undo step. It is refused when its commit would be, for example while a turn runs. The UI sends the next value only once the last has answered, and the newest waiting value replaces any older one. The commit, the journal entry and the undo step happen once, on release; the gate's cache makes that rebuild free.
 - **Stale replies.** Every worker reply names the revision and input hash it answers, and the core drops a reply that no longer matches.
 
 ### Files
@@ -529,12 +538,16 @@ The Svelte UI is a thin view. It renders state the core pushes, sends commands b
 ### Talking to the core
 
 - **Commands** (Tauri `invoke`) for requests: run a tool, accept or reject a preview, undo, send a chat message.
+- **Hand edits** go through `edit_call`, with the tool, its input, the label for the history and the model revision the window showed. The core takes only a tool whose effect is `propose`, runs it through the registry like any other call and answers with the tool's result; a refusal is the result's error, not a failed command. `edit_preview` answers the same for a live preview and commits nothing (F-107, F-902).
 - **Events** for pushes: `state:patch` (JSON diffs tagged with the revision), `agent:stream` (tokens and tool-call trace), `checks:update`, `lifecycle:update`. The UI drops a patch older than the revision it holds. If a revision is missing in between, it asks the core for a full snapshot.
 - **Meshes** through a custom `mesh://<hash>` scheme served by the core straight from `.cache/mesh/`. Binary buffers load into Three.js without passing through JSON.
 
 ### State in the UI
 
 One Svelte store per slice, each fed only by events: project tree with lifecycle status, parameters, selection, chat and plan card, checks, settings. A hand edit such as a slider drag sends a tool call; the UI never edits its own copy (F-107, F-902).
+
+- **Feature properties.** Each feature carries its inputs as its add tool takes them, units in the names, and whether `set_feature` can change them. A changed field sends `set_feature` with that one field. A field of a group, such as a pattern's `linear.count`, sends its group with that one field changed, because `set` takes whole fields. Lists are shown, not edited.
+- **Sliders.** A parameter written as a plain number with a unit gets a slider. Its range is a view choice, not model data: from zero to twice the value, so it moves back to the middle after each commit.
 
 ### Viewport
 
