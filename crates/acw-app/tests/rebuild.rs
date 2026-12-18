@@ -271,3 +271,44 @@ fn a_rebuild_writes_the_part_s_mesh_to_the_project_s_cache() {
     assert!(back.ok, "{back:?}");
     assert_eq!(files(), written);
 }
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn an_opened_part_is_built_for_the_view_and_its_mesh_is_served() {
+    use acw_app::mesh;
+    use acw_app::workbench::{MeshState, Workbench};
+
+    let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
+    let scratch = tempfile::tempdir().unwrap();
+    let root = scratch.path().join("fifty");
+    copy_dir(&golden("fifty"), &root);
+    let runtime = tauri::async_runtime::handle().inner().clone();
+    let supervisor = {
+        let _entered = runtime.enter();
+        let mut spec = worker_spec(PathBuf::from(python), None);
+        spec.call_limit = Duration::from_secs(180);
+        Arc::new(Supervisor::new([spec]))
+    };
+    let mut wb = Workbench::new();
+    wb.set_geometry(Arc::new(move |project: &Path| {
+        Box::new(
+            WorkerGeometry::new(Arc::clone(&supervisor), runtime.clone())
+                .with_meshes(&layout::mesh_dir(project)),
+        )
+    }));
+    wb.open(&root, "2026-12-18T10:00:00Z").unwrap();
+    wb.publish();
+    assert!(wb.view_waiting());
+    assert!(wb.build_view());
+    wb.publish();
+    let meshes = wb.snapshot().slices.meshes;
+    assert_eq!(meshes.len(), 1);
+    assert_eq!(meshes[0].state, MeshState::Ready, "{:?}", meshes[0].error);
+    let body = &meshes[0].bodies[0];
+    assert!(body.triangles > 0);
+    assert!(body.faces.iter().any(|names| !names.is_empty()));
+    // The viewport loads it through the scheme, as bytes.
+    let (status, bytes) = mesh::serve(Some(&root), &format!("/{}", body.handle));
+    assert_eq!(status, tauri::http::StatusCode::OK);
+    assert_eq!(&bytes[..4], b"ACWM");
+}

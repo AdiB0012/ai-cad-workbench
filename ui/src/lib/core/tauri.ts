@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Core } from './types';
 
@@ -6,4 +6,12 @@ import type { Core } from './types';
 export const tauriCore: Core = {
   invoke: (command, args) => invoke(command, args),
   listen: (event, handler) => listen(event, (message) => handler(message.payload as never)),
+  // `mesh://localhost/<handle>`, or `http://mesh.localhost/<handle>` on Windows.
+  mesh: async (handle) => {
+    const reply = await fetch(convertFileSrc(handle, 'mesh'));
+    if (!reply.ok) {
+      throw new Error(`mesh ${handle.slice(0, 12)}…: ${reply.status} ${await reply.text()}`);
+    }
+    return reply.arrayBuffer();
+  },
 };

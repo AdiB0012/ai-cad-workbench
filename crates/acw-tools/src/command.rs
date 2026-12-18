@@ -24,7 +24,7 @@ use serde_json::Value;
 use crate::core_executor::from_core;
 use crate::envelope::{Envelope, Warning};
 use crate::error::ToolError;
-use crate::geometry::{Gate, Geometry};
+use crate::geometry::{Gate, Geometry, Shown};
 use crate::log::{ActionLog, Event, redact, was_redacted};
 use crate::policy::{Actor, Context};
 use crate::registry::{Confirmation, Executor, Registry};
@@ -148,6 +148,12 @@ impl CommandPath {
 
     pub fn transactions(&self) -> &Transactions {
         &self.transactions
+    }
+
+    /// Each part of the committed model as the viewport shows it (F-109):
+    /// see [`Gate::shown`]. Only the part `build` names may be rebuilt.
+    pub fn shown(&mut self, build: Option<&str>) -> Vec<(String, Shown)> {
+        self.gate.shown(self.transactions.state(), build)
     }
 
     /// The tool as the log names it: `name@version` when it exists.

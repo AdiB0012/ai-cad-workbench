@@ -11,6 +11,7 @@ import type {
   FeatureView,
   History,
   ParameterView,
+  PartMesh,
   PartView,
   Patch,
   ProjectInfo,
@@ -45,6 +46,8 @@ export class CoreState {
   parameters = $state<ParameterView[]>([]);
   history = $state<History>({ undo: [], redo: [] });
   recovery = $state<RecoveryView | null>(null);
+  /** What the viewport draws: each part's meshes, or why it has none (F-109). */
+  meshes = $state<PartMesh[]>([]);
   /** Commands sent and not answered yet. */
   pending = $state(0);
   /** The last command that failed, until the next one works or the user dismisses it. */
@@ -137,6 +140,7 @@ export class CoreState {
     if (set.parameters !== undefined) this.parameters = set.parameters;
     if (set.history !== undefined) this.history = set.history;
     if (set.recovery !== undefined) this.recovery = set.recovery;
+    if (set.meshes !== undefined) this.meshes = set.meshes;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -221,6 +225,14 @@ export class CoreState {
 
   dismissFailure(): void {
     this.failure = null;
+  }
+
+  /**
+   * The bytes of a mesh the `meshes` slice names. A read, not a command:
+   * it changes nothing and does not wait for other commands.
+   */
+  loadMesh(handle: string): Promise<ArrayBuffer> {
+    return this.core.mesh(handle);
   }
 
   /** The picked feature as the core shows it now, with its part's features, or `null`. */

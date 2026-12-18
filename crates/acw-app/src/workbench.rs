@@ -11,6 +11,7 @@
 //! from the last project can never pass for one of the next. The model's
 //! own revision, which undo and redo are based on, is in the project slice.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,7 +20,7 @@ use acw_store::{Opened, Opening, Project, Recovery, Session};
 use acw_tools::spec::Effect;
 use acw_tools::{
     Actor, CommandPath, CoreExecutor, Envelope, FileActionLog, Geometry, NoWorker, Registry,
-    Request, Sinks, ToolError, Warning,
+    Request, Shown, Sinks, ToolError, Warning,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -34,6 +35,8 @@ pub struct Slices {
     pub history: History,
     /// Set while a crash's edits wait for the user's choice (F-115).
     pub recovery: Option<RecoveryView>,
+    /// What the viewport shows of each part, in the model's order (F-109).
+    pub meshes: Vec<PartMesh>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -88,6 +91,152 @@ pub struct History {
     pub undo: Vec<String>,
     /// What redo would make again, next first.
     pub redo: Vec<String>,
+}
+
+/// Where a part's meshes stand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeshState {
+    /// The meshes are those of the part as the model holds it.
+    Ready,
+    /// The part waits for its rebuild. Its meshes, if any, are those of
+    /// the part before the last change.
+    Building,
+    /// The part did not rebuild, so it has no meshes.
+    Failed,
+}
+
+/// What the viewport shows of one part (F-109).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PartMesh {
+    pub part: String,
+    pub state: MeshState,
+    /// Each body that has a mesh, by body name.
+    pub bodies: Vec<BodyMesh>,
+    /// Why the part failed, or why a body has no mesh.
+    pub error: Option<String>,
+}
+
+/// One body's mesh (architecture, "Caches and meshes").
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BodyMesh {
+    pub body: String,
+    /// The SHA-256 that names the file. The UI loads it from
+    /// `mesh://localhost/<handle>`, never through JSON (AD-05).
+    pub handle: String,
+    pub triangles: u64,
+    /// The names of each face, in the order the mesh numbers them, so a
+    /// picked triangle turns into a named reference (F-110).
+    pub faces: Vec<Vec<String>>,
+}
+
+impl PartMesh {
+    fn building(part: String, bodies: Vec<BodyMesh>) -> Self {
+        Self {
+            part,
+            state: MeshState::Building,
+            bodies,
+            error: None,
+        }
+    }
+
+    fn failed(part: String, why: String) -> Self {
+        Self {
+            part,
+            state: MeshState::Failed,
+            bodies: Vec::new(),
+            error: Some(why),
+        }
+    }
+
+    /// The meshes a rebuild result names (architecture, "Worker API"). A
+    /// body without a mesh says why in `error`, if the worker said.
+    fn built(part: String, result: &Value) -> Self {
+        let mut bodies = Vec::new();
+        let mut errors = Vec::new();
+        let listed = result.get("bodies").and_then(Value::as_object);
+        for (body, fields) in listed.into_iter().flatten() {
+            if let Some(why) = fields.get("mesh_error").and_then(Value::as_str) {
+                errors.push(format!("{body}: {why}"));
+            }
+            let Some(mesh) = fields.get("mesh") else {
+                continue;
+            };
+            let faces = mesh
+                .get("faces")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|names| {
+                    names
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .collect();
+            if let Some(handle) = mesh.get("handle").and_then(Value::as_str) {
+                bodies.push(BodyMesh {
+                    body: body.clone(),
+                    handle: handle.to_string(),
+                    triangles: mesh.get("triangles").and_then(Value::as_u64).unwrap_or(0),
+                    faces,
+                });
+            }
+        }
+        Self {
+            part,
+            state: MeshState::Ready,
+            bodies,
+            error: (!errors.is_empty()).then(|| errors.join("; ")),
+        }
+    }
+}
+
+/// A part in the viewport, with the key of the request it shows.
+#[derive(Debug, Clone)]
+struct Viewed {
+    key: Option<String>,
+    mesh: PartMesh,
+}
+
+/// What the viewport shows of `part` now, from what the gate has and what
+/// it showed before.
+fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
+    match shown {
+        Shown::Refused(err) => Viewed {
+            key: None,
+            mesh: PartMesh::failed(part, err.message.clone()),
+        },
+        Shown::Request {
+            key,
+            outcome: Some(outcome),
+        } => Viewed {
+            key: Some(key),
+            mesh: match outcome {
+                Ok(result) => PartMesh::built(part, &result),
+                Err(err) => PartMesh::failed(part, err.message.clone()),
+            },
+        },
+        Shown::Request { key, outcome: None } => match was {
+            // The same request as before: what was shown stands. A crash,
+            // which the gate does not keep, is not tried again until the
+            // part changes, and the meshes of a result the gate let go of
+            // are still in the cache.
+            Some(was)
+                if was.key.as_deref() == Some(key.as_str())
+                    && was.mesh.state != MeshState::Building =>
+            {
+                was
+            }
+            was => Viewed {
+                key: Some(key),
+                mesh: PartMesh::building(part, was.map(|w| w.mesh.bodies).unwrap_or_default()),
+            },
+        },
+    }
 }
 
 /// A crash's edits, waiting for the user (F-115).
@@ -229,6 +378,8 @@ pub struct Workbench {
     /// Why the last save of the open project did not work.
     save_error: Option<Failure>,
     geometry: MakeGeometry,
+    /// The viewport's parts, in the model's order.
+    view: Vec<Viewed>,
 }
 
 impl Default for Workbench {
@@ -247,6 +398,7 @@ impl Workbench {
             shown: Slices::default(),
             save_error: None,
             geometry: Arc::new(|_: &Path| Box::new(NoWorker)),
+            view: Vec::new(),
         }
     }
 
@@ -299,6 +451,9 @@ impl Workbench {
 
     fn set_opening(&mut self, opening: Opening, at: &str) {
         self.save_error = None;
+        // A new session's parts start from nothing, even when they match
+        // what the last one showed.
+        self.view.clear();
         self.phase = match opening {
             Opening::Ready(opened) => {
                 let geometry = (self.geometry)(opened.session.project().root());
@@ -383,6 +538,7 @@ impl Workbench {
         self.save_open()?;
         self.phase = Phase::Closed;
         self.save_error = None;
+        self.view.clear();
         Ok(())
     }
 
@@ -545,6 +701,7 @@ impl Workbench {
                         saved: !open.session.unsaved(transactions),
                         save_error: self.save_error.clone(),
                     }),
+                    meshes: self.view.iter().map(|v| v.mesh.clone()).collect(),
                     parts: state
                         .part_ids()
                         .map(|id| PartView {
@@ -577,6 +734,7 @@ impl Workbench {
     /// it afterwards, whether the command worked or not: a failed command
     /// can change the state too, such as a recovery that could not replay.
     pub fn publish(&mut self) -> Option<Patch> {
+        self.update_view(None);
         let now = self.slices();
         let patch = diff(&self.shown, &now)?;
         let base = self.revision;
@@ -587,6 +745,53 @@ impl Workbench {
             revision: self.revision,
             set: patch,
         })
+    }
+}
+
+impl Workbench {
+    /// Bring the viewport's parts up to the model, from the rebuilds the
+    /// gate kept. A part with none waits as `building`; only the part
+    /// `build` names is rebuilt now.
+    fn update_view(&mut self, build: Option<&str>) {
+        let Phase::Open(open) = &mut self.phase else {
+            self.view.clear();
+            return;
+        };
+        let mut was: BTreeMap<String, Viewed> = std::mem::take(&mut self.view)
+            .into_iter()
+            .map(|v| (v.mesh.part.clone(), v))
+            .collect();
+        self.view = open
+            .path
+            .shown(build)
+            .into_iter()
+            .map(|(part, shown)| {
+                let before = was.remove(&part);
+                viewed(part, shown, before)
+            })
+            .collect();
+    }
+
+    /// Whether a part waits for the rebuild that makes its meshes.
+    pub fn view_waiting(&self) -> bool {
+        self.view
+            .iter()
+            .any(|v| v.mesh.state == MeshState::Building)
+    }
+
+    /// Rebuild the first part that waits for its meshes, as a command of
+    /// its own (AD-16), and say whether there was one.
+    pub fn build_view(&mut self) -> bool {
+        let Some(part) = self
+            .view
+            .iter()
+            .find(|v| v.mesh.state == MeshState::Building)
+            .map(|v| v.mesh.part.clone())
+        else {
+            return false;
+        };
+        self.update_view(Some(&part));
+        true
     }
 }
 
@@ -729,7 +934,190 @@ mod tests {
         wb.set_geometry(Arc::new(|_: &Path| Box::new(acw_tools::Unchecked)));
         wb.open(&folder, AT).unwrap();
         wb.publish();
+        // The viewport's rebuild, which the app makes in the background.
+        while wb.build_view() {}
+        wb.publish();
         wb
+    }
+
+    /// A stand-in for the worker that answers each plate with one mesh,
+    /// named after its thickness, or as `fail` says. It counts rebuilds.
+    #[derive(Clone, Default)]
+    struct Meshes {
+        rebuilds: Arc<std::sync::Mutex<u32>>,
+        fail: Arc<std::sync::Mutex<Option<ToolError>>>,
+        mesh_error: bool,
+    }
+
+    impl Meshes {
+        fn rebuilds(&self) -> u32 {
+            *self.rebuilds.lock().unwrap()
+        }
+    }
+
+    impl Geometry for Meshes {
+        fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+            *self.rebuilds.lock().unwrap() += 1;
+            if let Some(err) = self.fail.lock().unwrap().clone() {
+                return Err(err);
+            }
+            let t = request["features"][1]["distance_mm"].as_f64().unwrap();
+            let body = if self.mesh_error {
+                serde_json::json!({ "mesh_error": "the mesh could not be written: No space left" })
+            } else {
+                serde_json::json!({ "mesh": { "handle": format!("{t:0>64}"), "triangles": 12,
+                    "faces": [["body.end"], ["body.side[c]"], ["body.start"]] } })
+            };
+            Ok(serde_json::json!({ "part": "plate", "bodies": { "main": body } }))
+        }
+    }
+
+    /// The plate, rebuilt by `geometry`.
+    fn meshed(dir: &TempDir, geometry: Meshes) -> Workbench {
+        let mut wb = plate(dir);
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        wb.close().unwrap();
+        wb.set_geometry(Arc::new(move |_: &Path| Box::new(geometry.clone())));
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        wb
+    }
+
+    fn mesh_of(wb: &Workbench) -> PartMesh {
+        wb.snapshot().slices.meshes[0].clone()
+    }
+
+    #[test]
+    fn a_part_waits_for_its_rebuild_then_shows_its_meshes() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        // Opening rebuilds nothing: the part waits.
+        let waiting = mesh_of(&wb);
+        assert_eq!(waiting.state, MeshState::Building);
+        assert!(waiting.bodies.is_empty());
+        assert!(wb.view_waiting());
+        assert_eq!(geometry.rebuilds(), 0);
+        // One rebuild, as a command of its own, gives the meshes.
+        assert!(wb.build_view());
+        let patch = wb.publish().unwrap();
+        assert_eq!(keys(&patch), ["meshes"]);
+        let shown = mesh_of(&wb);
+        assert_eq!(shown.state, MeshState::Ready);
+        assert_eq!(shown.bodies.len(), 1);
+        assert_eq!(shown.bodies[0].body, "main");
+        assert!(shown.bodies[0].handle.ends_with('4'));
+        assert_eq!(shown.bodies[0].faces[0], ["body.end"]);
+        assert!(!wb.view_waiting());
+        assert!(!wb.build_view());
+        assert_eq!(geometry.rebuilds(), 1);
+    }
+
+    #[test]
+    fn an_edit_and_its_undo_show_their_meshes_from_the_gate_s_rebuilds() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        assert!(wb.build_view());
+        wb.publish();
+        let first = mesh_of(&wb).bodies[0].handle.clone();
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        wb.publish();
+        let after = geometry.rebuilds();
+        let edited = mesh_of(&wb);
+        assert_eq!(edited.state, MeshState::Ready);
+        assert!(edited.bodies[0].handle.ends_with('5'));
+        assert!(!wb.view_waiting());
+        // Undo goes back to a result the gate kept: no rebuild.
+        let based_on = wb.snapshot().slices.project.unwrap().revision;
+        wb.undo(based_on, AT).unwrap();
+        wb.publish();
+        assert_eq!(mesh_of(&wb).bodies[0].handle, first);
+        assert!(!wb.view_waiting());
+        assert_eq!(geometry.rebuilds(), after);
+    }
+
+    #[test]
+    fn a_part_that_does_not_rebuild_shows_why_and_no_meshes() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.fail.lock().unwrap() = Some(
+            ToolError::new(acw_tools::ErrorCode::KernelFailed, "the extrude failed")
+                .at_feature("body"),
+        );
+        let mut wb = meshed(&dir, geometry.clone());
+        assert!(wb.build_view());
+        wb.publish();
+        let shown = mesh_of(&wb);
+        assert_eq!(shown.state, MeshState::Failed);
+        assert!(shown.bodies.is_empty());
+        assert_eq!(shown.error.as_deref(), Some("the extrude failed"));
+        assert!(!wb.view_waiting());
+    }
+
+    #[test]
+    fn a_crash_is_not_tried_again_until_the_part_changes() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.fail.lock().unwrap() = Some(ToolError::new(
+            acw_tools::ErrorCode::WorkerCrashed,
+            "the worker died",
+        ));
+        let mut wb = meshed(&dir, geometry.clone());
+        assert!(wb.build_view());
+        wb.publish();
+        assert_eq!(mesh_of(&wb).state, MeshState::Failed);
+        // The gate keeps no crash, but the view does not ask again.
+        assert!(wb.publish().is_none());
+        assert!(!wb.view_waiting());
+        assert_eq!(geometry.rebuilds(), 1);
+    }
+
+    #[test]
+    fn a_body_without_a_mesh_says_why() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes {
+            mesh_error: true,
+            ..Meshes::default()
+        };
+        let mut wb = meshed(&dir, geometry);
+        assert!(wb.build_view());
+        wb.publish();
+        let shown = mesh_of(&wb);
+        assert_eq!(shown.state, MeshState::Ready);
+        assert!(shown.bodies.is_empty());
+        assert_eq!(
+            shown.error.as_deref(),
+            Some("main: the mesh could not be written: No space left")
+        );
+    }
+
+    #[test]
+    fn a_project_opened_again_rebuilds_its_view() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        assert!(wb.build_view());
+        wb.publish();
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        // Closed and opened again before the window hears of it.
+        wb.close().unwrap();
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        assert_eq!(mesh_of(&wb).state, MeshState::Building);
+        assert!(wb.build_view());
+        assert_eq!(geometry.rebuilds(), 2);
+    }
+
+    #[test]
+    fn closing_the_project_clears_the_viewport() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        assert_eq!(wb.snapshot().slices.meshes.len(), 1);
+        wb.close().unwrap();
+        wb.publish();
+        assert!(wb.snapshot().slices.meshes.is_empty());
+        assert!(!wb.view_waiting());
     }
 
     #[test]

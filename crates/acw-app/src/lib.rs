@@ -9,6 +9,7 @@ pub mod clock;
 pub mod commands;
 mod error;
 pub mod geometry;
+pub mod mesh;
 pub mod startup;
 pub mod workbench;
 
@@ -68,8 +69,18 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
     let bench = Bench::default();
     let saver = bench.clone();
     let rebuilder = bench.clone();
+    let meshes = bench.clone();
     builder
         .plugin(tauri_plugin_dialog::init())
+        // Meshes reach the viewport as binary buffers (AD-05). The file is
+        // read off the webview's thread.
+        .register_asynchronous_uri_scheme_protocol(mesh::SCHEME, move |_, request, responder| {
+            let project = meshes.project_folder();
+            let path = request.uri().path().to_string();
+            std::thread::spawn(move || {
+                responder.respond(mesh::response(mesh::serve(project.as_deref(), &path)));
+            });
+        })
         .manage(shell)
         .manage(bench)
         .invoke_handler(tauri::generate_handler![

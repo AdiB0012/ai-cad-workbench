@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseMesh } from '../viewport/mesh';
 import { MOCK_APP_INFO, createMockCore } from './mock';
 import type { CommandName, Patch } from './types';
 
@@ -38,7 +39,7 @@ describe('mocked core', () => {
       [0, 1],
       [1, 2],
     ]);
-    expect(Object.keys(patches[0]?.set ?? {}).sort()).toEqual(['history', 'parameters', 'parts', 'project']);
+    expect(Object.keys(patches[0]?.set ?? {}).sort()).toEqual(['history', 'meshes', 'parameters', 'parts', 'project']);
     // Undoing `Set plate_h` puts back the parameter it changed.
     expect(Object.keys(patches[1]?.set ?? {}).sort()).toEqual(['history', 'parameters', 'project']);
     expect(patches[1]?.set.parameters?.find((p) => p.name === 'plate_h')?.expression).toBe('base_t * 10');
@@ -151,5 +152,38 @@ describe('mocked core', () => {
     const part = (await core.invoke('project_snapshot')).slices.parts[0];
     expect(part?.features.map((f) => f.id)).toEqual(['outline', 'base', 'corners', 'bolt_holes']);
     expect(part?.features[3]).toMatchObject({ suppressed: true, inputs: { diameter_mm: 4 } });
+  });
+
+  it('shows each part as a mesh, which an edit replaces', async () => {
+    const core = createMockCore();
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    const before = (await core.invoke('project_snapshot')).slices.meshes;
+    expect(before.map((m) => [m.part, m.state])).toEqual([
+      ['motor_mount', 'ready'],
+      ['spur_gear', 'ready'],
+    ]);
+    const mount = before[0]?.bodies[0];
+    expect(mount).toMatchObject({ body: 'base', triangles: 12 });
+    expect(mount?.faces[1]).toEqual(['base.end']);
+    expect(mount?.handle).toMatch(/^[0-9a-f]{64}$/);
+    const mesh = parseMesh(await core.mesh(mount?.handle ?? ''));
+    expect(mesh.triangles.length / 3).toBe(12);
+    // The base is 4 mm deep.
+    expect(Math.max(...mesh.positions.filter((_, i) => i % 3 === 2))).toBe(4);
+
+    await core.invoke('edit_call', {
+      tool: 'set_parameter',
+      input: { name: 'base_t', value: '5 mm' },
+      label: 'Set base_t = 5 mm',
+      based_on: 0,
+    });
+    const after = (await core.invoke('project_snapshot')).slices.meshes;
+    expect(after[0]?.bodies[0]?.handle).not.toBe(mount?.handle);
+    // The gear did not change, so its mesh is the same file.
+    expect(after[1]?.bodies[0]?.handle).toBe(before[1]?.bodies[0]?.handle);
+    await expect(core.mesh('0'.repeat(64))).rejects.toThrow('no mesh');
+
+    await core.invoke('project_close');
+    expect((await core.invoke('project_snapshot')).slices.meshes).toEqual([]);
   });
 });

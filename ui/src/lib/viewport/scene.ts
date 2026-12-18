@@ -1,22 +1,53 @@
 // The 3D viewport (docs/architecture.md, "Viewport"). It draws what the core
-// sends and computes no geometry of its own. Meshes arrive with ACW-30
-// through the mesh:// scheme; the shell shows the build plane and the camera.
+// sends and computes no geometry of its own: each body's mesh comes from the
+// geometry worker through the mesh:// scheme (AD-05, F-109).
 import {
+  Box3,
+  BufferAttribute,
+  BufferGeometry,
   Color,
+  DirectionalLight,
   GridHelper,
+  Group,
+  HemisphereLight,
+  LineBasicMaterial,
+  LineSegments,
   type Material,
+  Mesh,
+  MeshStandardMaterial,
   PerspectiveCamera,
   Scene,
+  Sphere,
   Vector3,
   WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { edgeSegments, type ParsedMesh } from './mesh';
 
 /** Colours the scene takes from the theme's CSS variables. */
 export interface SceneColors {
   grid: string;
   gridMajor: string;
+  /** The model's faces. */
+  model: string;
+  /** The lines where two faces meet. */
+  modelEdge: string;
 }
+
+/** One body to draw. */
+export interface SceneBody {
+  /** The mesh's handle: the same handle is the same mesh. */
+  handle: string;
+  mesh: ParsedMesh;
+  /** Its part waits for a rebuild, so the mesh may be out of date. */
+  waiting: boolean;
+}
+
+/** How see-through a body is while its part waits for a rebuild. */
+const WAITING_OPACITY = 0.4;
+
+/** "Fit view" leaves this share of the view around the model. */
+const FIT_MARGIN = 1.15;
 
 /** The build plane: 300 mm across in 10 mm squares. Lengths are millimetres (NF-21). */
 const GRID_SIZE_MM = 300;
@@ -52,6 +83,21 @@ export class ViewportScene {
   private readonly controls: OrbitControls;
   private grid: GridHelper | null = null;
   private frame = 0;
+  /** What is drawn, by handle. */
+  private readonly bodies = new Map<string, { group: Group; mesh: Mesh; edges: LineSegments }>();
+  // Shared by every body; their colours follow the theme.
+  private readonly faces = new MeshStandardMaterial({
+    roughness: 0.6,
+    metalness: 0.05,
+    // Edges are drawn on the faces' outline: push the faces back a little so
+    // the lines win the depth test.
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
+  });
+  private readonly waitingFaces = this.faces.clone();
+  private readonly edges = new LineBasicMaterial();
+  private readonly waitingEdges = this.edges.clone();
 
   constructor(canvas: HTMLCanvasElement, colors: SceneColors) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -65,8 +111,79 @@ export class ViewportScene {
     this.controls.enableDamping = false;
     this.controls.addEventListener('change', () => this.requestRender());
 
+    // Light from the sky, and a headlight that turns with the camera, so
+    // the faces the user looks at are never in the dark.
+    this.scene.add(new HemisphereLight(0xffffff, 0x8a8a93, 2.2));
+    const headlight = new DirectionalLight(0xffffff, 1.6);
+    headlight.position.set(0.3, 0.5, 1);
+    this.camera.add(headlight);
+    this.scene.add(this.camera);
+
+    for (const material of [this.waitingFaces, this.waitingEdges]) {
+      material.transparent = true;
+      material.opacity = WAITING_OPACITY;
+      material.depthWrite = false;
+    }
+
     this.setColors(colors);
     this.fitView();
+  }
+
+  /**
+   * Draws `bodies` and nothing else. A handle drawn before keeps its
+   * geometry; one no longer listed is removed and freed. When the first
+   * bodies appear in an empty scene, the view fits them.
+   */
+  setBodies(bodies: SceneBody[]): void {
+    const wasEmpty = this.bodies.size === 0;
+    const listed = new Set(bodies.map((b) => b.handle));
+    for (const [handle, drawn] of this.bodies) {
+      if (!listed.has(handle)) {
+        this.scene.remove(drawn.group);
+        drawn.mesh.geometry.dispose();
+        drawn.edges.geometry.dispose();
+        this.bodies.delete(handle);
+      }
+    }
+    for (const body of bodies) {
+      let drawn = this.bodies.get(body.handle);
+      if (!drawn) {
+        drawn = this.draw(body.mesh);
+        drawn.group.name = body.handle;
+        this.bodies.set(body.handle, drawn);
+        this.scene.add(drawn.group);
+      }
+      drawn.mesh.material = body.waiting ? this.waitingFaces : this.faces;
+      drawn.edges.material = body.waiting ? this.waitingEdges : this.edges;
+    }
+    if (wasEmpty && this.bodies.size > 0) {
+      this.fitView();
+    }
+    this.requestRender();
+  }
+
+  /** The bodies and triangles drawn, for tests and the status bar. */
+  get drawn(): { bodies: number; triangles: number } {
+    let triangles = 0;
+    for (const { mesh } of this.bodies.values()) {
+      triangles += (mesh.geometry.index?.count ?? 0) / 3;
+    }
+    return { bodies: this.bodies.size, triangles };
+  }
+
+  private draw(parsed: ParsedMesh): { group: Group; mesh: Mesh; edges: LineSegments } {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(parsed.positions, 3));
+    geometry.setAttribute('normal', new BufferAttribute(parsed.normals, 3));
+    geometry.setIndex(new BufferAttribute(parsed.triangles, 1));
+    geometry.computeBoundingSphere();
+    const lines = new BufferGeometry();
+    lines.setAttribute('position', new BufferAttribute(edgeSegments(parsed), 3));
+    const group = new Group();
+    const mesh = new Mesh(geometry, this.faces);
+    const edges = new LineSegments(lines, this.edges);
+    group.add(mesh, edges);
+    return { group, mesh, edges };
   }
 
   /** Redraws the plane in the theme's colours. */
@@ -81,13 +198,39 @@ export class ViewportScene {
     grid.rotation.x = Math.PI / 2;
     this.grid = grid;
     this.scene.add(grid);
+    for (const material of [this.faces, this.waitingFaces]) {
+      material.color.set(colors.model);
+    }
+    for (const material of [this.edges, this.waitingEdges]) {
+      material.color.set(colors.modelEdge);
+    }
     this.requestRender();
   }
 
-  /** Puts the camera back to the iso view of the plane. */
+  /**
+   * Looks at every body drawn from the iso direction, close enough that they
+   * fill the view. With no bodies, the camera goes back to the iso view of
+   * the plane.
+   */
   fitView(): void {
-    this.camera.position.copy(HOME_POSITION);
-    this.controls.target.copy(HOME_TARGET);
+    const box = new Box3();
+    for (const { group } of this.bodies.values()) {
+      box.expandByObject(group);
+    }
+    if (box.isEmpty()) {
+      this.camera.position.copy(HOME_POSITION);
+      this.controls.target.copy(HOME_TARGET);
+    } else {
+      const sphere = box.getBoundingSphere(new Sphere());
+      // The narrower of the two view angles decides the distance.
+      const vertical = (this.camera.fov * Math.PI) / 180;
+      const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * this.camera.aspect);
+      const angle = Math.min(vertical, horizontal);
+      const distance = (Math.max(sphere.radius, 1) * FIT_MARGIN) / Math.sin(angle / 2);
+      const direction = HOME_POSITION.clone().sub(HOME_TARGET).normalize();
+      this.camera.position.copy(sphere.center).addScaledVector(direction, distance);
+      this.controls.target.copy(sphere.center);
+    }
     this.controls.update();
     this.requestRender();
   }
@@ -123,6 +266,10 @@ export class ViewportScene {
     if (this.grid) {
       this.grid.geometry.dispose();
       (this.grid.material as Material).dispose();
+    }
+    this.setBodies([]);
+    for (const material of [this.faces, this.waitingFaces, this.edges, this.waitingEdges]) {
+      material.dispose();
     }
     this.renderer.dispose();
   }

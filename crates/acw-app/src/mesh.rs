@@ -1,0 +1,121 @@
+//! The `mesh://` scheme (AD-05; architecture, "UI architecture"). The UI
+//! loads a body's mesh as a binary buffer from `mesh://localhost/<handle>`,
+//! or `http://mesh.localhost/<handle>` on Windows, never through JSON. The
+//! core serves the file straight from the open project's `.cache/mesh/`.
+//!
+//! A handle is the SHA-256 of the file's bytes, so the answer never changes
+//! and may be kept for good. Only a handle of 64 hex digits is looked up,
+//! and only in the open project's cache, so the scheme reads no other file.
+
+use std::path::Path;
+
+use acw_store::layout;
+use tauri::http::{Response, StatusCode, header};
+
+/// The scheme's name, as the UI's URLs and the content security policy
+/// spell it.
+pub const SCHEME: &str = "mesh";
+
+/// What the scheme answers a request for `path`, the URL's path such as
+/// `/<handle>`, while `project` is the open project's folder.
+pub fn serve(project: Option<&Path>, path: &str) -> (StatusCode, Vec<u8>) {
+    let handle = path.strip_prefix('/').unwrap_or(path);
+    if !is_handle(handle) {
+        return (StatusCode::BAD_REQUEST, b"not a mesh handle".to_vec());
+    }
+    let Some(project) = project else {
+        return (StatusCode::NOT_FOUND, b"no project is open".to_vec());
+    };
+    match std::fs::read(layout::mesh_dir(project).join(format!("{handle}.bin"))) {
+        Ok(bytes) => (StatusCode::OK, bytes),
+        Err(_) => (StatusCode::NOT_FOUND, b"no such mesh".to_vec()),
+    }
+}
+
+/// Whether `text` is a handle: 64 lowercase hex digits.
+pub fn is_handle(text: &str) -> bool {
+    text.len() == 64
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The HTTP response for [`serve`]'s answer. A mesh may be kept for good:
+/// its name is its content. The webview's own page loads it from another
+/// origin on Windows, so any origin may read it; no remote page is ever
+/// loaded in the webview (F-810).
+pub fn response((status, body): (StatusCode, Vec<u8>)) -> Response<Vec<u8>> {
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+    builder = if status == StatusCode::OK {
+        builder
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .header(header::CACHE_CONTROL, "max-age=31536000, immutable")
+    } else {
+        builder.header(header::CONTENT_TYPE, "text/plain")
+    };
+    builder
+        .body(body)
+        .unwrap_or_else(|_| Response::new(Vec::new()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HANDLE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn a_mesh_is_served_from_the_open_project_s_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = layout::mesh_dir(dir.path());
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(format!("{HANDLE}.bin")), b"ACWM....").unwrap();
+        let (status, body) = serve(Some(dir.path()), &format!("/{HANDLE}"));
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, b"ACWM....");
+        let reply = response((status, body));
+        assert_eq!(
+            reply.headers()[header::CONTENT_TYPE],
+            "application/octet-stream"
+        );
+        assert!(
+            reply.headers()[header::CACHE_CONTROL]
+                .to_str()
+                .unwrap()
+                .contains("immutable")
+        );
+    }
+
+    #[test]
+    fn only_a_handle_in_the_open_project_is_looked_up() {
+        let dir = tempfile::tempdir().unwrap();
+        // A file next to the cache is out of reach, whatever the path.
+        std::fs::write(dir.path().join("project.toml"), b"secret").unwrap();
+        for path in [
+            "/../../project.toml",
+            "/project.toml",
+            "/%2e%2e%2fproject.toml",
+            &format!("/{}", HANDLE.to_uppercase()),
+            &format!("/{HANDLE}.bin"),
+            &format!("/{HANDLE}/x"),
+            "/",
+            "",
+        ] {
+            assert_eq!(
+                serve(Some(dir.path()), path).0,
+                StatusCode::BAD_REQUEST,
+                "{path}"
+            );
+        }
+        // A handle the cache does not hold, or no project at all.
+        assert_eq!(
+            serve(Some(dir.path()), &format!("/{HANDLE}")).0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(serve(None, &format!("/{HANDLE}")).0, StatusCode::NOT_FOUND);
+        let reply = response(serve(None, "/x"));
+        assert_eq!(reply.headers()[header::CONTENT_TYPE], "text/plain");
+    }
+}

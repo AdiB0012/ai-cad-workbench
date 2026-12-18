@@ -5,6 +5,7 @@
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Serialize;
@@ -77,6 +78,8 @@ pub struct Bench {
     /// The last state sent, kept apart so a snapshot never waits behind
     /// a command that reads or writes files (NF-05).
     shown: Arc<Mutex<Snapshot>>,
+    /// Set while a thread builds the parts that wait for their meshes.
+    viewing: Arc<AtomicBool>,
 }
 
 impl Default for Bench {
@@ -86,6 +89,7 @@ impl Default for Bench {
         Self {
             workbench: Arc::new(Mutex::new(workbench)),
             shown: Arc::new(Mutex::new(shown)),
+            viewing: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -131,14 +135,42 @@ impl Bench {
                 eprintln!("state:patch {} not sent: {err}", patch.revision);
             }
         }
-        result.map(|answer| {
-            (
-                answer,
-                Applied {
-                    revision: bench.revision(),
-                },
-            )
-        })
+        let waiting = bench.view_waiting();
+        let revision = bench.revision();
+        drop(bench);
+        if waiting {
+            self.build_view(app);
+        }
+        result.map(|answer| (answer, Applied { revision }))
+    }
+
+    /// Build the parts that wait for their meshes on a thread of their
+    /// own, one part per command, so the window's commands take turns with
+    /// them in the queue (AD-16). At most one such thread runs.
+    fn build_view<R: Runtime>(&self, app: &AppHandle<R>) {
+        if self.viewing.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let bench = self.clone();
+        let app = app.clone();
+        std::thread::spawn(move || {
+            loop {
+                let built = bench
+                    .change_with(&app, |wb, _| Ok(wb.build_view()))
+                    .is_ok_and(|(built, _)| built);
+                if built {
+                    continue;
+                }
+                bench.viewing.store(false, Ordering::Release);
+                // A change that came in between saw this thread at work
+                // and left its parts to it.
+                if !bench.read(Workbench::view_waiting)
+                    || bench.viewing.swap(true, Ordering::AcqRel)
+                {
+                    break;
+                }
+            }
+        });
     }
 
     /// Everything the window shows now. It does not wait for a command
@@ -148,6 +180,18 @@ impl Bench {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The open project's folder, as last sent to the window. It does not
+    /// wait for a command under way.
+    pub fn project_folder(&self) -> Option<PathBuf> {
+        self.shown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .slices
+            .project
+            .as_ref()
+            .map(|p| PathBuf::from(&p.folder))
     }
 
     /// Reads the workbench without changing it. It waits for a command
