@@ -14,11 +14,15 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Runtime, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
+use acw_agent::{MAX_IMAGE_BYTES, Outcome};
+use acw_gateway::Provider;
+
 use crate::Shell;
+use crate::chat::{AGENT_STREAM, Piece};
 use crate::clock;
 use crate::selection::Target;
 use crate::startup::SmokeReport;
-use crate::workbench::{Applied, EditResult, Failure, MakeGeometry, Snapshot, Workbench};
+use crate::workbench::{Applied, ChatTurn, EditResult, Failure, MakeGeometry, Snapshot, Workbench};
 
 /// The event that carries a [`crate::workbench::Patch`] to the UI.
 pub const STATE_PATCH: &str = "state:patch";
@@ -85,6 +89,18 @@ pub struct Bench {
     /// The window's commands that wait for the workbench. The view's
     /// builder lets them go first.
     queued: Arc<AtomicUsize>,
+    /// The reply that streams, kept apart from the workbench so a piece
+    /// never waits for a rebuild.
+    reply: Arc<Mutex<Option<Streaming>>>,
+}
+
+/// A reply under way (F-309).
+struct Streaming {
+    /// The reply's message id.
+    turn: u64,
+    /// What it said so far.
+    said: Arc<Mutex<String>>,
+    task: tauri::async_runtime::JoinHandle<()>,
 }
 
 /// How long the view's builder waits before it looks again whether the
@@ -118,11 +134,26 @@ impl Default for Bench {
             shown: Arc::new(Mutex::new(shown)),
             viewing: Arc::new(AtomicBool::new(false)),
             queued: Arc::new(AtomicUsize::new(0)),
+            reply: Arc::new(Mutex::new(None)),
         }
     }
 }
 
 impl Bench {
+    /// The model the assistant talks to (F-300). The app connects it before
+    /// the window starts, so the window's first snapshot names it; no window
+    /// listens for the patch yet.
+    pub fn set_provider(&self, provider: Option<Arc<dyn Provider>>) {
+        let mut bench = self
+            .workbench
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        bench.set_provider(provider);
+        if bench.publish().is_some() {
+            *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
+        }
+    }
+
     /// The geometry for projects opened from now on (F-104).
     pub fn set_geometry(&self, geometry: MakeGeometry) {
         self.workbench
@@ -193,7 +224,9 @@ impl Bench {
         }
         let waiting = bench.view_waiting();
         let revision = bench.revision();
+        let turn = bench.chat_turn();
         drop(bench);
+        self.let_go_of_replies(turn);
         if waiting {
             self.build_view(app);
         }
@@ -236,6 +269,122 @@ impl Bench {
             self.viewing.store(false, Ordering::Release);
             eprintln!("the view's parts are not built: no thread: {err}");
         }
+    }
+
+    /// Stops a streaming reply that is no longer the conversation's turn:
+    /// its project closed, or it ended.
+    fn let_go_of_replies(&self, turn: Option<u64>) {
+        let mut reply = self.reply.lock().unwrap_or_else(PoisonError::into_inner);
+        if reply.as_ref().is_some_and(|r| Some(r.turn) != turn)
+            && let Some(gone) = reply.take()
+        {
+            gone.task.abort();
+        }
+    }
+
+    /// Streams the reply of `turn` on the async runtime. Each piece goes to
+    /// the window as an `agent:stream` event as it arrives; the end goes to
+    /// the workbench as a change. Dropping the task stops the reply. It is
+    /// called while the workbench is held, by the change that started the
+    /// turn, so no command can come between the turn and its record.
+    fn stream<R: Runtime>(&self, app: &AppHandle<R>, turn: ChatTurn) {
+        let said = Arc::new(Mutex::new(String::new()));
+        let id = turn.id;
+        let task = {
+            let said = Arc::clone(&said);
+            let bench = self.clone();
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut seq = 0;
+                let mut sink = |piece: &str| {
+                    said.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push_str(piece);
+                    let piece = Piece {
+                        turn: id,
+                        seq,
+                        text: piece.to_string(),
+                    };
+                    seq += 1;
+                    // A piece that does not arrive leaves a gap; the window
+                    // then shows the reply when it ends.
+                    if let Err(err) = app.emit(AGENT_STREAM, &piece) {
+                        eprintln!("agent:stream {id}/{} not sent: {err}", piece.seq);
+                    }
+                };
+                let outcome = match turn.provider.chat(&turn.request, &mut sink).await {
+                    Ok(reply) => Outcome::Ended(reply),
+                    Err(err) => Outcome::Failed(err),
+                };
+                let text = said.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                let ended = tauri::async_runtime::spawn_blocking(move || {
+                    bench.change(&app, move |wb, _| {
+                        wb.chat_finish(id, text, outcome);
+                        Ok(())
+                    })
+                });
+                if let Err(err) = ended.await {
+                    eprintln!("the reply {id} did not end: {err}");
+                }
+            })
+        };
+        let before = self
+            .reply
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(Streaming {
+                turn: id,
+                said,
+                task,
+            });
+        // A conversation has one reply at a time, so an older record is
+        // left over; its reply has ended.
+        if let Some(before) = before {
+            before.task.abort();
+        }
+    }
+
+    /// Stops the reply under way and keeps what it said (F-309).
+    async fn stop_reply<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Applied, Failure> {
+        let streaming = self
+            .reply
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let bench = self.clone();
+        let app = app.clone();
+        let Some(streaming) = streaming else {
+            // No task streams. A reply the conversation still waits for
+            // ends here, so the window is never left with a Stop that
+            // does nothing.
+            return tauri::async_runtime::spawn_blocking(move || {
+                bench.change(&app, |wb, _| {
+                    if let Some(turn) = wb.chat_turn() {
+                        wb.chat_finish(turn, String::new(), Outcome::Stopped);
+                    }
+                    Ok(())
+                })
+            })
+            .await
+            .map_err(|err| Failure::new("io", err.to_string()))?;
+        };
+        streaming.task.abort();
+        // Once the task is gone, no piece comes after the text read below.
+        let _ = streaming.task.await;
+        let text = streaming
+            .said
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let turn = streaming.turn;
+        tauri::async_runtime::spawn_blocking(move || {
+            bench.change(&app, move |wb, _| {
+                wb.chat_finish(turn, text, Outcome::Stopped);
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?
     }
 
     /// Everything the window shows now. It does not wait for a command
@@ -464,6 +613,110 @@ pub async fn selection_clear<R: Runtime>(
         Ok(())
     })
     .await
+}
+
+/// Sends the user's message, with the attached images and the selection,
+/// to the connected model (F-200). The answer comes once the message is in
+/// the conversation; the reply streams as `agent:stream` events and ends
+/// in a patch (F-309).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_send<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    text: String,
+) -> Result<Applied, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change(&app, |wb, _| {
+            let turn = wb.chat_send(&text)?;
+            // The reply's task, and the record a stop or a close looks
+            // for, start while the workbench is held: a command that
+            // follows the message finds them (F-309).
+            bench.stream(&app, turn);
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+}
+
+/// Stops the reply under way; what it said so far stays (F-309).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_stop<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    bench.inner().clone().stop_reply(&app).await
+}
+
+/// The system's file picker for an image, over the window. The core reads
+/// the file itself, so the window never names a file for the model to
+/// get (F-810). `title` and `images`, the picker's title and the name of
+/// its file filter, come from the UI in its language (NF-19). Nothing
+/// changes when the user cancels.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_attach_image<R: Runtime>(
+    window: WebviewWindow<R>,
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    title: String,
+    images: String,
+) -> Result<Applied, Failure> {
+    let picker = window
+        .dialog()
+        .file()
+        .set_title(title)
+        .add_filter(images, &["png", "jpg", "jpeg", "gif", "webp"])
+        .set_parent(&window);
+    let attached = tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = picker.blocking_pick_file() else {
+            return Ok(None);
+        };
+        let path = picked
+            .into_path()
+            .map_err(|err| Failure::new("io", err.to_string()))?;
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        read_image(&path).map(|bytes| Some((name, bytes)))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?;
+    let attached = attached?;
+    in_background(app, bench, move |wb, _| match attached {
+        Some((name, bytes)) => wb.chat_attach(&name, bytes),
+        None => Ok(()),
+    })
+    .await
+}
+
+/// The file's bytes, or `image_too_large` without reading a file larger
+/// than an image may be.
+fn read_image(path: &std::path::Path) -> Result<Vec<u8>, Failure> {
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|err| Failure::new("io", err.to_string()))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_IMAGE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| Failure::new("io", err.to_string()))?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(Failure::new(
+            "image_too_large",
+            format!("an image may have {MAX_IMAGE_BYTES} bytes at most"),
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Takes an image off the next message.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_detach_image<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    id: u64,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.chat_detach(id)).await
 }
 
 /// Prints one JSON line. A Windows GUI build may have no standard output;

@@ -4,6 +4,8 @@
 // goes to the core, and the change comes back as a patch.
 import type {
   ChangeCommand,
+  ChatMessage,
+  ChatView,
   Commands,
   Core,
   EditResult,
@@ -14,6 +16,7 @@ import type {
   PartMesh,
   PartView,
   Patch,
+  Piece,
   SelectTarget,
   Selected,
   ProjectInfo,
@@ -56,6 +59,14 @@ export class CoreState {
    * which only says what the properties panel shows.
    */
   selectedRefs = $state<Selected[]>([]);
+  /** The assistant panel's conversation (F-200): the core's chat slice. */
+  chat = $state<ChatView>({ model: null, messages: [], draft: [], turn: null });
+  /**
+   * The pieces of the reply under way that came after the chat slice, as
+   * `agent:stream` events (F-309). A piece that skips one stops it: the
+   * reply then shows in full when it ends.
+   */
+  streamed = $state<{ turn: number; seq: number; text: string; gap: boolean } | null>(null);
   /** Commands sent and not answered yet. */
   pending = $state(0);
   /** The last command that failed, until the next one works or the user dismisses it. */
@@ -88,8 +99,44 @@ export class CoreState {
   /** Listens for patches, then asks for the state as it is now. Resolves to a function that stops listening. */
   async start(): Promise<() => void> {
     const stop = await this.core.listen('state:patch', (patch) => this.apply(patch));
+    const stopPieces = await this.core.listen('agent:stream', (piece) => this.piece(piece));
     await this.resync();
-    return stop;
+    return () => {
+      stop();
+      stopPieces();
+    };
+  }
+
+  /** Adds a piece of the reply under way, in order (F-309). */
+  piece(piece: Piece): void {
+    const held = this.streamed;
+    if (!held || piece.turn !== held.turn) {
+      // A new reply starts with its first piece; a window that started
+      // late waits for the reply's end.
+      this.streamed =
+        piece.seq === 0
+          ? { turn: piece.turn, seq: 1, text: piece.text, gap: false }
+          : { turn: piece.turn, seq: 0, text: '', gap: true };
+      return;
+    }
+    // A piece held already changes nothing; one that skips a piece stops
+    // the reply until it ends.
+    if (held.gap || piece.seq < held.seq) return;
+    if (piece.seq > held.seq) {
+      held.gap = true;
+      return;
+    }
+    held.text += piece.text;
+    held.seq += 1;
+  }
+
+  /** A message's text as the window shows it: a reply under way with the pieces that came since. */
+  textOf(message: ChatMessage): string {
+    const held = this.streamed;
+    if (message.state !== 'streaming' || held?.turn !== message.id || held.gap) {
+      return message.text;
+    }
+    return message.text + held.text;
   }
 
   /**
@@ -150,6 +197,7 @@ export class CoreState {
     if (set.recovery !== undefined) this.recovery = set.recovery;
     if (set.meshes !== undefined) this.meshes = set.meshes;
     if (set.selection !== undefined) this.selectedRefs = set.selection;
+    if (set.chat !== undefined) this.chat = set.chat;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -309,6 +357,25 @@ export class CoreState {
   /** Selects nothing. */
   clearSelection(): Promise<boolean> {
     return this.run('selection_clear');
+  }
+
+  /** Sends a message to the assistant, with the attached images and the selection (F-200). */
+  sendMessage(text: string): Promise<boolean> {
+    return this.run('chat_send', { text });
+  }
+
+  /** Stops the reply under way; what it said stays (F-309). */
+  stopReply(): Promise<boolean> {
+    return this.run('chat_stop');
+  }
+
+  /** Lets the user pick an image in the core's file picker, for the next message. */
+  attachImage(title: string, images: string): Promise<boolean> {
+    return this.run('chat_attach_image', { title, images });
+  }
+
+  detachImage(id: number): Promise<boolean> {
+    return this.run('chat_detach_image', { id });
   }
 
   /**

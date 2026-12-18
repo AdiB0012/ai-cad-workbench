@@ -3,10 +3,20 @@
 version = 4
 
 [[package]]
+name = "acw-agent"
+version = "0.1.0"
+dependencies = [
+ "acw-gateway",
+ "serde_json",
+]
+
+[[package]]
 name = "acw-app"
 version = "0.1.0"
 dependencies = [
+ "acw-agent",
  "acw-core",
+ "acw-gateway",
  "acw-store",
  "acw-tools",
  "acw-workers",
@@ -26,6 +36,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "acw-gateway"
+version = "0.1.0"
+dependencies = [
+ "tokio",
 ]
 
 [[package]]

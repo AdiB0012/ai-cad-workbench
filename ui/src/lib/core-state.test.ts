@@ -3,7 +3,16 @@ import { createMockCore } from './core/mock';
 import type { CommandName, Core, Patch, Slices, Snapshot } from './core/types';
 import { CoreState } from './core-state.svelte';
 
-const EMPTY: Slices = { project: null, parts: [], parameters: [], history: { undo: [], redo: [] }, recovery: null, meshes: [], selection: [] };
+const EMPTY: Slices = {
+  project: null,
+  parts: [],
+  parameters: [],
+  history: { undo: [], redo: [] },
+  recovery: null,
+  meshes: [],
+  selection: [],
+  chat: { model: null, messages: [], draft: [], turn: null },
+};
 
 function project(name: string, revision = 0): Slices['project'] {
   return { name, folder: `/projects/${name}`, revision, saved: true, save_error: null };
@@ -29,7 +38,8 @@ function scriptedCore(snapshots: Snapshot[]) {
     mesh() {
       return Promise.reject(new Error('no meshes here'));
     },
-    listen(_event, h) {
+    listen(event, h) {
+      if (event !== 'state:patch') return Promise.resolve(() => {});
       handler = h as (patch: Patch) => void;
       return Promise.resolve(() => (handler = null));
     },
@@ -242,6 +252,35 @@ describe('core state', () => {
     expect(await state.preview('add_extrude', {})).toBeNull();
     expect(state.failure).toBeNull();
     expect(state.pending).toBe(0);
+  });
+  it('shows the pieces of a reply in order, and after a missed one waits for its end (F-309)', () => {
+    const state = new CoreState(scriptedCore([]).core);
+    const reply = {
+      id: 7,
+      role: 'assistant' as const,
+      text: 'The ',
+      images: [],
+      selection: [],
+      state: 'streaming' as const,
+      error: null,
+    };
+    state.apply({ base: 0, revision: 1, set: { chat: { model: 'm', messages: [reply], draft: [], turn: 7 } } });
+    state.piece({ turn: 7, seq: 0, text: 'plate ' });
+    state.piece({ turn: 7, seq: 1, text: 'is 4 mm.' });
+    expect(state.textOf(state.chat.messages[0]!)).toBe('The plate is 4 mm.');
+    // A piece that comes twice changes nothing.
+    state.piece({ turn: 7, seq: 1, text: 'again' });
+    expect(state.textOf(state.chat.messages[0]!)).toBe('The plate is 4 mm.');
+    // A missed piece: the reply shows what the slice holds until it ends.
+    state.piece({ turn: 7, seq: 3, text: ' Later.' });
+    expect(state.textOf(state.chat.messages[0]!)).toBe('The ');
+    const ended = { ...reply, text: 'The plate is 4 mm. Done. Later.', state: 'done' as const };
+    state.apply({ base: 1, revision: 2, set: { chat: { model: 'm', messages: [ended], draft: [], turn: null } } });
+    expect(state.textOf(state.chat.messages[0]!)).toBe('The plate is 4 mm. Done. Later.');
+    // The next reply starts afresh with its first piece; one that starts
+    // late waits for its end.
+    state.piece({ turn: 9, seq: 2, text: 'x' });
+    expect(state.streamed).toEqual({ turn: 9, seq: 0, text: '', gap: true });
   });
 });
 

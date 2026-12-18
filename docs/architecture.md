@@ -4,7 +4,18 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.18, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.19, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.19
+
+Version 0.19 adds the assistant panel's conversation (ACW-33).
+
+| Area | Change |
+| --- | --- |
+| AI agent and model gateway | The gateway's `chat` call as built: it streams to a sink, and dropping its future cancels the reply. A new "Conversation" section: what a message sends, image limits, how a reply ends. |
+| Talking to the core | `chat_send`, `chat_stop`, `chat_attach_image` and `chat_detach_image`, and the pieces of `agent:stream`. |
+| State in the UI | The chat slice, and how the window shows a reply as it streams. |
+| Layout, modes and languages | The AI panel's message box. A failed command shows over the viewport, so it never covers a side panel. |
 
 ### Changes in version 0.18
 
@@ -559,13 +570,26 @@ The sequence diagram under “The life of an AI turn” shows these phases in on
 
 The tool list enforces the phases. Clarify and Plan offer the model only `read` tools, so nothing can change before the plan is approved; `propose` tools appear in Act (F-203, F-204).
 
+### Conversation
+
+The assistant panel's conversation lives in `acw-agent`, and the core owns it (F-200, AD-01).
+
+- A message carries the user's text, the images attached to it, and the selection at the time it was sent. The model gets the selection first, as the named references tools take (F-110), then the images, then the text.
+- Images are PNG, JPEG, GIF or WebP, which every R1 provider takes. The file's bytes decide the format, not its name. An image has 5 MB at most, the smallest limit among the R1 providers, and a message takes 4. A request carries 20 MB of images at most, newest first. An older message's images beyond that are replaced by a note that they were left out.
+- The core opens the file picker and reads the file itself, so the window never names a file for the model to get (F-810). The window sees an image's name and size, never its pixels.
+- A reply ends `done`, `cut_off` at its token limit, `stopped` by the user with what it said so far, or `failed` with the reason. A reply that failed before it said anything is left out of later requests, and the user's messages around it go as one, so the roles take turns as providers ask.
+- One reply runs at a time. A new message waits until the reply ends or is stopped.
+- The conversation belongs to the open project and lasts while it is open. A project that opens or closes starts a new one and stops a reply under way. The conversation is not saved yet; the session file in `logs/agent/` comes with the agent loop.
+- Until the agent loop brings tools (F-202, F-204), the assistant can explain and advise but cannot read or change the project, and its instructions say so.
+- An attached image is outside content for the tool gate under "Guardrails". Once tools arrive, a turn whose messages carry an image counts as one that has read outside text (NF-12).
+
 ### Context builder
 
 The model never sees raw geometry (F-307). Each call carries the tool rules, a compact summary (feature tree, parameters, components, open warnings), the selected named references (F-110), the plan and the recent tool results. The builder sizes this to the model’s context window from capability detection. It keeps the stable part, the tool rules and the phase’s tool list, at the front, so a provider’s prompt cache is hit by the later calls of a phase.
 
 ### Gateway
 
-- One trait for all providers: a streaming `chat` call with messages, tools, images and usage, plus a `capabilities` call.
+- One trait for all providers: a streaming `chat` call with messages, tools, images and usage, plus a `capabilities` call. The call sends each piece of the reply's text to a sink as it arrives, and ends with why the reply stopped and the tokens it used. Dropping its future cancels the reply and stops the provider's stream at once (F-309). A failure is `model_unreachable` (no connection, or no answer in time), `model_refused` (the provider's error, with its status) or `model_garbled` (an answer that cannot be read). Tools join the call with the agent loop (F-202), and `capabilities` with capability detection (F-302).
 - R1 adapters: Anthropic Messages API, and one OpenAI-compatible adapter for OpenAI, OpenRouter, Ollama, LM Studio, llama.cpp server and vLLM (F-300).
 - Capability detection probes each model and caches the result in the library database; every value can be overridden by hand (F-302).
 - Cost: a user-editable price table times reported usage gives a ledger per turn, project and provider. Budgets warn first, then stop the turn (F-305).
@@ -633,6 +657,7 @@ The Svelte UI is a thin view. It renders state the core pushes, sends commands b
 - **Commands** (Tauri `invoke`) for requests: run a tool, accept or reject a preview, undo, send a chat message.
 - **Hand edits** go through `edit_call`, with the tool, its input, the label for the history and the model revision the window showed. The core takes only a tool whose effect is `propose`, runs it through the registry like any other call and answers with the tool's result; a refusal is the result's error, not a failed command. `edit_preview` answers the same for a live preview and commits nothing (F-107, F-902).
 - **Selection** goes through `selection_set`, with what the window clicked: a face or an edge of a body's mesh, by the mesh's handle and its face numbers, or a part by its id, and whether to add it. The core names it from the meshes slice (F-110). `selection_clear` selects nothing.
+- **Chat** goes through `chat_send` with the message's text; the core adds the attached images and the selection (F-200). The answer comes once the message is in the conversation. The reply streams on the async runtime, apart from the command queue, so a rebuild never holds up a piece. Each piece goes out as an `agent:stream` event, `{turn, seq, text}`: `turn` is the reply's message id, and `seq` counts its pieces from 0. The reply's end comes as a patch. The reply starts in the same change that adds the message, so a stop or a project closing right after the message finds it. `chat_stop` stops the reply, keeps what it said and drops the provider's call (F-309). `chat_attach_image` opens the system's file picker over the window, and `chat_detach_image` takes an image off the next message. Connecting a model is a change of its own, so the window's first snapshot names the model.
 - **Reads** go through `read_call`, with the tool and its input. The core takes only a tool whose effect is `read`, checks it in the registry like any other call, and runs it on the committed model in its turn of the queue (AD-16). A tool whose executor is the geometry worker, such as `measure@1`, goes to the worker. A read changes nothing, so it is not journaled. The action log keeps it with its answer as a `read` event, and a replay compares the answer (F-213).
 - **Events** for pushes: `state:patch` (JSON diffs tagged with the revision), `agent:stream` (tokens and tool-call trace), `checks:update`, `lifecycle:update`. The UI drops a patch older than the revision it holds. If a revision is missing in between, it asks the core for a full snapshot.
 - **Meshes** through a custom scheme: `mesh://localhost/<handle>`, or `http://mesh.localhost/<handle>` on Windows. The core serves the file straight from the open project's `.cache/mesh/`, and looks up only a handle of 64 hex digits, so the scheme reads no other file. It reads on a pool of threads off the webview's, and refuses a file over 256 MiB, which no viewport could draw (NF-01). A handle names its content, so the answer may be kept for good. The reply lets only the app's own page read it the origin Tauri gives that page: `tauri://localhost`, or `http://tauri.localhost` on Windows, or the dev server in a dev build. No other page can read the project's meshes (F-810). Binary buffers load into Three.js without passing through JSON (AD-05). The content security policy lets the window fetch from the scheme.
@@ -643,6 +668,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 
 - **Feature properties.** Each feature carries its inputs as its add tool takes them, units in the names, and whether `set_feature` can change them. A changed field sends `set_feature` with that one field. A field of a group, such as a pattern's `linear.count`, sends its group with that one field changed, because `set` takes whole fields. Lists are shown, not edited.
 - **Selection.** The selection slice lists what the user selected, as the AI will get it (F-110): the part, the kind (`face`, `edge` or `part`) and the reference as tools take it (Appendix B, 5). A face is named by a name only it carries in its body. Without one, it is named by the name the fewest faces of its body carry, the first in name order on a tie, with `"expect": "all"`. An edge is named by the names of its two faces, and only when each face has a name of its own: an edge reference has no `expect` in the tool types (see "Open questions"), so the core refuses the pick with `edge_unnamed`. A part has no reference. The core owns the selection (AD-01). It keeps a reference while the model has its names, so an edit that keeps a name keeps the selection (F-106). A face whose name now names several faces, as after a cut splits it, is kept with `"expect": "all"`. An edge is kept while each name is carried by one face and the two faces still meet. The core drops a reference whose part is gone, or whose part was rebuilt without the name; a part that waits for its rebuild, or failed, keeps its selection. A project that closes or opens starts with none.
+- **Chat.** The chat slice lists the conversation's messages, the images attached to the next message, the reply under way and the connected model's name. A reply under way holds the text it had when the slice was sent. The window adds each piece that follows, in the order of `seq`. After a missed piece it adds no more, and shows the reply in full when it ends. Messages show as text, never as HTML (F-810).
 - **Meshes.** The meshes slice lists each part in the model's order with its state: `ready`, `building` while it waits for its rebuild (still with the meshes it had), or `failed`. Each body with a mesh gives its handle, its triangle count and the names of each face in the mesh's order. `error` says why a part failed or a body has no mesh.
 - **Sliders.** A parameter written as a plain number with a unit gets a slider. Its range is a view choice, not model data: from zero to twice the value, so it moves back to the middle after each commit.
 
@@ -662,6 +688,8 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - Four areas from section 7 of the spec: project tree, viewport, AI panel, issues and history.
 - Mode tabs: Design and Print prep in R1; Assemble arrives with R2, Analyze with R3. A mode changes the toolbar, the checks that run and what the side panels show, never the data. Its panels read the same stores as every other view.
 - The project tree with lifecycle status and the AI panel stay in every mode. When an AI turn shows a preview, the AI panel comes to the front (spec section 7).
+- The AI panel's message box sends with Enter and starts a new line with Shift+Enter. The current selection shows above the box and goes with the message; clearing the selection sends the message without it. While a reply streams, Stop takes the place of Send.
+- A failed command shows over the top of the viewport, so it never covers a side panel.
 - Every toolbar button and menu item is a registered action, so the Ctrl+K command palette lists them all (NF-20).
 - UI strings come from message files: English first, German from day one (NF-19). The window starts in the system language and theme. The status bar and the general settings switch the language; the general settings switch the theme.
 - First run follows section 7 of the spec: printer profile, model connection, a guided motor mount on default fits, then the fit coupon. Its 15-minute target is measured (NF-18, AC-16).
