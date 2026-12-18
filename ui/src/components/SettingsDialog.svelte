@@ -1,11 +1,11 @@
 <script lang="ts">
-  // Settings (spec section 7): AI providers, printers and calibration,
-  // materials, the component library, and privacy with the local-only switch
-  // and the connection log. Each section fills in with its own feature; until
-  // then it says what is missing.
+  // Settings (spec section 7): general, with the theme and the language; AI
+  // providers; printers and calibration; materials; the component library;
+  // privacy with the local-only switch and the connection log. Each section
+  // fills in with its own feature; until then it says what is missing.
   import { getContext } from 'svelte';
-  import { t } from '../lib/i18n/index.svelte';
-  import { SETTINGS_SECTIONS, type View } from '../lib/view.svelte';
+  import { LOCALES, t } from '../lib/i18n/index.svelte';
+  import { SETTINGS_SECTIONS, THEMES, type View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
@@ -28,7 +28,26 @@
       </nav>
       <section aria-labelledby="settings-section-title">
         <h3 id="settings-section-title">{t(`settings.${section}`)}</h3>
-        <p class="empty">{t(`settings.${section}.empty`)}</p>
+        {#if section === 'general'}
+          <div class="choice" role="group" aria-labelledby="settings-theme">
+            <span id="settings-theme">{t('settings.general.theme')}</span>
+            <div class="options">
+              {#each THEMES as theme (theme)}
+                <ActionButton id={`theme.${theme}`} variant="text" />
+              {/each}
+            </div>
+          </div>
+          <div class="choice" role="group" aria-labelledby="settings-language">
+            <span id="settings-language">{t('settings.general.language')}</span>
+            <div class="options">
+              {#each LOCALES as lang (lang)}
+                <ActionButton id={`language.${lang}`} variant="text" />
+              {/each}
+            </div>
+          </div>
+        {:else}
+          <p class="empty">{t(`settings.${section}.empty`)}</p>
+        {/if}
       </section>
     </div>
   </div>
@@ -91,5 +110,30 @@
   .empty {
     margin: 0;
     color: var(--muted);
+  }
+  .choice {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 8px 0;
+  }
+  .choice > span {
+    width: 120px;
+    color: var(--muted);
+  }
+  .options {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--sunken);
+  }
+  .options :global(.tb) {
+    color: var(--muted);
+  }
+  .options :global(.tb[aria-pressed='true']) {
+    color: var(--text);
+    background: var(--panel);
+    box-shadow: 0 1px 2px var(--shadow);
   }
 </style>

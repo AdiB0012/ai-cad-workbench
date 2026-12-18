@@ -22,7 +22,11 @@ describe('view state', () => {
 
   it('switches theme', () => {
     const view = new View('dark');
-    view.toggleTheme();
+    view.setTheme('light');
     expect(view.theme).toBe('light');
+    view.setTheme('dark');
+    expect(view.theme).toBe('dark');
+    view.setTheme('dark');
+    expect(view.theme).toBe('dark');
   });
 });

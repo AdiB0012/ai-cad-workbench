@@ -1,5 +1,6 @@
 // UI strings come from message files: English first, German from day one
-// (NF-19). Choosing the language in the UI follows with ACW-73.
+// (NF-19). The window starts in the system language; the status bar and the
+// general settings switch it (ACW-73).
 import de from './de.json';
 import en from './en.json';
 
@@ -20,6 +21,29 @@ export function locale(): Locale {
 /** Switches the UI language. */
 export function setLocale(next: Locale): void {
   current = next;
+}
+
+/**
+ * The language to start in: the first of the system's languages that the
+ * app has, else English (NF-19). Only the language counts, not the region:
+ * `de-AT` is German.
+ */
+export function systemLocale(languages: readonly string[] = systemLanguages()): Locale {
+  for (const tag of languages) {
+    const language = tag.toLowerCase().split('-')[0];
+    const match = LOCALES.find((l) => l === language);
+    if (match) {
+      return match;
+    }
+  }
+  return 'en';
+}
+
+function systemLanguages(): readonly string[] {
+  if (typeof navigator === 'undefined') {
+    return [];
+  }
+  return navigator.languages.length > 0 ? navigator.languages : [navigator.language];
 }
 
 /**

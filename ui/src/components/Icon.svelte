@@ -7,8 +7,6 @@
     panelRight: ['M9.5 2.5v11'],
     undo: ['M5.5 3.5 2.5 6.5l3 3', 'M2.5 6.5h7a4 4 0 0 1 0 8H8'],
     redo: ['M10.5 3.5l3 3-3 3', 'M13.5 6.5h-7a4 4 0 0 0 0 8H8'],
-    sun: ['M8 1.5V3M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1'],
-    moon: ['M13.5 9.6A5.6 5.6 0 1 1 6.4 2.5a4.5 4.5 0 0 0 7.1 7.1z'],
     chevronLeft: ['M10 4 6 8l4 4'],
     chevronRight: ['M6 4l4 4-4 4'],
     chevronUp: ['M4 10l4-4 4 4'],
@@ -22,7 +20,6 @@
 
   /** Circles as [cx, cy, r], for the icons that have them. */
   const CIRCLES: Partial<Record<keyof typeof PATHS, readonly (readonly [number, number, number])[]>> = {
-    sun: [[8, 8, 3]],
     settings: [
       [8, 4.5, 1.5],
       [10, 11.5, 1.5],

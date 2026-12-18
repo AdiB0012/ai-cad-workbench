@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.5, draft |
+| Document | Pflichtenheft, version 0.6, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.6
+
+Version 0.6 records the owner's request to move the theme switch into the settings.
+
+| Area | Change |
+| --- | --- |
+| User interface | The settings gain a general section, first in the list, with the theme and the language. The header has no theme switch; the status bar keeps a language switch (section 7, NF-19, ACW-73). |
 
 ### Changes in version 0.5
 
@@ -584,7 +592,7 @@ In the left panel, a mode puts its own items above the project tree: the skeleto
 
 ### Settings
 
-AI providers and routing; printers and calibration; materials; component library; privacy, with the local-only switch and the connection log.
+General, with the theme and the language (NF-19); AI providers and routing; printers and calibration; materials; component library; privacy, with the local-only switch and the connection log.
 
 ### First run
 

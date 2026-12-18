@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { Actions } from './actions';
 import { createMockCore } from './core/mock';
 import { CoreState } from './core-state.svelte';
+import { locale, setLocale } from './i18n/index.svelte';
 import { registerProjectActions } from './project-actions';
 import { registerShellActions } from './shell-actions';
 import { View } from './view.svelte';
@@ -43,12 +44,17 @@ describe('action registry', () => {
 });
 
 describe('shell actions', () => {
-  it('cover modes, panels, dialogs and theme', () => {
+  afterEach(() => setLocale('en'));
+
+  it('cover modes, panels, dialogs, theme and language', () => {
     const actions = new Actions();
     registerShellActions(actions, new View());
     expect(actions.all().map((a) => a.id)).toEqual([
       'checks.showChecks',
       'checks.showHistory',
+      'language.de',
+      'language.en',
+      'language.toggle',
       'mode.design',
       'mode.print',
       'palette.toggle',
@@ -64,12 +70,33 @@ describe('shell actions', () => {
       'settings.close',
       'settings.open',
       'settings.section.components',
+      'settings.section.general',
       'settings.section.materials',
       'settings.section.printers',
       'settings.section.privacy',
       'settings.section.providers',
-      'view.toggleTheme',
+      'theme.dark',
+      'theme.light',
     ]);
+  });
+
+  it('switch the language, and name the other one in the toggle (NF-19)', () => {
+    const actions = new Actions();
+    registerShellActions(actions, new View());
+    const toggle = actions.get('language.toggle');
+    expect(toggle.title?.()).toBe('language.toggle.toDe');
+    expect(actions.get('language.en').pressed?.()).toBe(true);
+
+    actions.run('language.toggle');
+    expect(locale()).toBe('de');
+    expect(toggle.title?.()).toBe('language.toggle.toEn');
+    expect(actions.get('language.de').pressed?.()).toBe(true);
+
+    actions.run('language.en');
+    expect(locale()).toBe('en');
+    actions.run('language.de');
+    actions.run('language.de');
+    expect(locale()).toBe('de');
   });
 
   it('give the modes the shortcuts of their tab positions', () => {
@@ -112,10 +139,14 @@ describe('shell actions', () => {
     actions.run('panel.project.expand');
     expect(view.panels.project).toBe('open');
 
-    expect(actions.get('view.toggleTheme').label()).toBe('theme.toDark');
-    actions.run('view.toggleTheme');
+    expect(actions.get('theme.light').pressed?.()).toBe(true);
+    actions.run('theme.dark');
     expect(view.theme).toBe('dark');
-    expect(actions.get('view.toggleTheme').label()).toBe('theme.toLight');
+    expect(actions.get('theme.dark').pressed?.()).toBe(true);
+    actions.run('theme.light');
+    expect(view.theme).toBe('light');
+    expect(actions.get('theme.light').pressed?.()).toBe(true);
+    expect(actions.get('theme.dark').pressed?.()).toBe(false);
   });
 });
 

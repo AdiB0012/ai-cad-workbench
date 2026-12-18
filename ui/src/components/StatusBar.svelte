@@ -3,6 +3,7 @@
   import type { AppInfo } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { failureMessage, t } from '../lib/i18n/index.svelte';
+  import ActionButton from './ActionButton.svelte';
 
   let { info }: { info: AppInfo | null } = $props();
   const core = getContext<CoreState>('core');
@@ -25,7 +26,7 @@
   <span class="live" role="status">{core.pending > 0 ? t('status.working') : ''}</span>
   <span class="fill"></span>
   <span>{t('status.units')}</span>
-  <span>{t('status.language')}</span>
+  <span class="language"><ActionButton id="language.toggle" variant="text" /></span>
   {#if info}<span class="num">{t('status.version', { version: info.version })}</span>{/if}
 </footer>
 
@@ -48,6 +49,13 @@
   }
   .bad {
     color: var(--bad);
+  }
+  .language :global(.tb) {
+    /* 18 px high, so the 28 px bar keeps its height. */
+    padding: 0 6px;
+    line-height: 18px;
+    font-size: 12px;
+    color: var(--muted);
   }
   /* An empty live region takes no gap in the row. */
   .live:empty {

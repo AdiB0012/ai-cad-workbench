@@ -59,15 +59,28 @@ test('panels hide, minimize and expand', async ({ page }) => {
   await expect(page.getByText('No history yet.')).toBeVisible();
 });
 
-test('theme switches between light and dark', async ({ page }) => {
+test('the theme is chosen in the general settings', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await open(page);
   const app = page.locator('.app');
   await expect(app).toHaveAttribute('data-theme', 'light');
-  await page.getByRole('button', { name: 'Switch to dark theme' }).click();
+  // The header has no theme switch.
+  await expect(page.getByRole('banner').getByRole('button', { name: /theme/ })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  // The settings open at their first section, General.
+  await expect(dialog.getByRole('heading', { level: 3 })).toHaveText('General');
+  const theme = dialog.getByRole('group', { name: 'Theme' });
+  await expect(theme.getByRole('button')).toHaveText(['Light', 'Dark']);
+  await expect(theme.getByRole('button', { name: 'Light' })).toHaveAttribute('aria-pressed', 'true');
+
+  await theme.getByRole('button', { name: 'Dark' }).click();
   await expect(app).toHaveAttribute('data-theme', 'dark');
   await expect(app).toHaveCSS('background-color', 'rgb(12, 12, 13)');
-  await page.getByRole('button', { name: 'Switch to light theme' }).click();
+  await expect(theme.getByRole('button', { name: 'Dark' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(theme.getByRole('button', { name: 'Light' })).toHaveAttribute('aria-pressed', 'false');
+  await theme.getByRole('button', { name: 'Light' }).click();
   await expect(app).toHaveAttribute('data-theme', 'light');
 });
 
