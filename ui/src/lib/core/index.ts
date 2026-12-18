@@ -3,7 +3,7 @@ import { createMockCore, type MockCore } from './mock';
 import { tauriCore } from './tauri';
 import type { Core } from './types';
 
-export type { AppInfo, Core } from './types';
+export type * from './types';
 
 declare global {
   interface Window {

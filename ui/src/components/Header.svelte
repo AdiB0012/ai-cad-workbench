@@ -3,16 +3,25 @@
   import { t } from '../lib/i18n/index.svelte';
   import { availableModes } from '../lib/modes';
   import ActionButton from './ActionButton.svelte';
+  import type { CoreState } from '../lib/core-state.svelte';
   import type { View } from '../lib/view.svelte';
   import Icon from './Icon.svelte';
 
   const view = getContext<View>('view');
+  const core = getContext<CoreState>('core');
 </script>
 
 <header class="header">
   <div class="start">
     <span class="logo" role="img" aria-label={t('app.name')}><Icon name="cube" /></span>
-    <span class="project">{t('header.noProject')}</span>
+    {#if core.project}
+      <span class="project open" title={core.project.folder}>{core.project.name}</span>
+      {#if !core.project.saved}
+        <span class="unsaved" role="img" aria-label={t('header.unsaved')} title={t('header.unsaved')}></span>
+      {/if}
+    {:else}
+      <span class="project">{t('header.noProject')}</span>
+    {/if}
   </div>
   <nav class="modes" aria-label={t('mode.label')}>
     {#each availableModes() as mode (mode.id)}
@@ -66,6 +75,17 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .project.open {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .unsaved {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--warn);
+    flex: none;
   }
   .modes {
     display: flex;

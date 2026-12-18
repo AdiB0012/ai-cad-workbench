@@ -43,3 +43,4 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 - Building `acw-app` on Linux needs the WebKitGTK packages listed in `.github/workflows/ci.yml`. Use `xvfb-run` to start it without a display.
 - In a cloud container, Playwright uses the preinstalled browser: `ACW_CHROMIUM=/opt/pw-browsers/chromium npm run test:ui`.
 - `acw-app --smoke` starts the app, prints the start time and exits. The exit codes are in `crates/acw-app/src/startup.rs`.
+- Driving the real app under Xvfb: without a window manager, keys sent with `xdotool` do not reach the window, so click instead. The folder picker starts at Home: start the app with `HOME` set to a scratch folder and pick by clicking.

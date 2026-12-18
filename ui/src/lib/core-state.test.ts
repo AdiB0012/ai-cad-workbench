@@ -1,0 +1,155 @@
+import { describe, expect, it } from 'vitest';
+import { createMockCore } from './core/mock';
+import type { CommandName, Core, Patch, Slices, Snapshot } from './core/types';
+import { CoreState } from './core-state.svelte';
+
+const EMPTY: Slices = { project: null, parts: [], parameters: [], history: { undo: [], redo: [] }, recovery: null };
+
+function project(name: string, revision = 0): Slices['project'] {
+  return { name, folder: `/projects/${name}`, revision, saved: true };
+}
+
+/** A core whose snapshots and patches the test hands out. */
+function scriptedCore(snapshots: Snapshot[]) {
+  let handler: ((patch: Patch) => void) | null = null;
+  const asked: CommandName[] = [];
+  // While set, the next snapshot answer waits for it.
+  let gate: Promise<void> | null = null;
+  const core: Core = {
+    async invoke(command) {
+      asked.push(command);
+      if (command !== 'project_snapshot') {
+        throw new Error(`unexpected ${command}`);
+      }
+      if (gate) await gate;
+      const next = snapshots.shift();
+      if (!next) throw new Error('no snapshot left');
+      return next as never;
+    },
+    listen(_event, h) {
+      handler = h as (patch: Patch) => void;
+      return Promise.resolve(() => (handler = null));
+    },
+  };
+  return {
+    core,
+    asked,
+    send: (patch: Patch) => handler?.(patch),
+    hold: () => {
+      let open = () => {};
+      gate = new Promise<void>((resolve) => (open = resolve));
+      return () => {
+        gate = null;
+        open();
+      };
+    },
+  };
+}
+
+describe('core state', () => {
+  it('starts from a snapshot and takes the patches that follow it', async () => {
+    const { core, asked, send } = scriptedCore([{ revision: 3, slices: { ...EMPTY, project: project('gearbox') } }]);
+    const state = new CoreState(core);
+    await state.start();
+    expect(state.revision).toBe(3);
+    expect(state.project?.name).toBe('gearbox');
+
+    send({ base: 3, revision: 4, set: { history: { undo: ['Set base_t'], redo: [] } } });
+    expect(state.revision).toBe(4);
+    expect(state.history.undo).toEqual(['Set base_t']);
+    // Only the slices in the patch change.
+    expect(state.project?.name).toBe('gearbox');
+    expect(asked).toEqual(['project_snapshot']);
+  });
+
+  it('drops a patch it already holds', async () => {
+    const { core, asked, send } = scriptedCore([{ revision: 2, slices: { ...EMPTY, project: project('gearbox') } }]);
+    const state = new CoreState(core);
+    await state.start();
+    send({ base: 1, revision: 2, set: { project: project('old') } });
+    send({ base: 0, revision: 1, set: { project: null } });
+    expect(state.project?.name).toBe('gearbox');
+    expect(asked).toEqual(['project_snapshot']);
+  });
+
+  it('asks for a snapshot when a revision is missing', async () => {
+    const { core, asked, send } = scriptedCore([
+      { revision: 0, slices: EMPTY },
+      { revision: 7, slices: { ...EMPTY, project: project('chassis', 5) } },
+    ]);
+    const state = new CoreState(core);
+    await state.start();
+    send({ base: 6, revision: 7, set: { project: project('chassis', 5) } });
+    await expect.poll(() => state.revision).toBe(7);
+    expect(state.project?.name).toBe('chassis');
+    expect(asked).toEqual(['project_snapshot', 'project_snapshot']);
+  });
+
+  it('asks again when a newer patch overtakes the snapshot', async () => {
+    const { core, asked, send, hold } = scriptedCore([
+      { revision: 0, slices: EMPTY },
+      { revision: 5, slices: { ...EMPTY, project: project('a') } },
+      { revision: 6, slices: { ...EMPTY, project: project('b') } },
+    ]);
+    const state = new CoreState(core);
+    await state.start();
+    const release = hold();
+    send({ base: 4, revision: 5, set: { project: project('a') } });
+    // Revision 6 comes while the snapshot is under way and cannot follow 0.
+    send({ base: 5, revision: 6, set: { project: project('b') } });
+    release();
+    await expect.poll(() => state.revision).toBe(6);
+    expect(state.project?.name).toBe('b');
+    expect(asked).toEqual(['project_snapshot', 'project_snapshot', 'project_snapshot']);
+  });
+
+  it('shows a failed command and clears it when the next one works', async () => {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    await state.start();
+    expect(await state.run('project_open', { folder: '/nowhere' })).toBe(false);
+    expect(state.failure).toEqual({ code: 'not_a_project', detail: '/nowhere holds no project' });
+    expect(state.pending).toBe(0);
+
+    expect(await state.run('project_open', { folder: '/projects/gearbox' })).toBe(true);
+    expect(state.failure).toBeNull();
+    expect(state.project?.name).toBe('gearbox');
+  });
+
+  it('names an error that is no failure of the core as unknown', async () => {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    expect(await state.run('no_such_command' as CommandName)).toBe(false);
+    expect(state.failure?.code).toBe('unknown');
+    state.dismissFailure();
+    expect(state.failure).toBeNull();
+  });
+
+  it('counts commands under way, so the window can say it is busy (NF-05)', async () => {
+    const core = createMockCore();
+    core.slow('project_open', 30);
+    const state = new CoreState(core);
+    await state.start();
+    const opening = state.run('project_open', { folder: '/projects/gearbox' });
+    expect(state.pending).toBe(1);
+    await opening;
+    expect(state.pending).toBe(0);
+  });
+
+  it('opens nothing when the folder picker is cancelled', async () => {
+    const core = createMockCore();
+    core.slow('project_pick_folder', 20);
+    const state = new CoreState(core);
+    await state.start();
+    const picking = state.pickAnd('project_open', 'Choose');
+    // The user picks; the core is not busy.
+    expect(state.pending).toBe(0);
+    expect(await picking).toBe(false);
+    expect(core.calls.map((c) => c.command)).toEqual(['project_snapshot', 'project_pick_folder']);
+    expect(state.failure).toBeNull();
+
+    core.pickFolder('/projects/gearbox');
+    expect(await state.pickAnd('project_open', 'Choose')).toBe(true);
+    expect(core.calls.at(-1)).toEqual({ command: 'project_open', args: { folder: '/projects/gearbox' } });
+  });
+});

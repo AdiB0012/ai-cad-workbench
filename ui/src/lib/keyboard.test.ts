@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { Actions } from './actions';
+import { createMockCore } from './core/mock';
+import { CoreState } from './core-state.svelte';
 import { runShortcut } from './keyboard';
+import { registerProjectActions } from './project-actions';
 import { registerShellActions } from './shell-actions';
 import type { KeyPress } from './shortcuts';
 import { View } from './view.svelte';
@@ -17,6 +20,7 @@ function shell(): { actions: Actions; view: View } {
   const actions = new Actions();
   const view = new View();
   registerShellActions(actions, view);
+  registerProjectActions(actions, new CoreState(createMockCore()));
   return { actions, view };
 }
 

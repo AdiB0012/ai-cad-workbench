@@ -1,12 +1,21 @@
 <script lang="ts">
+  import { getContext } from 'svelte';
   import type { AppInfo } from '../lib/core';
+  import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
 
   let { info }: { info: AppInfo | null } = $props();
+  const core = getContext<CoreState>('core');
 </script>
 
 <footer class="status" aria-label={t('status.label')}>
-  <span>{t('status.noProject')}</span>
+  {#if core.project}
+    <span>{core.project.name}</span>
+    <span>{core.project.saved ? t('status.saved') : t('status.unsaved')}</span>
+  {:else}
+    <span>{t('status.noProject')}</span>
+  {/if}
+  {#if core.pending > 0}<span role="status">{t('status.working')}</span>{/if}
   <span class="fill"></span>
   <span>{t('status.units')}</span>
   <span>{t('status.language')}</span>

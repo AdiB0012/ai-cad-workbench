@@ -1,5 +1,6 @@
-// What the core answers through Tauri `invoke`. Every name and shape here
-// mirrors crates/acw-app/src/commands.rs.
+// What the core answers through Tauri `invoke`, and the events it sends.
+// Every name and shape here mirrors crates/acw-app/src/commands.rs and
+// crates/acw-app/src/workbench.rs.
 
 /** `app_info`: name, version and platform of the running app. */
 export interface AppInfo {
@@ -12,15 +13,117 @@ export interface AppInfo {
   start_ms: number | null;
 }
 
+/** The open project. */
+export interface ProjectInfo {
+  name: string;
+  /** The project folder. */
+  folder: string;
+  /** The model's revision: what undo, redo and edits are based on. */
+  revision: number;
+  /** True when the files hold every committed edit. */
+  saved: boolean;
+}
+
+export interface FeatureView {
+  id: string;
+  /** The feature type from the feature graph, such as `extrude`. */
+  kind: string;
+}
+
+export interface PartView {
+  id: string;
+  features: FeatureView[];
+}
+
+export interface ParameterView {
+  name: string;
+  /** The expression as written (F-102). */
+  expression: string;
+  /** The value with its unit, when the expression evaluates. */
+  value: string | null;
+  /** Why it does not evaluate. */
+  error: string | null;
+}
+
+export interface History {
+  /** What undo would take back, newest first. */
+  undo: string[];
+  /** What redo would make again, next first. */
+  redo: string[];
+}
+
+/** A crash's edits, waiting for the user (F-115). */
+export interface RecoveryView {
+  name: string;
+  folder: string;
+  /** The edits the files may not hold, oldest first. */
+  edits: string[];
+  /** The journal had a broken line: the edits after it are lost. */
+  damaged: boolean;
+  /** False after a cut-off save, when only restoring makes the files whole. */
+  can_discard: boolean;
+}
+
+/** What the window shows. Each slice has its own store in the UI. */
+export interface Slices {
+  project: ProjectInfo | null;
+  parts: PartView[];
+  parameters: ParameterView[];
+  history: History;
+  recovery: RecoveryView | null;
+}
+
+export type SliceName = keyof Slices;
+
+/** Everything the window shows, at one revision. */
+export interface Snapshot {
+  revision: number;
+  slices: Slices;
+}
+
+/** `state:patch`: the slices that changed from `base` to `revision`. */
+export interface Patch {
+  base: number;
+  revision: number;
+  set: Partial<Slices>;
+}
+
+/** Why a command did not work. `code` picks the message the UI shows. */
+export interface Failure {
+  code: string;
+  /** The core's own wording, such as a path. */
+  detail: string;
+}
+
+type NoArgs = Record<string, never>;
+
 /** Every command, with its arguments and result. */
 export interface Commands {
-  app_info: { args: Record<string, never>; result: AppInfo };
-  ui_ready: { args: Record<string, never>; result: number };
+  app_info: { args: NoArgs; result: AppInfo };
+  ui_ready: { args: NoArgs; result: number };
+  project_snapshot: { args: NoArgs; result: Snapshot };
+  /** The system's folder picker; `null` when the user cancels. */
+  project_pick_folder: { args: { title: string }; result: string | null };
+  project_create: { args: { folder: string }; result: null };
+  project_open: { args: { folder: string }; result: null };
+  project_recover: { args: { restore: boolean }; result: null };
+  project_close: { args: NoArgs; result: null };
+  edit_undo: { args: { based_on: number }; result: null };
+  edit_redo: { args: { based_on: number }; result: null };
 }
 
 export type CommandName = keyof Commands;
 
+/** Every event the core sends, with its payload. */
+export interface Events {
+  'state:patch': Patch;
+}
+
+export type EventName = keyof Events;
+
 /** The UI's only way to the core (docs/architecture.md, "Talking to the core"). */
 export interface Core {
   invoke<C extends CommandName>(command: C, args?: Commands[C]['args']): Promise<Commands[C]['result']>;
+  /** Calls `handler` for each event; resolves to a function that stops it. */
+  listen<E extends EventName>(event: E, handler: (payload: Events[E]) => void): Promise<() => void>;
 }
