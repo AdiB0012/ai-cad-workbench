@@ -10,11 +10,17 @@ MODE:
 - loads: the kernel is `loading` for two answers, then `ready`.
 - fails: `loading` once, then `failed` with a reason.
 - slow: like `loads`, but the second answer comes after 300 ms.
+
+In every mode, `rebuild_part` replays nothing but answers as the worker
+does: it dies without an answer at a feature named `boom`, as the kernel
+can crash, and stops at a feature named `bad` with the error the worker
+sends for a kernel failure. Otherwise it describes an empty body.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from typing import Any, BinaryIO
@@ -56,6 +62,24 @@ def kernel(mode: str, answer: int) -> dict[str, str]:
     return {"kernel": "ready"}
 
 
+def rebuild(message: dict[str, Any]) -> dict[str, Any]:
+    """The answer to `rebuild_part`, or no answer at all."""
+    params = message["params"]
+    made = []
+    for feature in params["features"]:
+        if feature["id"] == "boom":
+            os._exit(3)
+        if feature["id"] == "bad":
+            return {"jsonrpc": "2.0", "id": message["id"],
+                    "error": {"code": -32000, "message": "KERNEL_FAILED in feature 'bad'",
+                              "data": {"code": "KERNEL_FAILED", "feature": "bad",
+                                       "message": "the fillet failed in the kernel",
+                                       "reference": "plate.end"}}}
+        made.append({"id": feature["id"], "faces_made": []})
+    return {"jsonrpc": "2.0", "id": message["id"],
+            "result": {"part": params["part"], "bodies": {}, "features": made}}
+
+
 def main() -> int:
     mode = sys.argv[1]
     inp, out = sys.stdin.buffer, sys.stdout.buffer
@@ -64,6 +88,9 @@ def main() -> int:
         if message["method"] == "shutdown":
             write(out, {"jsonrpc": "2.0", "id": message["id"], "result": {}})
             return 0
+        if message["method"] == "rebuild_part":
+            write(out, rebuild(message))
+            continue
         if message["method"] != "health":
             write(out, {"jsonrpc": "2.0", "id": message["id"],
                         "error": {"code": -32601, "message": "method not found"}})

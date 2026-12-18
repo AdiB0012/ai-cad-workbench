@@ -9,7 +9,7 @@ use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Journal, JournalEntry, ProjectState, Source, Transactions};
 use acw_tools::{
     Actor, CommandPath, Context, CoreExecutor, ErrorCode, Event, MemoryLog, Phase, Registry,
-    Request, Sinks,
+    Request, Sinks, Unchecked,
 };
 use serde_json::{Value, json};
 
@@ -48,6 +48,7 @@ fn motor_mount() -> CommandPath {
     CommandPath::new(
         Registry::new(),
         Box::new(CoreExecutor),
+        Box::new(Unchecked),
         Transactions::new(state, 128),
     )
 }
@@ -373,6 +374,7 @@ fn the_summary_warns_about_broken_parameters() {
     let mut path = CommandPath::new(
         Registry::new(),
         Box::new(CoreExecutor),
+        Box::new(Unchecked),
         Transactions::new(state, 1),
     );
     let mut log = MemoryLog::default();

@@ -13,9 +13,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use acw_store::{Opened, Opening, Project, Recovery, Session};
-use acw_tools::{Actor, CommandPath, CoreExecutor, FileActionLog, Registry, Sinks};
+use acw_tools::{
+    Actor, CommandPath, CoreExecutor, FileActionLog, Geometry, NoWorker, Registry, Sinks,
+};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -153,11 +156,16 @@ struct Open {
 }
 
 impl Open {
-    fn new(opened: Opened, at: &str) -> Self {
+    fn new(opened: Opened, at: &str, geometry: Box<dyn Geometry + Send>) -> Self {
         // One action log per session, named after the time it started.
         let log = FileActionLog::create(opened.session.project().root(), &at.replace(':', "-"));
         Self {
-            path: CommandPath::new(Registry::new(), Box::new(CoreExecutor), opened.transactions),
+            path: CommandPath::new(
+                Registry::new(),
+                Box::new(CoreExecutor),
+                geometry,
+                opened.transactions,
+            ),
             session: opened.session,
             log,
         }
@@ -175,6 +183,9 @@ enum Phase {
     Open(Box<Open>),
 }
 
+/// Makes the geometry each opened project rebuilds its parts with.
+pub type MakeGeometry = Arc<dyn Fn() -> Box<dyn Geometry + Send> + Send + Sync>;
+
 /// The window's view of the core: at most one project at a time.
 pub struct Workbench {
     phase: Phase,
@@ -182,6 +193,7 @@ pub struct Workbench {
     shown: Slices,
     /// Why the last save of the open project did not work.
     save_error: Option<Failure>,
+    geometry: MakeGeometry,
 }
 
 impl Default for Workbench {
@@ -191,13 +203,21 @@ impl Default for Workbench {
 }
 
 impl Workbench {
+    /// A workbench without a geometry worker: no part can change until
+    /// [`Workbench::set_geometry`] gives it one (F-104).
     pub fn new() -> Self {
         Self {
             phase: Phase::Closed,
             revision: 0,
             shown: Slices::default(),
             save_error: None,
+            geometry: Arc::new(|| Box::new(NoWorker)),
         }
+    }
+
+    /// The geometry for projects opened from now on.
+    pub fn set_geometry(&mut self, geometry: MakeGeometry) {
+        self.geometry = geometry;
     }
 
     /// The revision of what the window shows now.
@@ -245,7 +265,9 @@ impl Workbench {
     fn set_opening(&mut self, opening: Opening, at: &str) {
         self.save_error = None;
         self.phase = match opening {
-            Opening::Ready(opened) => Phase::Open(Box::new(Open::new(opened, at))),
+            Opening::Ready(opened) => {
+                Phase::Open(Box::new(Open::new(opened, at, (self.geometry)())))
+            }
             Opening::Recover(recovery) => Phase::Recovering(Box::new(recovery)),
         };
     }

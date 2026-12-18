@@ -194,6 +194,19 @@ jobs:
             echo "| .deb, warm check | \`$deb_warm\` |"
             echo "| AppImage check | \`$appimage_check\` |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      # F-104, NF-02: the 50-feature golden part rebuilds through the core and
+      # the staged worker within 2 s, and an edit that breaks it is refused at
+      # its feature. The time goes to the run's summary.
+      - name: Rebuild through the core (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        timeout-minutes: 20
+        env:
+          ACW_PYTHON: ${{ github.workspace }}/target/python-runtime/python/bin/python3
+        run: |
+          set -eu -o pipefail
+          cargo test -p acw-app --test rebuild --locked -- --ignored --nocapture 2>&1 | tee rebuild.log
+          { echo "### Rebuild through the core (Linux)"; echo; grep "^NF-02" rebuild.log; } >> "$GITHUB_STEP_SUMMARY"
       - name: Install and start (Windows)
         if: runner.os == 'Windows'
         shell: bash

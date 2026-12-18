@@ -31,8 +31,9 @@ tauri = { version = "2.13.1", features = [] }
 tauri-plugin-dialog = "2.9.0"
 # Already in the tree through acw-workers and Tauri; the geometry check
 # waits between health calls.
-tokio = { version = "1.54.2", features = ["time"] }
+tokio = { version = "1.54.2", features = ["rt", "time"] }
 
 [dev-dependencies]
+acw-core = { path = "../acw-core" }
 tauri = { version = "2.13.1", features = ["test"] }
 tempfile = "3.27.0"

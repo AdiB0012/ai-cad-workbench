@@ -11,7 +11,7 @@ use acw_core::{ChangeSet, ProjectState, Transactions};
 use acw_tools::log::{REDACTED, export, from_lines, to_line};
 use acw_tools::{
     ActionLog, Actor, CommandPath, Context, CoreExecutor, Event, FileActionLog, MemoryLog, Phase,
-    Registry, ReplayPolicy, Request, Sinks,
+    Registry, ReplayPolicy, Request, Sinks, Unchecked,
 };
 use serde_json::{Value, json};
 
@@ -44,6 +44,7 @@ fn start() -> CommandPath {
     CommandPath::new(
         Registry::new(),
         Box::new(CoreExecutor),
+        Box::new(Unchecked),
         Transactions::new(state, 128),
     )
 }
