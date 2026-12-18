@@ -3,6 +3,7 @@
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { t } from '../lib/i18n/index.svelte';
+  import { ariaShortcut, shortcutText } from '../lib/shortcuts';
 
   let {
     id,
@@ -22,6 +23,11 @@
   const actions = getContext<Actions>('actions');
   const action = $derived(actions.get(id));
   const label = $derived(t(action.label()));
+  // The tooltip says what the action does and names its shortcut.
+  const tooltip = $derived.by(() => {
+    const title = t((action.title ?? action.label)());
+    return action.shortcut ? t('shortcut.hint', { title, shortcut: shortcutText(action.shortcut, t) }) : title;
+  });
   const enabled = $derived(action.enabled?.() ?? true);
   const pressed = $derived(action.pressed?.());
 </script>
@@ -32,7 +38,8 @@
   data-action={id}
   {role}
   aria-label={variant === 'icon' ? label : undefined}
-  title={variant === 'icon' ? label : undefined}
+  title={tooltip}
+  aria-keyshortcuts={action.shortcut ? ariaShortcut(action.shortcut) : undefined}
   aria-pressed={role === 'tab' ? undefined : pressed}
   aria-selected={role === 'tab' ? (pressed ?? false) : undefined}
   disabled={!enabled}

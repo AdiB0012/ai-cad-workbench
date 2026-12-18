@@ -15,7 +15,20 @@
     chevronDown: ['M4 6l4 4 4-4'],
     chat: ['M2.5 3.5h11v7.5h-6L4.5 13.5V11h-2z'],
     fit: ['M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5'],
+    settings: ['M2.5 4.5h4M9.5 4.5h4M2.5 11.5h6M11.5 11.5h2'],
+    close: ['M4 4l8 8M12 4l-8 8'],
+    search: ['M10.2 10.2 13.5 13.5'],
   } as const;
+
+  /** Circles as [cx, cy, r], for the icons that have them. */
+  const CIRCLES: Partial<Record<keyof typeof PATHS, readonly (readonly [number, number, number])[]>> = {
+    sun: [[8, 8, 3]],
+    settings: [
+      [8, 4.5, 1.5],
+      [10, 11.5, 1.5],
+    ],
+    search: [[7, 7, 4.5]],
+  };
 
   export type IconName = keyof typeof PATHS;
 </script>
@@ -37,7 +50,7 @@
   aria-hidden="true"
 >
   {#if framed}<rect x="2" y="2.5" width="12" height="11" rx="2" />{/if}
-  {#if name === 'sun'}<circle cx="8" cy="8" r="3" />{/if}
+  {#each CIRCLES[name] ?? [] as [cx, cy, r] (`${cx},${cy}`)}<circle {cx} {cy} {r} />{/each}
   {#each PATHS[name] as d (d)}<path {d} />{/each}
 </svg>
 

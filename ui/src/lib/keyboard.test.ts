@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { Actions } from './actions';
+import { runShortcut } from './keyboard';
+import { registerShellActions } from './shell-actions';
+import type { KeyPress } from './shortcuts';
+import { View } from './view.svelte';
+
+function press(key: string, mods: Partial<Omit<KeyPress, 'key'>> = {}): KeyPress {
+  return { key, code: '', ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods };
+}
+
+const ctrl = { ctrlKey: true };
+const window = { inTextField: false };
+const field = { inTextField: true };
+
+function shell(): { actions: Actions; view: View } {
+  const actions = new Actions();
+  const view = new View();
+  registerShellActions(actions, view);
+  return { actions, view };
+}
+
+describe('window shortcuts', () => {
+  it('run their action', () => {
+    const { actions, view } = shell();
+    expect(runShortcut(press('b', ctrl), window, actions, view)).toBe(true);
+    expect(view.panels.project).toBe('hidden');
+    expect(runShortcut(press('2', ctrl), window, actions, view)).toBe(true);
+    expect(view.mode).toBe('print');
+    expect(runShortcut(press(',', ctrl), window, actions, view)).toBe(true);
+    expect(view.dialog).toBe('settings');
+  });
+
+  it('leave unknown keys to the webview', () => {
+    const { actions, view } = shell();
+    expect(runShortcut(press('q', ctrl), window, actions, view)).toBe(false);
+    expect(runShortcut(press('Shift', { shiftKey: true }), window, actions, view)).toBe(false);
+  });
+
+  it('use the press of a disabled action, so it does not reach the webview', () => {
+    const { actions, view } = shell();
+    expect(actions.isEnabled('edit.undo')).toBe(false);
+    expect(runShortcut(press('z', ctrl), window, actions, view)).toBe(true);
+  });
+
+  it('leave text editing keys to a text field, but not window keys', () => {
+    const { actions, view } = shell();
+    let undone = 0;
+    actions.register({ id: 'test.letter', label: () => 'viewport.fit', shortcut: 'F', run: () => undone++ });
+    expect(runShortcut(press('z', ctrl), field, actions, view)).toBe(false);
+    expect(runShortcut(press('f'), field, actions, view)).toBe(false);
+    expect(undone).toBe(0);
+    expect(runShortcut(press('f'), window, actions, view)).toBe(true);
+    expect(undone).toBe(1);
+    expect(runShortcut(press('k', ctrl), field, actions, view)).toBe(true);
+    expect(view.dialog).toBe('palette');
+  });
+
+  it('stop while a dialog is open, except the palette key that closes the palette', () => {
+    const { actions, view } = shell();
+    runShortcut(press('k', ctrl), window, actions, view);
+    expect(view.dialog).toBe('palette');
+    expect(runShortcut(press('b', ctrl), field, actions, view)).toBe(false);
+    expect(view.panels.project).toBe('open');
+    expect(runShortcut(press('k', ctrl), field, actions, view)).toBe(true);
+    expect(view.dialog).toBeNull();
+
+    view.openSettings();
+    expect(runShortcut(press('k', ctrl), window, actions, view)).toBe(false);
+    expect(view.dialog).toBe('settings');
+  });
+});

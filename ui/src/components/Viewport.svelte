@@ -49,6 +49,7 @@
     const unregister = actions.register({
       id: 'viewport.fit',
       label: () => 'viewport.fit',
+      shortcut: 'F',
       run: () => current.fitView(),
     });
     const observer = new ResizeObserver(([entry]) => {

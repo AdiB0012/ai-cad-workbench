@@ -1,24 +1,7 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { open } from './app';
 
 // The app shell against the mocked core (docs/architecture.md, "Tests").
-
-async function open(page: Page) {
-  const outside: string[] = [];
-  const errors: string[] = [];
-  page.on('request', (request) => {
-    const url = new URL(request.url());
-    if (url.origin !== 'http://localhost:4173' && url.protocol !== 'data:' && url.protocol !== 'blob:') {
-      outside.push(request.url());
-    }
-  });
-  page.on('console', (message) => {
-    if (message.type() === 'error') errors.push(message.text());
-  });
-  page.on('pageerror', (error) => errors.push(error.message));
-  await page.goto('/');
-  await expect(page.getByRole('navigation', { name: 'Mode' })).toBeVisible();
-  return { outside, errors };
-}
 
 test('shows the four areas and reports ready once', async ({ page }) => {
   const { outside, errors } = await open(page);

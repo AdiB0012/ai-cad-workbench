@@ -7,6 +7,12 @@ export type PanelState = 'open' | 'minimized' | 'hidden';
 export type PanelId = 'project' | 'assistant' | 'checks';
 export type Theme = 'light' | 'dark';
 export type BottomTab = 'checks' | 'history';
+/** A modal dialog over the window. One at a time. */
+export type Dialog = 'palette' | 'settings';
+
+/** The sections of the settings dialog (spec section 7, "Settings"). */
+export const SETTINGS_SECTIONS = ['providers', 'printers', 'materials', 'components', 'privacy'] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export class View {
   mode = $state<ModeId>('design');
@@ -17,6 +23,8 @@ export class View {
     assistant: 'open',
     checks: 'open',
   });
+  dialog = $state<Dialog | null>(null);
+  settingsSection = $state<SettingsSection>('providers');
 
   constructor(theme: Theme = 'light') {
     this.theme = theme;
@@ -33,6 +41,23 @@ export class View {
 
   expand(panel: PanelId): void {
     this.panels[panel] = 'open';
+  }
+
+  /** Opens the settings dialog, at `section` if given. */
+  openSettings(section?: SettingsSection): void {
+    if (section) {
+      this.settingsSection = section;
+    }
+    this.dialog = 'settings';
+  }
+
+  /** Opens the command palette, or closes it when it is open. */
+  togglePalette(): void {
+    this.dialog = this.dialog === 'palette' ? null : 'palette';
+  }
+
+  closeDialog(): void {
+    this.dialog = null;
   }
 
   toggleTheme(): void {

@@ -1,0 +1,55 @@
+// The window's key handler: a shortcut runs its registered action (spec
+// section 7, key interactions).
+import type { Actions } from './actions';
+import { belongsToTextField, shortcutOf, type KeyPress } from './shortcuts';
+import type { View } from './view.svelte';
+
+/** Where a key press lands: whether the focus is in a field that takes text. */
+export interface KeyTarget {
+  inTextField: boolean;
+}
+
+/** Whether `target` takes typed text: a text input, a text area or editable content. */
+export function isTextField(target: EventTarget | null): boolean {
+  if (typeof HTMLElement === 'undefined' || !(target instanceof HTMLElement)) {
+    return false;
+  }
+  if (target.isContentEditable || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
+    return true;
+  }
+  if (target instanceof HTMLInputElement) {
+    return !['button', 'checkbox', 'radio', 'range', 'reset', 'submit', 'color', 'file', 'image'].includes(
+      target.type,
+    );
+  }
+  return false;
+}
+
+/**
+ * Runs the action that `press` is the shortcut of. Returns whether the key
+ * press was used, so the caller can stop the webview's own handling.
+ *
+ * - In a text field, the keys that edit text stay with the field.
+ * - While a dialog is open, the window behind it takes no shortcuts. Only
+ *   the palette's own shortcut still works, to close it again.
+ * - A disabled action uses the press too: Ctrl+Z with nothing to undo must
+ *   not fall through to the webview.
+ */
+export function runShortcut(press: KeyPress, target: KeyTarget, actions: Actions, view: View): boolean {
+  const shortcut = shortcutOf(press);
+  if (shortcut === null) {
+    return false;
+  }
+  const action = actions.forShortcut(shortcut);
+  if (!action) {
+    return false;
+  }
+  if (target.inTextField && belongsToTextField(shortcut)) {
+    return false;
+  }
+  if (view.dialog !== null && !(view.dialog === 'palette' && action.id === 'palette.toggle')) {
+    return false;
+  }
+  actions.run(action.id);
+  return true;
+}
