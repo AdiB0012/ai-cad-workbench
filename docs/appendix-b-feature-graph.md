@@ -20,8 +20,7 @@ From R1, the schema in `schemas/` is generated from the Rust definition, and it 
 
 | Area | Change |
 | --- | --- |
-| 4.3 | A chamfer's `distance` lies on the edge's first face and `distance2` on its second. A fillet or chamfer follows the tangent chain of each named edge. A shell opens one or more faces. |
-| 8 | New open point 7: which faces keep their names in an outward shell. |
+| 4.3 | A chamfer's `distance` lies on the edge's first face and `distance2` on its second. A fillet or chamfer follows the tangent chain of each named edge. A shell opens one or more faces, and its names stay on the outside of the part in both directions (owner decision, ACW-24). |
 
 ### Changes in version 0.2
 
@@ -141,7 +140,7 @@ A profile feature names its caps `start` and `end`. For the `normal` and `revers
 
 A fillet or chamfer blends each named edge together with the edges tangent to it, as the kernel does. Every new face along that chain takes the name of the edge reference, so a reference to the top edge of a box with rounded corners rounds the whole rim. Two references whose edges lie on one chain are refused with `INVALID_INPUT`.
 
-A shell with no opened face would give no hollow, so `open` names one face at least.
+A shell with no opened face would give no hollow, so `open` names one face at least. A shell's names stay on the outside of the part. Inward, the faces the shell leaves alone keep their names, and the face offset from a face named `n` is `f.inner[n]`. Outward, `n` moves to the face offset from it, and the original face, now inside, becomes `f.inner[n]`.
 
 List entries that make faces carry ids: a hole's points, and a fillet's or chamfer's edge references. Names use these ids, never positions in a list. Deleting an entry therefore leaves the other names alone, and a reference to the deleted entry is `REF_NOT_FOUND`.
 
@@ -252,4 +251,3 @@ A failed check is `INVALID_INPUT` and names the feature and the field.
 4. **Script features** (F-116, F-210, R3) get a type `script` with declared output names. They are left out of version 1.
 5. **Body patterns.** `pattern` and `mirror` copy features, not whole bodies. Copying a body would need its own form.
 6. **When the one-body rule holds.** Section 6, rule 4 says an R1 part ends with exactly one body. Checked before every rebuild, it would refuse a part right after `add_sketch@1` (no body yet) and right after a helper body is made (its `boolean` comes in a later call). The core checks the rest of rule 4 before each rebuild, and leaves this sentence out until it is decided. The draft proposes to check it when a turn's transaction commits, as a failed rebuild, so it blocks that commit (AD-17).
-7. **Names in an outward shell.** In an inward shell the faces the shell leaves alone are the outside, and keep their names; the offset faces inside are `f.inner[<name>]`. In an outward shell the kernel again leaves the original faces alone, but they are now the inside. Either the names follow the kernel, and the new outside faces need a role of their own, such as `f.outer[<name>]`; or the names stay on the outside, and the original faces become `f.inner[<name>]`. The draft proposes the second: a name then always means the outside of the part. Until this is decided, the core refuses `direction: outward` with `INVALID_INPUT`.

@@ -827,15 +827,8 @@ impl<'g> Resolver<'g> {
         let thickness = self.positive(id, "thickness", &f.thickness)?;
         let direction = match f.direction.unwrap_or(ShellDirection::Inward) {
             ShellDirection::Inward => "inward",
-            ShellDirection::Outward => {
-                // Which faces keep their names in an outward shell is open
-                // (Appendix B, section 8, point 7).
-                return Err(self.error(
-                    id,
-                    "direction",
-                    "outward shells wait for the owner's naming decision (Appendix B, open point 7)",
-                ));
-            }
+            // Names stay on the outside either way (Appendix B, 4.3).
+            ShellDirection::Outward => "outward",
         };
         self.faces_on.insert(id, body);
         Ok(json!({
@@ -1729,6 +1722,9 @@ mod tests {
         );
         assert_eq!(hollow["thickness_mm"], json!(1.0));
         assert_eq!(hollow["direction"], "inward");
+        let outward = finished("shell", json!({ "direction": "outward" }));
+        let out = request(&graph(Value::Array(outward)), &ok()).unwrap();
+        assert_eq!(out["features"][2]["direction"], "outward");
 
         for face in ["hollow.inner[plate.start]", "hollow.inner[plate.side[a]]"] {
             request(
@@ -1769,11 +1765,6 @@ mod tests {
                 "neither an alias",
             ),
             (json!({ "thickness": "-1 mm" }), "thickness", "above zero"),
-            (
-                json!({ "direction": "outward" }),
-                "direction",
-                "naming decision",
-            ),
         ] {
             let (feature, at, msg) = fails_at(finished("shell", patch.clone()));
             assert_eq!(

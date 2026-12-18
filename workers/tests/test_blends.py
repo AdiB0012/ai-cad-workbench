@@ -202,8 +202,28 @@ def test_the_rim_and_an_inner_face_carry_later_features() -> None:
     assert area(params, "plate.end") == pytest.approx(40 * 20 - 38 * 18)
 
 
+def test_an_outward_shell_keeps_the_names_on_the_outside() -> None:
+    params = part(*plate(), shell("hollow", ["plate.end"], 1.0, "outward"))
+    result = rebuild_part(params)
+    body = main(result)
+    # The wall grows outside the plate, whose solid becomes the cavity.
+    assert body["volume_mm3"] == pytest.approx(42 * 22 * 7 - 40 * 20 * 6)
+    assert body["bbox_mm"]["size"] == pytest.approx([42.0, 22.0, 7.0])
+    assert body["faces"] == 11
+    # Each name moves to the outer face; the original face is now inner.
+    assert area(params, "plate.side[e_front]") == pytest.approx(42 * 7)
+    assert area(params, "hollow.inner[plate.side[e_front]]") == pytest.approx(40 * 6)
+    assert area(params, "plate.start") == pytest.approx(42 * 22)
+    assert area(params, "hollow.inner[plate.start]") == pytest.approx(40 * 20)
+    # The opened face is the rim and keeps its name.
+    assert area(params, "plate.end") == pytest.approx(42 * 22 - 40 * 20)
+    assert "hollow.inner[plate.end]" not in body["names"]
+    assert result["features"][-1]["faces_made"] == sorted(
+        n for n in body["names"] if n.startswith("hollow."))
+
+
 def test_shell_inputs_that_cannot_be_rebuilt_stop_the_rebuild() -> None:
-    stopped = stops(part(*plate(), shell("hollow", ["plate.end"], 1.0, "outward")))
+    stopped = stops(part(*plate(), shell("hollow", ["plate.end"], 1.0, "sideways")))
     assert stopped.code == "INVALID_INPUT"
     stopped = stops(part(*plate(), shell("hollow", [], 1.0)))
     assert "opens one or more faces" in stopped.detail

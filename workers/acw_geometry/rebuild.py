@@ -583,11 +583,35 @@ def do_chamfer(replay: Replay, f: dict[str, Any]) -> None:
     _blend(replay, f, "chamfer")
 
 
+def _offsets(builder: BRepOffsetAPI_MakeThickSolid, face: TopoDS_Shape) -> list[TopoDS_Shape]:
+    """The faces a shell offset from `face`: none for an opened face."""
+    return [g for g in builder.Generated(face) if g.ShapeType() == TopAbs_FACE]
+
+
+class _Outward:
+    """An outward shell's history as the names read it.
+
+    Names stay on the outside: a face's name moves to the face offset
+    outward from it, and an opened face's name to the rim (Appendix B, 4.3).
+    """
+
+    def __init__(self, builder: BRepOffsetAPI_MakeThickSolid) -> None:
+        self.builder = builder
+
+    def modified(self, shape: TopoDS_Shape) -> list[TopoDS_Shape]:
+        return _offsets(self.builder, shape) or list(self.builder.Modified(shape))
+
+    def removed(self, shape: TopoDS_Shape) -> bool:
+        return bool(self.builder.IsDeleted(shape))
+
+
 def do_shell(replay: Replay, f: dict[str, Any]) -> None:
     """Hollow a body to a wall, opening the named faces.
 
-    The faces the shell leaves alone keep their names; the face offset from
-    a face named `N` is `f.inner[N]`. An opened face becomes the rim and
+    Names stay on the outside of the part. Inward, the faces the shell
+    leaves alone keep their names, and the face offset from a face named `N`
+    is `f.inner[N]`. Outward, `N` moves to the face offset from it and the
+    original face becomes `f.inner[N]`. An opened face becomes the rim and
     keeps its name (Appendix B, 4.3).
     """
     fid = f["id"]
@@ -595,8 +619,11 @@ def do_shell(replay: Replay, f: dict[str, Any]) -> None:
     thickness = f["thickness_mm"]
     if thickness <= 0:
         raise RebuildError("INVALID_INPUT", fid, "thickness must be above zero")
-    if f.get("direction", "inward") != "inward":
-        raise RebuildError("INVALID_INPUT", fid, "only inward shells are rebuilt")
+    direction = f.get("direction", "inward")
+    if direction not in ("inward", "outward"):
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"direction is 'inward' or 'outward', not {direction!r}")
+    outward = direction == "outward"
     if not f["open"]:
         raise RebuildError("INVALID_INPUT", fid, "a shell opens one or more faces")
     opened: list[TopoDS_Face] = []
@@ -606,7 +633,8 @@ def do_shell(replay: Replay, f: dict[str, Any]) -> None:
             raise RebuildError("INVALID_INPUT", fid, f"expect is 'one' or 'all', not {expect!r}")
         opened.extend(body.names.resolve(ref["face"], expect, fid))
     builder = BRepOffsetAPI_MakeThickSolid()
-    builder.MakeThickSolidByJoin(body.shape, _shapes(unique(opened)), -thickness, 1e-3,
+    builder.MakeThickSolidByJoin(body.shape, _shapes(unique(opened)),
+                                 thickness if outward else -thickness, 1e-3,
                                  BRepOffset_Skin, False, False, GeomAbs_Intersection)
     builder.Build()
     if not builder.IsDone():
@@ -615,19 +643,25 @@ def do_shell(replay: Replay, f: dict[str, Any]) -> None:
     result = builder.Shape()
     _check(result, fid)
     # A wall too thick for the body can come back as the body unchanged,
-    # with no error: no face offset and no volume removed.
-    offsets = [g for face in faces_of(body.shape) for g in builder.Generated(face)
-               if g.ShapeType() == TopAbs_FACE]
+    # with no error: no face offset and the same volume. An inward shell
+    # must remove material.
+    offsets = [g for face in faces_of(body.shape) for g in _offsets(builder, face)]
     present = faces_of(result)
-    if not bound(unique(offsets), present) or _volume(result) >= _volume(body.shape):
+    before, after = _volume(body.shape), _volume(result)
+    unchanged = math.isclose(after, before, rel_tol=1e-9)
+    if not bound(unique(offsets), present) or unchanged or (not outward and after > before):
         raise RebuildError("KERNEL_FAILED", fid,
                            "the shell made no wall; a thinner wall may fit")
-    inner = {
-        name: [g for face in faces for g in builder.Generated(face)
-               if g.ShapeType() == TopAbs_FACE]
-        for name, faces in body.names.faces.items()
-    }
-    body.names.carry(BuilderHistory(builder), result, fid)
+    history: Any
+    if outward:
+        inner = {name: [face for face in faces if _offsets(builder, face)]
+                 for name, faces in body.names.faces.items()}
+        history = _Outward(builder)
+    else:
+        inner = {name: [g for face in faces for g in _offsets(builder, face)]
+                 for name, faces in body.names.faces.items()}
+        history = BuilderHistory(builder)
+    body.names.carry(history, result, fid)
     for name, faces in inner.items():
         kept = bound(unique(faces), present)
         if kept:
