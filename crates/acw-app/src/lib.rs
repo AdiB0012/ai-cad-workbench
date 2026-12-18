@@ -73,12 +73,26 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
     builder
         .plugin(tauri_plugin_dialog::init())
         // Meshes reach the viewport as binary buffers (AD-05). The file is
-        // read off the webview's thread.
-        .register_asynchronous_uri_scheme_protocol(mesh::SCHEME, move |_, request, responder| {
+        // read on the async runtime's pool of blocking threads, off the
+        // webview's thread.
+        .register_asynchronous_uri_scheme_protocol(mesh::SCHEME, move |ctx, request, responder| {
             let project = meshes.project_folder();
             let path = request.uri().path().to_string();
-            std::thread::spawn(move || {
-                responder.respond(mesh::response(mesh::serve(project.as_deref(), &path)));
+            let config = ctx.app_handle().config();
+            let dev = config
+                .build
+                .dev_url
+                .as_ref()
+                .map(|url| url.origin().ascii_serialization());
+            let https = config
+                .app
+                .windows
+                .first()
+                .is_some_and(|w| w.use_https_scheme);
+            let origin = mesh::page_origin(dev.as_deref(), https, tauri::is_dev());
+            tauri::async_runtime::spawn_blocking(move || {
+                let answer = mesh::serve(project.as_deref(), &path);
+                responder.respond(mesh::response(answer, &origin));
             });
         })
         .manage(shell)

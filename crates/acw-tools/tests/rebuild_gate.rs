@@ -641,6 +641,32 @@ fn the_view_reads_kept_rebuilds_and_builds_only_the_part_it_names() {
 }
 
 #[test]
+fn a_rebuild_the_view_lets_go_of_is_made_again() {
+    let kernel = Kernel::default();
+    let mut path = parts("4 mm", 1, Box::new(kernel.clone()));
+    let Shown::Request { key, .. } = path.shown(Some("plate"))[0].1.clone() else {
+        panic!("the plate has a request");
+    };
+    assert_eq!(kernel.rebuilt(), [4.0]);
+    path.forget_rebuild(&key);
+    assert!(matches!(
+        &path.shown(None)[0].1,
+        Shown::Request { outcome: None, .. }
+    ));
+    path.shown(Some("plate"));
+    assert_eq!(kernel.rebuilt(), [4.0, 4.0]);
+    // A key the gate does not hold changes nothing.
+    path.forget_rebuild("no such key");
+    assert!(matches!(
+        &path.shown(None)[0].1,
+        Shown::Request {
+            outcome: Some(Ok(_)),
+            ..
+        }
+    ));
+}
+
+#[test]
 fn the_view_shows_a_part_the_core_cannot_request_as_refused() {
     let path = project("4 mm", Box::new(Kernel::default()));
     // The parameter no longer reads as a length, so the part's request

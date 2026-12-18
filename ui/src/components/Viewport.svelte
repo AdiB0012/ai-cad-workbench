@@ -1,12 +1,11 @@
 <script lang="ts">
   import { getContext, onMount } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { PartMesh } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import type { Theme } from '../lib/view.svelte';
-  import { parseMesh, type ParsedMesh } from '../lib/viewport/mesh';
-  import { ViewportScene, hasWebGL2, type SceneBody, type SceneColors } from '../lib/viewport/scene';
+  import { MeshLoader } from '../lib/viewport/loader';
+  import { ViewportScene, hasWebGL2, type SceneColors } from '../lib/viewport/scene';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
 
@@ -24,67 +23,7 @@
   /** Meshes that did not load, as `[part, why]`. */
   let unloaded = $state<[string, string][]>([]);
 
-  /**
-   * Parsed meshes by handle. A handle names its content, so a mesh is read
-   * once. The meshes of the view before stay too, so an undo shows at once.
-   */
-  const parsed = new Map<string, ParsedMesh>();
-  const loading = new Map<string, Promise<ParsedMesh>>();
-  let before = new Set<string>();
-
-  function load(handle: string): Promise<ParsedMesh> {
-    const done = parsed.get(handle);
-    if (done) {
-      return Promise.resolve(done);
-    }
-    let pending = loading.get(handle);
-    if (!pending) {
-      pending = core
-        .loadMesh(handle)
-        .then((bytes) => {
-          const mesh = parseMesh(bytes);
-          parsed.set(handle, mesh);
-          return mesh;
-        })
-        .finally(() => loading.delete(handle));
-      loading.set(handle, pending);
-    }
-    return pending;
-  }
-
-  /** Loads every mesh `meshes` names, then draws them, unless `stale` says a newer view came first. */
-  async function show(current: ViewportScene, meshes: PartMesh[], stale: () => boolean): Promise<void> {
-    const wanted = meshes.flatMap((part) =>
-      part.bodies.map((body) => ({ part: part.part, handle: body.handle, waiting: part.state === 'building' })),
-    );
-    const failed: [string, string][] = [];
-    const bodies: SceneBody[] = [];
-    await Promise.all(
-      wanted.map(async ({ part, handle, waiting }) => {
-        try {
-          bodies.push({ handle, waiting, mesh: await load(handle) });
-        } catch (err) {
-          failed.push([part, err instanceof Error ? err.message : String(err)]);
-        }
-      }),
-    );
-    if (stale()) {
-      return;
-    }
-    // The model's order, whatever order the loads finished in.
-    const order = new Map(wanted.map((w, i) => [w.handle, i]));
-    bodies.sort((a, b) => (order.get(a.handle) ?? 0) - (order.get(b.handle) ?? 0));
-    current.setBodies(bodies);
-    drawn = current.drawn;
-    unloaded = failed;
-    const now = new Set(order.keys());
-    for (const handle of parsed.keys()) {
-      if (!now.has(handle) && !before.has(handle)) {
-        parsed.delete(handle);
-      }
-    }
-    before = now;
-  }
+  const loader = new MeshLoader((handle) => core.loadMesh(handle));
 
   /** Parts that wait for a rebuild, and parts or bodies the view cannot show, with why. */
   const waiting = $derived(core.meshes.filter((m) => m.state === 'building').length);
@@ -146,7 +85,7 @@
       unregister();
       current.dispose();
       scene = null;
-      parsed.clear();
+      loader.clear();
     };
   });
 
@@ -157,11 +96,15 @@
     if (!current) {
       return;
     }
-    let stale = false;
-    void show(current, meshes, () => stale);
-    return () => {
-      stale = true;
-    };
+    void loader.view(meshes).then((loaded) => {
+      // A newer view, or a scene taken down, makes this one stale.
+      if (!loaded || scene !== current) {
+        return;
+      }
+      current.setBodies(loaded.bodies);
+      drawn = current.drawn;
+      unloaded = loaded.failed;
+    });
   });
 
   // The grid follows the theme.

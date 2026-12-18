@@ -7,18 +7,34 @@
 //! and may be kept for good. Only a handle of 64 hex digits is looked up,
 //! and only in the open project's cache, so the scheme reads no other file.
 
-use std::path::Path;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 use acw_store::layout;
-use tauri::http::{Response, StatusCode, header};
+use tauri::http::{HeaderValue, Response, StatusCode, header};
 
 /// The scheme's name, as the UI's URLs and the content security policy
 /// spell it.
 pub const SCHEME: &str = "mesh";
 
+/// The largest mesh file served. A body of a million triangles, the whole
+/// view NF-01 asks for, takes about 100 MB; a bigger file is not one the
+/// viewport could draw.
+pub const MAX_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The file of the mesh `handle` in the cache of the project at `project`.
+pub fn file(project: &Path, handle: &str) -> PathBuf {
+    layout::mesh_dir(project).join(format!("{handle}.bin"))
+}
+
 /// What the scheme answers a request for `path`, the URL's path such as
 /// `/<handle>`, while `project` is the open project's folder.
 pub fn serve(project: Option<&Path>, path: &str) -> (StatusCode, Vec<u8>) {
+    serve_up_to(project, path, MAX_BYTES)
+}
+
+/// As [`serve`], for files up to `max` bytes.
+fn serve_up_to(project: Option<&Path>, path: &str, max: u64) -> (StatusCode, Vec<u8>) {
     let handle = path.strip_prefix('/').unwrap_or(path);
     if !is_handle(handle) {
         return (StatusCode::BAD_REQUEST, b"not a mesh handle".to_vec());
@@ -26,8 +42,17 @@ pub fn serve(project: Option<&Path>, path: &str) -> (StatusCode, Vec<u8>) {
     let Some(project) = project else {
         return (StatusCode::NOT_FOUND, b"no project is open".to_vec());
     };
-    match std::fs::read(layout::mesh_dir(project).join(format!("{handle}.bin"))) {
-        Ok(bytes) => (StatusCode::OK, bytes),
+    let Ok(opened) = std::fs::File::open(file(project, handle)) else {
+        return (StatusCode::NOT_FOUND, b"no such mesh".to_vec());
+    };
+    let mut bytes = Vec::new();
+    // One byte more than the limit tells a file that is too big.
+    match opened.take(max + 1).read_to_end(&mut bytes) {
+        Ok(_) if bytes.len() as u64 > max => (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            b"the mesh is too big to draw".to_vec(),
+        ),
+        Ok(_) => (StatusCode::OK, bytes),
         Err(_) => (StatusCode::NOT_FOUND, b"no such mesh".to_vec()),
     }
 }
@@ -40,14 +65,27 @@ pub fn is_handle(text: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// The HTTP response for [`serve`]'s answer. A mesh may be kept for good:
-/// its name is its content. The webview's own page loads it from another
-/// origin on Windows, so any origin may read it; no remote page is ever
-/// loaded in the webview (F-810).
-pub fn response((status, body): (StatusCode, Vec<u8>)) -> Response<Vec<u8>> {
-    let mut builder = Response::builder()
-        .status(status)
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+/// The origin of the app's own page, the only page that may read a mesh
+/// (F-810), as Tauri works it out for its own schemes: the dev server's
+/// origin `dev` in a dev build, else `tauri://localhost`, or
+/// `http://tauri.localhost` on Windows (`https` when the app uses it).
+pub fn page_origin(dev: Option<&str>, https: bool, dev_build: bool) -> String {
+    match dev {
+        Some(dev) if dev_build => dev.to_string(),
+        _ if cfg!(windows) => format!("{}://tauri.localhost", if https { "https" } else { "http" }),
+        _ => "tauri://localhost".to_string(),
+    }
+}
+
+/// The HTTP response for [`serve`]'s answer, which only the page at
+/// `origin` may read (see [`page_origin`]). The scheme is another origin
+/// than the app's page, so the reply names the page's. A mesh may be kept
+/// for good: its name is its content.
+pub fn response((status, body): (StatusCode, Vec<u8>), origin: &str) -> Response<Vec<u8>> {
+    let mut builder = Response::builder().status(status);
+    if let Ok(value) = HeaderValue::from_str(origin) {
+        builder = builder.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+    }
     builder = if status == StatusCode::OK {
         builder
             .header(header::CONTENT_TYPE, "application/octet-stream")
@@ -75,7 +113,7 @@ mod tests {
         let (status, body) = serve(Some(dir.path()), &format!("/{HANDLE}"));
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body, b"ACWM....");
-        let reply = response((status, body));
+        let reply = response((status, body), "tauri://localhost");
         assert_eq!(
             reply.headers()[header::CONTENT_TYPE],
             "application/octet-stream"
@@ -115,7 +153,40 @@ mod tests {
             StatusCode::NOT_FOUND
         );
         assert_eq!(serve(None, &format!("/{HANDLE}")).0, StatusCode::NOT_FOUND);
-        let reply = response(serve(None, "/x"));
+        let reply = response(serve(None, "/x"), "tauri://localhost");
         assert_eq!(reply.headers()[header::CONTENT_TYPE], "text/plain");
+    }
+
+    #[test]
+    fn a_mesh_too_big_to_draw_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(layout::mesh_dir(dir.path())).unwrap();
+        std::fs::write(file(dir.path(), HANDLE), [0u8; 65]).unwrap();
+        let path = format!("/{HANDLE}");
+        let (status, body) = serve_up_to(Some(dir.path()), &path, 64);
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(body.len() < 100);
+        assert_eq!(serve_up_to(Some(dir.path()), &path, 65).0, StatusCode::OK);
+    }
+
+    #[test]
+    fn only_the_app_s_own_page_may_read_a_mesh() {
+        let dev = Some("http://localhost:5173");
+        assert_eq!(page_origin(dev, false, true), "http://localhost:5173");
+        let app = if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        };
+        // A build that serves its own page never names the dev server.
+        assert_eq!(page_origin(dev, false, false), app);
+        assert_eq!(page_origin(None, false, true), app);
+        if cfg!(windows) {
+            assert_eq!(page_origin(None, true, false), "https://tauri.localhost");
+        }
+        let reply = response((StatusCode::OK, b"ACWM".to_vec()), app);
+        assert_eq!(reply.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], app);
+        let refused = response((StatusCode::NOT_FOUND, Vec::new()), app);
+        assert_eq!(refused.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], app);
     }
 }

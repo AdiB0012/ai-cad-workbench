@@ -294,6 +294,14 @@ impl Gate {
         }
     }
 
+    /// Lets go of the result kept under `key`, so the next request for it
+    /// rebuilds. The view uses it when the files a result names are gone
+    /// from the project's cache.
+    pub fn forget(&mut self, key: &str) {
+        self.kept.remove(key);
+        self.order.retain(|k| k != key);
+    }
+
     /// The kept result under `key`, which counts as used now.
     fn kept(&mut self, key: &str) -> Option<Outcome> {
         let outcome = self.kept.get(key)?.clone();

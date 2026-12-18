@@ -156,6 +156,11 @@ impl CommandPath {
         self.gate.shown(self.transactions.state(), build)
     }
 
+    /// Lets go of the rebuild kept under `key` (see [`Gate::forget`]).
+    pub fn forget_rebuild(&mut self, key: &str) {
+        self.gate.forget(key);
+    }
+
     /// The tool as the log names it: `name@version` when it exists.
     fn tool_id(&self, tool: &str) -> String {
         self.registry

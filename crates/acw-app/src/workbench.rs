@@ -11,7 +11,7 @@
 //! from the last project can never pass for one of the next. The model's
 //! own revision, which undo and redo are based on, is in the project slice.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -380,6 +380,9 @@ pub struct Workbench {
     geometry: MakeGeometry,
     /// The viewport's parts, in the model's order.
     view: Vec<Viewed>,
+    /// The rebuilds let go of because their mesh files were gone from the
+    /// cache, by key: each is made again once.
+    remade: BTreeSet<String>,
 }
 
 impl Default for Workbench {
@@ -399,6 +402,7 @@ impl Workbench {
             save_error: None,
             geometry: Arc::new(|_: &Path| Box::new(NoWorker)),
             view: Vec::new(),
+            remade: BTreeSet::new(),
         }
     }
 
@@ -454,6 +458,7 @@ impl Workbench {
         // A new session's parts start from nothing, even when they match
         // what the last one showed.
         self.view.clear();
+        self.remade.clear();
         self.phase = match opening {
             Opening::Ready(opened) => {
                 let geometry = (self.geometry)(opened.session.project().root());
@@ -539,6 +544,7 @@ impl Workbench {
         self.phase = Phase::Closed;
         self.save_error = None;
         self.view.clear();
+        self.remade.clear();
         Ok(())
     }
 
@@ -770,6 +776,35 @@ impl Workbench {
                 viewed(part, shown, before)
             })
             .collect();
+        // The cache may be deleted at any time. A part whose mesh files are
+        // gone is rebuilt once to write them again; if they are still gone
+        // after that, it says so instead of rebuilding for ever.
+        let root = open.session.project().root();
+        for view in &mut self.view {
+            let Some(key) = view.key.clone() else {
+                continue;
+            };
+            if view.mesh.state != MeshState::Ready {
+                continue;
+            }
+            let gone = view
+                .mesh
+                .bodies
+                .iter()
+                .any(|body| !crate::mesh::file(root, &body.handle).is_file());
+            if !gone {
+                self.remade.remove(&key);
+            } else if self.remade.insert(key.clone()) {
+                open.path.forget_rebuild(&key);
+                let bodies = std::mem::take(&mut view.mesh.bodies);
+                view.mesh = PartMesh::building(view.mesh.part.clone(), bodies);
+            } else {
+                view.mesh = PartMesh::failed(
+                    view.mesh.part.clone(),
+                    "its rebuild left no mesh file in the project's cache".to_string(),
+                );
+            }
+        }
     }
 
     /// Whether a part waits for the rebuild that makes its meshes.
@@ -947,6 +982,10 @@ mod tests {
         rebuilds: Arc<std::sync::Mutex<u32>>,
         fail: Arc<std::sync::Mutex<Option<ToolError>>>,
         mesh_error: bool,
+        /// The project the meshes go to, as the worker writes them.
+        root: Option<PathBuf>,
+        /// Leaves the mesh files out, as a broken worker might.
+        no_files: bool,
     }
 
     impl Meshes {
@@ -965,7 +1004,12 @@ mod tests {
             let body = if self.mesh_error {
                 serde_json::json!({ "mesh_error": "the mesh could not be written: No space left" })
             } else {
-                serde_json::json!({ "mesh": { "handle": format!("{t:0>64}"), "triangles": 12,
+                let handle = format!("{t:0>64}");
+                if let (Some(root), false) = (&self.root, self.no_files) {
+                    fs::create_dir_all(acw_store::layout::mesh_dir(root)).unwrap();
+                    fs::write(crate::mesh::file(root, &handle), b"ACWM").unwrap();
+                }
+                serde_json::json!({ "mesh": { "handle": handle, "triangles": 12,
                     "faces": [["body.end"], ["body.side[c]"], ["body.start"]] } })
             };
             Ok(serde_json::json!({ "part": "plate", "bodies": { "main": body } }))
@@ -977,7 +1021,12 @@ mod tests {
         let mut wb = plate(dir);
         let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
         wb.close().unwrap();
-        wb.set_geometry(Arc::new(move |_: &Path| Box::new(geometry.clone())));
+        wb.set_geometry(Arc::new(move |root: &Path| {
+            Box::new(Meshes {
+                root: Some(root.to_path_buf()),
+                ..geometry.clone()
+            })
+        }));
         wb.open(&folder, AT).unwrap();
         wb.publish();
         wb
@@ -1071,6 +1120,56 @@ mod tests {
         assert!(wb.publish().is_none());
         assert!(!wb.view_waiting());
         assert_eq!(geometry.rebuilds(), 1);
+    }
+
+    #[test]
+    fn a_deleted_cache_is_written_again_by_one_rebuild() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        assert!(wb.build_view());
+        wb.publish();
+        let ready = mesh_of(&wb);
+        assert_eq!(ready.state, MeshState::Ready);
+        let root = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        let file = crate::mesh::file(&root, &ready.bodies[0].handle);
+        assert!(file.is_file());
+        // The user clears the cache while the project is open.
+        fs::remove_dir_all(root.join(".cache")).unwrap();
+        assert!(wb.set_parameter("spare", "2 mm", AT));
+        wb.publish();
+        // The part keeps what it showed while it waits.
+        let waiting = mesh_of(&wb);
+        assert_eq!(waiting.state, MeshState::Building);
+        assert_eq!(waiting.bodies, ready.bodies);
+        assert!(wb.build_view());
+        wb.publish();
+        assert_eq!(mesh_of(&wb), ready);
+        assert!(file.is_file());
+        assert_eq!(geometry.rebuilds(), 2);
+        assert!(!wb.view_waiting());
+    }
+
+    #[test]
+    fn a_rebuild_that_writes_no_mesh_file_is_not_made_again_and_again() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes {
+            no_files: true,
+            ..Meshes::default()
+        };
+        let mut wb = meshed(&dir, geometry.clone());
+        assert!(wb.build_view());
+        wb.publish();
+        // The first answer names a file that is not there: one more try.
+        assert_eq!(mesh_of(&wb).state, MeshState::Building);
+        assert!(wb.build_view());
+        wb.publish();
+        let failed = mesh_of(&wb);
+        assert_eq!(failed.state, MeshState::Failed);
+        assert!(failed.error.unwrap().contains("no mesh file"));
+        assert!(!wb.view_waiting());
+        assert!(wb.publish().is_none());
+        assert_eq!(geometry.rebuilds(), 2);
     }
 
     #[test]
