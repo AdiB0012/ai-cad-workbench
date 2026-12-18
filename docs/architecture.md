@@ -1,10 +1,19 @@
 # AI CAD Workbench system architecture
 
-Dec 17, 2026
+Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.3, draft. It implements Pflichtenheft version 0.4. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.4, draft. It implements Pflichtenheft version 0.5. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.4
+
+Version 0.4 follows Pflichtenheft version 0.5 and records the owner's go-ahead for the UI.
+
+| Area | Change |
+| --- | --- |
+| Decisions | The owner confirmed AD-09: Tauri 2, Svelte and Three.js (ACW-19). Its status moves from Confirm in R0 to Accepted. |
+| Build | CI installs each installer and starts the app with `--smoke`, which measures the warm start (NF-06). |
 
 ### Changes in version 0.3
 
@@ -481,6 +490,7 @@ ai-cad-workbench/
 ### Build and packaging
 
 - Tauri’s bundler makes the Windows installer and the Linux AppImage and .deb; macOS follows in R2.
+- CI installs each installer and starts the app twice with `--smoke`. The app waits until the UI has painted its first frame, prints the start time and exits; the warm start fails CI above 5 s (NF-06).
 - A pinned standalone Python with build123d and OCP ships inside the installer, so no system Python is needed. The supervisor starts the geometry worker lazily and keeps it warm (NF-06).
 - Rust and Python dependencies are locked with hashes, and releases are signed (NF-14).
 - A licence check in CI confirms that GPL and AGPL tools are only called as separate programs (NF-25).
@@ -532,7 +542,7 @@ Each decision has one status. **From spec:** taken from the Pflichtenheft. **Acc
 | AD-06 | Faces are named by role at creation and followed through the kernel’s history, with a geometric signature as a flagged fallback; never by index | Stable references are the top project risk | Confirm in R0 |
 | AD-07 | Own thin model gateway with two adapters in R1 | No lock-in to an agent framework; cloud and local alike | From spec |
 | AD-08 | One egress-guarded network client for every outgoing connection | Makes local-only mode checkable: one log for the core, a packet capture for the webview and child processes | Accepted |
-| AD-09 | Tauri 2, Svelte and Three.js; egui and wgpu as fallback | Mature 3D viewer and fast UI work | Confirm in R0 |
+| AD-09 | Tauri 2, Svelte and Three.js; egui and wgpu as fallback | Mature 3D viewer and fast UI work | Accepted |
 | AD-10 | Write-ahead journal plus autosave | Zero lost edits after any crash (NF-08) | Accepted |
 | AD-11 | planegcs from FreeCAD as the 2D constraint solver | LGPL and proven; no solver written in-house | Confirm in R0 |
 | AD-12 | A pool of geometry workers from R2 rebuilds independent parts in parallel | Meets 10 s for a 150-part assembly (NF-03) | Accepted |
