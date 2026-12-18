@@ -4,12 +4,20 @@
 //! UI tests.
 
 use std::io::Write;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::Serialize;
-use tauri::{AppHandle, Runtime, State};
+use tauri::{AppHandle, Emitter, Runtime, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::Shell;
+use crate::clock;
 use crate::startup::SmokeReport;
+use crate::workbench::{Failure, Snapshot, Workbench};
+
+/// The event that carries a [`crate::workbench::Patch`] to the UI.
+pub const STATE_PATCH: &str = "state:patch";
 
 /// The product name shown in the window title and the installers.
 pub const PRODUCT_NAME: &str = "AI CAD Workbench";
@@ -59,6 +67,149 @@ pub fn ui_ready<R: Runtime>(app: AppHandle<R>, shell: State<'_, Shell>) -> u64 {
         app.exit(report.exit_code());
     }
     start_ms
+}
+
+/// The workbench, shared by the commands and the autosave thread.
+#[derive(Clone, Default)]
+pub struct Bench(Arc<Mutex<Workbench>>);
+
+impl Bench {
+    /// Runs `op` with the time now, then sends the patch it caused, also
+    /// when `op` failed. The lock is held until the patch is sent, so
+    /// patches reach the UI in order.
+    pub fn change<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        op: impl FnOnce(&mut Workbench, &str) -> Result<(), Failure>,
+    ) -> Result<(), Failure> {
+        let mut bench = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let result = op(&mut bench, &clock::now());
+        if let Some(patch) = bench.publish() {
+            // A patch that does not arrive leaves a gap; the UI then asks
+            // for a snapshot.
+            if let Err(err) = app.emit(STATE_PATCH, &patch) {
+                eprintln!("state:patch {} not sent: {err}", patch.revision);
+            }
+        }
+        result
+    }
+
+    /// Everything the window shows now.
+    pub fn snapshot(&self) -> Snapshot {
+        self.read(Workbench::snapshot)
+    }
+
+    /// Reads the workbench without changing it.
+    pub fn read<T>(&self, op: impl FnOnce(&Workbench) -> T) -> T {
+        op(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// Runs a change off the async runtime, so the UI's other commands are
+/// answered while it works (NF-05).
+async fn in_background<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    op: impl FnOnce(&mut Workbench, &str) -> Result<(), Failure> + Send + 'static,
+) -> Result<(), Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || bench.change(&app, op))
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?
+}
+
+/// Everything the window shows, at one revision. The UI asks once at
+/// start and again whenever a patch does not follow the one it holds.
+#[tauri::command]
+pub async fn project_snapshot(bench: State<'_, Bench>) -> Result<Snapshot, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || bench.snapshot())
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))
+}
+
+/// The system's folder picker, over the window. `title` comes from the
+/// UI, in its language (NF-19). `None` when the user cancels.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn project_pick_folder<R: Runtime>(
+    window: WebviewWindow<R>,
+    title: String,
+) -> Result<Option<String>, Failure> {
+    let picker = window.dialog().file().set_title(title).set_parent(&window);
+    let picked = tauri::async_runtime::spawn_blocking(move || picker.blocking_pick_folder())
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?;
+    picked
+        .map(|path| path.into_path().map(|p| p.display().to_string()))
+        .transpose()
+        .map_err(|err| Failure::new("io", err.to_string()))
+}
+
+/// Makes a project in an empty or new folder and opens it.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn project_create<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    folder: String,
+) -> Result<(), Failure> {
+    in_background(app, bench, move |wb, at| {
+        wb.create(&PathBuf::from(folder), at)
+    })
+    .await
+}
+
+/// Opens a project; the open one is saved first.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn project_open<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    folder: String,
+) -> Result<(), Failure> {
+    in_background(app, bench, move |wb, at| {
+        wb.open(&PathBuf::from(folder), at)
+    })
+    .await
+}
+
+/// The user's answer to a crash recovery: restore the edits or discard
+/// them (F-115).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn project_recover<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    restore: bool,
+) -> Result<(), Failure> {
+    in_background(app, bench, move |wb, at| wb.recover(restore, at)).await
+}
+
+/// Saves and closes the open project.
+#[tauri::command]
+pub async fn project_close<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<(), Failure> {
+    in_background(app, bench, |wb, _| wb.close()).await
+}
+
+/// Takes back the last step (F-205). `based_on` is the model revision the
+/// UI showed; a newer model refuses with `stale`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn edit_undo<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    based_on: u64,
+) -> Result<(), Failure> {
+    in_background(app, bench, move |wb, at| wb.undo(based_on, at)).await
+}
+
+/// Makes the last undone step again.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn edit_redo<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    based_on: u64,
+) -> Result<(), Failure> {
+    in_background(app, bench, move |wb, at| wb.redo(based_on, at)).await
 }
 
 /// Prints one JSON line. A Windows GUI build may have no standard output;

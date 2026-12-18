@@ -3,16 +3,18 @@
 // Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
 #![allow(clippy::unwrap_used)]
 
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use acw_app::startup::StartClock;
 use acw_app::{Options, Shell};
+use serde_json::{Value, json};
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{
     INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
 };
 use tauri::webview::InvokeRequest;
-use tauri::{App, WebviewWindow, WebviewWindowBuilder};
+use tauri::{App, Listener, WebviewWindow, WebviewWindowBuilder};
 
 fn app(started: Instant) -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
     let shell = Shell::new(Options::default(), StartClock::started_at(started));
@@ -29,6 +31,15 @@ fn invoke(
     window: &WebviewWindow<MockRuntime>,
     cmd: &str,
 ) -> Result<serde_json::Value, serde_json::Value> {
+    invoke_with(window, cmd, json!({}))
+}
+
+/// Calls `cmd` with `args` as the UI sends them (ui/src/lib/core/types.ts).
+fn invoke_with(
+    window: &WebviewWindow<MockRuntime>,
+    cmd: &str,
+    args: Value,
+) -> Result<Value, Value> {
     let request = InvokeRequest {
         cmd: cmd.into(),
         callback: CallbackFn(0),
@@ -40,11 +51,25 @@ fn invoke(
         }
         .parse()
         .unwrap(),
-        body: InvokeBody::default(),
+        body: InvokeBody::Json(args),
         headers: Default::default(),
         invoke_key: INVOKE_KEY.to_string(),
     };
     get_ipc_response(window, request).map(|body| body.deserialize().unwrap())
+}
+
+/// Collects every `state:patch` the app sends.
+fn patches(app: &App<MockRuntime>) -> mpsc::Receiver<Value> {
+    let (tx, rx) = mpsc::channel();
+    app.listen("state:patch", move |event| {
+        tx.send(serde_json::from_str(event.payload()).unwrap())
+            .unwrap();
+    });
+    rx
+}
+
+fn next(rx: &mpsc::Receiver<Value>) -> Value {
+    rx.recv_timeout(Duration::from_secs(5)).unwrap()
 }
 
 #[test]
@@ -77,4 +102,69 @@ fn unknown_command_is_refused() {
     let (_app, window) = app(Instant::now());
     let err = invoke(&window, "delete_everything").unwrap_err();
     assert!(err.to_string().contains("not found"), "{err}");
+}
+
+#[test]
+fn a_project_opens_and_its_patches_follow_the_snapshot() {
+    let (app, window) = app(Instant::now());
+    let rx = patches(&app);
+    let dir = tempfile::TempDir::new().unwrap();
+    let folder = dir.path().join("gearbox");
+
+    let empty = invoke(&window, "project_snapshot").unwrap();
+    assert_eq!(empty["revision"], 0);
+    assert!(empty["slices"]["project"].is_null());
+
+    let folder_text = folder.to_str().unwrap();
+    assert_eq!(
+        invoke_with(&window, "project_create", json!({ "folder": folder_text })),
+        Ok(Value::Null)
+    );
+    let opened = next(&rx);
+    assert_eq!(
+        (opened["base"].as_u64(), opened["revision"].as_u64()),
+        (Some(0), Some(1))
+    );
+    assert_eq!(opened["set"]["project"]["name"], "gearbox");
+
+    let snapshot = invoke(&window, "project_snapshot").unwrap();
+    assert_eq!(snapshot["revision"], 1);
+    assert_eq!(snapshot["slices"]["project"], opened["set"]["project"]);
+
+    // Arguments are snake_case, as the UI sends them.
+    let model = snapshot["slices"]["project"]["revision"].clone();
+    let err = invoke_with(&window, "edit_undo", json!({ "based_on": model })).unwrap_err();
+    assert_eq!(err["code"], "nothing_to_undo");
+    let err = invoke_with(&window, "edit_redo", json!({ "based_on": model })).unwrap_err();
+    assert_eq!(err["code"], "nothing_to_redo");
+
+    assert_eq!(invoke(&window, "project_close"), Ok(Value::Null));
+    let closed = next(&rx);
+    assert_eq!(closed["base"], 1);
+    assert!(closed["set"]["project"].is_null());
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn a_failed_command_answers_with_a_code_the_ui_can_name() {
+    let (app, window) = app(Instant::now());
+    let rx = patches(&app);
+    let dir = tempfile::TempDir::new().unwrap();
+
+    let err = invoke_with(
+        &window,
+        "project_open",
+        json!({ "folder": dir.path().to_str().unwrap() }),
+    )
+    .unwrap_err();
+    assert_eq!(err["code"], "not_a_project");
+    assert!(
+        err["detail"].as_str().is_some_and(|d| !d.is_empty()),
+        "{err}"
+    );
+
+    let err = invoke_with(&window, "project_recover", json!({ "restore": true })).unwrap_err();
+    assert_eq!(err["code"], "no_recovery");
+    // Nothing changed, so nothing was sent.
+    assert!(rx.try_recv().is_err());
 }
