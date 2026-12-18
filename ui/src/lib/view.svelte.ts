@@ -7,8 +7,11 @@ export type PanelState = 'open' | 'minimized' | 'hidden';
 export type PanelId = 'project' | 'assistant' | 'checks';
 export type Theme = 'light' | 'dark';
 export type BottomTab = 'checks' | 'history';
-/** A modal dialog over the window. One at a time. */
-export type Dialog = 'palette' | 'settings';
+/**
+ * A modal dialog over the window. One at a time. A recovery waiting for the
+ * user's answer comes before every other dialog (F-115).
+ */
+export type Dialog = 'palette' | 'settings' | 'recovery';
 
 /** The sections of the settings dialog (spec section 7, "Settings"). */
 export const SETTINGS_SECTIONS = ['providers', 'printers', 'materials', 'components', 'privacy'] as const;

@@ -5,19 +5,24 @@
 //! the UI to the core and pushes the core's changes back as events.
 
 pub mod args;
+pub mod clock;
 pub mod commands;
 mod error;
 pub mod startup;
+pub mod workbench;
 
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use tauri::Runtime;
+use acw_store::AutosaveClock;
+use tauri::{AppHandle, RunEvent, Runtime};
 
 pub use args::Options;
+use commands::Bench;
 pub use error::Error;
 use startup::{EXIT_FAILED, EXIT_NOT_READY, EXIT_USAGE, SMOKE_TIMEOUT_MS, SmokeReport, StartClock};
+use workbench::Workbench;
 
 /// State the shell keeps for the lifetime of the app.
 #[derive(Debug)]
@@ -49,6 +54,9 @@ impl Shell {
     }
 }
 
+/// How often the autosave thread looks whether a save is due.
+const AUTOSAVE_TICK: Duration = Duration::from_secs(1);
+
 /// Registers the shell's commands and state on a Tauri builder. Tests pass a
 /// mock builder; [`run`] passes the real one.
 pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::Builder<R> {
@@ -56,19 +64,80 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
         .options
         .smoke
         .then(|| (Arc::clone(&shell.clock), shell.smoke_timeout));
+    let bench = Bench::default();
+    let saver = bench.clone();
     builder
+        .plugin(tauri_plugin_dialog::init())
         .manage(shell)
+        .manage(bench)
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
-            commands::ui_ready
+            commands::ui_ready,
+            commands::project_snapshot,
+            commands::project_pick_folder,
+            commands::project_create,
+            commands::project_open,
+            commands::project_recover,
+            commands::project_close,
+            commands::edit_undo,
+            commands::edit_redo,
         ])
         .setup(move |app| {
             if let Some((clock, timeout)) = watchdog {
                 let handle = app.handle().clone();
                 watch_smoke_run(clock, timeout, move |code| handle.exit(code));
             }
+            autosave_in_background(app.handle().clone(), saver);
             Ok(())
         })
+}
+
+/// Saves committed edits every 60 s while there are any (NF-10). The
+/// thread ends with the process.
+fn autosave_in_background<R: Runtime>(app: AppHandle<R>, bench: Bench) -> JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut clock = AutosaveClock::new(Instant::now());
+        loop {
+            std::thread::sleep(AUTOSAVE_TICK);
+            if let Err(err) = autosave_if_due(&app, &bench, &mut clock, Instant::now()) {
+                eprintln!("autosave failed: {}", err.detail);
+            }
+        }
+    })
+}
+
+/// One autosave tick: saves when `clock` says a save is due.
+///
+/// The 60 s start at the first tick that sees an unsaved edit, so a save
+/// comes at most 60 s plus one tick after the edit. A failed save is tried
+/// again 60 s later, not at every tick; until a save works, the project
+/// slice shows why it failed.
+fn autosave_if_due<R: Runtime>(
+    app: &AppHandle<R>,
+    bench: &Bench,
+    clock: &mut AutosaveClock,
+    now: Instant,
+) -> Result<(), workbench::Failure> {
+    if !bench.read(Workbench::unsaved) {
+        clock.saved(now);
+        return Ok(());
+    }
+    if !clock.due(now, true) {
+        return Ok(());
+    }
+    clock.saved(now);
+    bench.change(app, |wb, _| wb.autosave()).map(|_| ())
+}
+
+/// Saves and closes the open project when the app ends, so its files hold
+/// every committed edit.
+fn save_on_exit<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
+    if let RunEvent::Exit = event
+        && let Some(bench) = tauri::Manager::try_state::<Bench>(app)
+        && let Err(err) = bench.change(app, |wb, _| wb.close())
+    {
+        eprintln!("the project was not saved on exit: {}", err.detail);
+    }
 }
 
 /// Ends a smoke run whose UI never reports ready, so CI fails instead of
@@ -107,7 +176,7 @@ where
     };
     let shell = Shell::new(options, clock);
     match builder(tauri::Builder::default(), shell).build(tauri::generate_context!()) {
-        Ok(app) => app.run_return(|_, _| {}),
+        Ok(app) => app.run_return(|handle, event| save_on_exit(handle, &event)),
         Err(err) => {
             eprintln!("{}", Error::from(err));
             EXIT_FAILED
@@ -158,6 +227,83 @@ mod tests {
         .join()
         .unwrap();
         assert_eq!(rx.try_recv(), Ok(EXIT_NOT_READY));
+    }
+
+    #[test]
+    fn autosave_runs_60_s_after_the_first_unsaved_edit() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle();
+        let bench = Bench::default();
+        let dir = tempfile::TempDir::new().unwrap();
+        let t0 = Instant::now();
+        let mut clock = AutosaveClock::new(t0);
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let unsaved = || bench.read(Workbench::unsaved);
+
+        bench
+            .change(handle, |wb, now| {
+                wb.create(&dir.path().join("gearbox"), now)
+            })
+            .unwrap();
+        // Nothing to save for a long while: the timer does not run down.
+        autosave_if_due(handle, &bench, &mut clock, at(100)).unwrap();
+
+        bench
+            .change(handle, |wb, now| {
+                assert!(wb.set_parameter("base_t", "4 mm", now));
+                Ok(())
+            })
+            .unwrap();
+        autosave_if_due(handle, &bench, &mut clock, at(101)).unwrap();
+        autosave_if_due(handle, &bench, &mut clock, at(159)).unwrap();
+        assert!(unsaved());
+        autosave_if_due(handle, &bench, &mut clock, at(160)).unwrap();
+        assert!(!unsaved());
+        let shown = bench.snapshot().slices.project.unwrap();
+        assert!(shown.saved);
+
+        // A failed save shows in the project slice and is tried again
+        // 60 s later, not at every tick.
+        bench
+            .change(handle, |wb, now| {
+                assert!(wb.set_parameter("base_t", "5 mm", now));
+                Ok(())
+            })
+            .unwrap();
+        let marker = dir.path().join("gearbox").join(".acw").join("session.json");
+        std::fs::remove_file(&marker).unwrap();
+        std::fs::create_dir(&marker).unwrap();
+        assert!(autosave_if_due(handle, &bench, &mut clock, at(220)).is_err());
+        let shown = bench.snapshot().slices.project.unwrap();
+        assert_eq!(shown.save_error.map(|f| f.code), Some("io"));
+        std::fs::remove_dir(&marker).unwrap();
+        autosave_if_due(handle, &bench, &mut clock, at(221)).unwrap();
+        assert!(unsaved());
+        autosave_if_due(handle, &bench, &mut clock, at(280)).unwrap();
+        assert!(!unsaved());
+        assert_eq!(bench.snapshot().slices.project.unwrap().save_error, None);
+    }
+
+    #[test]
+    fn a_snapshot_does_not_wait_for_a_command_under_way() {
+        let bench = Bench::default();
+        let busy = bench.clone();
+        let (started, wait) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            busy.read(|_| {
+                started.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(500));
+            })
+        });
+        wait.recv().unwrap();
+        let asked = Instant::now();
+        assert_eq!(bench.snapshot().revision, 0);
+        assert!(
+            asked.elapsed() < Duration::from_millis(100),
+            "{:?}",
+            asked.elapsed()
+        );
+        worker.join().unwrap();
     }
 
     #[test]

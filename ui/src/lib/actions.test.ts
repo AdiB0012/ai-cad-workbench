@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Actions } from './actions';
+import { createMockCore } from './core/mock';
+import { CoreState } from './core-state.svelte';
+import { registerProjectActions } from './project-actions';
 import { registerShellActions } from './shell-actions';
 import { View } from './view.svelte';
 
@@ -40,14 +43,12 @@ describe('action registry', () => {
 });
 
 describe('shell actions', () => {
-  it('cover modes, panels, dialogs, theme, undo and redo', () => {
+  it('cover modes, panels, dialogs and theme', () => {
     const actions = new Actions();
     registerShellActions(actions, new View());
     expect(actions.all().map((a) => a.id)).toEqual([
       'checks.showChecks',
       'checks.showHistory',
-      'edit.redo',
-      'edit.undo',
       'mode.design',
       'mode.print',
       'palette.toggle',
@@ -77,7 +78,6 @@ describe('shell actions', () => {
     expect(actions.forShortcut('Ctrl+1')?.id).toBe('mode.design');
     expect(actions.forShortcut('Ctrl+2')?.id).toBe('mode.print');
     expect(actions.forShortcut('Ctrl+K')?.id).toBe('palette.toggle');
-    expect(actions.forShortcut('Ctrl+Z')?.id).toBe('edit.undo');
   });
 
   it('open the settings at a section and keep the palette off the settings', () => {
@@ -116,7 +116,85 @@ describe('shell actions', () => {
     actions.run('view.toggleTheme');
     expect(view.theme).toBe('dark');
     expect(actions.get('view.toggleTheme').label()).toBe('theme.toLight');
+  });
+});
 
-    expect(actions.run('edit.undo')).toBe(false);
+describe('project actions', () => {
+  function project() {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    const actions = new Actions();
+    registerProjectActions(actions, state);
+    return { core, state, actions };
+  }
+
+  it('cover new, open, close, undo, redo and the recovery answer', () => {
+    const { actions } = project();
+    expect(actions.all().map((a) => a.id)).toEqual([
+      'edit.redo',
+      'edit.undo',
+      'notice.dismiss',
+      'project.close',
+      'project.new',
+      'project.open',
+      'recovery.discard',
+      'recovery.restore',
+    ]);
+    expect(actions.forShortcut('Ctrl+Z')?.id).toBe('edit.undo');
+    expect(actions.forShortcut('Ctrl+Shift+Z')?.id).toBe('edit.redo');
+    expect(actions.forShortcut('Ctrl+N')?.id).toBe('project.new');
+    expect(actions.forShortcut('Ctrl+O')?.id).toBe('project.open');
+  });
+
+  it('follow the core state, and send undo based on the model revision', async () => {
+    const { core, state, actions } = project();
+    await state.start();
+    expect(actions.isEnabled('edit.undo')).toBe(false);
+    expect(actions.isEnabled('project.close')).toBe(false);
+
+    core.pickFolder('/projects/gearbox');
+    actions.run('project.open');
+    await expect.poll(() => state.project?.name).toBe('gearbox');
+    expect(core.calls.find((c) => c.command === 'project_pick_folder')?.args).toEqual({
+      title: 'Choose a project folder',
+    });
+    expect(actions.isEnabled('edit.undo')).toBe(true);
+    expect(actions.isEnabled('edit.redo')).toBe(false);
+
+    actions.run('edit.undo');
+    await expect.poll(() => state.history.redo).toEqual(['Set plate_h']);
+    expect(core.calls.at(-1)).toEqual({ command: 'edit_undo', args: { based_on: 0 } });
+    actions.run('edit.redo');
+    await expect.poll(() => state.history.redo).toEqual([]);
+    expect(core.calls.at(-1)).toEqual({ command: 'edit_redo', args: { based_on: 1 } });
+
+    actions.run('project.close');
+    await expect.poll(() => state.project).toBeNull();
+  });
+
+  it('wait for the recovery answer before anything else', async () => {
+    const { core, state, actions } = project();
+    await state.start();
+    await state.run('project_open', { folder: '/projects/cut-off' });
+    expect(state.recovery?.can_discard).toBe(false);
+    expect(actions.isEnabled('project.new')).toBe(false);
+    expect(actions.isEnabled('project.open')).toBe(false);
+    expect(actions.isEnabled('recovery.discard')).toBe(false);
+    expect(actions.isEnabled('recovery.restore')).toBe(true);
+
+    actions.run('recovery.restore');
+    await expect.poll(() => state.recovery).toBeNull();
+    expect(state.history.undo).toEqual(['Set base_t']);
+    expect(core.calls.at(-1)).toEqual({ command: 'project_recover', args: { restore: true } });
+  });
+
+  it('leave the state alone when the picker is cancelled', async () => {
+    const { core, state, actions } = project();
+    await state.start();
+    actions.run('project.new');
+    await expect.poll(() => core.calls.some((c) => c.command === 'project_pick_folder')).toBe(true);
+    await Promise.resolve();
+    expect(core.calls.some((c) => c.command === 'project_create')).toBe(false);
+    expect(state.failure).toBeNull();
   });
 });

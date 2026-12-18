@@ -2,6 +2,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import type { BottomTab, PanelState } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
+  import HistoryList from './HistoryList.svelte';
   import Icon from './Icon.svelte';
 
   let { state, tab }: { state: PanelState; tab: BottomTab } = $props();
@@ -23,7 +24,11 @@
     </div>
     {#if state === 'open'}
       <div class="list" role="tabpanel">
-        <p class="empty">{tab === 'checks' ? t('checks.empty') : t('history.empty')}</p>
+        {#if tab === 'checks'}
+          <p class="empty">{t('checks.empty')}</p>
+        {:else}
+          <HistoryList />
+        {/if}
       </div>
     {/if}
   </section>

@@ -1,0 +1,200 @@
+// The core's state as the window shows it (docs/architecture.md, "State in
+// the UI"). One rune per slice, fed only by the core's `state:patch` events
+// and snapshots. The UI never edits these itself (AD-01, F-107): a command
+// goes to the core, and the change comes back as a patch.
+import type {
+  ChangeCommand,
+  Commands,
+  Core,
+  Failure,
+  History,
+  ParameterView,
+  PartView,
+  Patch,
+  ProjectInfo,
+  RecoveryView,
+  Slices,
+} from './core';
+
+/** How often a resync asks again while patches keep overtaking it. */
+const RESYNC_TRIES = 3;
+
+/**
+ * How long a command waits for its own patch before it asks for a
+ * snapshot. Tauri does not promise that an event arrives before the
+ * answer of the command that caused it.
+ */
+const PATCH_WAIT_MS = 250;
+
+function isFailure(value: unknown): value is Failure {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as Failure).code === 'string' &&
+    typeof (value as Failure).detail === 'string'
+  );
+}
+
+export class CoreState {
+  /** The revision of the window's view that the slices below show. */
+  revision = $state(0);
+  project = $state<ProjectInfo | null>(null);
+  parts = $state<PartView[]>([]);
+  parameters = $state<ParameterView[]>([]);
+  history = $state<History>({ undo: [], redo: [] });
+  recovery = $state<RecoveryView | null>(null);
+  /** Commands sent and not answered yet. */
+  pending = $state(0);
+  /** The last command that failed, until the next one works or the user dismisses it. */
+  failure = $state<Failure | null>(null);
+
+  private readonly core: Core;
+  /** The newest revision any patch or command has named. */
+  private seen = 0;
+  private syncing: Promise<void> | null = null;
+  /** Commands go to the core one after another (see {@link run}). */
+  private queue: Promise<unknown> = Promise.resolve();
+  /** Commands waiting for the patch of their change. */
+  private waiting: { revision: number; arrived: () => void }[] = [];
+
+  constructor(core: Core) {
+    this.core = core;
+  }
+
+  /** Listens for patches, then asks for the state as it is now. Resolves to a function that stops listening. */
+  async start(): Promise<() => void> {
+    const stop = await this.core.listen('state:patch', (patch) => this.apply(patch));
+    await this.resync();
+    return stop;
+  }
+
+  /**
+   * Applies a patch that follows the revision held. An older one is
+   * dropped; one that skips a revision asks the core for a snapshot.
+   */
+  apply(patch: Patch): void {
+    this.seen = Math.max(this.seen, patch.revision);
+    if (patch.revision <= this.revision) {
+      return;
+    }
+    if (patch.base !== this.revision) {
+      void this.resync();
+      return;
+    }
+    this.take(patch.revision, patch.set);
+  }
+
+  /** Asks the core for everything it shows, until no newer patch has been seen. */
+  resync(): Promise<void> {
+    this.syncing ??= (async () => {
+      try {
+        for (let tries = 0; tries < RESYNC_TRIES; tries += 1) {
+          const snapshot = await this.core.invoke('project_snapshot');
+          if (snapshot.revision > this.revision) {
+            this.take(snapshot.revision, snapshot.slices);
+          }
+          if (this.seen <= this.revision) {
+            break;
+          }
+        }
+      } catch (err) {
+        this.failed(err);
+      } finally {
+        this.syncing = null;
+      }
+    })();
+    return this.syncing;
+  }
+
+  private take(revision: number, set: Partial<Slices>): void {
+    if (set.project !== undefined) this.project = set.project;
+    if (set.parts !== undefined) this.parts = set.parts;
+    if (set.parameters !== undefined) this.parameters = set.parameters;
+    if (set.history !== undefined) this.history = set.history;
+    if (set.recovery !== undefined) this.recovery = set.recovery;
+    this.revision = revision;
+    const still = [];
+    for (const waiter of this.waiting) {
+      if (waiter.revision <= revision) {
+        waiter.arrived();
+      } else {
+        still.push(waiter);
+      }
+    }
+    this.waiting = still;
+  }
+
+  /** Resolves once the window holds `revision`, asking for a snapshot if its patch is late. */
+  private async caughtUp(revision: number): Promise<void> {
+    this.seen = Math.max(this.seen, revision);
+    if (this.revision >= revision) {
+      return;
+    }
+    const arrived = new Promise<boolean>((resolve) => this.waiting.push({ revision, arrived: () => resolve(true) }));
+    const late = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), PATCH_WAIT_MS));
+    if (!(await Promise.race([arrived, late]))) {
+      await this.resync();
+    }
+  }
+
+  private failed(err: unknown): void {
+    this.failure = isFailure(err) ? err : { code: 'unknown', detail: String(err) };
+  }
+
+  /**
+   * Sends a command that changes the state. Commands go one after another,
+   * and each waits for the patch of the one before, so its arguments (such
+   * as `based_on`) are made from the state that command left. A failure
+   * shows as `failure`. Resolves to whether it worked.
+   */
+  run<C extends ChangeCommand>(
+    command: C,
+    args?: Commands[C]['args'] | (() => Commands[C]['args']),
+  ): Promise<boolean> {
+    this.pending += 1;
+    const sent = this.queue.then(async () => {
+      try {
+        const applied = await this.core.invoke(command, typeof args === 'function' ? args() : args);
+        this.failure = null;
+        await this.caughtUp(applied.revision);
+        return true;
+      } catch (err) {
+        this.failed(err);
+        return false;
+      } finally {
+        this.pending -= 1;
+      }
+    });
+    this.queue = sent;
+    return sent;
+  }
+
+  /**
+   * Asks for a folder with the system's picker, then opens or makes the
+   * project there. While the picker is open the user is busy, not the core,
+   * so it does not count as pending.
+   */
+  async pickAnd(command: 'project_open' | 'project_create', title: string): Promise<boolean> {
+    let folder: string | null;
+    try {
+      folder = await this.core.invoke('project_pick_folder', { title });
+    } catch (err) {
+      this.failed(err);
+      return false;
+    }
+    return folder === null ? false : this.run(command, { folder });
+  }
+
+  /** Undo, based on the model revision the window shows when it is sent (F-205). */
+  undo(): Promise<boolean> {
+    return this.run('edit_undo', () => ({ based_on: this.project?.revision ?? 0 }));
+  }
+
+  redo(): Promise<boolean> {
+    return this.run('edit_redo', () => ({ based_on: this.project?.revision ?? 0 }));
+  }
+
+  dismissFailure(): void {
+    this.failure = null;
+  }
+}

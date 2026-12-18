@@ -33,6 +33,17 @@ export function t(key: MessageKey, params: Record<string, string | number> = {})
   );
 }
 
+/** Whether `key` names a message, for keys made from the core's codes. */
+export function isMessageKey(key: string): key is MessageKey {
+  return Object.hasOwn(catalogs.en, key);
+}
+
+/** The message for a failed command's code (see `Failure`), in the current language. */
+export function failureMessage(code: string): string {
+  const key = `failure.${code}`;
+  return t(isMessageKey(key) ? key : 'failure.unknown');
+}
+
 /** Every message key, for tests. */
 export function messageKeys(locale: Locale): string[] {
   return Object.keys(catalogs[locale]).sort();

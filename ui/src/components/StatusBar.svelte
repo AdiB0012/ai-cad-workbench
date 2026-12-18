@@ -1,12 +1,28 @@
 <script lang="ts">
+  import { getContext } from 'svelte';
   import type { AppInfo } from '../lib/core';
-  import { t } from '../lib/i18n/index.svelte';
+  import type { CoreState } from '../lib/core-state.svelte';
+  import { failureMessage, t } from '../lib/i18n/index.svelte';
 
   let { info }: { info: AppInfo | null } = $props();
+  const core = getContext<CoreState>('core');
 </script>
 
 <footer class="status" aria-label={t('status.label')}>
-  <span>{t('status.noProject')}</span>
+  {#if core.project}
+    <span>{core.project.name}</span>
+    {#if core.project.save_error}
+      <span class="bad" title={core.project.save_error.detail}>
+        {t('status.saveFailed', { reason: failureMessage(core.project.save_error.code) })}
+      </span>
+    {:else}
+      <span>{core.project.saved ? t('status.saved') : t('status.unsaved')}</span>
+    {/if}
+  {:else}
+    <span>{t('status.noProject')}</span>
+  {/if}
+  <!-- The live region stays in the page, so a screen reader announces the text when it appears. -->
+  <span class="live" role="status">{core.pending > 0 ? t('status.working') : ''}</span>
   <span class="fill"></span>
   <span>{t('status.units')}</span>
   <span>{t('status.language')}</span>
@@ -29,5 +45,12 @@
   }
   .fill {
     flex: 1;
+  }
+  .bad {
+    color: var(--bad);
+  }
+  /* An empty live region takes no gap in the row. */
+  .live:empty {
+    margin-inline-start: -18px;
   }
 </style>

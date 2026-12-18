@@ -295,6 +295,11 @@ pub struct Recovery {
 }
 
 impl Recovery {
+    /// The project whose edits wait, as its files hold it.
+    pub fn project(&self) -> &Project {
+        &self.session.project
+    }
+
     /// Whether the user may drop the pending edits and keep the files.
     pub fn can_discard(&self) -> bool {
         !self.interrupted_save

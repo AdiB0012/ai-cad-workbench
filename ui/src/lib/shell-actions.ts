@@ -1,4 +1,4 @@
-// The shell's own actions: modes, panels, dialogs, theme, undo and redo.
+// The shell's own actions: modes, panels, dialogs and theme.
 import type { Actions } from './actions';
 import { availableModes } from './modes';
 import { SETTINGS_SECTIONS, type PanelId, type View } from './view.svelte';
@@ -95,21 +95,5 @@ export function registerShellActions(actions: Actions, view: View): void {
     palette: false,
     run: () => view.closeDialog(),
     enabled: () => view.dialog === 'settings',
-  });
-  // Undo and redo go to the core's transaction manager (F-205). They wait
-  // for an open project, which the shell does not have yet.
-  actions.register({
-    id: 'edit.undo',
-    label: () => 'action.undo',
-    shortcut: 'Ctrl+Z',
-    run: () => {},
-    enabled: () => false,
-  });
-  actions.register({
-    id: 'edit.redo',
-    label: () => 'action.redo',
-    shortcut: 'Ctrl+Shift+Z',
-    run: () => {},
-    enabled: () => false,
   });
 }

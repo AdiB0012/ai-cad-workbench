@@ -67,10 +67,11 @@ struct Turn {
     read_outside_text: bool,
 }
 
-/// The registry, the executor and the transactions, joined.
+/// The registry, the executor and the transactions, joined. It is `Send`,
+/// so the app can run commands off its async runtime (NF-05).
 pub struct CommandPath {
     registry: Registry,
-    executor: Box<dyn Executor>,
+    executor: Box<dyn Executor + Send>,
     transactions: Transactions,
     turn: Option<Turn>,
 }
@@ -78,7 +79,7 @@ pub struct CommandPath {
 impl CommandPath {
     pub fn new(
         registry: Registry,
-        executor: Box<dyn Executor>,
+        executor: Box<dyn Executor + Send>,
         transactions: Transactions,
     ) -> Self {
         Self {
