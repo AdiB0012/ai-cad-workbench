@@ -1,0 +1,212 @@
+{
+  "aliases": {
+    "boss_top": "hub.side[e_top]"
+  },
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e_floor",
+          "line": {
+            "from": [
+              "0 mm",
+              "0 mm"
+            ],
+            "to": [
+              "hub_r",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "e_rim",
+          "line": {
+            "from": [
+              "hub_r",
+              "0 mm"
+            ],
+            "to": [
+              "hub_r",
+              "hub_h"
+            ]
+          }
+        },
+        {
+          "id": "e_shoulder",
+          "line": {
+            "from": [
+              "hub_r",
+              "hub_h"
+            ],
+            "to": [
+              "boss_r",
+              "hub_h"
+            ]
+          }
+        },
+        {
+          "id": "e_boss",
+          "line": {
+            "from": [
+              "boss_r",
+              "hub_h"
+            ],
+            "to": [
+              "boss_r",
+              "hub_h + boss_h"
+            ]
+          }
+        },
+        {
+          "id": "e_top",
+          "line": {
+            "from": [
+              "boss_r",
+              "hub_h + boss_h"
+            ],
+            "to": [
+              "0 mm",
+              "hub_h + boss_h"
+            ]
+          }
+        },
+        {
+          "id": "e_axis",
+          "line": {
+            "from": [
+              "0 mm",
+              "hub_h + boss_h"
+            ],
+            "to": [
+              "0 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "section",
+      "intent": "h1",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "axis": {
+        "sketch_line": "section.e_axis"
+      },
+      "id": "hub",
+      "intent": "h1",
+      "operation": "new",
+      "profile": "section",
+      "type": "revolve"
+    },
+    {
+      "entities": [
+        {
+          "id": "s_in",
+          "line": {
+            "from": [
+              "hub_r - 1 mm",
+              "0 mm"
+            ],
+            "to": [
+              "hub_r + spoke_l",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "s_tip",
+          "line": {
+            "from": [
+              "hub_r + spoke_l",
+              "0 mm"
+            ],
+            "to": [
+              "hub_r + spoke_l",
+              "spoke_t"
+            ]
+          }
+        },
+        {
+          "id": "s_top",
+          "line": {
+            "from": [
+              "hub_r + spoke_l",
+              "spoke_t"
+            ],
+            "to": [
+              "hub_r - 1 mm",
+              "spoke_t"
+            ]
+          }
+        },
+        {
+          "id": "s_root",
+          "line": {
+            "from": [
+              "hub_r - 1 mm",
+              "spoke_t"
+            ],
+            "to": [
+              "hub_r - 1 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "spoke_section",
+      "intent": "h2",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "angle": "90 deg",
+      "axis": {
+        "axis": "Z"
+      },
+      "id": "spoke",
+      "intent": "h2",
+      "operation": "add",
+      "profile": "spoke_section",
+      "type": "revolve"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "bore_d"
+          },
+          "id": "b"
+        }
+      ],
+      "id": "bore_sketch",
+      "intent": "h3",
+      "on": {
+        "offset": "-1 mm",
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "hub_h + boss_h + 2 mm",
+      "id": "bore",
+      "intent": "h3",
+      "operation": "cut",
+      "profile": "bore_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "hub",
+  "schema_version": 1
+}

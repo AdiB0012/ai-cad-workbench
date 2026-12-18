@@ -42,7 +42,7 @@ from OCP.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
 from OCP.ShapeFix import ShapeFix_Face
 from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED
 from OCP.TopExp import TopExp
-from OCP.TopoDS import TopoDS_Edge, TopoDS_Face, TopoDS_Vertex
+from OCP.TopoDS import TopoDS, TopoDS_Edge, TopoDS_Face, TopoDS_Vertex, TopoDS_Wire
 
 from acw_geometry.errors import RebuildError
 
@@ -319,6 +319,65 @@ def profile(sketch: Sketch, feature: str) -> Profile:
         fix.FixOrientation()
         faces.append(fix.Face())
     return Profile(faces, dict(sketch.edges))
+
+
+def path_wire(sketch: Sketch, feature: str) -> TopoDS_Wire:
+    """A path sketch's curves as one open chain, for a sweep.
+
+    The chain starts at the free end of the sketch's first curve: its `from`
+    point when both ends are free. So the path's direction is the user's,
+    never the kernel's.
+    """
+    if not sketch.edges:
+        raise RebuildError("INVALID_INPUT", feature, f"path {sketch.id!r} has no curves")
+    ends = {eid: _ends(edge) for eid, edge in sketch.edges.items()}
+    at_vertex: list[tuple[TopoDS_Vertex, list[str]]] = []
+    for eid, (a, b) in ends.items():
+        if a.IsSame(b):
+            raise RebuildError("INVALID_INPUT", feature,
+                               f"path {sketch.id!r}: {eid!r} is closed; a path is open")
+        for v in (a, b):
+            slot = next((s for s in at_vertex if s[0].IsSame(v)), None)
+            if slot is None:
+                at_vertex.append((v, [eid]))
+            else:
+                slot[1].append(eid)
+    if any(len(eids) > 2 for _, eids in at_vertex):
+        raise RebuildError("INVALID_INPUT", feature,
+                           f"path {sketch.id!r} branches; a path is one open chain")
+    first = next(iter(sketch.edges))
+    a, b = ends[first]
+    free = [v for v, eids in at_vertex if len(eids) == 1]
+    if any(a.IsSame(v) for v in free):
+        current = a
+    elif any(b.IsSame(v) for v in free):
+        current = b
+    else:
+        raise RebuildError(
+            "INVALID_INPUT", feature,
+            f"path {sketch.id!r} is closed, or its first curve {first!r} is not at one end",
+        )
+    # Each curve with whether the chain runs against its own direction.
+    chain: list[tuple[str, bool]] = []
+    while True:
+        slot = next(s for s in at_vertex if s[0].IsSame(current))
+        nxt = next((e for e in slot[1] if all(e != c for c, _ in chain)), None)
+        if nxt is None:
+            break
+        na, nb = ends[nxt]
+        backwards = not na.IsSame(current)
+        chain.append((nxt, backwards))
+        current = na if backwards else nb
+    if len(chain) != len(sketch.edges):
+        raise RebuildError("INVALID_INPUT", feature,
+                           f"path {sketch.id!r} is not one chain: its curves do not all join")
+    maker = BRepBuilderAPI_MakeWire()
+    for eid, backwards in chain:
+        edge = sketch.edges[eid]
+        maker.Add(TopoDS.Edge(edge.Reversed()) if backwards else edge)
+    if not maker.IsDone():
+        raise RebuildError("KERNEL_FAILED", feature, f"path {sketch.id!r} could not be joined")
+    return maker.Wire()
 
 
 def direction(frame: Frame, sense: float) -> gp_Vec:

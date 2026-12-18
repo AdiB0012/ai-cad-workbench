@@ -1,0 +1,229 @@
+{
+  "aliases": {
+    "right": "base.side[e_right]"
+  },
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from": [
+              "-base_l / 2",
+              "-base_w / 2"
+            ],
+            "to": [
+              "base_l / 2",
+              "-base_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from": [
+              "base_l / 2",
+              "-base_w / 2"
+            ],
+            "to": [
+              "base_l / 2",
+              "base_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from": [
+              "base_l / 2",
+              "base_w / 2"
+            ],
+            "to": [
+              "-base_l / 2",
+              "base_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from": [
+              "-base_l / 2",
+              "base_w / 2"
+            ],
+            "to": [
+              "-base_l / 2",
+              "-base_w / 2"
+            ]
+          }
+        }
+      ],
+      "id": "base_sketch",
+      "intent": "g1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "base_t",
+      "id": "base",
+      "intent": "g1",
+      "operation": "new",
+      "profile": "base_sketch",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "base_t"
+            ],
+            "d": "tube_d"
+          },
+          "id": "t"
+        }
+      ],
+      "id": "tube_section",
+      "intent": "g2",
+      "on": {
+        "offset": "-25 mm",
+        "plane": "YZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "entities": [
+        {
+          "id": "run",
+          "line": {
+            "from": [
+              "-25 mm",
+              "base_t"
+            ],
+            "to": [
+              "5 mm",
+              "base_t"
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from": [
+              "5 mm",
+              "base_t"
+            ],
+            "through": [
+              "5 mm + bend_r * 0.7071067811865476",
+              "base_t + bend_r - bend_r * 0.7071067811865476"
+            ],
+            "to": [
+              "5 mm + bend_r",
+              "base_t + bend_r"
+            ]
+          },
+          "id": "bend"
+        }
+      ],
+      "id": "route",
+      "intent": "g2",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "id": "tube",
+      "intent": "g2",
+      "operation": "add",
+      "path": "route",
+      "profile": "tube_section",
+      "type": "sweep"
+    },
+    {
+      "entities": [
+        {
+          "id": "l_foot",
+          "line": {
+            "from": [
+              "-lug_w / 2",
+              "base_t"
+            ],
+            "to": [
+              "lug_w / 2",
+              "base_t"
+            ]
+          }
+        },
+        {
+          "id": "l_side",
+          "line": {
+            "from": [
+              "lug_w / 2",
+              "base_t"
+            ],
+            "to": [
+              "lug_w / 2",
+              "base_t + lug_r"
+            ]
+          }
+        },
+        {
+          "id": "l_top",
+          "line": {
+            "from": [
+              "lug_w / 2",
+              "base_t + lug_r"
+            ],
+            "to": [
+              "-lug_w / 2",
+              "base_t + lug_r"
+            ]
+          }
+        },
+        {
+          "id": "l_back",
+          "line": {
+            "from": [
+              "-lug_w / 2",
+              "base_t + lug_r"
+            ],
+            "to": [
+              "-lug_w / 2",
+              "base_t"
+            ]
+          }
+        }
+      ],
+      "id": "lug_section",
+      "intent": "g3",
+      "on": {
+        "offset": "base_l / 2",
+        "plane": "YZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "angle": "90 deg",
+      "axis": {
+        "edge": [
+          "base.end",
+          "right"
+        ],
+        "reverse": true
+      },
+      "id": "lug",
+      "intent": "g3",
+      "operation": "add",
+      "profile": "lug_section",
+      "type": "revolve"
+    }
+  ],
+  "part": "guide",
+  "schema_version": 1
+}
