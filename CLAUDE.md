@@ -18,10 +18,12 @@ The detail lives in `.claude/rules/`. A rules file without `paths:` loads in eve
 | What does a feature graph hold, and how are faces named? | Appendix B, `docs/appendix-b-feature-graph.md`; `docs/architecture.md`, "Geometry worker, feature graph and stable references" |
 | What does a term mean? | Spec section 12, "Glossary" |
 | Which ticket does the work belong to? | Jira project `ACW`. Spike notes, fit-coupon results and logged hours go on their tickets. Branch and pull request names: `.claude/rules/git.md` |
-| What exists, and what comes next? | The code and `git log`. What comes next is the owner's call |
+| What exists, and what comes next? | The code and `git log`; where work stands, in `memory.md`. What comes next is the owner's call |
+| How does the owner want agents to work, and what waits on the owner? | `memory.md` |
 
 - **Read before you build** every requirement and section the change touches or could contradict, and only those. Both documents are long: search for the ID or heading instead of reading them whole.
 - **Code follows the documents.** If code has to differ from them, stop and say so (`.claude/rules/specification.md`).
+- **Memory:** read @memory.md at the start of every session. It holds what the documents, the code and Jira do not: the owner's working agreements, decisions not yet in the documents, questions waiting on the owner and where work stands. Update it in the pull request whose work changes it.
 
 ## 1. Stack
 
@@ -32,7 +34,7 @@ The reason for each part: spec section 8, "Technology choices". A part is settle
 ## 2. Changing these rules
 
 - **Agents propose, the owner decides.** An agent edits this file or `.claude/rules/` only when the owner asks, or to keep a rule true when its change renames or moves what the rule names. Otherwise it proposes the line and where it goes.
-- **No status.** Nothing here says which phase the project is in, what exists yet, what is planned or what holds "now": that goes out of date the day it changes. State lives in the code and `git log`; the release plan lives in the spec.
+- **No status.** Nothing in this file or the rules says which phase the project is in, what exists yet, what is planned or what holds "now": that goes out of date the day it changes. State lives in the code, `git log` and `memory.md`; the release plan lives in the spec.
 - **One home per line.** What the app does goes to the Pflichtenheft, how it is built to the architecture, a rule for some paths to the `.claude/rules/` file whose `paths:` cover them, and something that must always hold to a test or check. Only a rule every task needs comes here.
 - **Point, don't copy.** Never copy a requirement, table, layout or count from the documents: a copy drifts from the original.
-- **Budgets:** this file at most 200 lines, a rules file at most 100. Sections are cited as `CLAUDE.md §N`: keep the numbers.
+- **Budgets:** this file at most 200 lines, a rules file and `memory.md` at most 100 each. Sections are cited as `CLAUDE.md §N`: keep the numbers.
