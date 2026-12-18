@@ -276,6 +276,8 @@ export class ViewportScene {
     if (width === 0 || height === 0) {
       return null;
     }
+    // The camera may have moved since the last frame was drawn.
+    this.camera.updateMatrixWorld();
     this.raycaster.setFromCamera(new Vector2((x / width) * 2 - 1, 1 - (y / height) * 2), this.camera);
     const meshes = [...this.bodies.values()].map((d) => d.mesh);
     for (const hit of this.raycaster.intersectObjects(meshes, false)) {
@@ -323,6 +325,7 @@ export class ViewportScene {
   /** Where the point `at`, in mm, shows on the canvas, in CSS pixels. Tests click there. */
   screenPoint(at: [number, number, number]): [number, number] {
     const canvas = this.renderer.domElement;
+    this.camera.updateMatrixWorld();
     const p = new Vector3(...at).project(this.camera);
     return [((p.x + 1) / 2) * canvas.clientWidth, ((1 - p.y) / 2) * canvas.clientHeight];
   }

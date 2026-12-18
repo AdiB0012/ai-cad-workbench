@@ -195,6 +195,19 @@ test('measure picks faces and shows what the core measured on them', async ({ pa
     { tool: 'measure', input: { part: 'motor_mount', what: 'radius', refs: [{ face: 'base.end' }] } },
   ]);
 
+  // Turning the view, or another button, picks nothing.
+  const [x, y] = (await page.evaluate(() => window.__acwScene?.screenPoint([30, 0, 4]))) ?? [0, 0];
+  const box = await canvas(page).boundingBox();
+  if (!box) throw new Error('no canvas box');
+  await page.mouse.move(box.x + x, box.y + y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + x + 40, box.y + y + 10, { steps: 5 });
+  await page.mouse.up();
+  await canvas(page).click({ position: { x, y }, button: 'right' });
+  await canvas(page).click({ position: { x, y }, button: 'middle' });
+  await expect(canvas(page)).toHaveAttribute('data-picked', '1');
+  await page.getByRole('button', { name: 'Fit view' }).click();
+
   // A second face of the part: the distance and angle between them.
   await clickAt(page, [30, -20, 2]);
   await expect(panel).toContainText('motor_mount: base.side[front]');

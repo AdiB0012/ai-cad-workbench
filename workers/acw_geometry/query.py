@@ -21,7 +21,13 @@ Each measurement is a number in mm, mm² or degrees:
 A reference is `{"face": name}` or `{"edge": [face, face]}`, as Appendix B,
 5 names them: one face or one edge, unless a face reference says
 `"expect": "all"`. Then its faces are measured together, and a measurement
-that needs one direction or one radius needs them to share it.
+that needs one direction or one radius needs them to share it. An edge
+reference takes no `expect`, as the tool's input type says: two faces that
+share more than one edge are `REF_AMBIGUOUS`; name a face of each edge
+instead.
+
+A reference that does not resolve is reported with the reference and no
+feature: the query is no feature of the part (F-214).
 """
 
 from __future__ import annotations
@@ -30,19 +36,22 @@ import math
 from typing import Any
 
 from OCP.Bnd import Bnd_Box
-from OCP.BRep import BRep_Builder
+from OCP.BRep import BRep_Builder, BRep_Tool
+from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepGProp import BRepGProp
 from OCP.GeomAbs import GeomAbs_Circle, GeomAbs_Cylinder, GeomAbs_Line, GeomAbs_Plane, GeomAbs_Sphere
-from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
-from OCP.TopAbs import TopAbs_IN, TopAbs_ON
+from OCP.TopAbs import TopAbs_IN
+from OCP.TopLoc import TopLoc_Location
 from OCP.TopoDS import TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
+from acw_geometry.errors import RebuildError
 from acw_geometry.naming import faces_of
 from acw_geometry.rebuild import Replay, replay, shared_edges
 from acw_geometry.sketch import outward_normal
@@ -135,6 +144,14 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
 
 def _resolve(state: Replay, ref: dict[str, Any]) -> Ref:
     """The faces or edges a reference names, in whichever body carries them."""
+    try:
+        return _resolved(state, ref)
+    except RebuildError as err:
+        # The query is no feature of the part: name only the reference.
+        raise QueryError(err.code, err.detail, err.reference) from err
+
+
+def _resolved(state: Replay, ref: dict[str, Any]) -> Ref:
     if "face" in ref:
         name = ref["face"]
         faces = state.faces(name, ref.get("expect", "one"), "measure")
@@ -252,48 +269,76 @@ def _radius(ref: Ref) -> float:
     return radii[0]
 
 
-def _inside_point(face: TopoDS_Face) -> gp_Pnt:
-    """A point of a planar face: its centre of area when that lies on the
-    face, else the middle of its parameter range, else a vertex."""
-    props = GProp_GProps()
-    BRepGProp.SurfaceProperties_s(face, props)
-    centre = props.CentreOfMass()
-    if BRepClass_FaceClassifier(face, centre, 1e-7).State() in (TopAbs_IN, TopAbs_ON):
-        return centre
-    surface = BRepAdaptor_Surface(face)
-    u = (surface.FirstUParameter() + surface.LastUParameter()) / 2
-    v = (surface.FirstVParameter() + surface.LastVParameter()) / 2
-    return surface.Value(u, v)
+# The deflection of the triangles that find a point on a face, in mm.
+POINT_MESH_MM = 0.1
 
 
-def _depth(face: TopoDS_Face, body: TopoDS_Shape) -> float | None:
-    """How far `body` goes straight in from the planar `face`, or None."""
+def _inside_point(face: TopoDS_Face) -> gp_Pnt | None:
+    """A point on a planar face, away from its edges: the middle of its
+    largest triangle, checked to lie on the face, or None. Its centre of
+    area can lie in a hole, so the face is meshed instead. The largest
+    triangle comes first; ties keep the mesh's order (NF-09)."""
+    BRepMesh_IncrementalMesh(face, POINT_MESH_MM, False, 0.5, False)
+    location = TopLoc_Location()
+    mesh = BRep_Tool.Triangulation_s(face, location)
+    if mesh is None:
+        return None
+    moved = location.Transformation()
+    candidates = []
+    for i in range(1, mesh.NbTriangles() + 1):
+        a, b, c = (mesh.Node(n).Transformed(moved) for n in mesh.Triangle(i).Get())
+        area = gp_Vec(a, b).Crossed(gp_Vec(a, c)).Magnitude() / 2
+        middle = gp_Pnt((a.X() + b.X() + c.X()) / 3, (a.Y() + b.Y() + c.Y()) / 3,
+                        (a.Z() + b.Z() + c.Z()) / 3)
+        candidates.append((-area, i, middle))
+    for _, _, point in sorted(candidates, key=lambda c: (c[0], c[1])):
+        if BRepClass_FaceClassifier(face, point, 1e-7).State() == TopAbs_IN:
+            return point
+    return None
+
+
+def _depth(face: TopoDS_Face, hits: IntCurvesFace_ShapeIntersector) -> float | None:
+    """How far the body `hits` was loaded with goes straight in from the
+    planar `face`, or None."""
     surface = BRepAdaptor_Surface(face)
     if surface.GetType() != GeomAbs_Plane:
         return None
-    x, y, z = outward_normal(face, surface.Plane())
     start = _inside_point(face)
-    ray = gp_Lin(start, gp_Dir(-x, -y, -z))
-    hits = IntCurvesFace_ShapeIntersector()
-    hits.Load(body, 1e-7)
-    hits.Perform(ray, SELF_HIT_MM, math.inf)
+    if start is None:
+        return None
+    x, y, z = outward_normal(face, surface.Plane())
+    hits.Perform(gp_Lin(start, gp_Dir(-x, -y, -z)), SELF_HIT_MM, math.inf)
     ahead = [hits.WParameter(i) for i in range(1, hits.NbPnt() + 1)]
     ahead = [w for w in ahead if w > SELF_HIT_MM]
     return min(ahead) if ahead else None
+
+
+def _intersector(body: TopoDS_Shape) -> IntCurvesFace_ShapeIntersector:
+    """Rays against `body`, loaded once for all its faces."""
+    hits = IntCurvesFace_ShapeIntersector()
+    hits.Load(body, 1e-7)
+    return hits
 
 
 def _thickness(ref: Ref | None, whole: list[TopoDS_Shape]) -> float:
     if ref is not None:
         if not ref.faces:
             raise QueryError("INVALID_INPUT", "a thickness is measured from a face", ref.label)
-        depths = [_depth(face, body) for face, body in zip(ref.faces, ref.bodies, strict=True)]
-        found = [d for d in depths if d is not None]
+        loaded: dict[int, IntCurvesFace_ShapeIntersector] = {}
+        found = []
+        for face, body in zip(ref.faces, ref.bodies, strict=True):
+            index = next(i for i, shape in enumerate(whole) if shape.IsSame(body))
+            hits = loaded.setdefault(index, _intersector(body))
+            if (depth := _depth(face, hits)) is not None:
+                found.append(depth)
         if not found:
             raise QueryError("INVALID_INPUT", "a thickness needs a planar face of a solid",
                              ref.label)
         return min(found)
-    found = [d for body in whole for face in faces_of(body)
-             if (d := _depth(face, body)) is not None]
+    found = []
+    for body in whole:
+        hits = _intersector(body)
+        found.extend(d for face in faces_of(body) if (d := _depth(face, hits)) is not None)
     if not found:
         raise QueryError("INVALID_INPUT", "the part has no planar face to measure from")
     return min(found)

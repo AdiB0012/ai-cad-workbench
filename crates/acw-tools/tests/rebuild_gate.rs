@@ -68,6 +68,13 @@ impl Geometry for Kernel {
         let measure = part.as_object_mut().unwrap().remove("measure").unwrap();
         self.rebuild_part(&part)?;
         let refs = measure["refs"].as_array().cloned().unwrap_or_default();
+        if refs.iter().any(|r| r["face"] == "plate.far") {
+            // The worker's own measuring failed: no feature is to blame.
+            return Err(ToolError::new(
+                ErrorCode::KernelFailed,
+                "the distance between plate.far and plate.end could not be found",
+            ));
+        }
         if refs.iter().any(|r| r["face"] == "plate.nowhere") {
             return Err(ToolError::new(
                 ErrorCode::RefNotFound,
@@ -782,9 +789,8 @@ fn measure_says_why_it_cannot_measure() {
 
 #[test]
 fn a_part_that_does_not_rebuild_cannot_be_measured() {
-    let kernel = Kernel::default();
-    let mut path = project("4 mm", Box::new(kernel.clone()));
-    *kernel.unloaded.lock().unwrap() = 1;
+    // The fake kernel fails an extrude longer than 10 mm, at the feature.
+    let mut path = project("12 mm", Box::new(Kernel::default()));
     let failed = read(
         &mut path,
         "measure",
@@ -798,6 +804,73 @@ fn a_part_that_does_not_rebuild_cannot_be_measured() {
         (ErrorCode::InvalidInput, Some("plate"))
     );
     assert!(err.message.contains("does not rebuild"), "{}", err.message);
+    assert!(err.feature.is_some());
+}
+
+#[test]
+fn a_measurement_the_kernel_cannot_make_does_not_blame_the_part() {
+    let kernel = Kernel::default();
+    let mut path = project("4 mm", Box::new(kernel.clone()));
+    let far = read(
+        &mut path,
+        "measure",
+        &json!({ "part": "plate", "what": "distance",
+        "refs": [{ "face": "plate.far" }, { "face": "plate.end" }] }),
+    );
+    assert_eq!(Registry::new().conforms("measure", &far), Ok(()));
+    let err = far.error.unwrap();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert!(
+        err.message.starts_with("the kernel could not measure it:"),
+        "{}",
+        err.message
+    );
+    assert_eq!(err.feature, None);
+    // A kernel that did not load is no fault of the part either.
+    *kernel.unloaded.lock().unwrap() = 1;
+    let unloaded = read(
+        &mut path,
+        "measure",
+        &json!({ "part": "plate", "what": "area" }),
+    );
+    let err = unloaded.error.unwrap();
+    assert!(
+        err.message.contains("the kernel did not load"),
+        "{}",
+        err.message
+    );
+    assert!(!err.message.contains("does not rebuild"), "{}", err.message);
+}
+
+#[test]
+fn a_read_with_a_secret_is_logged_redacted_and_not_replayed() {
+    let mut path = project("4 mm", Box::new(Kernel::default()));
+    let input = json!({ "part": "plate", "what": "area", "api_key": "sk-secret" });
+    let mut log = MemoryLog::default();
+    path.read(
+        Request {
+            tool: "measure",
+            input: &input,
+            confirmation: None,
+            at: AT,
+        },
+        &mut log,
+    );
+    // A read's input and answer are redacted as a call's are (NF-13).
+    let redacted = acw_tools::log::redacted(&log.events[0]);
+    let written = serde_json::to_string(&redacted).unwrap();
+    assert!(!written.contains("sk-secret"), "{written}");
+    let diverged = project("4 mm", Box::new(Kernel::default()))
+        .replay(
+            &[redacted],
+            ReplayPolicy::default(),
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        )
+        .unwrap_err();
+    assert!(diverged.message.contains("secret"), "{}", diverged.message);
 }
 
 #[test]

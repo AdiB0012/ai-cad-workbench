@@ -11,9 +11,10 @@ import pytest
 
 from acw_geometry import frame
 from acw_geometry.errors import RebuildError
-from acw_geometry.query import QueryError, check, query
+from acw_geometry.query import QueryError, Ref, _angle, check, query
 from acw_geometry.server import INVALID_PARAMS, REBUILD_FAILED, Kernel, serve
 from test_holes_patterns import hole
+from acw_geometry.rebuild import replay
 from test_rebuild import extrude, part, plate, rect, sketch
 
 
@@ -120,8 +121,9 @@ def test_a_name_with_several_faces_needs_expect_all() -> None:
 
 def test_a_name_no_feature_made_is_not_found() -> None:
     stopped = refused("area", face("plate.nowhere"))
-    assert isinstance(stopped, RebuildError)
+    assert isinstance(stopped, QueryError)
     assert (stopped.code, stopped.reference) == ("REF_NOT_FOUND", "plate.nowhere")
+    assert stopped.data()["feature"] is None
 
 
 @pytest.mark.parametrize(("spec", "why"), [
@@ -166,3 +168,93 @@ def test_the_server_answers_a_query_and_names_why_one_stops() -> None:
     assert _ask("query", {"part": "p"})["error"]["code"] == INVALID_PARAMS
     assert math.isfinite(_ask("query", {**part(*plate()), "measure": {"what": "area"}}
                               )["result"]["area_mm2"])
+
+
+def centred(operation: str, depth_mm: float) -> list[dict[str, Any]]:
+    """The plate with a 6 mm round cut at its middle, `depth_mm` deep from the top."""
+    return [
+        *plate(),
+        sketch("c_sketch", [{"id": "c", "circle": {"centre_mm": [0.0, 0.0], "d_mm": 6.0}}],
+               face="plate.end"),
+        extrude("c", "c_sketch", depth_mm, operation, "reverse"),
+    ]
+
+
+def test_a_hole_at_the_middle_of_a_face_does_not_hide_its_thickness() -> None:
+    # The top's centre of area is in the hole, or on the pocket's floor.
+    through = centred("cut", 6.0)
+    assert measured("thickness", face("plate.end"), features=through)["thickness_mm"] \
+        == pytest.approx(6)
+    pocket = centred("cut", 2.0)
+    assert measured("thickness", face("plate.end"), features=pocket)["thickness_mm"] \
+        == pytest.approx(6)
+    # The thinnest wall is under the pocket's floor.
+    assert measured("thickness", features=pocket)["thickness_mm"] == pytest.approx(4)
+
+
+def two_bodies() -> list[dict[str, Any]]:
+    """The plate, and a 10 × 10 × 3 mm block of its own 10 mm to its right."""
+    return [
+        *plate(),
+        sketch("block_sketch", rect("k", 30, -5, 40, 5)),
+        extrude("block", "block_sketch", 3.0, body="block"),
+    ]
+
+
+def test_a_part_of_two_bodies_is_measured_whole_and_across_them() -> None:
+    parts = two_bodies()
+    whole = measured("bbox", features=parts)["bbox_mm"]
+    assert whole["min"] == pytest.approx([-20, -10, 0])
+    assert whole["max"] == pytest.approx([40, 10, 6])
+    plate_area = 2 * 800 + 2 * (40 + 20) * 6
+    block_area = 2 * 100 + 4 * 10 * 3
+    assert measured("area", features=parts)["area_mm2"] == pytest.approx(plate_area + block_area)
+    assert measured("distance", face("plate.side[e_right]"), face("block.side[k_left]"),
+                    features=parts)["distance_mm"] == pytest.approx(10)
+    assert measured("thickness", features=parts)["thickness_mm"] == pytest.approx(3)
+    assert measured("thickness", face("plate.end"), features=parts)["thickness_mm"] \
+        == pytest.approx(6)
+
+
+def test_the_angle_between_an_edge_and_a_face_it_does_not_lie_in() -> None:
+    front = {"edge": ["plate.end", "plate.side[e_front]"]}
+    # The front edge runs along X: it lies in the front face's plane and
+    # crosses the left face's.
+    assert measured("angle", front, face("plate.side[e_left]"))["angle_deg"] == pytest.approx(90)
+    assert measured("angle", front, face("plate.side[e_front]"))["angle_deg"] \
+        == pytest.approx(0, abs=1e-9)
+
+
+def test_faces_measured_together_need_one_direction_for_an_angle() -> None:
+    pieces = [
+        *plate(),
+        sketch("slot_sketch", rect("g", -2, -10, 2, 10), face="plate.end"),
+        extrude("slot", "slot_sketch", 2.0, "cut", "reverse"),
+    ]
+    # Both pieces of the split top still face up: one direction.
+    assert measured("angle", face("plate.end", "all"), face("plate.start"),
+                    features=pieces)["angle_deg"] == pytest.approx(180)
+    # Faces that point different ways have none.
+    state, _ = replay(part(*plate()))
+    faces = state.faces("plate.end", "one", "t") + state.faces("plate.side[e_front]", "one", "t")
+    both = Ref("both", faces, [], [state.bodies["main"].shape] * 2)
+    bottom = Ref("plate.start", state.faces("plate.start", "one", "t"), [], [])
+    with pytest.raises(QueryError) as stopped:
+        _angle(both, bottom)
+    assert (stopped.value.code, stopped.value.reference) == ("INVALID_INPUT", "both")
+
+
+def test_a_name_whose_faces_were_cut_away_says_so_without_a_feature() -> None:
+    gone = [
+        *plate(),
+        sketch("boss_sketch", rect("b", -5, -5, 5, 5), face="plate.end"),
+        extrude("boss", "boss_sketch", 4.0, "add"),
+        sketch("trim_sketch", rect("t", -6, -6, 6, 6), face="boss.end"),
+        extrude("trim", "trim_sketch", 4.0, "cut", "reverse"),
+    ]
+    stopped = refused("area", face("boss.end"), features=gone)
+    assert isinstance(stopped, QueryError)
+    assert stopped.code == "REF_NOT_FOUND"
+    assert "removed by feature 'trim'" in stopped.detail
+    assert stopped.data()["feature"] is None
+    assert stopped.data()["reference"] == "boss.end"

@@ -292,14 +292,19 @@
     data-transparent={transparent}
     data-picked={picks.length}
     class:measuring
-    onpointerdown={(event) => (down = [event.offsetX, event.offsetY])}
+    onpointerdown={(event) => {
+      // Only the primary button picks; the others turn and move the view.
+      down = event.button === 0 && event.isPrimary ? [event.offsetX, event.offsetY] : null;
+    }}
     onpointerup={(event) => {
       const start = down;
       down = null;
-      if (measuring && start && Math.hypot(event.offsetX - start[0], event.offsetY - start[1]) < 4) {
+      if (measuring && start && event.button === 0 && Math.hypot(event.offsetX - start[0], event.offsetY - start[1]) < 4) {
         pickAt(event.offsetX, event.offsetY);
       }
     }}
+    onpointercancel={() => (down = null)}
+    onpointerleave={() => (down = null)}
   ></canvas>
   {#if webgl}
     {#if scene}

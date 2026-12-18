@@ -456,9 +456,9 @@ The request is a `rebuild_part` request without `mesh_dir`, plus `measure`: the 
 | `distance` | two | `distance_mm`, the shortest distance between them |
 | `angle` | two planar faces or straight edges | `angle_deg`: between two faces, the angle between their outward normals, 0 to 180 degrees; with an edge, the smaller angle between the lines or planes, 0 to 90 degrees |
 | `radius` | one cylindrical or spherical face, or circular edge | `radius_mm` |
-| `thickness` | one planar face, or none | `thickness_mm`: the distance from the face straight into its body to the body's other side; with none, the smallest over the part's planar faces |
+| `thickness` | one planar face, or none | `thickness_mm`: the distance from a point of the face straight into its body to the body's other side; with none, the smallest over the part's planar faces. The point is the middle of the face's largest triangle, on the face even when a hole lies at its centre |
 
-A request the worker cannot read is `-32602`. A measurement that cannot be made, such as the radius of a flat face, is `-32000` with `INVALID_INPUT` and the reference; a name no feature made is `REF_NOT_FOUND`, as in a rebuild. `measure@1` lists no `KERNEL_FAILED`: a part that does not rebuild is `INVALID_INPUT`, naming the part.
+A request the worker cannot read is `-32602`. A measurement that cannot be made, such as the radius of a flat face, is `-32000` with `INVALID_INPUT` and the reference. A reference that does not resolve is `REF_NOT_FOUND` or `REF_AMBIGUOUS`, with the reference and no feature: the query is no feature of the part. An edge reference takes no `expect`, so two faces that share more than one edge are `REF_AMBIGUOUS`. `measure@1` lists no `KERNEL_FAILED`, so the core reports one as `INVALID_INPUT`: at a feature, the part does not rebuild; without one, the kernel could not make the measurement.
 
 ### Caches and meshes
 
