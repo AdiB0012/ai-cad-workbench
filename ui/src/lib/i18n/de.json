@@ -47,6 +47,7 @@
   "viewport.sectionPanel": "Schnitt",
   "viewport.sectionAxis": "Schnittachse",
   "viewport.sectionAt": "Schnitt bei",
+  "viewport.sectionValue": "{value} mm",
   "status.label": "Status",
   "status.noProject": "Kein Projekt",
   "status.units": "mm",

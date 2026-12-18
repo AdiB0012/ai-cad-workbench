@@ -5,6 +5,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import type { Theme } from '../lib/view.svelte';
   import { MeshLoader } from '../lib/viewport/loader';
+  import { at, share, snapped, stepFor } from '../lib/viewport/section';
   import { ViewportScene, hasWebGL2, type Axis, type SceneColors, type Section } from '../lib/viewport/scene';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
@@ -32,19 +33,16 @@
   let extent = $state<[number, number] | null>(null);
   const AXES: Axis[] = ['x', 'y', 'z'];
 
-  /** A slider step of 1, 2 or 5 times a power of ten, about a 500th of `span`, at least 0.01 mm. */
-  function stepFor(span: number): number {
-    const rough = Math.max(span / 500, 0.01);
-    const power = 10 ** Math.floor(Math.log10(rough));
-    const step = [1, 2, 5, 10].map((m) => m * power).find((s) => s >= rough) ?? rough;
-    return Number(step.toPrecision(1));
-  }
-
-  /** Cuts along `axis`, through the middle of the model. */
+  /**
+   * Cuts along `axis`, at the share of the model the cut had on its last
+   * axis, so stepping through X, Y and Z keeps it in place; a new cut goes
+   * through the middle.
+   */
   function cutAlong(axis: Axis): void {
-    const span = scene?.extent(axis);
-    extent = span ?? null;
-    section = span ? { axis, at: (span[0] + span[1]) / 2 } : null;
+    const part = section && extent ? share(section.at, extent) : 0.5;
+    const span = scene?.extent(axis) ?? null;
+    extent = span;
+    section = span ? { axis, at: at(part, span) } : null;
   }
 
   /** After the model changed: the cut stays where it was, inside the model, and ends with the model. */
@@ -54,7 +52,7 @@
     }
     const span = current.extent(section.axis);
     extent = span;
-    section = span ? { ...section, at: Math.min(Math.max(section.at, span[0]), span[1]) } : null;
+    section = span ? { ...section, at: snapped(section.at, span) } : null;
   }
 
   const loader = new MeshLoader((handle) => core.loadMesh(handle));
@@ -217,12 +215,12 @@
             max={high}
             step={stepFor(high - low)}
             value={section.at}
-            aria-valuetext={`${section.at.toFixed(2)} mm`}
+            aria-valuetext={t('viewport.sectionValue', { value: section.at.toFixed(2) })}
             oninput={(event) => {
               if (section) section = { ...section, at: Number(event.currentTarget.value) };
             }}
           />
-          <span class="num">{section.at.toFixed(2)} mm</span>
+          <span class="num">{t('viewport.sectionValue', { value: section.at.toFixed(2) })}</span>
         </label>
       </div>
     {/if}

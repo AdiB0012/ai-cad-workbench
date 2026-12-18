@@ -47,6 +47,7 @@
   "viewport.sectionPanel": "Section",
   "viewport.sectionAxis": "Section axis",
   "viewport.sectionAt": "Cut at",
+  "viewport.sectionValue": "{value} mm",
   "status.label": "Status",
   "status.noProject": "No project",
   "status.units": "mm",

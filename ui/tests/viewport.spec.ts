@@ -118,6 +118,17 @@ test('the section view cuts the model along an axis, and transparency shows what
   await at.fill('30');
   await expect(canvas(page)).toHaveAttribute('data-section', 'x:30.00');
   await expect(panel).toContainText('30.00 mm');
+  // Another axis keeps the cut's share of the model: 30 of 110 mm is -9.10 of -20 to 20 mm.
+  await panel.getByRole('radio', { name: 'Y' }).check();
+  await expect(canvas(page)).toHaveAttribute('data-section', 'y:-9.10');
+  await panel.getByRole('radio', { name: 'X' }).check();
+  await expect(canvas(page)).toHaveAttribute('data-section', 'x:30.00');
+  // A focused slider or radio takes no letters, so the view keys work there.
+  await at.focus();
+  await page.keyboard.press('t');
+  await expect(canvas(page)).toHaveAttribute('data-transparent', 'true');
+  await page.keyboard.press('t');
+  await expect(canvas(page)).toHaveAttribute('data-transparent', 'false');
 
   // An edit keeps the cut where it was.
   const expression = page
@@ -151,4 +162,15 @@ test('the section view cuts the model along an axis, and transparency shows what
   await expect(canvas(page)).not.toHaveAttribute('data-section', /./);
   await expect(section).toBeDisabled();
   expect(errors).toEqual([]);
+});
+
+test('the view tools speak German', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  await page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN' }).click();
+  await page.getByRole('button', { name: 'Schnittansicht' }).click();
+  const panel = page.getByRole('group', { name: 'Schnitt' });
+  await expect(panel.getByRole('radiogroup', { name: 'Schnittachse' })).toBeVisible();
+  await expect(panel.getByRole('slider', { name: 'Schnitt bei' })).toHaveAttribute('aria-valuetext', '4.00 mm');
+  await expect(page.getByRole('button', { name: 'Transparenz' })).toBeVisible();
 });
