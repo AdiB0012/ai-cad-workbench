@@ -20,6 +20,7 @@ use acw_store::{Opened, Opening, Project, Recovery, Session};
 
 use crate::chat::{ChatView, to_agent};
 use crate::keys::{KeyStatus, KeysView};
+use crate::models::ModelsView;
 use crate::privacy::PrivacyView;
 use crate::selection::{Selected, Target};
 use crate::settings::AppSettings;
@@ -55,6 +56,8 @@ pub struct Slices {
     pub privacy: PrivacyView,
     /// Which providers have an API key in the OS keychain (F-306).
     pub keys: KeysView,
+    /// The adapter the assistant uses and each adapter's settings (F-300).
+    pub models: ModelsView,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -435,6 +438,11 @@ pub struct Workbench {
     keychain: Option<Keychain>,
     /// Which providers have a key there. Never a key itself.
     keys: KeyStatus,
+    /// The keychain the adapters read their keys from at the moment of
+    /// use, once the app has set up the models (F-306).
+    model_keychain: Option<Keychain>,
+    /// Why the model the settings pick is not connected.
+    model_error: Option<Failure>,
 }
 
 /// A reply to stream: what [`Workbench::chat_send`] answers.
@@ -472,6 +480,8 @@ impl Workbench {
             settings_error: None,
             keychain: None,
             keys: KeyStatus::default(),
+            model_keychain: None,
+            model_error: None,
         }
     }
 
@@ -547,6 +557,62 @@ impl Workbench {
     /// The model the assistant talks to, or none (F-300).
     pub fn set_provider(&mut self, provider: Option<Arc<dyn Provider>>) {
         self.provider = provider;
+    }
+
+    /// Connects the model the settings pick, with its key read from
+    /// `keychain` at the moment of use (F-300, F-306). A model given
+    /// before, such as a test's scripted one, stays.
+    pub fn start_models(&mut self, keychain: Keychain) {
+        self.model_keychain = Some(keychain);
+        if self.provider.is_none() {
+            self.connect_model();
+        }
+    }
+
+    /// Picks `provider`'s adapter with `model`, and `base_url` for the
+    /// OpenAI-compatible one, and keeps the choice in the settings file
+    /// (F-300, UC-08). A reply under way ends on the model it started on.
+    /// The choice takes effect even when the file cannot be written; the
+    /// answer then says why it was not kept.
+    pub fn set_model(
+        &mut self,
+        provider: &str,
+        model: &str,
+        base_url: Option<&str>,
+    ) -> Result<(), Failure> {
+        let models = crate::models::choose(&self.settings.models, provider, model, base_url)?;
+        let settings = AppSettings {
+            models,
+            ..self.settings.clone()
+        };
+        let saved = match &self.settings_folder {
+            Some(folder) => crate::settings::save(folder, &settings),
+            None => Err(Failure::new(
+                "io",
+                "the system gives the app no settings folder",
+            )),
+        };
+        self.settings = settings;
+        self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
+        self.connect_model();
+        saved
+    }
+
+    /// Connects the model the settings pick, or none.
+    fn connect_model(&mut self) {
+        let Some(keychain) = &self.model_keychain else {
+            return;
+        };
+        match crate::models::connect(&self.settings.models, self.net.as_ref(), keychain) {
+            Ok(provider) => {
+                self.provider = provider;
+                self.model_error = None;
+            }
+            Err(err) => {
+                self.provider = None;
+                self.model_error = Some(err);
+            }
+        }
     }
 
     /// A project that opens or closes starts a new conversation. A reply
@@ -923,6 +989,7 @@ impl Workbench {
             self.settings_error.as_deref(),
         );
         slices.keys = crate::keys::view(&self.keys);
+        slices.models = crate::models::view(&self.settings.models, self.model_error.as_ref());
         slices
     }
 
@@ -979,6 +1046,7 @@ impl Workbench {
                     chat: ChatView::default(),
                     privacy: PrivacyView::default(),
                     keys: KeysView::default(),
+                    models: ModelsView::default(),
                 }
             }
         }

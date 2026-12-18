@@ -248,6 +248,21 @@ impl Bench {
         }
     }
 
+    /// Connects the model the settings pick, with keys from `keychain`
+    /// (F-300, F-306). Call it after [`Bench::start_net`], which reads the
+    /// settings. As with the model a test gives, the window's first
+    /// snapshot names it.
+    pub fn start_models(&self, keychain: acw_net::Keychain) {
+        let mut bench = self
+            .workbench
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        bench.start_models(keychain);
+        if bench.publish().is_some() {
+            *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
+        }
+    }
+
     /// The egress guard every request of the core goes through (AD-08),
     /// once [`Bench::start_net`] has started it.
     pub fn net(&self) -> Option<Arc<acw_net::Net>> {
@@ -828,6 +843,24 @@ pub async fn privacy_set_local_only<R: Runtime>(
     on: bool,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| wb.set_local_only(on)).await
+}
+
+/// Picks the model the assistant talks to: `provider`'s adapter with
+/// `model`, and `base_url` for the OpenAI-compatible one (F-300, UC-08).
+/// The core keeps the choice in the app's settings file. The conversation
+/// stays, so it goes on with the new model.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn model_set<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    provider: String,
+    model: String,
+    base_url: Option<String>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| {
+        wb.set_model(&provider, &model, base_url.as_deref())
+    })
+    .await
 }
 
 /// Saves `key` as `provider`'s API key in the OS keychain, in place of any

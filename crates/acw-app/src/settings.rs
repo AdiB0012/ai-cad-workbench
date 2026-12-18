@@ -1,7 +1,7 @@
 //! The app's own settings, apart from any project: `settings.json` in the
 //! app's config folder (docs/architecture.md, "Files"). Local-only mode
-//! lives here (F-304). No secret does: keys stay in the OS keychain
-//! (F-306).
+//! (F-304) and the model the assistant uses (F-300) live here. No secret
+//! does: keys stay in the OS keychain (F-306).
 
 use std::fs;
 use std::path::Path;
@@ -13,8 +13,9 @@ use crate::workbench::Failure;
 /// The settings file's name in the app's config folder.
 pub const FILE: &str = "settings.json";
 
-/// The version of the file's layout.
-const SCHEMA_VERSION: u32 = 1;
+/// The version of the file's layout. Version 1 had no models; it reads as
+/// version 2 with the default models.
+const SCHEMA_VERSION: u32 = 2;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +24,9 @@ pub struct AppSettings {
     pub schema_version: u32,
     /// No network traffic except to this computer (F-304).
     pub local_only: bool,
+    /// The model the assistant uses, and each adapter's settings (F-300).
+    #[serde(default)]
+    pub models: ModelSettings,
 }
 
 impl Default for AppSettings {
@@ -30,8 +34,80 @@ impl Default for AppSettings {
         Self {
             schema_version: SCHEMA_VERSION,
             local_only: false,
+            models: ModelSettings::default(),
         }
     }
+}
+
+/// An R1 adapter (F-300), named as the keychain files its key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderKind {
+    Anthropic,
+    OpenaiCompatible,
+}
+
+impl ProviderKind {
+    /// The adapter's name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Anthropic => acw_gateway::anthropic::PROVIDER,
+            Self::OpenaiCompatible => acw_gateway::openai::PROVIDER,
+        }
+    }
+
+    /// The adapter named `name`, if it is one.
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Anthropic, Self::OpenaiCompatible]
+            .into_iter()
+            .find(|kind| kind.name() == name)
+    }
+}
+
+/// Which adapter the assistant uses, and what each one reaches. Each
+/// adapter keeps its own, so switching back and forth keeps both (UC-08).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelSettings {
+    /// The adapter in use; none until the user picks one.
+    pub provider: Option<ProviderKind>,
+    pub anthropic: AnthropicSettings,
+    pub openai_compatible: OpenAiSettings,
+}
+
+impl Default for ModelSettings {
+    fn default() -> Self {
+        Self {
+            provider: None,
+            anthropic: AnthropicSettings {
+                model: acw_gateway::anthropic::DEFAULT_MODEL.into(),
+            },
+            openai_compatible: OpenAiSettings {
+                base_url: acw_gateway::openai::DEFAULT_BASE_URL.into(),
+                model: String::new(),
+            },
+        }
+    }
+}
+
+/// The Anthropic adapter's settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AnthropicSettings {
+    /// The model's id, such as `claude-opus-5-5`.
+    pub model: String,
+}
+
+/// The OpenAI-compatible adapter's settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenAiSettings {
+    /// The server's address up to its version, such as
+    /// `http://localhost:11434/v1`.
+    pub base_url: String,
+    /// The model's name on that server, such as `qwen3:8b`; empty until
+    /// the user names one.
+    pub model: String,
 }
 
 /// The settings as read at start, and why they could not be read.
@@ -60,6 +136,18 @@ pub fn load(folder: &Path) -> Loaded {
         Err(err) => return fail_closed(format!("{}: {err}", path.display())),
     };
     match serde_json::from_str::<AppSettings>(&text) {
+        // Version 1 had no models: they read as the defaults.
+        Ok(settings)
+            if settings.schema_version == 1 && settings.models == ModelSettings::default() =>
+        {
+            Loaded {
+                settings: AppSettings {
+                    schema_version: SCHEMA_VERSION,
+                    ..settings
+                },
+                unreadable: None,
+            }
+        }
         Ok(settings) if settings.schema_version == SCHEMA_VERSION => Loaded {
             settings,
             unreadable: None,
@@ -118,8 +206,65 @@ mod tests {
         let text = fs::read_to_string(folder.join(FILE)).unwrap();
         assert_eq!(
             text,
-            "{\n  \"schema_version\": 1,\n  \"local_only\": true\n}\n"
+            r#"{
+  "schema_version": 2,
+  "local_only": true,
+  "models": {
+    "provider": null,
+    "anthropic": {
+      "model": "claude-opus-5-5"
+    },
+    "openai_compatible": {
+      "base_url": "http://localhost:11434/v1",
+      "model": ""
+    }
+  }
+}
+"#
         );
+        let chosen = AppSettings {
+            models: ModelSettings {
+                provider: Some(ProviderKind::OpenaiCompatible),
+                openai_compatible: OpenAiSettings {
+                    base_url: "http://localhost:1234/v1".into(),
+                    model: "qwen3:8b".into(),
+                },
+                ..ModelSettings::default()
+            },
+            ..on
+        };
+        save(&folder, &chosen).unwrap();
+        assert_eq!(load(&folder).settings, chosen);
+        assert!(
+            fs::read_to_string(folder.join(FILE))
+                .unwrap()
+                .contains("\"provider\": \"openai_compatible\"")
+        );
+    }
+
+    #[test]
+    fn a_version_1_file_reads_with_the_default_models() {
+        let dir = TempDir::new().unwrap();
+        fs::write(
+            dir.path().join(FILE),
+            "{\"schema_version\": 1, \"local_only\": true}",
+        )
+        .unwrap();
+        assert_eq!(
+            load(dir.path()),
+            Loaded {
+                settings: AppSettings {
+                    local_only: true,
+                    ..AppSettings::default()
+                },
+                unreadable: None
+            }
+        );
+        assert_eq!(
+            ProviderKind::named("anthropic"),
+            Some(ProviderKind::Anthropic)
+        );
+        assert_eq!(ProviderKind::named("ollama"), None);
     }
 
     #[test]
@@ -128,8 +273,9 @@ mod tests {
         for text in [
             "{ not json",
             "{\"schema_version\": 1}",
-            "{\"schema_version\": 2, \"local_only\": false}",
+            "{\"schema_version\": 3, \"local_only\": false}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
+            "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",
         ] {
             fs::write(dir.path().join(FILE), text).unwrap();
             let loaded = load(dir.path());
