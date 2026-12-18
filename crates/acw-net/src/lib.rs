@@ -216,6 +216,30 @@ impl Net {
         local_only: bool,
         clock: impl Fn() -> String + Send + Sync + 'static,
     ) -> Result<Self, NetError> {
+        Self::build(local_only, clock, Client::builder())
+    }
+
+    /// The guard with local-only mode off, whose client finds `host` at
+    /// `addr` and uses no proxy: for tests that need another computer's
+    /// name to reach a server on this one. The port comes from the URL.
+    #[cfg(feature = "testing")]
+    pub fn resolving(
+        host: &str,
+        addr: std::net::SocketAddr,
+        clock: impl Fn() -> String + Send + Sync + 'static,
+    ) -> Result<Self, NetError> {
+        Self::build(
+            false,
+            clock,
+            Client::builder().no_proxy().resolve(host, addr),
+        )
+    }
+
+    fn build(
+        local_only: bool,
+        clock: impl Fn() -> String + Send + Sync + 'static,
+        open: reqwest::ClientBuilder,
+    ) -> Result<Self, NetError> {
         // reqwest takes the process's rustls provider: aws-lc-rs, which
         // offers the post-quantum key exchange (AD-20, owner decision on
         // ACW-45).
@@ -229,7 +253,7 @@ impl Net {
                 "the process's TLS provider offers no post-quantum key exchange (AD-20)".into(),
             ));
         }
-        let open = Client::builder()
+        let open = open
             .redirect(redirect::Policy::none())
             .build()
             .map_err(|e| NetError::Client(e.to_string()))?;

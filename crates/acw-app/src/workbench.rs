@@ -434,6 +434,9 @@ pub struct Workbench {
     settings: AppSettings,
     /// Why the settings file could not be read or written.
     settings_error: Option<String>,
+    /// Whether the settings file could not be read at start and has not
+    /// been saved since: the next save sets it aside first.
+    settings_unreadable: bool,
     /// The OS keychain, once the app has set it up (F-306).
     keychain: Option<Keychain>,
     /// Which providers have a key there. Never a key itself.
@@ -478,6 +481,7 @@ impl Workbench {
             settings_folder: None,
             settings: AppSettings::default(),
             settings_error: None,
+            settings_unreadable: false,
             keychain: None,
             keys: KeyStatus::default(),
             model_keychain: None,
@@ -497,7 +501,24 @@ impl Workbench {
         self.net = net;
         self.settings_folder = folder;
         self.settings = settings;
+        self.settings_unreadable = unreadable.is_some();
         self.settings_error = unreadable;
+    }
+
+    /// Saves `settings` in the settings folder. A file the app could not
+    /// read is set aside first, so nothing in it is lost.
+    fn save_settings(&mut self, settings: &AppSettings) -> Result<(), Failure> {
+        let Some(folder) = &self.settings_folder else {
+            return Err(Failure::new(
+                "io",
+                "the system gives the app no settings folder",
+            ));
+        };
+        if self.settings_unreadable {
+            crate::settings::set_aside(folder)?;
+            self.settings_unreadable = false;
+        }
+        crate::settings::save(folder, settings)
     }
 
     /// The egress guard, for everything that goes online (AD-08).
@@ -515,13 +536,7 @@ impl Workbench {
             local_only: on,
             ..self.settings.clone()
         };
-        let saved = match &self.settings_folder {
-            Some(folder) => crate::settings::save(folder, &settings),
-            None => Err(Failure::new(
-                "io",
-                "the system gives the app no settings folder",
-            )),
-        };
+        let saved = self.save_settings(&settings);
         if on || saved.is_ok() {
             self.settings = settings;
             if let Some(net) = &self.net {
@@ -585,13 +600,7 @@ impl Workbench {
             models,
             ..self.settings.clone()
         };
-        let saved = match &self.settings_folder {
-            Some(folder) => crate::settings::save(folder, &settings),
-            None => Err(Failure::new(
-                "io",
-                "the system gives the app no settings folder",
-            )),
-        };
+        let saved = self.save_settings(&settings);
         self.settings = settings;
         self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
         self.connect_model();

@@ -3,7 +3,8 @@
 //!
 //! The decoder takes the body in whatever pieces the network gives and
 //! hands back each whole event. A line ends with LF or CR LF; the providers
-//! send no lone CR. A comment line, `id` and `retry` are read and dropped.
+//! send no lone CR. A byte order mark at the start is dropped, as are
+//! comment lines, `id` and `retry`.
 
 use crate::GatewayError;
 
@@ -11,6 +12,9 @@ use crate::GatewayError;
 /// A provider's longest event is one piece of text, far shorter; a body
 /// with a longer line is not a stream.
 pub const MAX_LINE_BYTES: usize = 4 * 1024 * 1024;
+
+/// The most data one event may gather over its lines, for the same reason.
+pub const MAX_EVENT_BYTES: usize = MAX_LINE_BYTES;
 
 /// One event: its type, `message` when the stream names none, and its
 /// data, the lines joined with LF.
@@ -28,6 +32,9 @@ pub struct Decoder {
     /// The event being read: its type and data so far.
     event: Option<String>,
     data: Option<String>,
+    /// Whether the first line was read, which may start with a byte order
+    /// mark.
+    started: bool,
 }
 
 impl Decoder {
@@ -47,7 +54,12 @@ impl Decoder {
             // the body is whole again here.
             let line = String::from_utf8(line)
                 .map_err(|_| GatewayError::Protocol("the stream is not UTF-8 text".into()))?;
-            if let Some(event) = self.line_done(&line) {
+            let line = match self.started {
+                true => line.as_str(),
+                false => line.strip_prefix('\u{feff}').unwrap_or(&line),
+            };
+            self.started = true;
+            if let Some(event) = self.line_done(line)? {
                 events.push(event);
             }
         }
@@ -60,17 +72,17 @@ impl Decoder {
         Ok(events)
     }
 
-    fn line_done(&mut self, line: &str) -> Option<Event> {
+    fn line_done(&mut self, line: &str) -> Result<Option<Event>, GatewayError> {
         if line.is_empty() {
             let event = self.event.take();
             // An event without data is not dispatched.
-            return self.data.take().map(|data| Event {
+            return Ok(self.data.take().map(|data| Event {
                 event: event.unwrap_or_else(|| "message".into()),
                 data,
-            });
+            }));
         }
         if line.starts_with(':') {
-            return None;
+            return Ok(None);
         }
         let (field, value) = match line.split_once(':') {
             Some((field, value)) => (field, value.strip_prefix(' ').unwrap_or(value)),
@@ -78,16 +90,24 @@ impl Decoder {
         };
         match field {
             "event" => self.event = Some(value.to_string()),
-            "data" => match &mut self.data {
-                Some(data) => {
-                    data.push('\n');
-                    data.push_str(value);
+            "data" => {
+                let held = self.data.as_ref().map_or(0, |data| data.len() + 1);
+                if held + value.len() > MAX_EVENT_BYTES {
+                    return Err(GatewayError::Protocol(format!(
+                        "an event of the stream is longer than {MAX_EVENT_BYTES} bytes"
+                    )));
                 }
-                None => self.data = Some(value.to_string()),
-            },
+                match &mut self.data {
+                    Some(data) => {
+                        data.push('\n');
+                        data.push_str(value);
+                    }
+                    None => self.data = Some(value.to_string()),
+                }
+            }
             _ => {}
         }
-        None
+        Ok(None)
     }
 }
 
@@ -133,6 +153,35 @@ mod tests {
         assert_eq!(decoder.feed(b"\n").unwrap(), vec![event("message", "half")]);
         let refused = Decoder::default().feed(b"data: \xff\n\n").unwrap_err();
         assert_eq!(refused.code(), "model_garbled");
+    }
+
+    #[test]
+    fn a_byte_order_mark_at_the_start_is_dropped() {
+        let mut decoder = Decoder::default();
+        let body = "\u{feff}event: ping\ndata: {}\n\n";
+        // Split inside the mark's three bytes.
+        let mut got = decoder.feed(&body.as_bytes()[..2]).unwrap();
+        got.extend(decoder.feed(&body.as_bytes()[2..]).unwrap());
+        assert_eq!(got, vec![event("ping", "{}")]);
+        // Later in the stream the mark is the field name's own text.
+        let later = decoder.feed("\u{feff}data: x\n\n".as_bytes()).unwrap();
+        assert_eq!(later, vec![]);
+    }
+
+    #[test]
+    fn an_event_cannot_gather_data_without_bound() {
+        let mut decoder = Decoder::default();
+        let line = format!("data: {}\n", "a".repeat(MAX_EVENT_BYTES / 4));
+        for _ in 0..3 {
+            assert_eq!(decoder.feed(line.as_bytes()).unwrap(), vec![]);
+        }
+        assert_eq!(
+            decoder.feed(line.as_bytes()).unwrap_err().to_string(),
+            format!(
+                "the model's answer could not be read: an event of the stream is longer than \
+                 {MAX_EVENT_BYTES} bytes"
+            )
+        );
     }
 
     #[test]

@@ -12,7 +12,7 @@
   import type { Actions } from '../lib/actions';
   import type { Failure, ModelProvider } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { KEY_PROVIDERS, providerName } from '../lib/project-actions';
+  import { KEY_PROVIDERS, MODEL_PROVIDERS, providerName } from '../lib/project-actions';
   import { failureMessage, LOCALES, t, type MessageKey } from '../lib/i18n/index.svelte';
   import { SETTINGS_SECTIONS, THEMES, type View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -76,19 +76,27 @@
   let using = $state(false);
   /** Why the core refused the last pick, until the next one works. */
   let refused = $state<Failure | null>(null);
+  /** Why the settings file did not keep the last pick, which the core uses all the same. */
+  let notKept = $state<Failure | null>(null);
 
   async function useModel(): Promise<void> {
     const provider = form;
     using = true;
     try {
-      if (await core.setModel(provider, modelName, provider === 'openai_compatible' ? baseUrl : null)) {
-        // The fields show what the core keeps.
+      const ok = await core.setModel(provider, modelName, provider === 'openai_compatible' ? baseUrl : null);
+      // `io` says only that the settings file did not keep the pick: the
+      // core uses it until the app closes.
+      const failure = ok ? null : core.failure;
+      if (ok || failure?.code === 'io') {
+        // The fields show what the core holds.
         typedModel[provider] = undefined;
         if (provider === 'openai_compatible') typedBaseUrl = null;
         shown = null;
         refused = null;
+        notKept = failure;
       } else {
-        refused = core.failure;
+        refused = failure;
+        notKept = null;
       }
     } finally {
       using = false;
@@ -97,7 +105,7 @@
 
   // The model's actions need the form, so they live here (NF-20).
   $effect.pre(() => {
-    const removes = KEY_PROVIDERS.map((provider) =>
+    const removes = MODEL_PROVIDERS.map((provider) =>
       actions.register({
         id: `model.provider.${provider}`,
         label: () => providerName(provider),
@@ -195,7 +203,7 @@
             <div class="choice" role="group" aria-labelledby="settings-model-provider">
               <span id="settings-model-provider">{t('model.provider')}</span>
               <div class="options">
-                {#each KEY_PROVIDERS as provider (provider)}
+                {#each MODEL_PROVIDERS as provider (provider)}
                   <ActionButton id={`model.provider.${provider}`} variant="text" />
                 {/each}
               </div>
@@ -227,6 +235,8 @@
             {/if}
             {#if refused}
               <p class="bad" role="alert">{failureMessage(refused.code)} {refused.detail}</p>
+            {:else if notKept}
+              <p class="bad" role="alert">{t('model.notKept')} {notKept.detail}</p>
             {/if}
             <div class="use">
               <ActionButton id="model.use" variant="text" />

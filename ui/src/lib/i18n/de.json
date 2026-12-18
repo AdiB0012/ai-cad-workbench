@@ -188,6 +188,7 @@
   "model.baseUrlNote": "Die Adresse bis zur Version, etwa http://localhost:11434/v1 für Ollama auf diesem Computer. Ein Schlüssel geht nur über https oder an diesen Computer.",
   "model.use": "Dieses Modell nutzen",
   "model.useTitle": "Mit diesem {provider}-Modell sprechen",
+  "model.notKept": "Das Modell ist in Benutzung, aber die Einstellungsdatei konnte nicht gespeichert werden. Nach einem Neustart ist es nicht mehr gewählt.",
   "header.unsaved": "Ungespeicherte Änderungen",
   "project.new": "Neues Projekt …",
   "project.new.title": "Neues Projekt in einem leeren Ordner",

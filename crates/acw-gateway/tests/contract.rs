@@ -82,6 +82,29 @@ impl Adapter {
         }
     }
 
+    /// The adapter, pointed at `url` with a key, waiting at most `wait`
+    /// for each piece of the answer.
+    fn make_waiting(
+        self,
+        net: &Arc<acw_net::Net>,
+        url: &str,
+        wait: std::time::Duration,
+    ) -> Box<dyn Provider> {
+        let (keychain, _) = common::keychain(self.provider(), Some(KEY));
+        let keys = Keys::new(keychain, self.provider());
+        match self {
+            Self::Anthropic => Box::new(
+                Anthropic::new(Arc::clone(net), keys, "claude-opus-5-5")
+                    .at(url)
+                    .idle_timeout(wait),
+            ),
+            Self::OpenAi => Box::new(
+                OpenAiCompatible::new(Arc::clone(net), keys, &format!("{url}/v1"), "qwen2.5:0.5b")
+                    .idle_timeout(wait),
+            ),
+        }
+    }
+
     /// Checks the request line and headers of a request the adapter sent.
     fn check_head(self, got: &Got) {
         assert_eq!(
@@ -394,5 +417,86 @@ async fn an_empty_stream_is_garbled() {
             .result
             .unwrap_err();
         assert_eq!(err.code(), "model_garbled");
+    }
+}
+
+#[tokio::test]
+async fn a_provider_that_sends_nothing_is_given_up_on() {
+    let wait = std::time::Duration::from_millis(200);
+    for adapter in [Adapter::Anthropic, Adapter::OpenAi] {
+        // No answer at all.
+        let mut mute = Replay::start(200, Vec::new(), 7, Ending::Mute).await;
+        let net = common::net(true);
+        let provider = adapter.make_waiting(&net, &mute.url(), wait);
+        let outcome = ask(provider.as_ref(), &common::conversation(false, 64)).await;
+        let err = outcome.result.unwrap_err();
+        assert_eq!(err.code(), "model_unreachable");
+        assert_eq!(
+            err.to_string(),
+            "the model could not be reached: the provider sent nothing for 0.2 s"
+        );
+        mute.closed().await;
+
+        // A first piece, then nothing more.
+        let answer = match adapter {
+            Adapter::Anthropic => {
+                "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Thinking\"}}\n\n"
+            }
+            Adapter::OpenAi => {
+                "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Thinking\"},\"finish_reason\":null}]}\n\n"
+            }
+        };
+        let mut stalled = Replay::start(200, answer.as_bytes().to_vec(), 4096, Ending::Hang).await;
+        let provider = adapter.make_waiting(&net, &stalled.url(), wait);
+        let outcome = ask(provider.as_ref(), &common::conversation(false, 64)).await;
+        assert_eq!(outcome.text, "Thinking");
+        assert_eq!(outcome.result.unwrap_err().code(), "model_unreachable");
+        // The connection does not stay open behind the error.
+        stalled.closed().await;
+    }
+}
+
+#[tokio::test]
+async fn a_key_goes_over_plain_http_only_to_this_computer() {
+    // `models.test` is another computer's name to the adapter; the guard
+    // finds it on this one.
+    for (status, answer) in [
+        (401, br#"{"error":{"message":"Unauthorized"}}"#.to_vec()),
+        (
+            200,
+            fs::read(common::recordings(openai::PROVIDER).join("text.sse")).unwrap(),
+        ),
+    ] {
+        let replay = Replay::start(status, answer, 7, Ending::Close).await;
+        let net = Arc::new(
+            acw_net::Net::resolving("models.test", ([127, 0, 0, 1], 0).into(), || {
+                "2026-12-18T20:00:00Z".to_string()
+            })
+            .unwrap(),
+        );
+        let (keychain, _) = common::keychain(openai::PROVIDER, Some(KEY));
+        let provider = OpenAiCompatible::new(
+            Arc::clone(&net),
+            Keys::new(keychain, openai::PROVIDER),
+            &format!("http://models.test:{}/v1", replay.port),
+            "qwen2.5:0.5b",
+        );
+        let outcome = ask(&provider, &common::conversation(false, 64)).await;
+        let got = replay.got().unwrap();
+        assert_eq!(got.header("authorization"), None, "{status}");
+        assert!(!got.head.contains(KEY) && !String::from_utf8_lossy(&got.body).contains(KEY));
+        match status {
+            401 => assert_eq!(
+                outcome.result.unwrap_err().to_string(),
+                "the model refused the request (401): Unauthorized (no key was sent: an API key \
+                 goes only over https or to this computer)"
+            ),
+            _ => assert!(outcome.result.is_ok(), "{:?}", outcome.result),
+        }
+        let log = net.log().connections;
+        assert_eq!(
+            (log[0].host.as_str(), log[0].allowed),
+            ("models.test", true)
+        );
     }
 }

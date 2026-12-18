@@ -1,0 +1,7 @@
+{
+  "text": "",
+  "error": {
+    "code": "model_refused",
+    "detail": "the model refused the request (401): Incorrect API key provided: [redacted]."
+  }
+}

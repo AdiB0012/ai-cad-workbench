@@ -101,3 +101,23 @@ test('without a model, the assistant panel leads to the AI providers settings', 
   await expect(settings(page).getByRole('heading', { name: 'AI providers' })).toBeVisible();
   await expect(settings(page).getByTestId('model-in-use')).toHaveText('No model is picked yet.');
 });
+
+test('a pick the settings file cannot keep is used, and the settings say it will not last', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() =>
+    window.__acwMockCore?.failSettings({ code: 'io', detail: 'Permission denied (os error 13)' }),
+  );
+  const model = await providers(page);
+  await model.getByRole('textbox', { name: 'Model' }).fill('claude-haiku-5-5');
+  await model.getByRole('button', { name: 'Use this model' }).click();
+  await expect(settings(page).getByTestId('model-in-use')).toHaveText('In use: claude-haiku-5-5 (Anthropic)');
+  const alert = model.getByRole('alert');
+  await expect(alert).toContainText('The model is in use, but the settings file could not be saved');
+  await expect(alert).toContainText('Permission denied (os error 13)');
+  await expect(model.getByRole('textbox', { name: 'Model' })).toHaveValue('claude-haiku-5-5');
+
+  // Once the file can be written again, the next pick is kept.
+  await page.evaluate(() => window.__acwMockCore?.failSettings(null));
+  await model.getByRole('button', { name: 'Use this model' }).click();
+  await expect(alert).toHaveCount(0);
+});

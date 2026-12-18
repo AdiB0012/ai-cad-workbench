@@ -110,6 +110,9 @@ pub enum Ending {
     Close,
     /// Keeps the connection open, as a reply still under way does.
     Hang,
+    /// Sends nothing at all, not even the status, and keeps the
+    /// connection open, as a server that never answers does.
+    Mute,
 }
 
 /// A server that answers one request with `status` and `body`, sent in
@@ -150,6 +153,12 @@ impl Replay {
             };
             let request = read_request(&mut socket).await;
             *kept.lock().unwrap() = Some(request);
+            if ending == Ending::Mute {
+                let mut buf = [0u8; 64];
+                while matches!(socket.read(&mut buf).await, Ok(n) if n > 0) {}
+                let _ = tx.send(());
+                return;
+            }
             let head = format!(
                 "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ntransfer-encoding: chunked\r\n\r\n"
             );

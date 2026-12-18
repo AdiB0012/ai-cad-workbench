@@ -13,6 +13,11 @@ use crate::workbench::Failure;
 /// The settings file's name in the app's config folder.
 pub const FILE: &str = "settings.json";
 
+/// Where a settings file the app could not read is set aside before the
+/// first save after it, so nothing in it is lost, such as the settings of
+/// a newer version of the app.
+pub const SET_ASIDE: &str = "settings.unreadable.json";
+
 /// The version of the file's layout. Version 1 had no models; it reads as
 /// version 2 with the default models.
 const SCHEMA_VERSION: u32 = 2;
@@ -172,6 +177,21 @@ fn fail_closed(reason: String) -> Loaded {
 }
 
 /// Writes `settings` to `folder`, through a temporary file.
+/// Moves the settings file in `folder` to [`SET_ASIDE`], in place of any
+/// set aside before. Without a file there is nothing to move.
+pub fn set_aside(folder: &Path) -> Result<(), Failure> {
+    let path = folder.join(FILE);
+    if fs::symlink_metadata(&path).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound) {
+        return Ok(());
+    }
+    fs::rename(&path, folder.join(SET_ASIDE)).map_err(|err| {
+        Failure::new(
+            "io",
+            format!("{} could not be set aside: {err}", path.display()),
+        )
+    })
+}
+
 pub fn save(folder: &Path, settings: &AppSettings) -> Result<(), Failure> {
     fs::create_dir_all(folder).map_err(|err| Failure::new("io", err.to_string()))?;
     let text = serde_json::to_string_pretty(settings)
@@ -185,6 +205,27 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+
+    #[test]
+    fn a_file_set_aside_keeps_its_text_and_replaces_an_older_one() {
+        let dir = TempDir::new().unwrap();
+        // Nothing to set aside.
+        set_aside(dir.path()).unwrap();
+        assert!(!dir.path().join(SET_ASIDE).exists());
+        for text in ["{ \"schema_version\": 3 }", "not json"] {
+            fs::write(dir.path().join(FILE), text).unwrap();
+            set_aside(dir.path()).unwrap();
+            assert!(!dir.path().join(FILE).exists());
+            assert_eq!(
+                fs::read_to_string(dir.path().join(SET_ASIDE)).unwrap(),
+                text
+            );
+        }
+        // A file where the folder should be: nothing can move.
+        let blocked = dir.path().join("blocked");
+        fs::write(&blocked, "not a folder").unwrap();
+        assert_eq!(set_aside(&blocked).unwrap_err().code, "io");
+    }
 
     #[test]
     fn settings_start_from_the_defaults_and_keep_what_was_saved() {

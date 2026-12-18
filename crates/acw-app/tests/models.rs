@@ -25,7 +25,8 @@ use tauri::test::{
 use tauri::webview::InvokeRequest;
 use tauri::{App, Listener, Manager, WebviewWindow, WebviewWindowBuilder};
 
-const KEY: &str = "sk-ant-api03-Zq8xT4mK2pL9vR7nW3yB6cD1fG5hJ0sA";
+/// A made-up key; it must reach neither the window nor a file.
+const KEY: &str = "sk-test-models-0123456789abcdef";
 
 struct Run {
     _app: App<MockRuntime>,
@@ -128,12 +129,24 @@ impl Run {
 /// OpenAI-compatible stream that says `words`, and gives back the request's
 /// body.
 fn local_server(words: &'static str) -> (String, mpsc::Receiver<Value>) {
+    let (url, asked, release) = gated_server("", words);
+    release.send(()).unwrap();
+    (url, asked)
+}
+
+/// As [`local_server`], but it says `first`, then waits for the sender it
+/// gives back before it says `rest` and ends the reply.
+fn gated_server(
+    first: &'static str,
+    rest: &'static str,
+) -> (String, mpsc::Receiver<Value>, mpsc::Sender<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!(
         "http://127.0.0.1:{}/v1",
         listener.local_addr().unwrap().port()
     );
     let (tx, rx) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
     std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
         let mut got = Vec::new();
@@ -157,15 +170,30 @@ fn local_server(words: &'static str) -> (String, mpsc::Receiver<Value>) {
             }
         };
         tx.send(serde_json::from_slice(&body).unwrap()).unwrap();
-        let chunk = json!({ "choices": [{ "index": 0, "delta": { "content": words }, "finish_reason": "stop" }] });
-        let stream = format!("data: {chunk}\n\ndata: [DONE]\n\n");
-        let answer = format!(
-            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{stream}",
-            stream.len()
-        );
-        socket.write_all(answer.as_bytes()).unwrap();
+        let framed = |text: String| format!("{:x}\r\n{text}\r\n", text.len());
+        let piece = |words: &str, end: Value| {
+            let chunk = json!({ "choices": [{ "index": 0, "delta": { "content": words }, "finish_reason": end }] });
+            framed(format!("data: {chunk}\n\n"))
+        };
+        let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+                    transfer-encoding: chunked\r\nconnection: close\r\n\r\n";
+        socket.write_all(head.as_bytes()).unwrap();
+        if !first.is_empty() {
+            socket
+                .write_all(piece(first, Value::Null).as_bytes())
+                .unwrap();
+        }
+        socket.flush().unwrap();
+        released.recv().unwrap();
+        socket
+            .write_all(piece(rest, json!("stop")).as_bytes())
+            .unwrap();
+        socket
+            .write_all(framed("data: [DONE]\n\n".into()).as_bytes())
+            .unwrap();
+        socket.write_all(b"0\r\n\r\n").unwrap();
     });
-    (url, rx)
+    (url, rx, release)
 }
 
 #[test]
@@ -333,4 +361,121 @@ fn a_pick_that_cannot_work_is_refused_and_changes_nothing() {
     }
     assert_eq!(run.slices()["models"], before["models"]);
     assert_eq!(run.slices()["chat"]["model"], Value::Null);
+}
+
+#[test]
+fn a_reply_under_way_ends_on_the_model_it_started_on() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = start(&dir.path().join("config"));
+    run.keys_known();
+    run.invoke(
+        "project_create",
+        json!({ "folder": dir.path().join("gearbox").to_str().unwrap() }),
+    )
+    .unwrap();
+    let (first, asked_first, release) = gated_server("Or", "ange.");
+    run.invoke(
+        "model_set",
+        json!({ "provider": "openai_compatible", "model": "qwen3:8b", "base_url": first }),
+    )
+    .unwrap();
+    run.invoke("chat_send", json!({ "text": "What colour is the plate?" }))
+        .unwrap();
+    assert_eq!(
+        asked_first.recv_timeout(Duration::from_secs(5)).unwrap()["model"],
+        "qwen3:8b"
+    );
+
+    // Another model is picked while the first one still answers.
+    let (second, asked_second) = local_server("Grey.");
+    run.invoke(
+        "model_set",
+        json!({ "provider": "openai_compatible", "model": "llama3.2:1b", "base_url": second }),
+    )
+    .unwrap();
+    assert_eq!(run.slices()["chat"]["model"], "llama3.2:1b");
+    release.send(()).unwrap();
+    let started = Instant::now();
+    let reply = loop {
+        let chat = run.slices()["chat"].clone();
+        let last = chat["messages"].as_array().unwrap().last().unwrap().clone();
+        if chat["turn"].is_null() && last["role"] == "assistant" {
+            break last;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "{chat}");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(
+        (reply["state"].as_str(), reply["text"].as_str()),
+        (Some("done"), Some("Orange."))
+    );
+
+    // The next message goes to the model picked since.
+    assert_eq!(run.ask("And the bracket?")["text"], "Grey.");
+    let request = asked_second.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(request["model"], "llama3.2:1b");
+}
+
+#[test]
+fn a_settings_file_the_app_could_not_read_is_set_aside_before_a_pick_is_saved() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let settings = dir.path().join("config");
+    std::fs::create_dir_all(&settings).unwrap();
+    // The settings of a newer version of the app.
+    let newer = r#"{ "schema_version": 3, "local_only": false, "printers": ["P1S"] }"#;
+    std::fs::write(settings.join("settings.json"), newer).unwrap();
+    let run = start(&settings);
+    // It could not be read, so the app starts in local-only mode.
+    assert_eq!(run.slices()["privacy"]["local_only"], true);
+    run.invoke(
+        "model_set",
+        json!({ "provider": "anthropic", "model": "claude-haiku-5-5", "base_url": null }),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(settings.join("settings.unreadable.json")).unwrap(),
+        newer
+    );
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(settings.join("settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        (
+            &saved["schema_version"],
+            &saved["local_only"],
+            &saved["models"]["provider"]
+        ),
+        (&json!(2), &json!(true), &json!("anthropic"))
+    );
+    // Later saves keep what was set aside.
+    run.invoke(
+        "model_set",
+        json!({ "provider": "anthropic", "model": "claude-opus-5-5", "base_url": null }),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(settings.join("settings.unreadable.json")).unwrap(),
+        newer
+    );
+}
+
+#[test]
+fn a_pick_the_settings_file_cannot_keep_still_takes_effect_and_says_so() {
+    let dir = tempfile::TempDir::new().unwrap();
+    // A file where the settings folder should be: nothing can be saved.
+    let blocked = dir.path().join("config");
+    std::fs::write(&blocked, "not a folder").unwrap();
+    let run = start(&blocked);
+    let err = run
+        .invoke(
+            "model_set",
+            json!({ "provider": "anthropic", "model": "claude-haiku-5-5", "base_url": null }),
+        )
+        .unwrap_err();
+    assert_eq!(err["code"], "io");
+    let slices = run.slices();
+    assert_eq!(slices["chat"]["model"], "claude-haiku-5-5");
+    assert_eq!(slices["models"]["provider"], "anthropic");
+    assert!(slices["privacy"]["settings_error"].is_string(), "{slices}");
+    assert_eq!(std::fs::read_to_string(&blocked).unwrap(), "not a folder");
 }

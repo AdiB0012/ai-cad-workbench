@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# One run at a time; a manual run waits for the scheduled one.
+concurrency:
+  group: live-models
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -23,8 +28,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       # rustup installs the toolchain that rust-toolchain.toml pins.
       - uses: Swatinem/rust-cache@v2
+      # The build runs without the key, so no build script can read it.
+      - name: Build the live check
+        run: cargo test -p acw-gateway --test live --locked --no-run
       - name: One conversation with Anthropic
         env:
           # Without the secret the test fails, so the run shows red rather
@@ -42,7 +52,11 @@ jobs:
       MODEL: qwen2.5:0.5b
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: Swatinem/rust-cache@v2
+      - name: Build the live check
+        run: cargo test -p acw-gateway --test live --locked --no-run
       - name: Start Ollama
         # Ollama 0.40.24, pinned by digest. It listens on this runner only.
         run: |

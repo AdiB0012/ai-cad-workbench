@@ -9,6 +9,7 @@
 //! a later request carries none to check.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use acw_net::{Header, Net};
 use base64::Engine;
@@ -37,6 +38,7 @@ pub struct Anthropic {
     keys: Keys,
     base_url: String,
     model: String,
+    wait: Duration,
 }
 
 impl Anthropic {
@@ -47,7 +49,15 @@ impl Anthropic {
             keys,
             base_url: BASE_URL.to_string(),
             model: model.to_string(),
+            wait: http::IDLE_TIMEOUT,
         }
+    }
+
+    /// Waits at most `wait` for the answer and for each new piece of it,
+    /// in place of [`IDLE_TIMEOUT`](crate::IDLE_TIMEOUT).
+    pub fn idle_timeout(mut self, wait: Duration) -> Self {
+        self.wait = wait;
+        self
     }
 
     /// The same model at another address, such as a recording's replay
@@ -122,19 +132,18 @@ impl Anthropic {
             Header::Secret("x-api-key", key.expose()),
             Header::Plain("anthropic-version", API_VERSION),
         ];
-        let mut reply = http::open(
-            &self.net,
-            PROVIDER,
-            &self.url(),
-            &headers,
-            body,
-            Some(key.expose()),
-            error_message,
-        )
-        .await?;
-        drop(key);
+        let url = self.url();
+        let call = http::Call {
+            net: &self.net,
+            purpose: PROVIDER,
+            url: &url,
+            key: Some(key.expose()),
+            wait: self.wait,
+            message_of: error_message,
+        };
+        let mut reply = http::open(&call, &headers, body).await?;
         let mut read = Read::default();
-        let done = http::read_events(&mut reply, |event| {
+        let done = http::read_events(&call, &mut reply, |event| {
             read.event(&event.event, &event.data, sink)
         })
         .await?;
@@ -227,6 +236,8 @@ impl Read {
                         self.stop = Stop::MaxTokens;
                     }
                     Some("refusal") => {
+                        // The message is cleaned once the stream ends
+                        // (`http::read_events`), like every provider message.
                         let category = value["delta"]["stop_details"]["category"]
                             .as_str()
                             .map(|c| format!(" ({c})"))
@@ -246,7 +257,7 @@ impl Read {
                 let error = &value["error"];
                 return Err(GatewayError::Provider {
                     status: error_status(error["type"].as_str().unwrap_or("")),
-                    message: http::clean(error["message"].as_str().unwrap_or(""), None),
+                    message: error["message"].as_str().unwrap_or("").to_string(),
                 });
             }
             // ping, content_block_start, content_block_stop and events

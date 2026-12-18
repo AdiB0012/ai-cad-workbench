@@ -13,6 +13,7 @@
 //! network (F-306).
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use acw_net::{Header, Net};
 use base64::Engine;
@@ -41,6 +42,7 @@ pub struct OpenAiCompatible {
     keys: Keys,
     base_url: String,
     model: String,
+    wait: Duration,
 }
 
 impl OpenAiCompatible {
@@ -52,7 +54,15 @@ impl OpenAiCompatible {
             keys,
             base_url: base_url.trim_end_matches('/').to_string(),
             model: model.to_string(),
+            wait: http::IDLE_TIMEOUT,
         }
+    }
+
+    /// Waits at most `wait` for the answer and for each new piece of it,
+    /// in place of [`IDLE_TIMEOUT`](crate::IDLE_TIMEOUT).
+    pub fn idle_timeout(mut self, wait: Duration) -> Self {
+        self.wait = wait;
+        self
     }
 
     /// Checks that `base_url` is an address the adapter can use: http or
@@ -165,19 +175,18 @@ impl OpenAiCompatible {
         }
         let body = serde_json::to_vec(&self.body(request))
             .map_err(|err| GatewayError::Setup(err.to_string()))?;
-        let opened = http::open(
-            &self.net,
-            PROVIDER,
-            &self.url(),
-            &headers,
-            body,
-            key.as_ref().map(|k| k.expose()),
-            error_message,
-        )
-        .await;
+        let url = self.url();
+        let call = http::Call {
+            net: &self.net,
+            purpose: PROVIDER,
+            url: &url,
+            key: key.as_ref().map(|k| k.expose()),
+            wait: self.wait,
+            message_of: error_message,
+        };
+        let opened = http::open(&call, &headers, body).await;
         drop(headers);
         drop(bearer);
-        drop(key);
         let mut reply = match opened {
             Ok(reply) => reply,
             // A server that wants a key says why none came with the request.
@@ -194,7 +203,8 @@ impl OpenAiCompatible {
             Err(err) => return Err(err),
         };
         let mut read = Read::default();
-        let done = http::read_events(&mut reply, |event| read.event(&event.data, sink)).await?;
+        let done =
+            http::read_events(&call, &mut reply, |event| read.event(&event.data, sink)).await?;
         // Some servers end the stream after the last choice without the
         // closing [DONE].
         let Some(stop) = read.stop.or(done.then_some(Stop::End)) else {
@@ -258,11 +268,9 @@ impl Read {
                 .and_then(|c| u16::try_from(c).ok())
                 .filter(|c| (400..600).contains(c))
                 .unwrap_or(500);
+            // Cleaned once the stream ends, like every provider message.
             let message = error_message(&chunk).unwrap_or_default();
-            return Err(GatewayError::Provider {
-                status,
-                message: http::clean(&message, None),
-            });
+            return Err(GatewayError::Provider { status, message });
         }
         if let Some(choice) = chunk["choices"].get(0) {
             if let Some(text) = choice["delta"]["content"].as_str()

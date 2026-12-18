@@ -24,10 +24,11 @@ serde_json = "1.0.157"
 # providers as base64.
 base64 = "0.23.1"
 # Already in the tree through acw-net; the keychain is read on a blocking
-# thread.
-tokio = { version = "1.54.2", features = ["rt"] }
-# Already in the tree through acw-net; wipes the authorization header's
-# copy of a key.
+# thread, and a provider that sends nothing times out.
+tokio = { version = "1.54.2", features = ["rt", "time"] }
+# Already in the tree through acw-net; wipes the adapter's own copy of the
+# authorization header. The copy reqwest keeps for the request is not
+# wiped (docs/architecture.md, "Security and privacy").
 zeroize = "1.9.2"
 
 [dev-dependencies]

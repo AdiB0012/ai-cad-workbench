@@ -256,6 +256,8 @@ export interface MockCore extends Core {
   dropConnections(count: number): void;
   /** Makes every keychain call fail with `failure`, or work again with `null` (F-306). */
   failKeychain(failure: Failure | null): void;
+  /** Makes every save of the app's settings file fail with `failure`, or work again with `null`. */
+  failSettings(failure: Failure | null): void;
 }
 
 /** A scripted reply of the mocked model. */
@@ -493,6 +495,17 @@ export function createMockCore(
   let keychainFailure: Failure | null = null;
   /** The models slice. Like the core's settings, it belongs to the app, not to a project. */
   let models: ModelsView = defaultModels();
+  let settingsFailure: Failure | null = null;
+  /**
+   * Answers a change of the app's settings as the core does once it took
+   * effect: applied, or the failure that kept the file from saving it.
+   */
+  function savedSettings(): Promise<Applied> {
+    privacy = { ...privacy, settings_error: settingsFailure?.detail ?? null };
+    if (!settingsFailure) return applied();
+    publish();
+    return Promise.reject(structuredClone(settingsFailure));
+  }
   /** Answers a keychain call for `provider`: whether a key is now saved. */
   function keychain(provider: string, saved: boolean): Promise<Applied> {
     if (!KEY_PROVIDERS.includes(provider)) {
@@ -786,8 +799,9 @@ export function createMockCore(
       return applied();
     },
     privacy_set_local_only: ({ on }) => {
-      privacy = { ...privacy, local_only: on };
-      return applied();
+      // On holds even unsaved; off waits for the file, as in the core.
+      if (on || !settingsFailure) privacy = { ...privacy, local_only: on };
+      return savedSettings();
     },
     keys_save: ({ provider, key }) => {
       const k = key.trim();
@@ -812,8 +826,9 @@ export function createMockCore(
         models = { ...models, provider, openai_compatible: { base_url: address, model: checked }, error: null };
       }
       // The conversation stays and goes on with the new model (UC-08).
+      // The pick holds even when the settings file cannot keep it.
       model = checked;
-      return applied();
+      return savedSettings();
     },
     chat_detach_image: ({ id }) => {
       if (!state.project) return fail('no_project', 'no project is open');
@@ -936,6 +951,9 @@ export function createMockCore(
     },
     failKeychain(failure) {
       keychainFailure = failure;
+    },
+    failSettings(failure) {
+      settingsFailure = failure;
     },
     dropConnections(count) {
       privacy = { ...privacy, dropped: privacy.dropped + count };

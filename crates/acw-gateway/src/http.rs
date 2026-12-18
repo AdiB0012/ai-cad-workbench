@@ -3,6 +3,7 @@
 //! stream or the provider's error (AD-08, F-306).
 
 use std::future::Future;
+use std::time::Duration;
 
 use acw_net::{Header, Keychain, Net, NetError, Reply, Secret};
 use serde_json::Value;
@@ -19,6 +20,12 @@ const MAX_MESSAGE_CHARS: usize = 500;
 
 /// What replaces a key a provider quotes back.
 const REDACTED: &str = "[redacted]";
+
+/// How long an adapter waits for the provider's answer, and for each new
+/// piece of it, before it gives up. Generous: a local server may load a
+/// large model first, and a cloud model may think a while between pieces,
+/// though Anthropic sends a ping now and then.
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Where an adapter reads its API key: the OS keychain, at the moment of
 /// use (F-306). Nothing keeps a copy between calls.
@@ -58,24 +65,63 @@ pub(crate) fn net_failure(err: NetError) -> GatewayError {
     }
 }
 
-/// POSTs `body` to `url` for `purpose`, and answers the reply once the
-/// provider said it streams. An error status ends in
-/// [`GatewayError::Provider`] with the message `message_of` finds in the
-/// answer; `key`, if the answer quotes it, is taken out.
+/// The error of a provider that sent nothing for `wait`.
+fn silent(wait: Duration) -> GatewayError {
+    GatewayError::Network(format!(
+        "the provider sent nothing for {} s",
+        wait.as_secs_f64()
+    ))
+}
+
+/// `future`, or the error of a provider that sent nothing for `wait`.
+async fn within<T>(
+    wait: Duration,
+    future: impl Future<Output = Result<T, GatewayError>>,
+) -> Result<T, GatewayError> {
+    tokio::time::timeout(wait, future)
+        .await
+        .unwrap_or_else(|_| Err(silent(wait)))
+}
+
+/// One request of an adapter: where it goes, what for, and how long to
+/// wait for each piece of the answer.
+pub(crate) struct Call<'a> {
+    pub net: &'a Net,
+    /// The provider's name, as the connection log shows it.
+    pub purpose: &'a str,
+    pub url: &'a str,
+    /// The key the request carries, if any: a provider's message that
+    /// quotes it loses it (NF-13).
+    pub key: Option<&'a str>,
+    pub wait: Duration,
+    /// Finds the message in the provider's error answer.
+    pub message_of: fn(&Value) -> Option<String>,
+}
+
+/// POSTs `body` with `headers`, and answers the reply once the provider
+/// said it streams. An error status ends in [`GatewayError::Provider`]
+/// with the message the call's `message_of` finds in the answer.
 pub(crate) async fn open(
-    net: &Net,
-    purpose: &str,
-    url: &str,
+    call: &Call<'_>,
     headers: &[Header<'_>],
     body: Vec<u8>,
-    key: Option<&str>,
-    message_of: fn(&Value) -> Option<String>,
 ) -> Result<Reply, GatewayError> {
-    let request = net.post_json(url, headers, body).map_err(net_failure)?;
-    let mut reply = net.send(purpose, request).await.map_err(net_failure)?;
+    let request = call
+        .net
+        .post_json(call.url, headers, body)
+        .map_err(net_failure)?;
+    let mut reply = within(call.wait, async {
+        call.net
+            .send(call.purpose, request)
+            .await
+            .map_err(net_failure)
+    })
+    .await?;
     let status = reply.status();
     if !status.is_success() {
-        let text = error_text(&mut reply).await?;
+        let text = within(call.wait, error_text(&mut reply)).await?;
+        let message_of = call.message_of;
+        let key = call.key;
         let message = serde_json::from_str::<Value>(&text)
             .ok()
             .and_then(|v| message_of(&v))
@@ -137,22 +183,36 @@ pub(crate) enum Flow {
 
 /// Reads the reply's events and hands each to `on_event`, until it says
 /// the reply is done. Answers whether it did: `false` when the stream
-/// ended first.
+/// ended first. A provider's message in an event's error loses the call's
+/// key (NF-13).
 pub(crate) async fn read_events(
+    call: &Call<'_>,
     reply: &mut Reply,
     mut on_event: impl FnMut(Event) -> Result<Flow, GatewayError>,
 ) -> Result<bool, GatewayError> {
     let mut decoder = Decoder::default();
-    loop {
-        let Some(piece) = reply.chunk().await.map_err(net_failure)? else {
-            return Ok(false);
-        };
-        for event in decoder.feed(&piece)? {
-            if let Flow::Done = on_event(event)? {
-                return Ok(true);
+    let read = async {
+        loop {
+            let chunk = within(call.wait, async {
+                reply.chunk().await.map_err(net_failure)
+            });
+            let Some(piece) = chunk.await? else {
+                return Ok(false);
+            };
+            for event in decoder.feed(&piece)? {
+                if let Flow::Done = on_event(event)? {
+                    return Ok(true);
+                }
             }
         }
-    }
+    };
+    read.await.map_err(|err| match err {
+        GatewayError::Provider { status, message } => GatewayError::Provider {
+            status,
+            message: clean(&message, call.key),
+        },
+        other => other,
+    })
 }
 
 /// The error a stream that ended too early gives.

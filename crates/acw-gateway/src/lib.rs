@@ -25,7 +25,7 @@ mod sse;
 pub mod testing;
 
 pub use anthropic::Anthropic;
-pub use http::Keys;
+pub use http::{IDLE_TIMEOUT, Keys};
 pub use openai::OpenAiCompatible;
 
 /// What a provider's `chat` call returns: the reply, once it has ended.

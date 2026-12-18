@@ -6,11 +6,12 @@ every commit (docs/architecture.md, "Tests"). One folder per adapter.
 - `request.json` is the request body the adapter must send for the test
   conversation. `ACW_BLESS=1 cargo test -p acw-gateway --test contract`
   rewrites it after a deliberate change; review the diff.
-- `<case>.sse` is a streamed answer, and `<case>.json` an error answer.
-- `<case>.expect.json` says what the server answers with (`status`, and
-  `content_type` when it is not the default) and what the adapter must make
-  of it: the `text` and `stop` and `usage` of a reply, or the `error` code and
-  part of its detail.
+- `<case>.sse` is a stream, sent with status 200 as `text/event-stream`.
+  `<case>.json` is an error answer, sent as `application/json` with the
+  status in the expectation's `http_status`.
+- `<case>.expect.json` says what the adapter must make of the answer: the
+  `text` it streamed, then the `stop` and `usage` of a reply, or the `error`
+  with its `code` and whole `detail`.
 
 ## Where the answers come from
 
