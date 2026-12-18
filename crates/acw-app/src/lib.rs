@@ -110,6 +110,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::edit_redo,
             commands::edit_call,
             commands::edit_preview,
+            commands::read_call,
         ])
         .setup(move |app| {
             if let Some((clock, timeout)) = watchdog {

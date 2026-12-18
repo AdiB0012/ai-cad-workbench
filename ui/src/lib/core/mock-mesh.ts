@@ -2,7 +2,7 @@
 // worker uses (docs/architecture.md, "Caches and meshes"). The app never
 // runs this; the real meshes come from the worker.
 import { brokenInput, resolve } from './mock-model';
-import type { InputValue, ParameterView, PartMesh, PartView } from './types';
+import type { EditResult, InputValue, ParameterView, PartMesh, PartView } from './types';
 
 type Vec3 = [number, number, number];
 
@@ -126,7 +126,13 @@ function footprint(entities: InputValue | undefined, parameters: ParameterView[]
  * extrusion. The parts stand side by side. Each mesh's bytes go into
  * `files` under its handle, for {@link Core.mesh}.
  */
-export function partMeshes(parts: PartView[], parameters: ParameterView[], files: Map<string, ArrayBuffer>): PartMesh[] {
+export function partMeshes(
+  parts: PartView[],
+  parameters: ParameterView[],
+  files: Map<string, ArrayBuffer>,
+  boxes: Map<string, MockBox> = new Map(),
+): PartMesh[] {
+  boxes.clear();
   let x = 0;
   return parts.map((part) => {
     const broken = brokenInput(part, parameters);
@@ -144,6 +150,7 @@ export function partMeshes(parts: PartView[], parameters: ParameterView[], files
     const min: Vec3 = [x, -h / 2, 0];
     const max: Vec3 = [x + w, h / 2, depth];
     x += w + GAP_MM;
+    boxes.set(part.id, { feature: extrude.id, min, max });
     const handle = mockHandle(JSON.stringify([part.id, min, max]));
     if (!files.has(handle)) {
       files.set(handle, boxMesh(min, max));
@@ -155,4 +162,78 @@ export function partMeshes(parts: PartView[], parameters: ParameterView[], files
       error: null,
     };
   });
+}
+
+/** A part as the mocked core builds it: one box, made by `feature`. */
+export interface MockBox {
+  feature: string;
+  min: Vec3;
+  max: Vec3;
+}
+
+/** The faces of a box by name: the axis it faces along, and which way. */
+const SIDES: Record<string, [0 | 1 | 2, 1 | -1]> = {
+  start: [2, -1],
+  end: [2, 1],
+  'side[front]': [1, -1],
+  'side[right]': [0, 1],
+  'side[back]': [1, 1],
+  'side[left]': [0, -1],
+};
+
+function answer(part: string, measure: Record<string, unknown>): EditResult {
+  return { ok: true, measure, warnings: [], affected: [part], error: null };
+}
+
+function refuse(code: string, message: string, reference?: string): EditResult {
+  return {
+    ok: false,
+    measure: {},
+    warnings: [],
+    affected: [],
+    error: { code, message, tool: 'measure@1', fixes: [], ...(reference ? { reference } : {}) },
+  };
+}
+
+/**
+ * `measure@1` as the mocked core answers it, on the boxes {@link partMeshes}
+ * made: the area of a face, the distance and angle between two faces, and
+ * a refusal for a radius, since a box has no round face.
+ */
+export function mockMeasure(input: unknown, boxes: Map<string, MockBox>): EditResult {
+  const args = (typeof input === 'object' && input !== null ? input : {}) as {
+    part?: string;
+    what?: string;
+    refs?: { face?: string }[];
+  };
+  const box = boxes.get(args.part ?? '');
+  if (!box || !args.part) {
+    return refuse('INVALID_INPUT', `there is no part ${JSON.stringify(args.part)}`);
+  }
+  const size = [0, 1, 2].map((i) => box.max[i]! - box.min[i]!);
+  const faces: [0 | 1 | 2, 1 | -1][] = [];
+  for (const ref of args.refs ?? []) {
+    const name = ref.face ?? '';
+    const side = name.startsWith(`${box.feature}.`) ? SIDES[name.slice(box.feature.length + 1)] : undefined;
+    if (!side) {
+      return refuse('REF_NOT_FOUND', 'no feature made a face with this name', name);
+    }
+    faces.push(side);
+  }
+  const [a, b] = faces;
+  const area = ([axis]: [number, number]) => size.filter((_, i) => i !== axis).reduce((p, n) => p * n, 1);
+  switch (args.what) {
+    case 'area':
+      return answer(args.part, { area_mm2: a ? area(a) : 2 * (size[0]! * size[1]! + size[1]! * size[2]! + size[0]! * size[2]!) });
+    case 'distance':
+      if (!a || !b) return refuse('INVALID_INPUT', 'a distance takes two references');
+      return answer(args.part, { distance_mm: a[0] === b[0] && a[1] !== b[1] ? size[a[0]]! : 0 });
+    case 'angle':
+      if (!a || !b) return refuse('INVALID_INPUT', 'an angle takes two references');
+      return answer(args.part, { angle_deg: a[0] !== b[0] ? 90 : a[1] === b[1] ? 0 : 180 });
+    case 'radius':
+      return refuse('INVALID_INPUT', 'a radius needs a cylindrical or spherical face, or a circular edge', args.refs?.[0]?.face);
+    default:
+      return refuse('INVALID_INPUT', `the mocked core does not measure ${String(args.what)}`);
+  }
 }

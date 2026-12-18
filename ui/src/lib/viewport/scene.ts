@@ -19,8 +19,10 @@ import {
   MeshStandardMaterial,
   PerspectiveCamera,
   Plane,
+  Raycaster,
   Scene,
   Sphere,
+  Vector2,
   Vector3,
   WebGLRenderer,
 } from 'three';
@@ -37,6 +39,14 @@ export interface SceneColors {
   modelEdge: string;
   /** The inside of a body where the section view cuts it. */
   modelCut: string;
+  /** A face picked for measuring. */
+  picked: string;
+}
+
+/** One face of one body's mesh: the mesh's handle and the face's number in it. */
+export interface FaceAt {
+  handle: string;
+  face: number;
 }
 
 export type Axis = 'x' | 'y' | 'z';
@@ -65,6 +75,7 @@ interface Drawn {
   mesh: Mesh;
   edges: LineSegments;
   cut: Mesh;
+  parsed: ParsedMesh;
 }
 
 /** How see-through a body is while its part waits for a rebuild. */
@@ -135,6 +146,14 @@ export class ViewportScene {
   private readonly plane = new Plane();
   private section: Section | null = null;
   private transparent = false;
+  /** Picked faces, drawn over their bodies. */
+  private readonly pickedFaces = new MeshBasicMaterial({
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  private highlights: Mesh[] = [];
+  private readonly raycaster = new Raycaster();
 
   constructor(canvas: HTMLCanvasElement, colors: SceneColors) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -173,6 +192,13 @@ export class ViewportScene {
     const listed = new Set(bodies.map((b) => b.handle));
     for (const [handle, drawn] of this.bodies) {
       if (!listed.has(handle)) {
+        this.highlights = this.highlights.filter((mesh) => {
+          if (mesh.parent === drawn.group) {
+            dropHighlight(mesh);
+            return false;
+          }
+          return true;
+        });
         this.scene.remove(drawn.group);
         drawn.mesh.geometry.dispose();
         drawn.edges.geometry.dispose();
@@ -240,6 +266,71 @@ export class ViewportScene {
   }
 
   /**
+   * The face under the point `x`, `y` of the canvas, in CSS pixels, or
+   * `null`. What the section view hides cannot be picked.
+   */
+  pick(x: number, y: number): FaceAt | null {
+    const canvas = this.renderer.domElement;
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (width === 0 || height === 0) {
+      return null;
+    }
+    // The camera may have moved since the last frame was drawn.
+    this.camera.updateMatrixWorld();
+    this.raycaster.setFromCamera(new Vector2((x / width) * 2 - 1, 1 - (y / height) * 2), this.camera);
+    const meshes = [...this.bodies.values()].map((d) => d.mesh);
+    for (const hit of this.raycaster.intersectObjects(meshes, false)) {
+      if (this.section && hit.point[this.section.axis] > this.section.at) {
+        continue;
+      }
+      const drawn = [...this.bodies.entries()].find(([, d]) => d.mesh === hit.object);
+      if (!drawn || hit.faceIndex === undefined || hit.faceIndex === null) {
+        continue;
+      }
+      const [handle, { parsed }] = drawn;
+      return { handle, face: faceOf(parsed.faceStart, hit.faceIndex) };
+    }
+    return null;
+  }
+
+  /** Draws the faces in `picked` over their bodies, in the picked colour. */
+  setPicked(picked: FaceAt[]): void {
+    for (const mesh of this.highlights) {
+      mesh.removeFromParent();
+      dropHighlight(mesh);
+    }
+    this.highlights = [];
+    for (const { handle, face } of picked) {
+      const drawn = this.bodies.get(handle);
+      if (!drawn) {
+        continue;
+      }
+      const { faceStart, triangles } = drawn.parsed;
+      const from = faceStart[face];
+      const to = faceStart[face + 1];
+      if (from === undefined || to === undefined) {
+        continue;
+      }
+      const geometry = new BufferGeometry();
+      geometry.setAttribute('position', drawn.mesh.geometry.getAttribute('position'));
+      geometry.setIndex(new BufferAttribute(triangles.slice(from * 3, to * 3), 1));
+      const mesh = new Mesh(geometry, this.pickedFaces);
+      drawn.group.add(mesh);
+      this.highlights.push(mesh);
+    }
+    this.requestRender();
+  }
+
+  /** Where the point `at`, in mm, shows on the canvas, in CSS pixels. Tests click there. */
+  screenPoint(at: [number, number, number]): [number, number] {
+    const canvas = this.renderer.domElement;
+    this.camera.updateMatrixWorld();
+    const p = new Vector3(...at).project(this.camera);
+    return [((p.x + 1) / 2) * canvas.clientWidth, ((1 - p.y) / 2) * canvas.clientHeight];
+  }
+
+  /**
    * Whether the inside a cut shows is drawn: while cutting, and not in
    * the transparent view, where the bodies' own back faces show through.
    */
@@ -259,7 +350,15 @@ export class ViewportScene {
     for (const [material, look] of looks) {
       Object.assign(material, look);
     }
-    for (const material of [this.faces, this.waitingFaces, this.edges, this.waitingEdges, this.cut, this.waitingCut]) {
+    for (const material of [
+      this.faces,
+      this.waitingFaces,
+      this.edges,
+      this.waitingEdges,
+      this.cut,
+      this.waitingCut,
+      this.pickedFaces,
+    ]) {
       material.clippingPlanes = planes;
       material.needsUpdate = true;
     }
@@ -283,7 +382,7 @@ export class ViewportScene {
     const cut = new Mesh(geometry, this.cut);
     cut.visible = this.showsCut();
     group.add(mesh, cut, edges);
-    return { group, mesh, edges, cut };
+    return { group, mesh, edges, cut, parsed };
   }
 
   /** Redraws the plane in the theme's colours. */
@@ -305,6 +404,7 @@ export class ViewportScene {
       material.color.set(colors.modelEdge);
     }
     this.cut.color.set(colors.modelCut);
+    this.pickedFaces.color.set(colors.picked);
     this.waitingCut.color.set(colors.modelCut);
     this.requestRender();
   }
@@ -370,11 +470,44 @@ export class ViewportScene {
       (this.grid.material as Material).dispose();
     }
     this.setBodies([]);
-    for (const material of [this.faces, this.waitingFaces, this.edges, this.waitingEdges, this.cut, this.waitingCut]) {
+    this.setPicked([]);
+    for (const material of [
+      this.faces,
+      this.waitingFaces,
+      this.edges,
+      this.waitingEdges,
+      this.cut,
+      this.waitingCut,
+      this.pickedFaces,
+    ]) {
       material.dispose();
     }
     this.renderer.dispose();
   }
+}
+
+/** The face a triangle belongs to: the range of `faceStart` it falls in. */
+export function faceOf(faceStart: Uint32Array, triangle: number): number {
+  let low = 0;
+  let high = faceStart.length - 2;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if (faceStart[middle]! <= triangle) {
+      low = middle;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return low;
+}
+
+/**
+ * Frees a highlight's own index. Its positions are its body's: they are
+ * detached first, so freeing the highlight leaves the body's on the GPU.
+ */
+function dropHighlight(mesh: Mesh): void {
+  mesh.geometry.deleteAttribute('position');
+  mesh.geometry.dispose();
 }
 
 /** The clipping plane of `section`: Three.js hides what lies on its negative side, above the cut. */

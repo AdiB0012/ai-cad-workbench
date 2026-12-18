@@ -37,6 +37,14 @@ pub enum Event {
         /// nothing.
         revision: Option<u64>,
     },
+    /// A read tool the user's window called, such as `measure` (F-109).
+    /// It changed nothing; the log keeps it with its answer (F-213).
+    Read {
+        at: String,
+        tool: String,
+        input: Value,
+        result: Value,
+    },
     /// An AI turn, a script or an MCP session opened its workspace.
     Begin {
         at: String,
@@ -249,7 +257,7 @@ pub fn redacted(event: &Event) -> Event {
             redact(result);
             *label = redact_text(label);
         }
-        Event::Call { input, result, .. } => {
+        Event::Call { input, result, .. } | Event::Read { input, result, .. } => {
             redact(input);
             redact(result);
         }

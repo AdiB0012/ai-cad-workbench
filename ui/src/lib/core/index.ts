@@ -9,6 +9,8 @@ declare global {
   interface Window {
     /** Set only when the UI runs without the app, against the mocked core. */
     __acwMockCore?: MockCore;
+    /** Set with the mocked core: where a point of the model shows on the canvas, for UI tests. */
+    __acwScene?: { screenPoint(at: [number, number, number]): [number, number] };
   }
 }
 

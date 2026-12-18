@@ -26,7 +26,7 @@ use acw_tools::{
     CommandPath, CoreExecutor, Envelope, ErrorCode, MemoryLog, Registry, Request, Sinks,
 };
 use acw_workers::Supervisor;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// NF-02: a part with up to 50 features rebuilds in under 2 s.
 const BUDGET: Duration = Duration::from_secs(2);
@@ -311,4 +311,41 @@ fn an_opened_part_is_built_for_the_view_and_its_mesh_is_served() {
     let (status, bytes) = mesh::serve(Some(&root), &format!("/{}", body.handle));
     assert_eq!(status, tauri::http::StatusCode::OK);
     assert_eq!(&bytes[..4], b"ACWM");
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_part_is_measured_on_the_worker_from_its_named_faces() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("bracket", scratch.path());
+    let mut measure = |input: Value| {
+        path.read(
+            Request {
+                tool: "measure",
+                input: &input,
+                confirmation: None,
+                at: "2026-12-18T10:00:00Z",
+            },
+            &mut MemoryLog::default(),
+        )
+    };
+    let close = |got: &Value, want: f64| {
+        let got = got.as_f64().unwrap();
+        assert!((got - want).abs() < 1e-6, "{got} is not {want}");
+    };
+    // F-109: the plate is plate_t thick, and the pocket's wall is a 10 mm circle.
+    let thick = measure(json!({ "part": "base_plate", "what": "distance",
+        "refs": [{ "face": "plate.start" }, { "face": "plate.end" }] }));
+    assert!(thick.ok, "{thick:?}");
+    close(&thick.measure["distance_mm"], 4.0);
+    let wall = measure(json!({ "part": "base_plate", "what": "radius",
+        "refs": [{ "face": "pocket.side[c]" }] }));
+    assert!(wall.ok, "{wall:?}");
+    close(&wall.measure["radius_mm"], 5.0);
+    let flat = measure(json!({ "part": "base_plate", "what": "radius",
+        "refs": [{ "face": "plate.start" }] }));
+    let err = flat.error.unwrap();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(err.reference.as_deref(), Some("plate.start"));
+    assert_eq!(err.tool.as_deref(), Some("measure@1"));
 }

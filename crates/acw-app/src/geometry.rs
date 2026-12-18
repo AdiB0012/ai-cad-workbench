@@ -251,6 +251,9 @@ pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<MakeGeometr
 /// The worker's method that replays a part.
 pub const REBUILD: &str = "rebuild_part";
 
+/// The worker's method that measures a part (`measure@1`, F-109).
+pub const QUERY: &str = "query";
+
 /// Rebuilds parts on the geometry worker for the command path's gate
 /// (F-104). It waits for the worker's answer, so it runs off the async
 /// runtime: the app's commands run on Tauri's blocking threads (NF-05).
@@ -288,12 +291,16 @@ impl WorkerGeometry {
     }
 
     fn call(&self, request: Value, retry: bool) -> Result<Value, WorkerError> {
+        self.call_method(REBUILD, request, retry)
+    }
+
+    fn call_method(&self, method: &str, request: Value, retry: bool) -> Result<Value, WorkerError> {
         let supervisor = &self.supervisor;
         self.runtime.block_on(async move {
             if retry {
-                supervisor.call_with_retry(WORKER, REBUILD, request).await
+                supervisor.call_with_retry(WORKER, method, request).await
             } else {
-                supervisor.call(WORKER, REBUILD, request).await
+                supervisor.call(WORKER, method, request).await
             }
         })
     }
@@ -310,6 +317,14 @@ impl Geometry for WorkerGeometry {
             }
             Err(err) => Err(tool_error(&err)),
         }
+    }
+
+    /// A query writes no mesh. A crash is tried once more on a fresh
+    /// worker; a second is reported as it is, since a query changes
+    /// nothing a search for the crashing feature could find.
+    fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
+        self.call_method(QUERY, request.clone(), true)
+            .map_err(|err| tool_error(&err))
     }
 }
 

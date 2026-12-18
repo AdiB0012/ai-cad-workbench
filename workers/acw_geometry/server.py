@@ -31,8 +31,8 @@ PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
-# A rebuild that stopped: `data` holds the tool error code, the feature and
-# the reference (F-214).
+# A rebuild or a query that stopped: `data` holds the tool error code, the
+# feature and the reference (F-214).
 REBUILD_FAILED = -32000
 
 # Windows' STD_OUTPUT_HANDLE, (DWORD)-11.
@@ -151,6 +151,33 @@ def rebuild(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
         return error(id_, REBUILD_FAILED, data["message"], data)
 
 
+def measure(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
+    """The reply to `query`: `measure@1` on the part the call carries
+    (F-109), or the error that stopped it."""
+    if not isinstance(params, dict) or not isinstance(params.get("part"), str) \
+            or not isinstance(params.get("features"), list):
+        return error(id_, INVALID_PARAMS, "query takes a part id, a feature list and a measure")
+    kernel.wait()
+    state, reason = kernel.status()
+    if state != "ready":
+        data = {"code": "KERNEL_FAILED", "feature": None, "message": f"the kernel did not load: {reason}"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+    from acw_geometry.errors import RebuildError  # noqa: PLC0415 - after the kernel
+    from acw_geometry.query import QueryError, check, query  # noqa: PLC0415 - after the kernel
+
+    refused = check(params.get("measure"))
+    if refused:
+        return error(id_, INVALID_PARAMS, refused)
+    try:
+        return {"jsonrpc": "2.0", "id": id_, "result": query(params)}
+    except (RebuildError, QueryError) as err:
+        return error(id_, REBUILD_FAILED, str(err), err.data())
+    except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
+        data = {"code": "KERNEL_FAILED", "feature": None,
+                "message": f"the worker failed: {type(err).__name__}: {err}"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+
+
 def serve(inp: BinaryIO, out: BinaryIO, kernel: Kernel) -> int:
     """Answer messages until `shutdown` or the end of input. Returns the exit code."""
     while True:
@@ -178,6 +205,8 @@ def serve(inp: BinaryIO, out: BinaryIO, kernel: Kernel) -> int:
             frame.write(out, {"jsonrpc": "2.0", "id": id_, "result": health(kernel)})
         elif method == "rebuild_part":
             frame.write(out, rebuild(id_, message.get("params"), kernel))
+        elif method == "query":
+            frame.write(out, measure(id_, message.get("params"), kernel))
         elif method == "shutdown":
             frame.write(out, {"jsonrpc": "2.0", "id": id_, "result": {}})
             return 0
