@@ -129,7 +129,10 @@ fn a_reply_streams_in_pieces_and_ends_in_the_conversation() {
     assert_eq!(started["messages"][1]["id"], turn);
     assert_eq!(started["messages"][1]["state"], "streaming");
 
-    let pieces: Vec<Value> = (0..3).map(|_| s.next_piece()).collect();
+    let mut pieces: Vec<Value> = (0..3).map(|_| s.next_piece()).collect();
+    // Tauri's listeners can hand on an event that came in while another
+    // thread emitted after the one that follows it; `seq` gives the order.
+    pieces.sort_by_key(|p| p["seq"].as_u64());
     assert_eq!(
         pieces,
         [
@@ -180,6 +183,36 @@ fn a_stopped_reply_keeps_what_it_said_and_its_call_is_dropped() {
     // Stopping again changes nothing.
     s.invoke("chat_stop", json!({})).unwrap();
     assert!(s.patches.try_recv().is_err());
+}
+
+#[test]
+fn a_stop_or_a_close_right_after_the_message_ends_its_reply() {
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [Script::hang(&[]), Script::hang(&[])],
+    ));
+    let s = session(Some(Arc::clone(&model)));
+    // No piece is waited for: the stop comes as soon as the message is in.
+    s.invoke("chat_send", json!({ "text": "One" })).unwrap();
+    s.invoke("chat_stop", json!({})).unwrap();
+    assert_eq!(s.next_chat()["messages"][1]["state"], "streaming");
+    let stopped = s.next_chat();
+    assert!(stopped["turn"].is_null());
+    assert_eq!(stopped["messages"][1]["state"], "stopped");
+    assert_eq!(model.live(), 0, "the reply's call is gone or never started");
+
+    s.invoke("chat_send", json!({ "text": "Two" })).unwrap();
+    s.invoke("project_close", json!({})).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while model.live() > 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        model.live(),
+        0,
+        "the closed conversation's reply was dropped"
+    );
+    assert!(s.pieces.try_recv().is_err());
 }
 
 #[test]
