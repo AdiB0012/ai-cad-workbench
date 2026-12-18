@@ -3,11 +3,14 @@
   // providers; printers and calibration; materials; the component library;
   // privacy with the local-only switch and the connection log. Each section
   // fills in with its own feature; until then it says what is missing.
-  // F-306: the AI providers section saves each provider's API key in the OS
+  // F-300: the AI providers section picks the model the assistant talks to,
+  // through one of the core's adapters; the conversation goes on with it
+  // (UC-08). F-306: it also saves each provider's API key in the OS
   // keychain. A key goes to the core once and is not kept here; the window
   // only learns whether the keychain holds one.
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
+  import type { Failure, ModelProvider } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { KEY_PROVIDERS, providerName } from '../lib/project-actions';
   import { failureMessage, LOCALES, t, type MessageKey } from '../lib/i18n/index.svelte';
@@ -56,6 +59,77 @@
     return () => removes.forEach((remove) => remove());
   });
 
+  /** An example of each adapter's model names, as the field's placeholder. */
+  const MODEL_EXAMPLES: Record<ModelProvider, string> = {
+    anthropic: 'claude-opus-5-5',
+    openai_compatible: 'qwen3:8b',
+  };
+
+  /** The adapter whose settings the form shows, once the user picked one there. */
+  let shown = $state<ModelProvider | null>(null);
+  const form = $derived<ModelProvider>(shown ?? core.models.provider ?? 'anthropic');
+  /** What the user typed for each adapter's model and the server's address, until it is used. */
+  let typedModel = $state<Partial<Record<ModelProvider, string>>>({});
+  let typedBaseUrl = $state<string | null>(null);
+  const modelName = $derived(typedModel[form] ?? core.models[form].model);
+  const baseUrl = $derived(typedBaseUrl ?? core.models.openai_compatible.base_url);
+  let using = $state(false);
+  /** Why the core refused the last pick, until the next one works. */
+  let refused = $state<Failure | null>(null);
+
+  async function useModel(): Promise<void> {
+    const provider = form;
+    using = true;
+    try {
+      if (await core.setModel(provider, modelName, provider === 'openai_compatible' ? baseUrl : null)) {
+        // The fields show what the core keeps.
+        typedModel[provider] = undefined;
+        if (provider === 'openai_compatible') typedBaseUrl = null;
+        shown = null;
+        refused = null;
+      } else {
+        refused = core.failure;
+      }
+    } finally {
+      using = false;
+    }
+  }
+
+  // The model's actions need the form, so they live here (NF-20).
+  $effect.pre(() => {
+    const removes = KEY_PROVIDERS.map((provider) =>
+      actions.register({
+        id: `model.provider.${provider}`,
+        label: () => providerName(provider),
+        title: () => 'model.providerTitle',
+        params: () => ({ provider: t(providerName(provider)) }),
+        palette: false,
+        pressed: () => form === provider,
+        run: () => (shown = provider),
+      }),
+    );
+    removes.push(
+      actions.register({
+        id: 'model.use',
+        label: () => 'model.use',
+        title: () => 'model.useTitle',
+        params: () => ({ provider: t(providerName(form)) }),
+        palette: false,
+        enabled: () =>
+          !using && modelName.trim() !== '' && (form !== 'openai_compatible' || baseUrl.trim() !== ''),
+        run: () => void useModel(),
+      }),
+    );
+    return () => removes.forEach((remove) => remove());
+  });
+
+  function onModelKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      actions.run('model.use');
+    }
+  }
+
   function status(saved: boolean | null): MessageKey {
     if (saved === null) return 'keys.unknown';
     return saved ? 'keys.saved' : 'keys.none';
@@ -101,6 +175,63 @@
             </div>
           </div>
         {:else if section === 'providers'}
+          <h4 id="settings-model">{t('model.title')}</h4>
+          <p class="note">{t('model.where')}</p>
+          <p class="in-use" data-testid="model-in-use" aria-live="polite">
+            {#if core.models.provider && core.chat.model}
+              {t('model.inUse', { model: core.chat.model, provider: t(providerName(core.models.provider)) })}
+            {:else if core.chat.model}
+              {t('model.inUseAlone', { model: core.chat.model })}
+            {:else if core.models.provider}
+              {t('model.notConnected', { provider: t(providerName(core.models.provider)) })}
+            {:else}
+              {t('model.none')}
+            {/if}
+          </p>
+          {#if core.models.error}
+            <p class="bad" role="alert">{failureMessage(core.models.error.code)} {core.models.error.detail}</p>
+          {/if}
+          <div class="model" role="group" aria-labelledby="settings-model">
+            <div class="choice" role="group" aria-labelledby="settings-model-provider">
+              <span id="settings-model-provider">{t('model.provider')}</span>
+              <div class="options">
+                {#each KEY_PROVIDERS as provider (provider)}
+                  <ActionButton id={`model.provider.${provider}`} variant="text" />
+                {/each}
+              </div>
+            </div>
+            <label class="field">
+              <span>{t('model.name')}</span>
+              <input
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder={MODEL_EXAMPLES[form]}
+                bind:value={() => modelName, (value) => (typedModel[form] = value)}
+                onkeydown={onModelKeydown}
+              />
+            </label>
+            {#if form === 'openai_compatible'}
+              <label class="field">
+                <span>{t('model.baseUrl')}</span>
+                <input
+                  type="url"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="http://localhost:11434/v1"
+                  bind:value={() => baseUrl, (value) => (typedBaseUrl = value)}
+                  onkeydown={onModelKeydown}
+                />
+              </label>
+              <p class="note">{t('model.baseUrlNote')}</p>
+            {/if}
+            {#if refused}
+              <p class="bad" role="alert">{failureMessage(refused.code)} {refused.detail}</p>
+            {/if}
+            <div class="use">
+              <ActionButton id="model.use" variant="text" />
+            </div>
+          </div>
           <h4 id="settings-keys">{t('keys.title')}</h4>
           <p class="note">{t('keys.where')}</p>
           {#if core.keys.error}
@@ -313,5 +444,32 @@
     margin: 0;
     font-size: 12px;
     color: var(--muted);
+  }
+  .in-use {
+    margin: 8px 0 0;
+  }
+  .model {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 4px 0 18px;
+  }
+  .field {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .field > span {
+    width: 120px;
+    flex: none;
+    color: var(--muted);
+  }
+  .field input {
+    flex: 1;
+    min-width: 0;
+  }
+  .use {
+    display: flex;
+    justify-content: flex-end;
   }
 </style>

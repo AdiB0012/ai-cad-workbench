@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use acw_gateway::{Anthropic, Keys, OpenAiCompatible, Provider};
+use acw_gateway::{Anthropic, GatewayError, Keys, OpenAiCompatible, Provider};
 use acw_net::{Keychain, Net};
 use serde::Serialize;
 
@@ -84,8 +84,7 @@ pub fn choose(
                     "the OpenAI-compatible adapter needs an address",
                 )
             })?;
-            chosen.openai_compatible.base_url = OpenAiCompatible::check_base_url(base_url)
-                .map_err(|err| Failure::new("model_invalid", err.to_string()))?;
+            chosen.openai_compatible.base_url = checked_base_url(base_url)?;
             chosen.openai_compatible.model = model;
         }
     }
@@ -115,6 +114,18 @@ fn checked_model(model: &str) -> Result<String, Failure> {
     Ok(model.to_string())
 }
 
+/// An OpenAI-compatible server's address, such as
+/// `http://localhost:11434/v1`.
+fn checked_base_url(base_url: &str) -> Result<String, Failure> {
+    OpenAiCompatible::check_base_url(base_url).map_err(|err| {
+        let detail = match err {
+            GatewayError::Setup(detail) => detail,
+            other => other.to_string(),
+        };
+        Failure::new("model_invalid", detail)
+    })
+}
+
 /// The model `settings` pick, reached through `net` with keys from
 /// `keychain`; `None` while none is picked.
 pub fn connect(
@@ -140,8 +151,7 @@ pub fn connect(
         ProviderKind::OpenaiCompatible => {
             let openai = &settings.openai_compatible;
             let model = checked_model(&openai.model)?;
-            let base_url = OpenAiCompatible::check_base_url(&openai.base_url)
-                .map_err(|err| Failure::new("model_invalid", err.to_string()))?;
+            let base_url = checked_base_url(&openai.base_url)?;
             Arc::new(OpenAiCompatible::new(
                 Arc::clone(net),
                 keys,
@@ -215,6 +225,16 @@ mod tests {
                 "{provider} {model} {base_url:?}"
             );
         }
+        let address = choose(
+            &start,
+            "openai_compatible",
+            "qwen3:8b",
+            Some("localhost:11434"),
+        );
+        assert_eq!(
+            address.unwrap_err().detail,
+            "localhost:11434 is not an http or https address with a host"
+        );
         let long = "m".repeat(MAX_MODEL_CHARS + 1);
         assert!(choose(&start, "anthropic", &long, None).is_err());
     }

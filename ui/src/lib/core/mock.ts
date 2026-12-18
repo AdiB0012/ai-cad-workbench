@@ -17,6 +17,7 @@ import type {
   ParameterView,
   PartView,
   Patch,
+  ModelsView,
   Piece,
   RecoveryView,
   SliceName,
@@ -390,7 +391,50 @@ function emptySlices(): Slices {
     chat: { model: null, messages: [], draft: [], turn: null },
     privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
     keys: { providers: KEY_PROVIDERS.map((provider) => ({ provider, saved: false })), error: null },
+    models: defaultModels(),
   };
+}
+
+/** The models slice of a first start, as the core's settings have it (F-300). */
+export function defaultModels(): ModelsView {
+  return {
+    provider: null,
+    anthropic: { model: 'claude-opus-5-5' },
+    openai_compatible: { base_url: 'http://localhost:11434/v1', model: '' },
+    error: null,
+  };
+}
+
+/** A model's name as the core takes it: 1 to 256 characters, no spaces or control characters. */
+function checkedModel(model: string): string | Failure {
+  const name = model.trim();
+  if (name === '') return { code: 'model_invalid', detail: 'name the model' };
+  if ([...name].length > 256) return { code: 'model_invalid', detail: "a model's name has 256 characters at most" };
+  if (/[\s\p{Cc}]/u.test(name)) {
+    return { code: 'model_invalid', detail: "a model's name has no spaces or control characters" };
+  }
+  return name;
+}
+
+/** An OpenAI-compatible server's address as the core takes it, without a trailing slash. */
+function checkedBaseUrl(baseUrl: string): string | Failure {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  let url: URL | null = null;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    url = null;
+  }
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.hostname === '' || url.username || url.password) {
+    return { code: 'model_invalid', detail: `${trimmed} is not an http or https address with a host` };
+  }
+  if (/[?#]/.test(trimmed)) {
+    return {
+      code: 'model_invalid',
+      detail: `${trimmed} has a query or a fragment; give the address up to its version, such as /v1`,
+    };
+  }
+  return trimmed;
 }
 
 function fail(code: string, detail: string): Promise<never> {
@@ -447,6 +491,8 @@ export function createMockCore(
     error: null,
   };
   let keychainFailure: Failure | null = null;
+  /** The models slice. Like the core's settings, it belongs to the app, not to a project. */
+  let models: ModelsView = defaultModels();
   /** Answers a keychain call for `provider`: whether a key is now saved. */
   function keychain(provider: string, saved: boolean): Promise<Applied> {
     if (!KEY_PROVIDERS.includes(provider)) {
@@ -532,6 +578,7 @@ export function createMockCore(
     state.chat = { ...state.chat, model };
     state.privacy = structuredClone(privacy);
     state.keys = structuredClone(keys);
+    state.models = structuredClone(models);
     state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
@@ -575,6 +622,7 @@ export function createMockCore(
       chat: { model, messages: [], draft: [], turn: null },
       privacy: structuredClone(privacy),
       keys: structuredClone(keys),
+      models: structuredClone(models),
     };
   }
 
@@ -749,6 +797,24 @@ export function createMockCore(
       return keychain(provider, true);
     },
     keys_remove: ({ provider }) => keychain(provider, false),
+    model_set: ({ provider, model: name, base_url }) => {
+      if (provider !== 'anthropic' && provider !== 'openai_compatible') {
+        return fail('model_invalid', `"${String(provider)}" is not a provider the app has an adapter for`);
+      }
+      const checked = checkedModel(name);
+      if (typeof checked !== 'string') return Promise.reject(checked);
+      if (provider === 'anthropic') {
+        models = { ...models, provider, anthropic: { model: checked }, error: null };
+      } else {
+        if (base_url === null) return fail('model_invalid', 'the OpenAI-compatible adapter needs an address');
+        const address = checkedBaseUrl(base_url);
+        if (typeof address !== 'string') return Promise.reject(address);
+        models = { ...models, provider, openai_compatible: { base_url: address, model: checked }, error: null };
+      }
+      // The conversation stays and goes on with the new model (UC-08).
+      model = checked;
+      return applied();
+    },
     chat_detach_image: ({ id }) => {
       if (!state.project) return fail('no_project', 'no project is open');
       if (!state.chat.draft.some((i) => i.id === id)) return fail('no_image', `no image ${id} is attached`);

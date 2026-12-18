@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseMesh } from '../viewport/mesh';
-import { MOCK_APP_INFO, createMockCore } from './mock';
+import { MOCK_APP_INFO, createMockCore, defaultModels } from './mock';
 import type { CommandName, Patch } from './types';
 
 describe('mocked core', () => {
@@ -44,6 +44,50 @@ describe('mocked core', () => {
     expect(Object.keys(patches[1]?.set ?? {}).sort()).toEqual(['history', 'parameters', 'project']);
     expect(patches[1]?.set.parameters?.find((p) => p.name === 'plate_h')?.expression).toBe('base_t * 10');
     await expect(core.invoke('project_snapshot')).resolves.toMatchObject({ revision: 2 });
+  });
+
+  it('picks a model as the core does, and keeps the conversation (F-300, UC-08)', async () => {
+    const core = createMockCore();
+    await expect(core.invoke('project_snapshot')).resolves.toMatchObject({
+      slices: { models: defaultModels(), chat: { model: null } },
+    });
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    await core.invoke('model_set', {
+      provider: 'openai_compatible',
+      model: ' qwen3:8b ',
+      base_url: 'http://localhost:11434/v1/',
+    });
+    await core.invoke('chat_send', { text: 'Hello' });
+    await core.invoke('model_set', { provider: 'anthropic', model: 'claude-sonnet-5-5', base_url: null });
+    const { slices } = await core.invoke('project_snapshot');
+    expect(slices.models).toEqual({
+      provider: 'anthropic',
+      anthropic: { model: 'claude-sonnet-5-5' },
+      openai_compatible: { base_url: 'http://localhost:11434/v1', model: 'qwen3:8b' },
+      error: null,
+    });
+    expect(slices.chat.model).toBe('claude-sonnet-5-5');
+    expect(slices.chat.messages[0]).toMatchObject({ role: 'user', text: 'Hello' });
+  });
+
+  it('refuses a model pick that cannot work, and changes nothing', async () => {
+    const core = createMockCore();
+    const refused = [
+      { provider: 'ollama', model: 'qwen3:8b', base_url: null },
+      { provider: 'anthropic', model: 'claude opus', base_url: null },
+      { provider: 'anthropic', model: ' ', base_url: null },
+      { provider: 'openai_compatible', model: 'qwen3:8b', base_url: null },
+      { provider: 'openai_compatible', model: 'qwen3:8b', base_url: 'localhost:11434' },
+      { provider: 'openai_compatible', model: 'qwen3:8b', base_url: 'http://localhost:11434/v1?x=1' },
+    ] as const;
+    for (const args of refused) {
+      await expect(core.invoke('model_set', args as never), JSON.stringify(args)).rejects.toMatchObject({
+        code: 'model_invalid',
+      });
+    }
+    await expect(core.invoke('project_snapshot')).resolves.toMatchObject({
+      slices: { models: defaultModels(), chat: { model: null } },
+    });
   });
 
   it('refuses a step on an older model, as the core does', async () => {
