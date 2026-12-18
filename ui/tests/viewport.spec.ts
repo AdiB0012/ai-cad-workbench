@@ -94,3 +94,61 @@ test('a mesh that does not load is named with why, and the rest still shows', as
     'Not shown, motor_mount: 404 no such mesh',
   );
 });
+
+test('the section view cuts the model along an axis, and transparency shows what is behind', async ({ page }) => {
+  const { errors } = await open(page);
+  const section = page.getByRole('button', { name: 'Section view' });
+  const transparency = page.getByRole('button', { name: 'Transparency' });
+  // Nothing to cut without a model.
+  await expect(section).toBeDisabled();
+  await openGearbox(page);
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
+
+  // The cut starts across Z, through the middle of the model: 0 to 8 mm.
+  await section.click();
+  await expect(section).toHaveAttribute('aria-pressed', 'true');
+  await expect(canvas(page)).toHaveAttribute('data-section', 'z:4.00');
+  const panel = page.getByRole('group', { name: 'Section' });
+  await panel.getByRole('radio', { name: 'X' }).check();
+  // The mount is 0 to 60 mm, the gear 70 to 110 mm.
+  await expect(canvas(page)).toHaveAttribute('data-section', 'x:55.00');
+  const at = panel.getByRole('slider', { name: 'Cut at' });
+  await expect(at).toHaveAttribute('min', '0');
+  await expect(at).toHaveAttribute('max', '110');
+  await at.fill('30');
+  await expect(canvas(page)).toHaveAttribute('data-section', 'x:30.00');
+  await expect(panel).toContainText('30.00 mm');
+
+  // An edit keeps the cut where it was.
+  const expression = page
+    .getByRole('complementary', { name: 'Project', exact: true })
+    .getByRole('textbox', { name: 'Expression of base_t' });
+  const before = await handles(page);
+  await expression.fill('6 mm');
+  await expression.press('Enter');
+  await expect.poll(() => handles(page)).not.toEqual(before);
+  await expect(canvas(page)).toHaveAttribute('data-section', 'x:30.00');
+
+  // The keys switch both views.
+  await page.getByRole('main').click({ position: { x: 600, y: 300 } });
+  await page.keyboard.press('s');
+  await expect(section).toHaveAttribute('aria-pressed', 'false');
+  await expect(canvas(page)).not.toHaveAttribute('data-section', /./);
+  await expect(panel).toHaveCount(0);
+  await expect(canvas(page)).toHaveAttribute('data-transparent', 'false');
+  await page.keyboard.press('t');
+  await expect(transparency).toHaveAttribute('aria-pressed', 'true');
+  await expect(canvas(page)).toHaveAttribute('data-transparent', 'true');
+  await transparency.click();
+  await expect(canvas(page)).toHaveAttribute('data-transparent', 'false');
+
+  // Closing the project ends the cut.
+  await section.click();
+  await page.keyboard.press('Control+K');
+  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('Close project');
+  await page.keyboard.press('Enter');
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '0');
+  await expect(canvas(page)).not.toHaveAttribute('data-section', /./);
+  await expect(section).toBeDisabled();
+  expect(errors).toEqual([]);
+});

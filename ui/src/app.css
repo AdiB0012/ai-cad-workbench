@@ -27,6 +27,7 @@
   --edge: #8a8a93;
   --model: #b9bec8;
   --model-edge: #2a2c33;
+  --model-cut: #7ea2f0;
 }
 
 [data-theme='dark'] {
@@ -56,6 +57,7 @@
   --edge: #6b6b74;
   --model: #7d8492;
   --model-edge: #16171a;
+  --model-cut: #3b5fb0;
 }
 
 html,
