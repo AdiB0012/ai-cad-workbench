@@ -4,7 +4,18 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.14, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.15, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.15
+
+Version 0.15 brings meshes to the window (ACW-30).
+
+| Area | Change |
+| --- | --- |
+| Rebuild pipeline | The viewport shows each part from the rebuilds the core kept. Parts without one are rebuilt in the background, one queued command per part, after the window's commands. A part whose mesh files were deleted is rebuilt once. |
+| Talking to the core | The `mesh://` scheme serves only a handle of 64 hex digits from the open project's cache, up to 256 MiB, to the app's own page. |
+| State in the UI | A meshes slice lists each part's state, meshes and face names. |
+| Viewport | How the viewport draws meshes, and what it says about parts it cannot show. |
 
 ### Changes in version 0.14
 
@@ -329,6 +340,7 @@ The core rebuilds before a hand edit commits, and before a call of a turn is sta
 - A session without the worker can change parameters that no part uses, but no part.
 - An edit of a feature is measured on the rebuild that checked it: the part's volume and box over every body it holds, and the names the edit made (Appendix A, 2.2). When the rebuild gives no measurements, the edit carries a `MEASURE_MISSING` warning, which Verify treats as an unmet assertion (AD-18).
 - Rebuilds are deterministic (NF-09), so the core keeps recent results under the part and its feature hashes and does not ask twice. It keeps the results used last, at least two for each part.
+- The viewport shows the committed model (F-109). After every change, the core reads each part's rebuild from the results it kept. A change's own rebuild is among them, so an edit, its undo and its redo show their meshes at once. A part without a kept result, as after a project opens, waits as `building`. A thread of the core then rebuilds those parts one at a time, each as a command of its own in the queue (AD-16). A command of the window goes before the next part, so it waits for one part's rebuild at most (NF-05). If that thread fails, the parts wait for the next change. A failure the core does not keep, such as a crash, is not tried again until the part's request changes. `.cache/` may be deleted at any time: a part whose mesh files are gone is rebuilt once to write them again, and if they are still gone, the part says so.
 - When a change keeps a part working, the core compares the reference report of the new rebuild with the part's last good one. A reference that now resolves to another number of faces, a face of another kind, or a turned face is a `REF_MOVED` warning on the change, which still goes through (Appendix B, 5.4; F-106). The last good rebuild is normally kept from the change before; after a project opens, the first change rebuilds it too, whether it worked or not. If that rebuild crashes or runs out of time, the change goes through with a `REF_CHECK_SKIPPED` warning instead.
 
 ### Stable naming
@@ -575,17 +587,19 @@ The Svelte UI is a thin view. It renders state the core pushes, sends commands b
 - **Commands** (Tauri `invoke`) for requests: run a tool, accept or reject a preview, undo, send a chat message.
 - **Hand edits** go through `edit_call`, with the tool, its input, the label for the history and the model revision the window showed. The core takes only a tool whose effect is `propose`, runs it through the registry like any other call and answers with the tool's result; a refusal is the result's error, not a failed command. `edit_preview` answers the same for a live preview and commits nothing (F-107, F-902).
 - **Events** for pushes: `state:patch` (JSON diffs tagged with the revision), `agent:stream` (tokens and tool-call trace), `checks:update`, `lifecycle:update`. The UI drops a patch older than the revision it holds. If a revision is missing in between, it asks the core for a full snapshot.
-- **Meshes** through a custom `mesh://<hash>` scheme served by the core straight from `.cache/mesh/`. Binary buffers load into Three.js without passing through JSON.
+- **Meshes** through a custom scheme: `mesh://localhost/<handle>`, or `http://mesh.localhost/<handle>` on Windows. The core serves the file straight from the open project's `.cache/mesh/`, and looks up only a handle of 64 hex digits, so the scheme reads no other file. It reads on a pool of threads off the webview's, and refuses a file over 256 MiB, which no viewport could draw (NF-01). A handle names its content, so the answer may be kept for good. The reply lets only the app's own page read it the origin Tauri gives that page: `tauri://localhost`, or `http://tauri.localhost` on Windows, or the dev server in a dev build. No other page can read the project's meshes (F-810). Binary buffers load into Three.js without passing through JSON (AD-05). The content security policy lets the window fetch from the scheme.
 
 ### State in the UI
 
 One Svelte store per slice, each fed only by events: project tree with lifecycle status, parameters, selection, chat and plan card, checks, settings. A hand edit such as a slider drag sends a tool call; the UI never edits its own copy (F-107, F-902).
 
 - **Feature properties.** Each feature carries its inputs as its add tool takes them, units in the names, and whether `set_feature` can change them. A changed field sends `set_feature` with that one field. A field of a group, such as a pattern's `linear.count`, sends its group with that one field changed, because `set` takes whole fields. Lists are shown, not edited.
+- **Meshes.** The meshes slice lists each part in the model's order with its state: `ready`, `building` while it waits for its rebuild (still with the meshes it had), or `failed`. Each body with a mesh gives its handle, its triangle count and the names of each face in the mesh's order. `error` says why a part failed or a body has no mesh.
 - **Sliders.** A parameter written as a plain number with a unit gets a slider. Its range is a view choice, not model data: from zero to twice the value, so it moves back to the middle after each commit.
 
 ### Viewport
 
+- **Drawing:** each body's mesh is drawn with its edges. A seam, an edge with the same face on both sides, is not drawn. A part that waits for its rebuild is drawn see-through. The view fits the model when the first meshes of a project appear. The window keeps a mesh it read under its handle, with the meshes of the view before, so an undo draws without reading again. Parts waiting for a rebuild, and parts or meshes it cannot show with the reason, are listed in a corner of the viewport (F-109).
 - **Picking:** the hit triangle gives a face id; the core turns it into a named reference such as `motor_mount.top`, which goes into the selection and the chat context (F-110).
 - **Ghost preview:** the pending change set’s meshes are drawn see-through over the current model, beside the list of changed parameters (F-205).
 - **Section view and measuring:** clipping planes in Three.js for the view; exact distances come from the worker’s `query`, not from the mesh (F-109).

@@ -75,6 +75,29 @@ export interface RecoveryView {
   can_discard: boolean;
 }
 
+/** Where a part's meshes stand. */
+export type MeshState = 'ready' | 'building' | 'failed';
+
+/** One body's mesh (docs/architecture.md, "Caches and meshes"). */
+export interface BodyMesh {
+  body: string;
+  /** The SHA-256 that names the file; its bytes come from {@link Core.mesh}, never through JSON (AD-05). */
+  handle: string;
+  triangles: number;
+  /** The names of each face, in the order the mesh numbers them (F-110). */
+  faces: string[][];
+}
+
+/** What the viewport shows of one part (F-109). */
+export interface PartMesh {
+  part: string;
+  /** `building` while the part waits for its rebuild, still with the meshes it had. */
+  state: MeshState;
+  bodies: BodyMesh[];
+  /** Why the part failed, or why a body has no mesh. */
+  error: string | null;
+}
+
 /** What the window shows. Each slice has its own store in the UI. */
 export interface Slices {
   project: ProjectInfo | null;
@@ -82,6 +105,8 @@ export interface Slices {
   parameters: ParameterView[];
   history: History;
   recovery: RecoveryView | null;
+  /** Each part in the model's order, as the viewport shows it. */
+  meshes: PartMesh[];
 }
 
 export type SliceName = keyof Slices;
@@ -186,4 +211,6 @@ export interface Core {
   invoke<C extends CommandName>(command: C, args?: Commands[C]['args']): Promise<Commands[C]['result']>;
   /** Calls `handler` for each event; resolves to a function that stops it. */
   listen<E extends EventName>(event: E, handler: (payload: Events[E]) => void): Promise<() => void>;
+  /** The bytes of the mesh named `handle`, from the `mesh://` scheme (AD-05). */
+  mesh(handle: string): Promise<ArrayBuffer>;
 }

@@ -5,7 +5,9 @@
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -77,6 +79,33 @@ pub struct Bench {
     /// The last state sent, kept apart so a snapshot never waits behind
     /// a command that reads or writes files (NF-05).
     shown: Arc<Mutex<Snapshot>>,
+    /// Set while a thread builds the parts that wait for their meshes.
+    viewing: Arc<AtomicBool>,
+    /// The window's commands that wait for the workbench. The view's
+    /// builder lets them go first.
+    queued: Arc<AtomicUsize>,
+}
+
+/// How long the view's builder waits before it looks again whether the
+/// window's commands are done.
+const GIVE_WAY: Duration = Duration::from_millis(1);
+
+/// Who asks for the workbench.
+#[derive(Clone, Copy, PartialEq)]
+enum Turn {
+    /// A command of the window, which goes first.
+    Window,
+    /// The view's builder, which waits until no command of the window does.
+    Builder,
+}
+
+/// Clears `viewing` when the builder's thread ends, also by a panic.
+struct Viewing(Arc<AtomicBool>);
+
+impl Drop for Viewing {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 impl Default for Bench {
@@ -86,6 +115,8 @@ impl Default for Bench {
         Self {
             workbench: Arc::new(Mutex::new(workbench)),
             shown: Arc::new(Mutex::new(shown)),
+            viewing: Arc::new(AtomicBool::new(false)),
+            queued: Arc::new(AtomicUsize::new(0)),
         }
     }
 }
@@ -118,10 +149,38 @@ impl Bench {
         app: &AppHandle<R>,
         op: impl FnOnce(&mut Workbench, &str) -> Result<T, Failure>,
     ) -> Result<(T, Applied), Failure> {
-        let mut bench = self
+        self.change_in_turn(Turn::Window, app, op)
+    }
+
+    /// The workbench, once it is `turn`'s. The view's builder waits while
+    /// a command of the window waits, so a command waits for one part's
+    /// rebuild at most (AD-16, NF-05).
+    fn workbench(&self, turn: Turn) -> MutexGuard<'_, Workbench> {
+        if turn == Turn::Builder {
+            while self.queued.load(Ordering::Acquire) > 0 {
+                std::thread::sleep(GIVE_WAY);
+            }
+            return self
+                .workbench
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        self.queued.fetch_add(1, Ordering::AcqRel);
+        let bench = self
             .workbench
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        self.queued.fetch_sub(1, Ordering::AcqRel);
+        bench
+    }
+
+    fn change_in_turn<R: Runtime, T>(
+        &self,
+        turn: Turn,
+        app: &AppHandle<R>,
+        op: impl FnOnce(&mut Workbench, &str) -> Result<T, Failure>,
+    ) -> Result<(T, Applied), Failure> {
+        let mut bench = self.workbench(turn);
         let result = op(&mut bench, &clock::now());
         if let Some(patch) = bench.publish() {
             *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
@@ -131,14 +190,51 @@ impl Bench {
                 eprintln!("state:patch {} not sent: {err}", patch.revision);
             }
         }
-        result.map(|answer| {
-            (
-                answer,
-                Applied {
-                    revision: bench.revision(),
-                },
-            )
-        })
+        let waiting = bench.view_waiting();
+        let revision = bench.revision();
+        drop(bench);
+        if waiting {
+            self.build_view(app);
+        }
+        result.map(|answer| (answer, Applied { revision }))
+    }
+
+    /// Build the parts that wait for their meshes on a thread of their
+    /// own, one part per command, so the window's commands take turns with
+    /// them in the queue (AD-16). At most one such thread runs. If it
+    /// fails, the parts wait for the next change to try again.
+    fn build_view<R: Runtime>(&self, app: &AppHandle<R>) {
+        if self.viewing.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let bench = self.clone();
+        let app = app.clone();
+        let spawned = std::thread::Builder::new()
+            .name("view builder".into())
+            .spawn(move || {
+                let mut viewing = Viewing(Arc::clone(&bench.viewing));
+                loop {
+                    let built = bench
+                        .change_in_turn(Turn::Builder, &app, |wb, _| Ok(wb.build_view()))
+                        .is_ok_and(|(built, _)| built);
+                    if built {
+                        continue;
+                    }
+                    drop(viewing);
+                    // A change that came in between saw this thread at work
+                    // and left its parts to it.
+                    if !bench.read(Workbench::view_waiting)
+                        || bench.viewing.swap(true, Ordering::AcqRel)
+                    {
+                        break;
+                    }
+                    viewing = Viewing(Arc::clone(&bench.viewing));
+                }
+            });
+        if let Err(err) = spawned {
+            self.viewing.store(false, Ordering::Release);
+            eprintln!("the view's parts are not built: no thread: {err}");
+        }
     }
 
     /// Everything the window shows now. It does not wait for a command
@@ -150,13 +246,22 @@ impl Bench {
             .clone()
     }
 
+    /// The open project's folder, as last sent to the window. It does not
+    /// wait for a command under way.
+    pub fn project_folder(&self) -> Option<PathBuf> {
+        self.shown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .slices
+            .project
+            .as_ref()
+            .map(|p| PathBuf::from(&p.folder))
+    }
+
     /// Reads the workbench without changing it. It waits for a command
     /// under way.
     pub fn read<T>(&self, op: impl FnOnce(&Workbench) -> T) -> T {
-        op(&self
-            .workbench
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner))
+        op(&self.workbench(Turn::Window))
     }
 }
 
@@ -329,6 +434,146 @@ pub(crate) fn print_report(report: &SmokeReport) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+    use std::sync::atomic::AtomicU32;
+    use std::time::Instant;
+
+    use acw_tools::{Geometry, ToolError};
+
+    /// A worker that takes `REBUILD` for each part and writes its mesh. It
+    /// counts the rebuilds it finished, and panics on the first if asked.
+    #[derive(Clone, Default)]
+    struct Slow {
+        root: PathBuf,
+        built: Arc<AtomicU32>,
+        panic_once: Arc<AtomicBool>,
+    }
+
+    const REBUILD: Duration = Duration::from_millis(100);
+
+    impl Geometry for Slow {
+        fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+            assert!(
+                !self.panic_once.swap(false, Ordering::SeqCst),
+                "the geometry broke"
+            );
+            std::thread::sleep(REBUILD);
+            let part = request["part"].as_str().unwrap_or_default();
+            let hex: String = part.bytes().map(|b| format!("{b:02x}")).collect();
+            let handle = format!("{hex:0>64}");
+            std::fs::create_dir_all(acw_store::layout::mesh_dir(&self.root)).unwrap();
+            std::fs::write(crate::mesh::file(&self.root, &handle), b"ACWM").unwrap();
+            self.built.fetch_add(1, Ordering::SeqCst);
+            Ok(serde_json::json!({ "part": part, "bodies": { "main": {
+                "mesh": { "handle": handle, "triangles": 12, "faces": [] } } } }))
+        }
+    }
+
+    /// A project of `parts` plates, opened on `bench` with `geometry`,
+    /// which starts the view's builder.
+    fn opened(
+        bench: &Bench,
+        app: &AppHandle<tauri::test::MockRuntime>,
+        dir: &Path,
+        parts: &[&str],
+        geometry: &Slow,
+    ) {
+        let folder = dir.join("plates");
+        bench
+            .change(app, |wb, at| {
+                wb.create(&folder, at)?;
+                wb.close()
+            })
+            .unwrap();
+        for part in parts {
+            let graph = serde_json::json!({
+                "schema_version": 1, "part": part, "bodies": ["main"], "aliases": {},
+                "features": [
+                    { "type": "sketch", "id": "outline", "intent": "i-1", "on": { "plane": "XY" },
+                      "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "20 mm" } }] },
+                    { "type": "extrude", "id": "body", "intent": "i-1", "profile": "outline",
+                      "distance": "4 mm", "operation": "new" }
+                ]
+            });
+            std::fs::write(
+                folder.join(format!("parts/{part}.feat.json")),
+                graph.to_string(),
+            )
+            .unwrap();
+        }
+        let geometry = geometry.clone();
+        bench.set_geometry(Arc::new(move |root: &Path| {
+            Box::new(Slow {
+                root: root.to_path_buf(),
+                ..geometry.clone()
+            })
+        }));
+        bench.change(app, |wb, at| wb.open(&folder, at)).unwrap();
+    }
+
+    /// Waits until no part waits for its meshes, or fails after a while.
+    fn all_built(bench: &Bench) {
+        let start = Instant::now();
+        while bench.read(Workbench::view_waiting) || bench.viewing.load(Ordering::Acquire) {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "the view is never built"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_command_of_the_window_waits_for_one_part_s_rebuild_at_most() {
+        let app = tauri::test::mock_app();
+        let bench = Bench::default();
+        let dir = tempfile::tempdir().unwrap();
+        let geometry = Slow::default();
+        opened(
+            &bench,
+            app.handle(),
+            dir.path(),
+            &["a", "b", "c", "d"],
+            &geometry,
+        );
+        // The builder is at work on the first part.
+        std::thread::sleep(REBUILD / 3);
+        let asked = Instant::now();
+        let (built, _) = bench
+            .change_with(app.handle(), |_, _| {
+                Ok(geometry.built.load(Ordering::SeqCst))
+            })
+            .unwrap();
+        assert_eq!(built, 1, "the command went in after the first part");
+        assert!(asked.elapsed() < REBUILD * 2);
+        all_built(&bench);
+        assert_eq!(geometry.built.load(Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn a_builder_that_fails_leaves_the_parts_to_the_next_change() {
+        let app = tauri::test::mock_app();
+        let bench = Bench::default();
+        let dir = tempfile::tempdir().unwrap();
+        let geometry = Slow::default();
+        geometry.panic_once.store(true, Ordering::SeqCst);
+        opened(&bench, app.handle(), dir.path(), &["a"], &geometry);
+        let start = Instant::now();
+        while bench.viewing.load(Ordering::Acquire) {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "the builder never ends"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(geometry.built.load(Ordering::SeqCst), 0);
+        // The next change starts a builder again.
+        bench.change(app.handle(), |_, _| Ok(())).unwrap();
+        all_built(&bench);
+        assert_eq!(geometry.built.load(Ordering::SeqCst), 1);
+        let meshes = bench.snapshot().slices.meshes;
+        assert_eq!(meshes[0].state, crate::workbench::MeshState::Ready);
+    }
 
     #[test]
     fn app_info_field_names_match_the_ui() {

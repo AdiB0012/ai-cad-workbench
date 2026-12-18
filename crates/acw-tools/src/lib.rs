@@ -30,7 +30,7 @@ pub use command::{CommandPath, Diverged, ReplayPolicy, Request, Sinks};
 pub use core_executor::CoreExecutor;
 pub use envelope::{Envelope, FeatureAt, Outcome, Warning};
 pub use error::{ErrorCode, Fix, ToolError};
-pub use geometry::{Gate, Geometry, NoWorker, Unchecked};
+pub use geometry::{Gate, Geometry, NoWorker, Shown, Unchecked};
 pub use log::{ActionLog, Event, FileActionLog, MemoryLog};
 pub use policy::{Actor, Context, Phase};
 pub use registry::{Checked, Confirmation, Executor, Registry, Tool};

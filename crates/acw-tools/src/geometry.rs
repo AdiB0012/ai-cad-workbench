@@ -102,6 +102,21 @@ enum Last {
     Unknown(ToolError),
 }
 
+/// What the viewport has of one part (F-109).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shown {
+    /// The core could not make the part's request: its graph breaks a rule
+    /// of Appendix B, section 6, or a parameter does not resolve.
+    Refused(ToolError),
+    /// The part's request, by its key ([`request_key`]), and the rebuild of
+    /// it: kept from earlier, or made now when asked for. `None` when
+    /// neither.
+    Request {
+        key: String,
+        outcome: Option<Outcome>,
+    },
+}
+
 /// What a part's request came to in one state.
 enum Request {
     /// The state has no such part.
@@ -244,6 +259,33 @@ impl Gate {
         }
     }
 
+    /// Each part of `state` as the viewport shows it, in the state's order
+    /// of parts. It reads only kept results, except for the part `build`
+    /// names: that part is rebuilt when no result is kept. The view checks
+    /// nothing; a rebuild it makes is kept as the gate's own are, so the
+    /// next change finds it.
+    pub fn shown(&mut self, state: &ProjectState, build: Option<&str>) -> Vec<(String, Shown)> {
+        let values = state.params().evaluate();
+        let mut shown = Vec::new();
+        for id in state.part_ids() {
+            let part = match Self::request(state, id, &values) {
+                Request::Absent => continue,
+                Request::Refused(err) => Shown::Refused(err),
+                Request::Made(request) => {
+                    let key = request_key(&request);
+                    let outcome = if build == Some(id) {
+                        Some(self.rebuild(&request))
+                    } else {
+                        self.kept(&key)
+                    };
+                    Shown::Request { key, outcome }
+                }
+            };
+            shown.push((id.to_string(), part));
+        }
+        shown
+    }
+
     fn request(state: &ProjectState, id: &str, values: &acw_core::Evaluation) -> Request {
         match part_request(state, id, values) {
             Ok(Some(request)) => Request::Made(request),
@@ -252,16 +294,29 @@ impl Gate {
         }
     }
 
+    /// Lets go of the result kept under `key`, so the next request for it
+    /// rebuilds. The view uses it when the files a result names are gone
+    /// from the project's cache.
+    pub fn forget(&mut self, key: &str) {
+        self.kept.remove(key);
+        self.order.retain(|k| k != key);
+    }
+
+    /// The kept result under `key`, which counts as used now.
+    fn kept(&mut self, key: &str) -> Option<Outcome> {
+        let outcome = self.kept.get(key)?.clone();
+        if let Some(at) = self.order.iter().position(|k| k == key) {
+            self.order.remove(at);
+        }
+        self.order.push_back(key.to_string());
+        Some(outcome)
+    }
+
     /// The rebuild's outcome, from the kept results when the same request
     /// was rebuilt before.
     fn rebuild(&mut self, request: &Value) -> Outcome {
         let key = request_key(request);
-        if let Some(outcome) = self.kept.get(&key) {
-            let outcome = outcome.clone();
-            if let Some(at) = self.order.iter().position(|k| *k == key) {
-                self.order.remove(at);
-            }
-            self.order.push_back(key);
+        if let Some(outcome) = self.kept(&key) {
             return outcome;
         }
         let outcome = self.geometry.rebuild_part(request);

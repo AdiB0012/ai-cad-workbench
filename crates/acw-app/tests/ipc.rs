@@ -172,3 +172,46 @@ fn a_failed_command_answers_with_a_code_the_ui_can_name() {
     // Nothing changed, so nothing was sent.
     assert!(rx.try_recv().is_err());
 }
+
+#[test]
+fn a_part_s_meshes_are_built_after_the_open_in_a_patch_of_their_own() {
+    let (app, window) = app(Instant::now());
+    let rx = patches(&app);
+    let dir = tempfile::TempDir::new().unwrap();
+    let folder = dir.path().join("plate");
+    let folder_text = folder.to_str().unwrap();
+    invoke_with(&window, "project_create", json!({ "folder": folder_text })).unwrap();
+    invoke(&window, "project_close").unwrap();
+    let part = json!({
+        "schema_version": 1, "part": "plate", "bodies": ["main"], "aliases": {},
+        "features": [
+            { "type": "sketch", "id": "outline", "intent": "i-1", "on": { "plane": "XY" },
+              "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "20 mm" } }] },
+            { "type": "extrude", "id": "body", "intent": "i-1", "profile": "outline",
+              "distance": "4 mm", "operation": "new" }
+        ]
+    });
+    std::fs::write(folder.join("parts/plate.feat.json"), part.to_string()).unwrap();
+    while rx.try_recv().is_ok() {}
+
+    invoke_with(&window, "project_open", json!({ "folder": folder_text })).unwrap();
+    // The open answers at once; the part waits for its rebuild.
+    let opened = next(&rx);
+    assert_eq!(opened["set"]["meshes"][0]["state"], "building");
+    // The rebuild follows as a command of its own. This mock app has no
+    // geometry worker, so the part says why it shows nothing.
+    let built = next(&rx);
+    assert_eq!(built["base"], opened["revision"]);
+    let mesh = &built["set"]["meshes"][0];
+    assert_eq!(mesh["part"], "plate");
+    assert_eq!(mesh["state"], "failed");
+    assert!(
+        mesh["error"]
+            .as_str()
+            .unwrap()
+            .contains("no geometry worker"),
+        "{mesh}"
+    );
+    // It is not tried again.
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+}

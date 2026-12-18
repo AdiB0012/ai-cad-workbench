@@ -11,7 +11,7 @@ use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, ProjectState, Transactions};
 use acw_tools::{
     Actor, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Event, Geometry, MemoryLog,
-    NoWorker, Phase, Registry, ReplayPolicy, Request, Sinks, ToolError, Unchecked,
+    NoWorker, Phase, Registry, ReplayPolicy, Request, Shown, Sinks, ToolError, Unchecked,
 };
 use serde_json::{Value, json};
 
@@ -590,4 +590,99 @@ fn a_preview_is_refused_when_its_commit_would_be() {
     let busy = preview(&mut path, &set("t", "6 mm"), 2);
     assert_eq!(error(&busy).code, ErrorCode::Denied);
     assert_eq!(t(&path).as_deref(), Some("5 mm"));
+}
+
+#[test]
+fn the_view_reads_kept_rebuilds_and_builds_only_the_part_it_names() {
+    let kernel = Kernel::default();
+    let mut path = parts("4 mm", 2, Box::new(kernel.clone()));
+    // Nothing was rebuilt yet: the view has requests and no results.
+    let shown = path.shown(None);
+    assert_eq!(
+        shown.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(),
+        ["plate", "plate_1"]
+    );
+    assert!(
+        shown
+            .iter()
+            .all(|(_, s)| matches!(s, Shown::Request { outcome: None, .. }))
+    );
+    assert!(kernel.rebuilt().is_empty());
+    // Asked to, it rebuilds one part, and keeps the result.
+    let shown = path.shown(Some("plate"));
+    assert!(matches!(
+        &shown[0].1,
+        Shown::Request {
+            outcome: Some(Ok(_)),
+            ..
+        }
+    ));
+    assert!(matches!(&shown[1].1, Shown::Request { outcome: None, .. }));
+    assert_eq!(kernel.rebuilt(), [4.0]);
+    assert!(matches!(
+        &path.shown(None)[0].1,
+        Shown::Request {
+            outcome: Some(Ok(_)),
+            ..
+        }
+    ));
+    assert_eq!(kernel.rebuilt(), [4.0]);
+    // An edit's gate rebuilds are what the view reads next: no rebuild more.
+    assert!(hand(&mut path, &set("t", "5 mm")).ok);
+    let rebuilds = kernel.rebuilt().len();
+    assert!(path.shown(None).iter().all(|(_, s)| matches!(
+        s,
+        Shown::Request {
+            outcome: Some(Ok(_)),
+            ..
+        }
+    )));
+    assert_eq!(kernel.rebuilt().len(), rebuilds);
+}
+
+#[test]
+fn a_rebuild_the_view_lets_go_of_is_made_again() {
+    let kernel = Kernel::default();
+    let mut path = parts("4 mm", 1, Box::new(kernel.clone()));
+    let Shown::Request { key, .. } = path.shown(Some("plate"))[0].1.clone() else {
+        panic!("the plate has a request");
+    };
+    assert_eq!(kernel.rebuilt(), [4.0]);
+    path.forget_rebuild(&key);
+    assert!(matches!(
+        &path.shown(None)[0].1,
+        Shown::Request { outcome: None, .. }
+    ));
+    path.shown(Some("plate"));
+    assert_eq!(kernel.rebuilt(), [4.0, 4.0]);
+    // A key the gate does not hold changes nothing.
+    path.forget_rebuild("no such key");
+    assert!(matches!(
+        &path.shown(None)[0].1,
+        Shown::Request {
+            outcome: Some(Ok(_)),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn the_view_shows_a_part_the_core_cannot_request_as_refused() {
+    let path = project("4 mm", Box::new(Kernel::default()));
+    // The parameter no longer reads as a length, so the part's request
+    // cannot be made.
+    let mut state = path.transactions().state().clone();
+    state
+        .apply(&ChangeSet::default().set_parameter("t", "nope"))
+        .unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(Kernel::default()),
+        Transactions::new(state, 1),
+    );
+    match &path.shown(Some("plate"))[0].1 {
+        Shown::Refused(err) => assert_eq!(err.code, ErrorCode::InvalidInput, "{err}"),
+        other => panic!("{other:?}"),
+    }
 }

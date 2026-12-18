@@ -19,6 +19,7 @@ import type {
   Slices,
   Snapshot,
 } from './types';
+import { partMeshes } from './mock-mesh';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 
 /** A call the mocked core received. */
@@ -334,7 +335,7 @@ function feature(id: string, kind: string, inputs: Record<string, InputValue>): 
 }
 
 function emptySlices(): Slices {
-  return { project: null, parts: [], parameters: [], history: { undo: [], redo: [] }, recovery: null };
+  return { project: null, parts: [], parameters: [], history: { undo: [], redo: [] }, recovery: null, meshes: [] };
 }
 
 function fail(code: string, detail: string): Promise<never> {
@@ -373,9 +374,14 @@ export function createMockCore(
    * its parameter with `before`.
    */
   let steps: { undo: (Model | null)[]; redo: (Model | null)[] } = { undo: [], redo: [] };
+  /** Every mesh file made so far, by handle, as the project's cache keeps them. */
+  const meshFiles = new Map<string, ArrayBuffer>();
 
   /** Sends the slices that changed since the last patch, as the core does. */
   function publish(): void {
+    // The core rebuilds what the viewport shows after each change. Here
+    // the meshes are ready at once: no part waits as `building`.
+    state.meshes = partMeshes(state.parts, state.parameters, meshFiles);
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
       if (JSON.stringify(state[key]) !== JSON.stringify(shown[key])) {
@@ -413,6 +419,7 @@ export function createMockCore(
       parameters: structuredClone(project.parameters),
       history: structuredClone(project.history),
       recovery: null,
+      meshes: [],
     };
   }
 
@@ -598,6 +605,10 @@ export function createMockCore(
       } finally {
         publish();
       }
+    },
+    mesh(handle) {
+      const file = meshFiles.get(handle);
+      return file ? Promise.resolve(file.slice(0)) : Promise.reject(new Error(`no mesh ${handle}`));
     },
     listen<E extends EventName>(event: E, handler: (payload: Events[E]) => void) {
       if (event !== 'state:patch') {
