@@ -4,7 +4,15 @@
 // state itself (F-107).
 import type { Actions } from './actions';
 import type { CoreState } from './core-state.svelte';
-import { t } from './i18n/index.svelte';
+import { t, type MessageKey } from './i18n/index.svelte';
+
+/** The providers that take an API key, as the core's keys slice lists them (F-300, F-306). */
+export const KEY_PROVIDERS = ['anthropic', 'openai_compatible'] as const;
+
+/** A provider's name as the window shows it. */
+export function providerName(provider: string): MessageKey {
+  return provider === 'anthropic' ? 'keys.provider.anthropic' : 'keys.provider.openai_compatible';
+}
 
 /** Registers the project actions on `actions`. */
 export function registerProjectActions(actions: Actions, state: CoreState): void {
@@ -18,6 +26,18 @@ export function registerProjectActions(actions: Actions, state: CoreState): void
     pressed: () => state.privacy.local_only,
     run: () => void state.setLocalOnly(!state.privacy.local_only),
   });
+  // F-306: removing a provider's key from the keychain. Saving one needs
+  // its field, so that action lives with the field in Settings, AI providers.
+  for (const provider of KEY_PROVIDERS) {
+    actions.register({
+      id: `keys.remove.${provider}`,
+      label: () => 'keys.remove',
+      title: () => 'keys.removeTitle',
+      params: () => ({ provider: t(providerName(provider)) }),
+      enabled: () => state.keys.providers.find((k) => k.provider === provider)?.saved === true,
+      run: () => void state.removeKey(provider),
+    });
+  }
   actions.register({
     id: 'project.new',
     label: () => 'project.new',

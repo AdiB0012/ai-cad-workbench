@@ -167,6 +167,8 @@ describe('project actions', () => {
       'feature.moveDown',
       'feature.moveUp',
       'feature.suppress',
+      'keys.remove.anthropic',
+      'keys.remove.openai_compatible',
       'notice.dismiss',
       'privacy.localOnly',
       'project.close',
@@ -192,6 +194,21 @@ describe('project actions', () => {
     expect(core.calls.filter((c) => c.command === 'privacy_set_local_only').map((c) => c.args)).toEqual([
       { on: true },
       { on: false },
+    ]);
+  });
+
+  it('remove a provider key through the core once one is saved (F-306)', async () => {
+    const { core, state, actions } = project();
+    await state.start();
+    expect(actions.isEnabled('keys.remove.anthropic')).toBe(false);
+    await state.saveKey('anthropic', 'sk-test-0123456789');
+    expect(actions.isEnabled('keys.remove.anthropic')).toBe(true);
+    expect(actions.isEnabled('keys.remove.openai_compatible')).toBe(false);
+    actions.run('keys.remove.anthropic');
+    await expect.poll(() => actions.isEnabled('keys.remove.anthropic')).toBe(false);
+    expect(core.calls.filter((c) => c.command.startsWith('keys_')).map((c) => c.command)).toEqual([
+      'keys_save',
+      'keys_remove',
     ]);
   });
 

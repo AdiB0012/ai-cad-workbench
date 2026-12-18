@@ -35,6 +35,7 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 - Installer signing (NF-14): a Windows code-signing certificate and a key for the Linux packages.
 - ACW-30: the viewport's 60 fps with 1 million triangles (NF-01), and the viewport on the Windows and Linux webviews, need a real GPU and the owner's machines.
 - ACW-31: whether an edge reference takes `expect`. Appendix B and the tool type disagree; the question is in `docs/architecture.md`, "Open questions".
+- ACW-47: the keychain needs a check on Windows: `cargo test -p acw-net --test system_keychain -- --ignored`.
 - The bundle identifier in `crates/acw-app/tauri.conf.json` decides the app-data folder: confirm it before the first public release.
 - Two proposals for the F1 body, not decided: a deviation check of a part against a reference mesh, and loft sections sliced from a mesh. Both would extend F-704; the second feeds the lofts of F-101. Priority and release are the owner's call.
 
@@ -44,4 +45,5 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 - In a cloud container, Playwright uses the preinstalled browser: `ACW_CHROMIUM=/opt/pw-browsers/chromium npm run test:ui`.
 - `acw-app --smoke` starts the app, prints the start time and exits. The exit codes are in `crates/acw-app/src/startup.rs`.
 - The geometry worker needs the bundled Python. Stage it with `python3.12 workers/stage_runtime.py --target x86_64-unknown-linux-gnu --out target/python-runtime`, then point a debug build at it with `ACW_PYTHON=target/python-runtime/python/bin/python3`. `acw-app --check-geometry` starts the worker and prints its start time.
+- The real keychain test on Linux needs a Secret Service: install `gnome-keyring` and `dbus`, then under `dbus-run-session` run `printf 'pw\n' | gnome-keyring-daemon --unlock --components=secrets` before `cargo test -p acw-net --test system_keychain -- --ignored`.
 - Driving the real app under Xvfb: without a window manager, keys sent with `xdotool` do not reach the window, so click instead. The folder picker starts at Home: start the app with `HOME` set to a scratch folder and pick by clicking.

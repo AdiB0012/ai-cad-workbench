@@ -253,6 +253,8 @@ export interface MockCore extends Core {
   logConnection(connection: ConnectionView): void;
   /** Counts `count` older connections as dropped from the core's log. */
   dropConnections(count: number): void;
+  /** Makes every keychain call fail with `failure`, or work again with `null` (F-306). */
+  failKeychain(failure: Failure | null): void;
 }
 
 /** A scripted reply of the mocked model. */
@@ -373,6 +375,9 @@ function feature(id: string, kind: string, inputs: Record<string, InputValue>): 
   return { id, kind, suppressed: false, inputs: { id, ...inputs }, settable: true };
 }
 
+/** The providers that take an API key, as the core lists them (F-300, F-306). */
+const KEY_PROVIDERS = ['anthropic', 'openai_compatible'];
+
 function emptySlices(): Slices {
   return {
     project: null,
@@ -384,6 +389,7 @@ function emptySlices(): Slices {
     selection: [],
     chat: { model: null, messages: [], draft: [], turn: null },
     privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
+    keys: { providers: KEY_PROVIDERS.map((provider) => ({ provider, saved: false })), error: null },
   };
 }
 
@@ -432,6 +438,31 @@ export function createMockCore(
   let model: string | null = connected;
   /** Local-only mode and the log belong to the app, not to a project. */
   let privacy: Slices['privacy'] = { local_only: false, connections: [], dropped: 0, settings_error: null };
+  /**
+   * The keys slice. Like the core, the mock keeps whether a provider has a
+   * key, never the key (F-306).
+   */
+  let keys: Slices['keys'] = {
+    providers: KEY_PROVIDERS.map((provider) => ({ provider, saved: false })),
+    error: null,
+  };
+  let keychainFailure: Failure | null = null;
+  /** Answers a keychain call for `provider`: whether a key is now saved. */
+  function keychain(provider: string, saved: boolean): Promise<Applied> {
+    if (!KEY_PROVIDERS.includes(provider)) {
+      return fail('key_invalid', `"${provider}" is not a provider that takes a key`);
+    }
+    if (keychainFailure) {
+      keys = { ...keys, error: keychainFailure };
+      publish();
+      return Promise.reject(structuredClone(keychainFailure));
+    }
+    keys = {
+      providers: keys.providers.map((k) => (k.provider === provider ? { provider, saved } : k)),
+      error: null,
+    };
+    return applied();
+  }
   const scripts: MockReply[] = [];
   let nextImage: MockImage | null = null;
   /** Ids of messages and images; a new conversation goes on counting. */
@@ -500,6 +531,7 @@ export function createMockCore(
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
     state.chat = { ...state.chat, model };
     state.privacy = structuredClone(privacy);
+    state.keys = structuredClone(keys);
     state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
@@ -542,6 +574,7 @@ export function createMockCore(
       selection: [],
       chat: { model, messages: [], draft: [], turn: null },
       privacy: structuredClone(privacy),
+      keys: structuredClone(keys),
     };
   }
 
@@ -708,6 +741,14 @@ export function createMockCore(
       privacy = { ...privacy, local_only: on };
       return applied();
     },
+    keys_save: ({ provider, key }) => {
+      const k = key.trim();
+      if (k === '' || k.length > 1024 || !/^[\x21-\x7e]+$/.test(k)) {
+        return fail('key_invalid', 'a key holds visible ASCII characters only, without spaces');
+      }
+      return keychain(provider, true);
+    },
+    keys_remove: ({ provider }) => keychain(provider, false),
     chat_detach_image: ({ id }) => {
       if (!state.project) return fail('no_project', 'no project is open');
       if (!state.chat.draft.some((i) => i.id === id)) return fail('no_image', `no image ${id} is attached`);
@@ -826,6 +867,9 @@ export function createMockCore(
     logConnection(connection) {
       privacy = { ...privacy, connections: [...privacy.connections, connection] };
       publish();
+    },
+    failKeychain(failure) {
+      keychainFailure = failure;
     },
     dropConnections(count) {
       privacy = { ...privacy, dropped: privacy.dropped + count };

@@ -13,6 +13,7 @@ const EMPTY: Slices = {
   selection: [],
   chat: { model: null, messages: [], draft: [], turn: null },
   privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
+  keys: { providers: [], error: null },
 };
 
 function project(name: string, revision = 0): Slices['project'] {

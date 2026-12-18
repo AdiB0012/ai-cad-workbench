@@ -4,7 +4,18 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.20, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.21, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.21
+
+Version 0.21 keeps the providers' API keys in the OS keychain (ACW-47).
+
+| Area | Change |
+| --- | --- |
+| Decisions | AD-21: the keychain is reached through keyring-core, with Windows Credential Manager and the Secret Service over zbus (owner decision on ACW-47). |
+| Talking to the core | `keys_save` and `keys_remove`. |
+| State in the UI | The keys slice: which providers have a key, never the key. |
+| Security and privacy | How a key reaches the keychain, and what happens without one. |
 
 ### Changes in version 0.20
 
@@ -672,6 +683,7 @@ The Svelte UI is a thin view. It renders state the core pushes, sends commands b
 - **Hand edits** go through `edit_call`, with the tool, its input, the label for the history and the model revision the window showed. The core takes only a tool whose effect is `propose`, runs it through the registry like any other call and answers with the tool's result; a refusal is the result's error, not a failed command. `edit_preview` answers the same for a live preview and commits nothing (F-107, F-902).
 - **Selection** goes through `selection_set`, with what the window clicked: a face or an edge of a body's mesh, by the mesh's handle and its face numbers, or a part by its id, and whether to add it. The core names it from the meshes slice (F-110). `selection_clear` selects nothing.
 - **Chat** goes through `chat_send` with the message's text; the core adds the attached images and the selection (F-200). The answer comes once the message is in the conversation. The reply streams on the async runtime, apart from the command queue, so a rebuild never holds up a piece. Each piece goes out as an `agent:stream` event, `{turn, seq, text}`: `turn` is the reply's message id, and `seq` counts its pieces from 0. The reply's end comes as a patch. The reply starts in the same change that adds the message, so a stop or a project closing right after the message finds it. `chat_stop` stops the reply, keeps what it said and drops the provider's call (F-309). `chat_attach_image` opens the system's file picker over the window, and `chat_detach_image` takes an image off the next message. Connecting a model is a change of its own, so the window's first snapshot names the model.
+- **Keys** go through `keys_save`, with the provider and the key, and `keys_remove`, with the provider (F-306). The core hands the key to the OS keychain on a blocking thread, outside the command queue, since the keychain may wait for the user to unlock it. The answer and the patch say only whether a key is saved.
 - **Privacy** goes through `privacy_set_local_only`, with whether the mode is on (F-304). The core keeps the choice in `settings.json` and answers with the change.
 - **Reads** go through `read_call`, with the tool and its input. The core takes only a tool whose effect is `read`, checks it in the registry like any other call, and runs it on the committed model in its turn of the queue (AD-16). A tool whose executor is the geometry worker, such as `measure@1`, goes to the worker. A read changes nothing, so it is not journaled. The action log keeps it with its answer as a `read` event, and a replay compares the answer (F-213).
 - **Events** for pushes: `state:patch` (JSON diffs tagged with the revision), `agent:stream` (tokens and tool-call trace), `checks:update`, `lifecycle:update`. The UI drops a patch older than the revision it holds. If a revision is missing in between, it asks the core for a full snapshot.
@@ -685,6 +697,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - **Selection.** The selection slice lists what the user selected, as the AI will get it (F-110): the part, the kind (`face`, `edge` or `part`) and the reference as tools take it (Appendix B, 5). A face is named by a name only it carries in its body. Without one, it is named by the name the fewest faces of its body carry, the first in name order on a tie, with `"expect": "all"`. An edge is named by the names of its two faces, and only when each face has a name of its own: an edge reference has no `expect` in the tool types (see "Open questions"), so the core refuses the pick with `edge_unnamed`. A part has no reference. The core owns the selection (AD-01). It keeps a reference while the model has its names, so an edit that keeps a name keeps the selection (F-106). A face whose name now names several faces, as after a cut splits it, is kept with `"expect": "all"`. An edge is kept while each name is carried by one face and the two faces still meet. The core drops a reference whose part is gone, or whose part was rebuilt without the name; a part that waits for its rebuild, or failed, keeps its selection. A project that closes or opens starts with none.
 - **Chat.** The chat slice lists the conversation's messages, the images attached to the next message, the reply under way and the connected model's name. A reply under way holds the text it had when the slice was sent. The window adds each piece that follows, in the order of `seq`. After a missed piece it adds no more, and shows the reply in full when it ends. Messages show as text, never as HTML (F-810).
 - **Privacy.** The privacy slice holds whether local-only mode is on, the connections the core asked for in this session, oldest first, and why the settings file could not be read or written. Each connection gives its time, its purpose, host and port, whether the guard let it go and whether local-only mode was on (NF-17). The log keeps the newest 1,000 connections and counts the older ones it dropped; the window shows that count. The status bar shows "Local only" while the mode is on; a click opens the privacy settings (F-304).
+- **Keys.** The keys slice lists the providers that take an API key, Anthropic and the OpenAI-compatible adapter (F-300), with whether the keychain holds a key for each, and why the keychain did not answer, until it does. Whether a key is saved is unknown until the keychain answers at start. The slice never holds a key (F-306).
 - **Meshes.** The meshes slice lists each part in the model's order with its state: `ready`, `building` while it waits for its rebuild (still with the meshes it had), or `failed`. Each body with a mesh gives its handle, its triangle count and the names of each face in the mesh's order. `error` says why a part failed or a body has no mesh.
 - **Sliders.** A parameter written as a plain number with a unit gets a slider. Its range is a view choice, not model data: from zero to twice the value, so it moves back to the middle after each commit.
 
@@ -719,6 +732,7 @@ Four gates guard the core: one for tool calls, one for imported text, one for sc
 ### Security and privacy
 
 - API keys and the printer access code are read from the OS keychain at the moment of use; logs pass a redaction filter (NF-13).
+- `acw-net` reaches the keychain through keyring-core: Windows Credential Manager on Windows, and the Secret Service (GNOME Keyring, KWallet) over D-Bus on Linux; macOS follows in R2 (AD-21). Keys are filed under the service "AI CAD Workbench", one account per provider. There is no fallback to a file: without a keychain, saving a key fails and says why. The core's own copy of a key is wiped when it is dropped and never prints in debug output, and no error carries a key. Copies the app does not own, such as the window's request buffer and the keychain library's, are not wiped. The keychain is opened once and kept, and asked one call at a time. On Windows a key is saved with Local persistence, so it stays on this computer.
 - No telemetry by default; crash reports are opt-in (NF-16).
 - `acw-net` guards every socket the core opens. Local-only mode therefore also turns the LAN printer path off, because the printer is not localhost (F-304).
 - In local-only mode the guard checks a request's host before anything is sent: only `localhost` and loopback addresses pass. The client it then uses resolves names to loopback addresses only and uses no proxy, so a name that points elsewhere, or a proxy setting, cannot take the request off the computer. No client follows a redirect: a caller that wants the next hop sends it through the guard again, so each hop is checked and logged. Turning the mode on cuts every request to another computer still under way, and the rest of its reply. Every request, sent or refused, goes into the connection log (NF-17).
@@ -854,6 +868,7 @@ Each decision has one status. **From spec:** taken from the Pflichtenheft. **Acc
 | AD-18 | Verify runs in the core: the plan carries its assertions as data, and the model cannot mark its own work as done | A result counts as done only when code has measured it (spec section 1) | Accepted |
 | AD-19 | The bundled Python is CPython 3.12 from python-build-standalone, pinned by SHA-256. The worker packages are locked with uv, with hashes, and installed into it as wheels only | build123d and OCP have wheels for 3.12 on Windows and Linux; a relocatable standalone build needs no system Python, and uv's lock file carries the hashes NF-14 asks for | Accepted |
 | AD-20 | HTTPS in `acw-net` is reqwest on rustls with the aws-lc-rs crypto provider; no native-tls and no ring | rustls 0.23.48 deprecates its ring provider, which has no post-quantum key exchange. aws-lc-rs is rustls's default provider and builds with the C compiler alone: no CMake, and with the crate's prebuilt NASM objects on Windows | Accepted |
+| AD-21 | The OS keychain in `acw-net` is keyring-core with one store crate per system: windows-native-keyring-store, and zbus-secret-service-keyring-store with RustCrypto. No file fallback | keyring-core is the maintained successor of the keyring crate, MIT or Apache 2.0. zbus speaks D-Bus in Rust, so Linux needs no libdbus at build or run time. On Windows a key is saved with Local persistence, so it never roams to other computers of a domain. The owner accepted this on ACW-47 | Accepted |
 
 ### Open questions
 
