@@ -15,10 +15,7 @@ use tauri::webview::InvokeRequest;
 use tauri::{App, WebviewWindow, WebviewWindowBuilder};
 
 fn app(started: Instant) -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
-    let shell = Shell {
-        options: Options::default(),
-        clock: StartClock::started_at(started),
-    };
+    let shell = Shell::new(Options::default(), StartClock::started_at(started));
     let app = acw_app::builder(mock_builder(), shell)
         .build(mock_context(noop_assets()))
         .unwrap();

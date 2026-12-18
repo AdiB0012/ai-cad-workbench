@@ -53,9 +53,8 @@ pub fn app_info(shell: State<'_, Shell>) -> AppInfo {
 /// a smoke run it prints the [`SmokeReport`] and ends the app.
 #[tauri::command]
 pub fn ui_ready<R: Runtime>(app: AppHandle<R>, shell: State<'_, Shell>) -> u64 {
-    let start_ms = shell.clock.mark_ready();
-    if shell.options.smoke {
-        let report = SmokeReport::new(start_ms);
+    let (start_ms, report) = shell.ready();
+    if let Some(report) = report {
         print_report(&report);
         app.exit(report.exit_code());
     }

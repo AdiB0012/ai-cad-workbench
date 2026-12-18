@@ -12,7 +12,12 @@ export default defineConfig({
   use: {
     baseURL: 'http://localhost:4173',
     trace: 'off',
-    launchOptions: process.env.ACW_CHROMIUM ? { executablePath: process.env.ACW_CHROMIUM } : {},
+    launchOptions: {
+      // WebGL 2 in software, so the viewport tests run the same with or
+      // without a GPU.
+      args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+      ...(process.env.ACW_CHROMIUM ? { executablePath: process.env.ACW_CHROMIUM } : {}),
+    },
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'], viewport: { width: 1440, height: 900 } } }],
   webServer: {

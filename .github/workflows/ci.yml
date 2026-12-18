@@ -103,6 +103,7 @@ jobs:
       - name: Install and start (Linux)
         if: runner.os == 'Linux'
         shell: bash
+        timeout-minutes: 10
         run: |
           set -u
           bundle=target/release/bundle
@@ -124,13 +125,21 @@ jobs:
       - name: Install and start (Windows)
         if: runner.os == 'Windows'
         shell: bash
+        timeout-minutes: 10
         run: |
           set -u
           setup="$(ls target/release/bundle/nsis/*-setup.exe)"
-          # Per-user install, so no administrator rights (tauri.conf.json).
-          "$setup" /S
+          # Per-user, silent install, so no administrator rights and no
+          # dialog (tauri.conf.json). MSYS_NO_PATHCONV keeps Git Bash from
+          # turning the /S flag into a Windows path.
+          MSYS_NO_PATHCONV=1 "$setup" /S
           dir="$(cygpath -u "$LOCALAPPDATA")/AI CAD Workbench"
           app="$(find "$dir" -maxdepth 1 -iname '*.exe' ! -iname 'uninstall*' | head -n 1)"
+          if [ -z "$app" ]; then
+            echo "no installed app found in $dir"
+            ls -la "$dir" || true
+            exit 1
+          fi
           echo "installed: $app"
           smoke() {
             local rc=0

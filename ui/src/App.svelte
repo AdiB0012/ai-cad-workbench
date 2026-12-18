@@ -20,7 +20,10 @@
   let info = $state<AppInfo | null>(null);
 
   onMount(() => {
-    core.invoke('app_info').then((answer) => (info = answer));
+    core
+      .invoke('app_info')
+      .then((answer) => (info = answer))
+      .catch((err: unknown) => console.error('app_info failed:', err));
   });
 
   // The page behind the app follows the theme too (scroll bars, overscroll).

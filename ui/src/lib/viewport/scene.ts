@@ -26,10 +26,16 @@ const GRID_DIVISIONS = 30;
 const HOME_POSITION = new Vector3(260, -260, 200);
 const HOME_TARGET = new Vector3(0, 0, 0);
 
-/** Whether this webview offers WebGL 2 (spec section 3, "Graphics"). */
-export function hasWebGL2(canvas: HTMLCanvasElement = document.createElement('canvas')): boolean {
+/**
+ * Whether this webview offers WebGL 2 (spec section 3, "Graphics"). It probes
+ * a throw-away canvas: a context made on the real canvas would fix its
+ * attributes before the renderer asks for its own.
+ */
+export function hasWebGL2(): boolean {
   try {
-    return canvas.getContext('webgl2') !== null;
+    const gl = document.createElement('canvas').getContext('webgl2');
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    return gl !== null;
   } catch {
     return false;
   }

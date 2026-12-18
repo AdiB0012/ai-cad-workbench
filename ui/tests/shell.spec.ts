@@ -110,12 +110,33 @@ test('every button runs a registered action (NF-20)', async ({ page }) => {
   }
 });
 
-test('the viewport shows the build plane or says why it cannot', async ({ page }) => {
+test('the viewport draws the build plane with WebGL 2', async ({ page }) => {
+  const { errors } = await open(page);
+  const canvas = page.getByRole('main').locator('canvas');
+  await expect(page.getByRole('button', { name: 'Fit view' })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+
+  // The drawing buffer matches the canvas size times the pixel ratio (NF-20).
+  const size = await canvas.evaluate((c: HTMLCanvasElement) => ({
+    buffer: [c.width, c.height],
+    css: [c.clientWidth, c.clientHeight],
+    ratio: window.devicePixelRatio,
+  }));
+  expect(size.css[0]).toBeGreaterThan(0);
+  expect(size.buffer).toEqual([Math.round(size.css[0]! * size.ratio), Math.round(size.css[1]! * size.ratio)]);
+
+  await page.getByRole('button', { name: 'Fit view' }).click();
+  expect(errors).toEqual([]);
+});
+
+test('without WebGL 2 the viewport says why', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...rest: unknown[]) {
+      return kind === 'webgl2' ? null : (original as (...a: unknown[]) => unknown).call(this, kind, ...rest);
+    } as typeof original;
+  });
   await open(page);
-  const fit = page.getByRole('button', { name: 'Fit view' });
-  const noWebgl = page.getByRole('alert');
-  await expect(fit.or(noWebgl)).toBeVisible();
-  if (await fit.isVisible()) {
-    await fit.click();
-  }
+  await expect(page.getByRole('alert')).toHaveText(/needs WebGL 2/);
+  await expect(page.getByRole('button', { name: 'Fit view' })).toHaveCount(0);
 });

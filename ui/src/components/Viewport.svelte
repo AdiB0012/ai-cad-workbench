@@ -24,8 +24,23 @@
     };
   }
 
+  /** Calls `changed` whenever the device pixel ratio changes. */
+  function watchPixelRatio(changed: () => void): () => void {
+    let query: MediaQueryList | null = null;
+    const listen = () => {
+      query = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      query.addEventListener('change', onChange, { once: true });
+    };
+    const onChange = () => {
+      changed();
+      listen();
+    };
+    listen();
+    return () => query?.removeEventListener('change', onChange);
+  }
+
   onMount(() => {
-    if (!hasWebGL2(canvas)) {
+    if (!hasWebGL2()) {
       webgl = false;
       return;
     }
@@ -42,7 +57,11 @@
       }
     });
     observer.observe(canvas);
+    // Moving the window to a screen with another scale changes the pixel
+    // ratio but not the CSS size, so the resize observer stays silent.
+    const stopDpr = watchPixelRatio(() => current.resize(canvas.clientWidth, canvas.clientHeight));
     return () => {
+      stopDpr();
       observer.disconnect();
       unregister();
       current.dispose();
