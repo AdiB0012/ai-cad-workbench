@@ -14,7 +14,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::Shell;
 use crate::clock;
 use crate::startup::SmokeReport;
-use crate::workbench::{Failure, Snapshot, Workbench};
+use crate::workbench::{Applied, Failure, Snapshot, Workbench};
 
 /// The event that carries a [`crate::workbench::Patch`] to the UI.
 pub const STATE_PATCH: &str = "state:patch";
@@ -70,38 +70,68 @@ pub fn ui_ready<R: Runtime>(app: AppHandle<R>, shell: State<'_, Shell>) -> u64 {
 }
 
 /// The workbench, shared by the commands and the autosave thread.
-#[derive(Clone, Default)]
-pub struct Bench(Arc<Mutex<Workbench>>);
+#[derive(Clone)]
+pub struct Bench {
+    workbench: Arc<Mutex<Workbench>>,
+    /// The last state sent, kept apart so a snapshot never waits behind
+    /// a command that reads or writes files (NF-05).
+    shown: Arc<Mutex<Snapshot>>,
+}
+
+impl Default for Bench {
+    fn default() -> Self {
+        let workbench = Workbench::new();
+        let shown = workbench.snapshot();
+        Self {
+            workbench: Arc::new(Mutex::new(workbench)),
+            shown: Arc::new(Mutex::new(shown)),
+        }
+    }
+}
 
 impl Bench {
     /// Runs `op` with the time now, then sends the patch it caused, also
-    /// when `op` failed. The lock is held until the patch is sent, so
-    /// patches reach the UI in order.
+    /// when `op` failed. One command runs at a time, and the lock is held
+    /// until the patch is sent, so patches reach the UI in order.
     pub fn change<R: Runtime>(
         &self,
         app: &AppHandle<R>,
         op: impl FnOnce(&mut Workbench, &str) -> Result<(), Failure>,
-    ) -> Result<(), Failure> {
-        let mut bench = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+    ) -> Result<Applied, Failure> {
+        let mut bench = self
+            .workbench
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let result = op(&mut bench, &clock::now());
         if let Some(patch) = bench.publish() {
+            *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
             // A patch that does not arrive leaves a gap; the UI then asks
             // for a snapshot.
             if let Err(err) = app.emit(STATE_PATCH, &patch) {
                 eprintln!("state:patch {} not sent: {err}", patch.revision);
             }
         }
-        result
+        result.map(|()| Applied {
+            revision: bench.revision(),
+        })
     }
 
-    /// Everything the window shows now.
+    /// Everything the window shows now. It does not wait for a command
+    /// under way.
     pub fn snapshot(&self) -> Snapshot {
-        self.read(Workbench::snapshot)
+        self.shown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
-    /// Reads the workbench without changing it.
+    /// Reads the workbench without changing it. It waits for a command
+    /// under way.
     pub fn read<T>(&self, op: impl FnOnce(&Workbench) -> T) -> T {
-        op(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        op(&self
+            .workbench
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner))
     }
 }
 
@@ -111,7 +141,7 @@ async fn in_background<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
     op: impl FnOnce(&mut Workbench, &str) -> Result<(), Failure> + Send + 'static,
-) -> Result<(), Failure> {
+) -> Result<Applied, Failure> {
     let bench = bench.inner().clone();
     tauri::async_runtime::spawn_blocking(move || bench.change(&app, op))
         .await
@@ -121,11 +151,8 @@ async fn in_background<R: Runtime>(
 /// Everything the window shows, at one revision. The UI asks once at
 /// start and again whenever a patch does not follow the one it holds.
 #[tauri::command]
-pub async fn project_snapshot(bench: State<'_, Bench>) -> Result<Snapshot, Failure> {
-    let bench = bench.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || bench.snapshot())
-        .await
-        .map_err(|err| Failure::new("io", err.to_string()))
+pub fn project_snapshot(bench: State<'_, Bench>) -> Snapshot {
+    bench.snapshot()
 }
 
 /// The system's folder picker, over the window. `title` comes from the
@@ -151,7 +178,7 @@ pub async fn project_create<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
     folder: String,
-) -> Result<(), Failure> {
+) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, at| {
         wb.create(&PathBuf::from(folder), at)
     })
@@ -164,7 +191,7 @@ pub async fn project_open<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
     folder: String,
-) -> Result<(), Failure> {
+) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, at| {
         wb.open(&PathBuf::from(folder), at)
     })
@@ -178,7 +205,7 @@ pub async fn project_recover<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
     restore: bool,
-) -> Result<(), Failure> {
+) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, at| wb.recover(restore, at)).await
 }
 
@@ -187,7 +214,7 @@ pub async fn project_recover<R: Runtime>(
 pub async fn project_close<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
-) -> Result<(), Failure> {
+) -> Result<Applied, Failure> {
     in_background(app, bench, |wb, _| wb.close()).await
 }
 
@@ -198,7 +225,7 @@ pub async fn edit_undo<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
     based_on: u64,
-) -> Result<(), Failure> {
+) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, at| wb.undo(based_on, at)).await
 }
 
@@ -208,7 +235,7 @@ pub async fn edit_redo<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
     based_on: u64,
-) -> Result<(), Failure> {
+) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, at| wb.redo(based_on, at)).await
 }
 

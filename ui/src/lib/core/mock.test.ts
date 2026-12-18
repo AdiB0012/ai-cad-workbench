@@ -28,15 +28,20 @@ describe('mocked core', () => {
     const patches: Patch[] = [];
     await core.listen('state:patch', (patch) => patches.push(patch));
 
-    await core.invoke('project_open', { folder: '/projects/gearbox' });
-    await expect(core.invoke('project_open', { folder: '/projects/gearbox' })).resolves.toBeNull();
-    await core.invoke('edit_undo', { based_on: 0 });
+    await expect(core.invoke('project_open', { folder: '/projects/gearbox' })).resolves.toEqual({ revision: 1 });
+    // The patch comes after the answer.
+    expect(patches).toEqual([]);
+    await expect(core.invoke('project_open', { folder: '/projects/gearbox' })).resolves.toEqual({ revision: 1 });
+    await expect(core.invoke('edit_undo', { based_on: 0 })).resolves.toEqual({ revision: 2 });
+    await expect.poll(() => patches.length).toBe(2);
     expect(patches.map((p) => [p.base, p.revision])).toEqual([
       [0, 1],
       [1, 2],
     ]);
     expect(Object.keys(patches[0]?.set ?? {}).sort()).toEqual(['history', 'parameters', 'parts', 'project']);
-    expect(Object.keys(patches[1]?.set ?? {}).sort()).toEqual(['history', 'project']);
+    // Undoing `Set plate_h` puts back the parameter it changed.
+    expect(Object.keys(patches[1]?.set ?? {}).sort()).toEqual(['history', 'parameters', 'project']);
+    expect(patches[1]?.set.parameters?.find((p) => p.name === 'plate_h')?.expression).toBe('base_t * 10');
     await expect(core.invoke('project_snapshot')).resolves.toMatchObject({ revision: 2 });
   });
 
@@ -54,7 +59,7 @@ describe('mocked core', () => {
     core.dropPatches(1);
     await core.invoke('project_open', { folder: '/projects/gearbox' });
     await core.invoke('project_close');
-    expect(patches.map((p) => p.base)).toEqual([1]);
+    await expect.poll(() => patches.map((p) => p.base)).toEqual([1]);
   });
 
   it('holds a crashed project until the user answers', async () => {

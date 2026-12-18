@@ -1,5 +1,6 @@
 import type {
   AppInfo,
+  Applied,
   CommandName,
   Commands,
   Core,
@@ -28,6 +29,11 @@ export interface MockProject {
   parts: PartView[];
   parameters: ParameterView[];
   history: History;
+  /**
+   * Each parameter as it was before the history step `Set <name>`. Undo and
+   * redo swap it in and out. Values are not evaluated again.
+   */
+  before?: Record<string, ParameterView>;
   /** Set when a crash left edits that wait for the user (F-115). */
   recovery?: Pick<RecoveryView, 'edits' | 'damaged' | 'can_discard'>;
 }
@@ -41,6 +47,8 @@ export interface MockCore extends Core {
   slow(command: CommandName, ms: number): void;
   /** Loses the next `count` patches on the way, so the UI sees a gap. */
   dropPatches(count: number): void;
+  /** Makes the open project's autosave fail with `failure`, or work again with `null`. */
+  failSaves(failure: Failure | null): void;
 }
 
 export const MOCK_APP_INFO: AppInfo = {
@@ -71,6 +79,10 @@ export function mockProjects(): Record<string, MockProject> {
       { name: 'wall_t', expression: 'shell_t + 1 mm', value: null, error: 'unknown parameter shell_t' },
     ],
     history: { undo: ['Set plate_h', 'Set base_t'], redo: [] },
+    before: {
+      plate_h: { name: 'plate_h', expression: 'base_t * 10', value: '40.00 mm', error: null },
+      base_t: { name: 'base_t', expression: '3 mm', value: '3.00 mm', error: null },
+    },
   };
   return {
     '/projects/gearbox': gearbox,
@@ -100,7 +112,9 @@ function fail(code: string, detail: string): Promise<never> {
 /**
  * Answers the core's commands without a core, for UI tests and for running
  * the UI in a plain browser (docs/architecture.md, "Tests"). It keeps one
- * project open at a time and sends patches like the core does.
+ * project open at a time and sends patches like the core does. A patch
+ * arrives after the answer of the command that caused it: Tauri does not
+ * promise the order, and this is the harder one for the UI.
  */
 export function createMockCore(
   info: AppInfo = MOCK_APP_INFO,
@@ -140,14 +154,22 @@ export function createMockCore(
       dropping -= 1;
       return;
     }
-    for (const handler of handlers) {
-      handler(structuredClone(patch));
-    }
+    setTimeout(() => {
+      for (const handler of handlers) {
+        handler(structuredClone(patch));
+      }
+    }, 0);
+  }
+
+  /** A change that worked: its patch goes out, and the answer names its revision. */
+  function applied(): Promise<Applied> {
+    publish();
+    return Promise.resolve({ revision });
   }
 
   function showOpen(project: MockProject, at: string, saved: boolean): void {
     state = {
-      project: { name: project.name, folder: at, revision: modelRevision, saved },
+      project: { name: project.name, folder: at, revision: modelRevision, saved, save_error: null },
       parts: structuredClone(project.parts),
       parameters: structuredClone(project.parameters),
       history: structuredClone(project.history),
@@ -155,9 +177,9 @@ export function createMockCore(
     };
   }
 
-  function openFolder(at: string): Promise<null> {
+  function openFolder(at: string): Promise<Applied> {
     if (at === folder) {
-      return Promise.resolve(null);
+      return applied();
     }
     const project = projects[at];
     if (!project) {
@@ -175,10 +197,10 @@ export function createMockCore(
     } else {
       showOpen(open, at, true);
     }
-    return Promise.resolve(null);
+    return applied();
   }
 
-  function step(from: 'undo' | 'redo', based_on: number): Promise<null> {
+  function step(from: 'undo' | 'redo', based_on: number): Promise<Applied> {
     if (state.recovery) {
       return fail('recovery_waiting', 'decide about the recovered edits first');
     }
@@ -194,9 +216,16 @@ export function createMockCore(
     }
     const to = from === 'undo' ? 'redo' : 'undo';
     state.history = { ...state.history, [from]: rest, [to]: [label, ...state.history[to]] } as History;
+    const name = label.replace(/^Set /, '');
+    const index = state.parameters.findIndex((p) => p.name === name);
+    const other = open?.before?.[name];
+    if (open?.before && other && index >= 0) {
+      open.before[name] = state.parameters[index] as ParameterView;
+      state.parameters = state.parameters.map((p, i) => (i === index ? other : p));
+    }
     modelRevision += 1;
     state.project = { ...state.project, revision: modelRevision, saved: false };
-    return Promise.resolve(null);
+    return applied();
   }
 
   type Answer<C extends CommandName> = (args: Commands[C]['args']) => Promise<Commands[C]['result']>;
@@ -235,13 +264,13 @@ export function createMockCore(
       delete projects[folder]?.recovery;
       open.history = history;
       showOpen(open, folder, true);
-      return Promise.resolve(null);
+      return applied();
     },
     project_close: () => {
       folder = null;
       open = null;
       state = emptySlices();
-      return Promise.resolve(null);
+      return applied();
     },
     edit_undo: ({ based_on }) => step('undo', based_on),
     edit_redo: ({ based_on }) => step('redo', based_on),
@@ -257,6 +286,12 @@ export function createMockCore(
     },
     dropPatches(count) {
       dropping = count;
+    },
+    failSaves(failure) {
+      if (state.project) {
+        state.project = { ...state.project, save_error: failure, saved: failure ? false : state.project.saved };
+        publish();
+      }
     },
     async invoke(command, args) {
       calls.push({ command, args: args ?? {} });

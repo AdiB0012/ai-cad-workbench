@@ -72,6 +72,9 @@ test('undo and redo go to the core and the history follows its patches', async (
 
   await page.keyboard.press('Control+Z');
   await expect(history.getByRole('listitem')).toHaveText(['Set plate_h undone', 'Set base_t']);
+  // The parameter comes back as the core sends it.
+  const table = panel(page).getByRole('table', { name: 'Parameters' });
+  await expect(table.getByRole('row', { name: /plate_h/ })).toContainText('base_t * 10');
   await expect(header(page).getByRole('img', { name: 'Unsaved changes' })).toBeVisible();
   await expect(status(page)).toContainText('Unsaved changes');
   await expect(redo).toBeEnabled();
@@ -142,26 +145,51 @@ test('a failed command shows why, in the UI language, until dismissed', async ({
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
+test('two quick undos both land, each based on the step before (F-205)', async ({ page }) => {
+  await open(page);
+  await openProject(page, '/projects/gearbox');
+  await expect(header(page)).toContainText('gearbox');
+  await page.getByRole('tab', { name: 'History' }).click();
+
+  await page.keyboard.press('Control+Z');
+  await page.keyboard.press('Control+Z');
+  const history = page.getByRole('list', { name: 'Steps, newest first' });
+  await expect(history.getByRole('listitem')).toHaveText(['Set plate_h undone', 'Set base_t undone']);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  const sent = await page.evaluate(() =>
+    window.__acwMockCore?.calls.filter((c) => c.command === 'edit_undo').map((c) => c.args),
+  );
+  expect(sent).toEqual([{ based_on: 0 }, { based_on: 1 }]);
+});
+
 test('a lost patch makes the window ask for a snapshot', async ({ page }) => {
   await open(page);
   await openProject(page, '/projects/gearbox');
   await expect(header(page)).toContainText('gearbox');
   expect(await calls(page, 'project_snapshot')).toBe(1);
 
+  // The undo's patch is lost on the way. The undo's answer names the
+  // revision it reached, so the window asks for the state instead.
   await page.evaluate(() => window.__acwMockCore?.dropPatches(1));
   await page.keyboard.press('Control+Z');
-  await expect.poll(() => calls(page, 'edit_undo')).toBe(1);
-  // The undo's patch was lost: the window still shows the step.
   await page.getByRole('tab', { name: 'History' }).click();
   const history = page.getByRole('list', { name: 'Steps, newest first' });
-  await expect(history.getByRole('listitem')).toHaveText(['Set plate_h', 'Set base_t']);
+  await expect(history.getByRole('listitem')).toHaveText(['Set plate_h undone', 'Set base_t']);
+  expect(await calls(page, 'project_snapshot')).toBe(2);
+});
 
-  // The next patch does not follow the revision held, so the window resyncs.
-  await page.keyboard.press('Control+K');
-  await page.keyboard.type('close project');
-  await page.keyboard.press('Enter');
-  await expect(header(page)).toContainText('No project open');
-  await expect.poll(() => calls(page, 'project_snapshot')).toBe(2);
+test('a failed save shows in the status bar until a save works (NF-10)', async ({ page }) => {
+  await open(page);
+  await openProject(page, '/projects/gearbox');
+  await expect(status(page)).toContainText('Saved');
+
+  await page.evaluate(() => window.__acwMockCore?.failSaves({ code: 'io', detail: 'disk full' }));
+  const failed = status(page).getByText('Not saved: The files could not be read or written.');
+  await expect(failed).toBeVisible();
+  await expect(failed).toHaveAttribute('title', 'disk full');
+
+  await page.evaluate(() => window.__acwMockCore?.failSaves(null));
+  await expect(failed).toHaveCount(0);
 });
 
 test('the window answers within 100 ms while the core is busy (NF-05)', async ({ page }) => {
@@ -192,5 +220,5 @@ test('the window answers within 100 ms while the core is busy (NF-05)', async ({
   await expect(status(page).getByRole('status')).toHaveText('Working…');
   await page.keyboard.press('Escape');
   await expect(header(page)).toContainText('gearbox', { timeout: 5000 });
-  await expect(status(page).getByRole('status')).toHaveCount(0);
+  await expect(status(page).getByRole('status')).toHaveText('');
 });

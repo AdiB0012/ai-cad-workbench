@@ -40,6 +40,8 @@ pub struct ProjectInfo {
     pub revision: u64,
     /// True when the files hold every committed edit.
     pub saved: bool,
+    /// Why the last save did not work, until a save works again.
+    pub save_error: Option<Failure>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -94,6 +96,13 @@ pub struct RecoveryView {
 pub struct Snapshot {
     pub revision: u64,
     pub slices: Slices,
+}
+
+/// What a command that worked answers: the view revision its change
+/// reached, so the UI can wait for that patch before its next command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Applied {
+    pub revision: u64,
 }
 
 /// The slices that changed from `base` to `revision`, by name.
@@ -171,6 +180,8 @@ pub struct Workbench {
     phase: Phase,
     revision: u64,
     shown: Slices,
+    /// Why the last save of the open project did not work.
+    save_error: Option<Failure>,
 }
 
 impl Default for Workbench {
@@ -185,7 +196,13 @@ impl Workbench {
             phase: Phase::Closed,
             revision: 0,
             shown: Slices::default(),
+            save_error: None,
         }
+    }
+
+    /// The revision of what the window shows now.
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Everything the window shows now.
@@ -197,33 +214,73 @@ impl Workbench {
     }
 
     /// Make a new project in an empty or new folder, and open it. It is
-    /// named after the folder.
+    /// named after the folder. The open project is saved first, so a
+    /// failed save leaves no new project behind.
     pub fn create(&mut self, folder: &Path, at: &str) -> Result<(), Failure> {
         let name = folder
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .filter(|n| !n.trim().is_empty())
             .ok_or_else(|| Failure::new("not_empty", "a project needs a folder of its own"))?;
+        self.no_recovery_waiting()?;
+        self.save_open()?;
         Project::create(folder, &name)?;
         self.open(folder, at)
     }
 
     /// Open a project. The current one is saved first; if the new one does
-    /// not open, the current one stays open.
+    /// not open, the current one stays open. While a recovery waits, only
+    /// its own project opens (to no effect).
     pub fn open(&mut self, folder: &Path, at: &str) -> Result<(), Failure> {
         if self.is_current(folder) {
             return Ok(());
         }
-        if let Phase::Open(open) = &mut self.phase {
-            let Open { session, path, .. } = &mut **open;
-            session.autosave(path.transactions())?;
-        }
+        self.no_recovery_waiting()?;
+        self.save_open()?;
         let opening = Session::open(folder)?;
+        self.set_opening(opening, at);
+        Ok(())
+    }
+
+    fn set_opening(&mut self, opening: Opening, at: &str) {
+        self.save_error = None;
         self.phase = match opening {
             Opening::Ready(opened) => Phase::Open(Box::new(Open::new(opened, at))),
             Opening::Recover(recovery) => Phase::Recovering(Box::new(recovery)),
         };
-        Ok(())
+    }
+
+    /// A recovery waits for the user's answer before anything else
+    /// happens to a project (F-115). The core holds to this, not only the
+    /// UI (AD-01).
+    fn no_recovery_waiting(&self) -> Result<(), Failure> {
+        match self.phase {
+            Phase::Recovering(_) => Err(Failure::new(
+                "recovery_waiting",
+                "decide about the recovered edits first",
+            )),
+            Phase::Closed | Phase::Open(_) => Ok(()),
+        }
+    }
+
+    /// Writes the open project's committed edits to its files, and keeps
+    /// why it did not work for the project slice.
+    fn save_open(&mut self) -> Result<(), Failure> {
+        let Phase::Open(open) = &mut self.phase else {
+            return Ok(());
+        };
+        let Open { session, path, .. } = &mut **open;
+        match session.autosave(path.transactions()) {
+            Ok(()) => {
+                self.save_error = None;
+                Ok(())
+            }
+            Err(err) => {
+                let failure = Failure::from(err);
+                self.save_error = Some(failure.clone());
+                Err(failure)
+            }
+        }
     }
 
     /// The user's answer to a recovery: replay the edits over the files, or
@@ -239,35 +296,42 @@ impl Workbench {
                 "the last save was cut off, so only restoring makes the files whole",
             ));
         }
+        let root = recovery.project().root().to_path_buf();
         let result = if restore {
             recovery.restore()
         } else {
             recovery.discard()
         };
-        // On an error the recovery is used up and its lock released; the
-        // journal still holds the edits for the next open.
-        let opened = result?;
-        self.phase = Phase::Open(Box::new(Open::new(opened, at)));
-        Ok(())
+        match result {
+            Ok(opened) => {
+                self.set_opening(Opening::Ready(opened), at);
+                Ok(())
+            }
+            Err(err) => {
+                // The recovery is used up and its lock released, but the
+                // journal still holds the edits: open the project again,
+                // so the same question comes back and the user can retry.
+                if let Ok(opening) = Session::open(&root) {
+                    self.set_opening(opening, at);
+                }
+                Err(err.into())
+            }
+        }
     }
 
-    /// Save and close the open project.
+    /// Save and close the open project. A recovery that waits is left for
+    /// the next open: its edits stay in the journal.
     pub fn close(&mut self) -> Result<(), Failure> {
-        if let Phase::Open(open) = &mut self.phase {
-            let Open { session, path, .. } = &mut **open;
-            session.autosave(path.transactions())?;
-        }
+        self.save_open()?;
         self.phase = Phase::Closed;
+        self.save_error = None;
         Ok(())
     }
 
-    /// Write committed edits to the project files (NF-10).
+    /// Write committed edits to the project files (NF-10). The autosave
+    /// thread calls it; the agent loop will call it after every AI turn.
     pub fn autosave(&mut self) -> Result<(), Failure> {
-        if let Phase::Open(open) = &mut self.phase {
-            let Open { session, path, .. } = &mut **open;
-            session.autosave(path.transactions())?;
-        }
-        Ok(())
+        self.save_open()
     }
 
     /// Whether the open project has committed edits its files do not hold.
@@ -379,6 +443,7 @@ impl Workbench {
                         folder: open.root().display().to_string(),
                         revision: transactions.revision(),
                         saved: !open.session.unsaved(transactions),
+                        save_error: self.save_error.clone(),
                     }),
                     parts: state
                         .part_ids()
@@ -742,6 +807,86 @@ mod tests {
         assert!(slices.parameters.is_empty());
         assert!(slices.history.undo.is_empty());
         assert!(project(&slices).saved);
+    }
+
+    /// Makes every save of the project at `folder` fail: the file that
+    /// marks a save under way cannot be written.
+    fn break_saves(folder: &Path) -> PathBuf {
+        let marker = folder.join(".acw").join("session.json");
+        let _ = fs::remove_file(&marker);
+        fs::create_dir(&marker).unwrap();
+        marker
+    }
+
+    #[test]
+    fn a_restore_that_fails_asks_again() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, folder) = crashed(&dir);
+        wb.publish();
+        let marker = break_saves(&folder);
+
+        let err = wb.recover(true, AT).unwrap_err();
+        assert_eq!(err.code, "io");
+        // The edits are still in the journal, and the question is back.
+        assert_eq!(wb.publish(), None);
+        let recovery = wb.snapshot().slices.recovery.unwrap();
+        assert_eq!(recovery.edits, ["Hand edit"]);
+
+        fs::remove_dir(&marker).unwrap();
+        wb.recover(true, AT).unwrap();
+        wb.publish();
+        assert_eq!(wb.snapshot().slices.parameters.len(), 1);
+    }
+
+    #[test]
+    fn a_waiting_recovery_comes_before_any_other_project() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, folder) = crashed(&dir);
+        let other = dir.path().join("chassis");
+        Workbench::new().create(&other, AT).unwrap();
+
+        assert_eq!(wb.open(&other, AT).unwrap_err().code, "recovery_waiting");
+        let new = dir.path().join("new");
+        assert_eq!(wb.create(&new, AT).unwrap_err().code, "recovery_waiting");
+        assert!(!new.exists());
+
+        // Closing leaves the edits for the next open.
+        wb.close().unwrap();
+        assert_eq!(wb.slices(), Slices::default());
+        wb.open(&folder, AT).unwrap();
+        assert!(wb.slices().recovery.is_some());
+    }
+
+    #[test]
+    fn a_failed_save_shows_in_the_project_slice_until_one_works() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, folder) = edited(&dir);
+        let marker = break_saves(&folder);
+
+        let err = wb.autosave().unwrap_err();
+        assert_eq!(err.code, "io");
+        let patch = wb.publish().unwrap();
+        assert_eq!(patch.set["project"]["save_error"]["code"], "io");
+        assert_eq!(patch.set["project"]["saved"], false);
+
+        fs::remove_dir(&marker).unwrap();
+        wb.autosave().unwrap();
+        let patch = wb.publish().unwrap();
+        assert_eq!(patch.set["project"]["save_error"], Value::Null);
+        assert_eq!(patch.set["project"]["saved"], true);
+    }
+
+    #[test]
+    fn a_new_project_is_not_made_when_the_open_one_cannot_be_saved() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, folder) = edited(&dir);
+        break_saves(&folder);
+        let new = dir.path().join("chassis");
+
+        assert_eq!(wb.create(&new, AT).unwrap_err().code, "io");
+        assert!(!new.exists());
+        wb.publish();
+        assert_eq!(project(&wb.snapshot().slices).name, "gearbox");
     }
 
     #[test]

@@ -6,7 +6,7 @@ import { CoreState } from './core-state.svelte';
 const EMPTY: Slices = { project: null, parts: [], parameters: [], history: { undo: [], redo: [] }, recovery: null };
 
 function project(name: string, revision = 0): Slices['project'] {
-  return { name, folder: `/projects/${name}`, revision, saved: true };
+  return { name, folder: `/projects/${name}`, revision, saved: true, save_error: null };
 }
 
 /** A core whose snapshots and patches the test hands out. */
@@ -117,12 +117,50 @@ describe('core state', () => {
   });
 
   it('names an error that is no failure of the core as unknown', async () => {
-    const core = createMockCore();
+    const core: Core = { ...createMockCore(), invoke: () => Promise.reject(new Error('IPC lost')) };
     const state = new CoreState(core);
-    expect(await state.run('no_such_command' as CommandName)).toBe(false);
+    expect(await state.run('project_close')).toBe(false);
+    expect(state.failure?.detail).toBe('Error: IPC lost');
     expect(state.failure?.code).toBe('unknown');
     state.dismissFailure();
     expect(state.failure).toBeNull();
+  });
+
+  it('sends quick undos one after another, each based on the state the last one left', async () => {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    await state.start();
+    await state.run('project_open', { folder: '/projects/gearbox' });
+    expect(state.project?.revision).toBe(0);
+
+    const first = state.undo();
+    const second = state.undo();
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(state.failure).toBeNull();
+    expect(state.history).toEqual({ undo: [], redo: ['Set base_t', 'Set plate_h'] });
+    expect(core.calls.filter((c) => c.command === 'edit_undo').map((c) => c.args)).toEqual([
+      { based_on: 0 },
+      { based_on: 1 },
+    ]);
+  });
+
+  it('waits for the patch of a command before it says the command is done', async () => {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    await state.start();
+    // The mocked core answers first and sends the patch after.
+    expect(await state.run('project_open', { folder: '/projects/gearbox' })).toBe(true);
+    expect(state.project?.name).toBe('gearbox');
+  });
+
+  it('asks for a snapshot when the patch of its own command never comes', async () => {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    await state.start();
+    core.dropPatches(1);
+    expect(await state.run('project_open', { folder: '/projects/gearbox' })).toBe(true);
+    expect(state.project?.name).toBe('gearbox');
+    expect(core.calls.filter((c) => c.command === 'project_snapshot')).toHaveLength(2);
   });
 
   it('counts commands under way, so the window can say it is busy (NF-05)', async () => {

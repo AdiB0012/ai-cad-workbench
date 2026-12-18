@@ -3,7 +3,7 @@
 // and snapshots. The UI never edits these itself (AD-01, F-107): a command
 // goes to the core, and the change comes back as a patch.
 import type {
-  CommandName,
+  ChangeCommand,
   Commands,
   Core,
   Failure,
@@ -18,6 +18,13 @@ import type {
 
 /** How often a resync asks again while patches keep overtaking it. */
 const RESYNC_TRIES = 3;
+
+/**
+ * How long a command waits for its own patch before it asks for a
+ * snapshot. Tauri does not promise that an event arrives before the
+ * answer of the command that caused it.
+ */
+const PATCH_WAIT_MS = 250;
 
 function isFailure(value: unknown): value is Failure {
   return (
@@ -42,9 +49,13 @@ export class CoreState {
   failure = $state<Failure | null>(null);
 
   private readonly core: Core;
-  /** The newest revision any patch has named. */
+  /** The newest revision any patch or command has named. */
   private seen = 0;
   private syncing: Promise<void> | null = null;
+  /** Commands go to the core one after another (see {@link run}). */
+  private queue: Promise<unknown> = Promise.resolve();
+  /** Commands waiting for the patch of their change. */
+  private waiting: { revision: number; arrived: () => void }[] = [];
 
   constructor(core: Core) {
     this.core = core;
@@ -102,25 +113,60 @@ export class CoreState {
     if (set.history !== undefined) this.history = set.history;
     if (set.recovery !== undefined) this.recovery = set.recovery;
     this.revision = revision;
+    const still = [];
+    for (const waiter of this.waiting) {
+      if (waiter.revision <= revision) {
+        waiter.arrived();
+      } else {
+        still.push(waiter);
+      }
+    }
+    this.waiting = still;
+  }
+
+  /** Resolves once the window holds `revision`, asking for a snapshot if its patch is late. */
+  private async caughtUp(revision: number): Promise<void> {
+    this.seen = Math.max(this.seen, revision);
+    if (this.revision >= revision) {
+      return;
+    }
+    const arrived = new Promise<boolean>((resolve) => this.waiting.push({ revision, arrived: () => resolve(true) }));
+    const late = new Promise<boolean>((resolve) => setTimeout(() => resolve(false), PATCH_WAIT_MS));
+    if (!(await Promise.race([arrived, late]))) {
+      await this.resync();
+    }
   }
 
   private failed(err: unknown): void {
     this.failure = isFailure(err) ? err : { code: 'unknown', detail: String(err) };
   }
 
-  /** Sends a command. A failure shows as `failure`. Resolves to whether it worked. */
-  async run<C extends CommandName>(command: C, args?: Commands[C]['args']): Promise<boolean> {
+  /**
+   * Sends a command that changes the state. Commands go one after another,
+   * and each waits for the patch of the one before, so its arguments (such
+   * as `based_on`) are made from the state that command left. A failure
+   * shows as `failure`. Resolves to whether it worked.
+   */
+  run<C extends ChangeCommand>(
+    command: C,
+    args?: Commands[C]['args'] | (() => Commands[C]['args']),
+  ): Promise<boolean> {
     this.pending += 1;
-    try {
-      await this.core.invoke(command, args);
-      this.failure = null;
-      return true;
-    } catch (err) {
-      this.failed(err);
-      return false;
-    } finally {
-      this.pending -= 1;
-    }
+    const sent = this.queue.then(async () => {
+      try {
+        const applied = await this.core.invoke(command, typeof args === 'function' ? args() : args);
+        this.failure = null;
+        await this.caughtUp(applied.revision);
+        return true;
+      } catch (err) {
+        this.failed(err);
+        return false;
+      } finally {
+        this.pending -= 1;
+      }
+    });
+    this.queue = sent;
+    return sent;
   }
 
   /**
@@ -139,13 +185,13 @@ export class CoreState {
     return folder === null ? false : this.run(command, { folder });
   }
 
-  /** Undo, based on the model revision the window shows (F-205). */
+  /** Undo, based on the model revision the window shows when it is sent (F-205). */
   undo(): Promise<boolean> {
-    return this.project ? this.run('edit_undo', { based_on: this.project.revision }) : Promise.resolve(false);
+    return this.run('edit_undo', () => ({ based_on: this.project?.revision ?? 0 }));
   }
 
   redo(): Promise<boolean> {
-    return this.project ? this.run('edit_redo', { based_on: this.project.revision }) : Promise.resolve(false);
+    return this.run('edit_redo', () => ({ based_on: this.project?.revision ?? 0 }));
   }
 
   dismissFailure(): void {

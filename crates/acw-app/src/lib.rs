@@ -106,9 +106,12 @@ fn autosave_in_background<R: Runtime>(app: AppHandle<R>, bench: Bench) -> JoinHa
     })
 }
 
-/// One autosave tick: saves when `clock` says a save is due. A failed save
-/// is tried again at the next tick; the project slice keeps showing the
-/// edits as unsaved.
+/// One autosave tick: saves when `clock` says a save is due.
+///
+/// The 60 s start at the first tick that sees an unsaved edit, so a save
+/// comes at most 60 s plus one tick after the edit. A failed save is tried
+/// again 60 s later, not at every tick; until a save works, the project
+/// slice shows why it failed.
 fn autosave_if_due<R: Runtime>(
     app: &AppHandle<R>,
     bench: &Bench,
@@ -116,18 +119,14 @@ fn autosave_if_due<R: Runtime>(
     now: Instant,
 ) -> Result<(), workbench::Failure> {
     if !bench.read(Workbench::unsaved) {
-        // The 60 s start with the first unsaved edit.
         clock.saved(now);
         return Ok(());
     }
     if !clock.due(now, true) {
         return Ok(());
     }
-    let saved = bench.change(app, |wb, _| wb.autosave());
-    if saved.is_ok() {
-        clock.saved(now);
-    }
-    saved
+    clock.saved(now);
+    bench.change(app, |wb, _| wb.autosave()).map(|_| ())
 }
 
 /// Saves and closes the open project when the app ends, so its files hold
@@ -262,6 +261,49 @@ mod tests {
         assert!(!unsaved());
         let shown = bench.snapshot().slices.project.unwrap();
         assert!(shown.saved);
+
+        // A failed save shows in the project slice and is tried again
+        // 60 s later, not at every tick.
+        bench
+            .change(handle, |wb, now| {
+                assert!(wb.set_parameter("base_t", "5 mm", now));
+                Ok(())
+            })
+            .unwrap();
+        let marker = dir.path().join("gearbox").join(".acw").join("session.json");
+        std::fs::remove_file(&marker).unwrap();
+        std::fs::create_dir(&marker).unwrap();
+        assert!(autosave_if_due(handle, &bench, &mut clock, at(220)).is_err());
+        let shown = bench.snapshot().slices.project.unwrap();
+        assert_eq!(shown.save_error.map(|f| f.code), Some("io"));
+        std::fs::remove_dir(&marker).unwrap();
+        autosave_if_due(handle, &bench, &mut clock, at(221)).unwrap();
+        assert!(unsaved());
+        autosave_if_due(handle, &bench, &mut clock, at(280)).unwrap();
+        assert!(!unsaved());
+        assert_eq!(bench.snapshot().slices.project.unwrap().save_error, None);
+    }
+
+    #[test]
+    fn a_snapshot_does_not_wait_for_a_command_under_way() {
+        let bench = Bench::default();
+        let busy = bench.clone();
+        let (started, wait) = mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            busy.read(|_| {
+                started.send(()).unwrap();
+                std::thread::sleep(Duration::from_millis(500));
+            })
+        });
+        wait.recv().unwrap();
+        let asked = Instant::now();
+        assert_eq!(bench.snapshot().revision, 0);
+        assert!(
+            asked.elapsed() < Duration::from_millis(100),
+            "{:?}",
+            asked.elapsed()
+        );
+        worker.join().unwrap();
     }
 
     #[test]

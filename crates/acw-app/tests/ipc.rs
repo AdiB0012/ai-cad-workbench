@@ -116,9 +116,10 @@ fn a_project_opens_and_its_patches_follow_the_snapshot() {
     assert!(empty["slices"]["project"].is_null());
 
     let folder_text = folder.to_str().unwrap();
+    // A command answers with the view revision its patch reaches.
     assert_eq!(
         invoke_with(&window, "project_create", json!({ "folder": folder_text })),
-        Ok(Value::Null)
+        Ok(json!({ "revision": 1 }))
     );
     let opened = next(&rx);
     assert_eq!(
@@ -138,7 +139,10 @@ fn a_project_opens_and_its_patches_follow_the_snapshot() {
     let err = invoke_with(&window, "edit_redo", json!({ "based_on": model })).unwrap_err();
     assert_eq!(err["code"], "nothing_to_redo");
 
-    assert_eq!(invoke(&window, "project_close"), Ok(Value::Null));
+    assert_eq!(
+        invoke(&window, "project_close"),
+        Ok(json!({ "revision": 2 }))
+    );
     let closed = next(&rx);
     assert_eq!(closed["base"], 1);
     assert!(closed["set"]["project"].is_null());

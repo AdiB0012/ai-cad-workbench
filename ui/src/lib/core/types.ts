@@ -22,6 +22,8 @@ export interface ProjectInfo {
   revision: number;
   /** True when the files hold every committed edit. */
   saved: boolean;
+  /** Why the last save did not work, until a save works again. */
+  save_error: Failure | null;
 }
 
 export interface FeatureView {
@@ -88,6 +90,11 @@ export interface Patch {
   set: Partial<Slices>;
 }
 
+/** A command that worked: the view revision its patch reaches. */
+export interface Applied {
+  revision: number;
+}
+
 /** Why a command did not work. `code` picks the message the UI shows. */
 export interface Failure {
   code: string;
@@ -104,13 +111,16 @@ export interface Commands {
   project_snapshot: { args: NoArgs; result: Snapshot };
   /** The system's folder picker; `null` when the user cancels. */
   project_pick_folder: { args: { title: string }; result: string | null };
-  project_create: { args: { folder: string }; result: null };
-  project_open: { args: { folder: string }; result: null };
-  project_recover: { args: { restore: boolean }; result: null };
-  project_close: { args: NoArgs; result: null };
-  edit_undo: { args: { based_on: number }; result: null };
-  edit_redo: { args: { based_on: number }; result: null };
+  project_create: { args: { folder: string }; result: Applied };
+  project_open: { args: { folder: string }; result: Applied };
+  project_recover: { args: { restore: boolean }; result: Applied };
+  project_close: { args: NoArgs; result: Applied };
+  edit_undo: { args: { based_on: number }; result: Applied };
+  edit_redo: { args: { based_on: number }; result: Applied };
 }
+
+/** The commands that change what the window shows; each answers with {@link Applied}. */
+export type ChangeCommand = 'project_create' | 'project_open' | 'project_recover' | 'project_close' | 'edit_undo' | 'edit_redo';
 
 export type CommandName = keyof Commands;
 
