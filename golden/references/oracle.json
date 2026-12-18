@@ -1,0 +1,374 @@
+{
+  "v0_base": {
+    "h_boss": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        15,
+        20,
+        10
+      ],
+      "into": [
+        0,
+        0,
+        -1
+      ],
+      "length_mm": 3,
+      "through": false
+    },
+    "h_front": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        20,
+        0,
+        3
+      ],
+      "into": [
+        0,
+        1,
+        0
+      ],
+      "length_mm": 8,
+      "through": false
+    },
+    "h_right": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        60,
+        20,
+        2
+      ],
+      "into": [
+        -1,
+        0,
+        0
+      ],
+      "length_mm": 8,
+      "through": false
+    },
+    "h_top": {
+      "diameter_mm": 5,
+      "entry_mm": [
+        45,
+        20,
+        6
+      ],
+      "into": [
+        0,
+        0,
+        -1
+      ],
+      "length_mm": 6,
+      "through": true
+    }
+  },
+  "v1_resized": {
+    "h_boss": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        15,
+        20,
+        10
+      ],
+      "into": [
+        0,
+        0,
+        -1
+      ],
+      "length_mm": 3,
+      "through": false
+    },
+    "h_front": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        20,
+        0,
+        3
+      ],
+      "into": [
+        0,
+        1,
+        0
+      ],
+      "length_mm": 8,
+      "through": false
+    },
+    "h_right": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        70,
+        20,
+        2
+      ],
+      "into": [
+        -1,
+        0,
+        0
+      ],
+      "length_mm": 8,
+      "through": false
+    },
+    "h_top": {
+      "diameter_mm": 5,
+      "entry_mm": [
+        45,
+        20,
+        6
+      ],
+      "into": [
+        0,
+        0,
+        -1
+      ],
+      "length_mm": 6,
+      "through": true
+    }
+  },
+  "v2_thicker": {
+    "h_boss": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        15,
+        20,
+        14
+      ],
+      "into": [
+        0,
+        0,
+        -1
+      ],
+      "length_mm": 3,
+      "through": false
+    },
+    "h_front": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        20,
+        0,
+        3
+      ],
+      "into": [
+        0,
+        1,
+        0
+      ],
+      "length_mm": 8,
+      "through": false
+    },
+    "h_right": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        60,
+        20,
+        2
+      ],
+      "into": [
+        -1,
+        0,
+        0
+      ],
+      "length_mm": 8,
+      "through": false
+    },
+    "h_top": {
+      "diameter_mm": 5,
+      "entry_mm": [
+        45,
+        20,
+        10
+      ],
+      "into": [
+        0,
+        0,
+        -1
+      ],
+      "length_mm": 10,
+      "through": true
+    }
+  },
+  "v3_corner": {
+    "h_boss": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        15,
+        20,
+        10
+      ],
+      "into": [
+        0,
+        0,
+        -1
+      ],
+      "length_mm": 3,
+      "through": false
+    },
+    "h_front": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        20,
+        0,
+        3
+      ],
+      "into": [
+        0,
+        1,
+        0
+      ],
+      "length_mm": 8,
+      "through": false
+    },
+    "h_right": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        60,
+        20,
+        2
+      ],
+      "into": [
+        -1,
+        0,
+        0
+      ],
+      "length_mm": 8,
+      "through": false
+    },
+    "h_top": {
+      "diameter_mm": 5,
+      "entry_mm": [
+        45,
+        20,
+        6
+      ],
+      "into": [
+        0,
+        0,
+        -1
+      ],
+      "length_mm": 6,
+      "through": true
+    }
+  },
+  "v4_loop": {
+    "h_boss": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        15,
+        20,
+        10
+      ],
+      "into": [
+        0,
+        0,
+        -1
+      ],
+      "length_mm": 3,
+      "through": false
+    },
+    "h_front": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        20,
+        0,
+        3
+      ],
+      "into": [
+        0,
+        1,
+        0
+      ],
+      "length_mm": 8,
+      "through": false
+    },
+    "h_right": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        60,
+        20,
+        2
+      ],
+      "into": [
+        -1,
+        0,
+        0
+      ],
+      "length_mm": 8,
+      "through": false
+    },
+    "h_top": {
+      "diameter_mm": 5,
+      "entry_mm": [
+        45,
+        20,
+        6
+      ],
+      "into": [
+        0,
+        0,
+        -1
+      ],
+      "length_mm": 6,
+      "through": true
+    }
+  },
+  "v5_notch": {
+    "h_boss": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        15,
+        20,
+        10
+      ],
+      "into": [
+        0,
+        0,
+        -1
+      ],
+      "length_mm": 3,
+      "through": false
+    },
+    "h_front": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        20,
+        0,
+        3
+      ],
+      "into": [
+        0,
+        1,
+        0
+      ],
+      "length_mm": 8,
+      "through": false
+    },
+    "h_right": {
+      "diameter_mm": 3,
+      "entry_mm": [
+        60,
+        20,
+        2
+      ],
+      "into": [
+        -1,
+        0,
+        0
+      ],
+      "length_mm": 8,
+      "through": false
+    },
+    "h_top": {
+      "diameter_mm": 5,
+      "entry_mm": [
+        45,
+        20,
+        6
+      ],
+      "into": [
+        0,
+        0,
+        -1
+      ],
+      "length_mm": 6,
+      "through": true
+    }
+  }
+}

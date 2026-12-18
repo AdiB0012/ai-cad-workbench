@@ -1,0 +1,219 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              60.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from_mm": [
+              60.0,
+              0.0
+            ],
+            "to_mm": [
+              60.0,
+              40.0
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from_mm": [
+              60.0,
+              40.0
+            ],
+            "to_mm": [
+              0.0,
+              40.0
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from_mm": [
+              0.0,
+              40.0
+            ],
+            "to_mm": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "bcd127e7adfb99922a80c9ab3258ec2d544b79f3e74b267e6093f9656b378b51",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 6.0,
+      "hash": "4889ee5ccfa8b3d135e509666e845378cfb540ef485ec26d5ff915fa1ca08fb0",
+      "id": "base",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              15.0,
+              20.0
+            ],
+            "d_mm": 12.0
+          },
+          "id": "c"
+        }
+      ],
+      "hash": "c1530a0cbef7afa7b2e6bca2167c72bd024c9557b23883653847ae93b7799e37",
+      "id": "boss_s",
+      "on": {
+        "expect": "one",
+        "face": "base.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 4.0,
+      "hash": "842c45d778efa5495d6841e34ea8bfb8b4c76a21390dab8f80305afcfbada9b6",
+      "id": "boss",
+      "operation": "add",
+      "profile": "boss_s",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "diameter_mm": 5.0,
+      "hash": "ec40973ee0b643cca8933465937e7fa042e967dc4fb1f7b4d18c7341e2c36ca0",
+      "id": "h_top",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "base.end"
+      },
+      "points": [
+        {
+          "at_mm": [
+            45.0,
+            20.0
+          ],
+          "id": "a"
+        }
+      ],
+      "through": true,
+      "type": "hole"
+    },
+    {
+      "body": "main",
+      "depth_mm": 3.0,
+      "diameter_mm": 3.0,
+      "hash": "b7fdf413c2cb48e9410d48ecb7c32f89a134e9dfe374b0aac08c4f0e1be8d179",
+      "id": "h_boss",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "boss.end"
+      },
+      "points": [
+        {
+          "at_mm": [
+            15.0,
+            20.0
+          ],
+          "id": "a"
+        }
+      ],
+      "through": false,
+      "type": "hole"
+    },
+    {
+      "body": "main",
+      "depth_mm": 8.0,
+      "diameter_mm": 3.0,
+      "hash": "e4c5a0e6b082322a98a3648947e5b2eb32dd056bf14a91103df0c59e60a54720",
+      "id": "h_front",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "base.side[e_front]"
+      },
+      "points": [
+        {
+          "at_mm": [
+            20.0,
+            3.0
+          ],
+          "id": "a"
+        }
+      ],
+      "through": false,
+      "type": "hole"
+    },
+    {
+      "body": "main",
+      "edges": [
+        {
+          "edge": [
+            "base.end",
+            "base.side[e_right]"
+          ],
+          "expect": "one",
+          "id": "r"
+        }
+      ],
+      "hash": "5d0c802e3220ef8347592d3878031eedd97004ea5f9ac74ad053a7ad7e401c7c",
+      "id": "round",
+      "radius_mm": 2.0,
+      "type": "fillet"
+    },
+    {
+      "body": "main",
+      "depth_mm": 8.0,
+      "diameter_mm": 3.0,
+      "hash": "e128e2b92ac9d11cad8b8cd9b4d2848a1f75c9d3dce273258d5e3f6c26f7b8f8",
+      "id": "h_right",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "base.side[e_right]"
+      },
+      "points": [
+        {
+          "at_mm": [
+            20.0,
+            2.0
+          ],
+          "id": "a"
+        }
+      ],
+      "through": false,
+      "type": "hole"
+    }
+  ],
+  "part": "v0_base"
+}

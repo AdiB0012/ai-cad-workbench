@@ -1,0 +1,4 @@
+schema_version = 1
+name = "Golden references"
+units = "mm"
+scale = 1.0

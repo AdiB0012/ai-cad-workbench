@@ -112,5 +112,95 @@
       "id": "lip"
     }
   ],
-  "part": "tray"
+  "part": "tray",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "feature": "corners",
+      "kind": "plane",
+      "reference": "box.side[e_front]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "feature": "corners",
+      "kind": "plane",
+      "reference": "box.side[e_right]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "feature": "corners",
+      "kind": "plane",
+      "reference": "box.side[e_back]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "feature": "corners",
+      "kind": "plane",
+      "reference": "box.side[e_left]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "tray",
+      "kind": "plane",
+      "reference": "box.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "post_sketch",
+      "kind": "plane",
+      "reference": "tray.inner[box.start]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "lip",
+      "kind": "plane",
+      "reference": "box.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "feature": "lip",
+      "kind": "plane",
+      "reference": "box.side[e_front]"
+    }
+  ]
 }

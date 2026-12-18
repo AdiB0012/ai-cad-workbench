@@ -495,5 +495,428 @@
       "id": "other_side"
     }
   ],
-  "part": "deck"
+  "part": "deck",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "feature": "corners",
+      "kind": "plane",
+      "reference": "plate.side[e_front]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        1.0,
+        0.0,
+        0.0
+      ],
+      "feature": "corners",
+      "kind": "plane",
+      "reference": "plate.side[e_right]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "feature": "corners",
+      "kind": "plane",
+      "reference": "plate.side[e_back]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "feature": "corners",
+      "kind": "plane",
+      "reference": "plate.side[e_left]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "p0",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "p1",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "p2",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "p3",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "p4",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "p5",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "p6",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "p7",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "p8",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "p9",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "p10",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "p11",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "s0",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "s1",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "s2",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "s3",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "s4",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "s5",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "pilot0",
+      "kind": "plane",
+      "reference": "standoff0.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "pilot1",
+      "kind": "plane",
+      "reference": "standoff1.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "pilot2",
+      "kind": "plane",
+      "reference": "standoff2.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "pilot3",
+      "kind": "plane",
+      "reference": "standoff3.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "pilot4",
+      "kind": "plane",
+      "reference": "standoff4.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "pilot5",
+      "kind": "plane",
+      "reference": "standoff5.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "rims",
+      "kind": "plane",
+      "reference": "standoff0.end"
+    },
+    {
+      "faces": 1,
+      "feature": "rims",
+      "kind": "cylinder",
+      "reference": "standoff0.side[c]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "rims",
+      "kind": "plane",
+      "reference": "standoff1.end"
+    },
+    {
+      "faces": 1,
+      "feature": "rims",
+      "kind": "cylinder",
+      "reference": "standoff1.side[c]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "rims",
+      "kind": "plane",
+      "reference": "standoff2.end"
+    },
+    {
+      "faces": 1,
+      "feature": "rims",
+      "kind": "cylinder",
+      "reference": "standoff2.side[c]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "rims",
+      "kind": "plane",
+      "reference": "standoff3.end"
+    },
+    {
+      "faces": 1,
+      "feature": "rims",
+      "kind": "cylinder",
+      "reference": "standoff3.side[c]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "rims",
+      "kind": "plane",
+      "reference": "standoff4.end"
+    },
+    {
+      "faces": 1,
+      "feature": "rims",
+      "kind": "cylinder",
+      "reference": "standoff4.side[c]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "rims",
+      "kind": "plane",
+      "reference": "standoff5.end"
+    },
+    {
+      "faces": 1,
+      "feature": "rims",
+      "kind": "cylinder",
+      "reference": "standoff5.side[c]"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "vent_sketch",
+      "kind": "plane",
+      "reference": "plate.end"
+    }
+  ]
 }

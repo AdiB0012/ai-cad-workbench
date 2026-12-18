@@ -106,5 +106,51 @@
       "id": "far_side"
     }
   ],
-  "part": "rail"
+  "part": "rail",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "boss_sketch",
+      "kind": "plane",
+      "reference": "rail.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "pilot",
+      "kind": "plane",
+      "reference": "boss.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "bosses",
+      "kind": "plane",
+      "reference": "rail.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        -1.0,
+        0.0
+      ],
+      "feature": "bosses",
+      "kind": "plane",
+      "reference": "rail.side[e_front]"
+    }
+  ]
 }

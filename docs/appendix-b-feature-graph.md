@@ -4,7 +4,7 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.4, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.5, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,12 @@ Dec 18, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.5
+
+| Area | Change |
+| --- | --- |
+| 5.4 | The reference check after each rebuild. The worker reports what every reference resolved to. The core compares the report with the part's last good rebuild and warns with `REF_MOVED` when a reference now resolves to another number of faces, another kind of face, or a face that turned. One angle, 1e-6 rad, decides both whether pieces face one way and whether a face turned. |
 
 ### Changes in version 0.4
 
@@ -236,6 +242,16 @@ A reference resolves to the faces or edges that carry its name at that point in 
 - **A blind hole that runs out of the part:** its floor would not exist, and a feature that uses the floor would fail far from the cause. The rebuild stops with `INVALID_INPUT` at the hole, or at the pattern or mirror that copied it. Drill it through, or make it shallower.
 
 Both start guided recovery (F-214). Nothing falls back to the nearest face (F-106).
+
+**The reference check after each rebuild.** A reference can still resolve after an upstream edit and yet mean something else: a face split in two, a flat face become curved, or a face that now points another way. So every rebuild reports, for each reference it resolved, the feature and the name, and what the name resolved to there:
+
+- how many faces;
+- their kind: `plane`, `cylinder`, `cone`, `sphere`, `torus`, `bspline` and so on, or `mixed`;
+- for planar faces that all face one way, that way, as an outward unit normal. Pieces face one way when every two of their outward normals lie within 1e-6 rad of each other. The way reported is the first of their normals in sorted order, so the order of the faces does not decide it.
+
+The core compares the report with the part's last good rebuild. A reference that now resolves to another number of faces, a face of another kind, or a planar face turned by more than 1e-6 rad, is reported with a `REF_MOVED` warning. The warning names the part, the feature and the reference, and says what changed. The change still goes through: only a failed rebuild blocks a commit (AD-17). A face that only moves or grows, as an edit of a dimension makes it, is not reported. A reference that a feature added, removed or rewrote in the same change has nothing to be compared with. A reference that vanished stops the rebuild with `REF_NOT_FOUND`, as above. A report entry that lacks a field says nothing and is not compared. If the part as it was cannot be rebuilt for the comparison, because the worker crashed or ran out of time, the change says so with a `REF_CHECK_SKIPPED` warning.
+
+`golden/references/` rebuilds one plate after six upstream edits, the ACW-17 variants, and checks by hand-worked positions that every hole stays on its face. Its tests also redraw the front edge under a new id (V6), which stops the rebuild with `REF_NOT_FOUND` at the hole on that face, and split the top with a groove (V7), which stops it with `REF_AMBIGUOUS` at the hole on the top. `golden/split/` holds a groove that stops inside the plate and one that runs through and splits the top. The core's comparison runs on the recorded reports of both projects.
 
 ## 6. Rules the core checks before a rebuild
 

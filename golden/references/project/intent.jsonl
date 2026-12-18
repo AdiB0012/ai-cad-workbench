@@ -1,0 +1,42 @@
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"base","id":"v0_base-1","part":"v0_base","schema_version":1,"text":"The baseline plate"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"boss","id":"v0_base-2","part":"v0_base","schema_version":1,"text":"A boss on the top"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_top","id":"v0_base-3","part":"v0_base","schema_version":1,"text":"A bolt hole through the top"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_boss","id":"v0_base-4","part":"v0_base","schema_version":1,"text":"A pin hole in the boss"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_front","id":"v0_base-5","part":"v0_base","schema_version":1,"text":"A pin hole in the front face"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"round","id":"v0_base-6","part":"v0_base","schema_version":1,"text":"Round the right top edge"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_right","id":"v0_base-7","part":"v0_base","schema_version":1,"text":"A pin hole in the rounded right face"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"base","id":"v1_resized-1","part":"v1_resized","schema_version":1,"text":"The outline resized to 70 x 46 mm"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"boss","id":"v1_resized-2","part":"v1_resized","schema_version":1,"text":"A boss on the top"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_top","id":"v1_resized-3","part":"v1_resized","schema_version":1,"text":"A bolt hole through the top"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_boss","id":"v1_resized-4","part":"v1_resized","schema_version":1,"text":"A pin hole in the boss"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_front","id":"v1_resized-5","part":"v1_resized","schema_version":1,"text":"A pin hole in the front face"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"round","id":"v1_resized-6","part":"v1_resized","schema_version":1,"text":"Round the right top edge"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_right","id":"v1_resized-7","part":"v1_resized","schema_version":1,"text":"A pin hole in the rounded right face"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"base","id":"v2_thicker-1","part":"v2_thicker","schema_version":1,"text":"The plate 10 mm thick"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"boss","id":"v2_thicker-2","part":"v2_thicker","schema_version":1,"text":"A boss on the top"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_top","id":"v2_thicker-3","part":"v2_thicker","schema_version":1,"text":"A bolt hole through the top"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_boss","id":"v2_thicker-4","part":"v2_thicker","schema_version":1,"text":"A pin hole in the boss"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_front","id":"v2_thicker-5","part":"v2_thicker","schema_version":1,"text":"A pin hole in the front face"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"round","id":"v2_thicker-6","part":"v2_thicker","schema_version":1,"text":"Round the right top edge"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_right","id":"v2_thicker-7","part":"v2_thicker","schema_version":1,"text":"A pin hole in the rounded right face"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"base","id":"v3_corner-1","part":"v3_corner","schema_version":1,"text":"A chamfered corner adds an edge"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"boss","id":"v3_corner-2","part":"v3_corner","schema_version":1,"text":"A boss on the top"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_top","id":"v3_corner-3","part":"v3_corner","schema_version":1,"text":"A bolt hole through the top"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_boss","id":"v3_corner-4","part":"v3_corner","schema_version":1,"text":"A pin hole in the boss"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_front","id":"v3_corner-5","part":"v3_corner","schema_version":1,"text":"A pin hole in the front face"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"round","id":"v3_corner-6","part":"v3_corner","schema_version":1,"text":"Round the right top edge"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_right","id":"v3_corner-7","part":"v3_corner","schema_version":1,"text":"A pin hole in the rounded right face"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"base","id":"v4_loop-1","part":"v4_loop","schema_version":1,"text":"The outline drawn from another edge"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"boss","id":"v4_loop-2","part":"v4_loop","schema_version":1,"text":"A boss on the top"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_top","id":"v4_loop-3","part":"v4_loop","schema_version":1,"text":"A bolt hole through the top"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_boss","id":"v4_loop-4","part":"v4_loop","schema_version":1,"text":"A pin hole in the boss"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_front","id":"v4_loop-5","part":"v4_loop","schema_version":1,"text":"A pin hole in the front face"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"round","id":"v4_loop-6","part":"v4_loop","schema_version":1,"text":"Round the right top edge"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_right","id":"v4_loop-7","part":"v4_loop","schema_version":1,"text":"A pin hole in the rounded right face"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"base","id":"v5_notch-1","part":"v5_notch","schema_version":1,"text":"A notch splits the front edge"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"boss","id":"v5_notch-2","part":"v5_notch","schema_version":1,"text":"A boss on the top"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_top","id":"v5_notch-3","part":"v5_notch","schema_version":1,"text":"A bolt hole through the top"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_boss","id":"v5_notch-4","part":"v5_notch","schema_version":1,"text":"A pin hole in the boss"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_front","id":"v5_notch-5","part":"v5_notch","schema_version":1,"text":"A pin hole in the front face"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"round","id":"v5_notch-6","part":"v5_notch","schema_version":1,"text":"Round the right top edge"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"h_right","id":"v5_notch-7","part":"v5_notch","schema_version":1,"text":"A pin hole in the rounded right face"}

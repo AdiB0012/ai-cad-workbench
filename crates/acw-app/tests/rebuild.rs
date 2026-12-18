@@ -147,3 +147,43 @@ fn an_edit_that_breaks_the_part_is_refused_at_the_feature() {
     assert!(edit.ok, "{edit:?}");
     assert_eq!(path.transactions().revision(), 2);
 }
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_groove_that_splits_the_top_is_reported_as_a_moved_reference() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("split", scratch.path());
+    let moved = |envelope: &Envelope| -> Vec<String> {
+        assert!(envelope.ok, "{envelope:?}");
+        envelope
+            .warnings
+            .iter()
+            .map(|w| {
+                assert_eq!(w.code, "REF_MOVED");
+                assert_eq!(w.part.as_deref(), Some("grooved"));
+                format!(
+                    "{} {}: {}",
+                    w.feature.as_deref().unwrap(),
+                    w.reference.as_deref().unwrap(),
+                    w.message.as_deref().unwrap()
+                )
+            })
+            .collect()
+    };
+    // The groove runs out at the back, so the top is two faces now, and the
+    // chamfer of its front edges takes both (F-106; Appendix B, 5.4).
+    let (longer, _) = set(&mut path, "slot_l", "45 mm");
+    assert_eq!(
+        moved(&longer),
+        ["edge base.end: it resolved to 1 face before this change and to 2 faces now"]
+    );
+    // A groove that is only deeper moves no reference.
+    let (deeper, _) = set(&mut path, "slot_depth", "3 mm");
+    assert!(moved(&deeper).is_empty());
+    let (shorter, _) = set(&mut path, "slot_l", "30 mm");
+    assert_eq!(
+        moved(&shorter),
+        ["edge base.end: it resolved to 2 faces before this change and to 1 face now"]
+    );
+    assert_eq!(path.transactions().revision(), 4);
+}

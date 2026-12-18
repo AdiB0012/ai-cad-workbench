@@ -4,7 +4,19 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.10, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.11, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.11
+
+Version 0.11 adds the reference check after each rebuild (ACW-28).
+
+| Area | Change |
+| --- | --- |
+| Rebuild pipeline | The worker reports what each reference resolved to. The core compares the report with the part's last good rebuild and warns with `REF_MOVED`, as Appendix B, section 5.4 says. |
+| Worker API | The `rebuild_part` result gains `references`. |
+| Result shape | A warning names its part, feature and reference where they apply, as an error does. |
+| Tool layer rules | A replay compares rebuild errors and reference warnings too, so it reproduces them only on the worker build that wrote the log. |
+| Tests | The geometry golden tests compare the reference report, and `golden/references` checks hole positions after upstream edits. |
 
 ### Changes in version 0.10
 
@@ -236,6 +248,8 @@ Every tool returns the same envelope. The values below are illustrative only.
 }
 ```
 
+A warning names its part, feature and reference where they apply, as an error does, and may carry a message: for example `REF_MOVED` with the reference that moved and what changed (Appendix B, 5.4).
+
 ### Error codes
 
 | Code | Meaning | Recovery offered |
@@ -254,7 +268,7 @@ Every error names where it happened (part, feature, reference) and carries up to
 
 1. Same inputs and same model give the same output (NF-09): no clock, no randomness, fixed tessellation tolerances.
 2. Internal unit is the millimetre in double precision; values show to 0.01 mm (NF-21).
-3. A released tool version never changes. A change is a new version. Old projects open through file migrations (NF-22), and an action log is guaranteed to replay only on the tool versions that wrote it.
+3. A released tool version never changes. A change is a new version. Old projects open through file migrations (NF-22), and an action log is guaranteed to replay only on the tool versions that wrote it. A replay compares each call's result, rebuild errors and `REF_MOVED` warnings included, so it reproduces them only on the worker build that wrote the log (AD-15).
 4. Models see only tools whose `risk` allows them; `never_ai` tools are not in any model’s tool list.
 5. Appendix A, written in R0, fills the catalogue; R1 starts with about the 20 most-used tools.
 6. Every call carries its actor: user, agent, script or MCP client. Risk policy, preview rules and the action log go by the actor and ignore the entry point, so an MCP client’s changes are staged and previewed like the in-app agent’s (F-902).
@@ -277,7 +291,7 @@ Each part is a JSON feature graph that the Python worker replays through build12
 2. The worker finds the first feature whose input hash differs from its cache and replays from there.
 3. Each feature’s resulting solid is cached under the hash of its inputs plus its parent’s hash.
 4. After each feature, the naming step names the new faces and edges and maps existing names forward.
-5. The reference check confirms that every name used further down resolves to as many entities as it expects. If not, the rebuild stops at that feature with `REF_NOT_FOUND` or `REF_AMBIGUOUS`.
+5. The reference check confirms that every name used further down resolves to as many entities as it expects. If not, the rebuild stops at that feature with `REF_NOT_FOUND` or `REF_AMBIGUOUS`. The worker notes what each reference resolved to, for the report in the result.
 6. The worker tessellates changed parts, writes the meshes to the content-addressed cache and returns handles, measurements and the name map.
 7. The core accepts or rejects the change on the rebuild result alone. The checks for the part’s manufacturing target then run off that path and never block it.
 
@@ -287,7 +301,8 @@ The core rebuilds before a hand edit commits, and before a call of a turn is sta
 - A worker that crashed or ran out of time, or a failure that names no feature (a kernel that did not load, a bug in the worker), says nothing about the part. The change is refused until a rebuild shows the part works, and such a failure is not kept.
 - Undo and redo return to states the model held, and are not rebuilt.
 - A session without the worker can change parameters that no part uses, but no part.
-- Rebuilds are deterministic (NF-09), so the core keeps recent results under the part and its feature hashes and does not ask twice.
+- Rebuilds are deterministic (NF-09), so the core keeps recent results under the part and its feature hashes and does not ask twice. It keeps the results used last, at least two for each part.
+- When a change keeps a part working, the core compares the reference report of the new rebuild with the part's last good one. A reference that now resolves to another number of faces, a face of another kind, or a turned face is a `REF_MOVED` warning on the change, which still goes through (Appendix B, 5.4; F-106). The last good rebuild is normally kept from the change before; after a project opens, the first change rebuilds it too, whether it worked or not. If that rebuild crashes or runs out of time, the change goes through with a `REF_CHECK_SKIPPED` warning instead.
 
 ### Stable naming
 
@@ -345,10 +360,12 @@ The result describes each body and the names each feature made:
  "bodies": {"main": {"volume_mm3": 9503.03, "area_mm2": 5954.34,
    "bbox_mm": {"min": [-30.0, -20.0, 0.0], "max": [30.0, 20.0, 10.0], "size": [60.0, 40.0, 10.0]},
    "solids": 1, "faces": 18, "edges": 42, "names": {"plate.end": 1, "plate.side[e_front]": 1}}},
- "features": [{"id": "plate", "faces_made": ["plate.end", "plate.side[e_front]"]}]}
+ "features": [{"id": "plate", "faces_made": ["plate.end", "plate.side[e_front]"]}],
+ "references": [{"feature": "h1", "reference": "plate.end", "faces": 1, "kind": "plane",
+   "facing": [0.0, 0.0, 1.0]}]}
 ```
 
-`names` maps each face name to the number of faces that carry it. Mesh handles join the result with tessellation (step 6).
+`names` maps each face name to the number of faces that carry it. `references` lists each face reference once per feature, in the order the rebuild met them, with what it resolved to: the number of faces, their kind and, for planar faces that all face one way, the outward normal (Appendix B, 5.4). Mesh handles join the result with tessellation (step 6).
 
 The worker refuses geometry the request alone cannot rule out. These are `INVALID_INPUT`:
 
@@ -615,7 +632,7 @@ ai-cad-workbench/
 | Level | What it checks | Tool | When |
 | --- | --- | --- | --- |
 | Unit | Fit and material math, expressions, schemas, migrations | cargo test, pytest | Every commit |
-| Geometry golden | Reference projects rebuild with equal volume, size and face count. The requests the core makes from each project are recorded, so a change to either side shows | pytest on `golden/`; cargo test for the requests | Every commit |
+| Geometry golden | Reference projects rebuild with equal volume, size, face count and reference report. `golden/references` also checks, at hand-worked positions, that holes stay on their faces after upstream edits (F-106). The requests the core makes from each project are recorded, so a change to either side shows | pytest on `golden/`; cargo test for the requests | Every commit |
 | Gateway contract | Each adapter against recorded responses | cargo test | Every commit; live weekly |
 | Crash | The core and each worker are killed in the middle of a transaction; every committed edit is back after the restart (NF-08) | cargo test with a kill harness | Every commit |
 | UI | Main flows against a mocked core in a browser; a few smoke flows in the real app | Playwright; [WebdriverIO](https://v2.tauri.app/develop/tests/webdriver/) for the real app | Every commit |

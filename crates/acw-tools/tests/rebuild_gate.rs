@@ -10,21 +10,21 @@ use std::sync::{Arc, Mutex};
 use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, ProjectState, Transactions};
 use acw_tools::{
-    Actor, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, NoWorker,
-    Phase, Registry, Request, Sinks, ToolError,
+    Actor, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Event, Geometry, MemoryLog,
+    NoWorker, Phase, Registry, ReplayPolicy, Request, Sinks, ToolError, Unchecked,
 };
 use serde_json::{Value, json};
 
 const AT: &str = "2026-12-18T10:00:00Z";
 
 /// A stand-in for the worker. Its kernel fails an extrude longer than
-/// 10 mm, as a fillet too large for its edge would fail. When asked for, a
-/// crash or a kernel that did not load comes first. It counts the rebuilds
-/// it is asked for.
+/// 10 mm, as a fillet too large for its edge would fail. When asked for, it
+/// crashes once on a given distance, or a kernel that did not load comes
+/// first. It counts the rebuilds it is asked for.
 #[derive(Clone, Default)]
 struct Kernel {
     rebuilds: Arc<Mutex<Vec<f64>>>,
-    crashes: Arc<Mutex<u32>>,
+    crash_at: Arc<Mutex<Vec<f64>>>,
     unloaded: Arc<Mutex<u32>>,
 }
 
@@ -39,9 +39,9 @@ impl Geometry for Kernel {
         let extrude = &request["features"][1];
         let distance = extrude["distance_mm"].as_f64().unwrap();
         self.rebuilds.lock().unwrap().push(distance);
-        let mut crashes = self.crashes.lock().unwrap();
-        if *crashes > 0 {
-            *crashes -= 1;
+        let mut crash_at = self.crash_at.lock().unwrap();
+        if let Some(at) = crash_at.iter().position(|d| *d == distance) {
+            crash_at.remove(at);
             return Err(ToolError::new(ErrorCode::WorkerCrashed, "the worker died"));
         }
         let mut unloaded = self.unloaded.lock().unwrap();
@@ -58,8 +58,31 @@ impl Geometry for Kernel {
                     .at_feature(extrude["id"].as_str().unwrap()),
             );
         }
-        Ok(json!({ "part": request["part"], "bodies": {} }))
+        Ok(json!({ "part": request["part"], "bodies": {}, "references": [report(distance)] }))
     }
+}
+
+/// What the fake kernel's one reference resolves to. A plate up to 7 mm
+/// keeps one flat top facing up; above that the top splits in two, turns
+/// by 1 degree, or becomes a cylinder, as an upstream edit might make it.
+fn report(distance: f64) -> Value {
+    let one_degree = 1f64.to_radians();
+    let (faces, kind, facing) = match distance {
+        d if d <= 7.0 => (1, "plane", Some(json!([0.0, 0.0, 1.0]))),
+        d if d <= 8.0 => (2, "plane", Some(json!([0.0, 0.0, 1.0]))),
+        d if d <= 9.0 => (
+            1,
+            "plane",
+            Some(json!([0.0, one_degree.sin(), one_degree.cos()])),
+        ),
+        _ => (1, "cylinder", None),
+    };
+    let mut entry =
+        json!({ "feature": "lid", "reference": "body.end", "faces": faces, "kind": kind });
+    if let Some(facing) = facing {
+        entry["facing"] = facing;
+    }
+    entry
 }
 
 fn plate(distance: &str) -> Value {
@@ -76,15 +99,24 @@ fn plate(distance: &str) -> Value {
 
 /// A project with one part whose thickness is `t`, at revision 1.
 fn project(t: &str, geometry: Box<dyn Geometry + Send>) -> CommandPath {
+    parts(t, 1, geometry)
+}
+
+/// A project with `count` parts whose thickness is `t`, at revision 1. The
+/// first is `plate`, the others `plate_<n>`.
+fn parts(t: &str, count: usize, geometry: Box<dyn Geometry + Send>) -> CommandPath {
+    let mut change = ChangeSet::default()
+        .set_parameter("t", t)
+        .set_parameter("spare", "1 mm")
+        .set_part("plate", plate("t"));
+    for n in 1..count {
+        let id = format!("plate_{n}");
+        let mut graph = plate("t");
+        graph["part"] = json!(id);
+        change = change.set_part(&id, graph);
+    }
     let mut state = ProjectState::new();
-    state
-        .apply(
-            &ChangeSet::default()
-                .set_parameter("t", t)
-                .set_parameter("spare", "1 mm")
-                .set_part("plate", plate("t")),
-        )
-        .unwrap();
+    state.apply(&change).unwrap();
     CommandPath::new(
         Registry::new(),
         Box::new(CoreExecutor),
@@ -141,9 +173,9 @@ fn an_edit_that_breaks_a_part_is_refused_at_its_feature() {
     // Nothing changed: the last good state is the one shown.
     assert_eq!(path.transactions().revision(), 1);
     assert_eq!(t(&path).as_deref(), Some("4 mm"));
-    // It rebuilt the part as the edit would make it, then as it was, to
+    // It rebuilt the part as it was, then as the edit would make it, to
     // see that the edit broke it.
-    assert_eq!(kernel.rebuilt(), [12.0, 4.0]);
+    assert_eq!(kernel.rebuilt(), [4.0, 12.0]);
 }
 
 #[test]
@@ -153,15 +185,16 @@ fn an_edit_that_keeps_every_part_whole_is_committed() {
     assert!(hand(&mut path, &set("t", "6 mm")).ok);
     assert_eq!(path.transactions().revision(), 2);
     assert_eq!(t(&path).as_deref(), Some("6 mm"));
-    // A parameter no part uses rebuilds nothing.
+    // The edit rebuilt the last good request, then the new one, to compare
+    // their references (F-106). A parameter no part uses rebuilds nothing.
     assert!(hand(&mut path, &set("spare", "2 mm")).ok);
-    assert_eq!(kernel.rebuilt(), [6.0]);
+    assert_eq!(kernel.rebuilt(), [4.0, 6.0]);
     // A rebuild repeats itself (NF-09), so a result is kept: going back
     // and forth rebuilds each request once.
     assert!(hand(&mut path, &set("t", "4 mm")).ok);
     assert!(hand(&mut path, &set("t", "6 mm")).ok);
     assert!(hand(&mut path, &set("t", "4 mm")).ok);
-    assert_eq!(kernel.rebuilt(), [6.0, 4.0]);
+    assert_eq!(kernel.rebuilt(), [4.0, 6.0]);
     assert_eq!(path.transactions().revision(), 6);
 }
 
@@ -196,15 +229,15 @@ fn a_request_the_core_cannot_make_is_refused_without_a_rebuild() {
 #[test]
 fn a_crash_is_not_kept_as_the_part_s_verdict() {
     let kernel = Kernel::default();
-    *kernel.crashes.lock().unwrap() = 1;
+    kernel.crash_at.lock().unwrap().push(6.0);
     let mut path = project("4 mm", Box::new(kernel.clone()));
-    // The worker crashes on the new request; the old one rebuilds.
+    // The old request rebuilds; the worker crashes on the new one.
     let refused = hand(&mut path, &set("t", "6 mm"));
     assert_eq!(error(&refused).code, ErrorCode::WorkerCrashed);
     assert_eq!(error(&refused).part.as_deref(), Some("plate"));
     // The same edit again asks the worker again, and goes through.
     assert!(hand(&mut path, &set("t", "6 mm")).ok);
-    assert_eq!(kernel.rebuilt(), [6.0, 4.0, 6.0]);
+    assert_eq!(kernel.rebuilt(), [4.0, 6.0, 6.0]);
 }
 
 #[test]
@@ -222,7 +255,7 @@ fn a_failure_at_no_feature_is_the_worker_s_and_never_lets_a_change_through() {
     let refused = hand(&mut path, &set("t", "12 mm"));
     assert_eq!(error(&refused).feature.as_deref(), Some("body"));
     assert!(hand(&mut path, &set("t", "6 mm")).ok);
-    assert_eq!(kernel.rebuilt(), [12.0, 4.0, 12.0, 4.0, 6.0]);
+    assert_eq!(kernel.rebuilt(), [4.0, 12.0, 4.0, 12.0, 6.0]);
     assert_eq!(t(&path).as_deref(), Some("6 mm"));
 }
 
@@ -286,8 +319,215 @@ fn undo_goes_back_without_a_rebuild() {
         journal: &mut NoJournal,
         log: &mut MemoryLog::default(),
     };
+    // The edit rebuilt both states, to compare their references.
+    assert_eq!(kernel.rebuilt(), [4.0, 6.0]);
     path.undo(Actor::User, 2, AT, &mut sinks).unwrap();
     path.redo(Actor::User, 3, AT, &mut sinks).unwrap();
     assert_eq!(t(&path).as_deref(), Some("6 mm"));
-    assert_eq!(kernel.rebuilt(), [6.0]);
+    assert_eq!(kernel.rebuilt(), [4.0, 6.0]);
+}
+
+fn moved(envelope: &Envelope) -> Vec<(String, String, String, String)> {
+    envelope
+        .warnings
+        .iter()
+        .map(|w| {
+            assert_eq!(w.code, "REF_MOVED");
+            (
+                w.part.clone().unwrap(),
+                w.feature.clone().unwrap(),
+                w.reference.clone().unwrap(),
+                w.message.clone().unwrap(),
+            )
+        })
+        .collect()
+}
+
+fn one_warning(envelope: &Envelope) -> String {
+    let mut warnings = moved(envelope);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let (part, feature, reference, message) = warnings.remove(0);
+    assert_eq!(
+        (part.as_str(), feature.as_str(), reference.as_str()),
+        ("plate", "lid", "body.end")
+    );
+    message
+}
+
+#[test]
+fn a_face_that_only_moves_is_no_warning() {
+    let mut path = project("4 mm", Box::new(Kernel::default()));
+    let edited = hand(&mut path, &set("t", "6 mm"));
+    assert!(edited.ok);
+    assert!(edited.warnings.is_empty(), "{:?}", edited.warnings);
+}
+
+#[test]
+fn a_reference_that_splits_is_reported_and_the_change_goes_through() {
+    let mut path = project("4 mm", Box::new(Kernel::default()));
+    let edited = hand(&mut path, &set("t", "7.5 mm"));
+    assert!(edited.ok);
+    assert_eq!(
+        one_warning(&edited),
+        "it resolved to 1 face before this change and to 2 faces now"
+    );
+    assert_eq!(t(&path).as_deref(), Some("7.5 mm"));
+    // Compared with the last good state, which already has two pieces.
+    let edited = hand(&mut path, &set("t", "7.8 mm"));
+    assert!(edited.ok);
+    assert!(edited.warnings.is_empty(), "{:?}", edited.warnings);
+}
+
+#[test]
+fn a_reference_that_turns_or_changes_kind_is_reported() {
+    let mut path = project("4 mm", Box::new(Kernel::default()));
+    let turned = hand(&mut path, &set("t", "9 mm"));
+    assert_eq!(
+        one_warning(&turned),
+        "it faced (0, 0, 1) and faces (0, 0.0175, 0.9998) now, turned by 1 deg"
+    );
+    let curved = hand(&mut path, &set("t", "9.5 mm"));
+    assert_eq!(
+        one_warning(&curved),
+        "its kind changed from plane to cylinder"
+    );
+    let flat = hand(&mut path, &set("t", "7.5 mm"));
+    assert_eq!(
+        one_warning(&flat),
+        "it resolved to 1 face before this change and to 2 faces now; \
+         its kind changed from cylinder to plane"
+    );
+}
+
+#[test]
+fn a_call_of_a_turn_carries_the_warning_too() {
+    let mut path = project("4 mm", Box::new(Kernel::default()));
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    let staged = path.call(
+        &agent,
+        Request {
+            tool: "set_parameter",
+            input: &set("t", "7.5 mm"),
+            confirmation: None,
+            at: AT,
+        },
+        &mut log,
+    );
+    assert!(staged.ok);
+    assert_eq!(
+        one_warning(&staged),
+        "it resolved to 1 face before this change and to 2 faces now"
+    );
+}
+
+#[test]
+fn a_part_that_failed_before_has_nothing_to_compare() {
+    let mut path = project("12 mm", Box::new(Kernel::default()));
+    let mended = hand(&mut path, &set("t", "7.5 mm"));
+    assert!(mended.ok);
+    assert!(mended.warnings.is_empty(), "{:?}", mended.warnings);
+}
+
+#[test]
+fn a_crash_while_rebuilding_the_part_as_it_was_is_said() {
+    let kernel = Kernel::default();
+    kernel.crash_at.lock().unwrap().push(4.0);
+    let mut path = project("4 mm", Box::new(kernel.clone()));
+    // The new state rebuilds, so the change goes through; the old one
+    // could not be rebuilt, so nothing was compared, and the change says so.
+    let edited = hand(&mut path, &set("t", "7.5 mm"));
+    assert!(edited.ok);
+    assert_eq!(edited.warnings.len(), 1, "{:?}", edited.warnings);
+    let w = &edited.warnings[0];
+    assert_eq!(
+        (w.code.as_str(), w.part.as_deref()),
+        ("REF_CHECK_SKIPPED", Some("plate"))
+    );
+    assert!(
+        w.message.as_deref().unwrap().ends_with("the worker died"),
+        "{w:?}"
+    );
+    // The next edit compares with the kept result again.
+    let edited = hand(&mut path, &set("t", "9 mm"));
+    assert_eq!(
+        one_warning(&edited),
+        "it resolved to 2 faces before this change and to 1 face now; \
+         it faced (0, 0, 1) and faces (0, 0.0175, 0.9998) now, turned by 1 deg"
+    );
+    assert_eq!(kernel.rebuilt(), [4.0, 7.5, 9.0]);
+}
+
+#[test]
+fn an_edit_of_every_part_finds_each_part_s_last_result_kept() {
+    // More parts than the gate keeps results by default: each part needs
+    // two, the state it compares with and the new one.
+    let count = acw_tools::geometry::KEPT;
+    let kernel = Kernel::default();
+    let mut path = parts("4 mm", count, Box::new(kernel.clone()));
+    assert!(hand(&mut path, &set("t", "6 mm")).ok);
+    assert_eq!(kernel.rebuilt().len(), 2 * count);
+    // Each part's last result is kept, so only the new state is rebuilt...
+    assert!(hand(&mut path, &set("t", "5 mm")).ok);
+    assert_eq!(kernel.rebuilt().len(), 3 * count);
+    // ...and going back rebuilds nothing.
+    assert!(hand(&mut path, &set("t", "6 mm")).ok);
+    assert_eq!(kernel.rebuilt().len(), 3 * count);
+}
+
+/// The log of a project where `t` goes from 4 mm to 7.5 mm, which splits
+/// the fake kernel's reference.
+fn split_log() -> Vec<Event> {
+    let mut path = project("4 mm", Box::new(Kernel::default()));
+    let mut log = MemoryLog::default();
+    let edited = path.hand(
+        Request {
+            tool: "set_parameter",
+            input: &set("t", "7.5 mm"),
+            confirmation: None,
+            at: AT,
+        },
+        "edit",
+        1,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut log,
+        },
+    );
+    assert_eq!(moved(&edited).len(), 1);
+    log.events
+}
+
+#[test]
+fn a_replay_repeats_the_warnings_of_the_same_worker() {
+    // A replay compares each call's result, rebuild errors and REF_MOVED
+    // warnings included (F-213). The same worker build repeats them...
+    let events = split_log();
+    let mut again = project("4 mm", Box::new(Kernel::default()));
+    let replayed = again.replay(
+        &events,
+        ReplayPolicy::default(),
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    );
+    assert_eq!(replayed, Ok(()));
+    assert_eq!(t(&again).as_deref(), Some("7.5 mm"));
+    // ...and geometry that resolves the reference otherwise says where the
+    // replay parts from the log.
+    let mut elsewhere = project("4 mm", Box::new(Unchecked));
+    let diverged = elsewhere
+        .replay(
+            &events,
+            ReplayPolicy::default(),
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(diverged.index, 0);
+    assert_eq!(diverged.message, "the call's warnings differ from the log");
 }

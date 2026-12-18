@@ -14,13 +14,15 @@
 //!   [`CommandPath::step_back`] drops the last call's change (F-214).
 //! - **Undo and redo** are commands too, for any source.
 //! - **A change that breaks a part is refused** before it is committed or
-//!   staged: the [`Gate`] rebuilds the parts it touches (F-104, AD-17).
+//!   staged: the [`Gate`] rebuilds the parts it touches (F-104, AD-17). A
+//!   change that passes carries a `REF_MOVED` warning for each reference
+//!   that moved (F-106).
 
 use acw_core::{ChangeSet, Journal, Source, Transactions, transaction::Savepoint};
 use serde_json::Value;
 
 use crate::core_executor::from_core;
-use crate::envelope::Envelope;
+use crate::envelope::{Envelope, Warning};
 use crate::error::ToolError;
 use crate::geometry::{Gate, Geometry};
 use crate::log::{ActionLog, Event, redact, was_redacted};
@@ -99,8 +101,9 @@ impl CommandPath {
     /// Refuse `change` if it breaks a part: on top of the committed state
     /// for a hand edit, on top of the workspace for a call of a turn. A
     /// change that does not apply passes, so the transaction refuses it
-    /// with its own error.
-    fn gated(&mut self, staged: bool, change: &ChangeSet) -> Result<(), ToolError> {
+    /// with its own error. A change that passes comes with a warning for
+    /// each reference that moved (F-106).
+    fn gated(&mut self, staged: bool, change: &ChangeSet) -> Result<Vec<Warning>, ToolError> {
         let before = if staged {
             self.transactions.view()
         } else {
@@ -108,7 +111,7 @@ impl CommandPath {
         };
         let mut after = before.clone();
         if after.apply(change).is_err() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         self.gate.check(before, &after)
     }
@@ -195,14 +198,17 @@ impl CommandPath {
                         Ok(None) => (envelope, None),
                         Ok(Some(change)) => match self.gated(false, &change) {
                             Err(err) => (Self::failed(&id, err), None),
-                            Ok(()) => match self.transactions.edit(
+                            Ok(warnings) => match self.transactions.edit(
                                 Source::Hand,
                                 label,
                                 change,
                                 based_on,
                                 sinks.journal,
                             ) {
-                                Ok(revision) => (envelope, revision),
+                                Ok(revision) => {
+                                    envelope.warnings.extend(warnings);
+                                    (envelope, revision)
+                                }
                                 Err(err) => (Self::failed(&id, from_core(err)), None),
                             },
                         },
@@ -318,9 +324,10 @@ impl CommandPath {
             Ok(None) => return envelope,
             Err(err) => return Self::failed(&id, err),
         };
-        if let Err(err) = self.gated(true, &change) {
-            return Self::failed(&id, err);
-        }
+        let warnings = match self.gated(true, &change) {
+            Ok(warnings) => warnings,
+            Err(err) => return Self::failed(&id, err),
+        };
         let savepoint = match self.transactions.savepoint() {
             Ok(savepoint) => savepoint,
             Err(err) => return Self::failed(&id, from_core(err)),
@@ -331,6 +338,7 @@ impl CommandPath {
         if let Some(turn) = self.turn.as_mut() {
             turn.savepoints.push(savepoint);
         }
+        envelope.warnings.extend(warnings);
         envelope
     }
 

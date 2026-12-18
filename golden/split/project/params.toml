@@ -1,0 +1,9 @@
+schema_version = 1
+
+[parameters]
+bevel = "0.5 mm"
+plate_t = "6 mm"
+slot_depth = "2 mm"
+slot_l = "30 mm"
+slot_through = "45 mm"
+slot_w = "4 mm"

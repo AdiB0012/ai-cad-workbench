@@ -13,6 +13,9 @@ pub struct Warning {
     pub part: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub feature: Option<String>,
+    /// The face name the warning is about, as for an error.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
@@ -23,12 +26,28 @@ impl Warning {
             code: code.into(),
             part: None,
             feature: None,
+            reference: None,
             message: None,
         }
     }
 
     pub fn in_part(mut self, part: impl Into<String>) -> Self {
         self.part = Some(part.into());
+        self
+    }
+
+    pub fn at_feature(mut self, feature: impl Into<String>) -> Self {
+        self.feature = Some(feature.into());
+        self
+    }
+
+    pub fn at_reference(mut self, reference: impl Into<String>) -> Self {
+        self.reference = Some(reference.into());
+        self
+    }
+
+    pub fn saying(mut self, message: impl Into<String>) -> Self {
+        self.message = Some(message.into());
         self
     }
 }
