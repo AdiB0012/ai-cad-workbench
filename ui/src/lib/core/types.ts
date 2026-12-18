@@ -132,6 +132,8 @@ export interface Slices {
   chat: ChatView;
   /** Local-only mode and the connection log (F-304, NF-17). */
   privacy: PrivacyView;
+  /** Which providers have an API key in the OS keychain (F-306). */
+  keys: KeysView;
 }
 
 /** One connection the core asked for: sent, or refused by the guard. */
@@ -156,6 +158,20 @@ export interface PrivacyView {
   dropped: number;
   /** Why the app's settings file could not be read or written. */
   settings_error: string | null;
+}
+
+/** One provider's API key: never the key, only whether the keychain holds one. */
+export interface KeyView {
+  provider: string;
+  /** `null` while that is not known, such as when the keychain did not answer. */
+  saved: boolean | null;
+}
+
+/** The keys slice (F-306). */
+export interface KeysView {
+  providers: KeyView[];
+  /** Why the keychain did not answer the last time it was asked, until it does. */
+  error: Failure | null;
 }
 
 /** An image attached to a message: the window shows its name, not its pixels. */
@@ -298,6 +314,10 @@ export interface Commands {
   chat_detach_image: { args: { id: number }; result: Applied };
   /** Turns local-only mode on or off; the core keeps it in the app's settings (F-304). */
   privacy_set_local_only: { args: { on: boolean }; result: Applied };
+  /** Saves a provider's API key in the OS keychain; the window learns only that it is there (F-306). */
+  keys_save: { args: { provider: string; key: string }; result: Applied };
+  /** Removes a provider's API key from the OS keychain (F-306). */
+  keys_remove: { args: { provider: string }; result: Applied };
 }
 
 /** The commands that change what the window shows; each answers with {@link Applied}. */
@@ -314,7 +334,9 @@ export type ChangeCommand =
   | 'chat_stop'
   | 'chat_attach_image'
   | 'chat_detach_image'
-  | 'privacy_set_local_only';
+  | 'privacy_set_local_only'
+  | 'keys_save'
+  | 'keys_remove';
 
 export type CommandName = keyof Commands;
 

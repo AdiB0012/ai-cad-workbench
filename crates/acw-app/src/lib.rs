@@ -10,6 +10,7 @@ pub mod clock;
 pub mod commands;
 mod error;
 pub mod geometry;
+pub mod keys;
 pub mod mesh;
 pub mod privacy;
 pub mod selection;
@@ -142,6 +143,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::chat_attach_image,
             commands::chat_detach_image,
             commands::privacy_set_local_only,
+            commands::keys_save,
+            commands::keys_remove,
         ])
         .setup(move |app| {
             if let Some((clock, timeout)) = watchdog {
@@ -151,6 +154,9 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             autosave_in_background(app.handle().clone(), saver);
             // F-304: every request goes through the guard, from the start.
             networker.start_net(app.handle(), app.path().app_config_dir().ok());
+            // F-306: API keys live in the OS keychain. Which providers have
+            // one is asked off the main thread: the keychain may wait.
+            networker.start_keys(app.handle(), acw_net::Keychain::system());
             // Without the worker, parameters still change; parts do not
             // (F-104).
             match geometry::start(app.handle()) {

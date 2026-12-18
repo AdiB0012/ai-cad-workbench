@@ -1,0 +1,416 @@
+//! API keys in the OS keychain, and nowhere else (F-306, NF-13, AD-21).
+//!
+//! A key is saved, read and removed through the system's own store:
+//! Windows Credential Manager on Windows, and the Secret Service (GNOME
+//! Keyring, KWallet) on Linux. macOS follows in R2. There is no fallback
+//! to a file: on a system without a keychain, saving a key fails and says
+//! why.
+//!
+//! A key is read at the moment of use (docs/architecture.md, "Security and
+//! privacy"); nothing here keeps a copy. A [`Secret`] never prints its
+//! value, and no [`NetError`] carries one.
+//!
+//! Every call may wait on the keychain, which can ask the user to unlock
+//! it. Call it from a blocking thread, never from the async runtime.
+
+use std::fmt;
+use std::sync::Arc;
+
+use zeroize::Zeroizing;
+
+use crate::NetError;
+
+/// The service name the app's keys are filed under in the keychain.
+pub const SERVICE: &str = "AI CAD Workbench";
+
+/// The most characters a key may have. Windows Credential Manager holds
+/// 2560 bytes of UTF-16, and provider keys are far shorter.
+pub const MAX_KEY_CHARS: usize = 1024;
+
+/// The most characters a provider's name may have.
+const MAX_PROVIDER_CHARS: usize = 64;
+
+/// An API key. Its value never shows in `Debug` output, and its memory is
+/// wiped when it is dropped.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(Zeroizing<String>);
+
+impl Secret {
+    /// A key as the user typed or pasted it. Surrounding whitespace, such
+    /// as the line break a paste brings, is taken off. A key is 1 to
+    /// [`MAX_KEY_CHARS`] visible ASCII characters, without spaces.
+    pub fn new(text: &str) -> Result<Self, NetError> {
+        let key = text.trim();
+        if key.is_empty() {
+            return Err(NetError::KeyInvalid("the key is empty".into()));
+        }
+        if key.chars().count() > MAX_KEY_CHARS {
+            return Err(NetError::KeyInvalid(format!(
+                "a key has {MAX_KEY_CHARS} characters at most"
+            )));
+        }
+        if !key.chars().all(|c| c.is_ascii_graphic()) {
+            return Err(NetError::KeyInvalid(
+                "a key holds visible ASCII characters only, without spaces".into(),
+            ));
+        }
+        Ok(Self(Zeroizing::new(key.to_string())))
+    }
+
+    /// As [`Secret::new`], and wipes `text` once it is read: for a key
+    /// that came in from the window.
+    pub fn take(text: String) -> Result<Self, NetError> {
+        let text = Zeroizing::new(text);
+        Self::new(&text)
+    }
+
+    /// The key itself, to put into a request header at the moment of use.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret([redacted])")
+    }
+}
+
+/// Where keys are kept: the OS keychain, or memory in tests. An account
+/// names one key; [`Keychain`] checks it before a store sees it.
+pub trait KeyStore: Send + Sync {
+    fn set(&self, account: &str, key: &Secret) -> Result<(), NetError>;
+    /// The key, or `None` when none is saved.
+    fn get(&self, account: &str) -> Result<Option<Secret>, NetError>;
+    /// Whether a key is saved, without reading it.
+    fn has(&self, account: &str) -> Result<bool, NetError>;
+    /// Removes the key. Removing a key that is not there is no error.
+    fn delete(&self, account: &str) -> Result<(), NetError>;
+}
+
+/// The API keys of the model providers, one per provider (F-306).
+#[derive(Clone)]
+pub struct Keychain {
+    store: Arc<dyn KeyStore>,
+}
+
+impl fmt::Debug for Keychain {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Keychain")
+    }
+}
+
+impl Keychain {
+    /// The system's keychain. Nothing is opened until the first call, so
+    /// a keychain that starts later in the session still works.
+    pub fn system() -> Self {
+        Self::with_store(Arc::new(SystemStore))
+    }
+
+    /// Keys kept in `store`.
+    pub fn with_store(store: Arc<dyn KeyStore>) -> Self {
+        Self { store }
+    }
+
+    /// Saves `key` as the provider's key, in place of any it had.
+    pub fn save(&self, provider: &str, key: &Secret) -> Result<(), NetError> {
+        self.store.set(&account(provider)?, key)
+    }
+
+    /// The provider's key, read now, or `None` when none is saved.
+    pub fn read(&self, provider: &str) -> Result<Option<Secret>, NetError> {
+        self.store.get(&account(provider)?)
+    }
+
+    /// Whether the provider has a key, without reading it.
+    pub fn has(&self, provider: &str) -> Result<bool, NetError> {
+        self.store.has(&account(provider)?)
+    }
+
+    /// Removes the provider's key, if it has one.
+    pub fn remove(&self, provider: &str) -> Result<(), NetError> {
+        self.store.delete(&account(provider)?)
+    }
+}
+
+/// The keychain account of a provider's key. A provider's name is 1 to 64
+/// characters of a-z, 0-9 and `_`, starting with a letter.
+fn account(provider: &str) -> Result<String, NetError> {
+    let ok = provider.len() <= MAX_PROVIDER_CHARS
+        && provider.starts_with(|c: char| c.is_ascii_lowercase())
+        && provider
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    if ok {
+        Ok(format!("api-key/{provider}"))
+    } else {
+        Err(NetError::KeyInvalid(format!(
+            "\"{provider}\" is not a provider's name"
+        )))
+    }
+}
+
+/// The OS keychain, through keyring-core and the system's store crate.
+struct SystemStore;
+
+impl SystemStore {
+    fn entry(account: &str) -> Result<keyring_core::Entry, NetError> {
+        let store = system_store()?;
+        keyring_core::Entry::new_in_store(&store, SERVICE, account).map_err(from_keyring)
+    }
+}
+
+impl KeyStore for SystemStore {
+    fn set(&self, account: &str, key: &Secret) -> Result<(), NetError> {
+        Self::entry(account)?
+            .set_password(key.expose())
+            .map_err(from_keyring)
+    }
+
+    fn get(&self, account: &str) -> Result<Option<Secret>, NetError> {
+        match Self::entry(account)?.get_password() {
+            Ok(text) => {
+                let text = Zeroizing::new(text);
+                Secret::new(&text).map(Some).map_err(|_| {
+                    NetError::KeychainFailed(
+                        "the saved key has the wrong shape; save it again".into(),
+                    )
+                })
+            }
+            Err(keyring_core::Error::NoEntry) => Ok(None),
+            Err(err) => Err(from_keyring(err)),
+        }
+    }
+
+    fn has(&self, account: &str) -> Result<bool, NetError> {
+        match Self::entry(account)?.get_credential() {
+            Ok(_) => Ok(true),
+            Err(keyring_core::Error::NoEntry) => Ok(false),
+            Err(err) => Err(from_keyring(err)),
+        }
+    }
+
+    fn delete(&self, account: &str) -> Result<(), NetError> {
+        match Self::entry(account)?.delete_credential() {
+            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+            Err(err) => Err(from_keyring(err)),
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn system_store() -> Result<Arc<keyring_core::CredentialStore>, NetError> {
+    let store: Arc<keyring_core::CredentialStore> =
+        windows_native_keyring_store::Store::new().map_err(unavailable)?;
+    Ok(store)
+}
+
+#[cfg(target_os = "linux")]
+fn system_store() -> Result<Arc<keyring_core::CredentialStore>, NetError> {
+    let store: Arc<keyring_core::CredentialStore> =
+        zbus_secret_service_keyring_store::Store::new().map_err(unavailable)?;
+    Ok(store)
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+fn system_store() -> Result<Arc<keyring_core::CredentialStore>, NetError> {
+    Err(NetError::KeychainUnavailable(
+        "this system's keychain is not supported yet".into(),
+    ))
+}
+
+/// A store that could not be opened: the system offers no keychain.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn unavailable(err: keyring_core::Error) -> NetError {
+    match from_keyring(err) {
+        NetError::KeychainFailed(detail) => NetError::KeychainUnavailable(detail),
+        other => other,
+    }
+}
+
+/// The keychain's error, without the bytes some variants carry: those can
+/// be a key.
+fn from_keyring(err: keyring_core::Error) -> NetError {
+    use keyring_core::Error as E;
+    match err {
+        E::NoStorageAccess(e) => NetError::KeychainLocked(e.to_string()),
+        E::PlatformFailure(e) => NetError::KeychainFailed(e.to_string()),
+        E::NoEntry => NetError::KeychainFailed("no key is saved".into()),
+        E::BadEncoding(_) | E::BadDataFormat(..) => {
+            NetError::KeychainFailed("the saved key cannot be read; save it again".into())
+        }
+        E::BadStoreFormat(d) => NetError::KeychainFailed(d),
+        E::TooLong(name, limit) => NetError::KeyInvalid(format!(
+            "the keychain takes at most {limit} characters for the {name}"
+        )),
+        E::Invalid(name, why) => NetError::KeyInvalid(format!("{name} {why}")),
+        E::Ambiguous(_) => NetError::KeychainFailed(
+            "the keychain holds more than one key for this provider".into(),
+        ),
+        E::NoDefaultStore | E::NotSupportedByStore(_) => {
+            NetError::KeychainUnavailable("the keychain cannot do this".into())
+        }
+        _ => NetError::KeychainFailed("the keychain answered with an unknown error".into()),
+    }
+}
+
+/// Keys in memory, for tests: the same rules as the keychain, without one.
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
+    use std::collections::BTreeMap;
+    use std::sync::{Mutex, PoisonError};
+
+    use super::{KeyStore, NetError, Secret};
+
+    /// Keys in memory. `fail` makes every call fail with that error.
+    #[derive(Default)]
+    pub struct MemoryStore {
+        keys: Mutex<BTreeMap<String, Secret>>,
+        fail: Mutex<Option<NetError>>,
+    }
+
+    impl MemoryStore {
+        /// Every call from now on fails with `err`, or works again.
+        pub fn fail_with(&self, err: Option<NetError>) {
+            *self.fail.lock().unwrap_or_else(PoisonError::into_inner) = err;
+        }
+
+        fn check(&self) -> Result<(), NetError> {
+            match &*self.fail.lock().unwrap_or_else(PoisonError::into_inner) {
+                Some(err) => Err(err.clone()),
+                None => Ok(()),
+            }
+        }
+
+        fn keys(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Secret>> {
+            self.keys.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+    }
+
+    impl KeyStore for MemoryStore {
+        fn set(&self, account: &str, key: &Secret) -> Result<(), NetError> {
+            self.check()?;
+            self.keys().insert(account.into(), key.clone());
+            Ok(())
+        }
+
+        fn get(&self, account: &str) -> Result<Option<Secret>, NetError> {
+            self.check()?;
+            Ok(self.keys().get(account).cloned())
+        }
+
+        fn has(&self, account: &str) -> Result<bool, NetError> {
+            self.check()?;
+            Ok(self.keys().contains_key(account))
+        }
+
+        fn delete(&self, account: &str) -> Result<(), NetError> {
+            self.check()?;
+            self.keys().remove(account);
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::MemoryStore;
+    use super::*;
+
+    const KEY: &str = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
+
+    #[test]
+    fn a_key_is_saved_read_and_removed_per_provider() {
+        let keys = Keychain::with_store(Arc::new(MemoryStore::default()));
+        assert_eq!(keys.read("anthropic").unwrap(), None);
+        assert!(!keys.has("anthropic").unwrap());
+        keys.save("anthropic", &Secret::new(KEY).unwrap()).unwrap();
+        assert!(keys.has("anthropic").unwrap());
+        assert!(!keys.has("openai_compatible").unwrap());
+        assert_eq!(keys.read("anthropic").unwrap().unwrap().expose(), KEY);
+        keys.save("anthropic", &Secret::new("sk-other").unwrap())
+            .unwrap();
+        assert_eq!(
+            keys.read("anthropic").unwrap().unwrap().expose(),
+            "sk-other"
+        );
+        keys.remove("anthropic").unwrap();
+        keys.remove("anthropic").unwrap();
+        assert_eq!(keys.read("anthropic").unwrap(), None);
+    }
+
+    #[test]
+    fn a_pasted_key_loses_its_line_break_and_a_bad_one_is_refused() {
+        assert_eq!(Secret::new(&format!("  {KEY}\n")).unwrap().expose(), KEY);
+        for bad in [
+            "",
+            " \n",
+            "sk ant",
+            "sk-\u{e4}",
+            &"k".repeat(MAX_KEY_CHARS + 1),
+        ] {
+            let err = Secret::new(bad).unwrap_err();
+            assert_eq!(err.code(), "key_invalid", "{bad:?}");
+        }
+        assert!(Secret::new(&"k".repeat(MAX_KEY_CHARS)).is_ok());
+    }
+
+    #[test]
+    fn a_provider_name_has_one_shape() {
+        let keys = Keychain::with_store(Arc::new(MemoryStore::default()));
+        let key = Secret::new(KEY).unwrap();
+        for bad in ["", "Anthropic", "1st", "open-ai", "a/b", &"a".repeat(65)] {
+            assert_eq!(
+                keys.save(bad, &key).unwrap_err().code(),
+                "key_invalid",
+                "{bad}"
+            );
+            assert_eq!(keys.read(bad).unwrap_err().code(), "key_invalid", "{bad}");
+        }
+        assert!(keys.save(&"a".repeat(64), &key).is_ok());
+        assert_eq!(
+            account("openai_compatible").unwrap(),
+            "api-key/openai_compatible"
+        );
+    }
+
+    #[test]
+    fn no_secret_shows_in_debug_output_or_in_an_error() {
+        let key = Secret::new(KEY).unwrap();
+        assert_eq!(format!("{key:?}"), "Secret([redacted])");
+        assert!(!format!("{:?}", Some(key)).contains(KEY));
+        // The keychain's own errors can carry the bytes of a key.
+        let errors = [
+            keyring_core::Error::BadEncoding(KEY.as_bytes().to_vec()),
+            keyring_core::Error::BadDataFormat(
+                KEY.as_bytes().to_vec(),
+                Box::new(std::io::Error::other("bad")),
+            ),
+        ];
+        for err in errors {
+            let err = from_keyring(err);
+            assert!(!err.to_string().contains(KEY));
+            assert!(!format!("{err:?}").contains(KEY));
+        }
+        let shape = Secret::new("not ascii \u{e4}").unwrap_err();
+        assert!(!shape.to_string().contains("\u{e4}"));
+    }
+
+    #[test]
+    fn a_locked_or_missing_keychain_says_so() {
+        let locked = from_keyring(keyring_core::Error::NoStorageAccess(Box::new(
+            std::io::Error::other("locked"),
+        )));
+        assert_eq!(locked.code(), "keychain_locked");
+        let store = Arc::new(MemoryStore::default());
+        store.fail_with(Some(NetError::KeychainUnavailable(
+            "no Secret Service".into(),
+        )));
+        let keys = Keychain::with_store(store);
+        let err = keys
+            .save("anthropic", &Secret::new(KEY).unwrap())
+            .unwrap_err();
+        assert_eq!(err.code(), "keychain_unavailable");
+        assert_eq!(err.to_string(), "no keychain: no Secret Service");
+    }
+}

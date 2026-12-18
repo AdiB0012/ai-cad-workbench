@@ -9,6 +9,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Keys in memory, for the tests of the crates above.
+testing = []
+
 [dependencies]
 # HTTPS for models (owner decision on ACW-45, AD-20): rustls with the
 # aws-lc-rs provider, for its post-quantum key exchange; no native-tls and no
@@ -23,6 +27,21 @@ url = "2.5"
 # Already in the tree through acw-workers and Tauri; name lookups for the
 # local-only resolver.
 tokio = { version = "1.54.2", features = ["macros", "net", "sync"] }
+# F-306, AD-21: the OS keychain. keyring-core is the common API; each
+# system's store is its own crate.
+keyring-core = "1.1.0"
+# Already in the tree through rustls; wipes a key's memory when it is
+# dropped.
+zeroize = "1.9.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# Windows Credential Manager.
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The Secret Service (GNOME Keyring, KWallet) over D-Bus, in Rust alone:
+# zbus needs no libdbus, and the session's encryption uses RustCrypto.
+zbus-secret-service-keyring-store = { version = "1.0.1", features = ["rt-tokio-crypto-rust"] }
 
 [dev-dependencies]
 tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }

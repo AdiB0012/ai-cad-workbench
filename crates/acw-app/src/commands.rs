@@ -140,6 +140,51 @@ impl Default for Bench {
 }
 
 impl Bench {
+    /// Sets up the keychain the providers' keys live in, and asks it on a
+    /// blocking thread which providers have one (F-306). Until it answers,
+    /// the window shows that as unknown.
+    pub fn start_keys<R: Runtime>(&self, app: &AppHandle<R>, keychain: acw_net::Keychain) {
+        let bench = self.clone();
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let status = crate::keys::KeyStatus::read(&keychain);
+            let _ = bench.change(&app, move |wb, _| {
+                wb.set_keychain(keychain, status);
+                Ok(())
+            });
+        });
+    }
+
+    /// Runs `op` on the keychain for `provider`, then sends the window
+    /// whether the provider now has a key, or why the keychain failed
+    /// (F-306). The keychain is asked outside the workbench's lock, since
+    /// it may wait on the user.
+    pub fn keys_change<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        provider: &str,
+        op: impl FnOnce(&acw_net::Keychain, &str) -> Result<bool, acw_net::NetError>,
+    ) -> Result<Applied, Failure> {
+        let keychain = self.read(Workbench::keychain).ok_or_else(|| {
+            Failure::new(
+                "keychain_unavailable",
+                "no keychain: the app has not reached it yet",
+            )
+        })?;
+        let answer = op(&keychain, provider).map_err(|err| crate::keys::failure(&err));
+        let applied = self.change(app, |wb, _| {
+            wb.key_answered(provider, &answer);
+            Ok(())
+        })?;
+        answer.map(|_| applied)
+    }
+
+    /// The keychain, to read a provider's key at the moment of use
+    /// (F-306). Call it off the async runtime.
+    pub fn keychain(&self) -> Option<acw_net::Keychain> {
+        self.read(Workbench::keychain)
+    }
+
     /// The model the assistant talks to (F-300). The app connects it before
     /// the window starts, so the window's first snapshot names it; no window
     /// listens for the patch yet.
@@ -783,6 +828,53 @@ pub async fn privacy_set_local_only<R: Runtime>(
     on: bool,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| wb.set_local_only(on)).await
+}
+
+/// Saves `key` as `provider`'s API key in the OS keychain, in place of any
+/// it had (F-306). The key goes to the keychain and nowhere else: the
+/// window learns only that one is saved. The keychain may wait on the
+/// user, so it is asked outside the command queue.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn keys_save<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    provider: String,
+    key: String,
+) -> Result<Applied, Failure> {
+    let secret = acw_net::Secret::take(key).map_err(|err| crate::keys::failure(&err))?;
+    keys_change(app, bench, provider, move |keychain, provider| {
+        keychain.save(provider, &secret).map(|()| true)
+    })
+    .await
+}
+
+/// Removes `provider`'s API key from the OS keychain, if it has one
+/// (F-306).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn keys_remove<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    provider: String,
+) -> Result<Applied, Failure> {
+    keys_change(app, bench, provider, |keychain, provider| {
+        keychain.remove(provider).map(|()| false)
+    })
+    .await
+}
+
+/// Runs `op` on the keychain for `provider` on a blocking thread, then
+/// sends the window what changed. `op` answers whether a key is saved.
+async fn keys_change<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    provider: String,
+    op: impl FnOnce(&acw_net::Keychain, &str) -> Result<bool, acw_net::NetError> + Send + 'static,
+) -> Result<Applied, Failure> {
+    crate::keys::known(&provider)?;
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || bench.keys_change(&app, &provider, op))
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?
 }
 
 /// Prints one JSON line. A Windows GUI build may have no standard output;

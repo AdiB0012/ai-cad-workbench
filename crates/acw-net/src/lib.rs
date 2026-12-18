@@ -13,6 +13,8 @@
 //!
 //! HTTPS uses rustls with the aws-lc-rs provider (AD-20), and the system's
 //! trust store checks certificates.
+//!
+//! API keys live in the OS keychain, reached through [`Keychain`] (F-306).
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -24,6 +26,10 @@ use reqwest::header::HeaderMap;
 use reqwest::{Client, Request, Response, StatusCode, Url, redirect};
 use rustls::NamedGroup;
 use tokio::sync::watch;
+
+pub mod keychain;
+
+pub use keychain::{Keychain, Secret};
 
 /// How many connections the log keeps. Older ones are dropped and counted,
 /// so a long session cannot grow the log, or each update of it, without
@@ -60,6 +66,15 @@ pub enum NetError {
     Failed(String),
     /// The HTTP client could not be built.
     Client(String),
+    /// The system has no keychain the app can use, or it does not answer,
+    /// such as a Linux session without a Secret Service (F-306).
+    KeychainUnavailable(String),
+    /// The keychain is locked, or the user refused the app access.
+    KeychainLocked(String),
+    /// A provider's name or an API key has the wrong shape.
+    KeyInvalid(String),
+    /// The keychain answered with an error.
+    KeychainFailed(String),
 }
 
 impl NetError {
@@ -70,6 +85,10 @@ impl NetError {
             Self::BadUrl(_) => "bad_url",
             Self::Failed(_) => "network",
             Self::Client(_) => "network_client",
+            Self::KeychainUnavailable(_) => "keychain_unavailable",
+            Self::KeychainLocked(_) => "keychain_locked",
+            Self::KeyInvalid(_) => "key_invalid",
+            Self::KeychainFailed(_) => "keychain_failed",
         }
     }
 }
@@ -83,6 +102,10 @@ impl fmt::Display for NetError {
             Self::BadUrl(url) => write!(f, "{url} is not an http or https address with a host"),
             Self::Failed(detail) => write!(f, "the request failed: {detail}"),
             Self::Client(detail) => write!(f, "the network client could not start: {detail}"),
+            Self::KeychainUnavailable(detail) => write!(f, "no keychain: {detail}"),
+            Self::KeychainLocked(detail) => write!(f, "the keychain is locked: {detail}"),
+            Self::KeyInvalid(detail) => write!(f, "{detail}"),
+            Self::KeychainFailed(detail) => write!(f, "the keychain failed: {detail}"),
         }
     }
 }

@@ -3,9 +3,14 @@
   // providers; printers and calibration; materials; the component library;
   // privacy with the local-only switch and the connection log. Each section
   // fills in with its own feature; until then it says what is missing.
+  // F-306: the AI providers section saves each provider's API key in the OS
+  // keychain. A key goes to the core once and is not kept here; the window
+  // only learns whether the keychain holds one.
   import { getContext } from 'svelte';
+  import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { LOCALES, t } from '../lib/i18n/index.svelte';
+  import { KEY_PROVIDERS, providerName } from '../lib/project-actions';
+  import { failureMessage, LOCALES, t, type MessageKey } from '../lib/i18n/index.svelte';
   import { SETTINGS_SECTIONS, THEMES, type View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
@@ -13,7 +18,53 @@
 
   const view = getContext<View>('view');
   const core = getContext<CoreState>('core');
+  const actions = getContext<Actions>('actions');
   const section = $derived(view.settingsSection);
+
+  /** What the user typed into each provider's key field, until it is saved. */
+  let typed = $state<Record<string, string>>({});
+  let saving = $state<string | null>(null);
+
+  async function save(provider: string): Promise<void> {
+    const key = typed[provider] ?? '';
+    saving = provider;
+    try {
+      // The field empties either way: a key never waits in the window.
+      typed[provider] = '';
+      await core.saveKey(provider, key);
+    } finally {
+      saving = null;
+    }
+  }
+
+  // Each provider's key has its own Save action (NF-20). It needs the
+  // field, so it lives here; Remove is registered with the app's actions.
+  $effect.pre(() => {
+    const removes = KEY_PROVIDERS.map((provider) =>
+      actions.register({
+        id: `keys.save.${provider}`,
+        label: () => 'keys.save',
+        title: () => 'keys.saveTitle',
+        params: () => ({ provider: t(providerName(provider)) }),
+        palette: false,
+        enabled: () => saving === null && (typed[provider] ?? '').trim() !== '',
+        run: () => void save(provider),
+      }),
+    );
+    return () => removes.forEach((remove) => remove());
+  });
+
+  function status(saved: boolean | null): MessageKey {
+    if (saved === null) return 'keys.unknown';
+    return saved ? 'keys.saved' : 'keys.none';
+  }
+
+  function onkeydown(event: KeyboardEvent, provider: string): void {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      actions.run(`keys.save.${provider}`);
+    }
+  }
 </script>
 
 <Modal labelledby="settings-title" onclose={() => view.closeDialog()} class="settings">
@@ -47,6 +98,32 @@
               {/each}
             </div>
           </div>
+        {:else if section === 'providers'}
+          <p class="empty">{t('settings.providers.empty')}</p>
+          <h4 id="settings-keys">{t('keys.title')}</h4>
+          <p class="note">{t('keys.where')}</p>
+          {#if core.keys.error}
+            <p class="bad" role="alert">{failureMessage(core.keys.error.code)}</p>
+          {/if}
+          <ul class="keys" aria-labelledby="settings-keys">
+            {#each core.keys.providers.filter((k) => KEY_PROVIDERS.some((p) => p === k.provider)) as k (k.provider)}
+              <li>
+                <span class="name">{t(providerName(k.provider))}</span>
+                <span class={k.saved === null ? 'state bad' : 'state'}>{t(status(k.saved))}</span>
+                <input
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  aria-label={t('keys.field', { provider: t(providerName(k.provider)) })}
+                  placeholder={t('keys.placeholder')}
+                  bind:value={typed[k.provider]}
+                  onkeydown={(event) => onkeydown(event, k.provider)}
+                />
+                <ActionButton id={`keys.save.${k.provider}`} variant="text" />
+                <ActionButton id={`keys.remove.${k.provider}`} variant="text" />
+              </li>
+            {/each}
+          </ul>
         {:else if section === 'privacy'}
           <div class="choice" role="group" aria-labelledby="settings-local-only">
             <span id="settings-local-only">{t('privacy.localOnlyTitle')}</span>
@@ -201,6 +278,35 @@
   }
   .bad {
     color: var(--bad);
+  }
+  .keys {
+    list-style: none;
+    margin: 8px 0;
+    padding: 0;
+  }
+  .keys li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--divider);
+  }
+  .keys .name {
+    width: 150px;
+    flex: none;
+  }
+  .keys .state {
+    width: 130px;
+    flex: none;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .keys .state.bad {
+    color: var(--bad);
+  }
+  .keys input {
+    flex: 1;
+    min-width: 0;
   }
   .note {
     margin: 0;

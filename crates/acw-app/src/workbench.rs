@@ -19,12 +19,13 @@ use std::sync::Arc;
 use acw_store::{Opened, Opening, Project, Recovery, Session};
 
 use crate::chat::{ChatView, to_agent};
+use crate::keys::{KeyStatus, KeysView};
 use crate::privacy::PrivacyView;
 use crate::selection::{Selected, Target};
 use crate::settings::AppSettings;
 use acw_agent::{Conversation, Outcome};
 use acw_gateway::{ChatRequest, Provider};
-use acw_net::Net;
+use acw_net::{Keychain, Net};
 use acw_tools::spec::Effect;
 use acw_tools::{
     Actor, CommandPath, CoreExecutor, Envelope, FileActionLog, Geometry, NoWorker, Registry,
@@ -52,6 +53,8 @@ pub struct Slices {
     pub chat: ChatView,
     /// Local-only mode and the connection log (F-304, NF-17).
     pub privacy: PrivacyView,
+    /// Which providers have an API key in the OS keychain (F-306).
+    pub keys: KeysView,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -428,6 +431,10 @@ pub struct Workbench {
     settings: AppSettings,
     /// Why the settings file could not be read or written.
     settings_error: Option<String>,
+    /// The OS keychain, once the app has set it up (F-306).
+    keychain: Option<Keychain>,
+    /// Which providers have a key there. Never a key itself.
+    keys: KeyStatus,
 }
 
 /// A reply to stream: what [`Workbench::chat_send`] answers.
@@ -463,6 +470,8 @@ impl Workbench {
             settings_folder: None,
             settings: AppSettings::default(),
             settings_error: None,
+            keychain: None,
+            keys: KeyStatus::default(),
         }
     }
 
@@ -511,6 +520,26 @@ impl Workbench {
         }
         self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
         saved
+    }
+
+    /// The keychain the providers' keys live in, and which providers have
+    /// one (F-306).
+    pub fn set_keychain(&mut self, keychain: Keychain, status: KeyStatus) {
+        self.keychain = Some(keychain);
+        self.keys = status;
+    }
+
+    /// The keychain, for a save, a removal or a read at the moment of use
+    /// (F-306). Call it off the workbench's lock: the keychain may wait on
+    /// the user.
+    pub fn keychain(&self) -> Option<Keychain> {
+        self.keychain.clone()
+    }
+
+    /// Takes in what the keychain answered to a save or a removal of
+    /// `provider`'s key: whether it now holds one, or why it failed.
+    pub fn key_answered(&mut self, provider: &str, answer: &Result<bool, Failure>) {
+        self.keys.answered(provider, answer);
     }
 
     /// The model the assistant talks to, or none (F-300).
@@ -891,6 +920,7 @@ impl Workbench {
             self.settings.local_only,
             self.settings_error.as_deref(),
         );
+        slices.keys = crate::keys::view(&self.keys);
         slices
     }
 
@@ -946,6 +976,7 @@ impl Workbench {
                     recovery: None,
                     chat: ChatView::default(),
                     privacy: PrivacyView::default(),
+                    keys: KeysView::default(),
                 }
             }
         }

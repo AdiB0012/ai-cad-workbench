@@ -15,6 +15,7 @@ import type {
   ParameterView,
   PartMesh,
   PrivacyView,
+  KeysView,
   PartView,
   Patch,
   Piece,
@@ -64,6 +65,8 @@ export class CoreState {
   chat = $state<ChatView>({ model: null, messages: [], draft: [], turn: null });
   /** Local-only mode and the connection log (F-304, NF-17): the core's privacy slice. */
   privacy = $state<PrivacyView>({ local_only: false, connections: [], dropped: 0, settings_error: null });
+  /** Which providers have an API key in the OS keychain (F-306): the core's keys slice. */
+  keys = $state<KeysView>({ providers: [], error: null });
   /**
    * The pieces of the reply under way that came after the chat slice, as
    * `agent:stream` events (F-309). A piece that skips one stops it: the
@@ -202,6 +205,7 @@ export class CoreState {
     if (set.selection !== undefined) this.selectedRefs = set.selection;
     if (set.chat !== undefined) this.chat = set.chat;
     if (set.privacy !== undefined) this.privacy = set.privacy;
+    if (set.keys !== undefined) this.keys = set.keys;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -385,6 +389,16 @@ export class CoreState {
   /** Turns local-only mode on or off (F-304). */
   setLocalOnly(on: boolean): Promise<boolean> {
     return this.run('privacy_set_local_only', { on });
+  }
+
+  /** Saves a provider's API key in the OS keychain (F-306). The key goes to the core and is not kept here. */
+  saveKey(provider: string, key: string): Promise<boolean> {
+    return this.run('keys_save', { provider, key });
+  }
+
+  /** Removes a provider's API key from the OS keychain (F-306). */
+  removeKey(provider: string): Promise<boolean> {
+    return this.run('keys_remove', { provider });
   }
 
   /**
