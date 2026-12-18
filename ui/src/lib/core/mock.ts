@@ -1,6 +1,8 @@
 import type {
   AppInfo,
   Applied,
+  ChatImage,
+  ChatMessage,
   CommandName,
   Commands,
   Core,
@@ -14,6 +16,7 @@ import type {
   ParameterView,
   PartView,
   Patch,
+  Piece,
   RecoveryView,
   SliceName,
   Slices,
@@ -239,7 +242,38 @@ export interface MockCore extends Core {
   dropPatches(count: number): void;
   /** Makes the open project's autosave fail with `failure`, or work again with `null`. */
   failSaves(failure: Failure | null): void;
+  /** Connects the model the assistant talks to, or none with `null` (F-300). */
+  connectModel(model: string | null): void;
+  /** The next reply: its pieces, then how it ends. Without a script, a reply repeats the message. */
+  scriptReply(script: MockReply): void;
+  /** The image the next image picker returns; `null` cancels it. */
+  pickImage(image: MockImage | null): void;
 }
+
+/** A scripted reply of the mocked model. */
+export interface MockReply {
+  pieces: string[];
+  /** Default `done`. `hang` waits until the reply is stopped. */
+  end?: 'done' | 'cut_off' | 'hang' | { fail: Failure };
+}
+
+/** A file the mocked image picker returns. */
+export interface MockImage {
+  name: string;
+  /** What the file's bytes are, as the core would tell from them; `null` for no image. */
+  media_type: string | null;
+  bytes: number;
+}
+
+/** The name of the model the mocked core starts with. */
+export const MOCK_MODEL = 'Mock model';
+
+/** How long the mocked model takes for each piece of a reply. */
+const PIECE_MS = 30;
+
+/** The core's limits on images (`acw-agent`). */
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_IMAGES = 4;
 
 export const MOCK_APP_INFO: AppInfo = {
   name: 'AI CAD Workbench',
@@ -343,6 +377,7 @@ function emptySlices(): Slices {
     recovery: null,
     meshes: [],
     selection: [],
+    chat: { model: null, messages: [], draft: [], turn: null },
   };
 }
 
@@ -361,6 +396,7 @@ export function createMockCore(
   info: AppInfo = MOCK_APP_INFO,
   now: () => number = () => 0,
   projects: Record<string, MockProject> = mockProjects(),
+  connected: string | null = null,
 ): MockCore {
   const calls: MockCall[] = [];
   const handlers = new Set<(patch: Patch) => void>();
@@ -386,12 +422,75 @@ export function createMockCore(
   const meshFiles = new Map<string, ArrayBuffer>();
   /** Each part's box, as the meshes show it, for `measure`. */
   const boxes = new Map<string, MockBox>();
+  const pieceHandlers = new Set<(piece: Piece) => void>();
+  let model: string | null = connected;
+  const scripts: MockReply[] = [];
+  let nextImage: MockImage | null = null;
+  /** Ids of messages and images; a new conversation goes on counting. */
+  let chatIds = 1;
+  /** The reply under way. */
+  let replying: { turn: number; said: string; timers: ReturnType<typeof setTimeout>[] } | null = null;
+
+  /** Stops the reply under way without ending it: its conversation is gone. */
+  function dropReply(): void {
+    for (const timer of replying?.timers ?? []) clearTimeout(timer);
+    replying = null;
+  }
+
+  /** Ends the reply `turn` with what it said. */
+  function endReply(turn: number, state: ChatMessage['state'], error: Failure | null = null): void {
+    if (replying?.turn !== turn) return;
+    const said = replying.said;
+    dropReply();
+    changeChat((chat) => ({
+      ...chat,
+      turn: null,
+      messages: chat.messages.map((m) => (m.id === turn ? { ...m, text: said, state, error } : m)),
+    }));
+    publish();
+  }
+
+  function changeChat(change: (chat: Slices['chat']) => Slices['chat']): void {
+    state.chat = change(state.chat);
+  }
+
+  /** Streams the reply `turn` piece by piece, as the core sends `agent:stream`. */
+  function streamReply(turn: number, script: MockReply): void {
+    replying = { turn, said: '', timers: [] };
+    const reply = replying;
+    script.pieces.forEach((text, seq) => {
+      reply.timers.push(
+        setTimeout(
+          () => {
+            reply.said += text;
+            for (const handler of pieceHandlers) handler({ turn, seq, text });
+          },
+          PIECE_MS * (seq + 1),
+        ),
+      );
+    });
+    const end = script.end ?? 'done';
+    if (end === 'hang') return;
+    reply.timers.push(
+      setTimeout(
+        () => {
+          if (typeof end === 'object') {
+            endReply(turn, 'failed', end.fail);
+          } else {
+            endReply(turn, end);
+          }
+        },
+        PIECE_MS * (script.pieces.length + 1),
+      ),
+    );
+  }
 
   /** Sends the slices that changed since the last patch, as the core does. */
   function publish(): void {
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
+    state.chat = { ...state.chat, model };
     state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
@@ -432,6 +531,7 @@ export function createMockCore(
       recovery: null,
       meshes: [],
       selection: [],
+      chat: { model, messages: [], draft: [], turn: null },
     };
   }
 
@@ -447,6 +547,7 @@ export function createMockCore(
     if (state.project) {
       state.project.saved = true;
     }
+    dropReply();
     folder = at;
     open = structuredClone(project);
     modelRevision = 0;
@@ -535,7 +636,68 @@ export function createMockCore(
     project_close: () => {
       folder = null;
       open = null;
+      dropReply();
       state = emptySlices();
+      return applied();
+    },
+    chat_send: ({ text }) => {
+      if (state.recovery) return fail('recovery_waiting', 'decide about the recovered edits first');
+      if (!state.project) return fail('no_project', 'no project is open');
+      if (!model) return fail('no_model', 'no model is connected');
+      if (state.chat.turn !== null) return fail('turn_running', 'the assistant is still answering');
+      const said = text.trim();
+      if (said === '' && state.chat.draft.length === 0) {
+        return fail('empty_message', 'the message has no text and no image');
+      }
+      const id = chatIds++;
+      const turn = chatIds++;
+      const user: ChatMessage = {
+        id,
+        role: 'user',
+        text: said,
+        images: state.chat.draft,
+        selection: structuredClone(state.selection),
+        state: 'done',
+        error: null,
+      };
+      const reply: ChatMessage = {
+        id: turn,
+        role: 'assistant',
+        text: '',
+        images: [],
+        selection: [],
+        state: 'streaming',
+        error: null,
+      };
+      state.chat = { ...state.chat, messages: [...state.chat.messages, user, reply], draft: [], turn };
+      const result = applied();
+      streamReply(turn, scripts.shift() ?? { pieces: ['You said: ', said] });
+      return result;
+    },
+    chat_stop: () => {
+      if (replying) endReply(replying.turn, 'stopped');
+      return applied();
+    },
+    chat_attach_image: () => {
+      if (!state.project) return fail('no_project', 'no project is open');
+      const picked = nextImage;
+      nextImage = null;
+      if (!picked) return applied();
+      if (picked.bytes > MAX_IMAGE_BYTES) {
+        return fail('image_too_large', `an image may have ${MAX_IMAGE_BYTES} bytes at most`);
+      }
+      if (state.chat.draft.length >= MAX_IMAGES) {
+        return fail('too_many_images', `a message takes ${MAX_IMAGES} images at most`);
+      }
+      if (!picked.media_type) return fail('not_an_image', 'the file is not a PNG, JPEG, GIF or WebP image');
+      const image: ChatImage = { id: chatIds++, name: picked.name, media_type: picked.media_type, bytes: picked.bytes };
+      state.chat = { ...state.chat, draft: [...state.chat.draft, image] };
+      return applied();
+    },
+    chat_detach_image: ({ id }) => {
+      if (!state.project) return fail('no_project', 'no project is open');
+      if (!state.chat.draft.some((i) => i.id === id)) return fail('no_image', `no image ${id} is attached`);
+      state.chat = { ...state.chat, draft: state.chat.draft.filter((i) => i.id !== id) };
       return applied();
     },
     edit_undo: ({ based_on }) => step('undo', based_on),
@@ -622,6 +784,10 @@ export function createMockCore(
     return null;
   }
 
+  // A model connected from the start is a change of its own, as in the
+  // core: the window's first snapshot names it.
+  if (model) publish();
+
   return {
     calls,
     pickFolder(folder) {
@@ -632,6 +798,16 @@ export function createMockCore(
     },
     dropPatches(count) {
       dropping = count;
+    },
+    connectModel(name) {
+      model = name;
+      publish();
+    },
+    scriptReply(script) {
+      scripts.push(script);
+    },
+    pickImage(image) {
+      nextImage = image;
     },
     failSaves(failure) {
       if (state.project) {
@@ -664,6 +840,11 @@ export function createMockCore(
       return file ? Promise.resolve(file.slice(0)) : Promise.reject(new Error(`no mesh ${handle}`));
     },
     listen<E extends EventName>(event: E, handler: (payload: Events[E]) => void) {
+      if (event === 'agent:stream') {
+        const pieces = handler as (piece: Piece) => void;
+        pieceHandlers.add(pieces);
+        return Promise.resolve(() => pieceHandlers.delete(pieces));
+      }
       if (event !== 'state:patch') {
         return Promise.resolve(() => {});
       }

@@ -5,6 +5,7 @@
 //! the UI to the core and pushes the core's changes back as events.
 
 pub mod args;
+pub mod chat;
 pub mod clock;
 pub mod commands;
 mod error;
@@ -18,6 +19,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use acw_gateway::Provider;
 use acw_store::AutosaveClock;
 use tauri::{AppHandle, RunEvent, Runtime};
 
@@ -28,7 +30,6 @@ use startup::{EXIT_FAILED, EXIT_NOT_READY, EXIT_USAGE, SMOKE_TIMEOUT_MS, SmokeRe
 use workbench::Workbench;
 
 /// State the shell keeps for the lifetime of the app.
-#[derive(Debug)]
 pub struct Shell {
     /// The command-line options.
     pub options: Options,
@@ -36,6 +37,23 @@ pub struct Shell {
     pub clock: Arc<StartClock>,
     /// How long a smoke run waits for the UI before it gives up.
     pub smoke_timeout: Duration,
+    /// The model the assistant talks to. None is connected until the
+    /// provider adapters and their settings arrive (ACW-43); tests give
+    /// a scripted one.
+    pub provider: Option<Arc<dyn Provider>>,
+}
+
+impl std::fmt::Debug for Shell {
+    // A provider may hold an API key, so only its model's name is shown
+    // (NF-13).
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shell")
+            .field("options", &self.options)
+            .field("clock", &self.clock)
+            .field("smoke_timeout", &self.smoke_timeout)
+            .field("model", &self.provider.as_ref().map(|p| p.model()))
+            .finish()
+    }
 }
 
 impl Shell {
@@ -45,6 +63,7 @@ impl Shell {
             options,
             clock: Arc::new(clock),
             smoke_timeout: Duration::from_millis(SMOKE_TIMEOUT_MS),
+            provider: None,
         }
     }
 
@@ -68,6 +87,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
         .smoke
         .then(|| (Arc::clone(&shell.clock), shell.smoke_timeout));
     let bench = Bench::default();
+    bench.set_provider(shell.provider.clone());
     let saver = bench.clone();
     let rebuilder = bench.clone();
     let meshes = bench.clone();
@@ -114,6 +134,10 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::read_call,
             commands::selection_set,
             commands::selection_clear,
+            commands::chat_send,
+            commands::chat_stop,
+            commands::chat_attach_image,
+            commands::chat_detach_image,
         ])
         .setup(move |app| {
             if let Some((clock, timeout)) = watchdog {

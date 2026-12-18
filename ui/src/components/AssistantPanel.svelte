@@ -1,0 +1,354 @@
+<script lang="ts">
+  // The assistant panel (spec section 7; F-200, F-309): the conversation the
+  // core keeps, the reply as it streams, and the box to write the next
+  // message with its images and the current selection. Messages show as
+  // text, never as HTML (F-810).
+  import { getContext, tick } from 'svelte';
+  import type { Actions } from '../lib/actions';
+  import type { ChatImage, ChatMessage } from '../lib/core';
+  import type { CoreState } from '../lib/core-state.svelte';
+  import { failureMessage, t } from '../lib/i18n/index.svelte';
+  import { selectionLabel } from '../lib/selection-label';
+  import ActionButton from './ActionButton.svelte';
+  import Icon from './Icon.svelte';
+
+  const core = getContext<CoreState>('core');
+  const actions = getContext<Actions>('actions');
+
+  let text = $state('');
+  let sending = $state(false);
+  let box = $state<HTMLTextAreaElement>();
+  let list = $state<HTMLElement>();
+  /** Whether the list follows new text: until the user scrolls up. */
+  let following = $state(true);
+
+  const chat = $derived(core.chat);
+  const open = $derived(core.project !== null);
+  const replying = $derived(chat.turn !== null);
+
+  async function send(): Promise<void> {
+    const message = text;
+    sending = true;
+    try {
+      if (await core.sendMessage(message)) {
+        // A message the user changed while it was sent stays in the box.
+        if (text === message) text = '';
+        following = true;
+      }
+    } finally {
+      sending = false;
+    }
+  }
+
+  $effect.pre(() => {
+    const removes = [
+      actions.register({
+        id: 'chat.send',
+        label: () => 'chat.send',
+        title: () => 'chat.sendTitle',
+        enabled: () =>
+          open &&
+          chat.model !== null &&
+          !replying &&
+          !sending &&
+          (text.trim() !== '' || chat.draft.length > 0),
+        run: () => void send(),
+      }),
+      actions.register({
+        id: 'chat.stop',
+        label: () => 'chat.stop',
+        title: () => 'chat.stopTitle',
+        enabled: () => replying,
+        run: () => void core.stopReply(),
+      }),
+      actions.register({
+        id: 'chat.attach',
+        label: () => 'chat.attach',
+        title: () => 'chat.attachTitle',
+        enabled: () => open && chat.model !== null && chat.draft.length < 4,
+        run: () => void core.attachImage(t('chat.attachTitle'), t('chat.images')),
+      }),
+      actions.register({
+        id: 'chat.focus',
+        label: () => 'chat.focus',
+        enabled: () => open && chat.model !== null,
+        // After the palette that ran it has closed and given its focus back.
+        run: () => void tick().then(() => box?.focus()),
+      }),
+    ];
+    return () => removes.forEach((remove) => remove());
+  });
+
+  // Each attached image has its own action to take it off (NF-20).
+  $effect.pre(() => {
+    const removes = chat.draft.map((image) =>
+      actions.register({
+        id: `chat.detach.${image.id}`,
+        label: () => 'chat.detach',
+        params: () => ({ name: image.name }),
+        run: () => void core.detachImage(image.id),
+      }),
+    );
+    return () => removes.forEach((remove) => remove());
+  });
+
+  function onkeydown(event: KeyboardEvent): void {
+    // Enter sends, Shift+Enter starts a new line; a composing input method
+    // keeps its Enter.
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      actions.run('chat.send');
+    }
+  }
+
+  function onscroll(): void {
+    if (list) following = list.scrollHeight - list.scrollTop - list.clientHeight < 24;
+  }
+
+  // The list follows the reply as it grows, unless the user scrolled up.
+  $effect(() => {
+    void chat.messages.length;
+    void core.streamed?.text;
+    if (!following) return;
+    void tick().then(() => list?.scrollTo({ top: list.scrollHeight }));
+  });
+
+  function size(image: ChatImage): string {
+    const kb = image.bytes / 1024;
+    return kb < 1024 ? t('chat.sizeKb', { size: Math.max(1, Math.round(kb)).toString() }) : t('chat.sizeMb', { size: (kb / 1024).toFixed(1) });
+  }
+
+  function ending(message: ChatMessage): string | null {
+    if (message.state === 'stopped') return t('chat.stopped');
+    if (message.state === 'cut_off') return t('chat.cutOff');
+    return null;
+  }
+</script>
+
+<div class="chat">
+  <p class="model" data-testid="chat-model">
+    {#if chat.model}{t('chat.model', { model: chat.model })}{:else}{t('assistant.empty')}{/if}
+  </p>
+  <ol class="messages" bind:this={list} {onscroll} aria-label={t('chat.conversation')}>
+    {#each chat.messages as message (message.id)}
+      <li class="message {message.role}" data-state={message.state}>
+        <span class="who">{t(message.role === 'user' ? 'chat.fromUser' : 'chat.fromAssistant')}</span>
+        {#if message.selection.length > 0}
+          <ul class="chips" aria-label={t('chat.withSelection')}>
+            {#each message.selection as selected, i (i)}<li class="chip">{selectionLabel(selected)}</li>{/each}
+          </ul>
+        {/if}
+        {#if message.images.length > 0}
+          <ul class="chips" aria-label={t('chat.images')}>
+            {#each message.images as image (image.id)}<li class="chip"><Icon name="image" size={12} />{image.name}</li>{/each}
+          </ul>
+        {/if}
+        {#if message.state === 'streaming'}
+          <p class="text" aria-busy="true">{core.textOf(message)}<span class="caret" aria-hidden="true"></span></p>
+        {:else if message.text !== ''}
+          <p class="text">{message.text}</p>
+        {/if}
+        {#if ending(message)}<p class="note">{ending(message)}</p>{/if}
+        {#if message.state === 'failed' && message.error}
+          <p class="note failed" role="alert">
+            {failureMessage(message.error.code)}
+            <span class="detail">{message.error.detail}</span>
+          </p>
+        {/if}
+      </li>
+    {:else}
+      <li class="start">{t(open ? (chat.model ? 'chat.start' : 'chat.connect') : 'chat.noProject')}</li>
+    {/each}
+  </ol>
+  <div class="composer">
+    {#if core.selectedRefs.length > 0 || chat.draft.length > 0}
+      <div class="attached">
+        {#if core.selectedRefs.length > 0}
+          <div class="chip selection" title={t('chat.withSelectionTitle')}>
+            <span class="label">{t('chat.withSelection')}: {core.selectedRefs.map(selectionLabel).join(', ')}</span>
+            <ActionButton id="selection.clear"><Icon name="close" size={12} /></ActionButton>
+          </div>
+        {/if}
+        {#each chat.draft as image (image.id)}
+          <div class="chip">
+            <Icon name="image" size={12} />
+            <span class="label">{image.name}, {size(image)}</span>
+            <ActionButton id={`chat.detach.${image.id}`}><Icon name="close" size={12} /></ActionButton>
+          </div>
+        {/each}
+      </div>
+    {/if}
+    <textarea
+      bind:this={box}
+      bind:value={text}
+      rows="3"
+      placeholder={t('chat.placeholder')}
+      aria-label={t('chat.message')}
+      disabled={!open || chat.model === null}
+      {onkeydown}
+    ></textarea>
+    <div class="row">
+      <ActionButton id="chat.attach"><Icon name="attach" /></ActionButton>
+      <span class="spacer"></span>
+      {#if replying}
+        <ActionButton id="chat.stop"><Icon name="stop" /></ActionButton>
+      {:else}
+        <ActionButton id="chat.send"><Icon name="send" /></ActionButton>
+      {/if}
+    </div>
+  </div>
+</div>
+
+<style>
+  .chat {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .model {
+    margin: 0;
+    padding: 8px 14px;
+    font-size: 12px;
+    color: var(--muted);
+    border-bottom: 1px solid var(--divider);
+  }
+  .messages {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    list-style: none;
+    margin: 0;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .message {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-width: 92%;
+  }
+  .message.user {
+    align-self: flex-end;
+    align-items: flex-end;
+  }
+  .message.user .text {
+    background: var(--accent-soft);
+    border-radius: 10px;
+    padding: 8px 10px;
+  }
+  .who {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .text {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    line-height: 1.45;
+  }
+  .caret {
+    display: inline-block;
+    width: 6px;
+    height: 1em;
+    margin-left: 2px;
+    vertical-align: text-bottom;
+    background: var(--accent);
+    animation: blink 1s steps(2) infinite;
+  }
+  @keyframes blink {
+    50% {
+      opacity: 0;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .caret {
+      animation: none;
+    }
+  }
+  .note {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .note.failed {
+    color: var(--bad);
+    display: flex;
+    flex-direction: column;
+  }
+  .detail {
+    color: var(--muted);
+  }
+  .start {
+    color: var(--muted);
+  }
+  .chips {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 2px 4px 2px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .chips .chip {
+    padding-right: 8px;
+  }
+  .label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .composer {
+    border-top: 1px solid var(--divider);
+    padding: 8px 10px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .attached {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .attached :global(button.ib) {
+    width: 20px;
+    height: 20px;
+  }
+  textarea {
+    resize: none;
+    font: inherit;
+    color: inherit;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+  }
+  .spacer {
+    flex: 1;
+  }
+</style>

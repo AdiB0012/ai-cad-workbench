@@ -128,6 +128,51 @@ export interface Slices {
   meshes: PartMesh[];
   /** The selected faces, edges and parts, as named references (F-110). */
   selection: Selected[];
+  /** The assistant panel's conversation (F-200). */
+  chat: ChatView;
+}
+
+/** An image attached to a message: the window shows its name, not its pixels. */
+export interface ChatImage {
+  id: number;
+  name: string;
+  media_type: string;
+  bytes: number;
+}
+
+/** Where a message stands: a reply streams, then ends done, cut off, stopped or failed. */
+export type ChatState = 'done' | 'streaming' | 'cut_off' | 'stopped' | 'failed';
+
+/** One message of the conversation. */
+export interface ChatMessage {
+  id: number;
+  role: 'user' | 'assistant';
+  /** For a reply under way, the text it had when the slice was sent; the pieces since come as `agent:stream`. */
+  text: string;
+  images: ChatImage[];
+  /** What was selected when the message was sent, as the model got it (F-110). */
+  selection: Selected[];
+  state: ChatState;
+  /** Why a reply failed. */
+  error: Failure | null;
+}
+
+/** The conversation slice. */
+export interface ChatView {
+  /** The connected model's name, or `null` while none is connected. */
+  model: string | null;
+  messages: ChatMessage[];
+  /** The images attached to the next message. */
+  draft: ChatImage[];
+  /** The reply under way: its message's id. */
+  turn: number | null;
+}
+
+/** `agent:stream`: one piece of a reply. `seq` counts the turn's pieces from 0. */
+export interface Piece {
+  turn: number;
+  seq: number;
+  text: string;
 }
 
 export type SliceName = keyof Slices;
@@ -218,6 +263,13 @@ export interface Commands {
   selection_clear: { args: NoArgs; result: Applied };
   /** A read tool on the committed model, such as `measure` (F-109); it changes nothing. */
   read_call: { args: { tool: string; input: unknown }; result: EditResult };
+  /** Sends a message with the attached images and the selection (F-200); the reply streams as `agent:stream`. */
+  chat_send: { args: { text: string }; result: Applied };
+  /** Stops the reply under way; what it said stays (F-309). */
+  chat_stop: { args: NoArgs; result: Applied };
+  /** The core's own file picker for an image; `images` names its file filter. Nothing changes when the user cancels. */
+  chat_attach_image: { args: { title: string; images: string }; result: Applied };
+  chat_detach_image: { args: { id: number }; result: Applied };
 }
 
 /** The commands that change what the window shows; each answers with {@link Applied}. */
@@ -229,13 +281,18 @@ export type ChangeCommand =
   | 'edit_undo'
   | 'edit_redo'
   | 'selection_set'
-  | 'selection_clear';
+  | 'selection_clear'
+  | 'chat_send'
+  | 'chat_stop'
+  | 'chat_attach_image'
+  | 'chat_detach_image';
 
 export type CommandName = keyof Commands;
 
 /** Every event the core sends, with its payload. */
 export interface Events {
   'state:patch': Patch;
+  'agent:stream': Piece;
 }
 
 export type EventName = keyof Events;

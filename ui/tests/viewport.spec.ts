@@ -258,7 +258,7 @@ test('a click selects a face or an edge as a named reference, and a part from th
   const { errors } = await open(page);
   await openGearbox(page);
   await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
-  await expect(page.getByRole('button', { name: 'Select' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Select', exact: true })).toHaveAttribute('aria-pressed', 'true');
   const selection = page.getByRole('region', { name: 'Selection' });
 
   // The motor mount is 60 × 40 × 4 mm, at x 0 to 60.
@@ -320,7 +320,7 @@ test('a click selects a face or an edge as a named reference, and a part from th
   await expect(selection).toHaveCount(0);
   await expect(canvas(page)).toHaveAttribute('data-marked', '0');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Select' }).click();
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
   await expect(canvas(page)).toHaveAttribute('data-marked', '1');
   await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end']);
 
