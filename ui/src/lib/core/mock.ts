@@ -251,6 +251,8 @@ export interface MockCore extends Core {
   pickImage(image: MockImage | null): void;
   /** Adds a connection to the log, as a request through the guard would (NF-17). */
   logConnection(connection: ConnectionView): void;
+  /** Counts `count` older connections as dropped from the core's log. */
+  dropConnections(count: number): void;
 }
 
 /** A scripted reply of the mocked model. */
@@ -381,7 +383,7 @@ function emptySlices(): Slices {
     meshes: [],
     selection: [],
     chat: { model: null, messages: [], draft: [], turn: null },
-    privacy: { local_only: false, connections: [], settings_error: null },
+    privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
   };
 }
 
@@ -429,7 +431,7 @@ export function createMockCore(
   const pieceHandlers = new Set<(piece: Piece) => void>();
   let model: string | null = connected;
   /** Local-only mode and the log belong to the app, not to a project. */
-  let privacy: Slices['privacy'] = { local_only: false, connections: [], settings_error: null };
+  let privacy: Slices['privacy'] = { local_only: false, connections: [], dropped: 0, settings_error: null };
   const scripts: MockReply[] = [];
   let nextImage: MockImage | null = null;
   /** Ids of messages and images; a new conversation goes on counting. */
@@ -823,6 +825,10 @@ export function createMockCore(
     },
     logConnection(connection) {
       privacy = { ...privacy, connections: [...privacy.connections, connection] };
+      publish();
+    },
+    dropConnections(count) {
+      privacy = { ...privacy, dropped: privacy.dropped + count };
       publish();
     },
     failSaves(failure) {

@@ -63,7 +63,7 @@ export class CoreState {
   /** The assistant panel's conversation (F-200): the core's chat slice. */
   chat = $state<ChatView>({ model: null, messages: [], draft: [], turn: null });
   /** Local-only mode and the connection log (F-304, NF-17): the core's privacy slice. */
-  privacy = $state<PrivacyView>({ local_only: false, connections: [], settings_error: null });
+  privacy = $state<PrivacyView>({ local_only: false, connections: [], dropped: 0, settings_error: null });
   /**
    * The pieces of the reply under way that came after the chat slice, as
    * `agent:stream` events (F-309). A piece that skips one stops it: the

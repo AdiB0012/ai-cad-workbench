@@ -150,8 +150,10 @@ export interface ConnectionView {
 export interface PrivacyView {
   /** No network traffic except to this computer (F-304). */
   local_only: boolean;
-  /** Every connection of this session, oldest first (NF-17). */
+  /** The newest connections of this session, oldest first (NF-17). */
   connections: ConnectionView[];
+  /** How many older connections the log dropped. */
+  dropped: number;
   /** Why the app's settings file could not be read or written. */
   settings_error: string | null;
 }

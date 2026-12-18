@@ -424,8 +424,8 @@ pub struct Workbench {
     net: Option<Arc<Net>>,
     /// Where the app's settings file lives, if the system gives a folder.
     settings_folder: Option<PathBuf>,
-    /// Local-only mode as the settings file holds it.
-    local_only: bool,
+    /// The app's settings, as the settings file holds them.
+    settings: AppSettings,
     /// Why the settings file could not be read or written.
     settings_error: Option<String>,
 }
@@ -461,7 +461,7 @@ impl Workbench {
             provider: None,
             net: None,
             settings_folder: None,
-            local_only: false,
+            settings: AppSettings::default(),
             settings_error: None,
         }
     }
@@ -472,12 +472,12 @@ impl Workbench {
         &mut self,
         net: Option<Arc<Net>>,
         folder: Option<PathBuf>,
-        local_only: bool,
+        settings: AppSettings,
         unreadable: Option<String>,
     ) {
         self.net = net;
         self.settings_folder = folder;
-        self.local_only = local_only;
+        self.settings = settings;
         self.settings_error = unreadable;
     }
 
@@ -491,21 +491,20 @@ impl Workbench {
     /// written; turning it off waits for the file, so a failed save never
     /// leaves the app sending more than the user asked for.
     pub fn set_local_only(&mut self, on: bool) -> Result<(), Failure> {
+        // Every other setting stays as it is.
+        let settings = AppSettings {
+            local_only: on,
+            ..self.settings.clone()
+        };
         let saved = match &self.settings_folder {
-            Some(folder) => crate::settings::save(
-                folder,
-                &AppSettings {
-                    local_only: on,
-                    ..AppSettings::default()
-                },
-            ),
+            Some(folder) => crate::settings::save(folder, &settings),
             None => Err(Failure::new(
                 "io",
                 "the system gives the app no settings folder",
             )),
         };
         if on || saved.is_ok() {
-            self.local_only = on;
+            self.settings = settings;
             if let Some(net) = &self.net {
                 net.set_local_only(on);
             }
@@ -889,7 +888,7 @@ impl Workbench {
         slices.chat = crate::chat::view(&self.chat, self.provider.as_ref().map(|p| p.model()));
         slices.privacy = crate::privacy::view(
             self.net.as_deref(),
-            self.local_only,
+            self.settings.local_only,
             self.settings_error.as_deref(),
         );
         slices

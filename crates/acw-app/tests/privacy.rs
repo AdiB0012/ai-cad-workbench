@@ -23,12 +23,17 @@ use tauri::{App, Listener, Manager, WebviewWindow, WebviewWindowBuilder};
 /// setup, so the test starts the guard as the app's setup does, from the
 /// given folder in place of the app's config folder.
 fn app(settings: &Path) -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
+    app_in(Some(settings))
+}
+
+/// The app with its settings in `settings`, or with no settings folder.
+fn app_in(settings: Option<&Path>) -> (App<MockRuntime>, WebviewWindow<MockRuntime>) {
     let shell = Shell::new(Options::default(), StartClock::started_at(Instant::now()));
     let app = acw_app::builder(mock_builder(), shell)
         .build(mock_context(noop_assets()))
         .unwrap();
     app.state::<Bench>()
-        .start_net(app.handle(), Some(settings.to_path_buf()));
+        .start_net(app.handle(), settings.map(Path::to_path_buf));
     let window = WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .unwrap();
@@ -66,7 +71,7 @@ fn local_only_mode_is_switched_kept_and_back_at_the_next_start() {
         let (app, window) = app(&settings);
         assert_eq!(
             privacy(&window),
-            json!({ "local_only": false, "connections": [], "settings_error": null })
+            json!({ "local_only": false, "connections": [], "dropped": 0, "settings_error": null })
         );
         let (tx, rx) = mpsc::channel();
         app.listen("state:patch", move |event| {
@@ -123,6 +128,31 @@ fn local_only_mode_stays_on_when_its_file_cannot_be_written() {
     let shown = privacy(&window);
     assert_eq!(shown["local_only"], true);
     assert!(shown["settings_error"].is_string());
+}
+
+#[test]
+fn without_a_settings_folder_the_app_starts_in_local_only_mode() {
+    let (_app, window) = app_in(None);
+    let shown = privacy(&window);
+    assert_eq!(shown["local_only"], true);
+    assert!(shown["settings_error"].is_string(), "{shown}");
+}
+
+#[test]
+fn switching_the_mode_keeps_the_rest_of_the_settings_file() {
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("settings.json"),
+        r#"{ "schema_version": 1, "local_only": true }"#,
+    )
+    .unwrap();
+    let (_app, window) = app(dir.path());
+    invoke(&window, "privacy_set_local_only", json!({ "on": false })).unwrap();
+    invoke(&window, "privacy_set_local_only", json!({ "on": true })).unwrap();
+    let file: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.path().join("settings.json")).unwrap())
+            .unwrap();
+    assert_eq!(file, json!({ "schema_version": 1, "local_only": true }));
 }
 
 #[test]

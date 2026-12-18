@@ -22,7 +22,7 @@ aws-lc-rs = { version = "1.20", features = ["prebuilt-nasm"] }
 url = "2.5"
 # Already in the tree through acw-workers and Tauri; name lookups for the
 # local-only resolver.
-tokio = { version = "1.54.2", features = ["net"] }
+tokio = { version = "1.54.2", features = ["macros", "net", "sync"] }
 
 [dev-dependencies]
-tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt-multi-thread"] }
+tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }

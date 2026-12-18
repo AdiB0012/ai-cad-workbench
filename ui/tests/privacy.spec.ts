@@ -63,6 +63,9 @@ test('the connection log lists each connection, sent or refused (NF-17)', async 
   await settings(page).getByRole('button', { name: 'Privacy' }).click();
   const rows = settings(page).getByRole('table', { name: 'Connections in this session' }).getByRole('row');
   await expect(rows).toHaveCount(3);
-  await expect(rows.nth(1)).toHaveText(/2026-12-18T20:00:00Z\s*127\.0\.0\.1:11434\s*model: Mock model\s*Sent/);
-  await expect(rows.nth(2)).toHaveText(/api\.example\.com:443\s*model: Mock model\s*Refused/);
+  await expect(rows.nth(1)).toHaveText(/2026-12-18T20:00:00Z\s*127\.0\.0\.1:11434\s*model: Mock model\s*Local only\s*Sent/);
+  await expect(rows.nth(2)).toHaveText(/api\.example\.com:443\s*model: Mock model\s*Local only\s*Refused/);
+  await expect(settings(page).getByText('Older connections not shown')).toHaveCount(0);
+  await page.evaluate(() => window.__acwMockCore?.dropConnections(4));
+  await expect(settings(page).getByText('Older connections not shown: 4')).toBeVisible();
 });

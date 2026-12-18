@@ -10,8 +10,11 @@ use serde::Serialize;
 pub struct PrivacyView {
     /// No network traffic except to this computer (F-304).
     pub local_only: bool,
-    /// Every connection the core asked for in this session, oldest first.
+    /// The connections the core asked for in this session, oldest first:
+    /// the newest `acw_net::LOG_LIMIT`.
     pub connections: Vec<ConnectionView>,
+    /// How many older connections the log dropped.
+    pub dropped: u64,
     /// Why the settings file could not be read or written, until it can.
     pub settings_error: Option<String>,
 }
@@ -44,11 +47,11 @@ impl From<Connection> for ConnectionView {
 /// The slice for `net`, or for local-only mode alone when the guard did not
 /// start.
 pub fn view(net: Option<&Net>, local_only: bool, settings_error: Option<&str>) -> PrivacyView {
+    let log = net.map(Net::log).unwrap_or_default();
     PrivacyView {
         local_only: net.map_or(local_only, Net::local_only),
-        connections: net
-            .map(|n| n.connections().into_iter().map(Into::into).collect())
-            .unwrap_or_default(),
+        connections: log.connections.into_iter().map(Into::into).collect(),
+        dropped: log.dropped,
         settings_error: settings_error.map(str::to_string),
     }
 }

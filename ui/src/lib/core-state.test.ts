@@ -12,7 +12,7 @@ const EMPTY: Slices = {
   meshes: [],
   selection: [],
   chat: { model: null, messages: [], draft: [], turn: null },
-  privacy: { local_only: false, connections: [], settings_error: null },
+  privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
 };
 
 function project(name: string, revision = 0): Slices['project'] {

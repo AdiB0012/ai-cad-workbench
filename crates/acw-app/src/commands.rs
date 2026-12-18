@@ -160,12 +160,18 @@ impl Bench {
     pub fn start_net<R: Runtime>(&self, app: &AppHandle<R>, folder: Option<PathBuf>) {
         let loaded = match &folder {
             Some(folder) => crate::settings::load(folder),
+            // Without a folder the mode cannot be kept, so it starts on, as
+            // for a file that cannot be read (F-304).
             None => crate::settings::Loaded {
-                settings: crate::settings::AppSettings::default(),
+                settings: crate::settings::AppSettings {
+                    local_only: true,
+                    ..crate::settings::AppSettings::default()
+                },
                 unreadable: Some("the system gives the app no settings folder".into()),
             },
         };
         let local_only = loaded.settings.local_only;
+        let settings = loaded.settings;
         let net = match acw_net::Net::new(local_only, clock::now) {
             Ok(net) => {
                 let bench = self.clone();
@@ -190,7 +196,7 @@ impl Bench {
             .workbench
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        bench.set_net(net, folder, local_only, loaded.unreadable);
+        bench.set_net(net, folder, settings, loaded.unreadable);
         // As with the model: the window's first snapshot holds the mode.
         if bench.publish().is_some() {
             *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();

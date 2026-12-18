@@ -67,6 +67,7 @@
                   <th scope="col">{t('privacy.at')}</th>
                   <th scope="col">{t('privacy.host')}</th>
                   <th scope="col">{t('privacy.purpose')}</th>
+                  <th scope="col">{t('privacy.mode')}</th>
                   <th scope="col">{t('privacy.result')}</th>
                 </tr>
               </thead>
@@ -76,11 +77,15 @@
                     <td class="num">{c.at}</td>
                     <td>{c.host}:{c.port}</td>
                     <td>{c.purpose}</td>
+                    <td>{t(c.local_only ? 'privacy.modeLocal' : 'privacy.modeOpen')}</td>
                     <td class={c.allowed ? '' : 'bad'}>{t(c.allowed ? 'privacy.sent' : 'privacy.refused')}</td>
                   </tr>
                 {/each}
               </tbody>
             </table>
+            {#if core.privacy.dropped > 0}
+              <p class="note">{t('privacy.dropped', { count: String(core.privacy.dropped) })}</p>
+            {/if}
           {/if}
           <p class="note">{t('privacy.outside')}</p>
         {:else}
