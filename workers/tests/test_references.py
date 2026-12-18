@@ -17,7 +17,12 @@ the wrong face fails here even when the solid looks plausible.
 
 The tests also check the reference report that each rebuild returns. Every
 reference resolves in every version to the same faces, of the same kind and
-facing the same way, so the core warns about none of them.
+facing the same way. The core's comparison runs on the recorded reports in
+`golden/*/expected/` (acw-tools, `geometry.rs`) and finds no moved reference
+between v0 and any other version.
+
+Two more ACW-17 variants must stop the rebuild instead, at the hole whose
+face is gone (V6) or split (V7), and never put the hole on the nearest face.
 """
 
 from __future__ import annotations
@@ -29,12 +34,15 @@ from typing import Any
 
 import pytest
 from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
 from OCP.BRepGProp import BRepGProp
 from OCP.GeomAbs import GeomAbs_Cylinder
+from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
 from OCP.GProp import GProp_GProps
 from OCP.TopoDS import TopoDS_Face
 
-from acw_geometry.rebuild import rebuild_part, replay
+from acw_geometry.errors import RebuildError
+from acw_geometry.rebuild import SAME_FACING_RAD, _resolved, rebuild_part, replay
 
 GOLDEN = Path(__file__).resolve().parents[2] / "golden" / "references"
 ORACLE: dict[str, dict[str, dict[str, Any]]] = json.loads(
@@ -153,3 +161,69 @@ def test_a_split_face_reports_its_pieces_and_kinds() -> None:
     pieces = next(r for r in report if r["feature"] == "edge" and r["reference"] == "base.end")
     assert pieces == {"feature": "edge", "reference": "base.end", "faces": 2, "kind": "plane",
                       "facing": [0.0, 0.0, 1.0]}
+
+
+def test_a_redrawn_edge_stops_the_hole_on_its_face() -> None:
+    # V6: the front edge is deleted and drawn again under a new id. Its face
+    # is gone, so the hole on it stops the rebuild there.
+    params = request("v0_base")
+    outline = params["features"][0]
+    for entity in outline["entities"]:
+        if entity["id"] == "e_front":
+            entity["id"] = "e_front_new"
+    with pytest.raises(RebuildError) as stopped:
+        rebuild_part(params)
+    err = stopped.value
+    assert (err.code, err.feature, err.reference) == \
+        ("REF_NOT_FOUND", "h_front", "base.side[e_front]")
+
+
+def test_a_split_top_stops_the_hole_on_it() -> None:
+    # V7: a groove across the plate splits the top in two after the boss
+    # was placed on it. The bolt hole expects one face and finds two.
+    params = request("v0_base")
+    features = params["features"]
+    at = next(i for i, f in enumerate(features) if f["id"] == "boss") + 1
+    features[at:at] = [
+        {"id": "slot_s", "type": "sketch", "body": "main",
+         "on": {"face": "base.end", "expect": "one"},
+         "entities": [
+             {"id": "s1", "line": {"from_mm": [28.0, -1.0], "to_mm": [32.0, -1.0]}},
+             {"id": "s2", "line": {"from_mm": [32.0, -1.0], "to_mm": [32.0, 41.0]}},
+             {"id": "s3", "line": {"from_mm": [32.0, 41.0], "to_mm": [28.0, 41.0]}},
+             {"id": "s4", "line": {"from_mm": [28.0, 41.0], "to_mm": [28.0, -1.0]}},
+         ]},
+        {"id": "slot", "type": "extrude", "body": "main", "profile": "slot_s",
+         "distance_mm": 2.0, "direction": "reverse", "operation": "cut"},
+    ]
+    with pytest.raises(RebuildError) as stopped:
+        rebuild_part(params)
+    err = stopped.value
+    assert (err.code, err.feature, err.reference) == ("REF_AMBIGUOUS", "h_top", "base.end")
+    assert "2" in err.detail
+
+
+def square(normal: tuple[float, float, float]) -> TopoDS_Face:
+    plane = gp_Pln(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(*normal))
+    return BRepBuilderAPI_MakeFace(plane, -1.0, 1.0, -1.0, 1.0).Face()
+
+
+def tilted(rad: float) -> tuple[float, float, float]:
+    return (0.0, math.sin(rad), math.cos(rad))
+
+
+def test_pieces_face_one_way_within_the_core_s_turn() -> None:
+    # The same angle decides whether pieces face one way and whether the
+    # core calls a face turned (Appendix B, 5.4).
+    near, far = SAME_FACING_RAD / 2, SAME_FACING_RAD * 2
+    one_way = _resolved([square((0.0, 0.0, 1.0)), square(tilted(near))])
+    assert one_way["faces"] == 2 and one_way["kind"] == "plane"
+    assert "facing" in one_way
+    apart = _resolved([square((0.0, 0.0, 1.0)), square(tilted(far))])
+    assert "facing" not in apart
+
+
+def test_the_order_of_the_pieces_does_not_decide_their_facing() -> None:
+    faces = [square((0.0, 0.0, 1.0)), square(tilted(SAME_FACING_RAD / 4)),
+             square(tilted(-SAME_FACING_RAD / 4))]
+    assert _resolved(faces) == _resolved(faces[::-1]) == _resolved(faces[1:] + faces[:1])

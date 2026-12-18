@@ -230,13 +230,27 @@ SURFACE_KINDS = {
     GeomAbs_OffsetSurface: "offset",
 }
 
-# How far apart two outward normals may be and still face the same way.
-SAME_FACING = 1e-12
+# The angle, in radians, below which two outward normals face one way. The
+# core uses the same number to say that a face turned (Appendix B, 5.4;
+# `TURNED_RAD` in acw-tools).
+SAME_FACING_RAD = 1e-6
+
+
+def _angle(a: Sequence[float], b: Sequence[float]) -> float:
+    """The angle between two unit vectors. `atan2` keeps small angles exact
+    where `acos` of a dot product near 1 loses them."""
+    cross = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+    return math.atan2(math.sqrt(sum(c * c for c in cross)),
+                      sum(x * y for x, y in zip(a, b, strict=True)))
 
 
 def _resolved(faces: list[TopoDS_Face]) -> dict[str, Any]:
     """What a reference resolved to: how many faces, their kind and, when
     they are planar and all face one way, that way.
+
+    Pieces face one way when every two of their outward normals lie within
+    `SAME_FACING_RAD` of each other. The way reported is the first of the
+    normals in sorted order, so the order of the faces does not decide it.
 
     The core compares this with the part's last good rebuild and warns when
     it changed (Appendix B, 5.4). A face that only moves or grows, as an
@@ -246,11 +260,10 @@ def _resolved(faces: list[TopoDS_Face]) -> dict[str, Any]:
     kind = kinds.pop() if len(kinds) == 1 else "mixed"
     report: dict[str, Any] = {"faces": len(faces), "kind": kind}
     if kind == "plane":
-        normals = [outward_normal(f, BRepAdaptor_Surface(f).Plane()) for f in faces]
-        first = normals[0]
-        if all(sum(a * b for a, b in zip(n, first, strict=True)) >= 1 - SAME_FACING
-               for n in normals):
-            report["facing"] = [c + 0.0 for c in first]
+        normals = sorted(tuple(outward_normal(f, BRepAdaptor_Surface(f).Plane())) for f in faces)
+        if all(_angle(a, b) < SAME_FACING_RAD
+               for i, a in enumerate(normals) for b in normals[i + 1:]):
+            report["facing"] = [c + 0.0 for c in normals[0]]
     return report
 
 

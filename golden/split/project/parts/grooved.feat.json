@@ -62,7 +62,7 @@
         }
       ],
       "id": "outline",
-      "intent": "s1",
+      "intent": "grooved-1",
       "on": {
         "plane": "XY"
       },
@@ -71,7 +71,7 @@
     {
       "distance": "plate_t",
       "id": "base",
-      "intent": "s1",
+      "intent": "grooved-1",
       "operation": "new",
       "profile": "outline",
       "type": "extrude"
@@ -132,7 +132,7 @@
         }
       ],
       "id": "slot_s",
-      "intent": "s2",
+      "intent": "grooved-2",
       "on": {
         "face": "top"
       },
@@ -142,7 +142,7 @@
       "direction": "reverse",
       "distance": "slot_depth",
       "id": "slot",
-      "intent": "s2",
+      "intent": "grooved-2",
       "operation": "cut",
       "profile": "slot_s",
       "type": "extrude"
@@ -160,7 +160,7 @@
         }
       ],
       "id": "edge",
-      "intent": "s3",
+      "intent": "grooved-3",
       "type": "chamfer"
     }
   ],

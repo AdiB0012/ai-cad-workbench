@@ -15,6 +15,7 @@ Version 0.11 adds the reference check after each rebuild (ACW-28).
 | Rebuild pipeline | The worker reports what each reference resolved to. The core compares the report with the part's last good rebuild and warns with `REF_MOVED`, as Appendix B, section 5.4 says. |
 | Worker API | The `rebuild_part` result gains `references`. |
 | Result shape | A warning names its part, feature and reference where they apply, as an error does. |
+| Tool layer rules | A replay compares rebuild errors and reference warnings too, so it reproduces them only on the worker build that wrote the log. |
 | Tests | The geometry golden tests compare the reference report, and `golden/references` checks hole positions after upstream edits. |
 
 ### Changes in version 0.10
@@ -267,7 +268,7 @@ Every error names where it happened (part, feature, reference) and carries up to
 
 1. Same inputs and same model give the same output (NF-09): no clock, no randomness, fixed tessellation tolerances.
 2. Internal unit is the millimetre in double precision; values show to 0.01 mm (NF-21).
-3. A released tool version never changes. A change is a new version. Old projects open through file migrations (NF-22), and an action log is guaranteed to replay only on the tool versions that wrote it.
+3. A released tool version never changes. A change is a new version. Old projects open through file migrations (NF-22), and an action log is guaranteed to replay only on the tool versions that wrote it. A replay compares each call's result, rebuild errors and `REF_MOVED` warnings included, so it reproduces them only on the worker build that wrote the log (AD-15).
 4. Models see only tools whose `risk` allows them; `never_ai` tools are not in any model’s tool list.
 5. Appendix A, written in R0, fills the catalogue; R1 starts with about the 20 most-used tools.
 6. Every call carries its actor: user, agent, script or MCP client. Risk policy, preview rules and the action log go by the actor and ignore the entry point, so an MCP client’s changes are staged and previewed like the in-app agent’s (F-902).
@@ -300,8 +301,8 @@ The core rebuilds before a hand edit commits, and before a call of a turn is sta
 - A worker that crashed or ran out of time, or a failure that names no feature (a kernel that did not load, a bug in the worker), says nothing about the part. The change is refused until a rebuild shows the part works, and such a failure is not kept.
 - Undo and redo return to states the model held, and are not rebuilt.
 - A session without the worker can change parameters that no part uses, but no part.
-- Rebuilds are deterministic (NF-09), so the core keeps recent results under the part and its feature hashes and does not ask twice.
-- When a change keeps a part working, the core compares the reference report of the new rebuild with the part's last good one. A reference that now resolves to another number of faces, a face of another kind, or a turned face is a `REF_MOVED` warning on the change, which still goes through (Appendix B, 5.4; F-106). The last good rebuild is normally kept from the change before; after a project opens, the first change rebuilds it too.
+- Rebuilds are deterministic (NF-09), so the core keeps recent results under the part and its feature hashes and does not ask twice. It keeps the results used last, at least two for each part.
+- When a change keeps a part working, the core compares the reference report of the new rebuild with the part's last good one. A reference that now resolves to another number of faces, a face of another kind, or a turned face is a `REF_MOVED` warning on the change, which still goes through (Appendix B, 5.4; F-106). The last good rebuild is normally kept from the change before; after a project opens, the first change rebuilds it too, whether it worked or not. If that rebuild crashes or runs out of time, the change goes through with a `REF_CHECK_SKIPPED` warning instead.
 
 ### Stable naming
 

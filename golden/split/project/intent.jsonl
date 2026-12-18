@@ -1,3 +1,6 @@
-{"at":"2026-12-18T00:00:00Z","author":"user","feature":"base","id":"s1","part":"grooved","schema_version":1,"text":"A plate"}
-{"at":"2026-12-18T00:00:00Z","author":"user","feature":"slot","id":"s2","part":"grooved","schema_version":1,"text":"A groove back from the front edge"}
-{"at":"2026-12-18T00:00:00Z","author":"user","feature":"edge","id":"s3","part":"grooved","schema_version":1,"text":"Bevel the top's front edges"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"base","id":"grooved-1","part":"grooved","schema_version":1,"text":"A plate"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"slot","id":"grooved-2","part":"grooved","schema_version":1,"text":"A groove back from the front edge"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"edge","id":"grooved-3","part":"grooved","schema_version":1,"text":"Bevel the top's front edges"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"base","id":"grooved_through-1","part":"grooved_through","schema_version":1,"text":"A plate"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"slot","id":"grooved_through-2","part":"grooved_through","schema_version":1,"text":"A groove back from the front edge"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"edge","id":"grooved_through-3","part":"grooved_through","schema_version":1,"text":"Bevel the top's front edges"}

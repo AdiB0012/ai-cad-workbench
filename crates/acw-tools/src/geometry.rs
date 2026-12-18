@@ -18,7 +18,9 @@
 //!   held before.
 //! - **Results are kept.** A rebuild is deterministic (NF-09), so its
 //!   result is kept under the request's key ([`request_key`]); asking
-//!   again costs nothing. The newest [`KEPT`] results are kept.
+//!   again costs nothing. The [`KEPT`] results used last are kept, and at
+//!   least two for each part of the model, so a change that touches every
+//!   part still finds the result it compares with.
 //! - **A reference that moved is reported** (F-106; Appendix B, 5.4). The
 //!   worker says what each face reference resolved to: how many faces,
 //!   their kind and, for planar faces, the way they face. When a change
@@ -26,7 +28,9 @@
 //!   last good rebuild and warns with `REF_MOVED` for each reference that
 //!   now resolves to another number of faces, another kind of face, or a
 //!   face that turned. The change still goes through (AD-17). A reference
-//!   that vanished stops the rebuild with `REF_NOT_FOUND`.
+//!   that vanished stops the rebuild with `REF_NOT_FOUND`. When the last
+//!   good state cannot be rebuilt for the comparison (the worker crashed or
+//!   ran out of time), the change says so with `REF_CHECK_SKIPPED`.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -69,7 +73,8 @@ impl Geometry for Unchecked {
     }
 }
 
-/// How many rebuild results the gate keeps.
+/// How many rebuild results the gate keeps at least. A model with more
+/// than half as many parts keeps two for each part.
 pub const KEPT: usize = 64;
 
 type Outcome = Result<Value, ToolError>;
@@ -78,8 +83,23 @@ type Outcome = Result<Value, ToolError>;
 pub struct Gate {
     geometry: Box<dyn Geometry + Send>,
     kept: BTreeMap<String, Outcome>,
-    /// The keys in `kept`, oldest first.
+    /// The keys in `kept`, the one used longest ago first.
     order: VecDeque<String>,
+    /// How many results `kept` holds at most.
+    room: usize,
+}
+
+/// What the part as it was before a change came to.
+enum Last {
+    /// The change adds the part.
+    Absent,
+    Built(Value),
+    /// The part's own failure: the core could not make its request, or the
+    /// kernel stopped at a feature.
+    Failed,
+    /// The worker crashed or ran out of time, or failed at no feature, so
+    /// whether the part worked is not known.
+    Unknown(ToolError),
 }
 
 /// What a part's request came to in one state.
@@ -98,6 +118,7 @@ impl Gate {
             geometry,
             kept: BTreeMap::new(),
             order: VecDeque::new(),
+            room: KEPT,
         }
     }
 
@@ -110,47 +131,62 @@ impl Gate {
         before: &ProjectState,
         after: &ProjectState,
     ) -> Result<Vec<Warning>, ToolError> {
+        // Each part may need its new result and its last good one.
+        self.room = self.room.max(2 * after.part_ids().count());
         let values_before = before.params().evaluate();
         let values_after = after.params().evaluate();
         let mut warnings = Vec::new();
         for id in after.part_ids() {
-            let was = Self::request(before, id, &values_before);
             let now = Self::request(after, id, &values_after);
+            if matches!(now, Request::Absent) {
+                continue;
+            }
+            let was = Self::request(before, id, &values_before);
+            if let (Request::Made(old), Request::Made(request)) = (&was, &now)
+                && request_key(old) == request_key(request)
+            {
+                continue;
+            }
+            // The part as it was comes first: its result is what the change
+            // is compared with, and asking for it first keeps it among the
+            // kept results while the new one goes in.
+            let last = match &was {
+                Request::Absent => Last::Absent,
+                Request::Refused(_) => Last::Failed,
+                Request::Made(old) => match self.rebuild(old) {
+                    Ok(result) => Last::Built(result),
+                    Err(err) if lasting(&err) => Last::Failed,
+                    Err(err) => Last::Unknown(err),
+                },
+            };
             let failure = match &now {
                 Request::Absent => continue,
                 Request::Refused(err) => err.clone(),
-                Request::Made(request) => {
-                    if let Request::Made(old) = &was
-                        && request_key(old) == request_key(request)
-                    {
+                Request::Made(request) => match self.rebuild(request) {
+                    Ok(result) => {
+                        match &last {
+                            Last::Built(last) => warnings.extend(moved(id, last, &result)),
+                            // A part that failed before, or that the change
+                            // adds, has no references to compare with.
+                            Last::Absent | Last::Failed => {}
+                            Last::Unknown(err) => {
+                                warnings.push(Warning::new("REF_CHECK_SKIPPED").in_part(id).saying(
+                                    format!(
+                                        "the part as it was before this change could not be \
+                                     rebuilt, so its references were not compared: {}",
+                                        err.message
+                                    ),
+                                ))
+                            }
+                        }
                         continue;
                     }
-                    match self.rebuild(request) {
-                        Ok(result) => {
-                            // A part that did not rebuild before has no
-                            // references to compare with.
-                            if let Request::Made(old) = &was
-                                && let Ok(last) = self.rebuild(old)
-                            {
-                                warnings.extend(moved(id, &last, &result));
-                            }
-                            continue;
-                        }
-                        Err(err) => err,
-                    }
-                }
+                    Err(err) => err,
+                },
             };
             // A failure that is not the part's own says nothing about the
             // part, so the change cannot be shown to be harmless.
-            let worked = match &was {
-                Request::Absent => true,
-                Request::Refused(_) => false,
-                Request::Made(old) => match self.rebuild(old) {
-                    Ok(_) => true,
-                    Err(err) => !lasting(&err),
-                },
-            };
-            if worked {
+            if !matches!(last, Last::Failed) {
                 let mut failure = failure;
                 failure.part.get_or_insert_with(|| id.to_string());
                 return Err(failure);
@@ -172,13 +208,19 @@ impl Gate {
     fn rebuild(&mut self, request: &Value) -> Outcome {
         let key = request_key(request);
         if let Some(outcome) = self.kept.get(&key) {
-            return outcome.clone();
+            let outcome = outcome.clone();
+            if let Some(at) = self.order.iter().position(|k| *k == key) {
+                self.order.remove(at);
+            }
+            self.order.push_back(key);
+            return outcome;
         }
         let outcome = self.geometry.rebuild_part(request);
         if outcome.as_ref().err().is_none_or(lasting) {
-            if self.order.len() == KEPT
-                && let Some(oldest) = self.order.pop_front()
-            {
+            while self.order.len() >= self.room {
+                let Some(oldest) = self.order.pop_front() else {
+                    break;
+                };
                 self.kept.remove(&oldest);
             }
             self.order.push_back(key.clone());
@@ -214,16 +256,21 @@ struct Resolved<'a> {
 }
 
 impl<'a> Resolved<'a> {
-    fn read(entry: &'a Value) -> Self {
-        let facing = entry.get("facing").and_then(Value::as_array).and_then(|v| {
-            let c: Vec<f64> = v.iter().filter_map(Value::as_f64).collect();
-            <[f64; 3]>::try_from(c).ok()
-        });
-        Self {
-            faces: entry.get("faces").and_then(Value::as_u64).unwrap_or(0),
-            kind: entry.get("kind").and_then(Value::as_str).unwrap_or("other"),
+    /// The entry's fields, or None when one is missing or malformed: such an
+    /// entry says nothing, so it is not compared.
+    fn read(entry: &'a Value) -> Option<Self> {
+        let facing = match entry.get("facing") {
+            None => None,
+            Some(v) => {
+                let c: Option<Vec<f64>> = v.as_array()?.iter().map(Value::as_f64).collect();
+                Some(<[f64; 3]>::try_from(c?).ok()?)
+            }
+        };
+        Some(Self {
+            faces: entry.get("faces")?.as_u64()?,
+            kind: entry.get("kind")?.as_str()?,
             facing,
-        }
+        })
     }
 }
 
@@ -255,7 +302,9 @@ fn moved(part: &str, last: &Value, now: &Value) -> Vec<Warning> {
         let Some(old) = before.get(&(feature, reference)) else {
             continue;
         };
-        let (was, is) = (Resolved::read(old), Resolved::read(entry));
+        let (Some(was), Some(is)) = (Resolved::read(old), Resolved::read(entry)) else {
+            continue;
+        };
         let mut changes = Vec::new();
         if was.faces != is.faces {
             changes.push(format!(
@@ -388,5 +437,82 @@ mod tests {
         // A rebuild without a report, as from a stand-in, has none to compare.
         assert!(moved("p", &Value::Null, &now).is_empty());
         assert!(moved("p", &last, &Value::Null).is_empty());
+    }
+
+    #[test]
+    fn an_entry_that_says_too_little_is_not_compared() {
+        let whole = json!({ "feature": "a", "reference": "p.end", "faces": 1, "kind": "plane",
+                            "facing": [0.0, 0.0, 1.0] });
+        let broken = [
+            json!({ "feature": "a", "reference": "p.end", "kind": "plane" }),
+            json!({ "feature": "a", "reference": "p.end", "faces": 1 }),
+            json!({ "feature": "a", "reference": "p.end", "faces": "1", "kind": "plane" }),
+            json!({ "feature": "a", "reference": "p.end", "faces": 1, "kind": "plane",
+                    "facing": [0.0, null, 1.0] }),
+            json!({ "feature": "a", "reference": "p.end", "faces": 1, "kind": "plane",
+                    "facing": [0.0, 1.0] }),
+            json!({ "feature": "a", "reference": "p.end", "faces": 1, "kind": "plane",
+                    "facing": "up" }),
+        ];
+        for entry in broken {
+            let other = report(json!([entry]));
+            assert!(
+                moved("p", &report(json!([whole])), &other).is_empty(),
+                "{other}"
+            );
+            assert!(
+                moved("p", &other, &report(json!([whole]))).is_empty(),
+                "{other}"
+            );
+        }
+    }
+
+    fn golden(name: &str, part: &str) -> Value {
+        let path = format!(
+            "{}/../../golden/{name}/expected/{part}.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(&path).expect("the golden result");
+        serde_json::from_str(&text).expect("JSON")
+    }
+
+    #[test]
+    fn no_reference_of_the_golden_plate_moves_in_an_upstream_edit() {
+        // The worker's own reports of `golden/references` (F-106): resized,
+        // thicker, a new edge, another loop order, a split edge.
+        let base = golden("references", "v0_base");
+        assert_eq!(references(&base).len(), 7);
+        for part in [
+            "v1_resized",
+            "v2_thicker",
+            "v3_corner",
+            "v4_loop",
+            "v5_notch",
+        ] {
+            let now = golden("references", part);
+            assert_eq!(references(&now).len(), 7, "{part}");
+            assert!(moved("v", &base, &now).is_empty(), "{part}");
+        }
+    }
+
+    #[test]
+    fn a_groove_that_runs_through_splits_the_golden_top() {
+        // The worker's own reports of `golden/split`: the groove that runs
+        // out at the back splits the top the chamfer takes its edges from.
+        let short = golden("split", "grooved");
+        let through = golden("split", "grooved_through");
+        let warnings = moved("grooved", &short, &through);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let w = &warnings[0];
+        assert_eq!(
+            (w.feature.as_deref(), w.reference.as_deref()),
+            (Some("edge"), Some("base.end"))
+        );
+        assert_eq!(
+            w.message.as_deref(),
+            Some("it resolved to 1 face before this change and to 2 faces now")
+        );
+        // Back again: the same reference, the other way round.
+        assert_eq!(moved("grooved", &through, &short).len(), 1);
     }
 }

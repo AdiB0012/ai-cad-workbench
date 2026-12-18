@@ -20,7 +20,7 @@ From R1, the schema in `schemas/` is generated from the Rust definition, and it 
 
 | Area | Change |
 | --- | --- |
-| 5.4 | The reference check after each rebuild. The worker reports what every reference resolved to. The core compares the report with the part's last good rebuild and warns with `REF_MOVED` when a reference now resolves to another number of faces, another kind of face, or a face that turned. |
+| 5.4 | The reference check after each rebuild. The worker reports what every reference resolved to. The core compares the report with the part's last good rebuild and warns with `REF_MOVED` when a reference now resolves to another number of faces, another kind of face, or a face that turned. One angle, 1e-6 rad, decides both whether pieces face one way and whether a face turned. |
 
 ### Changes in version 0.4
 
@@ -247,11 +247,11 @@ Both start guided recovery (F-214). Nothing falls back to the nearest face (F-10
 
 - how many faces;
 - their kind: `plane`, `cylinder`, `cone`, `sphere`, `torus`, `bspline` and so on, or `mixed`;
-- for planar faces that all face one way, that way, as the outward unit normal.
+- for planar faces that all face one way, that way, as an outward unit normal. Pieces face one way when every two of their outward normals lie within 1e-6 rad of each other. The way reported is the first of their normals in sorted order, so the order of the faces does not decide it.
 
-The core compares the report with the part's last good rebuild. A reference that now resolves to another number of faces, a face of another kind, or a planar face turned by more than 1e-6 rad, is reported with a `REF_MOVED` warning. The warning names the part, the feature and the reference, and says what changed. The change still goes through: only a failed rebuild blocks a commit (AD-17). A face that only moves or grows, as an edit of a dimension makes it, is not reported. A reference that a feature added, removed or rewrote in the same change has nothing to be compared with. A reference that vanished stops the rebuild with `REF_NOT_FOUND`, as above.
+The core compares the report with the part's last good rebuild. A reference that now resolves to another number of faces, a face of another kind, or a planar face turned by more than 1e-6 rad, is reported with a `REF_MOVED` warning. The warning names the part, the feature and the reference, and says what changed. The change still goes through: only a failed rebuild blocks a commit (AD-17). A face that only moves or grows, as an edit of a dimension makes it, is not reported. A reference that a feature added, removed or rewrote in the same change has nothing to be compared with. A reference that vanished stops the rebuild with `REF_NOT_FOUND`, as above. A report entry that lacks a field says nothing and is not compared. If the part as it was cannot be rebuilt for the comparison, because the worker crashed or ran out of time, the change says so with a `REF_CHECK_SKIPPED` warning.
 
-`golden/references/` rebuilds one plate after six upstream edits, the ACW-17 variants, and checks by hand-worked positions that every hole stays on its face. `golden/split/` holds a groove that splits a face when it grows.
+`golden/references/` rebuilds one plate after six upstream edits, the ACW-17 variants, and checks by hand-worked positions that every hole stays on its face. Its tests also redraw the front edge under a new id (V6), which stops the rebuild with `REF_NOT_FOUND` at the hole on that face, and split the top with a groove (V7), which stops it with `REF_AMBIGUOUS` at the hole on the top. `golden/split/` holds a groove that stops inside the plate and one that runs through and splits the top. The core's comparison runs on the recorded reports of both projects.
 
 ## 6. Rules the core checks before a rebuild
 
