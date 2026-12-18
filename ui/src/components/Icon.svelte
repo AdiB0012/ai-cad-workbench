@@ -16,7 +16,15 @@
     settings: ['M2.5 4.5h4M9.5 4.5h4M2.5 11.5h6M11.5 11.5h2'],
     close: ['M4 4l8 8M12 4l-8 8'],
     search: ['M10.2 10.2 13.5 13.5'],
+    section: ['M4 2.5h8A1.5 1.5 0 0 1 13.5 4v8a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V4A1.5 1.5 0 0 1 4 2.5z'],
+    transparency: ['M3.5 2h5A1.5 1.5 0 0 1 10 3.5v5A1.5 1.5 0 0 1 8.5 10h-5A1.5 1.5 0 0 1 2 8.5v-5A1.5 1.5 0 0 1 3.5 2z'],
   } as const;
+
+  /** Dashed lines, as [path, dash pattern], for the icons that have them. */
+  const DASHED: Partial<Record<keyof typeof PATHS, readonly (readonly [string, string])[]>> = {
+    section: [['M2.5 8h11', '2 2']],
+    transparency: [['M7.5 6h5A1.5 1.5 0 0 1 14 7.5v5a1.5 1.5 0 0 1-1.5 1.5h-5A1.5 1.5 0 0 1 6 12.5v-5A1.5 1.5 0 0 1 7.5 6z', '2 1.5']],
+  };
 
   /** Circles as [cx, cy, r], for the icons that have them. */
   const CIRCLES: Partial<Record<keyof typeof PATHS, readonly (readonly [number, number, number])[]>> = {
@@ -49,6 +57,7 @@
   {#if framed}<rect x="2" y="2.5" width="12" height="11" rx="2" />{/if}
   {#each CIRCLES[name] ?? [] as [cx, cy, r] (`${cx},${cy}`)}<circle {cx} {cy} {r} />{/each}
   {#each PATHS[name] as d (d)}<path {d} />{/each}
+  {#each DASHED[name] ?? [] as [d, dash] (d)}<path {d} stroke-dasharray={dash} />{/each}
 </svg>
 
 <style>

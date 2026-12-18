@@ -2,6 +2,7 @@
 // sends and computes no geometry of its own: each body's mesh comes from the
 // geometry worker through the mesh:// scheme (AD-05, F-109).
 import {
+  BackSide,
   Box3,
   BufferAttribute,
   BufferGeometry,
@@ -14,8 +15,10 @@ import {
   LineSegments,
   type Material,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
   PerspectiveCamera,
+  Plane,
   Scene,
   Sphere,
   Vector3,
@@ -32,7 +35,20 @@ export interface SceneColors {
   model: string;
   /** The lines where two faces meet. */
   modelEdge: string;
+  /** The inside of a body where the section view cuts it. */
+  modelCut: string;
 }
+
+export type Axis = 'x' | 'y' | 'z';
+
+/** A cut across the model: what lies above `at` along `axis` is hidden. */
+export interface Section {
+  axis: Axis;
+  /** In mm, along the axis. */
+  at: number;
+}
+
+const AXES: Record<Axis, Vector3> = { x: new Vector3(1, 0, 0), y: new Vector3(0, 1, 0), z: new Vector3(0, 0, 1) };
 
 /** One body to draw. */
 export interface SceneBody {
@@ -43,8 +59,19 @@ export interface SceneBody {
   waiting: boolean;
 }
 
+/** What the scene keeps of one body: its faces, its edges and the inside a cut shows. */
+interface Drawn {
+  group: Group;
+  mesh: Mesh;
+  edges: LineSegments;
+  cut: Mesh;
+}
+
 /** How see-through a body is while its part waits for a rebuild. */
 const WAITING_OPACITY = 0.4;
+
+/** How see-through every body is in the transparent view. */
+const TRANSPARENT_OPACITY = 0.3;
 
 /** "Fit view" leaves this share of the view around the model. */
 const FIT_MARGIN = 1.15;
@@ -84,7 +111,7 @@ export class ViewportScene {
   private grid: GridHelper | null = null;
   private frame = 0;
   /** What is drawn, by handle. */
-  private readonly bodies = new Map<string, { group: Group; mesh: Mesh; edges: LineSegments }>();
+  private readonly bodies = new Map<string, Drawn>();
   // Shared by every body; their colours follow the theme.
   private readonly faces = new MeshStandardMaterial({
     roughness: 0.6,
@@ -98,6 +125,16 @@ export class ViewportScene {
   private readonly waitingFaces = this.faces.clone();
   private readonly edges = new LineBasicMaterial();
   private readonly waitingEdges = this.edges.clone();
+  /**
+   * The inside faces a cut shows. Drawing a body's back faces in their own
+   * colour closes the cut to the eye; the core computes no cap.
+   */
+  private readonly cut = new MeshBasicMaterial({ side: BackSide });
+  private readonly waitingCut = this.cut.clone();
+  /** The one clipping plane, moved in place as the cut moves. */
+  private readonly plane = new Plane();
+  private section: Section | null = null;
+  private transparent = false;
 
   constructor(canvas: HTMLCanvasElement, colors: SceneColors) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -119,12 +156,9 @@ export class ViewportScene {
     this.camera.add(headlight);
     this.scene.add(this.camera);
 
-    for (const material of [this.waitingFaces, this.waitingEdges]) {
-      material.transparent = true;
-      material.opacity = WAITING_OPACITY;
-      material.depthWrite = false;
-    }
-
+    // Cuts apply to the model only, not to the build plane.
+    this.renderer.localClippingEnabled = true;
+    this.look();
     this.setColors(colors);
     this.fitView();
   }
@@ -155,6 +189,8 @@ export class ViewportScene {
       }
       drawn.mesh.material = body.waiting ? this.waitingFaces : this.faces;
       drawn.edges.material = body.waiting ? this.waitingEdges : this.edges;
+      drawn.cut.material = body.waiting ? this.waitingCut : this.cut;
+      drawn.cut.visible = this.showsCut();
     }
     if (wasEmpty && this.bodies.size > 0) {
       this.fitView();
@@ -171,7 +207,69 @@ export class ViewportScene {
     return { bodies: this.bodies.size, triangles };
   }
 
-  private draw(parsed: ParsedMesh): { group: Group; mesh: Mesh; edges: LineSegments } {
+  /** Cuts the model, or shows it whole with `null`. */
+  setSection(section: Section | null): void {
+    const was = this.section !== null;
+    this.section = section;
+    if (section) {
+      // Moving the cut changes only the plane: no material is rebuilt.
+      this.plane.copy(clipPlane(section));
+    }
+    if (was !== (section !== null)) {
+      this.look();
+    } else {
+      this.requestRender();
+    }
+  }
+
+  /** Draws every body see-through, or solid again. */
+  setTransparent(on: boolean): void {
+    if (this.transparent !== on) {
+      this.transparent = on;
+      this.look();
+    }
+  }
+
+  /** Where the bodies drawn begin and end along `axis`, in mm, or `null` with none. */
+  extent(axis: Axis): [number, number] | null {
+    const box = new Box3();
+    for (const { mesh } of this.bodies.values()) {
+      box.expandByObject(mesh);
+    }
+    return box.isEmpty() ? null : [box.min[axis], box.max[axis]];
+  }
+
+  /**
+   * Whether the inside a cut shows is drawn: while cutting, and not in
+   * the transparent view, where the bodies' own back faces show through.
+   */
+  private showsCut(): boolean {
+    return this.section !== null && !this.transparent;
+  }
+
+  /** Sets every material for the section and the transparency, then redraws. */
+  private look(): void {
+    const planes = this.section ? [this.plane] : null;
+    const looks: [Material, ReturnType<typeof faceLook>][] = [
+      [this.faces, faceLook(this.transparent, false)],
+      [this.waitingFaces, faceLook(this.transparent, true)],
+      [this.waitingEdges, faceLook(false, true)],
+      [this.waitingCut, faceLook(false, true)],
+    ];
+    for (const [material, look] of looks) {
+      Object.assign(material, look);
+    }
+    for (const material of [this.faces, this.waitingFaces, this.edges, this.waitingEdges, this.cut, this.waitingCut]) {
+      material.clippingPlanes = planes;
+      material.needsUpdate = true;
+    }
+    for (const drawn of this.bodies.values()) {
+      drawn.cut.visible = this.showsCut();
+    }
+    this.requestRender();
+  }
+
+  private draw(parsed: ParsedMesh): Drawn {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new BufferAttribute(parsed.positions, 3));
     geometry.setAttribute('normal', new BufferAttribute(parsed.normals, 3));
@@ -182,8 +280,10 @@ export class ViewportScene {
     const group = new Group();
     const mesh = new Mesh(geometry, this.faces);
     const edges = new LineSegments(lines, this.edges);
-    group.add(mesh, edges);
-    return { group, mesh, edges };
+    const cut = new Mesh(geometry, this.cut);
+    cut.visible = this.showsCut();
+    group.add(mesh, cut, edges);
+    return { group, mesh, edges, cut };
   }
 
   /** Redraws the plane in the theme's colours. */
@@ -204,6 +304,8 @@ export class ViewportScene {
     for (const material of [this.edges, this.waitingEdges]) {
       material.color.set(colors.modelEdge);
     }
+    this.cut.color.set(colors.modelCut);
+    this.waitingCut.color.set(colors.modelCut);
     this.requestRender();
   }
 
@@ -268,9 +370,28 @@ export class ViewportScene {
       (this.grid.material as Material).dispose();
     }
     this.setBodies([]);
-    for (const material of [this.faces, this.waitingFaces, this.edges, this.waitingEdges]) {
+    for (const material of [this.faces, this.waitingFaces, this.edges, this.waitingEdges, this.cut, this.waitingCut]) {
       material.dispose();
     }
     this.renderer.dispose();
   }
+}
+
+/** The clipping plane of `section`: Three.js hides what lies on its negative side, above the cut. */
+export function clipPlane(section: Section): Plane {
+  return new Plane(AXES[section.axis].clone().negate(), section.at);
+}
+
+/**
+ * How a face is drawn: see-through in the transparent view or while its
+ * part waits for a rebuild, and then it writes no depth, so what lies
+ * behind it shows.
+ */
+export function faceLook(transparent: boolean, waiting: boolean): {
+  transparent: boolean;
+  opacity: number;
+  depthWrite: boolean;
+} {
+  const opacity = (transparent ? TRANSPARENT_OPACITY : 1) * (waiting ? WAITING_OPACITY : 1);
+  return { transparent: opacity < 1, opacity, depthWrite: opacity === 1 };
 }

@@ -5,7 +5,8 @@
   import { t } from '../lib/i18n/index.svelte';
   import type { Theme } from '../lib/view.svelte';
   import { MeshLoader } from '../lib/viewport/loader';
-  import { ViewportScene, hasWebGL2, type SceneColors } from '../lib/viewport/scene';
+  import { at, share, snapped, stepFor } from '../lib/viewport/section';
+  import { ViewportScene, hasWebGL2, type Axis, type SceneColors, type Section } from '../lib/viewport/scene';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
 
@@ -22,6 +23,37 @@
   let drawn = $state({ bodies: 0, triangles: 0 });
   /** Meshes that did not load, as `[part, why]`. */
   let unloaded = $state<[string, string][]>([]);
+  /**
+   * The view settings: a cut across the model and see-through bodies. They
+   * belong to the window, not to the model (AD-01).
+   */
+  let section = $state<Section | null>(null);
+  let transparent = $state(false);
+  /** Where the model begins and ends along the section's axis, in mm. */
+  let extent = $state<[number, number] | null>(null);
+  const AXES: Axis[] = ['x', 'y', 'z'];
+
+  /**
+   * Cuts along `axis`, at the share of the model the cut had on its last
+   * axis, so stepping through X, Y and Z keeps it in place; a new cut goes
+   * through the middle.
+   */
+  function cutAlong(axis: Axis): void {
+    const part = section && extent ? share(section.at, extent) : 0.5;
+    const span = scene?.extent(axis) ?? null;
+    extent = span;
+    section = span ? { axis, at: at(part, span) } : null;
+  }
+
+  /** After the model changed: the cut stays where it was, inside the model, and ends with the model. */
+  function keepSection(current: ViewportScene): void {
+    if (!section) {
+      return;
+    }
+    const span = current.extent(section.axis);
+    extent = span;
+    section = span ? { ...section, at: snapped(section.at, span) } : null;
+  }
 
   const loader = new MeshLoader((handle) => core.loadMesh(handle));
 
@@ -39,6 +71,7 @@
       gridMajor: style.getPropertyValue('--edge').trim() || '#8A8A93',
       model: style.getPropertyValue('--model').trim() || '#B8BCC6',
       modelEdge: style.getPropertyValue('--model-edge').trim() || '#3A3D45',
+      modelCut: style.getPropertyValue('--model-cut').trim() || '#7EA2F0',
     };
   }
 
@@ -64,12 +97,29 @@
     }
     const current = new ViewportScene(canvas, colors());
     scene = current;
-    const unregister = actions.register({
-      id: 'viewport.fit',
-      label: () => 'viewport.fit',
-      shortcut: 'F',
-      run: () => current.fitView(),
-    });
+    const unregister = [
+      actions.register({
+        id: 'viewport.fit',
+        label: () => 'viewport.fit',
+        shortcut: 'F',
+        run: () => current.fitView(),
+      }),
+      actions.register({
+        id: 'viewport.section',
+        label: () => 'viewport.section',
+        shortcut: 'S',
+        enabled: () => drawn.bodies > 0,
+        pressed: () => section !== null,
+        run: () => (section ? (section = null) : cutAlong('z')),
+      }),
+      actions.register({
+        id: 'viewport.transparency',
+        label: () => 'viewport.transparency',
+        shortcut: 'T',
+        pressed: () => transparent,
+        run: () => (transparent = !transparent),
+      }),
+    ];
     const observer = new ResizeObserver(([entry]) => {
       if (entry) {
         current.resize(entry.contentRect.width, entry.contentRect.height);
@@ -82,7 +132,7 @@
     return () => {
       stopDpr();
       observer.disconnect();
-      unregister();
+      unregister.forEach((remove) => remove());
       current.dispose();
       scene = null;
       loader.clear();
@@ -104,7 +154,16 @@
       current.setBodies(loaded.bodies);
       drawn = current.drawn;
       unloaded = loaded.failed;
+      keepSection(current);
     });
+  });
+
+  $effect(() => {
+    scene?.setSection(section ? { ...section } : null);
+  });
+
+  $effect(() => {
+    scene?.setTransparent(transparent);
   });
 
   // The grid follows the theme.
@@ -120,11 +179,49 @@
     aria-label={t('viewport.label')}
     data-bodies={drawn.bodies}
     data-triangles={drawn.triangles}
+    data-section={section ? `${section.axis}:${section.at.toFixed(2)}` : undefined}
+    data-transparent={transparent}
   ></canvas>
   {#if webgl}
     {#if scene}
       <div class="tools" role="toolbar" aria-label={t('viewport.tools')} aria-orientation="vertical">
+        <ActionButton id="viewport.section"><Icon name="section" /></ActionButton>
+        <ActionButton id="viewport.transparency"><Icon name="transparency" /></ActionButton>
         <ActionButton id="viewport.fit"><Icon name="fit" /></ActionButton>
+      </div>
+    {/if}
+    {#if section && extent}
+      {@const [low, high] = extent}
+      <div class="section" role="group" aria-label={t('viewport.sectionPanel')}>
+        <div class="axes" role="radiogroup" aria-label={t('viewport.sectionAxis')}>
+          {#each AXES as axis (axis)}
+            <label>
+              <input
+                type="radio"
+                name="section-axis"
+                value={axis}
+                checked={section.axis === axis}
+                onchange={() => cutAlong(axis)}
+              />
+              {axis.toUpperCase()}
+            </label>
+          {/each}
+        </div>
+        <label class="at">
+          <span>{t('viewport.sectionAt')}</span>
+          <input
+            type="range"
+            min={low}
+            max={high}
+            step={stepFor(high - low)}
+            value={section.at}
+            aria-valuetext={t('viewport.sectionValue', { value: section.at.toFixed(2) })}
+            oninput={(event) => {
+              if (section) section = { ...section, at: Number(event.currentTarget.value) };
+            }}
+          />
+          <span class="num">{t('viewport.sectionValue', { value: section.at.toFixed(2) })}</span>
+        </label>
       </div>
     {/if}
     {#if waiting > 0 || notShown.length > 0}
@@ -170,6 +267,39 @@
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 8px;
+  }
+  .section {
+    position: absolute;
+    left: 12px;
+    top: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 6px 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 12px;
+  }
+  .axes {
+    display: flex;
+    gap: 8px;
+  }
+  .axes label,
+  .at {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .at input {
+    width: 160px;
+    accent-color: var(--accent);
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
+    min-width: 64px;
+    text-align: right;
   }
   .status {
     position: absolute;
