@@ -11,6 +11,7 @@ mod error;
 pub mod geometry;
 pub mod mesh;
 pub mod selection;
+pub mod settings;
 pub mod startup;
 pub mod workbench;
 
