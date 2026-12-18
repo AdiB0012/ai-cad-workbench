@@ -142,6 +142,7 @@
   "properties.title": "Eigenschaften",
   "properties.none": "Wählen Sie ein Feature, um seine Eigenschaften zu sehen.",
   "properties.readOnly": "In dieser Version lässt sich ein {kind} nur unterdrücken oder verschieben.",
+  "properties.listsShown": "Listen wie Lochpositionen werden hier angezeigt, aber noch nicht bearbeitet.",
   "properties.field": "{field} von {feature}",
   "parameter.expression": "Ausdruck von {name}",
   "parameter.slider": "Wert von {name}",

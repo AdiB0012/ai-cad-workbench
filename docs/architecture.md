@@ -546,7 +546,7 @@ The Svelte UI is a thin view. It renders state the core pushes, sends commands b
 
 One Svelte store per slice, each fed only by events: project tree with lifecycle status, parameters, selection, chat and plan card, checks, settings. A hand edit such as a slider drag sends a tool call; the UI never edits its own copy (F-107, F-902).
 
-- **Feature properties.** Each feature carries its inputs as its add tool takes them, units in the names, and whether `set_feature` can change them. A changed field sends `set_feature` with that one field.
+- **Feature properties.** Each feature carries its inputs as its add tool takes them, units in the names, and whether `set_feature` can change them. A changed field sends `set_feature` with that one field. A field of a group, such as a pattern's `linear.count`, sends its group with that one field changed, because `set` takes whole fields. Lists are shown, not edited.
 - **Sliders.** A parameter written as a plain number with a unit gets a slider. Its range is a view choice, not model data: from zero to twice the value, so it moves back to the middle after each commit.
 
 ### Viewport

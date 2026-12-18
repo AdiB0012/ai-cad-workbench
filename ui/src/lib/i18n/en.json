@@ -142,6 +142,7 @@
   "properties.title": "Properties",
   "properties.none": "Select a feature to see its properties.",
   "properties.readOnly": "In this version a {kind} can only be suppressed or moved.",
+  "properties.listsShown": "Lists, such as hole positions, are shown here but not edited yet.",
   "properties.field": "{field} of {feature}",
   "parameter.expression": "Expression of {name}",
   "parameter.slider": "Value of {name}",

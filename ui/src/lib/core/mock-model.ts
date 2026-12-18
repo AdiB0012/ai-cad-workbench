@@ -160,10 +160,16 @@ export function resolve(value: InputValue | undefined, parameters: ParameterView
   return null;
 }
 
-/** The parameter names an input's expression uses. */
+/** The parameter names an input's expressions use, also inside lists and groups. */
 export function namesIn(value: InputValue | undefined): string[] {
-  if (typeof value === 'object' && value !== null && !Array.isArray(value) && typeof value.expr === 'string') {
-    return [...value.expr.matchAll(/[A-Za-z_]\w*/g)].map((m) => m[0]).filter((n) => n !== 'mm' && n !== 'deg');
+  if (Array.isArray(value)) {
+    return value.flatMap(namesIn);
+  }
+  if (typeof value === 'object' && value !== null) {
+    if (typeof value.expr === 'string') {
+      return [...value.expr.matchAll(/[A-Za-z_]\w*/g)].map((m) => m[0]).filter((n) => n !== 'mm' && n !== 'deg');
+    }
+    return Object.values(value).flatMap(namesIn);
   }
   return [];
 }

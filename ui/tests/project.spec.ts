@@ -45,7 +45,7 @@ test('a project opens from the folder picker and fills the project panel', async
   await expect(parts.locator('.features').first()).toContainText('bolt_holes hole');
 
   const parameters = panel(page).getByRole('list', { name: 'Parameters' });
-  await expect(parameters.getByRole('group')).toHaveCount(3);
+  await expect(parameters.getByRole('group')).toHaveCount(4);
   const plate = parameters.getByRole('group', { name: 'plate_h' });
   await expect(plate.getByRole('textbox', { name: 'Expression of plate_h' })).toHaveValue('base_t * 12');
   await expect(plate).toContainText('48.00 mm');

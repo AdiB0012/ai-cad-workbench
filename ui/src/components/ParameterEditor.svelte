@@ -17,9 +17,11 @@
   const core = getContext<CoreState>('core');
 
   const number = $derived(parameter.error === null ? literal(parameter.expression) : null);
-  const range = $derived(number ? sliderRange(number.value) : null);
+  const range = $derived(number ? sliderRange(number.value, number.unit) : null);
   /** The slider's position while a drag is under way. */
   let dragging = $state<number | null>(null);
+  /** Counts the slider's moves, so a commit ends only the drag it came from. */
+  let moves = 0;
   /** The expression the newest preview answered for, and its answer. */
   let shown = $state<{ expression: string; result: EditResult } | null>(null);
   /** The core's answer to the last edit, if it was made on this parameter. */
@@ -31,8 +33,9 @@
 
   const live = new Coalescer<string>(async (expression) => {
     const result = await core.preview('set_parameter', { name: parameter.name, value: expression });
-    if (result && dragging !== null) {
-      shown = { expression, result };
+    // A preview that failed leaves no older answer behind for its value.
+    if (dragging !== null) {
+      shown = result ? { expression, result } : null;
     }
   });
 
@@ -42,16 +45,21 @@
 
   function oninput(event: Event): void {
     const value = Number((event.currentTarget as HTMLInputElement).value);
+    moves += 1;
     dragging = value;
     live.push(positionText(value));
   }
 
   async function commit(expression: string): Promise<void> {
+    const mine = moves;
     live.drop();
     const label = t('edit.setParameter', { name: parameter.name, value: expression });
     await core.edit('set_parameter', { name: parameter.name, value: expression }, label);
-    dragging = null;
-    shown = null;
+    // A newer move, such as a held arrow key, keeps its own drag going.
+    if (moves === mine) {
+      dragging = null;
+      shown = null;
+    }
   }
 
   function onrelease(event: Event): void {
@@ -104,7 +112,8 @@
     />
   {/if}
   {#if shown && dragging !== null}
-    <EditResultLine result={shown.result} />
+    <!-- An answer for an older position than the slider's shows dimmed until the newest arrives. -->
+    <div class:stale={shown.expression !== positionText(dragging)}><EditResultLine result={shown.result} /></div>
   {:else if committed && !committed.ok}
     <EditResultLine result={committed} />
   {/if}
@@ -145,6 +154,9 @@
     border-radius: 4px;
     background: transparent;
     color: inherit;
+  }
+  .stale {
+    opacity: 0.6;
   }
   .slider {
     width: 100%;

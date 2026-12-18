@@ -57,6 +57,7 @@ export class CoreState {
   /**
    * The core's answer to the last hand edit, with the call it answers, so
    * the panel that made it can show what changed or why it was refused.
+   * It holds until the model or the project changes.
    */
   answer = $state<{ tool: string; input: unknown; result: EditResult } | null>(null);
 
@@ -119,7 +120,19 @@ export class CoreState {
   }
 
   private take(revision: number, set: Partial<Slices>): void {
-    if (set.project !== undefined) this.project = set.project;
+    if (set.project !== undefined) {
+      const before = this.project;
+      // A pick names a feature of the project it was made in.
+      if (set.project?.folder !== before?.folder) {
+        this.selected = null;
+      }
+      // An answer is about the model it was given on. The patch of the edit
+      // that gave it arrives before it is kept (see `edit`).
+      if (set.project?.folder !== before?.folder || set.project?.revision !== before?.revision) {
+        this.answer = null;
+      }
+      this.project = set.project;
+    }
     if (set.parts !== undefined) this.parts = set.parts;
     if (set.parameters !== undefined) this.parameters = set.parameters;
     if (set.history !== undefined) this.history = set.history;

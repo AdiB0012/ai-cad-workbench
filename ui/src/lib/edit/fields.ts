@@ -47,3 +47,57 @@ export function fieldValue(name: string, text: string, parameters: readonly stri
   }
   return WORD.test(trimmed) && !parameters.includes(trimmed) ? trimmed : { expr: trimmed };
 }
+
+/** A field that groups fields of its own, such as a pattern's `linear`. */
+function isGroup(value: InputValue): value is { [key: string]: InputValue } {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && !isExpr(value);
+}
+
+/** One row of the properties panel: a field, or one field of a group. */
+export interface PropertyRow {
+  /** What the panel names it: `distance_mm`, or `linear.count` in a group. */
+  label: string;
+  field: string;
+  /** The field inside the group, or `null` for a field of its own. */
+  key: string | null;
+  value: InputValue;
+}
+
+/**
+ * A feature's inputs as rows. A group's fields get rows of their own, so a
+ * pattern's count is edited like any number. The id is left out: the panel
+ * names the feature already.
+ */
+export function propertyRows(inputs: Record<string, InputValue>): PropertyRow[] {
+  const rows: PropertyRow[] = [];
+  for (const [field, value] of Object.entries(inputs)) {
+    if (field === 'id') {
+      continue;
+    }
+    if (isGroup(value)) {
+      for (const [key, inner] of Object.entries(value)) {
+        rows.push({ label: `${field}.${key}`, field, key, value: inner });
+      }
+    } else {
+      rows.push({ label: field, field, key: null, value });
+    }
+  }
+  return rows;
+}
+
+/**
+ * The `set` that gives `row` the value `value`. `set` takes whole fields
+ * (Appendix A, 2.1), so a field of a group sends its group with that one
+ * field changed.
+ */
+export function setFor(
+  row: PropertyRow,
+  inputs: Record<string, InputValue>,
+  value: InputValue,
+): Record<string, InputValue> {
+  const group = inputs[row.field];
+  if (row.key === null || group === undefined || !isGroup(group)) {
+    return { [row.field]: value };
+  }
+  return { [row.field]: { ...group, [row.key]: value } };
+}

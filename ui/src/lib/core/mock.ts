@@ -284,6 +284,17 @@ export function mockProjects(): Record<string, MockProject> {
             entities: [{ id: 'c', circle: { centre_mm: [0, 0], d_mm: 40 } }],
           }),
           feature('blank', 'extrude', { profile: 'gear_outline', distance_mm: 8, operation: 'new' }),
+          feature('lightening', 'hole', {
+            face: 'blank.end',
+            kind: 'plain',
+            diameter_mm: 6,
+            depth_mm: 'through',
+            at: [{ id: 'l1', at_mm: [12, 0] }],
+          }),
+          feature('ring', 'pattern', {
+            features: ['lightening'],
+            polar: { axis: { axis: 'Z' }, count: { expr: 'hole_n' }, angle_deg: 360 },
+          }),
           // The loft tool cannot change a loft's inputs in this version (Appendix A, 2.1).
           { ...feature('hub', 'loft', { sections: ['hub_low', 'hub_high'], ruled: false }), settable: false },
         ],
@@ -293,6 +304,7 @@ export function mockProjects(): Record<string, MockProject> {
       { name: 'base_t', expression: '4 mm', value: '4.00 mm', error: null },
       { name: 'plate_h', expression: 'base_t * 12', value: '48.00 mm', error: null },
       { name: 'wall_t', expression: 'shell_t + 1 mm', value: null, error: 'unknown parameter shell_t' },
+      { name: 'hole_n', expression: '6', value: '6.00', error: null },
     ],
     history: { undo: ['Set plate_h', 'Set base_t'], redo: [] },
     before: {
@@ -568,7 +580,10 @@ export function createMockCore(
       }
     },
     async invoke(command, args) {
-      calls.push({ command, args: args ?? {} });
+      // Arguments cross the IPC as JSON, as Tauri sends them: the core never
+      // holds the window's own objects.
+      const sent = args === undefined ? {} : (JSON.parse(JSON.stringify(args)) as typeof args);
+      calls.push({ command, args: sent ?? {} });
       const answer = answers[command] as Answer<typeof command> | undefined;
       if (!answer) {
         throw new Error(`Command ${String(command)} not found`);
@@ -579,7 +594,7 @@ export function createMockCore(
       }
       // The core sends the patch, also after a failure, then answers.
       try {
-        return await answer((args ?? {}) as Commands[typeof command]['args']);
+        return await answer((sent ?? {}) as Commands[typeof command]['args']);
       } finally {
         publish();
       }

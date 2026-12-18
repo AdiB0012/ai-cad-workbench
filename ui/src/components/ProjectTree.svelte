@@ -15,12 +15,18 @@
   let tree = $state<HTMLElement>();
 
   function isPicked(part: string, feature: string): boolean {
-    return core.selected?.part === part && core.selected.feature === feature;
+    const picked = core.selection;
+    return picked?.part === part && picked.feature.id === feature;
   }
 
-  /** The option a part's list reaches with Tab: the picked one, else the first. */
+  /**
+   * The option a part's list reaches with Tab: the picked one, else the
+   * first. A pick the core no longer shows, such as a feature an undo took
+   * away, counts as none, so the list always keeps a tab stop.
+   */
   function reachable(part: string, feature: string, index: number): boolean {
-    return core.selected?.part === part ? core.selected.feature === feature : index === 0;
+    const picked = core.selection;
+    return picked?.part === part ? picked.feature.id === feature : index === 0;
   }
 
   async function pick(part: string, feature: string): Promise<void> {

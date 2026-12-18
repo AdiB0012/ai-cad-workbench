@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Coalescer } from './coalesce';
-import { fieldText, fieldValue, isScalar } from './fields';
+import { fieldText, fieldValue, isScalar, propertyRows, setFor } from './fields';
 import { expressionAt, literal, sliderRange } from './slider';
 
 describe('slider', () => {
@@ -15,12 +15,18 @@ describe('slider', () => {
   });
 
   it('spans zero to twice the value on a round step', () => {
-    expect(sliderRange(4)).toEqual({ min: 0, max: 8, step: 0.2 });
-    expect(sliderRange(6)).toEqual({ min: 0, max: 12, step: 0.5 });
-    expect(sliderRange(90)).toEqual({ min: 0, max: 180, step: 5 });
-    expect(sliderRange(-3)).toEqual({ min: -6, max: 0, step: 0.2 });
-    expect(sliderRange(0)).toEqual({ min: -10, max: 10, step: 0.5 });
-    const odd = sliderRange(3.3);
+    expect(sliderRange(4, 'mm')).toEqual({ min: 0, max: 8, step: 0.2 });
+    expect(sliderRange(6, 'mm')).toEqual({ min: 0, max: 12, step: 0.5 });
+    expect(sliderRange(90, 'deg')).toEqual({ min: 0, max: 180, step: 5 });
+    expect(sliderRange(-3, 'mm')).toEqual({ min: -6, max: 0, step: 0.2 });
+    expect(sliderRange(0, 'mm')).toEqual({ min: -10, max: 10, step: 0.5 });
+    // A count moves in whole steps; a plain fraction does not.
+    expect(sliderRange(3, '')).toEqual({ min: 0, max: 6, step: 1 });
+    expect(sliderRange(0, '')).toEqual({ min: -10, max: 10, step: 1 });
+    expect(sliderRange(120, '')).toEqual({ min: 0, max: 240, step: 10 });
+    expect(sliderRange(0.5, '')).toEqual({ min: 0, max: 1, step: 0.05 });
+    expect(sliderRange(3, 'mm')).toEqual({ min: 0, max: 6, step: 0.2 });
+    const odd = sliderRange(3.3, 'mm');
     expect(odd.max).toBeGreaterThanOrEqual(6.6);
     expect(odd.min).toBe(0);
   });
@@ -54,6 +60,26 @@ describe('fields', () => {
     expect(fieldValue('depth_mm', 'through', ['base_t'])).toBe('through');
     expect(fieldValue('depth_mm', 'base_t', ['base_t'])).toEqual({ expr: 'base_t' });
     expect(fieldValue('operation', ' cut ')).toBe('cut');
+  });
+});
+
+describe('property rows', () => {
+  it('give each field of a group its own row, and send the whole group back', () => {
+    const inputs = {
+      id: 'ring',
+      features: ['lightening'],
+      polar: { axis: { axis: 'Z' }, count: 6, angle_deg: 360 },
+      depth_mm: { expr: 'base_t' },
+    };
+    const rows = propertyRows(inputs);
+    expect(rows.map((r) => r.label)).toEqual(['features', 'polar.axis', 'polar.count', 'polar.angle_deg', 'depth_mm']);
+    const count = rows.find((r) => r.label === 'polar.count');
+    if (!count) throw new Error('no count row');
+    expect(isScalar(count.value)).toBe(true);
+    expect(setFor(count, inputs, 8)).toEqual({ polar: { axis: { axis: 'Z' }, count: 8, angle_deg: 360 } });
+    const depth = rows.find((r) => r.label === 'depth_mm');
+    if (!depth) throw new Error('no depth row');
+    expect(setFor(depth, inputs, 3)).toEqual({ depth_mm: 3 });
   });
 });
 

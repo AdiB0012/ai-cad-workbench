@@ -6,7 +6,7 @@
   // (Appendix A, 2.1).
   import { getContext } from 'svelte';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { fieldText, fieldValue, isScalar } from '../lib/edit/fields';
+  import { fieldText, fieldValue, isScalar, type PropertyRow, propertyRows, setFor } from '../lib/edit/fields';
   import { t } from '../lib/i18n/index.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
@@ -14,8 +14,10 @@
   const core = getContext<CoreState>('core');
   const selection = $derived(core.selection);
   const name = $derived(selection ? `${selection.part}.${selection.feature.id}` : '');
-  /** The inputs the panel lists: the id is in the heading already. */
-  const fields = $derived(selection ? Object.entries(selection.feature.inputs).filter(([field]) => field !== 'id') : []);
+  /** The inputs the panel lists, a group's fields each on a row of their own. */
+  const rows = $derived(selection ? propertyRows(selection.feature.inputs) : []);
+  /** Whether a row is shown as text only: lists, and anything else the panel cannot edit as one line. */
+  const fixed = (row: PropertyRow) => !selection?.feature.settable || !isScalar(row.value);
   /** The core's answer to the last edit, if it was made on this feature. */
   const last = $derived.by(() => {
     const answer = core.answer;
@@ -25,7 +27,7 @@
       : null;
   });
 
-  async function onfield(event: Event, field: string, shown: string): Promise<void> {
+  async function onfield(event: Event, row: PropertyRow, shown: string): Promise<void> {
     const input = event.currentTarget as HTMLInputElement;
     const sel = selection;
     const text = input.value.trim();
@@ -33,14 +35,11 @@
       input.value = shown;
       return;
     }
-    const label = t('edit.setFeature', { feature: name, field, value: text });
+    const label = t('edit.setFeature', { feature: name, field: row.label, value: text });
+    const value = fieldValue(row.key ?? row.field, text, core.parameters.map((p) => p.name));
     await core.edit(
       'set_feature',
-      {
-        part: sel.part,
-        id: sel.feature.id,
-        set: { [field]: fieldValue(field, text, core.parameters.map((p) => p.name)) },
-      },
+      { part: sel.part, id: sel.feature.id, set: setFor(row, sel.feature.inputs, value) },
       label,
     );
   }
@@ -61,19 +60,21 @@
     </div>
     {#if !selection.feature.settable}
       <p class="note">{t('properties.readOnly', { kind: selection.feature.kind })}</p>
+    {:else if rows.some(fixed)}
+      <p class="note">{t('properties.listsShown')}</p>
     {/if}
     <dl>
-      {#each fields as [field, value] (`${name}/${field}`)}
-        {@const shown = fieldText(value)}
-        <dt>{field}</dt>
+      {#each rows as row (`${name}/${row.label}`)}
+        {@const shown = fieldText(row.value)}
+        <dt>{row.label}</dt>
         <dd>
-          {#if selection.feature.settable && isScalar(value)}
+          {#if !fixed(row)}
             <input
               type="text"
               spellcheck="false"
-              aria-label={t('properties.field', { field, feature: name })}
+              aria-label={t('properties.field', { field: row.label, feature: name })}
               value={shown}
-              onchange={(event) => onfield(event, field, shown)}
+              onchange={(event) => onfield(event, row, shown)}
             />
           {:else}
             <span class="fixed">{shown}</span>

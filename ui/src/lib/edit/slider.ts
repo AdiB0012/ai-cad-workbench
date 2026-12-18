@@ -36,12 +36,17 @@ function niceStep(span: number): number {
   return factor * power;
 }
 
-/** The slider's range around `value`: zero to twice the value, on a round step. */
-export function sliderRange(value: number): Range {
+/**
+ * The slider's range around `value`: zero to twice the value, on a round
+ * step. A whole number without a unit, such as a count, moves in whole
+ * steps.
+ */
+export function sliderRange(value: number, unit: string): Range {
+  const whole = unit === '' && Number.isInteger(value);
   if (value === 0) {
-    return { min: -10, max: 10, step: 0.5 };
+    return { min: -10, max: 10, step: whole ? 1 : 0.5 };
   }
-  const step = niceStep(Math.abs(2 * value));
+  const step = whole ? Math.max(1, niceStep(Math.abs(2 * value))) : niceStep(Math.abs(2 * value));
   const far = Math.ceil(Math.abs(2 * value) / step) * step;
   return value > 0 ? { min: 0, max: far, step } : { min: -far, max: 0, step };
 }

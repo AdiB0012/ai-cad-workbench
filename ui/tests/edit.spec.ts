@@ -248,3 +248,79 @@ test('a feature its tool cannot change yet is read-only, but can be suppressed',
   await expect(props.getByRole('textbox')).toHaveCount(0);
   await expect(props.getByRole('button', { name: 'Suppress' })).toBeEnabled();
 });
+
+test('a held arrow key keeps its drag going while the step before it commits', async ({ page }) => {
+  await openGearbox(page);
+  await page.evaluate(() => window.__acwMockCore?.slow('edit_call', 1500));
+  const steps = await history(page);
+  const base = panel(page).getByRole('group', { name: 'base_t' });
+  await base.getByRole('slider').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  // The first step has committed; the second is still on its way and shows.
+  await expect(steps.first()).toHaveText('Set base_t = 4.2 mm');
+  await expect(base.getByText('Preview: 4.4 mm')).toBeVisible();
+  await expect(base.getByRole('textbox', { name: 'Expression of base_t' })).toHaveValue('4.4 mm');
+  await expect(base.getByText(/^Preview:/)).toHaveCount(0);
+  expect((await sent(page, 'edit_call')).map((c) => (c as { input: { value: string } }).input.value)).toEqual([
+    '4.2 mm',
+    '4.4 mm',
+  ]);
+});
+
+test('a count moves in whole steps', async ({ page }) => {
+  await openGearbox(page);
+  const count = panel(page).getByRole('group', { name: 'hole_n' });
+  const slider = count.getByRole('slider', { name: 'Value of hole_n' });
+  await expect(slider).toHaveAttribute('step', '1');
+  await slider.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(count.getByRole('textbox', { name: 'Expression of hole_n' })).toHaveValue('7');
+  expect(await sent(page, 'edit_call')).toEqual([expect.objectContaining({ input: { name: 'hole_n', value: '7' } })]);
+});
+
+test("a pattern's count is edited in its group, and lists say they are not edited here", async ({ page }) => {
+  await openGearbox(page);
+  await panel(page).getByRole('listbox', { name: 'Features of spur_gear' }).getByRole('option', { name: /^ring/ }).click();
+  const props = properties(page);
+  await expect(props).toContainText('Lists, such as hole positions, are shown here but not edited yet.');
+  await expect(props.getByRole('textbox', { name: /^polar\.axis/ })).toHaveCount(0);
+  const count = props.getByRole('textbox', { name: 'polar.count of spur_gear.ring' });
+  await expect(count).toHaveValue('hole_n');
+  await count.fill('8');
+  await count.press('Enter');
+  await expect(props.getByRole('status')).toContainText('Volume');
+  expect(await sent(page, 'edit_call')).toEqual([
+    {
+      tool: 'set_feature',
+      input: { part: 'spur_gear', id: 'ring', set: { polar: { axis: { axis: 'Z' }, count: 8, angle_deg: 360 } } },
+      label: 'Change spur_gear.ring: polar.count = 8',
+      based_on: 0,
+    },
+  ]);
+  await expect(count).toHaveValue('8');
+});
+
+test('another project starts with no pick and no answer', async ({ page }) => {
+  await openGearbox(page);
+  const features = panel(page).getByRole('listbox', { name: 'Features of motor_mount' });
+  await features.getByRole('option', { name: /^corners/ }).click();
+  await properties(page).getByRole('button', { name: 'Move up' }).click();
+  await properties(page).getByRole('button', { name: 'Move up' }).click();
+  await expect(properties(page).getByRole('status')).toContainText('Refused');
+
+  await page.keyboard.press('Control+K');
+  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('Close project');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('banner')).toContainText('No project open');
+  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/gearbox'));
+  await panel(page).getByRole('button', { name: 'Open project…' }).click();
+  await expect(page.getByRole('banner')).toContainText('gearbox');
+
+  await expect(properties(page)).toContainText('Select a feature to see its properties.');
+  await expect(properties(page).getByRole('status')).toHaveCount(0);
+  // With nothing picked, Tab reaches each list at its first feature.
+  await expect(features.getByRole('option', { name: /^outline/ })).toHaveAttribute('tabindex', '0');
+  await expect(features.getByRole('option', { name: /^corners/ })).toHaveAttribute('tabindex', '-1');
+});
+
