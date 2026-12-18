@@ -1152,7 +1152,7 @@
           "set": {
             "type": "object",
             "minProperties": 1,
-            "description": "Input fields of the feature's add tool, with their new values. The core merges them into the feature's current inputs and validates the result against that add tool's input schema, so every rule of the add tool holds: units, bounds, and no raw diameter or table depth on a fit-critical hole. A refusal is INVALID_INPUT."
+            "description": "Input fields of the feature's add tool, with their new values. The core merges them into the feature's current inputs and validates the result against that add tool's input schema, so every rule of the add tool holds: units, bounds, and no raw diameter or table depth on a fit-critical hole. A refusal is INVALID_INPUT. A field set to null is left out of the feature."
           },
           "suppressed": {
             "type": "boolean"

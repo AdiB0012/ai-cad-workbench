@@ -36,10 +36,10 @@ use std::collections::{BTreeMap, VecDeque};
 
 use acw_core::ProjectState;
 use acw_core::rebuild::{part_request, request_key};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 use crate::core_executor::from_core;
-use crate::envelope::Warning;
+use crate::envelope::{FeatureAt, Warning};
 use crate::error::{ErrorCode, ToolError};
 
 /// Rebuilds a part from its `rebuild_part` request (architecture, "Worker
@@ -195,6 +195,55 @@ impl Gate {
         Ok(warnings)
     }
 
+    /// What a feature's part measures after a change (Appendix A, 2.2):
+    /// the part's volume and box over every body it holds, how the volume
+    /// changed, and the names the change made for the feature, which the
+    /// catalogue's example shows empty for an edit that keeps them. A
+    /// helper body a `boolean` used up is gone from the result, and counts
+    /// in the body it went into (Appendix B, section 4.3). It reads the
+    /// results [`Gate::check`] kept, so a change the gate passed costs no
+    /// rebuild. A part that did not rebuild before the change counts as
+    /// empty then, and every name its feature has now is new. The error
+    /// says why there are no measurements, such as a part with no body
+    /// left.
+    pub fn measure(
+        &mut self,
+        before: &ProjectState,
+        after: &ProjectState,
+        at: &FeatureAt,
+    ) -> Result<Map<String, Value>, String> {
+        let result = match Self::request(after, &at.part, &after.params().evaluate()) {
+            Request::Made(request) => self.rebuild(&request).map_err(|e| e.message.clone())?,
+            Request::Absent => return Err(format!("there is no part {:?}", at.part)),
+            Request::Refused(err) => return Err(err.message.clone()),
+        };
+        let (volume, bbox) = part_size(&result)
+            .ok_or_else(|| format!("part {:?} has no body after this change", at.part))?;
+        let was = match Self::request(before, &at.part, &before.params().evaluate()) {
+            Request::Made(request) => self.rebuild(&request).ok(),
+            Request::Absent | Request::Refused(_) => None,
+        };
+        let was_volume = was.as_ref().and_then(part_size).map_or(0.0, |(v, _)| v);
+        let had = was
+            .as_ref()
+            .map(|r| names_of(r, &at.feature))
+            .unwrap_or_default();
+        let faces_made: Vec<String> = names_of(&result, &at.feature)
+            .into_iter()
+            .filter(|name| !had.contains(name))
+            .collect();
+        let measure = json!({
+            "volume_mm3": volume,
+            "volume_change_mm3": volume - was_volume,
+            "bbox_mm": bbox,
+            "faces_made": faces_made,
+        });
+        match measure {
+            Value::Object(map) => Ok(map),
+            _ => Err("the measurements are not an object".to_string()),
+        }
+    }
+
     fn request(state: &ProjectState, id: &str, values: &acw_core::Evaluation) -> Request {
         match part_request(state, id, values) {
             Ok(Some(request)) => Request::Made(request),
@@ -227,6 +276,55 @@ impl Gate {
             self.kept.insert(key, outcome.clone());
         }
         outcome
+    }
+}
+
+/// The names a feature made in a rebuild result, in the worker's order. A
+/// suppressed feature is not in the result and made none.
+fn names_of(result: &Value, feature: &str) -> Vec<String> {
+    result
+        .get("features")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|f| f.get("id").and_then(Value::as_str) == Some(feature))
+        .and_then(|f| f.get("faces_made"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
+/// A part's volume and box from a rebuild result: the volumes of its
+/// bodies added up, and the box around them all. `None` when the result
+/// holds no body, or a body without its measurements.
+fn part_size(result: &Value) -> Option<(f64, Value)> {
+    let bodies = result.get("bodies")?.as_object()?;
+    let mut volume = 0.0;
+    let mut corners: Option<([f64; 3], [f64; 3])> = None;
+    for body in bodies.values() {
+        volume += body.get("volume_mm3")?.as_f64()?;
+        let bbox = body.get("bbox_mm")?;
+        let (min, max) = (point(bbox.get("min")?)?, point(bbox.get("max")?)?);
+        corners = Some(match corners {
+            None => (min, max),
+            Some((lo, hi)) => (
+                std::array::from_fn(|i| lo[i].min(min[i])),
+                std::array::from_fn(|i| hi[i].max(max[i])),
+            ),
+        });
+    }
+    let (min, max) = corners?;
+    let size: [f64; 3] = std::array::from_fn(|i| max[i] - min[i]);
+    Some((volume, json!({ "min": min, "max": max, "size": size })))
+}
+
+fn point(value: &Value) -> Option<[f64; 3]> {
+    match value.as_array()?.as_slice() {
+        [x, y, z] => Some([x.as_f64()?, y.as_f64()?, z.as_f64()?]),
+        _ => None,
     }
 }
 

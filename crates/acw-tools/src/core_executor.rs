@@ -18,8 +18,9 @@ use crate::registry::Executor;
 use crate::tools::submit_plan::SubmitPlanInput;
 use crate::tools::{Call, Detail, GetModelSummaryInput, SetParameterInput};
 
-/// Runs `get_model_summary`, `set_parameter`, `ask_questions` and
-/// `submit_plan`.
+/// Runs `get_model_summary`, `set_parameter`, `set_feature`,
+/// `ask_questions` and `submit_plan`. `set_feature`'s measurements come
+/// from the rebuild that checks its change (`Outcome::measure_from`).
 pub struct CoreExecutor;
 
 impl Executor for CoreExecutor {
@@ -27,6 +28,7 @@ impl Executor for CoreExecutor {
         match call {
             Call::GetModelSummary(input) => Ok(summary(input, model)?),
             Call::SetParameter(input) => set_parameter(input, ctx, model),
+            Call::SetFeature(input) => crate::edit::set_feature(input, ctx, model),
             // The turn ends and waits for the answers; nothing changes.
             Call::AskQuestions(_) => Ok(Outcome::measured(&json!({}))),
             Call::SubmitPlan(input) => Ok(submit_plan(input)),
@@ -39,7 +41,7 @@ impl Executor for CoreExecutor {
 }
 
 /// Who wrote an intent: the user's own hand edit, or a model.
-fn author(actor: Actor) -> Author {
+pub(crate) fn author(actor: Actor) -> Author {
     if actor.is_model() {
         Author::Ai
     } else {

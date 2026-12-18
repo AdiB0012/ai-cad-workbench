@@ -187,3 +187,49 @@ fn a_groove_that_splits_the_top_is_reported_as_a_moved_reference() {
     );
     assert_eq!(path.transactions().revision(), 4);
 }
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_hand_edit_of_a_feature_is_measured_on_the_worker_s_rebuild() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("split", scratch.path());
+    let based_on = path.transactions().revision();
+    // F-107: the slot's own depth, not the parameter it was built with.
+    let edited = path.hand(
+        Request {
+            tool: "set_feature",
+            input: &json!({ "part": "grooved", "id": "slot", "set": { "distance_mm": 3 } }),
+            confirmation: None,
+            at: "2026-12-18T10:00:00Z",
+        },
+        "edit",
+        based_on,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    );
+    assert!(edited.ok, "{edited:?}");
+    // The 60 x 40 x 6 mm plate loses a 4 x 29 x 3 mm slot and the 0.5 mm
+    // chamfer of its front edge either side of the slot: 14400 - 348 - 7.
+    // The golden part, with a 2 mm slot, is 14161 mm³.
+    let close = |key: &str, want: f64| {
+        let got = edited.measure[key].as_f64().unwrap();
+        assert!((got - want).abs() <= 14_400.0 * 1e-4, "{key}: {got}");
+    };
+    close("volume_mm3", 14_045.0);
+    close("volume_change_mm3", -116.0);
+    let size: Vec<f64> = edited.measure["bbox_mm"]["size"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    for (got, want) in size.iter().zip([60.0, 40.0, 6.0]) {
+        assert!((got - want).abs() <= want * 1e-4, "size {size:?}");
+    }
+    // A deeper slot keeps its names, so the edit made none.
+    assert_eq!(edited.measure["faces_made"], json!([]));
+    let graph = path.transactions().state().part("grooved").unwrap();
+    assert_eq!(graph["features"][3]["distance"], "3 mm");
+}

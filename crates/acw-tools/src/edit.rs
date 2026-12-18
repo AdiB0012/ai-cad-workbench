@@ -1,0 +1,474 @@
+//! `set_feature@1`: change an existing feature's inputs, suppress it or
+//! move it (F-107). Hand edits and the agent's edits run the same code
+//! (F-902).
+//!
+//! A part's graph stores a feature with plain field names and quantities as
+//! strings: `"distance": "6 mm"` (Appendix B). Its add tool takes the same
+//! inputs with the unit in each name, and a number or an expression as the
+//! value: `"distance_mm": 6` (Appendix A, 2.1). `set` names add-tool
+//! fields. The core turns the feature into its add tool's input, merges
+//! `set` into it, and reads the result with the add tool, so every rule of
+//! the add tool holds for an edit too (Appendix A: "Edits keep the rules").
+//! A field set to null is left out, so it takes the add tool's default or
+//! goes unused: a plain hole that becomes a heat insert drops its diameter
+//! this way.
+//!
+//! Only the fields `set` names are written back. Everything else in the
+//! graph stays as it was, including what the add tool cannot write, such
+//! as a sketch's constraints.
+//!
+//! The rebuild gate then checks the edited part like any other change, so
+//! an edit that breaks the part, or a move that puts a feature before one
+//! it uses, is refused (F-104; Appendix B, section 6).
+
+use acw_core::{ChangeSet, Intent, ProjectState};
+use serde_json::{Map, Value};
+
+use crate::core_executor::author;
+use crate::envelope::{FeatureAt, Outcome};
+use crate::error::ToolError;
+use crate::policy::Context;
+use crate::registry::{Tool, read_input};
+use crate::tools::set_feature::SetFeatureInput;
+use crate::tools::{
+    AddExtrude, AddHole, add_chamfer, add_fillet, add_mirror, add_pattern, add_revolve, add_shell,
+    add_sketch,
+};
+
+/// `move_after` this, and the feature moves to the start of the part.
+pub const START: &str = "start";
+
+/// The intent the add tool's input needs while it is read. The feature
+/// keeps its own record (F-207); this text is never written.
+const KEPT_INTENT: &str = "the feature's own intent record";
+
+fn invalid(field: impl Into<String>, message: impl Into<String>) -> ToolError {
+    ToolError::invalid(field, message)
+}
+
+/// Run `set_feature`: the change set and the feature to measure after the
+/// rebuild. The caller's actor is the author of the edit's intent record.
+pub fn set_feature(
+    input: &SetFeatureInput,
+    ctx: &Context,
+    model: &ProjectState,
+) -> Result<Outcome, ToolError> {
+    let part = input.part.as_str();
+    let id = input.id.as_str();
+    let mut graph = model
+        .part(part)
+        .cloned()
+        .ok_or_else(|| invalid("part", format!("there is no part {part:?}")))?;
+    let features = graph
+        .get_mut("features")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| invalid("part", format!("part {part:?} has no feature list")))?;
+    let index = position(features, id)
+        .ok_or_else(|| invalid("id", format!("part {part:?} has no feature {id:?}")))?;
+
+    if let Some(set) = &input.set {
+        let edited = apply_set(part, &features[index], set)?;
+        features[index] = edited;
+    }
+    if let Some(suppressed) = input.suppressed
+        && let Some(feature) = features[index].as_object_mut()
+    {
+        // Appendix B leaves `suppressed` out when it is false.
+        if suppressed {
+            feature.insert("suppressed".into(), Value::Bool(true));
+        } else {
+            feature.remove("suppressed");
+        }
+    }
+    if let Some(after) = &input.move_after {
+        let feature = features.remove(index);
+        let to = if after.as_str() == START {
+            0
+        } else {
+            position(features, after.as_str())
+                .map(|i| i + 1)
+                .ok_or_else(|| {
+                    invalid(
+                        "move_after",
+                        format!("part {part:?} has no feature {:?}", after.as_str()),
+                    )
+                })?
+        };
+        features.insert(to, feature);
+    }
+
+    let mut change = ChangeSet::default().set_part(part, graph);
+    if let Some(intent) = &input.intent {
+        change = change.add_intent(
+            &edit_record(model, part, id),
+            Intent {
+                part: Some(part.to_string()),
+                feature: Some(id.to_string()),
+                text: intent.as_str().to_string(),
+                author: author(ctx.actor),
+                // The command path stamps the time; a tool has no clock
+                // (NF-09).
+                at: String::new(),
+            },
+        );
+    }
+    Ok(Outcome {
+        change: serde_json::to_value(&change).ok(),
+        affected: vec![part.to_string()],
+        measure_from: Some(FeatureAt {
+            part: part.to_string(),
+            feature: id.to_string(),
+        }),
+        ..Outcome::default()
+    })
+}
+
+fn position(features: &[Value], id: &str) -> Option<usize> {
+    features
+        .iter()
+        .position(|f| f.get("id").and_then(Value::as_str) == Some(id))
+}
+
+/// The id of the intent record for an edit of `part`'s feature `id`:
+/// `edit.<part>.<feature>.<n>`, numbered after the records the model holds,
+/// so the same edit of the same model gets the same id (NF-09). The
+/// feature keeps the record of why it exists; each edit adds its reason.
+fn edit_record(model: &ProjectState, part: &str, id: &str) -> String {
+    let prefix = format!("edit.{part}.{id}.");
+    let n = model
+        .intents()
+        .filter(|(key, _)| key.starts_with(&prefix))
+        .count();
+    format!("{prefix}{}", n + 1)
+}
+
+/// The feature after `set`: merged into the feature's inputs, read with the
+/// add tool, and written back field by field.
+fn apply_set(part: &str, feature: &Value, set: &Map<String, Value>) -> Result<Value, ToolError> {
+    let kind = feature.get("type").and_then(Value::as_str).unwrap_or("");
+    if set.contains_key("intent") {
+        return Err(invalid(
+            "set.intent",
+            "the reason for an edit goes in intent, beside set; the feature keeps the \
+             record of why it exists",
+        ));
+    }
+    let mut merged = match to_input(feature) {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
+    merged.insert("part".into(), Value::String(part.to_string()));
+    if let Some(id) = feature.get("id") {
+        merged.insert("id".into(), id.clone());
+    }
+    merged.insert("intent".into(), Value::String(KEPT_INTENT.into()));
+    for (key, value) in set {
+        if value.is_null() {
+            merged.remove(key);
+        } else {
+            merged.insert(key.clone(), value.clone());
+        }
+    }
+    let read = read_as(kind, &Value::Object(merged)).map_err(|mut err| {
+        // The add tool's input is the call's `set`; its rules are this
+        // tool's rules.
+        err.tool = None;
+        if let Some(field) = err.field.take() {
+            let top = field.split(['.', '[']).next().unwrap_or("");
+            if top.is_empty() {
+                // serde gives an unknown field no path; its name is in the
+                // message.
+                let unknown = err
+                    .message
+                    .strip_prefix("unknown field `")
+                    .and_then(|rest| rest.split_once('`'))
+                    .map(|(name, _)| name)
+                    .filter(|name| set.contains_key(*name));
+                err.field = Some(match unknown {
+                    Some(name) => format!("set.{name}"),
+                    None => "set".to_string(),
+                });
+            } else if set.contains_key(top) {
+                err.field = Some(format!("set.{field}"));
+            } else {
+                err.message = format!(
+                    "{} (the feature's current {top}, which set leaves as it is)",
+                    err.message
+                );
+                err.field = Some(field);
+            }
+        }
+        err
+    })?;
+    let mut out = feature.as_object().cloned().unwrap_or_default();
+    for key in set.keys() {
+        let plain = plain_name(key);
+        out.remove(plain);
+        if let Some(value) = read.get(key) {
+            out.insert(plain.to_string(), to_graph(key, value));
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+/// Read `input` with the add tool of a feature of type `kind`, and give it
+/// back as the add tool writes it. Lofts, sweeps and booleans have no add
+/// tool in this version, so `set` cannot change them; they can still be
+/// suppressed and moved.
+fn read_as(kind: &str, input: &Value) -> Result<Value, ToolError> {
+    fn read<T: Tool>(input: &Value) -> Result<Value, ToolError> {
+        let typed = read_input::<T>(input)?;
+        serde_json::to_value(&typed)
+            .map_err(|e| ToolError::denied(format!("the edited input could not be written: {e}")))
+    }
+    match kind {
+        "sketch" => read::<add_sketch::AddSketch>(input),
+        "extrude" => read::<AddExtrude>(input),
+        "revolve" => read::<add_revolve::AddRevolve>(input),
+        "fillet" => read::<add_fillet::AddFillet>(input),
+        "chamfer" => read::<add_chamfer::AddChamfer>(input),
+        "shell" => read::<add_shell::AddShell>(input),
+        "pattern" => read::<add_pattern::AddPattern>(input),
+        "mirror" => read::<add_mirror::AddMirror>(input),
+        "hole" => read::<AddHole>(input),
+        other => Err(invalid(
+            "set",
+            format!(
+                "set cannot change a {other}: no add tool writes one in this version; it \
+                 can still be suppressed or moved"
+            ),
+        )),
+    }
+}
+
+/// An add-tool field's name in the graph: without its unit.
+fn plain_name(key: &str) -> &str {
+    key.strip_suffix("_mm")
+        .or_else(|| key.strip_suffix("_deg"))
+        .unwrap_or(key)
+}
+
+/// Graph fields that hold a length, a point or a list of points, which the
+/// add tools name with `_mm`.
+const LENGTHS: [&str; 13] = [
+    "centre",
+    "d",
+    "depth",
+    "diameter",
+    "distance",
+    "distance2",
+    "from",
+    "offset",
+    "radius",
+    "spacing",
+    "thickness",
+    "through",
+    "to",
+];
+
+/// A feature of the graph as its add tool's input: units into the names,
+/// quantities into numbers or expressions. Fields the add tool does not
+/// take are left out: the type, the intent id, `suppressed`, a sketch's
+/// constraints, and `expect` on an axis along an edge.
+pub fn to_input(feature: &Value) -> Value {
+    let mut out = Map::new();
+    if let Some(map) = feature.as_object() {
+        for (key, value) in map {
+            if matches!(
+                key.as_str(),
+                "type" | "intent" | "suppressed" | "constraints"
+            ) {
+                continue;
+            }
+            let (name, value) = input_field(key, value);
+            out.insert(name, value);
+        }
+    }
+    Value::Object(out)
+}
+
+fn input_field(key: &str, value: &Value) -> (String, Value) {
+    let point = |v: &Value| v.as_array().is_some_and(|a| a.iter().all(Value::is_string));
+    if LENGTHS.contains(&key) || (key == "at" && point(value)) {
+        return (format!("{key}_mm"), input_quantity(value, "mm"));
+    }
+    if key == "angle" {
+        return (format!("{key}_deg"), input_quantity(value, "deg"));
+    }
+    if key == "count" {
+        return (key.to_string(), input_quantity(value, ""));
+    }
+    let value = match value {
+        Value::Object(map) => {
+            let mut out = Map::new();
+            for (k, v) in map {
+                // An axis along an edge carries `expect` in the graph only.
+                if k == "expect" && matches!(key, "axis" | "direction") {
+                    continue;
+                }
+                let (name, v) = input_field(k, v);
+                out.insert(name, v);
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| match item {
+                    Value::Object(_) => input_field("", item).1,
+                    other => other.clone(),
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    };
+    (key.to_string(), value)
+}
+
+/// A graph quantity as an input value: a plain number in the field's unit
+/// when the text is one, else an expression. `through` stays a word.
+fn input_quantity(value: &Value, unit: &str) -> Value {
+    match value {
+        Value::String(text) if text == "through" => value.clone(),
+        Value::String(text) => {
+            let number = if unit.is_empty() {
+                text.trim().parse::<f64>().ok()
+            } else {
+                text.trim()
+                    .strip_suffix(unit)
+                    .and_then(|n| n.trim().parse::<f64>().ok())
+            };
+            match number {
+                Some(n) if n.is_finite() => serde_json::json!(n),
+                _ => serde_json::json!({ "expr": text }),
+            }
+        }
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|v| input_quantity(v, unit)).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// An add-tool value as the graph stores it under `key`: units out of the
+/// names, numbers into quantities with their unit, expressions as text.
+pub fn to_graph(key: &str, value: &Value) -> Value {
+    if key.ends_with("_mm") {
+        return graph_quantity(value, "mm");
+    }
+    if key.ends_with("_deg") {
+        return graph_quantity(value, "deg");
+    }
+    if key == "count" {
+        return match value {
+            Value::Object(map) => map.get("expr").cloned().unwrap_or(Value::Null),
+            other => other.clone(),
+        };
+    }
+    match value {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (plain_name(k).to_string(), to_graph(k, v)))
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(items.iter().map(|v| to_graph("", v)).collect()),
+        other => other.clone(),
+    }
+}
+
+fn graph_quantity(value: &Value, unit: &str) -> Value {
+    match value {
+        Value::Number(n) => match n.as_f64() {
+            Some(n) => Value::String(format!("{n} {unit}")),
+            None => value.clone(),
+        },
+        Value::Object(map) => map.get("expr").cloned().unwrap_or(Value::Null),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|v| graph_quantity(v, unit)).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn quantities_cross_with_their_units() {
+        let extrude = json!({ "type": "extrude", "id": "base", "intent": "i-1",
+            "profile": "outline", "distance": "6 mm", "operation": "new" });
+        assert_eq!(
+            to_input(&extrude),
+            json!({ "id": "base", "profile": "outline", "distance_mm": 6.0, "operation": "new" })
+        );
+        let expr = json!({ "type": "extrude", "id": "b", "intent": "i", "profile": "s",
+            "distance": "plate_t + 1 mm", "operation": "add" });
+        assert_eq!(
+            to_input(&expr)["distance_mm"],
+            json!({ "expr": "plate_t + 1 mm" })
+        );
+        assert_eq!(to_graph("distance_mm", &json!(6)), json!("6 mm"));
+        assert_eq!(to_graph("distance_mm", &json!(3.5)), json!("3.5 mm"));
+        assert_eq!(to_graph("angle_deg", &json!(90)), json!("90 deg"));
+        assert_eq!(
+            to_graph("distance_mm", &json!({ "expr": "plate_t" })),
+            json!("plate_t")
+        );
+    }
+
+    #[test]
+    fn points_and_nested_fields_cross_too() {
+        let sketch = json!({ "type": "sketch", "id": "s", "intent": "i",
+            "on": { "plane": "XY", "offset": "2 mm" },
+            "entities": [
+                { "id": "e", "line": { "from": ["0 mm", "0 mm"], "to": ["w", "0 mm"] } },
+                { "id": "c", "circle": { "centre": ["1 mm", "2 mm"], "d": "boss_d" } },
+                { "id": "p", "point": { "at": ["3 mm", "4 mm"] } }
+            ],
+            "constraints": [{ "horizontal": "e" }] });
+        let input = to_input(&sketch);
+        assert_eq!(
+            input,
+            json!({ "id": "s", "on": { "plane": "XY", "offset_mm": 2.0 },
+                "entities": [
+                    { "id": "e", "line": { "from_mm": [0.0, 0.0], "to_mm": [{ "expr": "w" }, 0.0] } },
+                    { "id": "c", "circle": { "centre_mm": [1.0, 2.0], "d_mm": { "expr": "boss_d" } } },
+                    { "id": "p", "point": { "at_mm": [3.0, 4.0] } }
+                ] })
+        );
+        assert_eq!(
+            to_graph("entities", &input["entities"]),
+            json!([
+                { "id": "e", "line": { "from": ["0 mm", "0 mm"], "to": ["w", "0 mm"] } },
+                { "id": "c", "circle": { "centre": ["1 mm", "2 mm"], "d": "boss_d" } },
+                { "id": "p", "point": { "at": ["3 mm", "4 mm"] } }
+            ])
+        );
+        let hole = json!({ "type": "hole", "id": "h", "intent": "i", "kind": "plain",
+            "on": { "face": "top" }, "at": [{ "id": "a", "at": ["5 mm", "6 mm"] }],
+            "diameter": "3 mm", "depth": "through" });
+        assert_eq!(
+            to_input(&hole),
+            json!({ "id": "h", "kind": "plain", "on": { "face": "top" },
+                "at": [{ "id": "a", "at_mm": [5.0, 6.0] }],
+                "diameter_mm": 3.0, "depth_mm": "through" })
+        );
+        let pattern = json!({ "type": "pattern", "id": "p", "intent": "i", "features": ["h"],
+            "polar": { "axis": { "edge": ["a.end", "b.side"], "expect": "one" },
+                       "count": "n", "angle": "180 deg" } });
+        assert_eq!(
+            to_input(&pattern)["polar"],
+            json!({ "axis": { "edge": ["a.end", "b.side"] },
+                    "count": { "expr": "n" }, "angle_deg": 180.0 })
+        );
+        assert_eq!(
+            to_graph(
+                "polar",
+                &json!({ "axis": { "axis": "Z" }, "count": 4, "angle_deg": 90 })
+            ),
+            json!({ "axis": { "axis": "Z" }, "count": 4, "angle": "90 deg" })
+        );
+    }
+}

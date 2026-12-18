@@ -4,7 +4,15 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.11, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.12, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.12
+
+Version 0.12 says where an edit's measurements come from (ACW-29).
+
+| Area | Change |
+| --- | --- |
+| Rebuild pipeline | An edit is measured on the rebuild that checked it, so measuring costs no second rebuild. |
 
 ### Changes in version 0.11
 
@@ -301,6 +309,7 @@ The core rebuilds before a hand edit commits, and before a call of a turn is sta
 - A worker that crashed or ran out of time, or a failure that names no feature (a kernel that did not load, a bug in the worker), says nothing about the part. The change is refused until a rebuild shows the part works, and such a failure is not kept.
 - Undo and redo return to states the model held, and are not rebuilt.
 - A session without the worker can change parameters that no part uses, but no part.
+- An edit of a feature is measured on the rebuild that checked it: the part's volume and box over every body it holds, and the names the edit made (Appendix A, 2.2). When the rebuild gives no measurements, the edit carries a `MEASURE_MISSING` warning, which Verify treats as an unmet assertion (AD-18).
 - Rebuilds are deterministic (NF-09), so the core keeps recent results under the part and its feature hashes and does not ask twice. It keeps the results used last, at least two for each part.
 - When a change keeps a part working, the core compares the reference report of the new rebuild with the part's last good one. A reference that now resolves to another number of faces, a face of another kind, or a turned face is a `REF_MOVED` warning on the change, which still goes through (Appendix B, 5.4; F-106). The last good rebuild is normally kept from the change before; after a project opens, the first change rebuilds it too, whether it worked or not. If that rebuild crashes or runs out of time, the change goes through with a `REF_CHECK_SKIPPED` warning instead.
 

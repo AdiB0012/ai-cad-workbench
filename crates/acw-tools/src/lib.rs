@@ -15,6 +15,7 @@
 pub mod catalogue;
 pub mod command;
 pub mod core_executor;
+pub mod edit;
 pub mod envelope;
 pub mod error;
 pub mod geometry;
@@ -27,7 +28,7 @@ pub mod types;
 
 pub use command::{CommandPath, Diverged, ReplayPolicy, Request, Sinks};
 pub use core_executor::CoreExecutor;
-pub use envelope::{Envelope, Outcome, Warning};
+pub use envelope::{Envelope, FeatureAt, Outcome, Warning};
 pub use error::{ErrorCode, Fix, ToolError};
 pub use geometry::{Gate, Geometry, NoWorker, Unchecked};
 pub use log::{ActionLog, Event, FileActionLog, MemoryLog};

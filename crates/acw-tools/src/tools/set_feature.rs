@@ -18,7 +18,8 @@ pub struct SetFeatureInput {
     /// core merges them into the feature's current inputs and checks the
     /// result with that add tool (`Registry::read`), so every rule of the
     /// add tool holds: units, bounds, and no raw diameter or table depth on
-    /// a fit-critical hole. A refusal is INVALID_INPUT.
+    /// a fit-critical hole. A refusal is INVALID_INPUT. A field set to null
+    /// is left out of the feature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("minProperties" = 1))]
     pub set: Option<serde_json::Map<String, serde_json::Value>>,
@@ -92,6 +93,8 @@ impl Tool for SetFeature {
     };
     type Input = SetFeatureInput;
     type Measure = FeatureMeasure;
+    // A null in `set` leaves the field out of the feature (Appendix A, 2.1).
+    const NULL_ENTRIES: &'static [&'static str] = &["set"];
 
     fn example() -> Example {
         Example {
