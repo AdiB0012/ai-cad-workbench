@@ -1,6 +1,6 @@
 # Pflichtenheft – AI CAD Workbench
 
-Dec 17, 2026
+Dec 18, 2026
 
 The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD models from plain language. The agent works only through real, validated modeling tools, so every result can be manufactured. Release 1 targets FDM 3D printing. The reference project is a 1:7 RC Formula 1 car built around off-the-shelf motors, wheels and electronics.
 
@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.4, draft |
+| Document | Pflichtenheft, version 0.5, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.5
+
+Version 0.5 records the owner's go-ahead for the UI.
+
+| Area | Change |
+| --- | --- |
+| Open decisions | The UI technology is decided: Tauri with a web viewport (Three.js), built after the UI mockups (ACW-19, section 11). |
 
 ### Changes in version 0.4
 
@@ -762,7 +770,7 @@ All except the product name should be settled during the R0 spike.
 | --- | --- | --- |
 | Printer for development and tests | Bambu Lab P1, decided. Still to confirm: P1P or P1S, and whether an AMS is attached | Its 256 mm plate sets the size and split tests (AC-08, AC-14) |
 | Daily printer connection path | Bambu Connect; Developer Mode only if the owner accepts losing Bambu cloud and the Handy app | Keeps cloud features unless the owner opts out |
-| UI technology | Tauri with a web viewport (Three.js) | Mature 3D viewer, fast UI work, Rust backend; native egui and wgpu is the fallback |
+| UI technology | Tauri with a web viewport (Three.js), decided | Mature 3D viewer, fast UI work, Rust backend; native egui and wgpu is the fallback |
 | Source of truth for parts | Typed feature graph in JSON (section 5) | Tools can validate and edit it safely |
 | App license | Open source under Apache 2.0 | Compatible with build123d and OpenCascade; invites contributors |
 | Target hardware for local models | 16–24 GB VRAM class | Sets the bar for AC-02 |

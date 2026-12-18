@@ -1,0 +1,169 @@
+# Each layer's tests on Windows and Linux, and the installers built and
+# started (docs/architecture.md, "Code organisation, build and test").
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Linux packages Tauri needs to build the app and its WebKitGTK webview.
+  TAURI_LINUX_PACKAGES: libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+
+jobs:
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $TAURI_LINUX_PACKAGES
+      # rustup installs the toolchain that rust-toolchain.toml pins.
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --locked
+
+  ui:
+    name: UI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - name: Type check
+        run: npm run check
+      - name: Unit tests
+        run: npm test
+      - name: Browser for the UI flows
+        run: npx playwright install --with-deps chromium
+      - name: UI flows against the mocked core
+        run: npm run test:ui
+
+  installer:
+    name: Installer (${{ matrix.os }})
+    needs: [rust, ui]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            bundles: deb,appimage
+          - os: windows-2025
+            bundles: nsis
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $TAURI_LINUX_PACKAGES xvfb
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+      - name: UI packages
+        working-directory: ui
+        run: npm ci
+      - name: Build installers
+        working-directory: ui
+        run: npm run tauri -- build --ci --bundles ${{ matrix.bundles }}
+      # NF-06: install each package and start the app twice with --smoke. The
+      # first, cold start only has to come up (exit 0, or 3 when over 5 s); the
+      # second, warm start must be usable within 5 s (exit 0).
+      - name: Install and start (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          set -u
+          bundle=target/release/bundle
+          sudo apt-get install -y "./$(ls $bundle/deb/*.deb)"
+          smoke() {
+            local rc=0
+            xvfb-run -a timeout 120 "$@" --smoke || rc=$?
+            echo "exit $rc"
+            return $rc
+          }
+          rc=0; smoke acw-app || rc=$?
+          [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]
+          smoke acw-app
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          appimage="$(ls $bundle/appimage/*.AppImage)"
+          rc=0; smoke "$appimage" || rc=$?
+          [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]
+          smoke "$appimage"
+      - name: Install and start (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          set -u
+          setup="$(ls target/release/bundle/nsis/*-setup.exe)"
+          # Per-user, silent install, so no administrator rights and no
+          # dialog (tauri.conf.json). MSYS_NO_PATHCONV keeps Git Bash from
+          # turning the /S flag into a Windows path.
+          MSYS_NO_PATHCONV=1 "$setup" /S
+          dir="$(cygpath -u "$LOCALAPPDATA")/AI CAD Workbench"
+          app="$(find "$dir" -maxdepth 1 -iname '*.exe' ! -iname 'uninstall*' | head -n 1)"
+          if [ -z "$app" ]; then
+            echo "no installed app found in $dir"
+            ls -la "$dir" || true
+            exit 1
+          fi
+          echo "installed: $app"
+          smoke() {
+            local rc=0
+            timeout 120 "$1" --smoke || rc=$?
+            echo "exit $rc"
+            return $rc
+          }
+          rc=0; smoke "$app" || rc=$?
+          [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]
+          smoke "$app"
+      - name: Checksums
+        shell: bash
+        run: |
+          cd target/release/bundle
+          find . -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*-setup.exe' \) -print0 \
+            | xargs -0 sha256sum > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v5
+        with:
+          name: installers-${{ runner.os }}
+          path: |
+            target/release/bundle/SHA256SUMS
+            target/release/bundle/deb/*.deb
+            target/release/bundle/appimage/*.AppImage
+            target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 14

@@ -4,16 +4,46 @@ A desktop app where an AI agent builds parametric CAD models from plain language
 
 The core rule: **the AI decides what to build, and deterministic tools decide the exact numbers.** Fits, wall thickness, print orientation, gear mesh and layout values live in tools and data, not in the language model.
 
-## Status
-
-Early planning, phase R0 (spike). There is no application code yet.
-
 ## Documents
 
 - [Pflichtenheft (requirements specification)](docs/pflichtenheft.md): goals, use cases, requirements, release plan, acceptance criteria
 - [System architecture](docs/architecture.md): processes, crates, tool contract, data and storage, decisions
 
-## Planned stack
+## Build and run
+
+You need Rust (rustup installs the version that `rust-toolchain.toml` pins) and Node.js 22. On Linux, also install the WebKitGTK packages from Tauri's [prerequisites](https://v2.tauri.app/start/prerequisites/). Windows 10 and 11 ship the WebView2 runtime the app needs.
+
+Start the app in development mode:
+
+```bash
+npm --prefix ui ci
+```
+
+```bash
+npm --prefix ui run tauri -- dev
+```
+
+Run the tests:
+
+```bash
+cargo test --workspace
+```
+
+```bash
+npm --prefix ui test
+```
+
+```bash
+npm --prefix ui run test:ui
+```
+
+Build the installers (Windows: NSIS; Linux: AppImage and .deb) into `target/release/bundle/`:
+
+```bash
+npm --prefix ui run tauri -- build
+```
+
+## Stack
 
 - Rust core with Tauri 2 and Tokio
 - Svelte and TypeScript UI with a Three.js viewport
