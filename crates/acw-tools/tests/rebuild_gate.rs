@@ -60,6 +60,24 @@ impl Geometry for Kernel {
         }
         Ok(json!({ "part": request["part"], "bodies": {}, "references": [report(distance)] }))
     }
+
+    /// Measures the plate's thickness as the distance between any two
+    /// faces, after rebuilding it as `rebuild_part` would.
+    fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let mut part = request.clone();
+        let measure = part.as_object_mut().unwrap().remove("measure").unwrap();
+        self.rebuild_part(&part)?;
+        let refs = measure["refs"].as_array().cloned().unwrap_or_default();
+        if refs.iter().any(|r| r["face"] == "plate.nowhere") {
+            return Err(ToolError::new(
+                ErrorCode::RefNotFound,
+                "no feature made a face with this name",
+            )
+            .at_reference("plate.nowhere"));
+        }
+        let distance = part["features"][1]["distance_mm"].clone();
+        Ok(json!({ "distance_mm": distance }))
+    }
 }
 
 /// What the fake kernel's one reference resolves to. A plate up to 7 mm
@@ -685,4 +703,96 @@ fn the_view_shows_a_part_the_core_cannot_request_as_refused() {
         Shown::Refused(err) => assert_eq!(err.code, ErrorCode::InvalidInput, "{err}"),
         other => panic!("{other:?}"),
     }
+}
+
+fn read(path: &mut CommandPath, tool: &str, input: &Value) -> Envelope {
+    path.read(Request {
+        tool,
+        input,
+        confirmation: None,
+        at: AT,
+    })
+}
+
+#[test]
+fn measure_runs_on_the_worker_with_the_committed_part() {
+    let kernel = Kernel::default();
+    let mut path = project("4 mm", Box::new(kernel.clone()));
+    let faces = json!({ "part": "plate", "what": "distance",
+        "refs": [{ "face": "plate.start" }, { "face": "plate.end" }] });
+    let measured = read(&mut path, "measure", &faces);
+    assert!(measured.ok, "{measured:?}");
+    assert_eq!(measured.measure["distance_mm"], 4.0);
+    assert_eq!(measured.affected, ["plate"]);
+    assert!(measured.change.is_none());
+    // It reads the committed model: an edit moves what it measures.
+    assert!(hand(&mut path, &set("t", "6 mm")).ok);
+    assert_eq!(
+        read(&mut path, "measure", &faces).measure["distance_mm"],
+        6.0
+    );
+    // It changed nothing.
+    let revision = path.transactions().revision();
+    read(&mut path, "measure", &faces);
+    assert_eq!(path.transactions().revision(), revision);
+}
+
+#[test]
+fn measure_says_why_it_cannot_measure() {
+    let mut path = project("4 mm", Box::new(Kernel::default()));
+    let missing = read(
+        &mut path,
+        "measure",
+        &json!({ "part": "plate", "what": "area", "refs": [{ "face": "plate.nowhere" }] }),
+    );
+    let err = missing.error.unwrap();
+    assert_eq!(
+        (err.code, err.reference.as_deref()),
+        (ErrorCode::RefNotFound, Some("plate.nowhere"))
+    );
+    assert_eq!(err.tool.as_deref(), Some("measure@1"));
+    let absent = read(
+        &mut path,
+        "measure",
+        &json!({ "part": "gear", "what": "area" }),
+    );
+    assert_eq!(absent.error.unwrap().code, ErrorCode::InvalidInput);
+    // The tool's own checks run first: a distance needs two references.
+    let one = read(
+        &mut path,
+        "measure",
+        &json!({ "part": "plate", "what": "distance", "refs": [{ "face": "plate.end" }] }),
+    );
+    assert_eq!(one.error.unwrap().code, ErrorCode::InvalidInput);
+    // Only reads go this way.
+    let edit = read(&mut path, "set_parameter", &set("t", "5 mm"));
+    assert_eq!(edit.error.unwrap().code, ErrorCode::Denied);
+    // A session without a worker cannot measure.
+    let mut none = project("4 mm", Box::new(NoWorker));
+    let refused = read(
+        &mut none,
+        "measure",
+        &json!({ "part": "plate", "what": "area" }),
+    );
+    assert_eq!(refused.error.unwrap().code, ErrorCode::WorkerCrashed);
+}
+
+#[test]
+fn a_part_that_does_not_rebuild_cannot_be_measured() {
+    let kernel = Kernel::default();
+    let mut path = project("4 mm", Box::new(kernel.clone()));
+    *kernel.unloaded.lock().unwrap() = 1;
+    let failed = read(
+        &mut path,
+        "measure",
+        &json!({ "part": "plate", "what": "area" }),
+    );
+    // `measure@1` lists no kernel failure: the error keeps to its list.
+    assert_eq!(Registry::new().conforms("measure", &failed), Ok(()));
+    let err = failed.error.unwrap();
+    assert_eq!(
+        (err.code, err.part.as_deref()),
+        (ErrorCode::InvalidInput, Some("plate"))
+    );
+    assert!(err.message.contains("does not rebuild"), "{}", err.message);
 }

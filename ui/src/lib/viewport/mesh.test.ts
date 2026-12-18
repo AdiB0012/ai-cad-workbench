@@ -95,3 +95,18 @@ describe('edgeSegments', () => {
     expect(edgeSegments(plate).length).toBe(segments * 6);
   });
 });
+
+describe('faceOf', () => {
+  it('finds the face a triangle belongs to', async () => {
+    const { faceOf } = await import('./scene');
+    const box = parseMesh(boxMesh([0, 0, 0], [1, 1, 1]));
+    // Two triangles per face of a box.
+    expect([0, 1, 2, 3, 11].map((t) => faceOf(box.faceStart, t))).toEqual([0, 0, 1, 1, 5]);
+    const plate = parseMesh(workerPlate());
+    for (let f = 0; f + 1 < plate.faceStart.length; f += 1) {
+      for (let t = plate.faceStart[f]!; t < plate.faceStart[f + 1]!; t += 1) {
+        expect(faceOf(plate.faceStart, t)).toBe(f);
+      }
+    }
+  });
+});

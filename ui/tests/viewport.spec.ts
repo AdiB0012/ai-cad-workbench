@@ -152,3 +152,69 @@ test('the section view cuts the model along an axis, and transparency shows what
   await expect(section).toBeDisabled();
   expect(errors).toEqual([]);
 });
+
+/** Clicks the canvas where the model's point `at`, in mm, shows. */
+async function clickAt(page: Page, at: [number, number, number]) {
+  const point = await page.evaluate((p) => window.__acwScene?.screenPoint(p), at);
+  if (!point) throw new Error('no scene');
+  await canvas(page).click({ position: { x: point[0], y: point[1] } });
+}
+
+test('measure picks faces and shows what the core measured on them', async ({ page }) => {
+  const { errors } = await open(page);
+  const tool = page.getByRole('button', { name: 'Measure' });
+  await expect(tool).toBeDisabled();
+  await openGearbox(page);
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
+  await tool.click();
+  await expect(tool).toHaveAttribute('aria-pressed', 'true');
+  const panel = page.getByRole('region', { name: 'Measurements' });
+  await expect(panel).toContainText('Click a face to measure it');
+
+  // The motor mount is 60 × 40 × 4 mm, at x 0 to 60; the gear 40 × 40 × 8 mm, at x 70 to 110.
+  await clickAt(page, [30, 0, 4]);
+  await expect(canvas(page)).toHaveAttribute('data-picked', '1');
+  await expect(panel).toContainText('motor_mount: base.end');
+  await expect(panel.getByRole('status')).toHaveText('Area: 2400.00 mm²');
+  const asked = await page.evaluate(
+    () => window.__acwMockCore?.calls.filter((c) => c.command === 'read_call').map((c) => c.args) ?? [],
+  );
+  expect(asked).toEqual([
+    { tool: 'measure', input: { part: 'motor_mount', what: 'area', refs: [{ face: 'base.end' }] } },
+    { tool: 'measure', input: { part: 'motor_mount', what: 'radius', refs: [{ face: 'base.end' }] } },
+  ]);
+
+  // A second face of the part: the distance and angle between them.
+  await clickAt(page, [30, -20, 2]);
+  await expect(panel).toContainText('motor_mount: base.side[front]');
+  await expect(panel.getByRole('status').getByRole('listitem')).toHaveText(['Distance: 0.00 mm', 'Angle: 90.00°']);
+
+  // A third pick starts again; a face of another part cannot pair with it.
+  await clickAt(page, [90, 0, 8]);
+  await expect(canvas(page)).toHaveAttribute('data-picked', '1');
+  await expect(panel.getByRole('status')).toHaveText('Area: 1600.00 mm²');
+  await clickAt(page, [30, 0, 4]);
+  await expect(panel.getByRole('status')).toHaveText('Pick two faces of one part: a measurement takes one part.');
+
+  // A pick follows its face through an edit of the part.
+  await panel.getByRole('button', { name: 'Clear' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-picked', '0');
+  await clickAt(page, [30, 0, 4]);
+  const expression = page
+    .getByRole('complementary', { name: 'Project', exact: true })
+    .getByRole('textbox', { name: 'Expression of base_t' });
+  const before = await handles(page);
+  await expression.fill('6 mm');
+  await expression.press('Enter');
+  await expect.poll(() => handles(page)).not.toEqual(before);
+  await expect(canvas(page)).toHaveAttribute('data-picked', '1');
+  await expect(panel).toContainText('motor_mount: base.end');
+
+  // M leaves measuring, and the picks go with it.
+  await page.getByRole('main').click({ position: { x: 600, y: 120 } });
+  await page.keyboard.press('m');
+  await expect(tool).toHaveAttribute('aria-pressed', 'false');
+  await expect(panel).toHaveCount(0);
+  await expect(canvas(page)).toHaveAttribute('data-picked', '0');
+  expect(errors).toEqual([]);
+});

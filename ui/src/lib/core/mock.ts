@@ -19,7 +19,7 @@ import type {
   Slices,
   Snapshot,
 } from './types';
-import { partMeshes } from './mock-mesh';
+import { mockMeasure, partMeshes, type MockBox } from './mock-mesh';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 
 /** A call the mocked core received. */
@@ -376,12 +376,14 @@ export function createMockCore(
   let steps: { undo: (Model | null)[]; redo: (Model | null)[] } = { undo: [], redo: [] };
   /** Every mesh file made so far, by handle, as the project's cache keeps them. */
   const meshFiles = new Map<string, ArrayBuffer>();
+  /** Each part's box, as the meshes show it, for `measure`. */
+  const boxes = new Map<string, MockBox>();
 
   /** Sends the slices that changed since the last patch, as the core does. */
   function publish(): void {
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
-    state.meshes = partMeshes(state.parts, state.parameters, meshFiles);
+    state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
       if (JSON.stringify(state[key]) !== JSON.stringify(shown[key])) {
@@ -545,6 +547,24 @@ export function createMockCore(
       state.project = { ...state.project, revision: modelRevision, saved: false };
       publish();
       return Promise.resolve({ revision, result });
+    },
+    read_call: ({ tool, input }) => {
+      if (state.recovery) {
+        return fail('recovery_waiting', 'decide about the recovered edits first');
+      }
+      if (!state.project) {
+        return fail('no_project', 'no project is open');
+      }
+      if (tool !== 'measure') {
+        return Promise.resolve({
+          ok: false,
+          measure: {},
+          warnings: [],
+          affected: [],
+          error: { code: 'DENIED', message: `${tool} is not a read`, tool, fixes: [] },
+        });
+      }
+      return Promise.resolve(mockMeasure(input, boxes));
     },
     edit_preview: ({ tool, input, based_on }) => {
       const refused = editable(tool, based_on);

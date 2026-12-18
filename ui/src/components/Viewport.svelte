@@ -1,11 +1,19 @@
 <script lang="ts">
-  import { getContext, onMount } from 'svelte';
+  import { getContext, onMount, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import type { Theme } from '../lib/view.svelte';
   import { MeshLoader } from '../lib/viewport/loader';
-  import { ViewportScene, hasWebGL2, type Axis, type SceneColors, type Section } from '../lib/viewport/scene';
+  import { measure, refFor, type Line, type Picked } from '../lib/viewport/measure';
+  import {
+    ViewportScene,
+    hasWebGL2,
+    type Axis,
+    type FaceAt,
+    type SceneColors,
+    type Section,
+  } from '../lib/viewport/scene';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
 
@@ -30,6 +38,63 @@
   let transparent = $state(false);
   /** Where the model begins and ends along the section's axis, in mm. */
   let extent = $state<[number, number] | null>(null);
+  /** Measuring: up to two picked faces, and what the core measured on them (F-109). */
+  let measuring = $state(false);
+  let picks = $state<{ at: FaceAt; picked: Picked }[]>([]);
+  let lines = $state<Line[]>([]);
+  /** Counts the measurements asked for, so only the newest answer shows. */
+  let asked = 0;
+  /** Where the pointer went down, to tell a click from a turn of the view. */
+  let down: [number, number] | null = null;
+
+  /** The part and the faces' names of the body whose mesh is `handle`. */
+  function bodyOf(handle: string): { part: string; faces: string[][] } | null {
+    for (const part of core.meshes) {
+      const body = part.bodies.find((b) => b.handle === handle);
+      if (body) {
+        return { part: part.part, faces: body.faces };
+      }
+    }
+    return null;
+  }
+
+  /** Picks the face under the canvas point `x`, `y`; a third pick starts again. */
+  function pickAt(x: number, y: number): void {
+    const at = scene?.pick(x, y);
+    const body = at ? bodyOf(at.handle) : null;
+    if (!at || !body) {
+      return;
+    }
+    const picked = { part: body.part, ref: refFor(body.faces, at.face) };
+    picks = [...(picks.length >= 2 ? [] : picks), { at, picked }];
+  }
+
+  /**
+   * After the model changed: each pick finds its face again by name in its
+   * part's new mesh, or is dropped. The measurements follow.
+   */
+  function keepPicks(): void {
+    if (picks.length === 0) {
+      return;
+    }
+    const kept = picks.flatMap(({ at, picked }) => {
+      const part = core.meshes.find((m) => m.part === picked.part);
+      const name = picked.ref?.face;
+      for (const body of part?.bodies ?? []) {
+        if (body.handle === at.handle) {
+          return [{ at, picked }];
+        }
+        const face = name ? body.faces.findIndex((names) => names.includes(name)) : -1;
+        if (face >= 0) {
+          return [{ at: { handle: body.handle, face }, picked }];
+        }
+      }
+      return [];
+    });
+    if (kept.some((k, i) => k.at.handle !== picks[i]?.at.handle) || kept.length !== picks.length) {
+      picks = kept;
+    }
+  }
   const AXES: Axis[] = ['x', 'y', 'z'];
 
   /** A slider step of 1, 2 or 5 times a power of ten, about a 500th of `span`, at least 0.01 mm. */
@@ -74,6 +139,7 @@
       model: style.getPropertyValue('--model').trim() || '#B8BCC6',
       modelEdge: style.getPropertyValue('--model-edge').trim() || '#3A3D45',
       modelCut: style.getPropertyValue('--model-cut').trim() || '#7EA2F0',
+      picked: style.getPropertyValue('--accent').trim() || '#2563EB',
     };
   }
 
@@ -99,6 +165,10 @@
     }
     const current = new ViewportScene(canvas, colors());
     scene = current;
+    // Browser tests click on faces where the scene shows them.
+    if (window.__acwMockCore) {
+      window.__acwScene = current;
+    }
     const unregister = [
       actions.register({
         id: 'viewport.fit',
@@ -113,6 +183,17 @@
         enabled: () => drawn.bodies > 0,
         pressed: () => section !== null,
         run: () => (section ? (section = null) : cutAlong('z')),
+      }),
+      actions.register({
+        id: 'viewport.measure',
+        label: () => 'viewport.measure',
+        shortcut: 'M',
+        enabled: () => drawn.bodies > 0,
+        pressed: () => measuring,
+        run: () => {
+          measuring = !measuring;
+          picks = [];
+        },
       }),
       actions.register({
         id: 'viewport.transparency',
@@ -157,6 +238,34 @@
       drawn = current.drawn;
       unloaded = loaded.failed;
       keepSection(current);
+      keepPicks();
+      if (drawn.bodies === 0) {
+        measuring = false;
+        picks = [];
+      }
+    });
+  });
+
+  // The picked faces show over their bodies, and the core measures them.
+  $effect(() => {
+    scene?.setPicked(picks.map((p) => p.at));
+  });
+
+  $effect(() => {
+    const chosen = $state.snapshot(picks).map((p) => p.picked);
+    const ticket = (asked += 1);
+    // Only the picks start a measurement: the core's state that asking
+    // changes, such as its count of commands under way, does not.
+    untrack(() => {
+      if (chosen.length === 0) {
+        lines = [];
+        return;
+      }
+      void measure(chosen, (input) => core.read('measure', input)).then((result) => {
+        if (ticket === asked) {
+          lines = result;
+        }
+      });
     });
   });
 
@@ -183,10 +292,21 @@
     data-triangles={drawn.triangles}
     data-section={section ? `${section.axis}:${section.at.toFixed(2)}` : undefined}
     data-transparent={transparent}
+    data-picked={picks.length}
+    class:measuring
+    onpointerdown={(event) => (down = [event.offsetX, event.offsetY])}
+    onpointerup={(event) => {
+      const start = down;
+      down = null;
+      if (measuring && start && Math.hypot(event.offsetX - start[0], event.offsetY - start[1]) < 4) {
+        pickAt(event.offsetX, event.offsetY);
+      }
+    }}
   ></canvas>
   {#if webgl}
     {#if scene}
       <div class="tools" role="toolbar" aria-label={t('viewport.tools')} aria-orientation="vertical">
+        <ActionButton id="viewport.measure"><Icon name="measure" /></ActionButton>
         <ActionButton id="viewport.section"><Icon name="section" /></ActionButton>
         <ActionButton id="viewport.transparency"><Icon name="transparency" /></ActionButton>
         <ActionButton id="viewport.fit"><Icon name="fit" /></ActionButton>
@@ -225,6 +345,34 @@
           <span class="num">{section.at.toFixed(2)} mm</span>
         </label>
       </div>
+    {/if}
+    {#if measuring}
+      <section class="measure" aria-label={t('viewport.measurePanel')}>
+        {#if picks.length === 0}
+          <p>{t('viewport.measureHint')}</p>
+        {:else}
+          <ul class="picked">
+            {#each picks as { picked }, i (i)}
+              {#if picked.ref}
+                <li>
+                  {t(picked.ref.expect ? 'viewport.measurePickedAll' : 'viewport.measurePicked', {
+                    part: picked.part,
+                    name: picked.ref.face,
+                  })}
+                </li>
+              {/if}
+            {/each}
+          </ul>
+          <ul class="lines" role="status">
+            {#each lines as line, i (i)}
+              <li class:failed={line.key === 'viewport.measureFailed' || line.key === 'viewport.measureOnePart' || line.key === 'viewport.measureNoName' || line.key === 'viewport.measureNoAnswer'}>
+                {t(line.key, line.params)}
+              </li>
+            {/each}
+          </ul>
+          <button type="button" class="tb" onclick={() => (picks = [])}>{t('viewport.measureClear')}</button>
+        {/if}
+      </section>
     {/if}
     {#if waiting > 0 || notShown.length > 0}
       <ul class="status" role="status" aria-label={t('viewport.status')}>
@@ -302,6 +450,40 @@
     font-variant-numeric: tabular-nums;
     min-width: 64px;
     text-align: right;
+  }
+  canvas.measuring {
+    cursor: crosshair;
+  }
+  .measure {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    max-width: min(360px, calc(100% - 24px));
+    padding: 8px 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 12px;
+  }
+  .measure p {
+    margin: 0;
+    color: var(--muted);
+  }
+  .measure ul {
+    margin: 0 0 6px;
+    padding: 0;
+    list-style: none;
+  }
+  .picked {
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .lines li {
+    font-variant-numeric: tabular-nums;
+  }
+  .lines .failed {
+    color: var(--bad);
+    overflow-wrap: anywhere;
   }
   .status {
     position: absolute;

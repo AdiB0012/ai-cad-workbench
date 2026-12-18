@@ -18,17 +18,20 @@
 //!   change that passes carries a `REF_MOVED` warning for each reference
 //!   that moved (F-106).
 
-use acw_core::{ChangeSet, Journal, Source, Transactions, transaction::Savepoint};
+use std::cell::RefCell;
+
+use acw_core::{ChangeSet, Journal, ProjectState, Source, Transactions, transaction::Savepoint};
 use serde_json::Value;
 
 use crate::core_executor::from_core;
-use crate::envelope::{Envelope, Warning};
+use crate::envelope::{Envelope, Outcome, Warning};
 use crate::error::ToolError;
 use crate::geometry::{Gate, Geometry, Shown};
 use crate::log::{ActionLog, Event, redact, was_redacted};
 use crate::policy::{Actor, Context};
 use crate::registry::{Confirmation, Executor, Registry};
 use crate::spec::Effect;
+use crate::tools::Call;
 
 /// One call as a caller makes it.
 #[derive(Clone, Copy)]
@@ -159,6 +162,35 @@ impl CommandPath {
     /// Lets go of the rebuild kept under `key` (see [`Gate::forget`]).
     pub fn forget_rebuild(&mut self, key: &str) {
         self.gate.forget(key);
+    }
+
+    /// A read tool the user's window calls, such as `measure` (F-109). It
+    /// is checked and dispatched like every call, on the committed model,
+    /// and changes nothing, so nothing is journaled. A tool the geometry
+    /// worker runs goes to the gate's worker; the rest to the core.
+    pub fn read(&mut self, request: Request<'_>) -> Envelope {
+        let ctx = Context::user();
+        let checked = match self.registry.check(&ctx, request.tool, request.input) {
+            Ok(checked) => checked,
+            Err(err) => return Envelope::from(Err(err)),
+        };
+        if checked.spec().effect != Effect::Read {
+            return Self::failed(
+                &checked.spec().id(),
+                ToolError::denied(format!("{} is not a read", checked.spec().id())),
+            );
+        }
+        let reads = Reads {
+            core: self.executor.as_ref(),
+            gate: RefCell::new(&mut self.gate),
+        };
+        self.registry.dispatch(
+            &checked,
+            &ctx,
+            request.confirmation,
+            &reads,
+            self.transactions.state(),
+        )
     }
 
     /// The tool as the log names it: `name@version` when it exists.
@@ -785,4 +817,20 @@ pub struct ReplayPolicy {
     /// Run `io` tools, such as an export, again. Off, they are kept in the
     /// log and not repeated; they change no model.
     pub run_io: bool,
+}
+
+/// The executor of [`CommandPath::read`]: `measure` runs on the gate's
+/// worker (Appendix A: executor `worker`), every other read in the core.
+struct Reads<'a> {
+    core: &'a dyn Executor,
+    gate: RefCell<&'a mut Gate>,
+}
+
+impl Executor for Reads<'_> {
+    fn run(&self, call: &Call, ctx: &Context, model: &ProjectState) -> Result<Outcome, ToolError> {
+        match call {
+            Call::Measure(input) => self.gate.borrow_mut().measure_part(model, input),
+            other => self.core.run(other, ctx, model),
+        }
+    }
 }

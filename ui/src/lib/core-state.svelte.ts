@@ -292,6 +292,21 @@ export class CoreState {
     });
   }
 
+  /**
+   * Runs a read tool, such as `measure`, on the committed model (F-109).
+   * It changes nothing, so it fails quietly: `null` when the core could
+   * not answer, and the tool's own refusal in the result otherwise.
+   */
+  read(tool: string, input: unknown): Promise<EditResult | null> {
+    return this.send(async () => {
+      try {
+        return await this.core.invoke('read_call', { tool, input });
+      } catch {
+        return null;
+      }
+    });
+  }
+
   /** Queues `work` behind the commands sent before it, counting it as pending. */
   private send<T>(work: () => Promise<T>): Promise<T> {
     this.pending += 1;

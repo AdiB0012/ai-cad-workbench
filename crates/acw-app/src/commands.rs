@@ -421,6 +421,24 @@ pub async fn edit_preview<R: Runtime>(
     .map(|(result, _)| result)
 }
 
+/// A read tool on the committed model, such as `measure` (F-109). It
+/// takes its turn in the queue like a change (AD-16), and changes nothing.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn read_call<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    tool: String,
+    input: Value,
+) -> Result<EditResult, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change_with(&app, |wb, at| wb.read(&tool, &input, at))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+    .map(|(result, _)| result)
+}
+
 /// Prints one JSON line. A Windows GUI build may have no standard output;
 /// the exit code still carries the result, so a failed write is ignored.
 pub(crate) fn print_report(report: &SmokeReport) {

@@ -647,6 +647,20 @@ impl Workbench {
         Ok(path.preview(request, based_on).into())
     }
 
+    /// A read tool on the committed model, such as `measure` (F-109). It
+    /// changes nothing; a tool that is not a read is refused with the
+    /// tool's `DENIED` error.
+    pub fn read(&mut self, tool: &str, input: &Value, at: &str) -> Result<EditResult, Failure> {
+        let Open { path, .. } = self.open_mut()?;
+        let request = Request {
+            tool,
+            input,
+            confirmation: None,
+            at,
+        };
+        Ok(path.read(request).into())
+    }
+
     /// A hand edit of one parameter, as the parameter table makes it
     /// (F-107). Tests use it to put edits in the history.
     #[cfg(test)]

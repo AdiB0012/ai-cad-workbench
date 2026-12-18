@@ -39,8 +39,9 @@ use acw_core::rebuild::{part_request, request_key};
 use serde_json::{Map, Value, json};
 
 use crate::core_executor::from_core;
-use crate::envelope::{FeatureAt, Warning};
+use crate::envelope::{FeatureAt, Outcome as Envelope, Warning};
 use crate::error::{ErrorCode, ToolError};
+use crate::tools::measure::MeasureInput;
 
 /// Rebuilds a part from its `rebuild_part` request (architecture, "Worker
 /// API"). The app's geometry worker in a session; a stand-in in tests.
@@ -48,6 +49,16 @@ pub trait Geometry {
     /// The worker's result, or the error that stopped the rebuild. The
     /// error names the feature and, for a reference, the face name.
     fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError>;
+
+    /// The worker's `query`: `measure@1` on the part `request` carries, as
+    /// [`Geometry::rebuild_part`] takes it, with its `measure` added
+    /// (F-109). A geometry that cannot measure refuses every query.
+    fn query(&mut self, _request: &Value) -> Result<Value, ToolError> {
+        Err(ToolError::new(
+            ErrorCode::WorkerCrashed,
+            "this session has no geometry worker, so nothing can be measured",
+        ))
+    }
 }
 
 /// No geometry worker: every rebuild is refused. A session that cannot
@@ -292,6 +303,55 @@ impl Gate {
             Ok(None) => Request::Absent,
             Err(err) => Request::Refused(from_core(err)),
         }
+    }
+
+    /// `measure@1` on the worker, on `input`'s part of `state` (F-109). The
+    /// numbers come from the kernel, never from the mesh. A part that does
+    /// not rebuild cannot be measured, which the tool reports as invalid
+    /// input: its error list has no kernel failure.
+    pub fn measure_part(
+        &mut self,
+        state: &ProjectState,
+        input: &MeasureInput,
+    ) -> Result<Envelope, ToolError> {
+        let part = input.part.as_str();
+        let values = state.params().evaluate();
+        let mut request = match Self::request(state, part, &values) {
+            Request::Made(request) => request,
+            Request::Absent => {
+                return Err(ToolError::invalid(
+                    "part",
+                    format!("there is no part {part:?}"),
+                ));
+            }
+            Request::Refused(err) => return Err(err),
+        };
+        let mut what = json!({ "what": input.what });
+        if let Some(refs) = &input.refs {
+            what["refs"] = json!(refs);
+        }
+        if let Some(fields) = request.as_object_mut() {
+            fields.insert("measure".into(), what);
+        }
+        let measured = self.geometry.query(&request).map_err(|err| {
+            if err.code == ErrorCode::KernelFailed {
+                let mut out = ToolError::new(
+                    ErrorCode::InvalidInput,
+                    format!(
+                        "{part} does not rebuild, so it cannot be measured: {}",
+                        err.message
+                    ),
+                );
+                out.part = Some(part.to_string());
+                out.feature = err.feature.clone();
+                out
+            } else {
+                err
+            }
+        })?;
+        let mut outcome = Envelope::measured(&measured);
+        outcome.affected = vec![part.to_string()];
+        Ok(outcome)
     }
 
     /// Lets go of the result kept under `key`, so the next request for it

@@ -192,6 +192,8 @@ export interface Commands {
   edit_call: { args: { tool: string; input: unknown; label: string; based_on: number }; result: Edited };
   /** What `edit_call` would answer, committing nothing (architecture, "Live edits"). */
   edit_preview: { args: { tool: string; input: unknown; based_on: number }; result: EditResult };
+  /** A read tool on the committed model, such as `measure` (F-109); it changes nothing. */
+  read_call: { args: { tool: string; input: unknown }; result: EditResult };
 }
 
 /** The commands that change what the window shows; each answers with {@link Applied}. */
