@@ -37,6 +37,26 @@ const FULL_TURN_DEG: f64 = 360.0;
 /// is one whatever the rounding (NF-09).
 const TURN_EPS_DEG: f64 = 1e-9;
 
+/// How close a sketch line must lie to a revolve axis to lie on it: the
+/// kernel's own confusion tolerance, so the core and the worker agree.
+const ON_AXIS_MM: f64 = 1e-7;
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn norm(a: [f64; 3]) -> f64 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+
 /// The `rebuild_part` parameters for `graph`, with `values` from the
 /// project's parameters.
 pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
@@ -352,8 +372,7 @@ impl<'g> Resolver<'g> {
                 }
                 // A line on the axis sweeps nothing, so it names no face.
                 if let Feature::Revolve(f) = feature
-                    && let AxisRef::SketchLine(line) = &f.axis
-                    && line.sketch_line == format!("{profile}.{entity}")
+                    && self.on_axis(f, sketch, entity)
                 {
                     return Err(format!(
                         "{entity:?} lies on the revolve axis, so it sweeps no face"
@@ -363,6 +382,78 @@ impl<'g> Resolver<'g> {
             }
             _ => Err(roles.into()),
         }
+    }
+
+    /// Whether the profile line `entity` lies on the revolve's axis. The
+    /// axis line itself always does. Otherwise both are placed in part
+    /// space when their sketches lie on base planes (Appendix B, 4.2); a
+    /// face's frame and an edge axis depend on the geometry, so the worker
+    /// finds those.
+    fn on_axis(&self, f: &Revolve, sketch: &Sketch, entity: &str) -> bool {
+        if let AxisRef::SketchLine(line) = &f.axis
+            && line.sketch_line == format!("{}.{entity}", f.profile)
+        {
+            return true;
+        }
+        let Some((origin, dir)) = self.axis_line(&f.axis) else {
+            return false;
+        };
+        let Some(Entity::Line(line)) = sketch.entities.iter().find(|e| e.id() == entity) else {
+            return false;
+        };
+        [&line.line.from, &line.line.to].into_iter().all(|p| {
+            self.plane_point(sketch, p)
+                .is_some_and(|p| norm(cross(sub(p, origin), dir)) <= ON_AXIS_MM)
+        })
+    }
+
+    /// A revolve axis as a point and a unit direction in part space, when
+    /// that does not depend on the geometry.
+    fn axis_line(&self, axis: &AxisRef) -> Option<([f64; 3], [f64; 3])> {
+        match axis {
+            AxisRef::Base(base) => Some((
+                [0.0; 3],
+                match base.axis {
+                    BaseAxis::X => [1.0, 0.0, 0.0],
+                    BaseAxis::Y => [0.0, 1.0, 0.0],
+                    BaseAxis::Z => [0.0, 0.0, 1.0],
+                },
+            )),
+            AxisRef::SketchLine(line) => {
+                let (sid, eid) = line.sketch_line.split_once('.')?;
+                let Some(&(_, Feature::Sketch(sketch))) = self.index.get(sid) else {
+                    return None;
+                };
+                let Some(Entity::Line(e)) = sketch.entities.iter().find(|e| e.id() == eid) else {
+                    return None;
+                };
+                let a = self.plane_point(sketch, &e.line.from)?;
+                let b = self.plane_point(sketch, &e.line.to)?;
+                let d = sub(b, a);
+                let length = norm(d);
+                (length > ON_AXIS_MM).then(|| (a, d.map(|c| c / length)))
+            }
+            AxisRef::Edge(_) => None,
+        }
+    }
+
+    /// A sketch point in part space, when the sketch lies on a base plane
+    /// (Appendix B, 4.2: the frames of XY, XZ and YZ).
+    fn plane_point(&self, sketch: &Sketch, point: &Point) -> Option<[f64; 3]> {
+        let PlaneRef::Base(base) = &sketch.on else {
+            return None;
+        };
+        let length = |source: &str| self.values.resolve(source, Dimension::LENGTH).ok();
+        let offset = match &base.offset {
+            Some(source) => length(source)?,
+            None => 0.0,
+        };
+        let (a, b) = (length(&point[0])?, length(&point[1])?);
+        Some(match base.plane {
+            BasePlane::Xy => [a, b, offset],
+            BasePlane::Xz => [a, -offset, b],
+            BasePlane::Yz => [offset, a, b],
+        })
     }
 
     /// Whether a revolve turns all the way round, so it has no caps. An
@@ -1109,8 +1200,33 @@ mod tests {
             assert_eq!((feature.as_str(), field.as_str()), ("s2", "on.face"));
             assert!(msg.contains(says), "{face}: {msg:?} lacks {says:?}");
         }
-        // On another axis the line is an ordinary side.
-        on(json!({ "axis": { "axis": "Z" } }), "rev.side[ax]").unwrap();
+        // The line on the axis is found whichever form the axis takes:
+        // `r` lies on XZ, so `ax` lies on Z and `foot` on X.
+        let mut features = turned(json!({ "axis": { "sketch_line": "axes.z" } }));
+        features.insert(
+            3,
+            json!({ "type": "sketch", "id": "axes", "intent": "i-3", "on": { "plane": "XZ" },
+                    "entities": [{ "id": "z", "line": { "from": ["0 mm", "5 mm"], "to": ["0 mm", "9 mm"] } }] }),
+        );
+        let collinear = request(&graph(with(features, on_face("rev.side[ax]"))), &ok());
+        assert!(
+            feature_error(collinear.unwrap_err())
+                .2
+                .contains("lies on the revolve axis")
+        );
+        for (axis, on_it, ordinary) in [
+            ("Z", "rev.side[ax]", "rev.side[foot]"),
+            ("X", "rev.side[foot]", "rev.side[ax]"),
+        ] {
+            let patch = json!({ "axis": { "axis": axis } });
+            let msg = feature_error(on(patch.clone(), on_it).unwrap_err()).2;
+            assert!(msg.contains("lies on the revolve axis"), "{axis}: {msg}");
+            on(patch, ordinary).unwrap();
+        }
+        // On an offset plane the line is off the axis.
+        let mut features = turned(json!({ "axis": { "axis": "Z" } }));
+        features[2]["on"]["offset"] = json!("2 mm");
+        request(&graph(with(features, on_face("rev.side[ax]"))), &ok()).unwrap();
     }
 
     #[test]

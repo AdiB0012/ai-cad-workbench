@@ -12,7 +12,7 @@ Version 0.8 adds the revolve, loft and sweep to the `rebuild_part` request (ACW-
 
 | Area | Change |
 | --- | --- |
-| Worker API | An axis is sent in one of three forms, each with its `reverse` flag. A revolve sends `angle_deg`, 360 when the graph gives none, and an angle within 1e-9 deg of 360 goes out as 360, so the core and the worker agree on whether it has caps. A loft sends `ruled`. |
+| Worker API | An axis is sent in one of three forms, each with its `reverse` flag. A revolve sends `angle_deg`, 360 when the graph gives none, and an angle within 1e-9 deg of 360 goes out as 360, so the core and the worker agree on whether it has caps. A loft sends `ruled`. A sweep moves its profile from where it lies. The worker refuses a revolve profile across its axis, and a loft, sweep or body without volume. |
 
 ### Changes in version 0.7
 
@@ -303,7 +303,7 @@ The core builds the request in `acw-core` (`rebuild::request`) from the part's f
 - Every quantity is a number. A length is in millimetres under `<name>_mm`, an angle in degrees under `<name>_deg` (NF-21). Defaults are written out, such as `direction` and `body`.
 - A face reference is `{"face": <name>, "expect": "one" | "all"}`, with any alias replaced by its face name.
 - An axis is `{"axis": "X" | "Y" | "Z"}`, `{"sketch_line": "<sketch>.<line>"}` or `{"edge": [<name>, <name>], "expect": ...}`, each with `"reverse": true | false`. The worker gives it its sense as Appendix B, section 5.2 says.
-- A `revolve` sends `angle_deg`, 360 when the graph gives no angle. An angle within 1e-9 deg of 360 goes out as 360, so the core and the worker agree on whether the revolve has caps. A `loft` sends `ruled`, false by default; a `sweep` sends its `path` sketch.
+- A `revolve` sends `angle_deg`, 360 when the graph gives no angle. An angle within 1e-9 deg of 360 goes out as 360, so the core and the worker agree on whether the revolve has caps. A `loft` sends `ruled`, false by default; a `sweep` sends its `path` sketch. A sweep moves its profile along the path from where the profile lies, so the profile need not touch the path's start.
 - Suppressed features are left out, so their names do not exist (F-107).
 - `hash` is the SHA-256 of the feature's other fields as canonical JSON: keys sorted, no spaces. The solid cache builds on it (steps 2 and 3).
 - Before it sends anything, the core checks the rules of Appendix B, section 6. A broken rule is `INVALID_INPUT` and names the part, the feature and the field. A reference to the faces of a suppressed feature is `REF_NOT_FOUND`.
@@ -319,6 +319,8 @@ The result describes each body and the names each feature made:
 ```
 
 `names` maps each face name to the number of faces that carry it. Mesh handles join the result with tessellation (step 6).
+
+The worker refuses geometry the request alone cannot rule out: a revolve profile on both sides of its axis, and a loft or sweep that spans no volume, are `INVALID_INPUT`; any body left without volume is `KERNEL_FAILED`.
 
 A malformed request is JSON-RPC error `-32602`. A rebuild that stops is error `-32000`, whose `data` holds `code` (`INVALID_INPUT`, `REF_NOT_FOUND`, `REF_AMBIGUOUS` or `KERNEL_FAILED`), `feature`, `message` and, for a reference, `reference`. The core turns it into the tool error of the same code.
 

@@ -133,11 +133,28 @@ def _shapes(shapes: list[TopoDS_Shape]) -> List_TopoDS_Shape:
     return out
 
 
+# A solid smaller than this has no volume: a flat sweep or loft (mm^3).
+MIN_VOLUME_MM3 = 1e-6
+
+# How far a profile may reach past a revolve axis: the kernel's confusion
+# tolerance (mm).
+ON_AXIS_MM = 1e-7
+
+
+def _volume(shape: TopoDS_Shape) -> float:
+    props = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, props)
+    return float(props.Mass())
+
+
 def _check(shape: TopoDS_Shape, feature: str) -> None:
     if not BRepCheck_Analyzer(shape).IsValid():
         raise RebuildError("KERNEL_FAILED", feature, "the kernel made a shape that is not valid")
     if not subshapes(shape, TopAbs_SOLID):
         raise RebuildError("KERNEL_FAILED", feature, "the result has no solid left")
+    # The kernel can call a flat solid valid.
+    if _volume(shape) <= MIN_VOLUME_MM3:
+        raise RebuildError("KERNEL_FAILED", feature, "the result has no volume")
 
 
 def combine(replay: Replay, feature: str, body_name: str, operation: str,
@@ -336,6 +353,31 @@ def axis(replay: Replay, spec: dict[str, Any], fid: str) -> gp_Ax1:
     return found.Reversed() if spec.get("reverse") else found
 
 
+def _one_side(prof: Profile, around: gp_Ax1, normal: tuple[float, float, float],
+              sid: str, fid: str) -> None:
+    """Refuse a profile that reaches across the revolve axis.
+
+    Each curve is sampled at fixed parameters; a point's side is the sign of
+    (point - axis origin) x axis direction, along the sketch normal.
+    """
+    origin = around.Location()
+    d = gp_Vec(around.Direction())
+    n = gp_Vec(*normal)
+    low, high = 0.0, 0.0
+    for face in prof.faces:
+        for edge in edges_of(face):
+            curve = BRepAdaptor_Curve(edge)
+            first, last = curve.FirstParameter(), curve.LastParameter()
+            for i in range(33):
+                p = curve.Value(first + (last - first) * i / 32)
+                side = gp_Vec(origin, p).Crossed(d).Dot(n)
+                low, high = min(low, side), max(high, side)
+    if low < -ON_AXIS_MM and high > ON_AXIS_MM:
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"profile {sid!r} lies on both sides of the axis; "
+                           "a revolve turns a profile that lies on one side")
+
+
 def do_revolve(replay: Replay, f: dict[str, Any]) -> None:
     fid = f["id"]
     sketch, _ = replay.sketch(f["profile"], fid)
@@ -344,6 +386,7 @@ def do_revolve(replay: Replay, f: dict[str, Any]) -> None:
         raise RebuildError("INVALID_INPUT", fid, "angle must be above 0 and at most 360 deg")
     around = axis(replay, f["axis"], fid)
     prof = profile(sketch, fid)
+    _one_side(prof, around, sketch.frame.normal, f["profile"], fid)
     names = Names()
     solids = []
     for face in prof.faces:
@@ -397,11 +440,19 @@ def do_loft(replay: Replay, f: dict[str, Any]) -> None:
     # Sides take the names of the first profile's curves (Appendix B, 4.3).
     _name_sides(names, fid, builder, profiles[0])
     tool = builder.Shape()
+    if _volume(tool) <= MIN_VOLUME_MM3:
+        raise RebuildError("INVALID_INPUT", fid,
+                           "the profiles span no volume; place them on different planes")
     _check(tool, fid)
     combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
 
 
 def do_sweep(replay: Replay, f: dict[str, Any]) -> None:
+    """Sweep a profile along an open path.
+
+    The profile moves along the path from where it lies: it need not touch
+    the path's start, and it keeps its distance from the path.
+    """
     fid = f["id"]
     if f["path"] == f["profile"]:
         raise RebuildError("INVALID_INPUT", fid, "the path is another sketch than the profile")
@@ -414,6 +465,10 @@ def do_sweep(replay: Replay, f: dict[str, Any]) -> None:
         builder.Build()
         if not builder.IsDone():
             raise RebuildError("KERNEL_FAILED", fid, "the sweep failed in the kernel")
+        if _volume(builder.Shape()) <= MIN_VOLUME_MM3:
+            raise RebuildError("INVALID_INPUT", fid,
+                               f"profile {f['profile']!r} lies along the path, so the sweep has "
+                               "no volume; the profile must cross the path")
         solids.append(builder.Shape())
         names.add(f"{fid}.start", [builder.FirstShape()])
         names.add(f"{fid}.end", [builder.LastShape()])

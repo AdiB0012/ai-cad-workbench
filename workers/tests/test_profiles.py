@@ -162,6 +162,18 @@ def test_a_revolve_angle_lies_in_its_range(angle: float) -> None:
     assert (err.code, err.feature) == ("INVALID_INPUT", "r")
 
 
+def test_a_profile_across_the_axis_is_refused_by_name() -> None:
+    err = stops(part(sketch("s", rect("e", -5, 0, 10, 5), plane="XZ"),
+                     revolve("r", "s", Z_AXIS)))
+    assert (err.code, err.feature) == ("INVALID_INPUT", "r")
+    assert "profile 's' lies on both sides of the axis" in err.detail
+    # An arc bulging across the axis counts, though its ends do not cross.
+    err = stops(part(sketch("s", [line("a", [1, 0], [1, 10]), arc("b", [1, 10], [-2, 5], [1, 0])],
+                            plane="XZ"),
+                     revolve("r", "s", Z_AXIS)))
+    assert "both sides of the axis" in err.detail
+
+
 # ---- Loft ----------------------------------------------------------------
 
 
@@ -208,6 +220,16 @@ def test_loft_profiles_are_checked(profiles: list[str], says: str) -> None:
     ))
     assert (err.code, err.feature) == ("INVALID_INPUT", "x")
     assert says in err.detail
+
+
+def test_profiles_on_one_plane_span_no_volume() -> None:
+    err = stops(part(
+        sketch("l1", [circle("c1", [0, 0], 8)]),
+        sketch("l2", [circle("c2", [0, 0], 4)]),
+        loft("n", ["l1", "l2"]),
+    ))
+    assert (err.code, err.feature) == ("INVALID_INPUT", "n")
+    assert "span no volume" in err.detail
 
 
 # ---- Sweep ---------------------------------------------------------------
@@ -278,3 +300,25 @@ def test_a_swept_side_carries_its_name_into_a_later_sketch() -> None:
     # A 1.5 mm hole, 4 mm through the bar.
     assert body["volume_mm3"] == pytest.approx(4 * 4 * 20 - math.pi * 0.75**2 * 4)
     assert body["names"]["hole.side[h]"] == 1
+
+
+def test_a_profile_along_its_path_sweeps_no_volume() -> None:
+    err = stops(part(
+        sketch("p", [circle("a", [0, 5], 2)]),
+        sketch("route", [line("run", [0, 0], [30, 0])]),
+        sweep("pipe", "p", "route"),
+    ))
+    assert (err.code, err.feature) == ("INVALID_INPUT", "pipe")
+    assert "lies along the path" in err.detail
+
+
+def test_a_profile_is_swept_from_where_it_lies() -> None:
+    # The circle lies 50 mm off the path's start; it keeps that distance.
+    body = main(rebuild_part(part(
+        sketch("p", [circle("a", [50, 0], 2)], plane="YZ"),
+        sketch("route", [line("run", [0, 0], [30, 0])]),
+        sweep("pipe", "p", "route"),
+    )))
+    assert body["volume_mm3"] == pytest.approx(math.pi * 1**2 * 30)
+    assert body["bbox_mm"]["min"] == pytest.approx([0.0, 49.0, -1.0])
+    assert body["bbox_mm"]["max"] == pytest.approx([30.0, 51.0, 1.0])
