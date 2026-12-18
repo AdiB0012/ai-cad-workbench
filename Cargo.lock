@@ -43,7 +43,11 @@ dependencies = [
 name = "acw-gateway"
 version = "0.1.0"
 dependencies = [
+ "acw-net",
+ "base64 0.23.1",
+ "serde_json",
  "tokio",
+ "zeroize",
 ]
 
 [[package]]

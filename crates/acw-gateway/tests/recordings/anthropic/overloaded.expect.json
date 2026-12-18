@@ -1,0 +1,4 @@
+{
+  "text": "Hal",
+  "error": { "code": "model_refused", "detail": "the model refused the request (529): Overloaded" }
+}

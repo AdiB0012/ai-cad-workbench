@@ -1,0 +1,4 @@
+: A stream whose connection closed before the last choice.
+
+data: {"id":"chatcmpl-9","object":"chat.completion.chunk","created":1766088000,"model":"local","choices":[{"index":0,"delta":{"content":"Po"},"finish_reason":null}]}
+

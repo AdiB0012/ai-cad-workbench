@@ -1,0 +1,4 @@
+{
+  "text": "Po",
+  "error": { "code": "model_garbled", "detail": "the model's answer could not be read: the stream ended before the reply did" }
+}

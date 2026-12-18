@@ -1,0 +1,5 @@
+{
+  "text": "The wall is 2 mm",
+  "stop": "max_tokens",
+  "usage": { "input_tokens": 61, "output_tokens": 64 }
+}

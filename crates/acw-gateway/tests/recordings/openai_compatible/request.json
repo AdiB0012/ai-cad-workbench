@@ -1,0 +1,41 @@
+{
+  "max_tokens": 1024,
+  "messages": [
+    {
+      "content": "You are terse. Lengths are in millimetres.",
+      "role": "system"
+    },
+    {
+      "content": [
+        {
+          "text": "The user selected these in the model, named as the tools take them:\n- face of part plate: {\"face\":\"top\"}",
+          "type": "text"
+        },
+        {
+          "image_url": {
+            "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP438AAAAQBAYDFKhhdAAAAAElFTkSuQmCC"
+          },
+          "type": "image_url"
+        },
+        {
+          "text": "What colour is this?",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "content": "Orange.",
+      "role": "assistant"
+    },
+    {
+      "content": "Now answer with the single word: pong",
+      "role": "user"
+    }
+  ],
+  "model": "qwen2.5:0.5b",
+  "stream": true,
+  "stream_options": {
+    "include_usage": true
+  }
+}

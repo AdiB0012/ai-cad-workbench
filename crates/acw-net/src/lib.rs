@@ -22,7 +22,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, Once, PoisonError};
 
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
-use reqwest::header::HeaderMap;
+use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, Request, Response, StatusCode, Url, redirect};
 use rustls::NamedGroup;
 use tokio::sync::watch;
@@ -62,6 +62,9 @@ pub enum NetError {
     LocalOnly { host: String },
     /// The request has no host, or a scheme other than http and https.
     BadUrl(String),
+    /// A request could not be built, such as a header value with a line
+    /// break. It never carries the value.
+    BadRequest(String),
     /// The request went out and failed: no connection, TLS, time-out.
     Failed(String),
     /// The HTTP client could not be built.
@@ -83,6 +86,7 @@ impl NetError {
         match self {
             Self::LocalOnly { .. } => "local_only",
             Self::BadUrl(_) => "bad_url",
+            Self::BadRequest(_) => "bad_request",
             Self::Failed(_) => "network",
             Self::Client(_) => "network_client",
             Self::KeychainUnavailable(_) => "keychain_unavailable",
@@ -100,6 +104,7 @@ impl fmt::Display for NetError {
                 write!(f, "local-only mode is on, and {host} is not this computer")
             }
             Self::BadUrl(url) => write!(f, "{url} is not an http or https address with a host"),
+            Self::BadRequest(detail) => write!(f, "the request could not be built: {detail}"),
             Self::Failed(detail) => write!(f, "the request failed: {detail}"),
             Self::Client(detail) => write!(f, "the network client could not start: {detail}"),
             Self::KeychainUnavailable(detail) => write!(f, "no keychain: {detail}"),
@@ -111,6 +116,60 @@ impl fmt::Display for NetError {
 }
 
 impl std::error::Error for NetError {}
+
+/// A header of a request made with [`Net::post`].
+#[derive(Clone, Copy)]
+pub enum Header<'a> {
+    Plain(&'static str, &'a str),
+    /// A secret, such as an API key. Its value is marked sensitive, so it
+    /// never shows in debug output (NF-13).
+    Secret(&'static str, &'a str),
+}
+
+impl fmt::Debug for Header<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Plain(name, value) => write!(f, "{name}: {value}"),
+            Self::Secret(name, _) => write!(f, "{name}: [redacted]"),
+        }
+    }
+}
+
+/// Where an address sends a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    /// The host, as the address names it.
+    pub host: String,
+    /// Whether the request goes over HTTPS.
+    pub secure: bool,
+    /// Whether the host is this computer, as local-only mode counts it.
+    pub this_computer: bool,
+}
+
+/// Checks that `url` is an http or https address with a host and without
+/// a user name or password, and says where it sends a request. A
+/// credential belongs in the keychain, never in an address, which the
+/// connection log and the settings file show (F-306).
+pub fn endpoint(url: &str) -> Result<Endpoint, NetError> {
+    let bad = || NetError::BadUrl(url.to_string());
+    let parsed = Url::parse(url).map_err(|_| bad())?;
+    let secure = match parsed.scheme() {
+        "https" => true,
+        "http" => false,
+        _ => return Err(bad()),
+    };
+    let host = parsed.host().ok_or_else(bad)?.to_owned();
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(NetError::BadRequest(
+            "an address holds no user name or password; keys go into the keychain".into(),
+        ));
+    }
+    Ok(Endpoint {
+        this_computer: is_this_computer(&host),
+        host: host.to_string(),
+        secure,
+    })
+}
 
 /// What the log calls when it gains a connection: the app sends the
 /// window the new log.
@@ -220,6 +279,32 @@ impl Net {
     pub fn request(&self, method: reqwest::Method, url: &str) -> Result<Request, NetError> {
         let parsed = Url::parse(url).map_err(|_| NetError::BadUrl(url.to_string()))?;
         Ok(Request::new(method, parsed))
+    }
+
+    /// A POST of the JSON `body` to `url` with `headers`, for
+    /// [`Net::send`]. A secret header's value is marked sensitive (NF-13).
+    pub fn post_json(
+        &self,
+        url: &str,
+        headers: &[Header<'_>],
+        body: Vec<u8>,
+    ) -> Result<Request, NetError> {
+        let mut request = self.request(reqwest::Method::POST, url)?;
+        let map = request.headers_mut();
+        map.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        for header in headers {
+            let (name, value, secret) = match header {
+                Header::Plain(name, value) => (name, value, false),
+                Header::Secret(name, value) => (name, value, true),
+            };
+            let invalid = || NetError::BadRequest(format!("the {name} header is not valid"));
+            let key = HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid())?;
+            let mut value = HeaderValue::from_str(value).map_err(|_| invalid())?;
+            value.set_sensitive(secret);
+            map.insert(key, value);
+        }
+        *request.body_mut() = Some(body.into());
+        Ok(request)
     }
 
     /// Sends `request`, for `purpose`, if the guard lets it go, and logs
@@ -621,6 +706,143 @@ mod tests {
         let log = net.log();
         assert_eq!(log.connections.len(), LOG_LIMIT);
         assert_eq!(log.dropped, 3);
+    }
+
+    /// A server on this computer that answers each request with the
+    /// request itself, head and body, as it arrived.
+    async fn echoing() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    let mut got = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    // Read the head, then as many body bytes as it names.
+                    loop {
+                        let n = socket.read(&mut buf).await.unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        got.extend_from_slice(&buf[..n]);
+                        let text = String::from_utf8_lossy(&got).to_string();
+                        if let Some(end) = text.find("\r\n\r\n") {
+                            let length = text[..end]
+                                .lines()
+                                .find_map(|l| l.strip_prefix("content-length: "))
+                                .and_then(|n| n.trim().parse::<usize>().ok())
+                                .unwrap_or(0);
+                            if got.len() >= end + 4 + length {
+                                break;
+                            }
+                        }
+                    }
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                        got.len()
+                    );
+                    let _ = socket.write_all(head.as_bytes()).await;
+                    let _ = socket.write_all(&got).await;
+                });
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn a_json_post_carries_its_headers_and_body_and_hides_a_secret() {
+        let port = echoing().await;
+        let net = net(true);
+        let request = net
+            .post_json(
+                &format!("http://127.0.0.1:{port}/v1/messages"),
+                &[
+                    Header::Plain("anthropic-version", "2026-10-21"),
+                    Header::Secret("x-api-key", "sk-test-key"),
+                ],
+                b"{\"a\":1}".to_vec(),
+            )
+            .unwrap();
+        let shown = format!("{:?}", request.headers());
+        assert!(!shown.contains("sk-test-key"), "{shown}");
+        assert!(shown.contains("2026-10-21"), "{shown}");
+        let echoed = net
+            .send("test", request)
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(
+            echoed.starts_with("POST /v1/messages HTTP/1.1\r\n"),
+            "{echoed}"
+        );
+        assert!(
+            echoed.contains("content-type: application/json\r\n"),
+            "{echoed}"
+        );
+        assert!(
+            echoed.contains("anthropic-version: 2026-10-21\r\n"),
+            "{echoed}"
+        );
+        assert!(echoed.contains("x-api-key: sk-test-key\r\n"), "{echoed}");
+        assert!(echoed.ends_with("\r\n\r\n{\"a\":1}"), "{echoed}");
+        assert_eq!(
+            format!("{:?}", Header::Secret("x-api-key", "sk-test-key")),
+            "x-api-key: [redacted]"
+        );
+    }
+
+    #[test]
+    fn a_header_with_a_line_break_is_refused_without_its_value() {
+        let net = net(true);
+        let refused = net
+            .post_json(
+                "http://127.0.0.1/",
+                &[Header::Secret("authorization", "Bearer a\r\nb")],
+                Vec::new(),
+            )
+            .unwrap_err();
+        assert_eq!(refused.code(), "bad_request");
+        assert!(!refused.to_string().contains("Bearer"), "{refused}");
+        assert!(net.post_json("not a url", &[], Vec::new()).is_err());
+    }
+
+    #[test]
+    fn an_endpoint_says_whether_it_is_secure_and_on_this_computer() {
+        assert_eq!(
+            endpoint("https://api.anthropic.com"),
+            Ok(Endpoint {
+                host: "api.anthropic.com".into(),
+                secure: true,
+                this_computer: false
+            })
+        );
+        assert_eq!(
+            endpoint("http://localhost:11434/v1"),
+            Ok(Endpoint {
+                host: "localhost".into(),
+                secure: false,
+                this_computer: true
+            })
+        );
+        assert_eq!(
+            endpoint("http://[::1]:8080/v1").map(|e| e.this_computer),
+            Ok(true)
+        );
+        assert_eq!(
+            endpoint("http://192.168.1.20:11434/v1").map(|e| e.this_computer),
+            Ok(false)
+        );
+        for bad in ["ftp://example.com/", "localhost:11434", "", "http://"] {
+            assert_eq!(endpoint(bad).unwrap_err().code(), "bad_url", "{bad}");
+        }
+        let with_password = endpoint("https://user:pw@example.com/v1").unwrap_err();
+        assert_eq!(with_password.code(), "bad_request");
+        assert!(!with_password.to_string().contains("pw@"));
     }
 
     #[test]

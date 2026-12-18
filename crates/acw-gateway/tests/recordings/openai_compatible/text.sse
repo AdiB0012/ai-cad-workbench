@@ -1,0 +1,13 @@
+: Written from Ollama's documented OpenAI-compatible stream, with usage
+: asked for in stream_options. ACW_LIVE_RECORD=1 adds real recordings.
+
+data: {"id":"chatcmpl-417","object":"chat.completion.chunk","created":1766088000,"model":"qwen2.5:0.5b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":"Po"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-417","object":"chat.completion.chunk","created":1766088000,"model":"qwen2.5:0.5b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":"ng ✓"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-417","object":"chat.completion.chunk","created":1766088000,"model":"qwen2.5:0.5b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":"stop"}]}
+
+data: {"id":"chatcmpl-417","object":"chat.completion.chunk","created":1766088000,"model":"qwen2.5:0.5b","system_fingerprint":"fp_ollama","choices":[],"usage":{"prompt_tokens":58,"completion_tokens":3,"total_tokens":61}}
+
+data: [DONE]
+
