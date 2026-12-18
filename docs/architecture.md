@@ -4,7 +4,15 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.8, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.9, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.9
+
+Version 0.9 adds the boolean, pattern, mirror and hole to the `rebuild_part` request (ACW-24).
+
+| Area | Change |
+| --- | --- |
+| Worker API | A boolean sends its `tool` body. A pattern sends `count` and `spacing_mm`, or `count`, `angle_deg` and `step_deg`. A mirror sends its plane. A hole sends `diameter_mm`, `through`, `depth_mm` when blind, and its `points` or `sketch`. The worker refuses a hole centre or a copied hole off its face, a copy that adds apart from the body or cuts nothing, and a blind hole that runs out of the part. |
 
 ### Changes in version 0.8
 
@@ -304,6 +312,8 @@ The core builds the request in `acw-core` (`rebuild::request`) from the part's f
 - A face reference is `{"face": <name>, "expect": "one" | "all"}`, with any alias replaced by its face name.
 - An axis is `{"axis": "X" | "Y" | "Z"}`, `{"sketch_line": "<sketch>.<line>"}` or `{"edge": [<name>, <name>], "expect": ...}`, each with `"reverse": true | false`. The worker gives it its sense as Appendix B, section 5.2 says.
 - A `revolve` sends `angle_deg`, 360 when the graph gives no angle. An angle within 1e-9 deg of 360 goes out as 360, so the core and the worker agree on whether the revolve has caps. A `loft` sends `ruled`, false by default; a `sweep` sends its `path` sketch. A sweep moves its profile along the path from where the profile lies, so the profile need not touch the path's start.
+- A `boolean` sends its `operation` and its `tool` body, which it uses up. A `pattern` sends its `features` with `linear` (`direction`, `count`, `spacing_mm`) or `polar` (`axis`, `count`, `angle_deg`, `step_deg`). The core works out the step, so the worker turns copy `i` by `i` steps (Appendix B, 4.3). A `mirror` sends its `plane`: a base plane with `offset_mm`, or a face reference.
+- A `hole` sends `diameter_mm`, `through`, and `depth_mm` when it is blind. Its points come as `points` (each with `id` and `at_mm` in the face's frame) or as the `sketch` whose points place it.
 - Suppressed features are left out, so their names do not exist (F-107).
 - `hash` is the SHA-256 of the feature's other fields as canonical JSON: keys sorted, no spaces. The solid cache builds on it (steps 2 and 3).
 - Before it sends anything, the core checks the rules of Appendix B, section 6. A broken rule is `INVALID_INPUT` and names the part, the feature and the field. A reference to the faces of a suppressed feature is `REF_NOT_FOUND`.
@@ -320,7 +330,16 @@ The result describes each body and the names each feature made:
 
 `names` maps each face name to the number of faces that carry it. Mesh handles join the result with tessellation (step 6).
 
-The worker refuses geometry the request alone cannot rule out: a revolve profile on both sides of its axis, and a loft or sweep that spans no volume, are `INVALID_INPUT`; any body left without volume is `KERNEL_FAILED`.
+The worker refuses geometry the request alone cannot rule out. These are `INVALID_INPUT`:
+
+- a revolve profile on both sides of its axis;
+- a loft or sweep that spans no volume;
+- a hole centre off its face, or a hole's sketch point off the face's plane;
+- a copied hole that lands outside every face of the body;
+- a copy that adds a loose solid, or that cuts nothing;
+- a blind hole, or a copy of one, that runs out of the part and has no floor.
+
+Any body left without volume is `KERNEL_FAILED`.
 
 A malformed request is JSON-RPC error `-32602`. A rebuild that stops is error `-32000`, whose `data` holds `code` (`INVALID_INPUT`, `REF_NOT_FOUND`, `REF_AMBIGUOUS` or `KERNEL_FAILED`), `feature`, `message` and, for a reference, `reference`. The core turns it into the tool error of the same code.
 

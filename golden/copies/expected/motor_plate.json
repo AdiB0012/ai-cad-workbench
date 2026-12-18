@@ -1,0 +1,119 @@
+{
+  "bodies": {
+    "main": {
+      "area_mm2": 6199.553965,
+      "bbox_mm": {
+        "max": [
+          25.0,
+          25.0,
+          5.0
+        ],
+        "min": [
+          -25.0,
+          -25.0,
+          0.0
+        ],
+        "size": [
+          50.0,
+          50.0,
+          5.0
+        ]
+      },
+      "edges": 39,
+      "faces": 19,
+      "names": {
+        "bolt[a].wall": 1,
+        "bolts[1]/bolt[a].wall": 1,
+        "bolts[2]/bolt[a].wall": 1,
+        "bolts[3]/bolt[a].wall": 1,
+        "bore_cutter.side[c]": 1,
+        "plate.end": 1,
+        "plate.side[e_back]": 1,
+        "plate.side[e_front]": 1,
+        "plate.side[e_left]": 1,
+        "plate.side[e_right]": 1,
+        "plate.start": 1,
+        "vent[p_left].floor": 1,
+        "vent[p_left].wall": 1,
+        "vent[p_right].floor": 1,
+        "vent[p_right].wall": 1,
+        "vents[1]/vent[p_left].floor": 1,
+        "vents[1]/vent[p_left].wall": 1,
+        "vents[1]/vent[p_right].floor": 1,
+        "vents[1]/vent[p_right].wall": 1
+      },
+      "solids": 1,
+      "volume_mm3": 11673.132814
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "outline"
+    },
+    {
+      "faces_made": [
+        "plate.end",
+        "plate.side[e_back]",
+        "plate.side[e_front]",
+        "plate.side[e_left]",
+        "plate.side[e_right]",
+        "plate.start"
+      ],
+      "id": "plate"
+    },
+    {
+      "faces_made": [],
+      "id": "bore_sketch"
+    },
+    {
+      "faces_made": [
+        "bore_cutter.end",
+        "bore_cutter.side[c]",
+        "bore_cutter.start"
+      ],
+      "id": "bore_cutter"
+    },
+    {
+      "faces_made": [],
+      "id": "bore"
+    },
+    {
+      "faces_made": [
+        "bolt[a].wall"
+      ],
+      "id": "bolt"
+    },
+    {
+      "faces_made": [
+        "bolts[1]/bolt[a].wall",
+        "bolts[2]/bolt[a].wall",
+        "bolts[3]/bolt[a].wall"
+      ],
+      "id": "bolts"
+    },
+    {
+      "faces_made": [],
+      "id": "vent_points"
+    },
+    {
+      "faces_made": [
+        "vent[p_left].floor",
+        "vent[p_left].wall",
+        "vent[p_right].floor",
+        "vent[p_right].wall"
+      ],
+      "id": "vent"
+    },
+    {
+      "faces_made": [
+        "vents[1]/vent[p_left].floor",
+        "vents[1]/vent[p_left].wall",
+        "vents[1]/vent[p_right].floor",
+        "vents[1]/vent[p_right].wall"
+      ],
+      "id": "vents"
+    }
+  ],
+  "part": "motor_plate"
+}

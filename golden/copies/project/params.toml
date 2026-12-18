@@ -1,0 +1,19 @@
+schema_version = 1
+
+[parameters]
+bolt_d = "3.2 mm"
+bolt_r = "17 mm"
+bolts_n = "4"
+bore_d = "12 mm"
+boss_d = "6 mm"
+boss_h = "3 mm"
+boss_pitch = "15 mm"
+pilot_d = "2.5 mm"
+pilot_depth = "5 mm"
+plate_t = "5 mm"
+plate_w = "50 mm"
+rail_l = "80 mm"
+rail_t = "4 mm"
+rail_w = "12 mm"
+vent_d = "4 mm"
+vent_depth = "2 mm"

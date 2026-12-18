@@ -1,0 +1,207 @@
+{
+  "aliases": {
+    "top": "plate.end"
+  },
+  "bodies": [
+    "main",
+    "cutter"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from": [
+              "-plate_w / 2",
+              "-plate_w / 2"
+            ],
+            "to": [
+              "plate_w / 2",
+              "-plate_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from": [
+              "plate_w / 2",
+              "-plate_w / 2"
+            ],
+            "to": [
+              "plate_w / 2",
+              "plate_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from": [
+              "plate_w / 2",
+              "plate_w / 2"
+            ],
+            "to": [
+              "-plate_w / 2",
+              "plate_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from": [
+              "-plate_w / 2",
+              "plate_w / 2"
+            ],
+            "to": [
+              "-plate_w / 2",
+              "-plate_w / 2"
+            ]
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "m1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "plate_t",
+      "id": "plate",
+      "intent": "m1",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "0 mm"
+            ],
+            "d": "bore_d"
+          },
+          "id": "c"
+        }
+      ],
+      "id": "bore_sketch",
+      "intent": "m2",
+      "on": {
+        "offset": "-1 mm",
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "cutter",
+      "distance": "plate_t + 2 mm",
+      "id": "bore_cutter",
+      "intent": "m2",
+      "operation": "new",
+      "profile": "bore_sketch",
+      "type": "extrude"
+    },
+    {
+      "id": "bore",
+      "intent": "m2",
+      "operation": "cut",
+      "tool": "cutter",
+      "type": "boolean"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "bolt_r",
+            "0 mm"
+          ],
+          "id": "a"
+        }
+      ],
+      "depth": "through",
+      "diameter": "bolt_d",
+      "id": "bolt",
+      "intent": "m3",
+      "kind": "plain",
+      "on": {
+        "face": "top"
+      },
+      "type": "hole"
+    },
+    {
+      "features": [
+        "bolt"
+      ],
+      "id": "bolts",
+      "intent": "m3",
+      "polar": {
+        "axis": {
+          "axis": "Z"
+        },
+        "count": "bolts_n"
+      },
+      "type": "pattern"
+    },
+    {
+      "entities": [
+        {
+          "id": "p_right",
+          "point": {
+            "at": [
+              "15 mm",
+              "15 mm"
+            ]
+          }
+        },
+        {
+          "id": "p_left",
+          "point": {
+            "at": [
+              "-15 mm",
+              "15 mm"
+            ]
+          }
+        }
+      ],
+      "id": "vent_points",
+      "intent": "m4",
+      "on": {
+        "face": "plate.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "at": {
+        "sketch": "vent_points"
+      },
+      "depth": "vent_depth",
+      "diameter": "vent_d",
+      "id": "vent",
+      "intent": "m4",
+      "kind": "plain",
+      "on": {
+        "face": "plate.end"
+      },
+      "type": "hole"
+    },
+    {
+      "features": [
+        "vent"
+      ],
+      "id": "vents",
+      "intent": "m4",
+      "plane": {
+        "plane": "XZ"
+      },
+      "type": "mirror"
+    }
+  ],
+  "part": "motor_plate",
+  "schema_version": 1
+}

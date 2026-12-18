@@ -37,8 +37,8 @@ from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepGProp import BRepGProp
 from OCP.GC import GC_MakeArcOfCircle
 from OCP.GeomAbs import GeomAbs_Plane
-from OCP.GProp import GProp_GProps
 from OCP.gp import gp_Ax2, gp_Ax3, gp_Circ, gp_Dir, gp_Pln, gp_Pnt, gp_Vec
+from OCP.GProp import GProp_GProps
 from OCP.ShapeFix import ShapeFix_Face
 from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED
 from OCP.TopExp import TopExp
@@ -119,6 +119,22 @@ def base_frame(plane: str, offset_mm: float) -> Frame:
     return Frame(_scale(normal, offset_mm), x, y, normal)
 
 
+def outward_normal(face: TopoDS_Face, plane: gp_Pln) -> Vec3:
+    """The outward normal of a planar face of a solid.
+
+    A plane faces along its axis only when its frame is right-handed; a
+    mirror leaves a left-handed one, which faces the other way. A face
+    reversed in its solid faces against its plane.
+    """
+    d = plane.Axis().Direction()
+    normal: Vec3 = (d.X(), d.Y(), d.Z())
+    if not plane.Direct():
+        normal = _scale(normal, -1.0)
+    if face.Orientation() == TopAbs_REVERSED:
+        normal = _scale(normal, -1.0)
+    return normal
+
+
 def face_frame(face: TopoDS_Face, feature: str, reference: str) -> Frame:
     """The frame of a sketch on a planar face, by the rules of Appendix B, 4.2."""
     surface = BRepAdaptor_Surface(face)
@@ -126,10 +142,7 @@ def face_frame(face: TopoDS_Face, feature: str, reference: str) -> Frame:
         raise RebuildError("INVALID_INPUT", feature, "a sketch needs a planar face",
                            reference=reference)
     plane = surface.Plane()
-    d = plane.Axis().Direction()
-    normal: Vec3 = (d.X(), d.Y(), d.Z())
-    if face.Orientation() == TopAbs_REVERSED:
-        normal = _scale(normal, -1.0)
+    normal = outward_normal(face, plane)
     loc = plane.Location()
     origin = _scale(normal, _dot((loc.X(), loc.Y(), loc.Z()), normal))
     x = _sub((1.0, 0.0, 0.0), _scale(normal, normal[0]))

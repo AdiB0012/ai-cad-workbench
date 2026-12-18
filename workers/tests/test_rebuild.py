@@ -341,7 +341,7 @@ def test_unknown_values_are_named(feature: dict[str, Any], says: str) -> None:
     ([sketch("s", rect("e", 0, 0, 1, 1)), extrude("x", "s", 1.0, "add")], "does not exist"),
     ([extrude("x", "nowhere", 1.0)], "no earlier sketch"),
     ([sketch("s", rect("e", 0, 0, 1, 1)), extrude("x", "s", 0.0)], "above zero"),
-    ([{"id": "f", "type": "boolean"}], "does not replay 'boolean'"),
+    ([{"id": "f", "type": "script"}], "does not replay 'script'"),
 ])
 def test_requests_the_core_would_never_send_are_refused(
     features: list[dict[str, Any]], says: str,
