@@ -13,6 +13,7 @@
     title,
     minimizedLabel,
     icon,
+    flush = false,
     children,
   }: {
     panel: 'project' | 'assistant';
@@ -22,6 +23,8 @@
     minimizedLabel: MessageKey;
     /** The icon on the minimized rail. */
     icon: 'cube' | 'chat';
+    /** Whether the content fills the panel and scrolls its own parts, as the assistant does. */
+    flush?: boolean;
     children: Snippet;
   } = $props();
 
@@ -35,7 +38,7 @@
       <h2>{t(title)}</h2>
       <ActionButton id={`panel.${panel}.minimize`}><Icon name={toward} /></ActionButton>
     </div>
-    <div class="content">{@render children()}</div>
+    <div class="content" class:flush>{@render children()}</div>
   </aside>
 {:else if state === 'minimized'}
   <aside class="rail {side}" aria-label={t(minimizedLabel)}>
@@ -79,6 +82,13 @@
     flex: 1;
     overflow: auto;
     padding: 12px 14px;
+  }
+  .content.flush {
+    min-height: 0;
+    overflow: hidden;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
   }
   .rail {
     flex: 0 0 44px;

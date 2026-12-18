@@ -1,0 +1,219 @@
+//! The model gateway: one trait for every provider (docs/architecture.md,
+//! "AI agent and model gateway", "Gateway"; F-300, F-309).
+//!
+//! A provider streams its reply: each piece of text goes to a sink as it
+//! arrives, and the call ends with the [`Reply`]. A reply is cancelled by
+//! dropping its future, which stops the provider's stream at once (F-309).
+//!
+//! The adapters that reach real models, through `acw-net`, come with
+//! ACW-43 (AD-07, AD-08). The `testing` feature adds a provider that
+//! answers from a script.
+
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
+
+/// What a provider's `chat` call returns: the reply, once it has ended.
+pub type Chat<'a> = Pin<Box<dyn Future<Output = Result<Reply, GatewayError>> + Send + 'a>>;
+
+/// Where a provider sends each piece of the reply's text as it arrives.
+pub type Sink<'a> = dyn FnMut(&str) + Send + 'a;
+
+/// One model, reached through one provider.
+pub trait Provider: Send + Sync {
+    /// The model's name, as the assistant panel shows it.
+    fn model(&self) -> &str;
+
+    /// Streams the reply to `request`. Each piece of text goes to `sink` in
+    /// order; the pieces together are the reply's text. Dropping the future
+    /// cancels the reply.
+    fn chat<'a>(&'a self, request: &'a ChatRequest, sink: &'a mut Sink<'_>) -> Chat<'a>;
+}
+
+/// Who wrote a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    User,
+    Assistant,
+}
+
+/// A piece of a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    Text(String),
+    Image(Image),
+}
+
+/// An image as providers take it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    pub media_type: MediaType,
+    /// The file's bytes, shared: a conversation sends its images again
+    /// with every message.
+    pub bytes: Arc<[u8]>,
+}
+
+/// The image formats every R1 provider takes (F-300).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaType {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+}
+
+impl MediaType {
+    /// The format the bytes start with, or `None` for any other file. The
+    /// file's name is not asked: its contents decide.
+    pub fn sniff(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Some(Self::Png)
+        } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+            Some(Self::Jpeg)
+        } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            Some(Self::Gif)
+        } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+            Some(Self::Webp)
+        } else {
+            None
+        }
+    }
+
+    /// The MIME type, as providers name it.
+    pub fn mime(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+            Self::Gif => "image/gif",
+            Self::Webp => "image/webp",
+        }
+    }
+}
+
+/// One message of the conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub role: Role,
+    pub parts: Vec<Part>,
+}
+
+/// What a `chat` call sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatRequest {
+    /// The instructions that come before the conversation.
+    pub system: String,
+    /// The conversation, oldest first. It starts and ends with the user,
+    /// and the roles take turns.
+    pub messages: Vec<Message>,
+    /// The most tokens the reply may take.
+    pub max_tokens: u32,
+}
+
+/// Why a reply ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    /// The model ended its reply.
+    End,
+    /// The reply reached `max_tokens`.
+    MaxTokens,
+}
+
+/// Tokens a call used, as the provider reports them (F-305).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+}
+
+/// How a reply ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reply {
+    pub stop: Stop,
+    pub usage: Usage,
+}
+
+/// Why a `chat` call failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GatewayError {
+    /// The provider could not be reached: no connection, a refused
+    /// connection or no answer in time.
+    Network(String),
+    /// The provider answered with an error: its HTTP status and message.
+    Provider { status: u16, message: String },
+    /// The provider's answer could not be read.
+    Protocol(String),
+}
+
+impl GatewayError {
+    /// The code the window names the failure by.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Network(_) => "model_unreachable",
+            Self::Provider { .. } => "model_refused",
+            Self::Protocol(_) => "model_garbled",
+        }
+    }
+}
+
+impl fmt::Display for GatewayError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Network(detail) => write!(f, "the model could not be reached: {detail}"),
+            Self::Provider { status, message } => {
+                write!(f, "the model refused the request ({status}): {message}")
+            }
+            Self::Protocol(detail) => write!(f, "the model's answer could not be read: {detail}"),
+        }
+    }
+}
+
+impl std::error::Error for GatewayError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_image_is_known_by_its_first_bytes_not_its_name() {
+        assert_eq!(
+            MediaType::sniff(b"\x89PNG\r\n\x1a\n...."),
+            Some(MediaType::Png)
+        );
+        assert_eq!(
+            MediaType::sniff(&[0xff, 0xd8, 0xff, 0xe0]),
+            Some(MediaType::Jpeg)
+        );
+        assert_eq!(MediaType::sniff(b"GIF89a..."), Some(MediaType::Gif));
+        assert_eq!(
+            MediaType::sniff(b"RIFF\x10\0\0\0WEBPVP8 "),
+            Some(MediaType::Webp)
+        );
+        // A RIFF file that is not WebP, such as a WAV, is no image.
+        assert_eq!(MediaType::sniff(b"RIFF\x10\0\0\0WAVEfmt "), None);
+        assert_eq!(MediaType::sniff(b"<svg xmlns="), None);
+        assert_eq!(MediaType::sniff(b""), None);
+        assert_eq!(MediaType::Webp.mime(), "image/webp");
+    }
+
+    #[test]
+    fn each_failure_has_a_code_and_says_what_happened() {
+        let refused = GatewayError::Provider {
+            status: 429,
+            message: "rate limited".into(),
+        };
+        assert_eq!(refused.code(), "model_refused");
+        assert_eq!(
+            refused.to_string(),
+            "the model refused the request (429): rate limited"
+        );
+        assert_eq!(
+            GatewayError::Network("timed out".into()).code(),
+            "model_unreachable"
+        );
+        assert_eq!(GatewayError::Protocol("bad".into()).code(), "model_garbled");
+    }
+}

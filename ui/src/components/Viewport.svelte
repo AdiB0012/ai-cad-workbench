@@ -17,6 +17,7 @@
     type Section,
   } from '../lib/viewport/scene';
   import type { Selected } from '../lib/core';
+  import { selectionLabel } from '../lib/selection-label';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
 
@@ -88,15 +89,6 @@
     return { faces, edges };
   }
 
-  /** A selected thing as the selection list names it. */
-  function label(selected: Selected): string {
-    const reference = selected.reference;
-    if (!reference) return t('selection.part', { part: selected.part });
-    if ('face' in reference) {
-      return t(reference.expect ? 'selection.faceAll' : 'selection.face', { part: selected.part, name: reference.face });
-    }
-    return t('selection.edge', { part: selected.part, a: reference.edge[0], b: reference.edge[1] });
-  }
 
   /** The part and the faces' names of the body whose mesh is `handle`. */
   function bodyOf(handle: string): { part: string; faces: string[][] } | null {
@@ -475,7 +467,7 @@
       <section class="selection" aria-label={t('selection.panel')}>
         <ul>
           {#each core.selectedRefs as selected, i (i)}
-            <li>{label(selected)}</li>
+            <li>{selectionLabel(selected)}</li>
           {/each}
         </ul>
         <ActionButton id="selection.clear" variant="text" />

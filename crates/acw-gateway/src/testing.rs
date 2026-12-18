@@ -1,0 +1,232 @@
+//! A provider that answers from a script: for the tests of the crates that
+//! use the gateway, and later the evaluation runner (F-312).
+
+use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll};
+
+use crate::{Chat, ChatRequest, GatewayError, Provider, Reply, Sink, Stop, Usage};
+
+/// One scripted reply.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Script {
+    /// The pieces of text, sent in order.
+    pub pieces: Vec<String>,
+    /// How the reply ends after its pieces.
+    pub end: End,
+}
+
+/// How a scripted reply ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum End {
+    Reply(Reply),
+    Fail(GatewayError),
+    /// The reply never ends: it waits until it is cancelled (F-309).
+    Hang,
+}
+
+impl Script {
+    /// A reply of `pieces` that ends normally.
+    pub fn reply(pieces: &[&str]) -> Self {
+        Self {
+            pieces: pieces.iter().map(|p| (*p).to_string()).collect(),
+            end: End::Reply(Reply {
+                stop: Stop::End,
+                usage: Usage {
+                    input_tokens: 10,
+                    output_tokens: pieces.len() as u64,
+                },
+            }),
+        }
+    }
+
+    /// `pieces`, then the failure.
+    pub fn fail(pieces: &[&str], error: GatewayError) -> Self {
+        Self {
+            end: End::Fail(error),
+            ..Self::reply(pieces)
+        }
+    }
+
+    /// `pieces`, then nothing until the reply is cancelled.
+    pub fn hang(pieces: &[&str]) -> Self {
+        Self {
+            end: End::Hang,
+            ..Self::reply(pieces)
+        }
+    }
+}
+
+/// Answers each `chat` call with the next script, and keeps every request.
+#[derive(Debug)]
+pub struct Scripted {
+    model: String,
+    scripts: Mutex<VecDeque<Script>>,
+    requests: Mutex<Vec<ChatRequest>>,
+    /// The calls whose future has not been dropped yet.
+    live: Arc<AtomicUsize>,
+}
+
+/// Counts a call as live until its future is dropped.
+struct Live(Arc<AtomicUsize>);
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl Scripted {
+    pub fn new(model: &str, scripts: impl IntoIterator<Item = Script>) -> Self {
+        Self {
+            model: model.to_string(),
+            scripts: Mutex::new(scripts.into_iter().collect()),
+            requests: Mutex::new(Vec::new()),
+            live: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    /// How many calls are still running: a cancelled call stops counting
+    /// once its future is dropped (F-309).
+    pub fn live(&self) -> usize {
+        self.live.load(Ordering::Acquire)
+    }
+
+    /// Adds a script after the ones waiting.
+    pub fn push(&self, script: Script) {
+        self.scripts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push_back(script);
+    }
+
+    /// Every request so far, oldest first.
+    pub fn requests(&self) -> Vec<ChatRequest> {
+        self.requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl Provider for Scripted {
+    fn model(&self) -> &str {
+        &self.model
+    }
+
+    fn chat<'a>(&'a self, request: &'a ChatRequest, sink: &'a mut Sink<'_>) -> Chat<'a> {
+        self.requests
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(request.clone());
+        let script = self
+            .scripts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pop_front();
+        self.live.fetch_add(1, Ordering::AcqRel);
+        let live = Live(Arc::clone(&self.live));
+        Box::pin(async move {
+            let _live = live;
+            let Some(script) = script else {
+                return Err(GatewayError::Protocol(
+                    "the script has no reply left".into(),
+                ));
+            };
+            for piece in &script.pieces {
+                sink(piece);
+                // Each piece arrives on its own, as from a stream.
+                Yield(false).await;
+            }
+            match script.end {
+                End::Reply(reply) => Ok(reply),
+                End::Fail(error) => Err(error),
+                End::Hang => std::future::pending().await,
+            }
+        })
+    }
+}
+
+/// Gives the executor one turn.
+struct Yield(bool);
+
+impl Future for Yield {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if self.0 {
+            return Poll::Ready(());
+        }
+        self.0 = true;
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::{Message, Part, Role};
+
+    fn request(text: &str) -> ChatRequest {
+        ChatRequest {
+            system: "system".into(),
+            messages: vec![Message {
+                role: Role::User,
+                parts: vec![Part::Text(text.into())],
+            }],
+            max_tokens: 100,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_script_streams_its_pieces_then_ends_as_written() {
+        let model = Scripted::new(
+            "scripted",
+            [
+                Script::reply(&["Hel", "lo"]),
+                Script::fail(&["Par"], GatewayError::Network("cut".into())),
+            ],
+        );
+        let mut text = String::new();
+        let mut sink = |piece: &str| text.push_str(piece);
+        let reply = model.chat(&request("one"), &mut sink).await.unwrap();
+        assert_eq!(reply.stop, Stop::End);
+        assert_eq!(text, "Hello");
+
+        let mut text = String::new();
+        let mut sink = |piece: &str| text.push_str(piece);
+        let failed = model.chat(&request("two"), &mut sink).await;
+        assert_eq!(failed, Err(GatewayError::Network("cut".into())));
+        assert_eq!(text, "Par");
+
+        // With no script left, the call fails instead of waiting.
+        let mut sink = |_: &str| {};
+        assert!(model.chat(&request("three"), &mut sink).await.is_err());
+        let asked: Vec<_> = model.requests().into_iter().map(|r| r.messages).collect();
+        assert_eq!(asked.len(), 3);
+        assert_eq!(asked[1], request("two").messages);
+        assert_eq!(model.model(), "scripted");
+    }
+
+    #[tokio::test]
+    async fn a_hanging_reply_ends_only_when_it_is_dropped() {
+        let model = Scripted::new("scripted", [Script::hang(&["Thinking"])]);
+        let mut text = String::new();
+        let mut sink = |piece: &str| text.push_str(piece);
+        let waited = tokio::time::timeout(
+            Duration::from_millis(50),
+            model.chat(&request("q"), &mut sink),
+        )
+        .await;
+        assert!(waited.is_err(), "the reply should still be running");
+        assert_eq!(text, "Thinking");
+        // The timeout dropped the call.
+        assert_eq!(model.live(), 0);
+    }
+}

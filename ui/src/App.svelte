@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, setContext } from 'svelte';
+  import AssistantPanel from './components/AssistantPanel.svelte';
   import ChecksPanel from './components/ChecksPanel.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
   import Header from './components/Header.svelte';
@@ -13,7 +14,7 @@
   import { Actions } from './lib/actions';
   import { core, type AppInfo } from './lib/core';
   import { CoreState } from './lib/core-state.svelte';
-  import { locale, setLocale, systemLocale, t } from './lib/i18n/index.svelte';
+  import { locale, setLocale, systemLocale } from './lib/i18n/index.svelte';
   import { isTextField, runShortcut } from './lib/keyboard';
   import { registerProjectActions } from './lib/project-actions';
   import { registerShellActions } from './lib/shell-actions';
@@ -87,6 +88,11 @@
     <main class="centre">
       <Viewport theme={view.theme} />
       <ChecksPanel state={view.panels.checks} tab={view.bottomTab} />
+      <!-- Over the model, between the side panels, so it never covers the
+           assistant's message box or the project tree. -->
+      {#if coreState.failure && view.dialog !== 'recovery'}
+        <div class="notice"><Notice failure={coreState.failure} /></div>
+      {/if}
     </main>
     <SidePanel
       panel="assistant"
@@ -95,14 +101,12 @@
       title="panel.assistant"
       minimizedLabel="panel.assistant.minimized"
       icon="chat"
+      flush
     >
-      <p class="empty">{t('assistant.empty')}</p>
+      <AssistantPanel />
     </SidePanel>
   </div>
   <StatusBar {info} />
-  {#if coreState.failure && view.dialog !== 'recovery'}
-    <div class="notice"><Notice failure={coreState.failure} /></div>
-  {/if}
   {#if view.dialog === 'recovery' && coreState.recovery}
     <RecoveryDialog recovery={coreState.recovery} />
   {:else if view.dialog === 'palette'}
@@ -130,16 +134,14 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-  }
-  .empty {
-    color: var(--muted);
-    margin: 0;
+    position: relative;
   }
   .notice {
-    position: fixed;
-    right: 16px;
-    bottom: 40px;
-    width: min(420px, calc(100vw - 32px));
+    position: absolute;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(420px, calc(100% - 32px));
     z-index: 10;
   }
 </style>

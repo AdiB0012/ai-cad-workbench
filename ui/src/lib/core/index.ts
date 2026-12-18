@@ -1,5 +1,5 @@
 import { isTauri } from '@tauri-apps/api/core';
-import { createMockCore, type MockCore } from './mock';
+import { createMockCore, MOCK_MODEL, type MockCore } from './mock';
 import { tauriCore } from './tauri';
 import type { Core } from './types';
 
@@ -18,7 +18,9 @@ function pickCore(): Core {
   if (isTauri()) {
     return tauriCore;
   }
-  const mock = createMockCore(undefined, () => performance.now());
+  // In a plain browser the mocked model is connected, so the assistant
+  // panel can be tried.
+  const mock = createMockCore(undefined, () => performance.now(), undefined, MOCK_MODEL);
   window.__acwMockCore = mock;
   return mock;
 }

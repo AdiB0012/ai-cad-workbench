@@ -18,7 +18,10 @@ use std::sync::Arc;
 
 use acw_store::{Opened, Opening, Project, Recovery, Session};
 
+use crate::chat::{ChatView, to_agent};
 use crate::selection::{Selected, Target};
+use acw_agent::{Conversation, Outcome};
+use acw_gateway::{ChatRequest, Provider};
 use acw_tools::spec::Effect;
 use acw_tools::{
     Actor, CommandPath, CoreExecutor, Envelope, FileActionLog, Geometry, NoWorker, Registry,
@@ -42,6 +45,8 @@ pub struct Slices {
     /// The faces, edges and parts the user picked, as named references
     /// (F-110).
     pub selection: Vec<Selected>,
+    /// The assistant panel's conversation (F-200).
+    pub chat: ChatView,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -406,6 +411,18 @@ pub struct Workbench {
     remade: BTreeSet<String>,
     /// What the user selected (F-110). It belongs to the open project.
     selection: Vec<Selected>,
+    /// The assistant's conversation. It belongs to the open project.
+    chat: Conversation,
+    /// The model the assistant talks to, once one is connected.
+    provider: Option<Arc<dyn Provider>>,
+}
+
+/// A reply to stream: what [`Workbench::chat_send`] answers.
+pub struct ChatTurn {
+    /// The reply's message id.
+    pub id: u64,
+    pub request: ChatRequest,
+    pub provider: Arc<dyn Provider>,
 }
 
 impl Default for Workbench {
@@ -427,7 +444,20 @@ impl Workbench {
             view: Vec::new(),
             remade: BTreeSet::new(),
             selection: Vec::new(),
+            chat: Conversation::starting_at(1),
+            provider: None,
         }
+    }
+
+    /// The model the assistant talks to, or none (F-300).
+    pub fn set_provider(&mut self, provider: Option<Arc<dyn Provider>>) {
+        self.provider = provider;
+    }
+
+    /// A project that opens or closes starts a new conversation. A reply
+    /// of the old one that ends late finds no turn to end.
+    fn new_conversation(&mut self) {
+        self.chat = Conversation::starting_at(self.chat.next_id());
     }
 
     /// The geometry for projects opened from now on.
@@ -484,6 +514,7 @@ impl Workbench {
         self.view.clear();
         self.remade.clear();
         self.selection.clear();
+        self.new_conversation();
         self.phase = match opening {
             Opening::Ready(opened) => {
                 let geometry = (self.geometry)(opened.session.project().root());
@@ -571,6 +602,7 @@ impl Workbench {
         self.view.clear();
         self.remade.clear();
         self.selection.clear();
+        self.new_conversation();
         Ok(())
     }
 
@@ -708,6 +740,50 @@ impl Workbench {
         self.selection.clear();
     }
 
+    /// Sends the user's message, with the attached images and the current
+    /// selection, to the connected model (F-200, F-110). Answers the reply
+    /// to stream; [`Workbench::chat_finish`] ends it.
+    pub fn chat_send(&mut self, text: &str) -> Result<ChatTurn, Failure> {
+        self.open_mut()?;
+        let provider = self
+            .provider
+            .clone()
+            .ok_or_else(|| Failure::new("no_model", "no model is connected"))?;
+        let selection = self.selection.iter().map(to_agent).collect();
+        let (id, request) = self.chat.send(text, selection).map_err(agent_failure)?;
+        Ok(ChatTurn {
+            id,
+            request,
+            provider,
+        })
+    }
+
+    /// Ends the reply `turn` with what it said. Answers whether it was the
+    /// reply under way.
+    pub fn chat_finish(&mut self, turn: u64, text: String, outcome: Outcome) -> bool {
+        self.chat.finish(turn, text, outcome)
+    }
+
+    /// The reply under way, if any.
+    pub fn chat_turn(&self) -> Option<u64> {
+        self.chat.turn()
+    }
+
+    /// Attaches an image to the next message (F-200).
+    pub fn chat_attach(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), Failure> {
+        self.open_mut()?;
+        self.chat
+            .attach(name, bytes)
+            .map(|_| ())
+            .map_err(agent_failure)
+    }
+
+    /// Takes an image off the next message.
+    pub fn chat_detach(&mut self, id: u64) -> Result<(), Failure> {
+        self.open_mut()?;
+        self.chat.detach(id).map_err(agent_failure)
+    }
+
     /// A hand edit of one parameter, as the parameter table makes it
     /// (F-107). Tests use it to put edits in the history.
     #[cfg(test)]
@@ -744,6 +820,13 @@ impl Workbench {
 
     /// The slices as the state is now.
     fn slices(&self) -> Slices {
+        let mut slices = self.model_slices();
+        slices.chat = crate::chat::view(&self.chat, self.provider.as_ref().map(|p| p.model()));
+        slices
+    }
+
+    /// The slices of the project, its model and its view.
+    fn model_slices(&self) -> Slices {
         match &self.phase {
             Phase::Closed => Slices::default(),
             Phase::Recovering(recovery) => Slices {
@@ -792,6 +875,7 @@ impl Workbench {
                         redo: transactions.redo_labels().map(str::to_string).collect(),
                     },
                     recovery: None,
+                    chat: ChatView::default(),
                 }
             }
         }
@@ -912,6 +996,11 @@ fn an_edit(path: &CommandPath, tool: &str) -> Result<(), Failure> {
             format!("there is no tool {tool:?}"),
         )),
     }
+}
+
+/// A refusal of the conversation, as the window names it.
+fn agent_failure(err: acw_agent::AgentError) -> Failure {
+    Failure::new(err.code(), err.to_string())
 }
 
 fn check_base(path: &CommandPath, based_on: u64) -> Result<(), Failure> {
@@ -1239,6 +1328,70 @@ mod tests {
         assert!(!wb.view_waiting());
         assert!(wb.publish().is_none());
         assert_eq!(geometry.rebuilds(), 2);
+    }
+
+    #[test]
+    fn a_message_carries_the_selection_and_images_as_the_model_gets_them() {
+        use acw_gateway::testing::{Script, Scripted};
+        use acw_gateway::{Part, Reply, Stop, Usage};
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        assert!(wb.build_view());
+        wb.publish();
+        assert_eq!(wb.chat_send("Hi").err().map(|f| f.code), Some("no_model"));
+        let model = Arc::new(Scripted::new("scripted", [Script::reply(&["Ok"])]));
+        wb.set_provider(Some(model));
+        let handle = mesh_of(&wb).bodies[0].handle.clone();
+        wb.select(&Target::Face { handle, face: 1 }, false).unwrap();
+        let png = b"\x89PNG\r\n\x1a\n-sketch".to_vec();
+        wb.chat_attach("sketch.png", png).unwrap();
+        wb.publish();
+        let draft = serde_json::to_value(&wb.snapshot().slices.chat.draft).unwrap();
+        assert_eq!(
+            draft,
+            serde_json::json!([{ "id": 1, "name": "sketch.png", "media_type": "image/png", "bytes": 15 }])
+        );
+
+        let turn = wb.chat_send("Make this face 2 mm thicker.").unwrap();
+        let sent = &turn.request.messages[0].parts;
+        assert_eq!(sent.len(), 3);
+        assert_eq!(
+            sent[0],
+            Part::Text(
+                "The user selected these in the model, named as the tools take them:\n\
+                 - face of part plate: {\"face\":\"body.side[c]\"}"
+                    .into()
+            )
+        );
+        assert!(matches!(&sent[1], Part::Image(image) if image.bytes.len() == 15));
+        assert_eq!(sent[2], Part::Text("Make this face 2 mm thicker.".into()));
+        wb.publish();
+        let chat = serde_json::to_value(&wb.snapshot().slices.chat).unwrap();
+        assert_eq!(chat["model"], "scripted");
+        assert_eq!(chat["turn"], turn.id);
+        assert_eq!(chat["draft"], serde_json::json!([]));
+        assert_eq!(
+            chat["messages"][0]["selection"],
+            serde_json::json!([{ "part": "plate", "kind": "face", "reference": { "face": "body.side[c]" } }])
+        );
+        assert_eq!(chat["messages"][0]["images"][0]["name"], "sketch.png");
+        assert_eq!(chat["messages"][1]["state"], "streaming");
+
+        let ended = Outcome::Ended(Reply {
+            stop: Stop::End,
+            usage: Usage::default(),
+        });
+        assert!(wb.chat_finish(turn.id, "Ok".into(), ended));
+        assert_eq!(wb.chat_turn(), None);
+        // A new project starts a new conversation.
+        wb.close().unwrap();
+        wb.publish();
+        assert!(wb.snapshot().slices.chat.messages.is_empty());
+        assert_eq!(
+            wb.chat_attach("x.png", Vec::new()).unwrap_err().code,
+            "no_project"
+        );
     }
 
     #[test]
