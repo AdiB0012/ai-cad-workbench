@@ -23,6 +23,19 @@ function boxFaces([x0, y0, z0]: Vec3, [x1, y1, z1]: Vec3): { corners: Vec3[]; no
   ];
 }
 
+/** The two faces of each edge of a box, in the order {@link boxMesh} writes the edges. */
+export function boxEdges(): [number, number][] {
+  const seen = new Map<string, number[]>();
+  boxFaces([0, 0, 0], [1, 1, 1]).forEach(({ corners }, f) => {
+    corners.forEach((a, i) => {
+      const b = corners[(i + 1) % 4]!;
+      const key = [a.join(), b.join()].sort().join('|');
+      seen.set(key, [...(seen.get(key) ?? []), f]);
+    });
+  });
+  return [...seen.values()].map((faces) => [faces[0]!, faces[1] ?? faces[0]!]);
+}
+
 /** A box from `min` to `max` as the bytes of a mesh file. */
 export function boxMesh(min: Vec3, max: Vec3): ArrayBuffer {
   const faces = boxFaces(min, max);
@@ -158,7 +171,7 @@ export function partMeshes(
     return {
       part: part.id,
       state: 'ready',
-      bodies: [{ body: extrude.id, handle, triangles: 12, faces: boxFaceNames(extrude.id) }],
+      bodies: [{ body: extrude.id, handle, triangles: 12, faces: boxFaceNames(extrude.id), edges: boxEdges() }],
       error: null,
     };
   });
@@ -238,7 +251,7 @@ export function mockMeasure(input: unknown, boxes: Map<string, MockBox>): EditRe
   }
 }
 
-/** The name for a face of a body whose faces carry `names`, as the core picks it: one only it carries, else its first. */
+/** The name for face `face` of a body, as the core picks it: one only it carries, else the one fewest faces share. */
 function nameOf(names: string[][], face: number): { name: string; own: boolean } | null {
   const counts = new Map<string, number>();
   for (const list of names) {
@@ -246,13 +259,15 @@ function nameOf(names: string[][], face: number): { name: string; own: boolean }
       counts.set(name, (counts.get(name) ?? 0) + 1);
     }
   }
-  const mine = names[face] ?? [];
-  const own = mine.find((name) => counts.get(name) === 1);
-  if (own) {
-    return { name: own, own: true };
-  }
-  return mine[0] ? { name: mine[0], own: false } : null;
+  const mine = [...(names[face] ?? [])].sort(
+    (a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0) || (a < b ? -1 : a > b ? 1 : 0),
+  );
+  const best = mine[0];
+  return best ? { name: best, own: counts.get(best) === 1 } : null;
 }
+
+const meet = (edges: [number, number][], a: number, b: number) =>
+  edges.some(([f, g]) => (f === a && g === b) || (f === b && g === a));
 
 /** What `target` selects, named as the core names it (F-110), or the failure the core answers. */
 export function mockSelect(target: SelectTarget, meshes: PartMesh[]): Selected | Failure {
@@ -278,18 +293,31 @@ export function mockSelect(target: SelectTarget, meshes: PartMesh[]): Selected |
         reference: named.own ? { face: named.name } : { face: named.name, expect: 'all' },
       };
     }
-    const [a, b] = target.edge.faces.map((f) => nameOf(body.faces, f));
-    if (!a || !b) return unnamed;
+    const [fa, fb] = target.edge.faces;
+    if (fa === fb || !meet(body.edges, fa, fb)) return gone;
+    const [a, b] = [nameOf(body.faces, fa), nameOf(body.faces, fb)];
+    if (!a?.own || !b?.own) {
+      return { code: 'edge_unnamed', detail: 'the faces of that edge share their names with other faces' };
+    }
     return { part: part.part, kind: 'edge', reference: { edge: [a.name, b.name] } };
   }
   return gone;
 }
 
-/** Whether `selected` still names something the meshes show, as the core decides it. */
-export function stillSelected(selected: Selected, meshes: PartMesh[]): boolean {
+/** `selected` as the meshes show the model now, or `null`, by the core's rules. */
+export function refreshSelected(selected: Selected, meshes: PartMesh[]): Selected | null {
   const part = meshes.find((m) => m.part === selected.part);
-  if (!part) return false;
-  if (selected.kind === 'part' || part.state !== 'ready' || !selected.reference) return true;
-  const names = 'face' in selected.reference ? [selected.reference.face] : selected.reference.edge;
-  return names.every((name) => part.bodies.some((b) => b.faces.some((list) => list.includes(name))));
+  if (!part) return null;
+  if (selected.kind === 'part' || part.state !== 'ready' || !selected.reference) return selected;
+  const carrying = (name: string) =>
+    part.bodies.flatMap((b) => b.faces.flatMap((names, i) => (names.includes(name) ? [{ body: b, face: i }] : [])));
+  if ('face' in selected.reference) {
+    const count = carrying(selected.reference.face).length;
+    if (count === 0) return null;
+    const face = selected.reference.face;
+    return { ...selected, reference: count === 1 ? { face } : { face, expect: 'all' } };
+  }
+  const [a, b] = selected.reference.edge.map(carrying);
+  if (a?.length !== 1 || b?.length !== 1 || a[0]!.body !== b[0]!.body) return null;
+  return meet(a[0]!.body.edges, a[0]!.face, b[0]!.face) ? selected : null;
 }

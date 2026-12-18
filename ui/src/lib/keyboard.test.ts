@@ -73,4 +73,25 @@ describe('window shortcuts', () => {
     expect(runShortcut(press('k', ctrl), window, actions, view)).toBe(false);
     expect(view.dialog).toBe('settings');
   });
+
+  it('let a disabled action pass its key on, when it says so', () => {
+    const { actions, view } = shell();
+    let cleared = 0;
+    let selected = false;
+    actions.register({
+      id: 'test.clear',
+      label: () => 'selection.clear',
+      shortcut: 'Escape',
+      enabled: () => selected,
+      passWhenDisabled: true,
+      run: () => cleared++,
+    });
+    expect(runShortcut(press('Escape'), window, actions, view)).toBe(false);
+    selected = true;
+    expect(runShortcut(press('Escape'), window, actions, view)).toBe(true);
+    expect(cleared).toBe(1);
+    // In a text field the key stays with the field.
+    expect(runShortcut(press('Escape'), field, actions, view)).toBe(false);
+    expect(cleared).toBe(1);
+  });
 });

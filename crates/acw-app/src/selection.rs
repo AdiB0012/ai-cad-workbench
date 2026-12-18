@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::workbench::{Failure, MeshState, PartMesh};
+use crate::workbench::{BodyMesh, Failure, MeshState, PartMesh};
 
 /// What was picked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,52 +51,65 @@ pub enum Target {
     },
 }
 
-/// How often each name appears among a body's faces.
-fn counts(names: &[Vec<String>]) -> BTreeMap<&str, usize> {
+/// How many faces of `bodies` carry each name. A name lives in one body
+/// at a time, so a part's count is its bodies' sum.
+fn counts<'a>(bodies: impl IntoIterator<Item = &'a BodyMesh>) -> BTreeMap<&'a str, usize> {
     let mut counts = BTreeMap::new();
-    for list in names {
-        let mut seen: Vec<&str> = list.iter().map(String::as_str).collect();
-        seen.sort_unstable();
-        seen.dedup();
-        for name in seen {
-            *counts.entry(name).or_insert(0) += 1;
+    for body in bodies {
+        for list in &body.faces {
+            let mut seen: Vec<&str> = list.iter().map(String::as_str).collect();
+            seen.sort_unstable();
+            seen.dedup();
+            for name in seen {
+                *counts.entry(name).or_insert(0) += 1;
+            }
         }
     }
     counts
 }
 
-/// The name for face `face` of a body whose faces carry `names`: one only
-/// that face carries, with `true`, else its first name, with `false`.
-/// `None` when the face has no name.
-fn name_of(names: &[Vec<String>], face: usize) -> Option<(String, bool)> {
-    let own = names.get(face)?;
-    let counts = counts(names);
-    if let Some(unique) = own.iter().find(|n| counts.get(n.as_str()) == Some(&1)) {
-        return Some((unique.clone(), true));
-    }
-    own.first().map(|first| (first.clone(), false))
+/// The name for face `face` of `body`, among the faces of `part`: one only
+/// that face carries, with `true`. Else the one fewest other faces share,
+/// the first in name order among equals, with `false`, so `"expect":
+/// "all"` takes in as little as it can besides the click. `None` when the
+/// face has no name.
+fn name_of(part: &PartMesh, body: &BodyMesh, face: usize) -> Option<(String, bool)> {
+    let own = body.faces.get(face)?;
+    let counts = counts(&part.bodies);
+    let count = |name: &String| counts.get(name.as_str()).copied().unwrap_or(0);
+    let best = own
+        .iter()
+        .min_by(|a, b| count(a).cmp(&count(b)).then(a.cmp(b)))?;
+    Some((best.clone(), count(best) == 1))
 }
 
-/// The reference for face `face`: its own name, or its first name with
-/// `"expect": "all"`, which takes every face of that name (Appendix B, 5).
-pub fn face_ref(names: &[Vec<String>], face: usize) -> Option<Value> {
-    let (name, own) = name_of(names, face)?;
-    Some(if own {
+/// The reference for a face named `name`: alone when only it carries the
+/// name, else with `"expect": "all"`, which takes every face of the name
+/// (Appendix B, 5).
+fn face_ref(name: &str, own: bool) -> Value {
+    if own {
         json!({ "face": name })
     } else {
         json!({ "face": name, "expect": "all" })
-    })
+    }
 }
 
-/// The mesh `handle` among the parts the viewport shows: its part and the
-/// names of its faces.
-fn body<'a>(meshes: &'a [PartMesh], handle: &str) -> Option<(&'a str, &'a [Vec<String>])> {
+/// The part and body whose mesh is `handle`, among the parts the viewport
+/// shows.
+fn body<'a>(meshes: &'a [PartMesh], handle: &str) -> Option<(&'a PartMesh, &'a BodyMesh)> {
     meshes.iter().find_map(|part| {
         part.bodies
             .iter()
             .find(|b| b.handle == handle)
-            .map(|b| (part.part.as_str(), b.faces.as_slice()))
+            .map(|b| (part, b))
     })
+}
+
+/// Whether faces `a` and `b` of `body` meet in an edge.
+fn meet(body: &BodyMesh, a: usize, b: usize) -> bool {
+    body.edges
+        .iter()
+        .any(|&[f, g]| (f, g) == (a, b) || (f, g) == (b, a))
 }
 
 /// What `target` selects, in the parts the viewport shows.
@@ -119,62 +132,94 @@ pub fn resolve(target: &Target, meshes: &[PartMesh]) -> Result<Selected, Failure
             })
             .ok_or_else(gone),
         Target::Face { handle, face } => {
-            let (part, names) = body(meshes, handle).ok_or_else(gone)?;
-            let reference = face_ref(names, *face).ok_or_else(unnamed)?;
+            let (part, body) = body(meshes, handle).ok_or_else(gone)?;
+            let (name, own) = name_of(part, body, *face).ok_or_else(unnamed)?;
             Ok(Selected {
-                part: part.to_string(),
+                part: part.part.clone(),
                 kind: Kind::Face,
-                reference: Some(reference),
+                reference: Some(face_ref(&name, own)),
             })
         }
-        Target::Edge { handle, faces } => {
-            let (part, names) = body(meshes, handle).ok_or_else(gone)?;
-            let [a, b] = faces.map(|f| name_of(names, f).map(|(name, _)| name));
-            let (Some(a), Some(b)) = (a, b) else {
-                return Err(unnamed());
-            };
-            Ok(Selected {
-                part: part.to_string(),
-                kind: Kind::Edge,
-                reference: Some(json!({ "edge": [a, b] })),
-            })
+        Target::Edge {
+            handle,
+            faces: [a, b],
+        } => {
+            let (part, body) = body(meshes, handle).ok_or_else(gone)?;
+            if a == b || !meet(body, *a, *b) {
+                return Err(gone());
+            }
+            // A tool's edge reference takes no `expect`: both faces need a
+            // name of their own, or the edge could be another one.
+            match (name_of(part, body, *a), name_of(part, body, *b)) {
+                (Some((a, true)), Some((b, true))) => Ok(Selected {
+                    part: part.part.clone(),
+                    kind: Kind::Edge,
+                    reference: Some(json!({ "edge": [a, b] })),
+                }),
+                _ => Err(Failure::new(
+                    "edge_unnamed",
+                    "the faces of that edge share their names with other faces; select a face instead",
+                )),
+            }
         }
     }
 }
 
-/// The face names `selected` uses.
-fn names_in(selected: &Selected) -> Vec<&str> {
-    match &selected.reference {
-        Some(Value::Object(fields)) => match (fields.get("face"), fields.get("edge")) {
-            (Some(Value::String(name)), _) => vec![name.as_str()],
-            (_, Some(Value::Array(pair))) => pair.iter().filter_map(Value::as_str).collect(),
-            _ => Vec::new(),
-        },
-        _ => Vec::new(),
-    }
+/// The faces of `part` that carry `name`, as (body, face number).
+fn carrying<'a>(part: &'a PartMesh, name: &str) -> Vec<(&'a BodyMesh, usize)> {
+    part.bodies
+        .iter()
+        .flat_map(|body| {
+            body.faces
+                .iter()
+                .enumerate()
+                .filter(|(_, names)| names.iter().any(|n| n == name))
+                .map(move |(face, _)| (body, face))
+        })
+        .collect()
 }
 
-/// Whether `selected` still names something in the model `meshes` show.
-/// A part that waits for its rebuild, or failed, keeps its selection: its
-/// names may come back.
-pub fn still_there(selected: &Selected, meshes: &[PartMesh]) -> bool {
-    let Some(part) = meshes.iter().find(|m| m.part == selected.part) else {
-        return false;
-    };
+/// `selected` as the model `meshes` show now, or `None` when it names
+/// nothing there any more. A part that waits for its rebuild, or failed,
+/// keeps its selection: its names may come back.
+///
+/// - A face that only it named before, and that an edit split, is now
+///   pieces of one name: the reference takes all of them, as Appendix B,
+///   5.2 allows for a split face.
+/// - An edge stays while both its faces still carry their own names and
+///   still meet.
+pub fn refreshed(selected: Selected, meshes: &[PartMesh]) -> Option<Selected> {
+    let part = meshes.iter().find(|m| m.part == selected.part)?;
     if selected.kind == Kind::Part || part.state != MeshState::Ready {
-        return true;
+        return Some(selected);
     }
-    names_in(selected).iter().all(|name| {
-        part.bodies
-            .iter()
-            .any(|b| b.faces.iter().any(|names| names.iter().any(|n| n == name)))
-    })
+    let fields = selected.reference.as_ref()?.as_object()?;
+    if let Some(Value::String(name)) = fields.get("face") {
+        return match carrying(part, name).len() {
+            0 => None,
+            count => Some(Selected {
+                reference: Some(face_ref(name, count == 1)),
+                ..selected
+            }),
+        };
+    }
+    let pair = fields.get("edge")?.as_array()?;
+    let [Some(a), Some(b)] = [pair.first(), pair.get(1)].map(|n| n.and_then(Value::as_str)) else {
+        return None;
+    };
+    match (carrying(part, a).as_slice(), carrying(part, b).as_slice()) {
+        ([(body_a, fa)], [(body_b, fb)])
+            if std::ptr::eq(*body_a, *body_b) && meet(body_a, *fa, *fb) =>
+        {
+            Some(selected)
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workbench::BodyMesh;
 
     fn names(list: &[&[&str]]) -> Vec<Vec<String>> {
         list.iter()
@@ -182,7 +227,7 @@ mod tests {
             .collect()
     }
 
-    fn plate(state: MeshState, faces: &[&[&str]]) -> Vec<PartMesh> {
+    fn plate(state: MeshState, faces: &[&[&str]], edges: &[[usize; 2]]) -> Vec<PartMesh> {
         vec![PartMesh {
             part: "plate".into(),
             state,
@@ -191,59 +236,88 @@ mod tests {
                 handle: "h1".into(),
                 triangles: 12,
                 faces: names(faces),
+                edges: edges.to_vec(),
             }],
             error: None,
         }]
     }
 
     const FACES: &[&[&str]] = &[&["base.end", "top"], &["base.side[c]"], &["base.start"]];
+    const EDGES: &[[usize; 2]] = &[[0, 1], [1, 2], [1, 1]];
+
+    fn face(meshes: &[PartMesh], face: usize) -> Result<Selected, Failure> {
+        resolve(
+            &Target::Face {
+                handle: "h1".into(),
+                face,
+            },
+            meshes,
+        )
+    }
 
     #[test]
-    fn a_face_is_named_by_a_name_only_it_carries() {
-        let split = names(&[&["base.end"], &["base.end"], &["slot.end"]]);
+    fn a_face_is_named_by_a_name_only_it_carries_or_the_least_shared() {
+        let meshes = plate(MeshState::Ready, FACES, EDGES);
         assert_eq!(
-            face_ref(&names(FACES), 0),
+            face(&meshes, 0).unwrap().reference,
             Some(json!({ "face": "base.end" }))
         );
+        // Two pieces of a split top, and a face whose two names are shared:
+        // the name fewest faces share is taken, whatever the worker's order.
+        let shared = plate(
+            MeshState::Ready,
+            &[
+                &["base.end", "plate"],
+                &["base.end", "plate"],
+                &["plate", "slot.end"],
+                &["slot.end"],
+            ],
+            &[],
+        );
         assert_eq!(
-            face_ref(&split, 1),
+            face(&shared, 1).unwrap().reference,
             Some(json!({ "face": "base.end", "expect": "all" }))
         );
-        assert_eq!(face_ref(&names(&[&[]]), 0), None);
-        assert_eq!(face_ref(&names(FACES), 9), None);
+        assert_eq!(
+            face(&shared, 2).unwrap().reference,
+            Some(json!({ "face": "slot.end", "expect": "all" }))
+        );
+        assert_eq!(
+            face(&plate(MeshState::Ready, &[&[]], &[]), 0)
+                .unwrap_err()
+                .code,
+            "no_name"
+        );
+        assert_eq!(face(&meshes, 9).unwrap_err().code, "no_name");
     }
 
     #[test]
     fn a_click_becomes_named_references() {
-        let meshes = plate(MeshState::Ready, FACES);
-        let face = resolve(
-            &Target::Face {
-                handle: "h1".into(),
-                face: 1,
-            },
-            &meshes,
-        )
-        .unwrap();
+        let meshes = plate(MeshState::Ready, FACES, EDGES);
         assert_eq!(
-            face,
+            face(&meshes, 1).unwrap(),
             Selected {
                 part: "plate".into(),
                 kind: Kind::Face,
                 reference: Some(json!({ "face": "base.side[c]" })),
             }
         );
-        let edge = resolve(
-            &Target::Edge {
-                handle: "h1".into(),
-                faces: [0, 1],
-            },
-            &meshes,
-        )
-        .unwrap();
+        let edge = |faces| {
+            resolve(
+                &Target::Edge {
+                    handle: "h1".into(),
+                    faces,
+                },
+                &meshes,
+            )
+        };
         assert_eq!(
-            edge.reference,
+            edge([0, 1]).unwrap().reference,
             Some(json!({ "edge": ["base.end", "base.side[c]"] }))
         );
+        // Faces that do not meet, or the seam of one face, are no edge.
+        assert_eq!(edge([0, 2]).unwrap_err().code, "not_shown");
+        assert_eq!(edge([1, 1]).unwrap_err().code, "not_shown");
         let part = resolve(
             &Target::Part {
                 part: "plate".into(),
@@ -252,7 +326,6 @@ mod tests {
         )
         .unwrap();
         assert_eq!((part.kind, part.reference), (Kind::Part, None));
-        // A mesh the view no longer shows, or a face without a name.
         let stale = resolve(
             &Target::Face {
                 handle: "old".into(),
@@ -261,28 +334,30 @@ mod tests {
             &meshes,
         );
         assert_eq!(stale.unwrap_err().code, "not_shown");
-        let bare = plate(MeshState::Ready, &[&[]]);
-        let unnamed = resolve(
-            &Target::Face {
-                handle: "h1".into(),
-                face: 0,
-            },
-            &bare,
-        );
-        assert_eq!(unnamed.unwrap_err().code, "no_name");
     }
 
     #[test]
-    fn a_selection_lasts_while_the_model_has_its_names() {
-        let meshes = plate(MeshState::Ready, FACES);
-        let side = resolve(
-            &Target::Face {
+    fn an_edge_needs_faces_with_names_of_their_own() {
+        // The top was split in two pieces that share its name.
+        let split = plate(
+            MeshState::Ready,
+            &[&["base.end"], &["base.end"], &["base.side[c]"]],
+            &[[0, 2], [1, 2]],
+        );
+        let edge = resolve(
+            &Target::Edge {
                 handle: "h1".into(),
-                face: 1,
+                faces: [0, 2],
             },
-            &meshes,
-        )
-        .unwrap();
+            &split,
+        );
+        assert_eq!(edge.unwrap_err().code, "edge_unnamed");
+    }
+
+    #[test]
+    fn a_selection_follows_its_names_through_an_edit() {
+        let meshes = plate(MeshState::Ready, FACES, EDGES);
+        let side = face(&meshes, 1).unwrap();
         let edge = resolve(
             &Target::Edge {
                 handle: "h1".into(),
@@ -291,18 +366,45 @@ mod tests {
             &meshes,
         )
         .unwrap();
-        // The side's name is still there after an edit gave a new mesh.
+        // A new mesh with the same names keeps both.
         let edited = plate(
             MeshState::Ready,
-            &[&["base.end"], &["base.side[c]"], &["base.start"]],
+            &[&["base.start"], &["base.side[c]"], &["base.end"]],
+            &[[2, 1], [1, 0]],
         );
-        assert!(still_there(&side, &edited) && still_there(&edge, &edited));
+        assert_eq!(refreshed(side.clone(), &edited), Some(side.clone()));
+        assert_eq!(refreshed(edge.clone(), &edited), Some(edge.clone()));
+        // An edit split the side: its pieces are taken together, and the
+        // edge, now between shared names, goes.
+        let split = plate(
+            MeshState::Ready,
+            &[
+                &["base.end"],
+                &["base.side[c]"],
+                &["base.side[c]"],
+                &["base.start"],
+            ],
+            &[[0, 1], [0, 2]],
+        );
+        assert_eq!(
+            refreshed(side.clone(), &split).unwrap().reference,
+            Some(json!({ "face": "base.side[c]", "expect": "all" }))
+        );
+        assert_eq!(refreshed(edge.clone(), &split), None);
+        // The pieces join again: the face is one face once more.
+        let whole = refreshed(refreshed(side.clone(), &split).unwrap(), &meshes).unwrap();
+        assert_eq!(whole, side);
+        // The faces of the edge no longer meet: it goes.
+        let apart = plate(MeshState::Ready, FACES, &[[1, 2]]);
+        assert_eq!(refreshed(edge.clone(), &apart), None);
         // A model without the name drops it, but not while the part waits.
-        let without = plate(MeshState::Ready, &[&["base.end"], &["base.start"]]);
-        assert!(!still_there(&side, &without) && !still_there(&edge, &without));
-        let waiting = plate(MeshState::Building, &[]);
-        assert!(still_there(&side, &waiting));
+        let without = plate(MeshState::Ready, &[&["base.end"], &["base.start"]], &[]);
+        assert_eq!(refreshed(side.clone(), &without), None);
+        assert_eq!(
+            refreshed(side.clone(), &plate(MeshState::Building, &[], &[])),
+            Some(side.clone())
+        );
         // A part no longer in the model is gone.
-        assert!(!still_there(&side, &[]));
+        assert_eq!(refreshed(side, &[]), None);
     }
 }

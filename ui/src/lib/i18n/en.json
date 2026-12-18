@@ -72,6 +72,8 @@
   "selection.selectPart": "Select {part}",
   "failure.not_shown": "The view changed before the click arrived. Click again.",
   "failure.no_name": "That face has no name, so it cannot be selected.",
+  "viewport.measureClearTitle": "Clear the measured faces",
+  "failure.edge_unnamed": "The faces of that edge share their names with other faces. Select a face instead.",
   "status.label": "Status",
   "status.noProject": "No project",
   "status.units": "mm",

@@ -19,7 +19,7 @@ import type {
   Slices,
   Snapshot,
 } from './types';
-import { mockMeasure, mockSelect, partMeshes, stillSelected, type MockBox } from './mock-mesh';
+import { mockMeasure, mockSelect, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 
 /** A call the mocked core received. */
@@ -392,7 +392,7 @@ export function createMockCore(
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
-    state.selection = state.selection.filter((s) => stillSelected(s, state.meshes));
+    state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
       if (JSON.stringify(state[key]) !== JSON.stringify(shown[key])) {

@@ -133,6 +133,8 @@ pub struct BodyMesh {
     /// The names of each face, in the order the mesh numbers them, so a
     /// picked triangle turns into a named reference (F-110).
     pub faces: Vec<Vec<String>>,
+    /// The two faces of each edge, by their numbers: which faces meet.
+    pub edges: Vec<[usize; 2]>,
 }
 
 impl PartMesh {
@@ -182,12 +184,26 @@ impl PartMesh {
                         .collect()
                 })
                 .collect();
+            let edges = mesh
+                .get("edges")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|pair| {
+                    let pair = pair.as_array()?;
+                    let face = |i: usize| -> Option<usize> {
+                        usize::try_from(pair.get(i)?.as_u64()?).ok()
+                    };
+                    Some([face(0)?, face(1)?])
+                })
+                .collect();
             if let Some(handle) = mesh.get("handle").and_then(Value::as_str) {
                 bodies.push(BodyMesh {
                     body: body.clone(),
                     handle: handle.to_string(),
                     triangles: mesh.get("triangles").and_then(Value::as_u64).unwrap_or(0),
                     faces,
+                    edges,
                 });
             }
         }
@@ -789,8 +805,10 @@ impl Workbench {
         self.update_view(None);
         // A selection lasts while the model has its names (F-106).
         let meshes: Vec<PartMesh> = self.view.iter().map(|v| v.mesh.clone()).collect();
-        self.selection
-            .retain(|selected| crate::selection::still_there(selected, &meshes));
+        self.selection = std::mem::take(&mut self.selection)
+            .into_iter()
+            .filter_map(|selected| crate::selection::refreshed(selected, &meshes))
+            .collect();
         let now = self.slices();
         let patch = diff(&self.shown, &now)?;
         let base = self.revision;
@@ -1060,7 +1078,8 @@ mod tests {
                     fs::write(crate::mesh::file(root, &handle), b"ACWM").unwrap();
                 }
                 serde_json::json!({ "mesh": { "handle": handle, "triangles": 12,
-                    "faces": [["body.end"], ["body.side[c]"], ["body.start"]] } })
+                    "faces": [["body.end"], ["body.side[c]"], ["body.start"]],
+                    "edges": [[0, 1], [1, 2], [1, 1]] } })
             };
             Ok(serde_json::json!({ "part": "plate", "bodies": { "main": body } }))
         }

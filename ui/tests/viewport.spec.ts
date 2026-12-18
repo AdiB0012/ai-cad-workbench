@@ -313,12 +313,72 @@ test('a click selects a face or an edge as a named reference, and a part from th
   await expect(selection).toHaveCount(0);
   await expect(canvas(page)).toHaveAttribute('data-marked', '0');
 
-  // Measuring hides the selection; Select brings it back.
+  // Measuring hides the selection, and Escape leaves the hidden one alone;
+  // Select brings it back.
   await clickAt(page, [30, 0, 6]);
   await page.getByRole('button', { name: 'Measure' }).click();
   await expect(selection).toHaveCount(0);
   await expect(canvas(page)).toHaveAttribute('data-marked', '0');
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Select' }).click();
   await expect(canvas(page)).toHaveAttribute('data-marked', '1');
+  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end']);
+
+  // Escape in a text field, or with a dialog open, is theirs.
+  await expression.focus();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+,');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.end']);
   expect(errors).toEqual([]);
+});
+
+test('an edge behind a face cannot be picked through it', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
+  // The mount's bottom back edge lies behind the 4 mm plate, seen from above.
+  await clickAt(page, [30, 20, 0]);
+  const selection = page.getByRole('region', { name: 'Selection' });
+  await expect(selection.getByRole('listitem')).toHaveCount(1);
+  await expect(selection).not.toContainText('base.start');
+});
+
+test('with a project open, every button runs an action the palette lists (NF-20)', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
+  const actionsOf = async () => {
+    const buttons = page.getByRole('button');
+    const count = await buttons.count();
+    const ids: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const id = await buttons.nth(i).getAttribute('data-action');
+      expect(id, (await buttons.nth(i).textContent()) ?? '').not.toBeNull();
+      ids.push(id ?? '');
+    }
+    return ids;
+  };
+  // The selection's and the measure panel's buttons show only with something picked.
+  await clickAt(page, [30, 0, 4]);
+  const shown = new Set(await actionsOf());
+  await page.getByRole('button', { name: 'Measure' }).click();
+  await clickAt(page, [30, 0, 4]);
+  for (const id of await actionsOf()) shown.add(id);
+  expect(shown).toContain('selection.part.motor_mount');
+  expect(shown).toContain('measure.clear');
+
+  await page.keyboard.press('Control+K');
+  const listed = new Set(
+    await page
+      .getByRole('dialog', { name: 'Command palette' })
+      .getByRole('option')
+      .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action-id') ?? '')),
+  );
+  const notListed = new Set(['settings.close', 'language.toggle']);
+  for (const id of shown) {
+    expect(listed.has(id) || notListed.has(id), id).toBe(true);
+  }
 });

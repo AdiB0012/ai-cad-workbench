@@ -6,7 +6,8 @@ import { paletteEntries } from './palette';
 import { registerShellActions } from './shell-actions';
 import { View } from './view.svelte';
 
-const t = (key: MessageKey) => en[key];
+const t = (key: MessageKey, params: Record<string, string> = {}) =>
+  en[key].replace(/\{(\w+)\}/g, (whole, name: string) => params[name] ?? whole);
 
 function shell(): { actions: Actions; view: View } {
   const actions = new Actions();
@@ -26,6 +27,17 @@ describe('command palette', () => {
     expect([...listed].sort()).toEqual(expected);
     expect(listed).not.toContain('palette.toggle');
     expect(listed).not.toContain('settings.close');
+  });
+
+  it('fills in the values of an action, such as the part it selects', () => {
+    const { actions } = shell();
+    actions.register({
+      id: 'selection.part.gear',
+      label: () => 'selection.selectPart',
+      params: () => ({ part: 'gear' }),
+      run: () => {},
+    });
+    expect(paletteEntries(actions, 'select gear', t, 'en').map((e) => e.title)).toEqual(['Select gear']);
   });
 
   it('shows titles, not short labels, with the shortcut', () => {

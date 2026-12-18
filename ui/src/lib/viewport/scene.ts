@@ -335,45 +335,77 @@ export class ViewportScene {
 
   /**
    * The edge or face under the point `x`, `y` of the canvas, in CSS
-   * pixels, or `null`. An edge within a few pixels wins over the face it
-   * bounds, unless a face hides it. What the section view hides cannot be
-   * picked.
+   * pixels, or `null`. An edge within a few pixels on the screen wins over
+   * the face it bounds, at any depth, unless a face lies in front of it.
+   * What the section view hides cannot be picked.
    */
   pickEdgeOrFace(x: number, y: number): FaceAt | EdgeAt | null {
     const face = this.pick(x, y);
     const canvas = this.renderer.domElement;
+    const width = canvas.clientWidth;
     const height = canvas.clientHeight;
-    if (height === 0) {
+    if (width === 0 || height === 0) {
       return face;
     }
-    // The size of a pixel where the view is looking.
-    const depth = this.camera.position.distanceTo(this.controls.target);
-    const pixel = (2 * depth * Math.tan((this.camera.fov * Math.PI) / 360)) / height;
-    this.raycaster.params.Line = { threshold: EDGE_PICK_PX * pixel };
-    const lines = [...this.bodies.values()].map((d) => d.edges);
-    // The nearest face the section does not hide: an edge behind it is hidden too.
-    const faceHit = this.raycaster
-      .intersectObjects([...this.bodies.values()].map((d) => d.mesh), false)
-      .find((hit) => !this.section || hit.point[this.section.axis] <= this.section.at);
-    for (const hit of this.raycaster.intersectObjects(lines, false)) {
-      if (this.section && hit.point[this.section.axis] > this.section.at) {
-        continue;
+    const a = new Vector3();
+    const b = new Vector3();
+    const onScreen = (v: Vector3): [number, number, number] => {
+      const p = v.clone().project(this.camera);
+      return [((p.x + 1) / 2) * width, ((1 - p.y) / 2) * height, p.z];
+    };
+    let best: { handle: string; edge: number; distance: number } | null = null;
+    for (const [handle, drawn] of this.bodies) {
+      const points = drawn.edges.geometry.getAttribute('position');
+      for (let segment = 0; 2 * segment + 1 < points.count; segment += 1) {
+        a.fromBufferAttribute(points, 2 * segment);
+        b.fromBufferAttribute(points, 2 * segment + 1);
+        const [ax, ay, az] = onScreen(a);
+        const [bx, by, bz] = onScreen(b);
+        // Behind the camera or beyond its far plane.
+        if (Math.abs(az) > 1 || Math.abs(bz) > 1) {
+          continue;
+        }
+        const dx = bx - ax;
+        const dy = by - ay;
+        const length = dx * dx + dy * dy;
+        const along = length > 0 ? Math.min(Math.max(((x - ax) * dx + (y - ay) * dy) / length, 0), 1) : 0;
+        const distance = Math.hypot(ax + along * dx - x, ay + along * dy - y);
+        if (distance > EDGE_PICK_PX || (best && distance >= best.distance)) {
+          continue;
+        }
+        const point = a.clone().lerp(b, along);
+        if ((this.section && point[this.section.axis] > this.section.at) || this.hidden(point, height)) {
+          continue;
+        }
+        const edge = drawn.segmentEdge[segment];
+        if (edge !== undefined) {
+          best = { handle, edge, distance };
+        }
       }
-      if (faceHit && hit.distance > faceHit.distance + 2 * EDGE_PICK_PX * pixel) {
-        break;
-      }
-      const drawn = [...this.bodies.entries()].find(([, d]) => d.edges === hit.object);
-      if (!drawn || hit.index === undefined) {
-        continue;
-      }
-      const [handle, { parsed, segmentEdge }] = drawn;
-      const edge = segmentEdge[hit.index >> 1];
-      if (edge === undefined) {
-        continue;
-      }
-      return { handle, faces: [parsed.edgeFaces[2 * edge]!, parsed.edgeFaces[2 * edge + 1]!] };
     }
-    return face;
+    if (!best) {
+      return face;
+    }
+    const { edgeFaces } = this.bodies.get(best.handle)!.parsed;
+    return { handle: best.handle, faces: [edgeFaces[2 * best.edge]!, edgeFaces[2 * best.edge + 1]!] };
+  }
+
+  /**
+   * Whether a face the section does not hide lies in front of `point`. An
+   * edge lies on its own faces, so a face counts only when it is nearer by
+   * more than about a pixel and a half: a thin wall's far edge stays hidden.
+   */
+  private hidden(point: Vector3, height: number): boolean {
+    const eye = this.camera.position;
+    const towards = point.clone().sub(eye);
+    const depth = towards.length();
+    const pixel = (2 * depth * Math.tan((this.camera.fov * Math.PI) / 360)) / height;
+    this.raycaster.set(eye, towards.normalize());
+    const meshes = [...this.bodies.values()].map((d) => d.mesh);
+    const nearest = this.raycaster
+      .intersectObjects(meshes, false)
+      .find((hit) => !this.section || hit.point[this.section.axis] <= this.section.at);
+    return nearest !== undefined && nearest.distance < depth - 1.5 * pixel;
   }
 
   /** Draws the selection: faces, and the edges between two sets of faces. */

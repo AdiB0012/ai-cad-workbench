@@ -124,6 +124,8 @@ def test_a_hole_s_wall_faces_into_the_hole_and_its_seam_lies_on_it(tmp_path: Pat
     assert (np.einsum("ij,ij->i", mesh["normals"][used][:, :2], towards) > 0).all()
     # The cylinder's seam edge lies between the wall and itself.
     assert [wall, wall] in mesh["edge_faces"].tolist()
+    # The result lists the same edges by their faces, for naming an edge.
+    assert body["mesh"]["edges"] == mesh["edge_faces"].tolist()
 
 
 def test_the_same_part_gives_the_same_file(tmp_path: Path) -> None:

@@ -246,8 +246,20 @@
         id: 'selection.clear',
         label: () => 'selection.clear',
         shortcut: 'Escape',
-        enabled: () => core.selectedRefs.length > 0,
+        // Only a selection the user can see is cleared; otherwise Escape
+        // goes on, so nothing hidden changes.
+        enabled: () => !measuring && core.selectedRefs.length > 0,
+        passWhenDisabled: true,
         run: () => void core.clearSelection(),
+      }),
+      actions.register({
+        id: 'measure.clear',
+        label: () => 'viewport.measureClear',
+        title: () => 'viewport.measureClearTitle',
+        enabled: () => measuring && picks.length > 0,
+        run: () => {
+          picks = [];
+        },
       }),
       actions.register({
         id: 'viewport.measure',
@@ -455,7 +467,7 @@
               </li>
             {/each}
           </ul>
-          <button type="button" class="tb" onclick={() => (picks = [])}>{t('viewport.measureClear')}</button>
+          <ActionButton id="measure.clear" variant="text" />
         {/if}
       </section>
     {/if}

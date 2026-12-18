@@ -72,6 +72,8 @@
   "selection.selectPart": "{part} auswählen",
   "failure.not_shown": "Die Ansicht hat sich geändert, bevor der Klick ankam. Klicken Sie erneut.",
   "failure.no_name": "Diese Fläche hat keinen Namen und kann nicht ausgewählt werden.",
+  "viewport.measureClearTitle": "Gemessene Flächen leeren",
+  "failure.edge_unnamed": "Die Flächen dieser Kante teilen ihre Namen mit anderen Flächen. Wählen Sie stattdessen eine Fläche.",
   "status.label": "Status",
   "status.noProject": "Kein Projekt",
   "status.units": "mm",

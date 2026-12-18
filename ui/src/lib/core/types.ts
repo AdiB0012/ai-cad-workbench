@@ -86,6 +86,8 @@ export interface BodyMesh {
   triangles: number;
   /** The names of each face, in the order the mesh numbers them (F-110). */
   faces: string[][];
+  /** The two faces of each edge, by their numbers: which faces meet. */
+  edges: [number, number][];
 }
 
 /** What the viewport shows of one part (F-109). */

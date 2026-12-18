@@ -26,7 +26,7 @@ function fold(text: string): string {
 export function paletteEntries(
   actions: Actions,
   query: string,
-  t: (key: MessageKey) => string,
+  t: (key: MessageKey, params?: Record<string, string>) => string,
   locale: string,
 ): PaletteEntry[] {
   const words = fold(query).split(/\s+/).filter(Boolean);
@@ -35,7 +35,7 @@ export function paletteEntries(
     .all()
     .filter((action) => action.palette ?? true)
     .map((action) => {
-      const title = t((action.title ?? action.label)());
+      const title = t((action.title ?? action.label)(), action.params?.());
       const enabled = action.enabled?.() ?? true;
       return { id: action.id, title, shortcut: action.shortcut, enabled, folded: fold(title) };
     })

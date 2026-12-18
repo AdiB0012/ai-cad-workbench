@@ -8,7 +8,7 @@ function part(name: string, handles: string[], state: PartMesh['state'] = 'ready
   return {
     part: name,
     state,
-    bodies: handles.map((handle) => ({ body: 'main', handle, triangles: 12, faces: [] })),
+    bodies: handles.map((handle) => ({ body: 'main', handle, triangles: 12, faces: [], edges: [] })),
     error: null,
   };
 }
