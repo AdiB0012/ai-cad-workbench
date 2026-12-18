@@ -15,11 +15,14 @@ the fixed error codes.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Builder
+from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Curve2d
 from OCP.BRepAlgoAPI import (
     BRepAlgoAPI_BooleanOperation,
     BRepAlgoAPI_Common,
@@ -28,30 +31,44 @@ from OCP.BRepAlgoAPI import (
 )
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepCheck import BRepCheck_Analyzer
-from OCP.BRepGProp import BRepGProp
-from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
+from OCP.BRepGProp import BRepGProp, BRepGProp_Face
+from OCP.BRepOffsetAPI import BRepOffsetAPI_MakePipe, BRepOffsetAPI_ThruSections
+from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism, BRepPrimAPI_MakeRevol
+from OCP.BRepTools import BRepTools
 from OCP.collections import List_TopoDS_Shape
-from OCP.Bnd import Bnd_Box
+from OCP.GeomAbs import GeomAbs_Line
+from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Vec
 from OCP.GProp import GProp_GProps
-from OCP.Standard import Standard_Failure
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
-from OCP.TopAbs import TopAbs_SOLID
-from OCP.TopoDS import TopoDS_Compound, TopoDS_Shape
+from OCP.Standard import Standard_Failure
+from OCP.TopAbs import TopAbs_SOLID, TopAbs_WIRE
+from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Face, TopoDS_Shape
 
 from acw_geometry.errors import RebuildError
-from acw_geometry.naming import BuilderHistory, Names, ToolsHistory, edges_of, faces_of, subshapes
+from acw_geometry.naming import (
+    BuilderHistory,
+    Expect,
+    Names,
+    ToolsHistory,
+    edges_of,
+    faces_of,
+    subshapes,
+    unique,
+)
 from acw_geometry.sketch import (
     Frame,
+    Profile,
     Sketch,
     base_frame,
     build_sketch,
     direction,
     face_frame,
+    path_wire,
     profile,
 )
 
 # Feature types this worker build replays (F-101). The others follow.
-SUPPORTED = ("sketch", "extrude")
+SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep")
 
 
 @dataclass
@@ -74,6 +91,26 @@ class Replay:
         found = self.bodies.get(name)
         if found is None:
             raise RebuildError("INVALID_INPUT", feature, f"body {name!r} does not exist yet")
+        return found
+
+    def faces(self, name: str, expect: Expect, feature: str) -> list[TopoDS_Face]:
+        """The faces named `name` in whichever body carries it.
+
+        A feature works on one body, so a name lives in one body at a time.
+        """
+        for body in self.bodies.values():
+            if name in body.names.faces:
+                return body.names.resolve(name, expect, feature)
+        for body in self.bodies.values():
+            if name in body.names.lost:
+                return body.names.resolve(name, expect, feature)
+        raise RebuildError("REF_NOT_FOUND", feature, "no feature made a face with this name",
+                           reference=name)
+
+    def sketch(self, sid: str, feature: str) -> tuple[Sketch, dict[str, Any]]:
+        found = self.sketches.get(sid)
+        if found is None:
+            raise RebuildError("INVALID_INPUT", feature, f"no earlier sketch {sid!r}")
         return found
 
 
@@ -214,9 +251,168 @@ def do_extrude(replay: Replay, f: dict[str, Any]) -> None:
     combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
 
 
+def _name_sides(names: Names, fid: str, builder: Any, prof: Profile) -> None:
+    """One side face per sketch curve, from what the operation generated from it."""
+    for eid, edge in prof.edges.items():
+        made = list(builder.Generated(edge))
+        if made:
+            names.add(f"{fid}.side[{eid}]", made)
+
+
+def _edge_axis(replay: Replay, spec: dict[str, Any], fid: str) -> gp_Ax1:
+    """The axis along the straight edge two named faces share.
+
+    It points along the first face's outward normal crossed with the
+    second's, taken at the edge's middle (Appendix B, 5.2).
+    """
+    first, second = spec["edge"]
+    reference = f"edge({first}, {second})"
+    faces_a = replay.faces(first, "all", fid)
+    faces_b = replay.faces(second, "all", fid)
+    on_a = [e for f in faces_a for e in edges_of(f)]
+    shared = [TopoDS.Edge(e) for e in unique(
+        e for f in faces_b for e in edges_of(f) if any(e.IsSame(x) for x in on_a))]
+    if not shared:
+        raise RebuildError("REF_NOT_FOUND", fid, "the two faces share no edge",
+                           reference=reference)
+    if spec.get("expect", "one") == "one" and len(shared) > 1:
+        raise RebuildError("REF_AMBIGUOUS", fid,
+                           f"expected one edge, found {len(shared)}", reference=reference)
+    edge = shared[0]
+    curve = BRepAdaptor_Curve(edge)
+    if curve.GetType() != GeomAbs_Line:
+        raise RebuildError("INVALID_INPUT", fid, "an axis needs a straight edge",
+                           reference=reference)
+    line = curve.Line()
+    for other in shared[1:]:
+        c = BRepAdaptor_Curve(other)
+        if c.GetType() != GeomAbs_Line or not c.Line().Position().IsCoaxial(
+                line.Position(), 1e-9, 1e-6):
+            raise RebuildError("INVALID_INPUT", fid,
+                               "the pieces of the edge do not lie on one line",
+                               reference=reference)
+    t = (curve.FirstParameter() + curve.LastParameter()) / 2
+    middle = curve.Value(t)
+
+    def normal(face_list: list[TopoDS_Face]) -> gp_Vec:
+        face = next(f for f in face_list if any(edge.IsSame(e) for e in edges_of(f)))
+        uv = BRepAdaptor_Curve2d(edge, face).Value(t)
+        point, vec = gp_Pnt(), gp_Vec()
+        BRepGProp_Face(face).Normal(uv.X(), uv.Y(), point, vec)
+        return vec
+
+    sense = normal(faces_a).Crossed(normal(faces_b))
+    if sense.Magnitude() < 1e-9:
+        raise RebuildError("INVALID_INPUT", fid,
+                           "the two faces are tangent at the edge, so it has no sense",
+                           reference=reference)
+    d = gp_Vec(line.Direction())
+    if d.Dot(sense) < 0:
+        d.Reverse()
+    return gp_Ax1(middle, gp_Dir(d))
+
+
+def axis(replay: Replay, spec: dict[str, Any], fid: str) -> gp_Ax1:
+    """An axis with a sense: a base axis, a sketch line or an edge (Appendix B, 5.2)."""
+    if "axis" in spec:
+        dirs = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
+        if spec["axis"] not in dirs:
+            raise RebuildError("INVALID_INPUT", fid, f"unknown axis {spec['axis']!r}")
+        found = gp_Ax1(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(*dirs[spec["axis"]]))
+    elif "sketch_line" in spec:
+        sid, _, eid = spec["sketch_line"].partition(".")
+        sketch, sketch_feature = replay.sketch(sid, fid)
+        entity = next((e for e in sketch_feature["entities"] if e["id"] == eid), None)
+        if entity is None or "line" not in entity:
+            raise RebuildError("INVALID_INPUT", fid, f"sketch {sid!r} has no line {eid!r}")
+        a = sketch.frame.point(entity["line"]["from_mm"])
+        b = sketch.frame.point(entity["line"]["to_mm"])
+        found = gp_Ax1(a, gp_Dir(gp_Vec(a, b)))
+    elif "edge" in spec:
+        found = _edge_axis(replay, spec, fid)
+    else:
+        raise RebuildError("INVALID_INPUT", fid, "an axis is a base axis, a sketch line or an edge")
+    return found.Reversed() if spec.get("reverse") else found
+
+
+def do_revolve(replay: Replay, f: dict[str, Any]) -> None:
+    fid = f["id"]
+    sketch, _ = replay.sketch(f["profile"], fid)
+    angle = f["angle_deg"]
+    if not 0 < angle <= 360:
+        raise RebuildError("INVALID_INPUT", fid, "angle must be above 0 and at most 360 deg")
+    around = axis(replay, f["axis"], fid)
+    prof = profile(sketch, fid)
+    names = Names()
+    solids = []
+    for face in prof.faces:
+        builder = BRepPrimAPI_MakeRevol(face, around, math.radians(angle))
+        builder.Build()
+        if not builder.IsDone():
+            raise RebuildError("KERNEL_FAILED", fid, "the revolve failed in the kernel")
+        solids.append(builder.Shape())
+        if angle < 360:
+            names.add(f"{fid}.start", [builder.FirstShape()])
+            names.add(f"{fid}.end", [builder.LastShape()])
+        _name_sides(names, fid, builder, prof)
+    tool = _compound(solids)
+    _check(tool, fid)
+    combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
+
+
+def do_loft(replay: Replay, f: dict[str, Any]) -> None:
+    fid = f["id"]
+    ids = f["profiles"]
+    if len(ids) < 2:
+        raise RebuildError("INVALID_INPUT", fid, "a loft needs at least two profiles")
+    profiles = [profile(replay.sketch(sid, fid)[0], fid) for sid in ids]
+    builder = BRepOffsetAPI_ThruSections(True, bool(f.get("ruled", False)))
+    for sid, prof in zip(ids, profiles, strict=True):
+        if len(prof.faces) != 1 or len(subshapes(prof.faces[0], TopAbs_WIRE)) != 1:
+            raise RebuildError("INVALID_INPUT", fid,
+                               f"loft profile {sid!r} must be one loop without holes")
+        builder.AddWire(BRepTools.OuterWire_s(prof.faces[0]))
+    builder.Build()
+    if not builder.IsDone():
+        raise RebuildError("KERNEL_FAILED", fid, "the loft failed in the kernel")
+    names = Names()
+    names.add(f"{fid}.start", [builder.FirstShape()])
+    names.add(f"{fid}.end", [builder.LastShape()])
+    # Sides take the names of the first profile's curves (Appendix B, 4.3).
+    _name_sides(names, fid, builder, profiles[0])
+    tool = builder.Shape()
+    _check(tool, fid)
+    combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
+
+
+def do_sweep(replay: Replay, f: dict[str, Any]) -> None:
+    fid = f["id"]
+    if f["path"] == f["profile"]:
+        raise RebuildError("INVALID_INPUT", fid, "the path is another sketch than the profile")
+    prof = profile(replay.sketch(f["profile"], fid)[0], fid)
+    spine = path_wire(replay.sketch(f["path"], fid)[0], fid)
+    names = Names()
+    solids = []
+    for face in prof.faces:
+        builder = BRepOffsetAPI_MakePipe(spine, face)
+        builder.Build()
+        if not builder.IsDone():
+            raise RebuildError("KERNEL_FAILED", fid, "the sweep failed in the kernel")
+        solids.append(builder.Shape())
+        names.add(f"{fid}.start", [builder.FirstShape()])
+        names.add(f"{fid}.end", [builder.LastShape()])
+        _name_sides(names, fid, builder, prof)
+    tool = _compound(solids)
+    _check(tool, fid)
+    combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
+
+
 HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "sketch": do_sketch,
     "extrude": do_extrude,
+    "revolve": do_revolve,
+    "loft": do_loft,
+    "sweep": do_sweep,
 }
 
 
