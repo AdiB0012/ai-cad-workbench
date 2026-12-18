@@ -1,5 +1,6 @@
 // UI strings come from message files: English first, German from day one
-// (NF-19). Choosing the language in the UI follows with ACW-73.
+// (NF-19). The window starts in the system language; the status bar and the
+// general settings switch it (ACW-73).
 import de from './de.json';
 import en from './en.json';
 

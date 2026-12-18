@@ -25,7 +25,7 @@ Version 0.6 records the owner's request to move the theme switch into the settin
 
 | Area | Change |
 | --- | --- |
-| User interface | The settings gain an appearance section with the theme and the language. The header has no theme switch; the status bar keeps a language switch (section 7, NF-19, ACW-73). |
+| User interface | The settings gain a general section, first in the list, with the theme and the language. The header has no theme switch; the status bar keeps a language switch (section 7, NF-19, ACW-73). |
 
 ### Changes in version 0.5
 
@@ -592,7 +592,7 @@ In the left panel, a mode puts its own items above the project tree: the skeleto
 
 ### Settings
 
-AI providers and routing; printers and calibration; materials; component library; privacy, with the local-only switch and the connection log; appearance, with the theme and the language (NF-19).
+General, with the theme and the language (NF-19); AI providers and routing; printers and calibration; materials; component library; privacy, with the local-only switch and the connection log.
 
 ### First run
 

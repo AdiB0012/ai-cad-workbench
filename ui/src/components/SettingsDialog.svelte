@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Settings (spec section 7): AI providers, printers and calibration,
-  // materials, the component library, privacy with the local-only switch and
-  // the connection log, and the appearance: theme and language. Each section
+  // Settings (spec section 7): general, with the theme and the language; AI
+  // providers; printers and calibration; materials; the component library;
+  // privacy with the local-only switch and the connection log. Each section
   // fills in with its own feature; until then it says what is missing.
   import { getContext } from 'svelte';
   import { LOCALES, t } from '../lib/i18n/index.svelte';
@@ -28,9 +28,9 @@
       </nav>
       <section aria-labelledby="settings-section-title">
         <h3 id="settings-section-title">{t(`settings.${section}`)}</h3>
-        {#if section === 'appearance'}
+        {#if section === 'general'}
           <div class="choice" role="group" aria-labelledby="settings-theme">
-            <span id="settings-theme">{t('settings.appearance.theme')}</span>
+            <span id="settings-theme">{t('settings.general.theme')}</span>
             <div class="options">
               {#each THEMES as theme (theme)}
                 <ActionButton id={`theme.${theme}`} variant="text" />
@@ -38,7 +38,7 @@
             </div>
           </div>
           <div class="choice" role="group" aria-labelledby="settings-language">
-            <span id="settings-language">{t('settings.appearance.language')}</span>
+            <span id="settings-language">{t('settings.general.language')}</span>
             <div class="options">
               {#each LOCALES as lang (lang)}
                 <ActionButton id={`language.${lang}`} variant="text" />

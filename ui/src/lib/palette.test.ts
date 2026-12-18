@@ -46,6 +46,8 @@ describe('command palette', () => {
     expect(ids('mode print')).toEqual(['mode.print']);
     expect(ids('PRINT mode')).toEqual(['mode.print']);
     expect(ids('showHistory')).toEqual(['checks.showHistory']);
+    // Each language once, by its own name; the status bar's toggle is not listed.
+    expect(ids('language')).toEqual(['language.de', 'language.en']);
     expect(ids('no such command')).toEqual([]);
   });
 

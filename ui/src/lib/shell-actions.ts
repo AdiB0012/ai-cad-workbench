@@ -60,13 +60,14 @@ export function registerShellActions(actions: Actions, view: View): void {
     pressed: () => view.bottomTab === 'history',
   });
   // The language button in the status bar switches between the two
-  // languages; the palette also lists each language by its own name, so it
-  // can be found from either one (NF-19).
+  // languages. The palette lists each language by its own name instead of
+  // the toggle, so it shows no entry twice (NF-19).
   actions.register({
     id: 'language.toggle',
     label: () => 'status.language',
     title: () => (locale() === 'de' ? 'language.toggle.toEn' : 'language.toggle.toDe'),
     run: () => setLocale(locale() === 'de' ? 'en' : 'de'),
+    palette: false,
   });
   for (const lang of LOCALES) {
     actions.register({

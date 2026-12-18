@@ -4,7 +4,15 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.4, draft. It implements Pflichtenheft version 0.5. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.5, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.5
+
+Version 0.5 follows Pflichtenheft version 0.6, whose settings gain a general section with the theme and the language.
+
+| Area | Change |
+| --- | --- |
+| UI | The window starts in the system language and theme. The status bar and the general settings switch the language; the general settings switch the theme (NF-19, ACW-73). |
 
 ### Changes in version 0.4
 
@@ -413,7 +421,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - Mode tabs: Design and Print prep in R1; Assemble arrives with R2, Analyze with R3. A mode changes the toolbar, the checks that run and what the side panels show, never the data. Its panels read the same stores as every other view.
 - The project tree with lifecycle status and the AI panel stay in every mode. When an AI turn shows a preview, the AI panel comes to the front (spec section 7).
 - Every toolbar button and menu item is a registered action, so the Ctrl+K command palette lists them all (NF-20).
-- UI strings come from message files: English first, German from day one (NF-19).
+- UI strings come from message files: English first, German from day one (NF-19). The window starts in the system language and theme. The status bar and the general settings switch the language; the general settings switch the theme.
 - First run follows section 7 of the spec: printer profile, model connection, a guided motor mount on default fits, then the fit coupon. Its 15-minute target is measured (NF-18, AC-16).
 
 ## Security, reliability and performance

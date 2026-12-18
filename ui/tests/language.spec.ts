@@ -19,15 +19,15 @@ test.describe('on a German system', () => {
     ]);
 
     const language = page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'DE' });
-    await expect(language).toHaveAttribute('title', 'Sprache auf Englisch umstellen');
+    // Screen readers get the title as the button's description.
+    await expect(language).toHaveAccessibleDescription('Sprache auf Englisch umstellen');
     await language.click();
 
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     await expect(page.getByRole('banner')).toContainText('No project open');
-    await expect(page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN' })).toHaveAttribute(
-      'title',
-      'Switch the language to German',
-    );
+    await expect(
+      page.getByRole('contentinfo', { name: 'Status' }).getByRole('button', { name: 'EN' }),
+    ).toHaveAccessibleDescription('Switch the language to German');
   });
 });
 
@@ -48,11 +48,11 @@ test('starts in English elsewhere, and the palette finds each language by its ow
   expect(errors).toEqual([]);
 });
 
-test('the settings choose the language under appearance', async ({ page }) => {
+test('the general settings choose the language', async ({ page }) => {
   const { errors } = await open(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Settings' });
-  await dialog.getByRole('button', { name: 'Appearance' }).click();
+  await dialog.getByRole('button', { name: 'General' }).click();
   const language = dialog.getByRole('group', { name: 'Language' });
   await expect(language.getByRole('button')).toHaveText(['English', 'Deutsch']);
   await expect(language.getByRole('button', { name: 'English' })).toHaveAttribute('aria-pressed', 'true');
@@ -60,7 +60,7 @@ test('the settings choose the language under appearance', async ({ page }) => {
   await language.getByRole('button', { name: 'Deutsch' }).click();
   // The dialog stays open and speaks German at once.
   const einstellungen = page.getByRole('dialog', { name: 'Einstellungen' });
-  await expect(einstellungen.getByRole('heading', { level: 3 })).toHaveText('Darstellung');
+  await expect(einstellungen.getByRole('heading', { level: 3 })).toHaveText('Allgemein');
   const sprache = einstellungen.getByRole('group', { name: 'Sprache' });
   await expect(sprache.getByRole('button', { name: 'Deutsch' })).toHaveAttribute('aria-pressed', 'true');
   await expect(einstellungen.getByRole('group', { name: 'Design' }).getByRole('button')).toHaveText(['Hell', 'Dunkel']);

@@ -15,7 +15,7 @@ export type BottomTab = 'checks' | 'history';
 export type Dialog = 'palette' | 'settings' | 'recovery';
 
 /** The sections of the settings dialog (spec section 7, "Settings"). */
-export const SETTINGS_SECTIONS = ['providers', 'printers', 'materials', 'components', 'privacy', 'appearance'] as const;
+export const SETTINGS_SECTIONS = ['general', 'providers', 'printers', 'materials', 'components', 'privacy'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export class View {
@@ -28,7 +28,7 @@ export class View {
     checks: 'open',
   });
   dialog = $state<Dialog | null>(null);
-  settingsSection = $state<SettingsSection>('providers');
+  settingsSection = $state<SettingsSection>('general');
 
   constructor(theme: Theme = 'light') {
     this.theme = theme;
@@ -67,7 +67,6 @@ export class View {
   setTheme(theme: Theme): void {
     this.theme = theme;
   }
-
 }
 
 /** The system's colour scheme, as the starting theme. */

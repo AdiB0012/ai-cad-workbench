@@ -111,8 +111,10 @@ test('every button is in the palette (NF-20)', async ({ page }) => {
   const listed = new Set(
     await options(page).evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action-id') ?? '')),
   );
-  // Buttons that only make sense where they are: the dialog's own close button.
-  const notListed = new Set(['settings.close']);
+  // Buttons that only make sense where they are: the dialog's own close
+  // button, and the status bar's language toggle (the palette lists each
+  // language by its name).
+  const notListed = new Set(['settings.close', 'language.toggle']);
   for (const action of buttons) {
     expect(listed.has(action) || notListed.has(action), action).toBe(true);
   }
@@ -185,19 +187,23 @@ test('settings show their six sections', async ({ page }) => {
 
   const sections = dialog.getByRole('navigation', { name: 'Settings sections' }).getByRole('button');
   await expect(sections).toHaveText([
+    'General',
     'AI providers',
     'Printers and calibration',
     'Materials',
     'Component library',
     'Privacy',
-    'Appearance',
   ]);
   await expect(sections.nth(0)).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog.getByRole('heading', { level: 3 })).toHaveText('General');
+  await expect(dialog.getByRole('group', { name: 'Theme' })).toBeVisible();
+
+  await sections.nth(1).click();
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText('AI providers');
   await expect(dialog).toContainText('No AI provider is set up yet.');
 
-  await sections.nth(4).click();
-  await expect(sections.nth(4)).toHaveAttribute('aria-pressed', 'true');
+  await sections.nth(5).click();
+  await expect(sections.nth(5)).toHaveAttribute('aria-pressed', 'true');
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText('Privacy');
   await expect(dialog).toContainText('Local-only mode and the connection log are not set up yet.');
 

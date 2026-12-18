@@ -59,7 +59,7 @@ test('panels hide, minimize and expand', async ({ page }) => {
   await expect(page.getByText('No history yet.')).toBeVisible();
 });
 
-test('the theme is chosen in the settings, under appearance', async ({ page }) => {
+test('the theme is chosen in the general settings', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await open(page);
   const app = page.locator('.app');
@@ -69,7 +69,8 @@ test('the theme is chosen in the settings, under appearance', async ({ page }) =
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Settings' });
-  await dialog.getByRole('button', { name: 'Appearance' }).click();
+  // The settings open at their first section, General.
+  await expect(dialog.getByRole('heading', { level: 3 })).toHaveText('General');
   const theme = dialog.getByRole('group', { name: 'Theme' });
   await expect(theme.getByRole('button')).toHaveText(['Light', 'Dark']);
   await expect(theme.getByRole('button', { name: 'Light' })).toHaveAttribute('aria-pressed', 'true');
