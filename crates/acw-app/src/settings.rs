@@ -49,7 +49,9 @@ pub fn load(folder: &Path) -> Loaded {
     let path = folder.join(FILE);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+        // No file yet: the defaults. Windows also says "not found" when the
+        // folder is a file, so that case fails closed as on other systems.
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound && !folder.is_file() => {
             return Loaded {
                 settings: AppSettings::default(),
                 unreadable: None,
