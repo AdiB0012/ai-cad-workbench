@@ -12,7 +12,7 @@ Version 0.9 adds the boolean, pattern, mirror and hole to the `rebuild_part` req
 
 | Area | Change |
 | --- | --- |
-| Worker API | A boolean sends its `tool` body. A pattern sends `count` and `spacing_mm`, or `count`, `angle_deg` and `step_deg`. A mirror sends its plane. A hole sends `diameter_mm`, `through`, `depth_mm` when blind, and its `points` or `sketch`. The worker refuses a hole centre or a copied hole off its face. |
+| Worker API | A boolean sends its `tool` body. A pattern sends `count` and `spacing_mm`, or `count`, `angle_deg` and `step_deg`. A mirror sends its plane. A hole sends `diameter_mm`, `through`, `depth_mm` when blind, and its `points` or `sketch`. The worker refuses a hole centre or a copied hole off its face, a copy that adds apart from the body or cuts nothing, and a blind hole that runs out of the part. |
 
 ### Changes in version 0.8
 
@@ -335,7 +335,9 @@ The worker refuses geometry the request alone cannot rule out. These are `INVALI
 - a revolve profile on both sides of its axis;
 - a loft or sweep that spans no volume;
 - a hole centre off its face, or a hole's sketch point off the face's plane;
-- a copied hole that lands outside every face of the body.
+- a copied hole that lands outside every face of the body;
+- a copy that adds a loose solid, or that cuts nothing;
+- a blind hole, or a copy of one, that runs out of the part and has no floor.
 
 Any body left without volume is `KERNEL_FAILED`.
 

@@ -36,9 +36,10 @@ def linear(fid: str, features: list[str], count: int, spacing_mm: float,
                        "count": count, "spacing_mm": spacing_mm}}
 
 
-def polar(fid: str, features: list[str], count: int, step_deg: float) -> dict[str, Any]:
+def polar(fid: str, features: list[str], count: int, step_deg: float,
+          around: dict[str, Any] | None = None) -> dict[str, Any]:
     return {"id": fid, "type": "pattern", "body": "main", "features": features,
-            "polar": {"axis": {"axis": "Z", "reverse": False}, "count": count,
+            "polar": {"axis": around or {"axis": "Z", "reverse": False}, "count": count,
                       "angle_deg": 360.0, "step_deg": step_deg}}
 
 
@@ -89,6 +90,14 @@ def test_a_blind_hole_has_a_floor_at_its_depth() -> None:
         assert body["names"][f"h[{pid}].floor"] == 1
     # The face frame on the top puts u along X and v along Y.
     assert where(params, "h[b].floor") == pytest.approx((10.0, 0.0, 4.0))
+
+
+@pytest.mark.parametrize("depth_mm", [6.0, 10.0])
+def test_a_blind_hole_that_runs_out_of_the_part_is_refused(depth_mm: float) -> None:
+    stopped = stops(part(*plate(), hole("h", [("a", -10.0, 0.0)], 4.0, depth_mm)))
+    assert stopped.code == "INVALID_INPUT"
+    assert stopped.feature == "h"
+    assert "hole h[a] runs out of the part, so it has no floor" in stopped.detail
 
 
 def test_a_sketch_on_the_face_plane_places_holes_at_its_points() -> None:
@@ -222,6 +231,32 @@ def test_a_polar_pattern_turns_each_copy_by_its_step() -> None:
     assert where(part_turn, "ring[1]/h[a].wall")[:2] == pytest.approx((s, s))
 
 
+@pytest.mark.parametrize(("reverse", "x", "y"), [(False, 0.0, 10.0), (True, 0.0, -10.0)])
+def test_a_polar_pattern_turns_with_the_sense_of_its_axis(reverse: bool, x: float,
+                                                          y: float) -> None:
+    around = {"axis": "Z", "reverse": reverse}
+    params = part(*square(), hole("h", [("a", 10.0, 0.0)], 2.0),
+                  polar("ring", ["h"], 4, 90.0, around))
+    assert where(params, "ring[1]/h[a].wall")[:2] == pytest.approx((x, y), abs=1e-9)
+
+
+@pytest.mark.parametrize(("reverse", "x", "y"), [
+    # The edge runs along +Z (front normal x right normal), about the
+    # corner at (20, -20). Turned +30 deg, the hole moves from 135 deg to
+    # 165 deg round the corner; reversed, to 105 deg.
+    (False, 20 - 200 ** 0.5 * math.cos(math.radians(15)),
+     -20 + 200 ** 0.5 * math.sin(math.radians(15))),
+    (True, 20 - 200 ** 0.5 * math.sin(math.radians(15)),
+     -20 + 200 ** 0.5 * math.cos(math.radians(15))),
+])
+def test_a_polar_pattern_turns_about_an_edge(reverse: bool, x: float, y: float) -> None:
+    corner = {"edge": ["plate.side[e_front]", "plate.side[e_right]"], "expect": "one",
+              "reverse": reverse}
+    params = part(*square(), hole("h", [("a", 10.0, -10.0)], 2.0),
+                  polar("ring", ["h"], 2, 30.0, corner))
+    assert where(params, "ring[1]/h[a].wall")[:2] == pytest.approx((x, y))
+
+
 def test_a_pattern_copies_a_boss_with_every_name() -> None:
     params = part(*plate(),
                   sketch("b", [circle("c", -15.0, 0.0, 4.0)], face="plate.end"),
@@ -234,6 +269,49 @@ def test_a_pattern_copies_a_boss_with_every_name() -> None:
         for role in ("side[c]", "end"):
             assert body["names"][f"row[{copy}]/boss.{role}"] == 1
     assert where(params, "row[2]/boss.end") == pytest.approx((15.0, 0.0, 8.0))
+
+
+def boss_at(u: float) -> list[dict[str, Any]]:
+    """A boss of 4 mm diameter and 2 mm height on top of the plate."""
+    return [sketch("b", [circle("c", u, 0.0, 4.0)], face="plate.end"),
+            extrude("boss", "b", 2.0, "add")]
+
+
+def pocket_at(u: float) -> list[dict[str, Any]]:
+    """A pocket of 4 mm diameter and 2 mm depth in the top of the plate."""
+    return [sketch("p", [circle("c", u, 0.0, 4.0)], face="plate.end"),
+            extrude("pocket", "p", 2.0, "cut", "reverse")]
+
+
+@pytest.mark.parametrize("copies", [
+    linear("row", ["boss"], 5, 15.0),
+    mirror("flip", ["boss"], {"plane": "YZ", "offset_mm": 100.0}),
+])
+def test_a_copy_that_adds_apart_from_the_body_is_refused(copies: dict[str, Any]) -> None:
+    stopped = stops(part(*plate(), *boss_at(-15.0), copies))
+    assert stopped.code == "INVALID_INPUT"
+    assert stopped.feature == copies["id"]
+    assert "of 'boss' lies apart from body 'main'" in stopped.detail
+
+
+def test_a_copy_that_cuts_nothing_is_refused() -> None:
+    stopped = stops(part(*plate(), *pocket_at(-15.0), linear("row", ["pocket"], 5, 15.0)))
+    assert stopped.code == "INVALID_INPUT"
+    assert stopped.feature == "row"
+    assert "copy row[3] of 'pocket' cuts nothing from body 'main'" in stopped.detail
+    # A copy that cuts part of the edge away is a cut all the same.
+    kept = rebuild_part(part(*plate(), *pocket_at(-15.0), linear("row", ["pocket"], 3, 17.0)))
+    assert main(kept)["solids"] == 1
+
+
+def test_a_copied_blind_hole_must_keep_its_floor() -> None:
+    # A recess under the right half leaves 2 mm below the top there.
+    step = [sketch("s", rect("t", 0, -10, 20, 10)), extrude("thin", "s", 4.0, "cut")]
+    stopped = stops(part(*plate(), *step, hole("h", [("a", -10.0, 0.0)], 2.0, 3.0),
+                         mirror("flip", ["h"], {"plane": "YZ", "offset_mm": 0.0})))
+    assert stopped.code == "INVALID_INPUT"
+    assert stopped.feature == "flip"
+    assert "hole flip[1]/h[a] runs out of the part" in stopped.detail
 
 
 def test_a_pattern_of_a_feature_that_copies_nothing_is_refused() -> None:

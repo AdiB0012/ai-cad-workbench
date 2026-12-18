@@ -21,7 +21,7 @@ From R1, the schema in `schemas/` is generated from the Rust definition, and it 
 | Area | Change |
 | --- | --- |
 | 4.3 | What a pattern or a mirror copies, and in which order. A pattern's `count` includes the original. A polar pattern's step over a full turn and over a part turn. A hole is drilled against its face's outward normal, and a sketch's points must lie on the face's plane. |
-| 5.4 | A copied hole lands on whichever face of the body it meets. |
+| 5.4 | A copied hole lands on whichever face of the body it meets. A copy that adds must join the body, and a copy that cuts must cut it. A blind hole that runs out of the part is refused, so its floor never goes missing. |
 
 ### Changes in version 0.3
 
@@ -232,7 +232,8 @@ A reference resolves to the faces or edges that carry its name at that point in 
 
 - **None:** the rebuild stops at the feature with `REF_NOT_FOUND`. The error names the feature that deleted the faces, or says that no feature made them. A reference to a suppressed feature's names is `REF_NOT_FOUND` too.
 - **Several, when it expects one:** the rebuild stops with `REF_AMBIGUOUS` and the number of pieces.
-- **A position off its face:** every boss centre, hole centre and pattern copy must lie inside the face it is placed on. Otherwise the rebuild stops with `INVALID_INPUT` at the feature. A copy is placed on whichever face of the body it lands on: a copied hole must start inside a planar face that faces the copy's way. The right face is not enough: after an upstream edit, a point can fall into a slot or an earlier hole. ACW-17 found this; see rule 7 in `spike/references/README.md`.
+- **A position off its face:** every boss centre, hole centre and pattern copy must lie inside the face it is placed on. Otherwise the rebuild stops with `INVALID_INPUT` at the feature. A copy is placed on whichever face of the body it lands on: a copied hole must start inside a planar face that faces the copy's way. The right face is not enough: after an upstream edit, a point can fall into a slot or an earlier hole. ACW-17 found this; see rule 7 in `spike/references/README.md`. A copy that adds must join the body rather than stand apart from it, and a copy that cuts must take material away.
+- **A blind hole that runs out of the part:** its floor would not exist, and a feature that uses the floor would fail far from the cause. The rebuild stops with `INVALID_INPUT` at the hole, or at the pattern or mirror that copied it. Drill it through, or make it shallower.
 
 Both start guided recovery (F-214). Nothing falls back to the nearest face (F-106).
 

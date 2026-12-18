@@ -107,6 +107,8 @@ class Anchor:
     label: str
     point: gp_Pnt
     normal: gp_Dir
+    # A blind hole's floor, which must be left in the body.
+    floor: str | None = None
 
 
 @dataclass
@@ -114,6 +116,7 @@ class Copyable:
     """What a feature added to or cut from its body, as the feature made it,
     with the names it gave. A pattern or a mirror moves a copy of it."""
 
+    feature: str
     shape: TopoDS_Shape
     names: dict[str, list[TopoDS_Face]]
     operation: str
@@ -214,7 +217,7 @@ def combine(replay: Replay, feature: str, body_name: str, operation: str,
     """
     if copyable and operation in ("new", "add", "cut"):
         replay.copies.setdefault(feature, []).append(Copyable(
-            tool, {name: list(faces) for name, faces in tool_names.faces.items()},
+            feature, tool, {name: list(faces) for name, faces in tool_names.faces.items()},
             "cut" if operation == "cut" else "add", list(anchors)))
     if operation == "new":
         if body_name in replay.bodies:
@@ -798,6 +801,9 @@ PLACE_MM = 1e-6
 # How far a through hole runs past the part's bounding box (mm).
 THROUGH_MARGIN_MM = 1.0
 
+# The least volume a cut copy must take away (mm³).
+CUT_MM3 = 1e-6
+
 
 def _inside(faces: list[TopoDS_Face], point: gp_Pnt) -> bool:
     """Whether `point` lies inside one of `faces`, not on an edge or outside."""
@@ -887,12 +893,27 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
             raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no hole at {pid!r}")
         cylinder = maker.Cylinder()
         names.add(f"{fid}[{pid}].wall", [cylinder.LateralFace()])
+        floor = None
         if not f.get("through", False):
             # The cylinder's far end is the hole's floor.
-            names.add(f"{fid}[{pid}].floor", [cylinder.TopFace()])
+            floor = f"{fid}[{pid}].floor"
+            names.add(floor, [cylinder.TopFace()])
         tools.append(maker.Shape())
-        anchors.append(Anchor(f"{fid}[{pid}]", point, outward))
+        anchors.append(Anchor(f"{fid}[{pid}]", point, outward, floor))
     combine(replay, fid, body_name, "cut", _compound(tools), names, anchors=anchors)
+    _floors_kept(replay.body(body_name, fid), anchors, fid)
+
+
+def _floors_kept(body: Body, anchors: Sequence[Anchor], fid: str) -> None:
+    """Stop where a blind hole ran out of the part: its floor would be gone,
+    and a feature that uses the floor would fail far from the cause."""
+    counts = body.names.counts()
+    for anchor in anchors:
+        if anchor.floor is not None and counts.get(anchor.floor, 0) == 0:
+            raise RebuildError(
+                "INVALID_INPUT", fid,
+                f"hole {anchor.label} runs out of the part, so it has no floor; "
+                "drill it through, or make it shallower")
 
 
 def _copied(replay: Replay, features: list[str], fid: str) -> list[Copyable]:
@@ -915,7 +936,9 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
         for name, faces in item.names.items():
             names.add(f"{prefix}/{name}", [mover.ModifiedShape(face) for face in faces])
         anchors = [Anchor(f"{prefix}/{a.label}", a.point.Transformed(trsf),
-                          a.normal.Transformed(trsf)) for a in item.anchors]
+                          a.normal.Transformed(trsf),
+                          None if a.floor is None else f"{prefix}/{a.floor}")
+                   for a in item.anchors]
         body = replay.body(body_name, fid)
         for anchor in anchors:
             if not _lands(body.shape, anchor):
@@ -923,7 +946,22 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
                     "INVALID_INPUT", fid,
                     f"copy {anchor.label} lands at {_at(anchor.point)}, outside every face "
                     f"of body {body_name!r} that faces its way")
+        solids, volume = len(subshapes(body.shape, TopAbs_SOLID)), _volume(body.shape)
         combine(replay, fid, body_name, item.operation, mover.Shape(), names, anchors=anchors)
+        body = replay.body(body_name, fid)
+        # Appendix B, 5.4: a copy lands on the body. One that adds must join
+        # it, and one that cuts must cut it.
+        if item.operation == "add" and len(subshapes(body.shape, TopAbs_SOLID)) > solids:
+            raise RebuildError(
+                "INVALID_INPUT", fid,
+                f"copy {prefix} of {item.feature!r} lies apart from body {body_name!r}; "
+                "it would add a loose solid")
+        if item.operation == "cut" and volume - _volume(body.shape) <= CUT_MM3:
+            raise RebuildError(
+                "INVALID_INPUT", fid,
+                f"copy {prefix} of {item.feature!r} cuts nothing from body {body_name!r}; "
+                "it lies outside the part")
+        _floors_kept(body, anchors, fid)
 
 
 def do_pattern(replay: Replay, f: dict[str, Any]) -> None:
