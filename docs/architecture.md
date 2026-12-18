@@ -4,7 +4,20 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.21, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.22, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.22
+
+Version 0.22 adds the two R1 provider adapters and the choice of model (ACW-43).
+
+| Area | Change |
+| --- | --- |
+| Gateway | What each adapter sends and reads, the `model_setup` failure, and the choice of model. |
+| Files | `settings.json` schema 2 keeps the picked model. |
+| Talking to the core | `model_set`. |
+| State in the UI | The models slice. |
+| Security and privacy | An OpenAI-compatible server gets a key only over https or on this computer. |
+| Tests | The gateway contract cases and the weekly live check. |
 
 ### Changes in version 0.21
 
@@ -567,7 +580,7 @@ The project folder on disk is the durable truth. The core holds one in-memory co
 | `.cache/` | Meshes and solids; safe to delete | No | R1 |
 | `.acw/` | Journal and project lock | No | R1 |
 
-The app keeps its own settings, apart from any project, in `settings.json` in the app's config folder. It holds local-only mode and carries `schema_version`; no secret goes into it (F-304, F-306). A file that exists but cannot be read starts the app in local-only mode, so a damaged file never turns the mode off. Turning the mode on takes effect even when the file cannot be written; turning it off waits until the file is saved.
+The app keeps its own settings, apart from any project, in `settings.json` in the app's config folder. It holds local-only mode and the picked model: the adapter in use, each adapter's model, and the OpenAI-compatible server's address (F-300). It carries `schema_version` 2; a version 1 file reads as version 2 with no model picked. No secret goes into it (F-304, F-306). A file that exists but cannot be read starts the app in local-only mode, so a damaged file never turns the mode off. Turning the mode on takes effect even when the file cannot be written; turning it off waits until the file is saved.
 
 ### Rules
 
@@ -614,8 +627,12 @@ The model never sees raw geometry (F-307). Each call carries the tool rules, a c
 
 ### Gateway
 
-- One trait for all providers: a streaming `chat` call with messages, tools, images and usage, plus a `capabilities` call. The call sends each piece of the reply's text to a sink as it arrives, and ends with why the reply stopped and the tokens it used. Dropping its future cancels the reply and stops the provider's stream at once (F-309). A failure is `model_unreachable` (no connection, or no answer in time), `model_refused` (the provider's error, with its status) or `model_garbled` (an answer that cannot be read). Tools join the call with the agent loop (F-202), and `capabilities` with capability detection (F-302).
-- R1 adapters: Anthropic Messages API, and one OpenAI-compatible adapter for OpenAI, OpenRouter, Ollama, LM Studio, llama.cpp server and vLLM (F-300).
+- One trait for all providers: a streaming `chat` call with messages, tools, images and usage, plus a `capabilities` call. The call sends each piece of the reply's text to a sink as it arrives, and ends with why the reply stopped and the tokens it used. Dropping its future cancels the reply and stops the provider's stream at once (F-309). A failure is `model_setup` (the adapter cannot send, such as without a key), `model_unreachable` (no connection, or no answer in time), `model_refused` (the provider's error, with its status) or `model_garbled` (an answer that cannot be read). Tools join the call with the agent loop (F-202), and `capabilities` with capability detection (F-302).
+- R1 adapters: Anthropic Messages API, and one OpenAI-compatible adapter for OpenAI, OpenRouter, Ollama, LM Studio, llama.cpp server and vLLM (F-300). Both are thin code over `acw-net`, with no provider SDK (AD-07, AD-08).
+- The Anthropic adapter sends `POST /v1/messages` with `anthropic-version: 2026-10-21` and reads the stream of server-sent events. It sends no sampling or thinking settings: that version refuses the first, and the model chooses the second. It keeps no thinking blocks, so the conversation it sends back is text and images. A `refusal` stop is `model_refused` with the category the API gives.
+- The OpenAI-compatible adapter sends `POST {base_url}/chat/completions` with `stream: true` and asks for the usage at the end. It sends `max_completion_tokens` to api.openai.com and `max_tokens` to other servers, which may not know the newer name. Text goes as a plain string, images as data URLs. A stream that ends after its finish reason without `[DONE]` still counts, since some servers end it so. A `content_filter` finish is `model_refused`. A provider's error message is read from where OpenAI, OpenRouter, Ollama, LM Studio and vLLM put it.
+- Both adapters read the key from the keychain at the moment of use (F-306). A failure before anything is sent, such as no key for Anthropic or an address that is not http or https, is `model_setup`. A provider's message is cut to 500 characters, and a key it quotes is replaced, before it reaches the window (NF-13). A line of a stream over 4 MiB is `model_garbled`.
+- The user picks the adapter and the model in Settings, AI providers. `claude-opus-5-5` is the default for Anthropic, and `http://localhost:11434/v1`, Ollama on this computer, for the OpenAI-compatible adapter. The choice is kept in `settings.json`. Switching keeps the conversation, so it goes on with the new model (UC-08); a reply under way ends on the model it started on.
 - Capability detection probes each model and caches the result in the library database; every value can be overridden by hand (F-302).
 - Cost: a user-editable price table times reported usage gives a ledger per turn, project and provider. Budgets warn first, then stop the turn (F-305).
 - All requests go through the shared egress-guarded client in `acw-net`; in local-only mode it connects to loopback addresses only and logs every connection (F-304, NF-17).
@@ -684,6 +701,7 @@ The Svelte UI is a thin view. It renders state the core pushes, sends commands b
 - **Selection** goes through `selection_set`, with what the window clicked: a face or an edge of a body's mesh, by the mesh's handle and its face numbers, or a part by its id, and whether to add it. The core names it from the meshes slice (F-110). `selection_clear` selects nothing.
 - **Chat** goes through `chat_send` with the message's text; the core adds the attached images and the selection (F-200). The answer comes once the message is in the conversation. The reply streams on the async runtime, apart from the command queue, so a rebuild never holds up a piece. Each piece goes out as an `agent:stream` event, `{turn, seq, text}`: `turn` is the reply's message id, and `seq` counts its pieces from 0. The reply's end comes as a patch. The reply starts in the same change that adds the message, so a stop or a project closing right after the message finds it. `chat_stop` stops the reply, keeps what it said and drops the provider's call (F-309). `chat_attach_image` opens the system's file picker over the window, and `chat_detach_image` takes an image off the next message. Connecting a model is a change of its own, so the window's first snapshot names the model.
 - **Keys** go through `keys_save`, with the provider and the key, and `keys_remove`, with the provider (F-306). The core hands the key to the OS keychain on a blocking thread, outside the command queue, since the keychain may wait for the user to unlock it. The answer and the patch say only whether a key is saved.
+- **Model** goes through `model_set`, with the adapter (`anthropic` or `openai_compatible`), the model's name and, for the OpenAI-compatible adapter, the server's address (F-300). The core checks them, keeps them in `settings.json` and connects the model; the conversation stays (UC-08). A name has 1 to 256 characters without spaces; an address is http or https, without a query. A refused pick is `model_invalid` and changes nothing. A pick the file cannot keep still takes effect, and the answer says why it was not kept.
 - **Privacy** goes through `privacy_set_local_only`, with whether the mode is on (F-304). The core keeps the choice in `settings.json` and answers with the change.
 - **Reads** go through `read_call`, with the tool and its input. The core takes only a tool whose effect is `read`, checks it in the registry like any other call, and runs it on the committed model in its turn of the queue (AD-16). A tool whose executor is the geometry worker, such as `measure@1`, goes to the worker. A read changes nothing, so it is not journaled. The action log keeps it with its answer as a `read` event, and a replay compares the answer (F-213).
 - **Events** for pushes: `state:patch` (JSON diffs tagged with the revision), `agent:stream` (tokens and tool-call trace), `checks:update`, `lifecycle:update`. The UI drops a patch older than the revision it holds. If a revision is missing in between, it asks the core for a full snapshot.
@@ -698,6 +716,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - **Chat.** The chat slice lists the conversation's messages, the images attached to the next message, the reply under way and the connected model's name. A reply under way holds the text it had when the slice was sent. The window adds each piece that follows, in the order of `seq`. After a missed piece it adds no more, and shows the reply in full when it ends. Messages show as text, never as HTML (F-810).
 - **Privacy.** The privacy slice holds whether local-only mode is on, the connections the core asked for in this session, oldest first, and why the settings file could not be read or written. Each connection gives its time, its purpose, host and port, whether the guard let it go and whether local-only mode was on (NF-17). The log keeps the newest 1,000 connections and counts the older ones it dropped; the window shows that count. The status bar shows "Local only" while the mode is on; a click opens the privacy settings (F-304).
 - **Keys.** The keys slice lists the providers that take an API key, Anthropic and the OpenAI-compatible adapter (F-300), with whether the keychain holds a key for each, and why the keychain did not answer, until it does. Whether a key is saved is unknown until the keychain answers at start. The slice never holds a key (F-306).
+- **Models.** The models slice names the adapter in use, or none until the user picks one, each adapter's model, the OpenAI-compatible server's address, and why the picked model is not connected, until it is. The chat slice names the connected model (F-300).
 - **Meshes.** The meshes slice lists each part in the model's order with its state: `ready`, `building` while it waits for its rebuild (still with the meshes it had), or `failed`. Each body with a mesh gives its handle, its triangle count and the names of each face in the mesh's order. `error` says why a part failed or a body has no mesh.
 - **Sliders.** A parameter written as a plain number with a unit gets a slider. Its range is a view choice, not model data: from zero to twice the value, so it moves back to the middle after each commit.
 
@@ -733,6 +752,7 @@ Four gates guard the core: one for tool calls, one for imported text, one for sc
 
 - API keys and the printer access code are read from the OS keychain at the moment of use; logs pass a redaction filter (NF-13).
 - `acw-net` reaches the keychain through keyring-core: Windows Credential Manager on Windows, and the Secret Service (GNOME Keyring, KWallet) over D-Bus on Linux; macOS follows in R2 (AD-21). Keys are filed under the service "AI CAD Workbench", one account per provider. There is no fallback to a file: without a keychain, saving a key fails and says why. The core's own copy of a key is wiped when it is dropped and never prints in debug output, and no error carries a key. Copies the app does not own, such as the window's request buffer and the keychain library's, are not wiped. The keychain is opened once and kept, and asked one call at a time. On Windows a key is saved with Local persistence, so it stays on this computer.
+- The OpenAI-compatible adapter sends a key only over https or to this computer. To an http address on another computer it sends none, and a refusal for want of a key says why. A server on this computer, such as Ollama, needs no key, and a keychain that cannot be read does not stop a request to it.
 - No telemetry by default; crash reports are opt-in (NF-16).
 - `acw-net` guards every socket the core opens. Local-only mode therefore also turns the LAN printer path off, because the printer is not localhost (F-304).
 - In local-only mode the guard checks a request's host before anything is sent: only `localhost` and loopback addresses pass. The client it then uses resolves names to loopback addresses only and uses no proxy, so a name that points elsewhere, or a proxy setting, cannot take the request off the computer. No client follows a redirect: a caller that wants the next hop sends it through the guard again, so each hop is checked and logged. Turning the mode on cuts every request to another computer still under way, and the rest of its reply. Every request, sent or refused, goes into the connection log (NF-17).
@@ -815,7 +835,7 @@ ai-cad-workbench/
 | --- | --- | --- | --- |
 | Unit | Fit and material math, expressions, schemas, migrations | cargo test, pytest | Every commit |
 | Geometry golden | Reference projects rebuild with equal volume, size, face count and reference report. `golden/references` also checks, at hand-worked positions, that holes stay on their faces after upstream edits (F-106). The requests the core makes from each project are recorded, so a change to either side shows | pytest on `golden/`; cargo test for the requests | Every commit |
-| Gateway contract | Each adapter against recorded responses | cargo test | Every commit; live weekly |
+| Gateway contract | Each adapter against recorded responses in `crates/acw-gateway/tests/recordings/`: the request it sends, and the text, stop, usage or failure it reads. The weekly live check sends one message to Anthropic and to a small model on Ollama | cargo test | Every commit; live weekly |
 | Crash | The core and each worker are killed in the middle of a transaction; every committed edit is back after the restart (NF-08) | cargo test with a kill harness | Every commit |
 | UI | Main flows against a mocked core in a browser; a few smoke flows in the real app | Playwright; [WebdriverIO](https://v2.tauri.app/develop/tests/webdriver/) for the real app | Every commit |
 | Injection, recovery, workflow | Hostile text, planted failures, end-to-end flows | acw-eval scenarios | Every release |
