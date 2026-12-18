@@ -7,8 +7,8 @@
 //! only loopback addresses, and no proxy is used, so a name that points
 //! elsewhere, or a proxy, cannot take the request off the computer.
 //!
-//! HTTPS uses rustls with the ring provider, and the system's trust store
-//! checks certificates.
+//! HTTPS uses rustls with the aws-lc-rs provider (AD-20), and the system's
+//! trust store checks certificates.
 
 use std::fmt;
 use std::net::{IpAddr, SocketAddr};
@@ -103,7 +103,7 @@ impl fmt::Debug for Net {
     }
 }
 
-static RING: Once = Once::new();
+static PROVIDER: Once = Once::new();
 
 impl Net {
     /// The guard, with local-only mode as given. `clock` stamps each
@@ -112,15 +112,12 @@ impl Net {
         local_only: bool,
         clock: impl Fn() -> String + Send + Sync + 'static,
     ) -> Result<Self, NetError> {
-        // reqwest takes the process's rustls provider: ring, never aws-lc-rs
-        // (owner decision on ACW-45). rustls 0.23.48 marks ring's provider
-        // deprecated because ring has no post-quantum key exchange; the
-        // choice stays with the owner, so the warning is allowed here only.
-        RING.call_once(|| {
-            // Another part of the process may have chosen ring already.
-            #[allow(deprecated)]
-            let provider = rustls::crypto::ring::default_provider();
-            let _ = provider.install_default();
+        // reqwest takes the process's rustls provider: aws-lc-rs, which
+        // offers the post-quantum key exchange (AD-20, owner decision on
+        // ACW-45).
+        PROVIDER.call_once(|| {
+            // Another part of the process may have installed it already.
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         });
         let open = Client::builder()
             .build()

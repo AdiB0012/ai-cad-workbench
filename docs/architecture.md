@@ -4,7 +4,19 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.19, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.20, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.20
+
+Version 0.20 adds local-only mode and the connection log (ACW-45).
+
+| Area | Change |
+| --- | --- |
+| Decisions | AD-20: HTTPS in `acw-net` is reqwest on rustls with the aws-lc-rs provider. |
+| Files | `settings.json`, the app's own settings outside any project. |
+| Talking to the core | `privacy_set_local_only`. |
+| State in the UI | The privacy slice: local-only mode and the connection log. |
+| Security and privacy | How `acw-net` keeps a request on this computer in local-only mode. |
 
 ### Changes in version 0.19
 
@@ -544,6 +556,8 @@ The project folder on disk is the durable truth. The core holds one in-memory co
 | `.cache/` | Meshes and solids; safe to delete | No | R1 |
 | `.acw/` | Journal and project lock | No | R1 |
 
+The app keeps its own settings, apart from any project, in `settings.json` in the app's config folder. It holds local-only mode and carries `schema_version`; no secret goes into it (F-304, F-306). A file that exists but cannot be read starts the app in local-only mode, so a damaged file never turns the mode off. Turning the mode on takes effect even when the file cannot be written; turning it off waits until the file is saved.
+
 ### Rules
 
 - The core is the only writer. If files change on disk from outside (a git checkout, a hand edit), a file watcher notices and the app offers to reload. If unsaved edits exist at that moment, the app asks which side wins and never merges silently.
@@ -658,6 +672,7 @@ The Svelte UI is a thin view. It renders state the core pushes, sends commands b
 - **Hand edits** go through `edit_call`, with the tool, its input, the label for the history and the model revision the window showed. The core takes only a tool whose effect is `propose`, runs it through the registry like any other call and answers with the tool's result; a refusal is the result's error, not a failed command. `edit_preview` answers the same for a live preview and commits nothing (F-107, F-902).
 - **Selection** goes through `selection_set`, with what the window clicked: a face or an edge of a body's mesh, by the mesh's handle and its face numbers, or a part by its id, and whether to add it. The core names it from the meshes slice (F-110). `selection_clear` selects nothing.
 - **Chat** goes through `chat_send` with the message's text; the core adds the attached images and the selection (F-200). The answer comes once the message is in the conversation. The reply streams on the async runtime, apart from the command queue, so a rebuild never holds up a piece. Each piece goes out as an `agent:stream` event, `{turn, seq, text}`: `turn` is the reply's message id, and `seq` counts its pieces from 0. The reply's end comes as a patch. The reply starts in the same change that adds the message, so a stop or a project closing right after the message finds it. `chat_stop` stops the reply, keeps what it said and drops the provider's call (F-309). `chat_attach_image` opens the system's file picker over the window, and `chat_detach_image` takes an image off the next message. Connecting a model is a change of its own, so the window's first snapshot names the model.
+- **Privacy** goes through `privacy_set_local_only`, with whether the mode is on (F-304). The core keeps the choice in `settings.json` and answers with the change.
 - **Reads** go through `read_call`, with the tool and its input. The core takes only a tool whose effect is `read`, checks it in the registry like any other call, and runs it on the committed model in its turn of the queue (AD-16). A tool whose executor is the geometry worker, such as `measure@1`, goes to the worker. A read changes nothing, so it is not journaled. The action log keeps it with its answer as a `read` event, and a replay compares the answer (F-213).
 - **Events** for pushes: `state:patch` (JSON diffs tagged with the revision), `agent:stream` (tokens and tool-call trace), `checks:update`, `lifecycle:update`. The UI drops a patch older than the revision it holds. If a revision is missing in between, it asks the core for a full snapshot.
 - **Meshes** through a custom scheme: `mesh://localhost/<handle>`, or `http://mesh.localhost/<handle>` on Windows. The core serves the file straight from the open project's `.cache/mesh/`, and looks up only a handle of 64 hex digits, so the scheme reads no other file. It reads on a pool of threads off the webview's, and refuses a file over 256 MiB, which no viewport could draw (NF-01). A handle names its content, so the answer may be kept for good. The reply lets only the app's own page read it the origin Tauri gives that page: `tauri://localhost`, or `http://tauri.localhost` on Windows, or the dev server in a dev build. No other page can read the project's meshes (F-810). Binary buffers load into Three.js without passing through JSON (AD-05). The content security policy lets the window fetch from the scheme.
@@ -669,6 +684,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - **Feature properties.** Each feature carries its inputs as its add tool takes them, units in the names, and whether `set_feature` can change them. A changed field sends `set_feature` with that one field. A field of a group, such as a pattern's `linear.count`, sends its group with that one field changed, because `set` takes whole fields. Lists are shown, not edited.
 - **Selection.** The selection slice lists what the user selected, as the AI will get it (F-110): the part, the kind (`face`, `edge` or `part`) and the reference as tools take it (Appendix B, 5). A face is named by a name only it carries in its body. Without one, it is named by the name the fewest faces of its body carry, the first in name order on a tie, with `"expect": "all"`. An edge is named by the names of its two faces, and only when each face has a name of its own: an edge reference has no `expect` in the tool types (see "Open questions"), so the core refuses the pick with `edge_unnamed`. A part has no reference. The core owns the selection (AD-01). It keeps a reference while the model has its names, so an edit that keeps a name keeps the selection (F-106). A face whose name now names several faces, as after a cut splits it, is kept with `"expect": "all"`. An edge is kept while each name is carried by one face and the two faces still meet. The core drops a reference whose part is gone, or whose part was rebuilt without the name; a part that waits for its rebuild, or failed, keeps its selection. A project that closes or opens starts with none.
 - **Chat.** The chat slice lists the conversation's messages, the images attached to the next message, the reply under way and the connected model's name. A reply under way holds the text it had when the slice was sent. The window adds each piece that follows, in the order of `seq`. After a missed piece it adds no more, and shows the reply in full when it ends. Messages show as text, never as HTML (F-810).
+- **Privacy.** The privacy slice holds whether local-only mode is on, every connection the core asked for in this session, oldest first, and why the settings file could not be read or written. Each connection gives its time, its purpose, host and port, whether the guard let it go and whether local-only mode was on (NF-17). The status bar shows "Local only" while the mode is on; a click opens the privacy settings (F-304).
 - **Meshes.** The meshes slice lists each part in the model's order with its state: `ready`, `building` while it waits for its rebuild (still with the meshes it had), or `failed`. Each body with a mesh gives its handle, its triangle count and the names of each face in the mesh's order. `error` says why a part failed or a body has no mesh.
 - **Sliders.** A parameter written as a plain number with a unit gets a slider. Its range is a view choice, not model data: from zero to twice the value, so it moves back to the middle after each commit.
 
@@ -705,6 +721,8 @@ Four gates guard the core: one for tool calls, one for imported text, one for sc
 - API keys and the printer access code are read from the OS keychain at the moment of use; logs pass a redaction filter (NF-13).
 - No telemetry by default; crash reports are opt-in (NF-16).
 - `acw-net` guards every socket the core opens. Local-only mode therefore also turns the LAN printer path off, because the printer is not localhost (F-304).
+- In local-only mode the guard checks a request's host before anything is sent: only `localhost` and loopback addresses pass. The client it then uses resolves names to loopback addresses only and uses no proxy, so a name that points elsewhere, or a proxy setting, cannot take the request off the computer. Every request, sent or refused, goes into the connection log (NF-17).
+- HTTPS is reqwest on rustls with the aws-lc-rs provider, which offers the hybrid post-quantum key exchange X25519MLKEM768; the system's trust store checks certificates (AD-20).
 - Three things sit outside the guard and are shown as such in the connection view: the system webview, the workers, and outside programs such as the slicer and Bambu Connect. The UI loads no remote resource, and workers start without network access where the OS can enforce it. The R1 packet capture measures the rest, including the [diagnostic data the WebView2 runtime sends on its own](https://learn.microsoft.com/microsoft-edge/webview2/concepts/data-privacy) (AC-06).
 - Signed installers, with Rust and Python dependencies locked by hash (NF-14).
 - The MCP server listens on localhost only and needs a per-session token (NF-15, R3).
@@ -835,6 +853,7 @@ Each decision has one status. **From spec:** taken from the Pflichtenheft. **Acc
 | AD-17 | Only a failed rebuild blocks a commit; a check finding holds the lifecycle status instead | Unfinished work can always be saved, and a hand edit returns in rebuild time (NF-02) | Accepted |
 | AD-18 | Verify runs in the core: the plan carries its assertions as data, and the model cannot mark its own work as done | A result counts as done only when code has measured it (spec section 1) | Accepted |
 | AD-19 | The bundled Python is CPython 3.12 from python-build-standalone, pinned by SHA-256. The worker packages are locked with uv, with hashes, and installed into it as wheels only | build123d and OCP have wheels for 3.12 on Windows and Linux; a relocatable standalone build needs no system Python, and uv's lock file carries the hashes NF-14 asks for | Accepted |
+| AD-20 | HTTPS in `acw-net` is reqwest on rustls with the aws-lc-rs crypto provider; no native-tls and no ring | rustls 0.23.48 deprecates its ring provider, which has no post-quantum key exchange. aws-lc-rs is rustls's default provider and builds with the C compiler alone: no CMake, and with the crate's prebuilt NASM objects on Windows | Accepted |
 
 ### Open questions
 
