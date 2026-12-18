@@ -52,6 +52,15 @@ impl Warning {
     }
 }
 
+/// A feature whose measurements come from the rebuild that checks the
+/// change: its body's volume and box, and the faces it made (Appendix A,
+/// 2.2). The core proposes the change; the geometry worker measures it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeatureAt {
+    pub part: String,
+    pub feature: String,
+}
+
 /// What an executor returns when a call works.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Outcome {
@@ -64,6 +73,9 @@ pub struct Outcome {
     pub warnings: Vec<Warning>,
     /// The parts the call changes or reads.
     pub affected: Vec<String>,
+    /// Set when the measurements come from the rebuild: the command path
+    /// fills them in once the change has passed the rebuild gate.
+    pub measure_from: Option<FeatureAt>,
 }
 
 impl Outcome {
@@ -99,6 +111,10 @@ pub struct Envelope {
     pub affected: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<ToolError>,
+    /// The feature whose measurements the rebuild gives; not part of the
+    /// result a caller sees.
+    #[serde(skip)]
+    pub measure_from: Option<FeatureAt>,
 }
 
 impl From<Result<Outcome, ToolError>> for Envelope {
@@ -115,6 +131,7 @@ impl From<Result<Outcome, ToolError>> for Envelope {
                     warnings: outcome.warnings,
                     affected,
                     error: None,
+                    measure_from: outcome.measure_from,
                 }
             }
             Err(error) => Self {
@@ -124,6 +141,7 @@ impl From<Result<Outcome, ToolError>> for Envelope {
                 warnings: Vec::new(),
                 affected: error.part.iter().cloned().collect(),
                 error: Some(error),
+                measure_from: None,
             },
         }
     }

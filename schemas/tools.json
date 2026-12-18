@@ -2974,7 +2974,7 @@
           },
           "set": {
             "additionalProperties": true,
-            "description": "Input fields of the feature's add tool, with their new values. The\ncore merges them into the feature's current inputs and checks the\nresult with that add tool (`Registry::read`), so every rule of the\nadd tool holds: units, bounds, and no raw diameter or table depth on\na fit-critical hole. A refusal is INVALID_INPUT.",
+            "description": "Input fields of the feature's add tool, with their new values. The\ncore merges them into the feature's current inputs and checks the\nresult with that add tool (`Registry::read`), so every rule of the\nadd tool holds: units, bounds, and no raw diameter or table depth on\na fit-critical hole. A refusal is INVALID_INPUT. A field set to null\nis left out of the feature.",
             "minProperties": 1,
             "type": "object"
           },

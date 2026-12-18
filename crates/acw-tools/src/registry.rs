@@ -71,6 +71,11 @@ pub trait Tool: 'static {
     type Measure: DeserializeOwned + Serialize + JsonSchema;
 
     fn example() -> Example;
+
+    /// Top-level object fields whose entries may be null. A null there is
+    /// a value of the tool's own: `set_feature` leaves such a field out of
+    /// the feature. Everywhere else null is refused.
+    const NULL_ENTRIES: &'static [&'static str] = &[];
 }
 
 /// Reads and checks one tool's input into a [`Call`].
@@ -112,7 +117,7 @@ impl Entry {
 }
 
 /// Read and check a tool's input.
-fn read_input<T: Tool>(input: &Value) -> Result<T::Input, ToolError> {
+pub(crate) fn read_input<T: Tool>(input: &Value) -> Result<T::Input, ToolError> {
     let (part, feature) = names_in(input);
     let locate = |mut err: ToolError| {
         err.tool = Some(T::SPEC.id());
@@ -126,7 +131,7 @@ fn read_input<T: Tool>(input: &Value) -> Result<T::Input, ToolError> {
             "the input is an object of named fields",
         )));
     }
-    if let Some(path) = find_null(input, String::new()) {
+    if let Some(path) = find_null(input, String::new(), T::NULL_ENTRIES) {
         return Err(locate(ToolError::invalid(
             path,
             "null is not a value; leave the field out instead",
@@ -161,20 +166,28 @@ fn field_of(path: &str, message: &str) -> String {
 
 /// The path of the first null in an input, in the same form as the other
 /// field paths: `at[1].at_mm`.
-fn find_null(value: &Value, path: String) -> Option<String> {
+fn find_null(value: &Value, path: String, entries: &[&str]) -> Option<String> {
     match value {
+        // `field.key`, directly under a field whose entries may be null.
+        Value::Null
+            if path
+                .split_once('.')
+                .is_some_and(|(top, key)| entries.contains(&top) && !key.contains(['.', '['])) =>
+        {
+            None
+        }
         Value::Null => Some(path),
         Value::Array(items) => items
             .iter()
             .enumerate()
-            .find_map(|(i, item)| find_null(item, format!("{path}[{i}]"))),
+            .find_map(|(i, item)| find_null(item, format!("{path}[{i}]"), entries)),
         Value::Object(map) => map.iter().find_map(|(key, item)| {
             let path = if path.is_empty() {
                 key.clone()
             } else {
                 format!("{path}.{key}")
             };
-            find_null(item, path)
+            find_null(item, path, entries)
         }),
         _ => None,
     }
@@ -369,6 +382,20 @@ impl Registry {
         Envelope::from(result.map(|outcome| self.conform(checked.spec, entry, outcome)))
     }
 
+    /// Hold measurements the rebuild gave (`Outcome::measure_from`) to the
+    /// tool's measurements, as [`Registry::dispatch`] holds an executor's:
+    /// measurements of another shape are dropped with `MEASURE_INVALID`.
+    pub(crate) fn conform_measure(&self, tool: &str, envelope: &mut Envelope) {
+        if let Some(entry) = self.find(tool)
+            && let Err(problem) = (entry.check_measure)(&envelope.measure)
+        {
+            envelope.measure.clear();
+            let mut warning = Warning::new("MEASURE_INVALID");
+            warning.message = Some(problem);
+            envelope.warnings.push(warning);
+        }
+    }
+
     /// Hold an executor's outcome to the tool's definition. Only a
     /// `propose` tool returns a change; any other change is dropped. The
     /// measurements must have the shape of the tool's measurements, or they
@@ -383,7 +410,10 @@ impl Registry {
             ));
             outcome.warnings.push(warning);
         }
-        if let Some(entry) = entry
+        // Measurements that come from the rebuild are checked once the
+        // command path has them (`Registry::conform_measure`).
+        if outcome.measure_from.is_none()
+            && let Some(entry) = entry
             && let Err(problem) = (entry.check_measure)(&outcome.measure)
         {
             outcome.measure.clear();

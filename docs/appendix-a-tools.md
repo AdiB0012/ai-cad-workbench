@@ -1,14 +1,14 @@
 # Appendix A – Tool catalogue
 
-Dec 17, 2026
+Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.1, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.2, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
-**Not yet in.** Two inputs named on ACW-20 come later: the spike parts (ACW-14) and the list of tools the test prints show missing (ACW-15). Version 0.2 takes them in. The choice of the 20 full definitions may change then.
+**Not yet in.** Two inputs named on ACW-20 come later: the spike parts (ACW-14) and the list of tools the test prints show missing (ACW-15). A later version takes them in. The choice of the 20 full definitions may change then.
 
 **Files.**
 
@@ -16,6 +16,15 @@ Dec 17, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.2
+
+Version 0.2 says what `set_feature` does in full (ACW-29).
+
+| Area | Change |
+| --- | --- |
+| 2.1 Inputs | What `set` takes and what the core writes back, which features `set` cannot change, `move_after: "start"`, and where the reason for an edit goes. |
+| 2.2 Results | An edit's measurements come from the rebuild. Its `faces_made` lists only the names the edit made. |
 
 ### Changes in version 0.1
 
@@ -43,12 +52,19 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 - **References by name.** A reference is a face name or alias, an edge named by its two faces, a plane or an axis, as in Appendix B, section 5.2. A tool never takes a face index (F-106).
 - **No fit-critical numbers.** `add_hole` takes a kind and a size, and the rules engine takes the diameter from the part's fit table in `targets.lock`. For heat inserts, tapped holes, captive nuts and bearing seats it takes the depth too, and the tool refuses a `depth_mm`. Only a `plain` hole takes a diameter, and only `plain` and `clearance` holes take a depth (AD-04, AD-13, F-503). A tool like this is marked `fit_critical`.
 - **Edits keep the rules.** `set_feature` merges its `set` into the feature's current inputs and validates the result against the add tool's input schema. Every rule of the add tool holds for edits too.
+  - `set` names the add tool's fields, with the units in the names (`distance_mm`). A field the call leaves out keeps its value. A field set to null is left out of the feature, so it takes the add tool's default or goes unused: a plain hole that becomes a heat insert drops its `diameter_mm` and `depth_mm` this way. Null is a value only directly under `set`; anywhere else an input refuses it.
+  - The core writes back only the fields `set` names. The rest of the feature stays as the graph holds it, including what the add tool does not take, such as a sketch's constraints.
+  - A feature's type, part, id and intent are not inputs, so `set` cannot change them.
+  - Lofts, sweeps and booleans have no full definition in this version, so `set` cannot change them. They can still be suppressed and moved.
+  - `move_after` names the feature this one follows, or `"start"`. A move that puts a feature before one it uses is refused (Appendix B, section 6).
+  - `intent` is the reason for the edit. It goes into a new record, `edit.<part>.<feature>.<n>`. The feature keeps the id of the record of why it exists (F-207).
 
 ### 2.2 Results
 
 - **The envelope** is the architecture's: `ok`, `change`, `measure`, `warnings`, `affected`.
 - **Measurements.** Each definition fixes its `measure` fields, with their units in their names, so Verify can compare them with the plan's assertions (AD-18).
 - **Feature tools** report the part's volume and its change, the bounding box, and `faces_made`: the names the feature made. The agent refers to faces by those names in later calls.
+- **Edits** report the same fields, measured on the rebuild that checked the edit. The volume and box are those of the edited feature's body. `faces_made` lists only the names the edit made: none when an edit keeps the feature's names, all of them when a suppressed feature comes back.
 - **Fit-critical tools** report where their numbers came from (`fit_source`). They warn with `FIT_UNCALIBRATED` while the fit table is still a default (F-501).
 
 ### 2.3 Phases and risk
@@ -154,7 +170,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 ## 4. Open points for the owner
 
-1. **Spike inputs.** ACW-14 and ACW-15 will show which tools are missing and which are used most. Version 0.2 revisits the catalogue and the 20 full definitions.
+1. **Spike inputs.** ACW-14 and ACW-15 will show which tools are missing and which are used most. A later version revisits the catalogue and the 20 full definitions.
 2. **Pins, snap fits, dovetails and alignment pins** (F-503). Their inputs are defined after the first prints, together with their feature types in Appendix B.
 3. **Clarify and plan as tools.** This draft makes `ask_questions` and `submit_plan` tool calls, so every model reports them the same way, and Verify reads the plan's assertions as data. The assertion kinds follow the architecture's open question: size, hole, clearance, passed checks, fit in the build volume. The R1 evaluation tasks will show which are missing.
 4. **Export file names.** A name with the version hash never overwrites another version (F-209), but it is not easy to read. A readable name would need a confirmation before it overwrites.

@@ -103,7 +103,18 @@ impl CommandPath {
     /// change that does not apply passes, so the transaction refuses it
     /// with its own error. A change that passes comes with a warning for
     /// each reference that moved (F-106).
-    fn gated(&mut self, staged: bool, change: &ChangeSet) -> Result<Vec<Warning>, ToolError> {
+    ///
+    /// A tool whose measurements come from the rebuild gets them here, once
+    /// the change has passed (`Outcome::measure_from`). Measurements that
+    /// cannot be had leave a `MEASURE_MISSING` warning, which Verify treats
+    /// as an unmet assertion (AD-18).
+    fn gated(
+        &mut self,
+        staged: bool,
+        change: &ChangeSet,
+        tool: &str,
+        envelope: &mut Envelope,
+    ) -> Result<Vec<Warning>, ToolError> {
         let before = if staged {
             self.transactions.view()
         } else {
@@ -113,7 +124,22 @@ impl CommandPath {
         if after.apply(change).is_err() {
             return Ok(Vec::new());
         }
-        self.gate.check(before, &after)
+        let mut warnings = self.gate.check(before, &after)?;
+        if let Some(at) = envelope.measure_from.take() {
+            match self.gate.measure(before, &after, &at) {
+                Ok(measure) => {
+                    envelope.measure = measure;
+                    self.registry.conform_measure(tool, envelope);
+                }
+                Err(why) => warnings.push(
+                    Warning::new("MEASURE_MISSING")
+                        .in_part(at.part)
+                        .at_feature(at.feature)
+                        .saying(why),
+                ),
+            }
+        }
+        Ok(warnings)
     }
 
     pub fn registry(&self) -> &Registry {
@@ -196,7 +222,7 @@ impl CommandPath {
                     match Self::change_of(&mut envelope, request.at) {
                         Err(err) => (Self::failed(&id, err), None),
                         Ok(None) => (envelope, None),
-                        Ok(Some(change)) => match self.gated(false, &change) {
+                        Ok(Some(change)) => match self.gated(false, &change, &id, &mut envelope) {
                             Err(err) => (Self::failed(&id, err), None),
                             Ok(warnings) => match self.transactions.edit(
                                 Source::Hand,
@@ -324,7 +350,7 @@ impl CommandPath {
             Ok(None) => return envelope,
             Err(err) => return Self::failed(&id, err),
         };
-        let warnings = match self.gated(true, &change) {
+        let warnings = match self.gated(true, &change, &id, &mut envelope) {
             Ok(warnings) => warnings,
             Err(err) => return Self::failed(&id, err),
         };
