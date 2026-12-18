@@ -53,7 +53,7 @@ impl Warning {
 }
 
 /// A feature whose measurements come from the rebuild that checks the
-/// change: its body's volume and box, and the faces it made (Appendix A,
+/// change: its part's volume and box, and the faces it made (Appendix A,
 /// 2.2). The core proposes the change; the geometry worker measures it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeatureAt {

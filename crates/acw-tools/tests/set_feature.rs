@@ -5,6 +5,7 @@
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use acw_core::transaction::NoJournal;
@@ -17,10 +18,12 @@ use serde_json::{Value, json};
 
 const AT: &str = "2026-12-18T10:00:00Z";
 
-/// A stand-in for the worker. A plate's volume is 100 mm² times its
-/// thickness, and a lid adds 10 mm² times its height. An extrude over
-/// 10 mm fails, as a fillet too large for its edge would. It keeps the
-/// requests it is asked to rebuild.
+/// A stand-in for the worker. An extrude's area is 100 mm² for the plate's
+/// body, 10 mm² for the lid and 5 mm² for anything else; it makes, adds to
+/// or cuts its body. A boolean uses up its tool body, as the worker does.
+/// Each body's box is 10 x 10 mm and as high as what was added to it. An
+/// extrude over 10 mm fails, as a fillet too large for its edge would. It
+/// keeps the requests it is asked to rebuild.
 #[derive(Clone, Default)]
 struct Kernel {
     requests: Arc<Mutex<Vec<Value>>>,
@@ -29,33 +32,63 @@ struct Kernel {
 impl Geometry for Kernel {
     fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
         self.requests.lock().unwrap().push(request.clone());
-        let mut volume = 0.0;
-        let mut height = 0.0;
+        // Each body's volume and height.
+        let mut bodies: BTreeMap<String, (f64, f64)> = BTreeMap::new();
         let mut made = Vec::new();
         for feature in request["features"].as_array().unwrap() {
             let id = feature["id"].as_str().unwrap();
-            if feature["type"] == "extrude" {
-                let d = feature["distance_mm"].as_f64().unwrap();
-                if d > 10.0 {
-                    return Err(
-                        ToolError::new(ErrorCode::KernelFailed, "the extrude failed")
-                            .at_feature(id),
-                    );
+            let body = feature["body"].as_str().unwrap_or("main").to_string();
+            let mut names = Vec::new();
+            match feature["type"].as_str().unwrap() {
+                "extrude" => {
+                    let d = feature["distance_mm"].as_f64().unwrap();
+                    if d > 10.0 {
+                        return Err(
+                            ToolError::new(ErrorCode::KernelFailed, "the extrude failed")
+                                .at_feature(id),
+                        );
+                    }
+                    let area = match id {
+                        "body" => 100.0,
+                        "lid" => 10.0,
+                        _ => 5.0,
+                    };
+                    let (volume, height) = bodies.entry(body).or_default();
+                    match feature["operation"].as_str().unwrap() {
+                        "cut" => *volume -= area * d,
+                        _ => {
+                            *volume += area * d;
+                            *height += d;
+                        }
+                    }
+                    names.push(format!("{id}.end"));
                 }
-                volume += if id == "lid" { 10.0 * d } else { 100.0 * d };
-                height += d;
-                made.push(json!({ "id": id, "faces_made": [format!("{id}.end")] }));
-            } else {
-                made.push(json!({ "id": id, "faces_made": [] }));
+                "boolean" => {
+                    let tool = bodies.remove(feature["tool"].as_str().unwrap()).unwrap();
+                    let (volume, _) = bodies.get_mut(&body).unwrap();
+                    match feature["operation"].as_str().unwrap() {
+                        "cut" => *volume -= tool.0,
+                        _ => *volume += tool.0,
+                    }
+                }
+                _ => {}
             }
+            made.push(json!({ "id": id, "faces_made": names }));
         }
+        let bodies: serde_json::Map<String, Value> = bodies
+            .into_iter()
+            .map(|(name, (volume, height))| {
+                let size = json!([10.0, 10.0, height]);
+                (
+                    name,
+                    json!({ "volume_mm3": volume, "bbox_mm": {
+                        "min": [0.0, 0.0, 0.0], "max": size, "size": size } }),
+                )
+            })
+            .collect();
         Ok(json!({
             "part": request["part"],
-            "bodies": { "main": {
-                "volume_mm3": volume,
-                "bbox_mm": { "min": [0.0, 0.0, 0.0], "max": [10.0, 10.0, height],
-                             "size": [10.0, 10.0, height] }
-            } },
+            "bodies": bodies,
             "features": made,
             "references": []
         }))
@@ -621,4 +654,52 @@ fn a_log_of_edits_replays_to_the_same_model() {
         )
         .unwrap();
     assert_eq!(again.transactions().state(), path.transactions().state());
+}
+
+#[test]
+fn a_helper_body_used_up_counts_in_the_body_it_went_into() {
+    let mut graph = plate();
+    graph["bodies"] = json!(["main", "cutter"]);
+    let features = graph["features"].as_array_mut().unwrap();
+    features.push(json!({ "type": "sketch", "id": "cut_s", "intent": "i-3",
+        "on": { "plane": "XY" },
+        "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "2 mm" } }] }));
+    features.push(json!({ "type": "extrude", "id": "cutter", "intent": "i-3",
+        "profile": "cut_s", "distance": "1 mm", "operation": "new", "body": "cutter" }));
+    features.push(json!({ "type": "boolean", "id": "carve", "intent": "i-3",
+        "operation": "cut", "tool": "cutter" }));
+    let mut path = with(graph, Box::new(Kernel::default()));
+    // The cutter's body is gone after the boolean; the part is measured
+    // over the bodies it holds (Appendix A, 2.2).
+    let edited = hand(
+        &mut path,
+        json!({ "part": "plate", "id": "cutter", "set": { "distance_mm": 2 } }),
+        &mut MemoryLog::default(),
+    );
+    assert!(edited.ok, "{:?}", edited.error);
+    assert!(edited.warnings.is_empty(), "{:?}", edited.warnings);
+    // 400 + 20 - 5 x 2
+    assert_eq!(edited.measure["volume_mm3"], json!(410.0));
+    assert_eq!(edited.measure["volume_change_mm3"], json!(-5.0));
+    assert_eq!(edited.measure["bbox_mm"]["size"], json!([10.0, 10.0, 6.0]));
+}
+
+#[test]
+fn a_part_with_no_body_left_has_no_measurements() {
+    let mut graph = plate();
+    graph["features"].as_array_mut().unwrap().truncate(2);
+    let mut path = with(graph, Box::new(Kernel::default()));
+    let edited = hand(
+        &mut path,
+        json!({ "part": "plate", "id": "body", "suppressed": true }),
+        &mut MemoryLog::default(),
+    );
+    assert!(edited.ok, "{:?}", edited.error);
+    assert!(edited.measure.is_empty());
+    let warning = &edited.warnings[0];
+    assert_eq!(warning.code, "MEASURE_MISSING");
+    assert_eq!(
+        warning.message.as_deref(),
+        Some("part \"plate\" has no body after this change")
+    );
 }

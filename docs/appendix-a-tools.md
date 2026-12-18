@@ -64,7 +64,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 - **The envelope** is the architecture's: `ok`, `change`, `measure`, `warnings`, `affected`.
 - **Measurements.** Each definition fixes its `measure` fields, with their units in their names, so Verify can compare them with the plan's assertions (AD-18).
 - **Feature tools** report the part's volume and its change, the bounding box, and `faces_made`: the names the feature made. The agent refers to faces by those names in later calls.
-- **Edits** report the same fields, measured on the rebuild that checked the edit. The volume and box are those of the edited feature's body. `faces_made` lists only the names the edit made: none when an edit keeps the feature's names, all of them when a suppressed feature comes back.
+- **Edits** report the same fields, measured on the rebuild that checked the edit. The volume and box are the part's, over every body it holds after the edit: a helper body that a `boolean` used up counts in the body it went into. A part with no body left has no measurements, and the edit carries `MEASURE_MISSING`. `faces_made` lists only the names the edit made: none when an edit keeps the feature's names, all of them when a suppressed feature comes back.
 - **Fit-critical tools** report where their numbers came from (`fit_source`). They warn with `FIT_UNCALIBRATED` while the fit table is still a default (F-501).
 
 ### 2.3 Phases and risk
