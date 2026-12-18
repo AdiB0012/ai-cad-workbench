@@ -4,7 +4,7 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.3, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.4, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,13 @@ Dec 18, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.4
+
+| Area | Change |
+| --- | --- |
+| 4.3 | What a pattern or a mirror copies, and in which order. A pattern's `count` includes the original. A polar pattern's step over a full turn and over a part turn. A hole is drilled against its face's outward normal, and a sketch's points must lie on the face's plane. |
+| 5.4 | A copied hole lands on whichever face of the body it meets. |
 
 ### Changes in version 0.3
 
@@ -125,9 +132,9 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | `chamfer` | `edges`, `distance`, optional `distance2`. `distance` lies on the edge's first face, `distance2` on its second | as for `fillet` |
 | `shell` | `open` (one or more face references), `thickness`, `direction` (`inward`, `outward`) | `f.inner[<outer face name>]`; an opened face becomes the rim and keeps its name |
 | `boolean` | `operation` (`add`, `cut`, `intersect`), `tool` (a body id). The tool body is used up | none; the feature's body takes the names of both bodies |
-| `pattern` | `features` (earlier feature ids), and either `linear` (`direction`, `count`, `spacing`) or `polar` (`axis`, `count`, `angle`) | `f[i]/<name>` for copy `i` (1 to count − 1) of every name of the patterned features; the originals keep their names |
+| `pattern` | `features` (earlier feature ids), and either `linear` (`direction`, `count`, `spacing`) or `polar` (`axis`, `count`, `angle`, default 360 deg). `count` includes the original | `f[i]/<name>` for copy `i` (1 to count − 1) of every name of the patterned features; the originals keep their names |
 | `mirror` | `features`, `plane` | `f[1]/<name>` for every name of the mirrored features |
-| `hole` | `on` (a face); `at`: a list of points, each with an `id`, or a sketch whose point entities give the points and their ids, or an interface's hole points; `kind`; `size`, or `diameter` (only for `plain`); optional `depth` | `f[<id>].wall`, `f[<id>].floor` (blind holes), `f[<id>].nut` (captive nut pocket), `f[<id>].seat` (bearing shoulder) |
+| `hole` | `on` (a face); `at`: a list of points, each with an `id`, or a sketch whose point entities give the points and their ids and lie on the face's plane, or an interface's hole points; `kind`; `size`, or `diameter` (only for `plain`); optional `depth` | `f[<id>].wall`, `f[<id>].floor` (blind holes), `f[<id>].nut` (captive nut pocket), `f[<id>].seat` (bearing shoulder) |
 
 `operation` on a profile feature is `new`, `add`, `cut` or `intersect`:
 
@@ -141,6 +148,12 @@ A profile feature names its caps `start` and `end`. For the `normal` and `revers
 A fillet or chamfer blends each named edge together with the edges tangent to it, as the kernel does. Every new face along that chain takes the name of the edge reference, so a reference to the top edge of a box with rounded corners rounds the whole rim. Two references whose edges lie on one chain are refused with `INVALID_INPUT`.
 
 A shell with no opened face would give no hollow, so `open` names one face at least. A shell's names stay on the outside of the part. Inward, the faces the shell leaves alone keep their names, and the face offset from a face named `n` is `f.inner[n]`. Outward, `n` moves to the face offset from it, and the original face, now inside, becomes `f.inner[n]`. The kernel cannot open a face that meets a kept face smoothly, as a rim rounded before the shell does. The rebuild then stops with `KERNEL_FAILED` and names both faces. Round such a rim after the shell.
+
+A pattern or a mirror copies what each listed feature added to or cut from its body, as that feature made it. It adds or cuts the copies in order: copy 1 of every listed feature, then copy 2, and so on. It copies extrudes, revolves, lofts, sweeps, holes, patterns and mirrors on its own body. A listed feature that intersects is refused. One that made the body with `new` is copied as an `add`. A listed pattern or mirror gives its copies, not the features it copied: to mirror a hole together with its pattern, list both.
+
+A `linear` pattern moves copy `i` along its direction by `i` times `spacing`. A `polar` pattern turns copy `i` about its axis by `i` steps. With `angle` at 360 deg, the step is 360 deg / `count`, so the instances spread evenly round the turn. Below 360 deg, the step is `angle` / (`count` − 1), so the first and the last instance lie `angle` apart. A `count` of 1 makes no copies.
+
+A hole is a cylinder drilled from its face into the part, against the face's outward normal. A `through` hole runs through the whole part.
 
 List entries that make faces carry ids: a hole's points, and a fillet's or chamfer's edge references. Names use these ids, never positions in a list. Deleting an entry therefore leaves the other names alone, and a reference to the deleted entry is `REF_NOT_FOUND`.
 
@@ -219,7 +232,7 @@ A reference resolves to the faces or edges that carry its name at that point in 
 
 - **None:** the rebuild stops at the feature with `REF_NOT_FOUND`. The error names the feature that deleted the faces, or says that no feature made them. A reference to a suppressed feature's names is `REF_NOT_FOUND` too.
 - **Several, when it expects one:** the rebuild stops with `REF_AMBIGUOUS` and the number of pieces.
-- **A position off its face:** every boss centre, hole centre and pattern copy must lie inside the face it is placed on. Otherwise the rebuild stops with `INVALID_INPUT` at the feature. The right face is not enough: after an upstream edit, a point can fall into a slot or an earlier hole. ACW-17 found this; see rule 7 in `spike/references/README.md`.
+- **A position off its face:** every boss centre, hole centre and pattern copy must lie inside the face it is placed on. Otherwise the rebuild stops with `INVALID_INPUT` at the feature. A copy is placed on whichever face of the body it lands on: a copied hole must start inside a planar face that faces the copy's way. The right face is not enough: after an upstream edit, a point can fall into a slot or an earlier hole. ACW-17 found this; see rule 7 in `spike/references/README.md`.
 
 Both start guided recovery (F-214). Nothing falls back to the nearest face (F-106).
 
