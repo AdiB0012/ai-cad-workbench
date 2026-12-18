@@ -1,0 +1,198 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e_foot",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              30.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "e_toe",
+          "line": {
+            "from_mm": [
+              30.0,
+              0.0
+            ],
+            "to_mm": [
+              30.0,
+              3.0
+            ]
+          }
+        },
+        {
+          "id": "e_foot_top",
+          "line": {
+            "from_mm": [
+              30.0,
+              3.0
+            ],
+            "to_mm": [
+              3.0,
+              3.0
+            ]
+          }
+        },
+        {
+          "id": "e_inner",
+          "line": {
+            "from_mm": [
+              3.0,
+              3.0
+            ],
+            "to_mm": [
+              3.0,
+              25.0
+            ]
+          }
+        },
+        {
+          "id": "e_top",
+          "line": {
+            "from_mm": [
+              3.0,
+              25.0
+            ],
+            "to_mm": [
+              0.0,
+              25.0
+            ]
+          }
+        },
+        {
+          "id": "e_outer",
+          "line": {
+            "from_mm": [
+              0.0,
+              25.0
+            ],
+            "to_mm": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "ccac83b63126f7f54ea68e9cfb96ba09833aaf07a18eaeeaebd225301167b96d",
+      "id": "profile",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "symmetric",
+      "distance_mm": 20.0,
+      "hash": "0ec9ed8aff1167e74dceca42be463fc345c3083f6bfd51840ef7d614157be4d4",
+      "id": "angle",
+      "operation": "new",
+      "profile": "profile",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "circle": {
+            "centre_mm": [
+              0.0,
+              -15.0
+            ],
+            "d_mm": 3.4
+          },
+          "id": "h"
+        }
+      ],
+      "hash": "ab35fbea398af4c3775e5f72c80efe18fabbf7e28e34fe1665e0203ae523d188",
+      "id": "hole_sketch",
+      "on": {
+        "expect": "one",
+        "face": "angle.side[e_outer]"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "reverse",
+      "distance_mm": 3.0,
+      "hash": "6df362f2337d6b97fd7b99bd0254270e7e9c68b859b3d56f7aa3bd0214dda7dc",
+      "id": "hole",
+      "operation": "cut",
+      "profile": "hole_sketch",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "r_base",
+          "line": {
+            "from_mm": [
+              3.0,
+              3.0
+            ],
+            "to_mm": [
+              20.0,
+              3.0
+            ]
+          }
+        },
+        {
+          "id": "r_slope",
+          "line": {
+            "from_mm": [
+              20.0,
+              3.0
+            ],
+            "to_mm": [
+              3.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "r_back",
+          "line": {
+            "from_mm": [
+              3.0,
+              20.0
+            ],
+            "to_mm": [
+              3.0,
+              3.0
+            ]
+          }
+        }
+      ],
+      "hash": "c01de03ae97e8fe7bb619751afe837d0cf7038f31b8f5be9e95fb1f3217cf0b8",
+      "id": "rib_sketch",
+      "on": {
+        "offset_mm": 5.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 2.0,
+      "hash": "449bf8d7bf7afcdaeec90c95c8ffeeadcca103157f32e31fd66d1ff4e6200159",
+      "id": "rib",
+      "operation": "add",
+      "profile": "rib_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "upright"
+}

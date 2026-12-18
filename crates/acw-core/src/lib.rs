@@ -10,6 +10,9 @@
 //! - [`expr`]: the expression language: parse, evaluate, list the names used.
 //! - [`params`]: a project's parameter set, evaluated in dependency order, and
 //!   the index of which features a parameter change rebuilds.
+//! - [`graph`]: a part's feature graph as the file holds it (Appendix B).
+//! - [`names`]: face names (Appendix B, section 5.1).
+//! - [`rebuild`]: the `rebuild_part` request, with every quantity resolved.
 //! - [`state`]: the project state in memory, and change sets with exact
 //!   inverses.
 //! - [`transaction`]: the one writer: the staged workspace, commits, and
@@ -17,7 +20,10 @@
 
 pub mod error;
 pub mod expr;
+pub mod graph;
+pub mod names;
 pub mod params;
+pub mod rebuild;
 pub mod state;
 pub mod transaction;
 pub mod units;

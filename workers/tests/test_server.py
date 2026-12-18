@@ -78,7 +78,7 @@ def test_unknown_methods_bad_json_and_notifications() -> None:
     out = io.BytesIO()
     server.serve(
         requests(
-            call(1, "rebuild_part"),
+            call(1, "export"),
             b"{not json",
             {"jsonrpc": "2.0", "method": "health"},  # a notification: no reply
             {"id": 4, "method": "health"},  # not JSON-RPC 2.0
@@ -93,6 +93,61 @@ def test_unknown_methods_bad_json_and_notifications() -> None:
     assert got[1]["error"]["code"] == server.PARSE_ERROR
     assert got[2]["error"]["code"] == server.INVALID_REQUEST
     assert got[3]["result"]["kernel"] == "ready"
+
+
+def ready_kernel() -> server.Kernel:
+    k = kernel("ready")
+    k._ready.set()
+    return k
+
+
+PLATE = {
+    "part": "plate",
+    "features": [
+        {"id": "s", "type": "sketch", "on": {"plane": "XY", "offset_mm": 0.0}, "entities": [
+            {"id": "a", "line": {"from_mm": [0, 0], "to_mm": [10, 0]}},
+            {"id": "b", "line": {"from_mm": [10, 0], "to_mm": [10, 5]}},
+            {"id": "c", "line": {"from_mm": [10, 5], "to_mm": [0, 5]}},
+            {"id": "d", "line": {"from_mm": [0, 5], "to_mm": [0, 0]}},
+        ]},
+        {"id": "plate", "type": "extrude", "profile": "s", "distance_mm": 2.0,
+         "direction": "normal", "operation": "new", "body": "main"},
+    ],
+}
+
+
+def test_rebuild_part_answers_with_the_bodies() -> None:
+    reply = server.rebuild(7, PLATE, ready_kernel())
+    assert reply["id"] == 7
+    body = reply["result"]["bodies"]["main"]
+    assert abs(body["volume_mm3"] - 100.0) < 1e-9
+    assert body["names"]["plate.side[a]"] == 1
+
+
+def test_a_stopped_rebuild_carries_the_code_feature_and_reference() -> None:
+    request = {"part": "plate", "features": [
+        *PLATE["features"],
+        {"id": "s2", "type": "sketch", "on": {"face": "plate.top"}, "entities": []},
+    ]}
+    error = server.rebuild(8, request, ready_kernel())["error"]
+    assert error["code"] == server.REBUILD_FAILED
+    assert error["data"] == {"code": "REF_NOT_FOUND", "feature": "s2", "reference": "plate.top",
+                             "message": "no feature made a face with this name"}
+
+
+def test_rebuild_part_needs_a_part_and_features() -> None:
+    for params in [None, [], {"part": "p"}, {"features": []}, {"part": 1, "features": []}]:
+        reply = server.rebuild(1, params, ready_kernel())
+        assert reply["error"]["code"] == server.INVALID_PARAMS, params
+
+
+def test_rebuild_part_on_a_failed_kernel_says_why() -> None:
+    k = kernel("failed", "ImportError: no OCP")
+    k._ready.set()
+    error = server.rebuild(1, PLATE, k)["error"]
+    assert error["code"] == server.REBUILD_FAILED
+    assert error["data"]["code"] == "KERNEL_FAILED"
+    assert "ImportError: no OCP" in error["data"]["message"]
 
 
 def test_a_broken_frame_stops_the_worker() -> None:
@@ -182,7 +237,7 @@ def test_native_writes_to_the_windows_output_handle_go_to_the_log() -> None:
     assert b"from native code" in done.stderr
 
 
-def test_the_real_worker_loads_the_kernel_and_stops_cleanly() -> None:
+def test_the_real_worker_loads_the_kernel_rebuilds_and_stops_cleanly() -> None:
     worker = subprocess.Popen(
         [sys.executable, "-m", "acw_geometry"],
         cwd=WORKERS,
@@ -207,6 +262,11 @@ def test_the_real_worker_loads_the_kernel_and_stops_cleanly() -> None:
             if state == "loading":
                 time.sleep(0.05)
         assert state == "ready", reply
+        frame.write(worker.stdin, {"jsonrpc": "2.0", "id": "r", "method": "rebuild_part",
+                                   "params": PLATE})
+        rebuilt = json.loads(frame.read_body(worker.stdout) or b"null")
+        assert rebuilt["id"] == "r"
+        assert rebuilt["result"]["bodies"]["main"]["faces"] == 6
         frame.write(worker.stdin, call(n + 1, "shutdown"))
         assert json.loads(frame.read_body(worker.stdout) or b"null")["result"] == {}
         assert worker.wait(timeout=30) == 0

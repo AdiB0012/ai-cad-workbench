@@ -1,0 +1,9 @@
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"plate","id":"i1","part":"base_plate","schema_version":1,"text":"The base plate the bracket stands on"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"pocket","id":"i2","part":"base_plate","schema_version":1,"text":"A shallow pocket for a magnet"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"slot","id":"i3","part":"base_plate","schema_version":1,"text":"A slot for adjusting the plate on its rail"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"boss","id":"i4","part":"base_plate","schema_version":1,"text":"A boss that carries the pivot"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"tab","id":"i5","part":"base_plate","schema_version":1,"text":"A side tab, switched off until the cable route is known"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"bore","id":"i6","part":"base_plate","schema_version":1,"text":"The pivot bore through boss and plate"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"angle","id":"u1","part":"upright","schema_version":1,"text":"An angle that holds the sensor"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"hole","id":"u2","part":"upright","schema_version":1,"text":"The sensor's screw hole"}
+{"at":"2026-12-18T00:00:00Z","author":"user","feature":"rib","id":"u3","part":"upright","schema_version":1,"text":"A rib that stiffens the angle"}

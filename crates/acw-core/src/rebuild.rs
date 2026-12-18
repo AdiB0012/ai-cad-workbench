@@ -1,0 +1,784 @@
+//! The `rebuild_part` request: a part's features with every quantity
+//! resolved to a number (architecture, "Worker API"; AD-04, NF-21).
+//!
+//! The worker never sees an expression or an alias. Lengths go out in
+//! millimetres under `<name>_mm`, as tool inputs name them (Appendix A,
+//! 2.1); face references go out as face names. Suppressed features are left
+//! out, so their names do not exist (F-107). Each feature carries the
+//! SHA-256 of its resolved inputs, which the worker's cache keys build on
+//! (AD-15).
+//!
+//! Before it resolves anything, the core checks the rules of Appendix B,
+//! section 6, that a rebuild depends on: ids, references, targets, bodies
+//! and aliases. A broken rule is an [`Error::Feature`] that names the
+//! feature and the field. Rule 6 (intent records) belongs to the project
+//! store, and the one-body rule to the commit check: a turn may make a
+//! helper body before the `boolean` that uses it up.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::error::Error;
+use crate::graph::{
+    BasePlane, Direction, Entity, Expect, Extrude, FaceRef, Feature, MAIN_BODY, Operation,
+    PartGraph, PlaneRef, Point, SCHEMA_VERSION, Sketch,
+};
+use crate::names::{FaceName, Role, Tail, is_identifier};
+use crate::params::Evaluation;
+use crate::units::Dimension;
+
+/// The `rebuild_part` parameters for `graph`, with `values` from the
+/// project's parameters.
+pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
+    let mut r = Resolver::new(graph, values)?;
+    let mut features = Vec::new();
+    for (at, feature) in graph.features.iter().enumerate() {
+        let common = feature.common();
+        if common.suppressed {
+            continue;
+        }
+        r.at = at;
+        let mut resolved = match feature {
+            Feature::Sketch(f) => r.sketch(f)?,
+            Feature::Extrude(f) => r.extrude(f)?,
+            other => {
+                return Err(r.error(
+                    common.id,
+                    "type",
+                    format!("{} features are not rebuilt yet (F-101)", other.type_name()),
+                ));
+            }
+        };
+        let hash = hash(&resolved);
+        if let Value::Object(map) = &mut resolved {
+            map.insert("hash".into(), Value::String(hash));
+        }
+        features.push(resolved);
+    }
+    Ok(json!({ "part": graph.part, "features": features }))
+}
+
+/// The SHA-256 of a resolved feature, as lowercase hex, over its JSON with
+/// keys in sorted order. The order is fixed here, not left to `serde_json`:
+/// its maps would keep insertion order if any crate in a build turned on its
+/// `preserve_order` feature, and cache keys build on this hash (AD-15).
+fn hash(feature: &Value) -> String {
+    let mut text = String::new();
+    canonical(feature, &mut text);
+    let digest = Sha256::digest(text.as_bytes());
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        // Writing to a String cannot fail.
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn canonical(value: &Value, out: &mut String) {
+    match value {
+        Value::Object(map) => {
+            let sorted: BTreeMap<&String, &Value> = map.iter().collect();
+            out.push('{');
+            for (i, (key, item)) in sorted.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&Value::String(key.clone()).to_string());
+                out.push(':');
+                canonical(item, out);
+            }
+            out.push('}');
+        }
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                canonical(item, out);
+            }
+            out.push(']');
+        }
+        other => out.push_str(&other.to_string()),
+    }
+}
+
+struct Resolver<'g> {
+    graph: &'g PartGraph,
+    values: &'g Evaluation,
+    /// Every feature by id, with its place in the list.
+    index: BTreeMap<&'g str, (usize, &'g Feature)>,
+    /// The place of the feature being resolved.
+    at: usize,
+    /// Bodies made so far.
+    made: BTreeSet<&'g str>,
+}
+
+impl<'g> Resolver<'g> {
+    fn new(graph: &'g PartGraph, values: &'g Evaluation) -> Result<Self, Error> {
+        if graph.schema_version != SCHEMA_VERSION {
+            return Err(Error::BadPart {
+                id: graph.part.clone(),
+                reason: "the file is not schema_version 1",
+            });
+        }
+        let mut r = Self {
+            graph,
+            values,
+            index: BTreeMap::new(),
+            at: 0,
+            made: BTreeSet::new(),
+        };
+        // Rule 1: ids are identifiers and unique.
+        let mut bodies = BTreeSet::new();
+        for (i, body) in graph.bodies.iter().enumerate() {
+            let field = format!("bodies[{i}]");
+            if !is_identifier(body) {
+                return Err(r.error("", &field, format!("{body:?} is not an id")));
+            }
+            if !bodies.insert(body.as_str()) {
+                return Err(r.error("", &field, format!("body {body:?} is listed twice")));
+            }
+        }
+        for (at, feature) in graph.features.iter().enumerate() {
+            let id = feature.common().id;
+            if !is_identifier(id) {
+                return Err(r.error(id, "id", "a feature id matches [a-z][a-z0-9_]*"));
+            }
+            if r.index.insert(id, (at, feature)).is_some() {
+                return Err(r.error(id, "id", "another feature has this id"));
+            }
+        }
+        // Rule 5: an alias points at a face name that some feature makes.
+        for (alias, target) in &graph.aliases {
+            let field = format!("aliases.{alias}");
+            if !is_identifier(alias) {
+                return Err(r.error("", &field, "an alias matches [a-z][a-z0-9_]*"));
+            }
+            if graph.aliases.contains_key(target) {
+                return Err(r.error(
+                    "",
+                    &field,
+                    format!("{target:?} is another alias; an alias points at a face name"),
+                ));
+            }
+            let name = FaceName::parse(target).map_err(|m| r.error("", &field, m))?;
+            if !r.index.contains_key(name.feature.as_str()) {
+                return Err(r.error(
+                    "",
+                    &field,
+                    format!("{target:?}: no feature {:?} in this part", name.feature),
+                ));
+            }
+            r.makes(&name)
+                .map_err(|m| r.error("", &field, format!("{target:?}: {m}")))?;
+        }
+        Ok(r)
+    }
+
+    fn error(&self, feature: &str, field: &str, message: impl Into<String>) -> Error {
+        Error::Feature {
+            part: self.graph.part.clone(),
+            feature: feature.to_owned(),
+            field: field.to_owned(),
+            message: message.into(),
+        }
+    }
+
+    fn quantity(
+        &self,
+        feature: &str,
+        field: &str,
+        source: &str,
+        dim: Dimension,
+    ) -> Result<f64, Error> {
+        self.values
+            .resolve(source, dim)
+            .map_err(|err| self.error(feature, field, format!("{source:?}: {err}")))
+    }
+
+    fn positive(&self, feature: &str, field: &str, source: &str) -> Result<f64, Error> {
+        let value = self.quantity(feature, field, source, Dimension::LENGTH)?;
+        if value > 0.0 {
+            Ok(value)
+        } else {
+            Err(self.error(
+                feature,
+                field,
+                format!("{source:?} is {value} mm; it must be above zero"),
+            ))
+        }
+    }
+
+    fn point(&self, feature: &str, field: &str, point: &Point) -> Result<Value, Error> {
+        let x = self.quantity(
+            feature,
+            &format!("{field}[0]"),
+            &point[0],
+            Dimension::LENGTH,
+        )?;
+        let y = self.quantity(
+            feature,
+            &format!("{field}[1]"),
+            &point[1],
+            Dimension::LENGTH,
+        )?;
+        Ok(json!([x, y]))
+    }
+
+    /// An earlier feature by id (rules 2 and 3).
+    fn earlier(&self, id: &str, field: &str, target: &str) -> Result<&'g Feature, Error> {
+        match self.index.get(target) {
+            Some(&(at, feature)) if at < self.at => Ok(feature),
+            Some(_) => Err(self.error(
+                id,
+                field,
+                format!("feature {target:?} comes later; only an earlier feature can be named"),
+            )),
+            None => Err(self.error(id, field, format!("no feature {target:?} in this part"))),
+        }
+    }
+
+    /// Whether the feature `name` starts with makes a face of that name
+    /// (Appendix B, section 4.3). Types that are not rebuilt yet are
+    /// checked when they are.
+    fn makes(&self, name: &FaceName) -> Result<(), String> {
+        let Some(&(_, feature)) = self.index.get(name.feature.as_str()) else {
+            return Err(format!("no feature {:?} in this part", name.feature));
+        };
+        match feature {
+            Feature::Sketch(_) => Err(format!(
+                "{:?} is a sketch, which makes no faces; the feature made from it does",
+                name.feature
+            )),
+            Feature::Extrude(f) => {
+                let roles = "an extrude makes start, end and side[<entity>]";
+                let role = match (&name.key, &name.tail) {
+                    (None, Tail::Role(role)) => role,
+                    _ => return Err(roles.into()),
+                };
+                match role {
+                    Role::Start | Role::End => Ok(()),
+                    Role::Side(entity) => {
+                        let Some(&(_, Feature::Sketch(sketch))) =
+                            self.index.get(f.profile.as_str())
+                        else {
+                            return Err(format!("its profile {:?} is not a sketch", f.profile));
+                        };
+                        let makes_side = sketch
+                            .entities
+                            .iter()
+                            .any(|e| e.id() == entity && !matches!(e, Entity::Point(_)));
+                        if makes_side {
+                            Ok(())
+                        } else {
+                            Err(format!(
+                                "sketch {:?} has no line, arc or circle {entity:?}",
+                                f.profile
+                            ))
+                        }
+                    }
+                    _ => Err(roles.into()),
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// A face reference as the worker gets it: any alias replaced, and the
+    /// name checked against what earlier features make (rule 2).
+    fn face(&self, id: &str, field: &str, face: &FaceRef) -> Result<Value, Error> {
+        let text = self.graph.aliases.get(&face.face).unwrap_or(&face.face);
+        let name = FaceName::parse(text).map_err(|m| {
+            if is_identifier(&face.face) {
+                self.error(
+                    id,
+                    field,
+                    format!("{:?} is neither an alias nor a face name", face.face),
+                )
+            } else {
+                self.error(id, field, m)
+            }
+        })?;
+        let feature = self.earlier(id, field, &name.feature)?;
+        if feature.common().suppressed {
+            return Err(Error::Reference {
+                part: self.graph.part.clone(),
+                feature: id.to_owned(),
+                field: field.to_owned(),
+                reference: face.face.clone(),
+                message: format!(
+                    "feature {:?} is suppressed, so its faces do not exist (F-107)",
+                    name.feature
+                ),
+            });
+        }
+        self.makes(&name)
+            .map_err(|m| self.error(id, field, format!("{text:?}: {m}")))?;
+        let expect = match face.expect.unwrap_or_default() {
+            Expect::One => "one",
+            Expect::All => "all",
+        };
+        Ok(json!({ "face": text, "expect": expect }))
+    }
+
+    /// The body a feature works on: listed in `bodies`, and made earlier
+    /// unless the feature makes it (rule 4).
+    fn body(&mut self, id: &str, body: &'g str, makes: bool) -> Result<(), Error> {
+        if !self.graph.bodies.iter().any(|b| b == body) {
+            return Err(self.error(id, "body", format!("{body:?} is not in the part's bodies")));
+        }
+        match (makes, self.made.contains(body)) {
+            (true, true) => Err(self.error(
+                id,
+                "operation",
+                format!("body {body:?} exists already; `new` makes a body once"),
+            )),
+            (false, false) => {
+                Err(self.error(id, "body", format!("no earlier feature made body {body:?}")))
+            }
+            (true, false) => {
+                self.made.insert(body);
+                Ok(())
+            }
+            (false, true) => Ok(()),
+        }
+    }
+
+    fn sketch(&mut self, f: &'g Sketch) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        if !f.constraints.is_empty() {
+            return Err(self.error(id, "constraints", "sketch constraints come with F-108 (R2)"));
+        }
+        let body = f.body.as_deref().unwrap_or(MAIN_BODY);
+        let on = match &f.on {
+            PlaneRef::Base(base) => {
+                if !self.graph.bodies.iter().any(|b| b == body) {
+                    return Err(self.error(
+                        id,
+                        "body",
+                        format!("{body:?} is not in the part's bodies"),
+                    ));
+                }
+                let offset = match &base.offset {
+                    Some(source) => self.quantity(id, "on.offset", source, Dimension::LENGTH)?,
+                    None => 0.0,
+                };
+                let plane = match base.plane {
+                    BasePlane::Xy => "XY",
+                    BasePlane::Xz => "XZ",
+                    BasePlane::Yz => "YZ",
+                };
+                json!({ "plane": plane, "offset_mm": offset })
+            }
+            PlaneRef::Face(face) => {
+                // A sketch on a face reads that body's faces. The reference
+                // is checked first: it says more when its feature is gone.
+                let on = self.face(id, "on.face", face)?;
+                self.body(id, body, false)?;
+                on
+            }
+        };
+        let mut ids = BTreeSet::new();
+        let mut entities = Vec::new();
+        for (i, entity) in f.entities.iter().enumerate() {
+            let field = format!("entities[{i}]");
+            if !is_identifier(entity.id()) {
+                return Err(self.error(
+                    id,
+                    &format!("{field}.id"),
+                    "an entity id matches [a-z][a-z0-9_]*",
+                ));
+            }
+            if !ids.insert(entity.id()) {
+                return Err(self.error(
+                    id,
+                    &format!("{field}.id"),
+                    format!("another entity has id {:?}", entity.id()),
+                ));
+            }
+            entities.push(match entity {
+                Entity::Line(e) => json!({ "id": e.id, "line": {
+                    "from_mm": self.point(id, &format!("{field}.line.from"), &e.line.from)?,
+                    "to_mm": self.point(id, &format!("{field}.line.to"), &e.line.to)?,
+                }}),
+                Entity::Arc(e) => json!({ "id": e.id, "arc": {
+                    "from_mm": self.point(id, &format!("{field}.arc.from"), &e.arc.from)?,
+                    "through_mm": self.point(id, &format!("{field}.arc.through"), &e.arc.through)?,
+                    "to_mm": self.point(id, &format!("{field}.arc.to"), &e.arc.to)?,
+                }}),
+                Entity::Circle(e) => json!({ "id": e.id, "circle": {
+                    "centre_mm": self.point(id, &format!("{field}.circle.centre"), &e.circle.centre)?,
+                    "d_mm": self.positive(id, &format!("{field}.circle.d"), &e.circle.d)?,
+                }}),
+                Entity::Point(e) => json!({ "id": e.id, "point": {
+                    "at_mm": self.point(id, &format!("{field}.point.at"), &e.point.at)?,
+                }}),
+            });
+        }
+        if entities.is_empty() {
+            return Err(self.error(id, "entities", "a sketch needs at least one entity"));
+        }
+        Ok(json!({
+            "id": id, "type": "sketch", "body": body, "on": on, "entities": entities,
+        }))
+    }
+
+    fn extrude(&mut self, f: &'g Extrude) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        match self.earlier(id, "profile", &f.profile)? {
+            Feature::Sketch(s) if s.suppressed => {
+                return Err(self.error(
+                    id,
+                    "profile",
+                    format!("sketch {:?} is suppressed", f.profile),
+                ));
+            }
+            Feature::Sketch(_) => {}
+            other => {
+                return Err(self.error(
+                    id,
+                    "profile",
+                    format!(
+                        "{:?} is a {} feature, not a sketch",
+                        f.profile,
+                        other.type_name()
+                    ),
+                ));
+            }
+        }
+        let distance = self.positive(id, "distance", &f.distance)?;
+        let body = f.body.as_deref().unwrap_or(MAIN_BODY);
+        self.body(id, body, f.operation == Operation::New)?;
+        let direction = match f.direction.unwrap_or_default() {
+            Direction::Normal => "normal",
+            Direction::Reverse => "reverse",
+            Direction::Symmetric => "symmetric",
+        };
+        let operation = match f.operation {
+            Operation::New => "new",
+            Operation::Add => "add",
+            Operation::Cut => "cut",
+            Operation::Intersect => "intersect",
+        };
+        Ok(json!({
+            "id": id, "type": "extrude", "body": body, "profile": f.profile,
+            "distance_mm": distance, "direction": direction, "operation": operation,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::params::ParameterSet;
+
+    fn values(pairs: &[(&str, &str)]) -> Evaluation {
+        let mut set = ParameterSet::new();
+        for (name, source) in pairs {
+            set.set(name, source).unwrap();
+        }
+        set.evaluate()
+    }
+
+    fn ok() -> Evaluation {
+        values(&[("w", "40 mm"), ("t", "3 mm")])
+    }
+
+    fn graph(features: Value) -> PartGraph {
+        serde_json::from_value(json!({
+            "schema_version": 1, "part": "plate", "bodies": ["main"],
+            "aliases": { "top": "plate.end" }, "features": features,
+        }))
+        .unwrap()
+    }
+
+    fn rect() -> Value {
+        json!([
+            { "id": "a", "line": { "from": ["-w / 2", "0 mm"], "to": ["w / 2", "0 mm"] } },
+            { "id": "b", "line": { "from": ["w / 2", "0 mm"], "to": ["w / 2", "1 cm"] } },
+            { "id": "c", "line": { "from": ["w / 2", "1 cm"], "to": ["-w / 2", "1 cm"] } },
+            { "id": "d", "line": { "from": ["-w / 2", "1 cm"], "to": ["-w / 2", "0 mm"] } },
+            { "id": "mid", "point": { "at": ["0 mm", "5 mm"] } },
+        ])
+    }
+
+    fn plate() -> Vec<Value> {
+        vec![
+            json!({ "type": "sketch", "id": "s", "intent": "i-1", "on": { "plane": "XY" },
+                    "entities": rect() }),
+            json!({ "type": "extrude", "id": "plate", "intent": "i-1", "profile": "s",
+                    "distance": "t * 2", "operation": "new" }),
+        ]
+    }
+
+    fn on_face(face: &str) -> Value {
+        json!({ "type": "sketch", "id": "s2", "intent": "i-2", "on": { "face": face },
+                "entities": [{ "id": "h", "circle": { "centre": ["0 mm", "5 mm"], "d": "3 mm" } }] })
+    }
+
+    fn with(mut features: Vec<Value>, more: Value) -> Value {
+        features.push(more);
+        Value::Array(features)
+    }
+
+    fn feature_error(err: Error) -> (String, String, String) {
+        match err {
+            Error::Feature {
+                feature,
+                field,
+                message,
+                ..
+            } => (feature, field, message),
+            other => panic!("not a feature error: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn quantities_resolve_to_millimetres_and_aliases_to_names() {
+        let out = request(&graph(with(plate(), on_face("top"))), &ok()).unwrap();
+        let f = out["features"].as_array().unwrap();
+        assert_eq!(out["part"], "plate");
+        assert_eq!(f[0]["on"], json!({ "plane": "XY", "offset_mm": 0.0 }));
+        assert_eq!(f[0]["entities"][1]["line"]["to_mm"], json!([20.0, 10.0]));
+        assert_eq!(f[0]["entities"][4]["point"]["at_mm"], json!([0.0, 5.0]));
+        assert_eq!(f[1]["distance_mm"], json!(6.0));
+        assert_eq!(f[1]["direction"], "normal");
+        assert_eq!(f[1]["body"], "main");
+        assert_eq!(f[2]["on"], json!({ "face": "plate.end", "expect": "one" }));
+        assert_eq!(f[2]["entities"][0]["circle"]["d_mm"], json!(3.0));
+        for feature in f {
+            assert_eq!(feature["hash"].as_str().unwrap().len(), 64);
+        }
+    }
+
+    #[test]
+    fn the_hash_follows_the_resolved_inputs_only() {
+        let g = graph(Value::Array(plate()));
+        let a = request(&g, &ok()).unwrap();
+        let b = request(&g, &values(&[("w", "4 cm"), ("t", "3 mm")])).unwrap();
+        let c = request(&g, &values(&[("w", "40 mm"), ("t", "4 mm")])).unwrap();
+        assert_eq!(a, b, "the same numbers give the same request");
+        assert_eq!(a["features"][0]["hash"], c["features"][0]["hash"]);
+        assert_ne!(a["features"][1]["hash"], c["features"][1]["hash"]);
+    }
+
+    #[test]
+    fn the_hash_does_not_depend_on_key_order() {
+        let mut one = String::new();
+        let mut two = String::new();
+        canonical(
+            &json!({ "b": 1, "a": { "y": [1, 2], "x": "é\"" } }),
+            &mut one,
+        );
+        let mut map = serde_json::Map::new();
+        map.insert("a".into(), json!({ "x": "é\"", "y": [1, 2] }));
+        map.insert("b".into(), json!(1));
+        canonical(&Value::Object(map), &mut two);
+        assert_eq!(one, r#"{"a":{"x":"é\"","y":[1,2]},"b":1}"#);
+        assert_eq!(one, two);
+        // A known value, so the hash never changes by accident: cache keys
+        // build on it (AD-15).
+        assert_eq!(
+            hash(&json!({ "id": "s" })),
+            "051a6c0a8d23956e504f9dbad1d78c7d8c346d0ec1f238bddc14365b6eb99876"
+        );
+    }
+
+    #[test]
+    fn a_suppressed_feature_is_left_out() {
+        let mut features = plate();
+        features[1]["suppressed"] = json!(true);
+        let out = request(&graph(Value::Array(features.clone())), &ok()).unwrap();
+        assert_eq!(out["features"].as_array().unwrap().len(), 1);
+
+        // A reference to its faces is REF_NOT_FOUND (Appendix B, 5.4).
+        let err = request(&graph(with(features.clone(), on_face("plate.end"))), &ok());
+        match err {
+            Err(Error::Reference {
+                feature,
+                field,
+                reference,
+                message,
+                ..
+            }) => {
+                assert_eq!((feature.as_str(), field.as_str()), ("s2", "on.face"));
+                assert_eq!(reference, "plate.end");
+                assert!(message.contains("\"plate\" is suppressed"), "{message}");
+            }
+            other => panic!("{other:?}"),
+        }
+
+        features[1]["suppressed"] = json!(false);
+        features[0]["suppressed"] = json!(true);
+        let err = request(&graph(Value::Array(features)), &ok()).unwrap_err();
+        assert_eq!(
+            feature_error(err),
+            (
+                "plate".into(),
+                "profile".into(),
+                "sketch \"s\" is suppressed".into()
+            )
+        );
+    }
+
+    #[test]
+    fn inputs_that_cannot_be_rebuilt_name_the_feature_and_field() {
+        let cases: Vec<(Value, (&str, &str, &str))> = vec![
+            (
+                json!({ "distance": "5 deg" }),
+                ("plate", "distance", "this needs a length"),
+            ),
+            (
+                json!({ "distance": "t - 3 mm" }),
+                ("plate", "distance", "above zero"),
+            ),
+            (
+                json!({ "distance": "nope" }),
+                ("plate", "distance", "no parameter named"),
+            ),
+            (
+                json!({ "profile": "plate" }),
+                ("plate", "profile", "comes later"),
+            ),
+            (
+                json!({ "profile": "nothing" }),
+                ("plate", "profile", "no feature \"nothing\""),
+            ),
+            (
+                json!({ "operation": "add" }),
+                ("plate", "body", "no earlier feature made body"),
+            ),
+            (
+                json!({ "body": "cutter" }),
+                ("plate", "body", "not in the part's bodies"),
+            ),
+        ];
+        for (patch, (feature, field, says)) in cases {
+            let mut features = plate();
+            for (k, v) in patch.as_object().unwrap() {
+                features[1][k] = v.clone();
+            }
+            let err = request(&graph(Value::Array(features)), &ok()).unwrap_err();
+            let (f, fl, msg) = feature_error(err);
+            assert_eq!((f.as_str(), fl.as_str()), (feature, field), "{msg}");
+            assert!(msg.contains(says), "{msg:?} lacks {says:?}");
+        }
+    }
+
+    #[test]
+    fn face_references_name_faces_an_earlier_feature_makes() {
+        for face in ["plate.start", "plate.end", "plate.side[c]", "top"] {
+            request(&graph(with(plate(), on_face(face))), &ok()).unwrap();
+        }
+        for (face, says) in [
+            ("roof", "neither an alias nor a face name"),
+            ("plate.", "expected a role"),
+            ("ghost.end", "no feature \"ghost\""),
+            ("s2.end", "comes later"),
+            ("s.end", "a sketch, which makes no faces"),
+            ("plate.wall", "an extrude makes start, end and side"),
+            ("plate[1].end", "an extrude makes start, end and side"),
+            ("plate.side[mid]", "no line, arc or circle \"mid\""),
+            ("plate.side[z]", "no line, arc or circle \"z\""),
+        ] {
+            let err = request(&graph(with(plate(), on_face(face))), &ok()).unwrap_err();
+            let (feature, field, msg) = feature_error(err);
+            assert_eq!(
+                (feature.as_str(), field.as_str()),
+                ("s2", "on.face"),
+                "{face}"
+            );
+            assert!(msg.contains(says), "{face}: {msg:?} lacks {says:?}");
+        }
+    }
+
+    #[test]
+    fn graph_rules_are_checked_first() {
+        let fails = |g: PartGraph| feature_error(request(&g, &ok()).unwrap_err());
+
+        let mut features = plate();
+        features.push(features[1].clone());
+        let (_, field, msg) = fails(graph(Value::Array(features)));
+        assert_eq!(field, "id");
+        assert!(msg.contains("another feature has this id"));
+
+        let mut features = plate();
+        features[1]["id"] = json!("Plate");
+        assert_eq!(fails(graph(Value::Array(features))).1, "id");
+
+        let (_, field, msg) = fails(graph(with(
+            plate(),
+            json!({ "type": "extrude", "id": "again", "intent": "i-1", "profile": "s",
+                    "distance": "1 mm", "operation": "new" }),
+        )));
+        assert_eq!(field, "operation");
+        assert!(msg.contains("exists already"));
+
+        for (alias, target, says) in [
+            ("roof", "top", "another alias"),
+            ("roof", "plate.wall", "an extrude makes"),
+            ("roof", "ghost.end", "no feature \"ghost\""),
+            ("roof", "plate", "not a face name"),
+            ("Roof", "plate.end", "an alias matches"),
+        ] {
+            let mut g = graph(Value::Array(plate()));
+            g.aliases.insert(alias.into(), target.into());
+            let (feature, field, msg) = fails(g);
+            assert_eq!(
+                (feature.as_str(), field.as_str()),
+                ("", format!("aliases.{alias}").as_str())
+            );
+            assert!(msg.contains(says), "{target}: {msg:?}");
+        }
+
+        let mut g = graph(Value::Array(plate()));
+        g.bodies.push("main".into());
+        assert_eq!(fails(g).1, "bodies[1]");
+
+        let mut features = plate();
+        features[0]["entities"][1]["id"] = json!("a");
+        assert_eq!(fails(graph(Value::Array(features))).1, "entities[1].id");
+    }
+
+    #[test]
+    fn types_not_rebuilt_yet_are_refused_by_name() {
+        let features = with(
+            plate(),
+            json!({ "type": "fillet", "id": "round", "intent": "i-1",
+                    "edges": [{ "id": "e", "edge": ["plate.end", "plate.side[a]"] }], "radius": "1 mm" }),
+        );
+        let err = request(&graph(features), &ok()).unwrap_err();
+        let (feature, field, msg) = feature_error(err);
+        assert_eq!((feature.as_str(), field.as_str()), ("round", "type"));
+        assert!(msg.contains("fillet features are not rebuilt yet"));
+    }
+
+    #[test]
+    fn errors_print_their_place() {
+        let err =
+            feature_error(request(&graph(with(plate(), on_face("ghost.end"))), &ok()).unwrap_err());
+        let shown = Error::Feature {
+            part: "plate".into(),
+            feature: err.0,
+            field: err.1,
+            message: err.2,
+        }
+        .to_string();
+        assert_eq!(
+            shown,
+            "part \"plate\", feature \"s2\", on.face: no feature \"ghost\" in this part"
+        );
+        let shown = Error::Feature {
+            part: "plate".into(),
+            feature: String::new(),
+            field: "aliases.top".into(),
+            message: "m".into(),
+        }
+        .to_string();
+        assert_eq!(shown, "part \"plate\", aliases.top: m");
+    }
+}

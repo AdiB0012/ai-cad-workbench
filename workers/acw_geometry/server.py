@@ -1,4 +1,4 @@
-"""The worker's message loop: `health` and `shutdown` (Worker API).
+"""The worker's message loop: `rebuild_part`, `health` and `shutdown` (Worker API).
 
 The protocol has the pipe to itself. At start the worker keeps a private copy
 of standard output for messages and points file descriptor 1, and on Windows
@@ -7,8 +7,8 @@ supervisor sends to the worker's log file. A `print` in
 Python or in the kernel's C++ code then lands in the log and can never
 corrupt a reply.
 
-`rebuild_part`, `preview_change`, `query`, `check` and `export` follow with
-the feature replay (ACW-24 and later); until then they answer "method not
+`rebuild_part` waits until the kernel has loaded. `preview_change`,
+`query`, `check` and `export` follow; until then they answer "method not
 found".
 """
 
@@ -29,6 +29,10 @@ from acw_geometry import __version__, frame
 PARSE_ERROR = -32700
 INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
+INVALID_PARAMS = -32602
+# A rebuild that stopped: `data` holds the tool error code, the feature and
+# the reference (F-214).
+REBUILD_FAILED = -32000
 
 # Windows' STD_OUTPUT_HANDLE, (DWORD)-11.
 STD_OUTPUT_HANDLE = 0xFFFFFFF5
@@ -104,9 +108,35 @@ def health(kernel: Kernel) -> dict[str, Any]:
     return result
 
 
-def error(id_: Any, code: int, message: str) -> dict[str, Any]:
+def error(id_: Any, code: int, message: str, data: Any = None) -> dict[str, Any]:
     """A JSON-RPC error reply."""
-    return {"jsonrpc": "2.0", "id": id_, "error": {"code": code, "message": message}}
+    body: dict[str, Any] = {"code": code, "message": message}
+    if data is not None:
+        body["data"] = data
+    return {"jsonrpc": "2.0", "id": id_, "error": body}
+
+
+def rebuild(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
+    """The reply to `rebuild_part`: the result, or the error that stopped it."""
+    if not isinstance(params, dict) or not isinstance(params.get("part"), str) \
+            or not isinstance(params.get("features"), list):
+        return error(id_, INVALID_PARAMS, "rebuild_part takes a part id and a feature list")
+    kernel.wait()
+    state, reason = kernel.status()
+    if state != "ready":
+        data = {"code": "KERNEL_FAILED", "feature": None, "message": f"the kernel did not load: {reason}"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+    from acw_geometry.errors import RebuildError  # noqa: PLC0415 - after the kernel
+    from acw_geometry.rebuild import rebuild_part  # noqa: PLC0415 - after the kernel
+
+    try:
+        return {"jsonrpc": "2.0", "id": id_, "result": rebuild_part(params)}
+    except RebuildError as err:
+        return error(id_, REBUILD_FAILED, str(err), err.data())
+    except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
+        data = {"code": "KERNEL_FAILED", "feature": None,
+                "message": f"the worker failed: {type(err).__name__}: {err}"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
 
 
 def serve(inp: BinaryIO, out: BinaryIO, kernel: Kernel) -> int:
@@ -134,6 +164,8 @@ def serve(inp: BinaryIO, out: BinaryIO, kernel: Kernel) -> int:
         id_, method = message["id"], message["method"]
         if method == "health":
             frame.write(out, {"jsonrpc": "2.0", "id": id_, "result": health(kernel)})
+        elif method == "rebuild_part":
+            frame.write(out, rebuild(id_, message.get("params"), kernel))
         elif method == "shutdown":
             frame.write(out, {"jsonrpc": "2.0", "id": id_, "result": {}})
             return 0

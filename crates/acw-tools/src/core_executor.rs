@@ -282,7 +282,81 @@ pub fn from_core(err: acw_core::Error) -> ToolError {
             ErrorCode::Denied
         }
         E::NothingToUndo | E::NothingToRedo | E::Journal { .. } => ErrorCode::Denied,
+        E::Reference { .. } => ErrorCode::RefNotFound,
         _ => ErrorCode::InvalidInput,
     };
-    ToolError::new(code, err.to_string())
+    let message = err.to_string();
+    // F-214: a feature's error names the part, the feature, the field and
+    // the reference, so recovery can point at them.
+    let (part, feature, field, reference) = match err {
+        E::Feature {
+            part,
+            feature,
+            field,
+            ..
+        } => (part, feature, field, String::new()),
+        E::Reference {
+            part,
+            feature,
+            field,
+            reference,
+            ..
+        } => (part, feature, field, reference),
+        _ => return ToolError::new(code, message),
+    };
+    let mut out = ToolError::new(code, message).in_part(part);
+    if !feature.is_empty() {
+        out = out.at_feature(feature);
+    }
+    if !reference.is_empty() {
+        out = out.at_reference(reference);
+    }
+    if !field.is_empty() {
+        out.field = Some(field);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_feature_error_names_its_place() {
+        let err = from_core(acw_core::Error::Feature {
+            part: "plate".into(),
+            feature: "pocket".into(),
+            field: "distance".into(),
+            message: "it must be above zero".into(),
+        });
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert_eq!(err.part.as_deref(), Some("plate"));
+        assert_eq!(err.feature.as_deref(), Some("pocket"));
+        assert_eq!(err.field.as_deref(), Some("distance"));
+        assert_eq!(err.reference, None);
+
+        let err = from_core(acw_core::Error::Feature {
+            part: "plate".into(),
+            feature: String::new(),
+            field: "aliases.top".into(),
+            message: "m".into(),
+        });
+        assert_eq!(err.feature, None);
+        assert_eq!(err.field.as_deref(), Some("aliases.top"));
+    }
+
+    #[test]
+    fn a_reference_to_a_suppressed_feature_is_not_found() {
+        let err = from_core(acw_core::Error::Reference {
+            part: "plate".into(),
+            feature: "s2".into(),
+            field: "on.face".into(),
+            reference: "top".into(),
+            message: "feature \"plate\" is suppressed".into(),
+        });
+        assert_eq!(err.code, ErrorCode::RefNotFound);
+        assert_eq!(err.reference.as_deref(), Some("top"));
+        assert_eq!(err.feature.as_deref(), Some("s2"));
+        assert!(err.message.contains("suppressed"), "{}", err.message);
+    }
 }

@@ -1,0 +1,196 @@
+{
+  "aliases": {
+    "outer": "angle.side[e_outer]"
+  },
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e_foot",
+          "line": {
+            "from": [
+              "0 mm",
+              "0 mm"
+            ],
+            "to": [
+              "30 mm",
+              "0 mm"
+            ]
+          }
+        },
+        {
+          "id": "e_toe",
+          "line": {
+            "from": [
+              "30 mm",
+              "0 mm"
+            ],
+            "to": [
+              "30 mm",
+              "wall_t"
+            ]
+          }
+        },
+        {
+          "id": "e_foot_top",
+          "line": {
+            "from": [
+              "30 mm",
+              "wall_t"
+            ],
+            "to": [
+              "wall_t",
+              "wall_t"
+            ]
+          }
+        },
+        {
+          "id": "e_inner",
+          "line": {
+            "from": [
+              "wall_t",
+              "wall_t"
+            ],
+            "to": [
+              "wall_t",
+              "upright_h"
+            ]
+          }
+        },
+        {
+          "id": "e_top",
+          "line": {
+            "from": [
+              "wall_t",
+              "upright_h"
+            ],
+            "to": [
+              "0 mm",
+              "upright_h"
+            ]
+          }
+        },
+        {
+          "id": "e_outer",
+          "line": {
+            "from": [
+              "0 mm",
+              "upright_h"
+            ],
+            "to": [
+              "0 mm",
+              "0 mm"
+            ]
+          }
+        }
+      ],
+      "id": "profile",
+      "intent": "u1",
+      "on": {
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "direction": "symmetric",
+      "distance": "20 mm",
+      "id": "angle",
+      "intent": "u1",
+      "operation": "new",
+      "profile": "profile",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "circle": {
+            "centre": [
+              "0 mm",
+              "-upright_h * 0.6"
+            ],
+            "d": "hole_d"
+          },
+          "id": "h"
+        }
+      ],
+      "id": "hole_sketch",
+      "intent": "u2",
+      "on": {
+        "face": "outer"
+      },
+      "type": "sketch"
+    },
+    {
+      "direction": "reverse",
+      "distance": "wall_t",
+      "id": "hole",
+      "intent": "u2",
+      "operation": "cut",
+      "profile": "hole_sketch",
+      "type": "extrude"
+    },
+    {
+      "entities": [
+        {
+          "id": "r_base",
+          "line": {
+            "from": [
+              "wall_t",
+              "wall_t"
+            ],
+            "to": [
+              "20 mm",
+              "wall_t"
+            ]
+          }
+        },
+        {
+          "id": "r_slope",
+          "line": {
+            "from": [
+              "20 mm",
+              "wall_t"
+            ],
+            "to": [
+              "wall_t",
+              "20 mm"
+            ]
+          }
+        },
+        {
+          "id": "r_back",
+          "line": {
+            "from": [
+              "wall_t",
+              "20 mm"
+            ],
+            "to": [
+              "wall_t",
+              "wall_t"
+            ]
+          }
+        }
+      ],
+      "id": "rib_sketch",
+      "intent": "u3",
+      "on": {
+        "offset": "5 mm",
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "rib_t",
+      "id": "rib",
+      "intent": "u3",
+      "operation": "add",
+      "profile": "rib_sketch",
+      "type": "extrude"
+    }
+  ],
+  "part": "upright",
+  "schema_version": 1
+}
