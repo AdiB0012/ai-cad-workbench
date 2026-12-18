@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createMockCore } from './core/mock';
+import { createMockCore, defaultModels } from './core/mock';
 import type { CommandName, Core, Patch, Slices, Snapshot } from './core/types';
 import { CoreState } from './core-state.svelte';
 
@@ -14,6 +14,7 @@ const EMPTY: Slices = {
   chat: { model: null, messages: [], draft: [], turn: null },
   privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
   keys: { providers: [], error: null },
+  models: defaultModels(),
 };
 
 function project(name: string, revision = 0): Slices['project'] {

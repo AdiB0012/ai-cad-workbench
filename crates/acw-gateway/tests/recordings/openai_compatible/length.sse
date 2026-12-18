@@ -1,0 +1,13 @@
+: Written from OpenAI's documented chat completions stream: a reply cut off
+: at its token limit, the usage in the last chunk.
+
+data: {"id":"chatcmpl-B9MBs8CjcvOU2jLn4n570S5qMJKcT","object":"chat.completion.chunk","created":1766088000,"model":"gpt-5","system_fingerprint":null,"choices":[{"index":0,"delta":{"role":"assistant","content":"","refusal":null},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-B9MBs8CjcvOU2jLn4n570S5qMJKcT","object":"chat.completion.chunk","created":1766088000,"model":"gpt-5","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":"The wall is 2 mm"},"logprobs":null,"finish_reason":null}],"usage":null}
+
+data: {"id":"chatcmpl-B9MBs8CjcvOU2jLn4n570S5qMJKcT","object":"chat.completion.chunk","created":1766088000,"model":"gpt-5","system_fingerprint":null,"choices":[{"index":0,"delta":{},"logprobs":null,"finish_reason":"length"}],"usage":null}
+
+data: {"id":"chatcmpl-B9MBs8CjcvOU2jLn4n570S5qMJKcT","object":"chat.completion.chunk","created":1766088000,"model":"gpt-5","system_fingerprint":null,"choices":[],"usage":{"prompt_tokens":61,"completion_tokens":64,"total_tokens":125}}
+
+data: [DONE]
+

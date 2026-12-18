@@ -3,11 +3,15 @@
 // a command to the core and waits for its patch; none changes the window's
 // state itself (F-107).
 import type { Actions } from './actions';
+import type { ModelProvider } from './core';
 import type { CoreState } from './core-state.svelte';
 import { t, type MessageKey } from './i18n/index.svelte';
 
 /** The providers that take an API key, as the core's keys slice lists them (F-300, F-306). */
 export const KEY_PROVIDERS = ['anthropic', 'openai_compatible'] as const;
+
+/** The adapters the assistant can talk through (F-300), in the order the settings show them. */
+export const MODEL_PROVIDERS: readonly ModelProvider[] = ['anthropic', 'openai_compatible'];
 
 /** A provider's name as the window shows it. */
 export function providerName(provider: string): MessageKey {

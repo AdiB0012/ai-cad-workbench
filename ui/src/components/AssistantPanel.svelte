@@ -157,7 +157,13 @@
         {/if}
       </li>
     {:else}
-      <li class="start">{t(open ? (chat.model ? 'chat.start' : 'chat.connect') : 'chat.noProject')}</li>
+      <li class="start">
+        {t(open ? (chat.model ? 'chat.start' : 'chat.connect') : 'chat.noProject')}
+        {#if !chat.model}
+          <!-- F-300: the model is picked in Settings, AI providers. -->
+          <span class="connect"><ActionButton id="settings.section.providers" variant="text" /></span>
+        {/if}
+      </li>
     {/each}
   </ol>
   <div class="composer">
@@ -287,6 +293,10 @@
   }
   .start {
     color: var(--muted);
+  }
+  .connect {
+    display: block;
+    margin-top: 6px;
   }
   .chips {
     list-style: none;

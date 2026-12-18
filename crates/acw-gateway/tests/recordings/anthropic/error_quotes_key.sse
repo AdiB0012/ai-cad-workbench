@@ -1,0 +1,9 @@
+: Written by hand in the Messages API's documented stream: an error event
+: whose message quotes the request's key, which must not reach the window.
+
+event: message_start
+data: {"type":"message_start","message":{"model":"claude-opus-5-5","id":"msg_01ExampleExampleExample","type":"message","role":"assistant","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":72,"output_tokens":1}}}
+
+event: error
+data: {"type":"error","error":{"type":"invalid_request_error","message":"this key is not valid here: sk-test-0123456789abcdef"}}
+

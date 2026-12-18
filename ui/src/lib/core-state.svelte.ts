@@ -16,6 +16,8 @@ import type {
   PartMesh,
   PrivacyView,
   KeysView,
+  ModelProvider,
+  ModelsView,
   PartView,
   Patch,
   Piece,
@@ -67,6 +69,13 @@ export class CoreState {
   privacy = $state<PrivacyView>({ local_only: false, connections: [], dropped: 0, settings_error: null });
   /** Which providers have an API key in the OS keychain (F-306): the core's keys slice. */
   keys = $state<KeysView>({ providers: [], error: null });
+  /** The adapter the assistant uses and what each one reaches (F-300): the core's models slice. */
+  models = $state<ModelsView>({
+    provider: null,
+    anthropic: { model: '' },
+    openai_compatible: { base_url: '', model: '' },
+    error: null,
+  });
   /**
    * The pieces of the reply under way that came after the chat slice, as
    * `agent:stream` events (F-309). A piece that skips one stops it: the
@@ -206,6 +215,7 @@ export class CoreState {
     if (set.chat !== undefined) this.chat = set.chat;
     if (set.privacy !== undefined) this.privacy = set.privacy;
     if (set.keys !== undefined) this.keys = set.keys;
+    if (set.models !== undefined) this.models = set.models;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -389,6 +399,14 @@ export class CoreState {
   /** Turns local-only mode on or off (F-304). */
   setLocalOnly(on: boolean): Promise<boolean> {
     return this.run('privacy_set_local_only', { on });
+  }
+
+  /**
+   * Picks the model the assistant talks to (F-300). The conversation goes
+   * on with it (UC-08). `baseUrl` is the OpenAI-compatible server's address.
+   */
+  setModel(provider: ModelProvider, model: string, baseUrl: string | null): Promise<boolean> {
+    return this.run('model_set', { provider, model, base_url: baseUrl });
   }
 
   /** Saves a provider's API key in the OS keychain (F-306). The key goes to the core and is not kept here. */

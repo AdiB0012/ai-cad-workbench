@@ -1,0 +1,7 @@
+: A server that ends the stream after the last choice, without [DONE] and
+: without usage.
+
+data: {"id":"chatcmpl-9","object":"chat.completion.chunk","created":1766088000,"model":"local","choices":[{"index":0,"delta":{"content":"pong"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-9","object":"chat.completion.chunk","created":1766088000,"model":"local","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+

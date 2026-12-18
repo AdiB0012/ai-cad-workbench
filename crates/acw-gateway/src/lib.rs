@@ -5,17 +5,28 @@
 //! arrives, and the call ends with the [`Reply`]. A reply is cancelled by
 //! dropping its future, which stops the provider's stream at once (F-309).
 //!
-//! The adapters that reach real models, through `acw-net`, come with
-//! ACW-43 (AD-07, AD-08). The `testing` feature adds a provider that
-//! answers from a script.
+//! The R1 adapters reach real models through `acw-net`, so local-only
+//! mode and the connection log cover every request (AD-07, AD-08):
+//! [`Anthropic`] for the Messages API, and [`OpenAiCompatible`] for OpenAI,
+//! OpenRouter, Ollama, LM Studio, llama.cpp server and vLLM (F-300). Each
+//! reads its API key from the OS keychain at the moment of use (F-306).
+//! The `testing` feature adds a provider that answers from a script.
 
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
+pub mod anthropic;
+mod http;
+pub mod openai;
+mod sse;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+
+pub use anthropic::Anthropic;
+pub use http::{IDLE_TIMEOUT, Keys};
+pub use openai::OpenAiCompatible;
 
 /// What a provider's `chat` call returns: the reply, once it has ended.
 pub type Chat<'a> = Pin<Box<dyn Future<Output = Result<Reply, GatewayError>> + Send + 'a>>;
@@ -114,9 +125,10 @@ pub struct ChatRequest {
 }
 
 /// Why a reply ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Stop {
     /// The model ended its reply.
+    #[default]
     End,
     /// The reply reached `max_tokens`.
     MaxTokens,
@@ -146,6 +158,9 @@ pub enum GatewayError {
     Provider { status: u16, message: String },
     /// The provider's answer could not be read.
     Protocol(String),
+    /// The model is not set up to be reached: no API key, or an address
+    /// that cannot be used. Nothing was sent.
+    Setup(String),
 }
 
 impl GatewayError {
@@ -155,6 +170,7 @@ impl GatewayError {
             Self::Network(_) => "model_unreachable",
             Self::Provider { .. } => "model_refused",
             Self::Protocol(_) => "model_garbled",
+            Self::Setup(_) => "model_setup",
         }
     }
 }
@@ -167,6 +183,7 @@ impl fmt::Display for GatewayError {
                 write!(f, "the model refused the request ({status}): {message}")
             }
             Self::Protocol(detail) => write!(f, "the model's answer could not be read: {detail}"),
+            Self::Setup(detail) => write!(f, "the model is not set up: {detail}"),
         }
     }
 }
@@ -215,5 +232,8 @@ mod tests {
             "model_unreachable"
         );
         assert_eq!(GatewayError::Protocol("bad".into()).code(), "model_garbled");
+        let setup = GatewayError::Setup("no API key".into());
+        assert_eq!(setup.code(), "model_setup");
+        assert_eq!(setup.to_string(), "the model is not set up: no API key");
     }
 }

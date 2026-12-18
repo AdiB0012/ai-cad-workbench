@@ -1,0 +1,74 @@
+# The weekly live check of the model gateway (docs/architecture.md, "Tests").
+# The contract tests replay written answers on every commit; this run sends
+# one short conversation to each adapter's real provider, so a change on the
+# provider's side shows within a week.
+name: Live models
+
+on:
+  schedule:
+    # Mondays, 05:17 UTC.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time; a manual run waits for the scheduled one.
+concurrency:
+  group: live-models
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  anthropic:
+    name: Anthropic
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # rustup installs the toolchain that rust-toolchain.toml pins.
+      - uses: Swatinem/rust-cache@v2
+      # The build runs without the key, so no build script can read it.
+      - name: Build the live check
+        run: cargo test -p acw-gateway --test live --locked --no-run
+      - name: One conversation with Anthropic
+        env:
+          # Without the secret the test fails, so the run shows red rather
+          # than passing unchecked. The model defaults to the adapter's.
+          ACW_LIVE_ANTHROPIC_KEY: ${{ secrets.ACW_LIVE_ANTHROPIC_KEY }}
+          ACW_LIVE_ANTHROPIC_MODEL: ${{ vars.ACW_LIVE_ANTHROPIC_MODEL }}
+        run: cargo test -p acw-gateway --test live --locked -- --ignored --exact anthropic_answers_live
+
+  ollama:
+    name: OpenAI-compatible (Ollama)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      # A small model, so the pull stays short.
+      MODEL: qwen2.5:0.5b
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the live check
+        run: cargo test -p acw-gateway --test live --locked --no-run
+      - name: Start Ollama
+        # Ollama 0.40.24, pinned by digest. It listens on this runner only.
+        run: |
+          docker run -d --name ollama -p 127.0.0.1:11434:11434 \
+            ollama/ollama@sha256:f9a92abdf334d4b28a0f4549ba42b155382ed8cfb154e9a88411daa61fad8c60
+          for _ in $(seq 1 60); do
+            curl -sf http://127.0.0.1:11434/api/version && break
+            sleep 1
+          done
+          docker exec ollama ollama pull "$MODEL"
+      - name: One conversation with the local model
+        env:
+          ACW_LIVE_OPENAI_MODEL: ${{ env.MODEL }}
+          ACW_LIVE_OPENAI_BASE_URL: http://127.0.0.1:11434/v1
+        run: cargo test -p acw-gateway --test live --locked -- --ignored --exact openai_compatible_answers_live

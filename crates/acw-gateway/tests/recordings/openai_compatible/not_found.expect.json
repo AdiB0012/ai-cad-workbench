@@ -1,0 +1,5 @@
+{
+  "http_status": 404,
+  "text": "",
+  "error": { "code": "model_refused", "detail": "the model refused the request (404): model \"llama9\" not found, try pulling it first" }
+}

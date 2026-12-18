@@ -1,0 +1,11 @@
+: Written from OpenRouter's documented stream: comments that keep the
+: connection open, then an error after the reply started.
+
+: OPENROUTER PROCESSING
+
+data: {"id":"gen-1766088000-abc","object":"chat.completion.chunk","created":1766088000,"model":"anthropic/claude-opus-5-5","provider":"Anthropic","choices":[{"index":0,"delta":{"role":"assistant","content":"Hal"},"finish_reason":null}]}
+
+: OPENROUTER PROCESSING
+
+data: {"id":"gen-1766088000-abc","object":"chat.completion.chunk","created":1766088000,"model":"anthropic/claude-opus-5-5","provider":"Anthropic","error":{"code":502,"message":"Provider returned error"},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}
+

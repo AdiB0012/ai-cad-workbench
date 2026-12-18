@@ -1,0 +1,5 @@
+: Written by hand in OpenRouter's documented stream: an error chunk whose
+: message quotes the request's key, which must not reach the window.
+
+data: {"id":"gen-1766088000-abc","object":"chat.completion.chunk","created":1766088000,"model":"anthropic/claude-opus-5-5","error":{"code":401,"message":"Incorrect API key provided: sk-test-0123456789abcdef."},"choices":[{"index":0,"delta":{"content":""},"finish_reason":"error"}]}
+

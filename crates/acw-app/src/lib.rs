@@ -12,6 +12,7 @@ mod error;
 pub mod geometry;
 pub mod keys;
 pub mod mesh;
+pub mod models;
 pub mod privacy;
 pub mod selection;
 pub mod settings;
@@ -40,9 +41,9 @@ pub struct Shell {
     pub clock: Arc<StartClock>,
     /// How long a smoke run waits for the UI before it gives up.
     pub smoke_timeout: Duration,
-    /// The model the assistant talks to. None is connected until the
-    /// provider adapters and their settings arrive (ACW-43); tests give
-    /// a scripted one.
+    /// A model the assistant talks to in place of the one the settings
+    /// pick, such as a test's scripted one. `None` connects the settings'
+    /// model at start (F-300).
     pub provider: Option<Arc<dyn Provider>>,
 }
 
@@ -143,6 +144,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::chat_attach_image,
             commands::chat_detach_image,
             commands::privacy_set_local_only,
+            commands::model_set,
             commands::keys_save,
             commands::keys_remove,
         ])
@@ -156,7 +158,11 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             networker.start_net(app.handle(), app.path().app_config_dir().ok());
             // F-306: API keys live in the OS keychain. Which providers have
             // one is asked off the main thread: the keychain may wait.
-            networker.start_keys(app.handle(), acw_net::Keychain::system());
+            let keychain = acw_net::Keychain::system();
+            // F-300: the model the settings pick, which reads its key at
+            // the moment of use.
+            networker.start_models(keychain.clone());
+            networker.start_keys(app.handle(), keychain);
             // Without the worker, parameters still change; parts do not
             // (F-104).
             match geometry::start(app.handle()) {
