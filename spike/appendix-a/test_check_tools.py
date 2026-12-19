@@ -86,14 +86,14 @@ def _duplicate_name(d: dict[str, Any]) -> None:
 
 
 def _missing_feature_tool(d: dict[str, Any]) -> None:
-    d["catalogue_only"] = [t for t in d["catalogue_only"] if t["name"] != "add_boolean"]
+    d["tools"] = [t for t in d["tools"] if t["name"] != "add_boolean"]
 
 
 def _confirming_read(d: dict[str, Any]) -> None:
     tool(d, "measure")["risk"] = "confirm"
 
 
-def _twenty_one(d: dict[str, Any]) -> None:
+def _one_too_many(d: dict[str, Any]) -> None:
     d["tools"].append(dict(tool(d, "measure"), name="measure_again"))
 
 
@@ -113,7 +113,7 @@ CASES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "a name defined twice": (_duplicate_name, "defined twice"),
     "a feature type without a tool": (_missing_feature_tool, "no add_boolean"),
     "a read tool that asks for confirmation": (_confirming_read, "needs no confirmation"),
-    "more than 20 full definitions": (_twenty_one, "21 full definitions"),
+    "one full definition too many": (_one_too_many, "27 full definitions"),
 }
 
 

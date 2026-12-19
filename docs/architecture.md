@@ -4,7 +4,15 @@ Dec 19, 2026
 
 ## Document information
 
-**Version.** 0.25, draft. It implements Pflichtenheft version 0.7. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.26, draft. It implements Pflichtenheft version 0.7. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.26
+
+Version 0.26 adds the executors of the tools Appendix A version 0.4 defines in full (ACW-35, F-202).
+
+| Area | Change |
+| --- | --- |
+| Tool layer contract | Executors: deleting a feature, setting an alias and creating a part run in the core, and the rebuild gate checks the part they change. |
 
 ### Changes in version 0.25
 
@@ -419,6 +427,7 @@ Every error names where it happened (part, feature, reference) and carries up to
 
 - **Feature tools** run in the core. The executor turns the input into the graph's form (Appendix A, 2.1), appends the feature to its part, declares the body a sketch or a `new` operation names, and writes the intent record. The rebuild gate then rebuilds the part, and the tool's measurements come from that rebuild, never from the executor.
 - **Sketches** have no solid, so the core measures them from the rebuild request: its loops, its open chains and the area they bound (Appendix A, 2.2).
+- **Edits of a part's graph** run in the core too: `set_feature`, `delete_feature`, `set_alias`, and `create_part` for a new part. The rebuild gate checks the part each one changes, so a deletion that a later feature depends on is refused at that feature, with its error (Appendix A, 2.7). A deletion is measured like an edit, over the whole part.
 - **`measure` and `find_faces`** go to the geometry worker's `query`, on the part as the caller sees it: the committed model for a read, the staged one inside a turn.
 - **A tool without an executor** is refused with `DENIED`, which names the tool. The registry validates its input first, so every tool in the catalogue keeps its schema, whether it runs or not.
 

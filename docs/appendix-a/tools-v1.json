@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.1: full definitions of the 20 most-used R1 tools. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.4: full definitions of the 26 most-used R1 tools. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -1036,6 +1036,59 @@
         },
         "measure": {
           "plan": "plan-0003"
+        }
+      }
+    },
+    {
+      "name": "create_part",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core"
+      ],
+      "summary": "Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target.",
+      "requirements": [
+        "F-100",
+        "F-800"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id",
+            "description": "The new part's id. It names its file, parts/<part>.feat.json."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "part"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "type": "string"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED"
+      ],
+      "example": {
+        "input": {
+          "part": "motor_mount"
+        },
+        "measure": {
+          "part": "motor_mount"
         }
       }
     },
@@ -2493,6 +2546,565 @@
       }
     },
     {
+      "name": "add_loft",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "feature_type": "loft",
+      "summary": "Loft through two or more sketches; sides are named after the first sketch's entities.",
+      "requirements": [
+        "F-101"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "profiles",
+          "operation"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "profiles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/id"
+            },
+            "minItems": 2,
+            "description": "The sketches the loft runs through, in order. The sides are named after the entities of the first."
+          },
+          "ruled": {
+            "type": "boolean",
+            "description": "Straight sides between the profiles instead of smooth ones. Default false."
+          },
+          "operation": {
+            "$ref": "#/$defs/operation"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "id": "nose",
+          "intent": "The nose tapers from the bumper outline to its tip",
+          "operation": "add",
+          "part": "chassis",
+          "profiles": [
+            "nose_base",
+            "nose_tip"
+          ]
+        },
+        "measure": {
+          "bbox_mm": {
+            "max": [
+              120.0,
+              50.0,
+              11.0
+            ],
+            "min": [
+              -150.0,
+              -50.0,
+              0.0
+            ],
+            "size": [
+              270.0,
+              100.0,
+              11.0
+            ]
+          },
+          "faces_made": [
+            "nose.end",
+            "nose.side[n_bottom]",
+            "nose.side[n_left]",
+            "nose.side[n_right]",
+            "nose.side[n_top]",
+            "nose.start"
+          ],
+          "volume_change_mm3": 4560.0,
+          "volume_mm3": 66410.0
+        }
+      }
+    },
+    {
+      "name": "add_sweep",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "feature_type": "sweep",
+      "summary": "Sweep a sketch along a path sketch.",
+      "requirements": [
+        "F-101"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "profile",
+          "path",
+          "operation"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "profile": {
+            "$ref": "#/$defs/id",
+            "description": "The sketch whose closed loops are swept."
+          },
+          "path": {
+            "$ref": "#/$defs/id",
+            "description": "The sketch of open, joined lines and arcs the profile moves along."
+          },
+          "operation": {
+            "$ref": "#/$defs/operation"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "id": "wire_guide",
+          "intent": "A wire guide runs along the left rail",
+          "operation": "add",
+          "part": "chassis",
+          "path": "guide_path",
+          "profile": "guide_profile"
+        },
+        "measure": {
+          "bbox_mm": {
+            "max": [
+              120.0,
+              50.0,
+              11.0
+            ],
+            "min": [
+              -120.0,
+              -50.0,
+              0.0
+            ],
+            "size": [
+              240.0,
+              100.0,
+              11.0
+            ]
+          },
+          "faces_made": [
+            "wire_guide.end",
+            "wire_guide.side[g_ring]",
+            "wire_guide.start"
+          ],
+          "volume_change_mm3": 440.0,
+          "volume_mm3": 62290.0
+        }
+      }
+    },
+    {
+      "name": "add_boolean",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "feature_type": "boolean",
+      "summary": "Add, cut or intersect a helper body into a body; the helper body is used up.",
+      "requirements": [
+        "F-101"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "operation",
+          "tool"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id",
+            "description": "The body that changes. Default main."
+          },
+          "operation": {
+            "enum": [
+              "add",
+              "cut",
+              "intersect"
+            ],
+            "description": "A boolean never makes a body, so it has no new."
+          },
+          "tool": {
+            "$ref": "#/$defs/id",
+            "description": "The helper body, such as a cutter. The boolean uses it up."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "id": "wire_channel",
+          "intent": "The wire channel is cut with the cutter body",
+          "operation": "cut",
+          "part": "chassis",
+          "tool": "cutter"
+        },
+        "measure": {
+          "bbox_mm": {
+            "max": [
+              120.0,
+              50.0,
+              11.0
+            ],
+            "min": [
+              -120.0,
+              -50.0,
+              0.0
+            ],
+            "size": [
+              240.0,
+              100.0,
+              11.0
+            ]
+          },
+          "faces_made": [],
+          "volume_change_mm3": -120.0,
+          "volume_mm3": 61730.0
+        }
+      }
+    },
+    {
+      "name": "delete_feature",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "summary": "Remove a feature. References to its names fail loudly and start guided recovery.",
+      "requirements": [
+        "F-107"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id",
+            "description": "The feature to remove."
+          },
+          "intent": {
+            "$ref": "#/$defs/intent",
+            "description": "Why it goes, in one sentence. The core keeps it beside the feature's own intent record (F-207)."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "id": "logo",
+          "intent": "The logo prints badly on the underside",
+          "part": "chassis"
+        },
+        "measure": {
+          "bbox_mm": {
+            "max": [
+              120.0,
+              50.0,
+              11.0
+            ],
+            "min": [
+              -120.0,
+              -50.0,
+              0.0
+            ],
+            "size": [
+              240.0,
+              100.0,
+              11.0
+            ]
+          },
+          "faces_made": [],
+          "volume_change_mm3": 0.0,
+          "volume_mm3": 61850.0
+        }
+      }
+    },
+    {
+      "name": "set_alias",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core"
+      ],
+      "summary": "Give a face name a short alias, such as top.",
+      "requirements": [
+        "F-106",
+        "F-110"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "alias"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "alias": {
+            "$ref": "#/$defs/id",
+            "description": "The alias, such as top."
+          },
+          "face": {
+            "$ref": "#/$defs/face_name",
+            "description": "The face name the alias points at, never another alias. Leave it out to remove the alias."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "alias"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "face": {
+            "type": "string",
+            "description": "The face name the alias points at now; none once it is removed."
+          },
+          "was": {
+            "type": "string",
+            "description": "The face name it pointed at before; none when it is new."
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "alias": "rail_top",
+          "face": "rail.end",
+          "part": "chassis"
+        },
+        "measure": {
+          "alias": "rail_top",
+          "face": "rail.end"
+        }
+      }
+    },
+    {
       "name": "add_hole",
       "version": 1,
       "group": "manufacturing",
@@ -3008,96 +3620,6 @@
     }
   ],
   "catalogue_only": [
-    {
-      "name": "create_part",
-      "version": 1,
-      "group": "project",
-      "effect": "propose",
-      "risk": "safe",
-      "executor": [
-        "core"
-      ],
-      "requirements": [
-        "F-100",
-        "F-800"
-      ],
-      "summary": "Add an empty part file, optionally with its own manufacturing target."
-    },
-    {
-      "name": "add_loft",
-      "version": 1,
-      "group": "modeling",
-      "effect": "propose",
-      "risk": "safe",
-      "executor": [
-        "core",
-        "worker"
-      ],
-      "requirements": [
-        "F-101"
-      ],
-      "summary": "Loft through two or more sketches; sides are named after the first sketch's entities."
-    },
-    {
-      "name": "add_sweep",
-      "version": 1,
-      "group": "modeling",
-      "effect": "propose",
-      "risk": "safe",
-      "executor": [
-        "core",
-        "worker"
-      ],
-      "requirements": [
-        "F-101"
-      ],
-      "summary": "Sweep a sketch along a path sketch."
-    },
-    {
-      "name": "add_boolean",
-      "version": 1,
-      "group": "modeling",
-      "effect": "propose",
-      "risk": "safe",
-      "executor": [
-        "core",
-        "worker"
-      ],
-      "requirements": [
-        "F-101"
-      ],
-      "summary": "Add, cut or intersect a helper body into a body; the helper body is used up."
-    },
-    {
-      "name": "delete_feature",
-      "version": 1,
-      "group": "modeling",
-      "effect": "propose",
-      "risk": "safe",
-      "executor": [
-        "core",
-        "worker"
-      ],
-      "requirements": [
-        "F-107"
-      ],
-      "summary": "Remove a feature. References to its names fail loudly and start guided recovery."
-    },
-    {
-      "name": "set_alias",
-      "version": 1,
-      "group": "modeling",
-      "effect": "propose",
-      "risk": "safe",
-      "executor": [
-        "core"
-      ],
-      "requirements": [
-        "F-106",
-        "F-110"
-      ],
-      "summary": "Give a face name a short alias, such as top."
-    },
     {
       "name": "add_pin",
       "version": 1,

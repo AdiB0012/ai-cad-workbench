@@ -31,8 +31,8 @@ use crate::policy::Context;
 use crate::registry::{Tool, read_input};
 use crate::tools::set_feature::SetFeatureInput;
 use crate::tools::{
-    AddExtrude, AddHole, add_chamfer, add_fillet, add_mirror, add_pattern, add_revolve, add_shell,
-    add_sketch,
+    AddExtrude, AddHole, add_boolean, add_chamfer, add_fillet, add_loft, add_mirror, add_pattern,
+    add_revolve, add_shell, add_sketch, add_sweep,
 };
 
 /// `move_after` this, and the feature moves to the start of the part.
@@ -124,7 +124,7 @@ pub fn set_feature(
     })
 }
 
-fn position(features: &[Value], id: &str) -> Option<usize> {
+pub(crate) fn position(features: &[Value], id: &str) -> Option<usize> {
     features
         .iter()
         .position(|f| f.get("id").and_then(Value::as_str) == Some(id))
@@ -212,16 +212,16 @@ fn apply_set(part: &str, feature: &Value, set: &Map<String, Value>) -> Result<Va
     Ok(Value::Object(out))
 }
 
-/// The feature types whose inputs `set` can change: those with an add tool
-/// in this version. The others can still be suppressed and moved.
-pub const SETTABLE: [&str; 9] = [
-    "sketch", "extrude", "revolve", "fillet", "chamfer", "shell", "pattern", "mirror", "hole",
+/// The feature types whose inputs `set` can change: every type with an add
+/// tool, which is every type of Appendix B, 4.3.
+pub const SETTABLE: [&str; 12] = [
+    "sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell", "boolean",
+    "pattern", "mirror", "hole",
 ];
 
 /// Read `input` with the add tool of a feature of type `kind`, and give it
-/// back as the add tool writes it. Lofts, sweeps and booleans have no add
-/// tool in this version, so `set` cannot change them; they can still be
-/// suppressed and moved.
+/// back as the add tool writes it. A type without an add tool cannot be
+/// changed by `set`; it can still be suppressed and moved.
 fn read_as(kind: &str, input: &Value) -> Result<Value, ToolError> {
     fn read<T: Tool>(input: &Value) -> Result<Value, ToolError> {
         let typed = read_input::<T>(input)?;
@@ -232,6 +232,9 @@ fn read_as(kind: &str, input: &Value) -> Result<Value, ToolError> {
         "sketch" => read::<add_sketch::AddSketch>(input),
         "extrude" => read::<AddExtrude>(input),
         "revolve" => read::<add_revolve::AddRevolve>(input),
+        "loft" => read::<add_loft::AddLoft>(input),
+        "sweep" => read::<add_sweep::AddSweep>(input),
+        "boolean" => read::<add_boolean::AddBoolean>(input),
         "fillet" => read::<add_fillet::AddFillet>(input),
         "chamfer" => read::<add_chamfer::AddChamfer>(input),
         "shell" => read::<add_shell::AddShell>(input),
@@ -412,9 +415,7 @@ mod tests {
         for kind in SETTABLE {
             assert!(!no_tool(kind), "{kind}");
         }
-        for kind in ["loft", "sweep", "boolean"] {
-            assert!(no_tool(kind), "{kind}");
-        }
+        assert!(no_tool("spline"));
     }
 
     #[test]

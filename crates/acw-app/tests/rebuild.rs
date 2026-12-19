@@ -13,6 +13,7 @@
 // Tests may unwrap (.claude/rules/rust.md).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -443,6 +444,168 @@ fn the_core_measures_a_sketch_as_the_worker_builds_it() {
         (volume - 5.0 * area).abs() <= volume * 1e-7,
         "the worker swept {volume} mm³, the core measured {area} mm²"
     );
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn an_agent_turn_starts_a_part_lofts_sweeps_cuts_names_and_deletes() {
+    // F-202: create_part, add_loft, add_sweep, add_boolean, set_alias and
+    // delete_feature in one AI turn on the real worker.
+    use acw_tools::{Context, Phase};
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open_with_block(scratch.path());
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, "2026-12-19T10:00:00Z", &mut log)
+        .unwrap();
+    let mut call = |tool: &str, input: Value| {
+        let envelope = path.call(
+            &agent,
+            Request {
+                tool,
+                input: &input,
+                confirmation: None,
+                at: "2026-12-19T10:00:00Z",
+            },
+            &mut log,
+        );
+        assert!(envelope.ok, "{tool}: {envelope:?}");
+        envelope
+    };
+    let square = |id: &str, half: f64, on: Value| {
+        json!({
+            "part": "pod", "id": id, "intent": format!("The {id} section"), "on": on,
+            "entities": [
+                line("e_front", [-half, -half], [half, -half]),
+                line("e_right", [half, -half], [half, half]),
+                line("e_back", [half, half], [-half, half]),
+                line("e_left", [-half, half], [-half, -half]),
+            ]
+        })
+    };
+
+    let made = call("create_part", json!({ "part": "pod" }));
+    assert_eq!(made.measure["part"], json!("pod"));
+    call("add_sketch", square("base", 10.0, json!({ "plane": "XY" })));
+    call(
+        "add_sketch",
+        square("top", 5.0, json!({ "plane": "XY", "offset_mm": 10 })),
+    );
+    let pod = call(
+        "add_loft",
+        json!({ "part": "pod", "id": "body", "intent": "A frustum from base to top",
+                "profiles": ["base", "top"], "ruled": true, "operation": "new" }),
+    );
+    // A frustum: h / 3 (A1 + A2 + sqrt(A1 A2)) = 10 / 3 (400 + 100 + 200).
+    let volume = pod.measure["volume_mm3"].as_f64().unwrap();
+    assert!((volume - 7000.0 / 3.0).abs() < 1e-3, "{volume}");
+    let faces = pod.measure["faces_made"].as_array().unwrap();
+    assert!(faces.contains(&json!("body.side[e_front]")), "{faces:?}");
+    assert!(faces.contains(&json!("body.end")), "{faces:?}");
+
+    // A rod swept across the top as a cutter body, then cut into the pod.
+    call(
+        "add_sketch",
+        json!({ "part": "pod", "id": "rod_section", "intent": "The groove's section",
+                "on": { "plane": "XZ", "offset_mm": 6 },
+                "entities": [{ "id": "g_ring", "circle": { "centre_mm": [0, 10], "d_mm": 2 } }] }),
+    );
+    call(
+        "add_sketch",
+        json!({ "part": "pod", "id": "rod_path", "intent": "The groove's route",
+                "on": { "plane": "XY" },
+                "entities": [line("r_1", [0.0, -6.0], [0.0, 6.0])] }),
+    );
+    let rod = call(
+        "add_sweep",
+        json!({ "part": "pod", "id": "rod", "intent": "The groove's cutter", "body": "cutter",
+                "profile": "rod_section", "path": "rod_path", "operation": "new" }),
+    );
+    assert!(
+        rod.measure["faces_made"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("rod.side[g_ring]")),
+        "{rod:?}"
+    );
+    call(
+        "set_alias",
+        json!({ "part": "pod", "alias": "rod_start", "face": "rod.start" }),
+    );
+    let groove = call(
+        "add_boolean",
+        json!({ "part": "pod", "id": "groove", "intent": "Cut the groove across the top",
+                "operation": "cut", "tool": "cutter" }),
+    );
+    // The used-up cutter no longer counts, and the pod lost half a 1 mm
+    // rod across its 10 mm top, a little more where the sides slope out
+    // below it.
+    let cut = groove.measure["volume_change_mm3"].as_f64().unwrap();
+    let rod_volume = rod.measure["volume_change_mm3"].as_f64().unwrap();
+    assert!((rod_volume - PI * 12.0).abs() < 1e-6, "{rod_volume}");
+    let groove_volume = 7000.0 / 3.0 - groove.measure["volume_mm3"].as_f64().unwrap();
+    assert!((14.0..20.0).contains(&groove_volume), "{groove_volume}");
+    assert!((cut + rod_volume + groove_volume).abs() < 1e-6, "{cut}");
+    assert_eq!(groove.measure["faces_made"], json!([]));
+    let top = call(
+        "set_alias",
+        json!({ "part": "pod", "alias": "top", "face": "body.end" }),
+    );
+    assert_eq!(top.measure["face"], json!("body.end"));
+
+    // The sides of the loft carry the base's entities.
+    let sides = call(
+        "find_faces",
+        json!({ "part": "pod", "feature": "body", "role": "side" }),
+    );
+    let names: Vec<&str> = sides.measure["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "body.side[e_back]",
+            "body.side[e_front]",
+            "body.side[e_left]",
+            "body.side[e_right]"
+        ]
+    );
+
+    // Taking the groove out puts the material back; taking the rod out
+    // takes its alias and its body with it.
+    let ungrooved = call("delete_feature", json!({ "part": "pod", "id": "groove" }));
+    let back = ungrooved.measure["volume_change_mm3"].as_f64().unwrap();
+    assert!((back + cut).abs() < 1e-6, "{back} vs {cut}");
+    let unrodded = call(
+        "delete_feature",
+        json!({ "part": "pod", "id": "rod", "intent": "No groove after all" }),
+    );
+    assert_eq!(unrodded.warnings.len(), 1, "{:?}", unrodded.warnings);
+    assert_eq!(unrodded.warnings[0].code, "ALIAS_REMOVED");
+
+    path.accept(
+        &Context::user(),
+        "A pod",
+        "2026-12-19T10:00:00Z",
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut log,
+        },
+    )
+    .unwrap();
+    let pod = path.transactions().state().part("pod").unwrap().clone();
+    assert_eq!(pod["bodies"], json!(["main"]));
+    assert_eq!(pod["aliases"], json!({ "top": "body.end" }));
+    let ids: Vec<&str> = pod["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["base", "top", "body", "rod_section", "rod_path"]);
 }
 
 #[test]
