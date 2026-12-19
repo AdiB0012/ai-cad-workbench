@@ -4,7 +4,15 @@ Dec 18, 2026
 
 ## Document information
 
-**Version.** 0.22, draft. It implements Pflichtenheft version 0.6. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.23, draft. It implements Pflichtenheft version 0.7. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.23
+
+Version 0.23 follows Pflichtenheft version 0.7, which adds the right-click menu (F-120, ACW-79).
+
+| Area | Change |
+| --- | --- |
+| Layout, modes and languages | How the right-click menu picks its entries, and how an entry reaches the core: `edit_call` or `read_call`, like every other hand action. A feature's form comes from its tool's input schema. |
 
 ### Changes in version 0.22
 
@@ -739,6 +747,10 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - The AI panel's message box sends with Enter and starts a new line with Shift+Enter. The current selection shows above the box and goes with the message; clearing the selection sends the message without it. While a reply streams, Stop takes the place of Send.
 - A failed command shows over the top of the viewport, so it never covers a side panel.
 - Every toolbar button and menu item is a registered action, so the Ctrl+K command palette lists them all (NF-20).
+- **Right-click menu** (F-120). A right-click on a face or an edge in the viewport, or on a part in the project tree, first selects it if it is not selected, then opens a menu of the actions for the whole selection. A right-click on a feature in the project tree opens the feature's menu. Each entry is a registered action, so the palette lists the same entries for the current selection (NF-20).
+  - **Entries.** A tool applies to a selection when its input takes that kind of reference: `add_fillet@1` and `add_chamfer@1` take edges, `add_hole@1` and `add_shell@1` faces. A feature offers edit, which opens its properties, and suppress and delete, through `set_feature@1` and `delete_feature@1`. A part offers delete through `delete_part@1`. "Ask the AI" puts the selection above the AI panel's message box (F-110). The menu lists only tools a model may call too, so it holds no `never_ai` tool.
+  - **Calls.** An entry that changes the model sends `edit_call` with its tool, like every hand edit. It lands in the action log and the undo history, and the agent can make the same call with the same input (F-902). An entry that only reads, such as measuring, sends `read_call`. A `confirm` tool shows its confirmation first (F-209).
+  - **Forms.** An entry for a tool that adds a feature first opens a form built from the tool's input schema, with the selection in its reference fields. The core sends the input schemas of the menu's tools once at start. A schema is fixed for a tool version (tool layer rule 3), so holding it keeps no model state in the UI (AD-01). The form prefills the feature's `id` with a free one, and its reason with the entry's name; the reason goes in as `intent` (F-207). It shows only the fields the tool takes, so a fit-critical size never appears: the rules engine fills it in the core (AD-04).
 - UI strings come from message files: English first, German from day one (NF-19). The window starts in the system language and theme. The status bar and the general settings switch the language; the general settings switch the theme.
 - First run follows section 7 of the spec: printer profile, model connection, a guided motor mount on default fits, then the fit coupon. Its 15-minute target is measured (NF-18, AC-16).
 

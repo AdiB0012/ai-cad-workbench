@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.6, draft |
+| Document | Pflichtenheft, version 0.7, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,18 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.7
+
+Version 0.7 records the owner's decision to add a right-click menu, usable by hand and by the AI, to R1 (ACW-79).
+
+| Area | Change |
+| --- | --- |
+| Objectives | Editing by hand next to the chat includes adding features from the right-click menu. |
+| Modeling | F-120: a right-click on a face, an edge, a feature or a part opens a menu of the actions that apply to it. Features can be added by hand from it. Each entry that changes the model is a registry tool the AI can call too (F-902). Must, R1. |
+| User interface | Section 7 gains the right-click menu as key interaction 9. |
+| Acceptance | AC-23: features made from the menu match the same tool called by the AI. |
+| Effort | The app has 116 functional requirements, 46 of them in R1. The effort estimate stays as it is until it is redone at the R1 gate. |
 
 ### Changes in version 0.6
 
@@ -79,7 +91,7 @@ The product's core rule: **the AI decides what to build, and deterministic tools
 
 - Design single parts and assemblies from natural language through typed, validated tools.
 - Keep every result parametric and editable: feature history, named parameters, undo.
-- Edit by hand next to the chat: change parameters, select a face and say "this face", accept or reject each AI change.
+- Edit by hand next to the chat: change parameters, add features from a right-click menu, select a face and say "this face", accept or reject each AI change.
 - Design around real components: pick motors, wheels, electronics and fasteners, then build the parts around them.
 - Join parts through a shared skeleton and named interfaces, so mating faces stay aligned when a parameter changes.
 - Take drivetrain and layout numbers from tools: gear mesh distance, wheelbase, track width, ride height.
@@ -215,7 +227,7 @@ The Bambu Lab printer connection, through Bambu Connect or through MQTT and FTP 
 
 ## 4. Functional requirements
 
-The app has 115 functional requirements in nine areas. Each table gives every requirement a priority and a release.
+The app has 116 functional requirements in nine areas. Each table gives every requirement a priority and a release.
 
 ### 4.1 Project and modeling core
 
@@ -241,6 +253,7 @@ The app has 115 functional requirements in nine areas. Each table gives every re
 | F-117 | Project skeleton: one shared layout of named planes, axes and points, such as the axle lines, the centre plane and the ride height, driven by project parameters. Parts and components are placed against the skeleton. | Must | R2 |
 | F-118 | Interfaces between parts: a mating interface (outline, hole pattern, joint kind, fit) is defined once and applied to both parts, so the two sides cannot drift apart. | Must | R2 |
 | F-119 | Cross-part references: a feature may point at a skeleton element, an interface or a component's mounting interface by name, never at another part's raw faces. Before a change is applied, the app lists the parts it affects. | Must | R2 |
+| F-120 | Right-click menu: a right-click on a face, an edge, a feature or a part lists the actions that apply to it, such as fillet, chamfer, hole, shell, edit, suppress, delete, measure, and "Ask the AI" with the selection attached (F-110). A tool that adds a feature asks for its values in a short form, with the selection filled in. Each entry that changes the model is a registry tool the AI can call too, so a change made from the menu can also be asked for in chat (F-201, F-902). | Must | R1 |
 
 ### 4.2 AI agent and tools
 
@@ -589,6 +602,7 @@ In the left panel, a mode puts its own items above the project tree: the skeleto
 6. Press Ctrl+K for a command palette with every action.
 7. After a print, click a hole, seat or joint and report "fits", "too tight" or "too loose". The app proposes the correction (F-904).
 8. When a change fails, pick one of the offered fixes or return to the last good state (F-214).
+9. Right-click a face, an edge, a feature or a part to pick an action for it by hand, such as a fillet on the selected edges (F-120).
 
 ### Settings
 
@@ -654,7 +668,7 @@ Each phase ends at a gate, and the next phase starts only when the gate's criter
 | Phase | Outcome at the gate | Functional requirements | Effort (estimate) | Gate reached (estimate) |
 | --- | --- | --- | --- | --- |
 | R0 spike | Three parts designed by chat and printed; tool catalogue and feature-graph schema written | none | 40–60 h | Month 1 |
-| R1 MVP | One part from words that prints and fits, with fit feedback | 45 | 300–400 h | Month 6–8 |
+| R1 MVP | One part from words that prints and fits, with fit feedback | 46 | 300–400 h | Month 6–8 |
 | R2 build-around | The F1 chassis: components, skeleton, assembly, splitting, bill of materials | 40 | 300–450 h | Month 12–17 |
 | R3 optimize | Strength checks, generative design, motion checks, MCP server, direct LAN | 28 | 250–400 h | Month 16–24 |
 
@@ -734,6 +748,7 @@ A release is accepted when all its criteria below pass. The agent evaluation sui
 | AC-20 | R2 | A new session on the reference project opens with the project plan. Every part shows its true status, and the reprint list is correct after an edit. |
 | AC-21 | R2 | A pinion and a spur gear placed with the gear mesh tool run freely on the first print. |
 | AC-22 | R3 | A sliced job reaches the P1 directly in Developer Mode. No print starts without the user's click. |
+| AC-23 | R1 | A fillet, a chamfer and a hole made from the right-click menu give the same feature and the same measurements as the same tool called by the AI. Each lands in the action log and is one undo step. |
 
 ## 11. Assumptions, risks and open decisions
 
