@@ -477,10 +477,12 @@
     font-size: 12px;
     color: var(--warn);
   }
+  /* All checks hold: a green check, the words in the text colour. Not all
+     hold: the words in the warning colour, so the box stands out. */
   .verdict[data-all-hold='true'] {
     color: var(--ok);
   }
-  .verdict span {
+  .verdict[data-all-hold='true'] span {
     color: var(--text);
   }
   .detail {

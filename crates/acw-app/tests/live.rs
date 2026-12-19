@@ -255,7 +255,8 @@ fn anthropic_takes_every_act_tool_live() {
         max_tokens: 1024,
         tools,
     };
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+    // A runtime on this thread: `rt` is the only Tokio feature acw-app names.
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();

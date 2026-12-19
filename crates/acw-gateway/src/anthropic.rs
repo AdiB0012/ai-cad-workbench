@@ -44,9 +44,10 @@ const TOP_LEVEL_REFUSED: [&str; 3] = ["allOf", "anyOf", "oneOf"];
 /// A tool as the API takes it. The API refuses `allOf`, `anyOf` and
 /// `oneOf` at the top of an input schema, so they move out of the schema
 /// and into the description, as JSON, where the model still reads the
-/// rule. Every other part of the schema goes as it is. The core checks
-/// each input against the full schema before it runs a tool, so nothing
-/// the schema forbids gets through.
+/// rule. Every other part of the schema goes as it is. The rules still
+/// hold: before a tool runs, the core reads the input into the tool's
+/// typed input and the tool's own validation checks the same rules
+/// (`add_hole` and `add_pattern` among them).
 pub fn tool_json(tool: &ToolDef) -> Value {
     let mut schema = tool.input_schema.clone();
     let mut moved = serde_json::Map::new();
@@ -527,8 +528,46 @@ mod tests {
         );
         let description = sent["description"].as_str().unwrap();
         assert!(description.starts_with("Patterns features.\n\n"));
-        assert!(description.contains(&json!({ "oneOf": rule }).to_string()[1..30]));
-        assert!(description.contains("\"allOf\""));
+        let moved = json!({ "allOf": [{ "if": {}, "then": {} }], "oneOf": rule });
+        assert!(description.ends_with(&moved.to_string()), "{description}");
+    }
+
+    /// The request body itself, so inlining the raw schema again in
+    /// `body()` would fail a test that runs on every commit.
+    #[test]
+    fn the_request_body_carries_each_tool_in_the_form_the_api_takes() {
+        let net = Arc::new(Net::new(true, String::new).unwrap());
+        let keys = Keys::new(
+            Keychain::with_store(Arc::new(MemoryStore::default())),
+            PROVIDER,
+        );
+        let adapter = Anthropic::new(net, keys, "claude-opus-5-5");
+        let body = adapter.body(&ChatRequest {
+            system: String::new(),
+            messages: vec![Message {
+                role: Role::User,
+                parts: vec![Part::Text("a".into())],
+            }],
+            max_tokens: 10,
+            tools: vec![ToolDef {
+                name: "add_pattern".into(),
+                description: "Patterns features.".into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {},
+                    "oneOf": [{ "required": ["linear"] }, { "required": ["polar"] }],
+                }),
+            }],
+        });
+        let schema = &body["tools"][0]["input_schema"];
+        assert_eq!(schema["type"], "object");
+        assert!(schema.get("oneOf").is_none(), "{schema}");
+        assert!(
+            body["tools"][0]["description"]
+                .as_str()
+                .unwrap()
+                .contains("oneOf")
+        );
     }
 
     #[test]

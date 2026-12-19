@@ -70,7 +70,7 @@ jobs:
       # The build runs without the key, so no build script can read it.
       - name: Build the live check
         run: cargo test -p acw-app --test live --locked --no-run
-      - name: Clarify and plan with Anthropic
+      - name: Clarify, plan and Act's tools with Anthropic
         env:
           ACW_LIVE_ANTHROPIC_KEY: ${{ secrets.ACW_LIVE_ANTHROPIC_KEY }}
           ACW_LIVE_ANTHROPIC_MODEL: ${{ vars.ACW_LIVE_ANTHROPIC_MODEL }}

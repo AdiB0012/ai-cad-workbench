@@ -45,7 +45,7 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 
 - Building `acw-app` on Linux needs the WebKitGTK packages listed in `.github/workflows/ci.yml`. Use `xvfb-run` to start it without a display.
 - In a cloud container, Playwright uses the preinstalled browser: `ACW_CHROMIUM=/opt/pw-browsers/chromium npm run test:ui`.
-- On the owner's Windows machine no Playwright browser is installed: point `ACW_CHROMIUM` at the installed Chrome and run with `--workers=2`, since more parallel Chrome windows time out while loading.
+- Without Playwright's own browser, as on Windows, point `ACW_CHROMIUM` at an installed Chrome and run `npm run test:ui -- --workers=2`: more parallel Chrome windows time out while loading.
 - `acw-app --smoke` starts the app, prints the start time and exits. The exit codes are in `crates/acw-app/src/startup.rs`.
 - The geometry worker needs the bundled Python. Stage it with `python3.12 workers/stage_runtime.py --target x86_64-unknown-linux-gnu --out target/python-runtime`, then point a debug build at it with `ACW_PYTHON=target/python-runtime/python/bin/python3`. `acw-app --check-geometry` starts the worker and prints its start time.
 - On Windows, stage it with `--target x86_64-pc-windows-msvc` (`uv` comes from `workers/build-tools.txt`) and set `ACW_PYTHON=target\python-runtime\python\python.exe`.

@@ -297,7 +297,9 @@ test('a plan waits as a card, the user edits and approves it, and the app checks
   const reply = messages(page).nth(6);
   const said = await reply.locator('.text').last().boundingBox();
   const note = await reply.locator('.verdict').boundingBox();
-  if (said && note) expect(note.y).toBeGreaterThanOrEqual(said.y + said.height);
+  expect(said).not.toBeNull();
+  expect(note).not.toBeNull();
+  expect(note!.y).toBeGreaterThanOrEqual(said!.y + said!.height);
   await expect(card).toContainText('Verified by the app, not the assistant: 1 of 1 hold');
   await expect(card).toContainText('The app checked the build 2 times.');
   await expect(card).toContainText('You edited this plan before approving it.');

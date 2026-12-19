@@ -45,13 +45,13 @@ export function registerShellActions(actions: Actions, view: View): void {
       enabled: () => view.panels[panel] !== 'open',
     });
   }
-  // The side panels are resized by dragging their edge; the palette puts
-  // them back (NF-20).
+  // The panels are resized by dragging their edge; the palette puts them
+  // back (NF-20).
   actions.register({
-    id: 'panel.resetWidths',
-    label: () => 'panel.resetWidths',
-    title: () => 'panel.resetWidths.title',
-    run: () => view.resetWidths(),
+    id: 'panel.resetSizes',
+    label: () => 'panel.resetSizes',
+    title: () => 'panel.resetSizes.title',
+    run: () => view.resetSizes(),
   });
   actions.register({
     id: 'checks.showChecks',

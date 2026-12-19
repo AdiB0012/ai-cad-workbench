@@ -5,16 +5,27 @@ import type { ModeId } from './modes';
 /** A side or bottom panel: open, minimized to a rail, or hidden. */
 export type PanelState = 'open' | 'minimized' | 'hidden';
 export type PanelId = 'project' | 'assistant' | 'checks';
-/** The panels beside the viewport, which the user can make wider or narrower. */
-export type SidePanelId = 'project' | 'assistant';
 /**
- * Each side panel's width in CSS pixels: the first one, and the limits a
- * drag or a key stays within. The viewport takes what is left.
+ * Each panel's size in CSS pixels: the width of the project panel and the
+ * assistant, the height of the bottom panel's list. The first size, and
+ * the limits a drag or a key stays within. The viewport takes what is left.
  */
-export const PANEL_WIDTHS: Record<SidePanelId, { initial: number; min: number; max: number }> = {
+export const PANEL_SIZES: Record<PanelId, { initial: number; min: number; max: number }> = {
   project: { initial: 260, min: 200, max: 560 },
   assistant: { initial: 340, min: 280, max: 720 },
+  checks: { initial: 140, min: 80, max: 480 },
 };
+/**
+ * The most a panel may take of a window of `width` by `height` CSS pixels,
+ * so the viewport keeps its space: a third of the width for a side panel,
+ * two fifths of the height for the bottom panel's list, and never more
+ * than the panel's own limit or less than its minimum.
+ */
+export function panelRoom(panel: PanelId, width: number, height: number): number {
+  const share = panel === 'checks' ? Math.floor(height * 0.4) : Math.floor(width / 3);
+  const { min, max } = PANEL_SIZES[panel];
+  return Math.max(min, Math.min(max, share));
+}
 /** How far one arrow key moves a panel's edge; Shift moves it four times as far. */
 export const RESIZE_STEP = 16;
 export const THEMES = ['light', 'dark'] as const;
@@ -41,10 +52,11 @@ export class View {
   });
   dialog = $state<Dialog | null>(null);
   settingsSection = $state<SettingsSection>('general');
-  /** The side panels' widths in CSS pixels, while the window runs. */
-  widths = $state<Record<SidePanelId, number>>({
-    project: PANEL_WIDTHS.project.initial,
-    assistant: PANEL_WIDTHS.assistant.initial,
+  /** The panels' sizes in CSS pixels, while the window runs (see PANEL_SIZES). */
+  sizes = $state<Record<PanelId, number>>({
+    project: PANEL_SIZES.project.initial,
+    assistant: PANEL_SIZES.assistant.initial,
+    checks: PANEL_SIZES.checks.initial,
   });
 
   constructor(theme: Theme = 'light') {
@@ -81,16 +93,25 @@ export class View {
     this.dialog = null;
   }
 
-  /** Sets a side panel's width, kept within its limits. */
-  resize(panel: SidePanelId, width: number): void {
-    const { min, max } = PANEL_WIDTHS[panel];
-    this.widths[panel] = Math.round(Math.min(max, Math.max(min, width)));
+  /**
+   * Sets a panel's size, kept within its limits and within `room`, the most
+   * the window leaves it (see panelRoom).
+   */
+  resize(panel: PanelId, size: number, room: number = PANEL_SIZES[panel].max): void {
+    const { min, max } = PANEL_SIZES[panel];
+    this.sizes[panel] = Math.round(Math.min(max, room, Math.max(min, size)));
   }
 
-  /** Puts both side panels back to their first width. */
-  resetWidths(): void {
-    this.widths.project = PANEL_WIDTHS.project.initial;
-    this.widths.assistant = PANEL_WIDTHS.assistant.initial;
+  /** The size a panel shows in a window that leaves it `room`. */
+  shown(panel: PanelId, room: number): number {
+    return Math.min(this.sizes[panel], room);
+  }
+
+  /** Puts every panel back to its first size. */
+  resetSizes(): void {
+    for (const panel of Object.keys(PANEL_SIZES) as PanelId[]) {
+      this.sizes[panel] = PANEL_SIZES[panel].initial;
+    }
   }
 
   setTheme(theme: Theme): void {

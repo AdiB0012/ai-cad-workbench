@@ -165,11 +165,64 @@ test('the side panels resize by drag, by keys and back from the palette', async 
   await page.keyboard.press('Home');
   await expect(assistantGrip).toHaveAttribute('aria-valuenow', '280');
 
-  // A double-click puts one panel back; the palette puts both back.
+  // A double-click puts one panel back; the palette puts every panel back.
   await projectGrip.dblclick();
   await expect.poll(() => width(project)).toBe(projectStart);
+  await projectGrip.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => width(project)).toBe(projectStart + 16);
   await page.keyboard.press('Control+K');
-  await page.getByRole('combobox', { name: 'Command palette' }).fill('Reset panel widths');
+  await page.getByRole('combobox', { name: 'Command palette' }).fill('Reset panel sizes');
   await page.keyboard.press('Enter');
+  await expect.poll(() => width(project)).toBe(projectStart);
   await expect.poll(() => width(assistant)).toBe(assistantStart);
+});
+
+test('a panel never takes more than a third of the window', async ({ page }) => {
+  await open(page);
+  const assistant = page.getByRole('complementary', { name: 'Assistant', exact: true });
+  const grip = page.getByRole('separator', { name: 'Resize the assistant' });
+  const width = async () => Math.round((await assistant.boundingBox())!.width);
+  const third = Math.floor(page.viewportSize()!.width / 3);
+
+  // End goes to the room the window leaves; the separator reports what shows.
+  await grip.focus();
+  await page.keyboard.press('End');
+  await expect.poll(width).toBe(third);
+  await expect(grip).toHaveAttribute('aria-valuenow', String(third));
+  await expect(grip).toHaveAttribute('aria-valuemax', String(third));
+  // So the next key moves the edge at once, with no dead zone.
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(width).toBe(third - 16);
+  // A key with Ctrl belongs to the app's shortcuts, not to the separator.
+  await page.keyboard.press('Control+Home');
+  await expect.poll(width).toBe(third - 16);
+});
+
+test('the bottom panel resizes from its top edge', async ({ page }) => {
+  await open(page);
+  const list = page.getByRole('region', { name: 'Checks and history' }).getByRole('tabpanel');
+  const height = async () => Math.round((await list.boundingBox())!.height);
+  const start = await height();
+
+  // Drag the top edge up by 60 px: the list grows by 60.
+  const grip = page.getByRole('separator', { name: 'Resize checks and history' });
+  await expect(grip).toHaveAttribute('aria-orientation', 'horizontal');
+  const box = (await grip.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 60, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(height).toBe(start + 60);
+
+  // Up grows it, down shrinks it; a double-click puts it back.
+  await grip.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(height).toBe(start + 60 - 16);
+  await grip.dblclick();
+  await expect.poll(height).toBe(start);
+
+  // A minimized panel has no edge to drag.
+  await page.getByRole('button', { name: 'Minimize checks and history' }).click();
+  await expect(grip).toBeHidden();
 });
