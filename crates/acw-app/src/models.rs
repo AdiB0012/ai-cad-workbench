@@ -3,17 +3,23 @@
 //! adapters, reached through the egress guard, with its key read from the
 //! keychain at the moment of use (F-306). Claude on the user's own plan
 //! runs through their Claude Code and takes no key (AD-22).
+//!
+//! What each model can do comes from detection, kept for the session, and
+//! from what the user set by hand in the settings (F-302).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use acw_gateway::claude_code::{self, Status};
 use acw_gateway::openai::ModelList;
-use acw_gateway::{Anthropic, ClaudeCode, GatewayError, Keys, OpenAiCompatible, Provider};
+use acw_gateway::{
+    Abilities, Anthropic, Capabilities, ClaudeCode, Detection, GatewayError, Keys,
+    OpenAiCompatible, Provider,
+};
 use acw_net::{Keychain, Net};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::settings::{ModelSettings, ProviderKind};
+use crate::settings::{CapabilitySettings, ModelSettings, ProviderKind};
 use crate::workbench::Failure;
 
 /// The most characters a model's name may have.
@@ -35,9 +41,10 @@ pub struct ModelsView {
     pub error: Option<Failure>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AnthropicView {
     pub model: String,
+    pub capabilities: Option<CapabilitiesView>,
 }
 
 /// The Claude subscription: the model, and what the app knows of the
@@ -45,6 +52,7 @@ pub struct AnthropicView {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ClaudeCodeView {
     pub model: String,
+    pub capabilities: Option<CapabilitiesView>,
     /// Whether the app has looked for Claude Code yet. It looks off the
     /// main thread at start (NF-05).
     pub looked: bool,
@@ -63,6 +71,8 @@ pub struct ClaudeCodeView {
 pub struct OpenAiView {
     pub base_url: String,
     pub model: String,
+    /// What the model can do; `None` until the user names a model.
+    pub capabilities: Option<CapabilitiesView>,
     /// Whether the server is on this computer, so local-only mode lets
     /// the app reach it (F-304).
     pub local: bool,
@@ -81,6 +91,358 @@ pub struct FoundView {
     /// How many models the server offers in all.
     pub total: usize,
     pub error: Option<Failure>,
+}
+
+/// What an adapter's model can do, value by value, for the settings
+/// (F-302).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CapabilitiesView {
+    /// The model the values are for.
+    pub model: String,
+    /// One entry for each capability, in the order of [`CAPABILITIES`].
+    pub values: Vec<CapabilityView>,
+    /// Whether detection answered for this model in this session.
+    pub detected: bool,
+    /// Who detection asked, such as `ollama`; `None` until it answered,
+    /// or when nobody knew the model.
+    pub source: Option<&'static str>,
+    /// Why detection failed.
+    pub error: Option<Failure>,
+}
+
+/// One capability of a model: what the app goes by, and why.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CapabilityView {
+    /// One of [`CAPABILITIES`].
+    pub name: &'static str,
+    /// What the app goes by; `None` for a token count nobody knows.
+    pub value: Option<CapabilityValue>,
+    /// `fixed` (the adapter decides it), `set` (by hand), `detected`, or
+    /// `assumed` (what the app did before detection).
+    pub origin: &'static str,
+    /// What detection found, also when a value set by hand covers it.
+    pub detected: Option<CapabilityValue>,
+}
+
+/// A capability's value: yes or no, or a number of tokens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CapabilityValue {
+    Flag(bool),
+    Tokens(u32),
+}
+
+/// A capability's value as the window sends it: yes or no, or any
+/// number, which the core checks (F-302). A number that is not a whole
+/// number of tokens from 1 up becomes 0 tokens, which every capability
+/// refuses with the reason.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum CapabilityInput {
+    Flag(bool),
+    Number(f64),
+}
+
+impl CapabilityInput {
+    /// The value to check and keep.
+    pub fn value(self) -> CapabilityValue {
+        match self {
+            Self::Flag(flag) => CapabilityValue::Flag(flag),
+            Self::Number(n) => CapabilityValue::Tokens(
+                u32::try_from(n as i64)
+                    .ok()
+                    .filter(|t| f64::from(*t) == n)
+                    .unwrap_or(0),
+            ),
+        }
+    }
+}
+
+/// The capabilities, in the order the settings show them (F-302).
+pub const CAPABILITIES: [&str; 7] = [
+    "tools",
+    "images",
+    "structured_output",
+    "streaming",
+    "thinking",
+    "context_tokens",
+    "output_tokens",
+];
+
+/// The value named `name` in `of`, if it is a capability.
+fn value_of(of: &Capabilities, name: &str) -> Option<CapabilityValue> {
+    use CapabilityValue::{Flag, Tokens};
+    match name {
+        "tools" => of.tools.map(Flag),
+        "images" => of.images.map(Flag),
+        "structured_output" => of.structured_output.map(Flag),
+        "streaming" => of.streaming.map(Flag),
+        "thinking" => of.thinking.map(Flag),
+        "context_tokens" => of.context_tokens.map(Tokens),
+        "output_tokens" => of.output_tokens.map(Tokens),
+        _ => None,
+    }
+}
+
+/// The resolved value named `name` in `of`.
+fn ability_of(of: &Abilities, name: &str) -> Option<CapabilityValue> {
+    use CapabilityValue::{Flag, Tokens};
+    match name {
+        "tools" => Some(Flag(of.tools)),
+        "images" => Some(Flag(of.images)),
+        "structured_output" => Some(Flag(of.structured_output)),
+        "streaming" => Some(Flag(of.streaming)),
+        "thinking" => Some(Flag(of.thinking)),
+        "context_tokens" => of.context_tokens.map(Tokens),
+        "output_tokens" => of.output_tokens.map(Tokens),
+        _ => None,
+    }
+}
+
+/// A model as detection keeps its answer: the adapter, the server for the
+/// OpenAI-compatible one, and the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelKey {
+    pub provider: ProviderKind,
+    /// The OpenAI-compatible server's address; empty for the others.
+    pub base_url: String,
+    pub model: String,
+}
+
+impl ModelKey {
+    /// The model `settings` give `kind`'s adapter.
+    pub fn of(settings: &ModelSettings, kind: ProviderKind) -> Self {
+        Self {
+            provider: kind,
+            base_url: match kind {
+                ProviderKind::OpenaiCompatible => settings.openai_compatible.base_url.clone(),
+                ProviderKind::Anthropic | ProviderKind::ClaudeCode => String::new(),
+            },
+            model: settings.model(kind).to_string(),
+        }
+    }
+}
+
+/// What detection found for the model `key`, or why it could not.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Detected {
+    pub key: ModelKey,
+    pub result: Result<Detection, Failure>,
+}
+
+/// The values `kind`'s adapter decides itself, which no setting changes:
+/// Claude on the plan calls no tools (AD-22), and both Claude adapters
+/// stream.
+pub fn fixed(kind: ProviderKind) -> Capabilities {
+    match kind {
+        ProviderKind::Anthropic => acw_gateway::anthropic::FIXED,
+        ProviderKind::ClaudeCode => claude_code::FIXED,
+        ProviderKind::OpenaiCompatible => Capabilities::default(),
+    }
+}
+
+/// What the user set by hand for the model `settings` give `kind`.
+fn set_by_hand(settings: &ModelSettings, kind: ProviderKind) -> Capabilities {
+    settings
+        .capabilities(kind)
+        .get(settings.model(kind))
+        .copied()
+        .map(Capabilities::from)
+        .unwrap_or_default()
+}
+
+/// What detection found for the model `settings` give `kind`, if it
+/// answered.
+fn detection<'a>(
+    settings: &ModelSettings,
+    kind: ProviderKind,
+    detected: &'a [Detected],
+) -> Option<&'a Detected> {
+    let key = ModelKey::of(settings, kind);
+    detected.iter().find(|d| d.key == key)
+}
+
+/// What the model `settings` give `kind` can do: the adapter's fixed
+/// values, over what the user set by hand, over what detection found
+/// (F-302).
+pub fn capabilities(
+    settings: &ModelSettings,
+    kind: ProviderKind,
+    detected: &[Detected],
+) -> Capabilities {
+    let found = detection(settings, kind, detected)
+        .and_then(|d| d.result.as_ref().ok())
+        .map(|d| d.found)
+        .unwrap_or_default();
+    fixed(kind).or(set_by_hand(settings, kind)).or(found)
+}
+
+/// What the agent goes by for the model in use: what the app assumed
+/// before detection while none is picked.
+pub fn abilities(settings: &ModelSettings, detected: &[Detected]) -> Abilities {
+    settings.provider.map_or_else(Abilities::default, |kind| {
+        capabilities(settings, kind, detected).resolve()
+    })
+}
+
+/// The capabilities of `kind`'s model for the settings; `None` while it
+/// has none named.
+fn capabilities_view(
+    settings: &ModelSettings,
+    kind: ProviderKind,
+    detected: &[Detected],
+) -> Option<CapabilitiesView> {
+    let model = settings.model(kind);
+    if model.is_empty() {
+        return None;
+    }
+    let fixed = fixed(kind);
+    let set = set_by_hand(settings, kind);
+    let answer = detection(settings, kind, detected);
+    let found = answer
+        .and_then(|d| d.result.as_ref().ok())
+        .map(|d| d.found)
+        .unwrap_or_default();
+    let resolved = fixed.or(set).or(found).resolve();
+    let values = CAPABILITIES
+        .iter()
+        .map(|&name| CapabilityView {
+            name,
+            value: ability_of(&resolved, name),
+            origin: if value_of(&fixed, name).is_some() {
+                "fixed"
+            } else if value_of(&set, name).is_some() {
+                "set"
+            } else if value_of(&found, name).is_some() {
+                "detected"
+            } else {
+                "assumed"
+            },
+            detected: value_of(&found, name),
+        })
+        .collect();
+    Some(CapabilitiesView {
+        model: model.to_string(),
+        values,
+        detected: answer.is_some_and(|d| d.result.is_ok()),
+        source: answer
+            .and_then(|d| d.result.as_ref().ok())
+            .and_then(|d| d.source)
+            .map(acw_gateway::Source::name),
+        error: answer.and_then(|d| d.result.clone().err()),
+    })
+}
+
+/// `settings` with the capability `name` of `provider`'s model set by hand
+/// to `value`, or back to detection with `None` (F-302). A value the
+/// adapter decides itself cannot be set.
+pub fn set_capability(
+    settings: &ModelSettings,
+    provider: &str,
+    name: &str,
+    value: Option<CapabilityValue>,
+) -> Result<ModelSettings, Failure> {
+    let kind = ProviderKind::named(provider).ok_or_else(|| {
+        Failure::new(
+            "model_invalid",
+            format!("\"{provider}\" is not a provider the app has an adapter for"),
+        )
+    })?;
+    let model = settings.model(kind).to_string();
+    if model.is_empty() {
+        return Err(Failure::new("model_invalid", "name the model first"));
+    }
+    if !CAPABILITIES.contains(&name) {
+        return Err(Failure::new(
+            "model_invalid",
+            format!("\"{name}\" is not a capability the app knows"),
+        ));
+    }
+    if value_of(&fixed(kind), name).is_some() {
+        return Err(Failure::new(
+            "model_invalid",
+            format!("the adapter decides \"{name}\" itself"),
+        ));
+    }
+    let mut set = settings
+        .capabilities(kind)
+        .get(&model)
+        .copied()
+        .unwrap_or_default();
+    let flag = |value: Option<CapabilityValue>| match value {
+        None => Ok(None),
+        Some(CapabilityValue::Flag(flag)) => Ok(Some(flag)),
+        Some(CapabilityValue::Tokens(_)) => Err(Failure::new(
+            "model_invalid",
+            format!("\"{name}\" is yes or no"),
+        )),
+    };
+    let tokens = |value: Option<CapabilityValue>| match value {
+        None => Ok(None),
+        Some(CapabilityValue::Tokens(0)) | Some(CapabilityValue::Flag(_)) => Err(Failure::new(
+            "model_invalid",
+            format!("\"{name}\" is a number of tokens, 1 or more"),
+        )),
+        Some(CapabilityValue::Tokens(tokens)) => Ok(Some(tokens)),
+    };
+    match name {
+        "tools" => set.tools = flag(value)?,
+        "images" => set.images = flag(value)?,
+        "structured_output" => set.structured_output = flag(value)?,
+        "streaming" => set.streaming = flag(value)?,
+        "thinking" => set.thinking = flag(value)?,
+        "context_tokens" => set.context_tokens = tokens(value)?,
+        _ => set.output_tokens = tokens(value)?,
+    }
+    let mut chosen = settings.clone();
+    let all = chosen.capabilities_mut(kind);
+    if set == CapabilitySettings::default() {
+        all.remove(&model);
+    } else {
+        all.insert(model, set);
+    }
+    Ok(chosen)
+}
+
+/// Detects what the model `settings` give `kind` can do: the Anthropic
+/// adapter asks the Models API through `net`, with the key from
+/// `keychain` where there is one; the OpenAI-compatible adapter asks its
+/// server; Claude on the plan goes by the app's list and asks nothing
+/// (F-302).
+pub async fn detect(
+    settings: &ModelSettings,
+    kind: ProviderKind,
+    net: Option<Arc<Net>>,
+    keychain: Option<Keychain>,
+) -> Result<Detection, Failure> {
+    let failure = |err: GatewayError| Failure::new(err.code(), err.to_string());
+    let model = checked_model(settings.model(kind))?;
+    if kind == ProviderKind::ClaudeCode {
+        return Ok(claude_code::detect(&model));
+    }
+    let net = net.ok_or_else(|| {
+        Failure::new(
+            "network_client",
+            "nothing can go online in this session, so no model can be asked",
+        )
+    })?;
+    let keys = keychain.map_or_else(
+        || Keys::none(kind.name()),
+        |keychain| Keys::new(keychain, kind.name()),
+    );
+    match kind {
+        ProviderKind::Anthropic => Anthropic::new(net, keys, &model)
+            .detect()
+            .await
+            .map_err(failure),
+        ProviderKind::ClaudeCode | ProviderKind::OpenaiCompatible => {
+            let base_url = checked_base_url(&settings.openai_compatible.base_url)?;
+            OpenAiCompatible::new(net, keys, &base_url, &model)
+                .detect()
+                .await
+                .map_err(failure)
+        }
+    }
 }
 
 /// A model the menu offers: its id and the name it shows.
@@ -120,17 +482,20 @@ impl Default for ModelsView {
             None,
             &ClaudeCodeFound::default(),
             &[],
+            &[],
         )
     }
 }
 
 /// The slice for `settings`, with why the model is not connected, what the
-/// app knows of Claude Code and what the local server offered.
+/// app knows of Claude Code, what the local server offered and what
+/// detection found.
 pub fn view(
     settings: &ModelSettings,
     error: Option<&Failure>,
     claude_code: &ClaudeCodeFound,
     found: &[Found],
+    detected: &[Detected],
 ) -> ModelsView {
     let (version, signed_in, check_error) = match &claude_code.status {
         Some(Ok(status)) => (Some(status.version.clone()), status.signed_in, None),
@@ -142,9 +507,11 @@ pub fn view(
         provider: settings.provider.map(ProviderKind::name),
         anthropic: AnthropicView {
             model: settings.anthropic.model.clone(),
+            capabilities: capabilities_view(settings, ProviderKind::Anthropic, detected),
         },
         claude_code: ClaudeCodeView {
             model: settings.claude_code.model.clone(),
+            capabilities: capabilities_view(settings, ProviderKind::ClaudeCode, detected),
             looked: claude_code.looked,
             found: claude_code.program.is_some(),
             version,
@@ -154,6 +521,7 @@ pub fn view(
         openai_compatible: OpenAiView {
             base_url: base_url.clone(),
             model: settings.openai_compatible.model.clone(),
+            capabilities: capabilities_view(settings, ProviderKind::OpenaiCompatible, detected),
             local: acw_net::endpoint(base_url).is_ok_and(|e| e.this_computer),
             found: found
                 .iter()
@@ -270,9 +638,11 @@ pub struct ClaudeCodePlace<'a> {
 
 /// The model `settings` pick, reached through `net` with keys from
 /// `keychain`, or through the Claude Code at `place`; `None` while none is
-/// picked.
+/// picked. An OpenAI-compatible server streams unless its model's
+/// capabilities, with what `detected` holds, say it does not (F-302).
 pub fn connect(
     settings: &ModelSettings,
+    detected: &[Detected],
     net: Option<&Arc<Net>>,
     keychain: &Keychain,
     place: ClaudeCodePlace<'_>,
@@ -321,12 +691,11 @@ pub fn connect(
             let openai = &settings.openai_compatible;
             let model = checked_model(&openai.model)?;
             let base_url = checked_base_url(&openai.base_url)?;
-            Arc::new(OpenAiCompatible::new(
-                Arc::clone(net),
-                keys,
-                &base_url,
-                &model,
-            ))
+            let streaming = capabilities(settings, kind, detected).resolve().streaming;
+            Arc::new(
+                OpenAiCompatible::new(Arc::clone(net), keys, &base_url, &model)
+                    .streaming(streaming),
+            )
         }
     };
     Ok(Some(provider))
@@ -465,7 +834,7 @@ mod tests {
         assert_eq!(cloud.anthropic.model, "claude-opus-5-5");
         assert_eq!(cloud.openai_compatible, local.openai_compatible);
         assert_eq!(
-            view(&cloud, None, &ClaudeCodeFound::default(), &[]).provider,
+            view(&cloud, None, &ClaudeCodeFound::default(), &[], &[]).provider,
             Some("anthropic"),
             "the slice names the adapter as the keychain does"
         );
@@ -516,18 +885,18 @@ mod tests {
         let keychain = keychain();
         let mut settings = ModelSettings::default();
         assert!(
-            connect(&settings, Some(&net()), &keychain, NOWHERE)
+            connect(&settings, &[], Some(&net()), &keychain, NOWHERE)
                 .unwrap()
                 .is_none()
         );
         settings.provider = Some(ProviderKind::Anthropic);
-        let model = connect(&settings, Some(&net()), &keychain, NOWHERE)
+        let model = connect(&settings, &[], Some(&net()), &keychain, NOWHERE)
             .unwrap()
             .unwrap();
         assert_eq!(model.model(), "claude-sonnet-5-5");
         // Without the guard nothing can go online.
         assert_eq!(
-            connect(&settings, None, &keychain, NOWHERE)
+            connect(&settings, &[], None, &keychain, NOWHERE)
                 .err()
                 .map(|f| f.code),
             Some("network_client")
@@ -535,13 +904,13 @@ mod tests {
         // A local adapter without a model's name is not connected.
         settings.provider = Some(ProviderKind::OpenaiCompatible);
         assert_eq!(
-            connect(&settings, Some(&net()), &keychain, NOWHERE)
+            connect(&settings, &[], Some(&net()), &keychain, NOWHERE)
                 .err()
                 .map(|f| f.code),
             Some("model_invalid")
         );
         settings.openai_compatible.model = "qwen3:8b".into();
-        let local = connect(&settings, Some(&net()), &keychain, NOWHERE)
+        let local = connect(&settings, &[], Some(&net()), &keychain, NOWHERE)
             .unwrap()
             .unwrap();
         assert_eq!(local.model(), "qwen3:8b");
@@ -557,7 +926,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let missing = connect(&settings, Some(&net()), &keychain, NOWHERE)
+        let missing = connect(&settings, &[], Some(&net()), &keychain, NOWHERE)
             .err()
             .unwrap();
         assert_eq!(missing, not_found());
@@ -565,7 +934,7 @@ mod tests {
             looked: false,
             ..NOWHERE
         };
-        let unknown = connect(&settings, Some(&net()), &keychain, looking)
+        let unknown = connect(&settings, &[], Some(&net()), &keychain, looking)
             .err()
             .unwrap();
         assert_ne!(unknown, not_found(), "not missing before the app looked");
@@ -578,7 +947,7 @@ mod tests {
             workdir: None,
         };
         assert_eq!(
-            connect(&settings, Some(&net()), &keychain, no_folder)
+            connect(&settings, &[], Some(&net()), &keychain, no_folder)
                 .err()
                 .map(|f| f.code),
             Some("model_setup")
@@ -588,7 +957,7 @@ mod tests {
             program: Some(&program),
             workdir: Some(&workdir),
         };
-        let model = connect(&settings, Some(&net()), &keychain, place)
+        let model = connect(&settings, &[], Some(&net()), &keychain, place)
             .unwrap()
             .unwrap();
         assert_eq!(model.model(), "claude-opus-5-5");
@@ -597,7 +966,7 @@ mod tests {
     #[test]
     fn the_slice_says_what_the_app_knows_of_claude_code_and_the_local_server() {
         let settings = ModelSettings::default();
-        let fresh = view(&settings, None, &ClaudeCodeFound::default(), &[]);
+        let fresh = view(&settings, None, &ClaudeCodeFound::default(), &[], &[]);
         assert!(!fresh.claude_code.looked);
         assert!(!fresh.claude_code.found);
         assert_eq!(fresh.claude_code.signed_in, None);
@@ -624,7 +993,13 @@ mod tests {
                 total: 140,
             }),
         };
-        let known = view(&settings, None, &signed_in, std::slice::from_ref(&found));
+        let known = view(
+            &settings,
+            None,
+            &signed_in,
+            std::slice::from_ref(&found),
+            &[],
+        );
         assert!(known.claude_code.looked);
         assert!(known.claude_code.found);
         assert_eq!(
@@ -649,13 +1024,238 @@ mod tests {
         };
         let mut remote = settings.clone();
         remote.openai_compatible.base_url = "https://openrouter.ai/api/v1".into();
-        let broken = view(&remote, None, &failed, &[unanswered, found]);
+        let broken = view(&remote, None, &failed, &[unanswered, found], &[]);
         assert_eq!(broken.claude_code.error.unwrap().detail, "it broke");
         assert!(!broken.openai_compatible.local);
         assert_eq!(broken.openai_compatible.found.len(), 2);
         let found = broken.openai_compatible.found[0].clone();
         assert!(found.models.is_empty());
         assert_eq!(found.error.unwrap().code, "model_unreachable");
+    }
+
+    #[test]
+    fn each_capability_says_where_its_value_comes_from() {
+        use CapabilityValue::{Flag, Tokens};
+        use acw_gateway::{Detection, Source};
+
+        let mut settings = ModelSettings::default();
+        // No model named: no table.
+        let fresh = view(&settings, None, &ClaudeCodeFound::default(), &[], &[]);
+        assert!(fresh.openai_compatible.capabilities.is_none());
+        // Before detection: what the app assumed, and the adapter's own.
+        let plan = fresh.claude_code.capabilities.unwrap();
+        assert_eq!(plan.model, "claude-sonnet-5-5");
+        assert!(!plan.detected);
+        let names: Vec<&str> = plan.values.iter().map(|v| v.name).collect();
+        assert_eq!(names, CAPABILITIES);
+        let by_name = |view: &CapabilitiesView, name: &str| {
+            let value = view.values.iter().find(|v| v.name == name).unwrap();
+            (value.value, value.origin, value.detected)
+        };
+        assert_eq!(by_name(&plan, "tools"), (Some(Flag(false)), "fixed", None));
+        assert_eq!(
+            by_name(&plan, "images"),
+            (Some(Flag(true)), "assumed", None)
+        );
+        assert_eq!(by_name(&plan, "context_tokens"), (None, "assumed", None));
+
+        settings.provider = Some(ProviderKind::OpenaiCompatible);
+        settings.openai_compatible.model = "qwen3-vl:8b".into();
+        let detected = [
+            Detected {
+                key: ModelKey::of(&settings, ProviderKind::OpenaiCompatible),
+                result: Ok(Detection {
+                    found: Capabilities {
+                        images: Some(true),
+                        thinking: Some(true),
+                        context_tokens: Some(8_192),
+                        ..Capabilities::default()
+                    },
+                    source: Some(Source::Ollama),
+                }),
+            },
+            Detected {
+                key: ModelKey::of(&settings, ProviderKind::Anthropic),
+                result: Err(Failure::new("model_refused", "no such model")),
+            },
+            Detected {
+                key: ModelKey::of(&settings, ProviderKind::ClaudeCode),
+                result: Ok(claude_code::detect("claude-sonnet-5-5")),
+            },
+        ];
+        let settings = set_capability(
+            &settings,
+            "openai_compatible",
+            "context_tokens",
+            Some(Tokens(16_384)),
+        )
+        .unwrap();
+        let seen = view(&settings, None, &ClaudeCodeFound::default(), &[], &detected);
+        let local = seen.openai_compatible.capabilities.unwrap();
+        assert!(local.detected);
+        assert_eq!(local.source, Some("ollama"));
+        assert_eq!(
+            by_name(&local, "images"),
+            (Some(Flag(true)), "detected", Some(Flag(true)))
+        );
+        assert_eq!(
+            by_name(&local, "context_tokens"),
+            (Some(Tokens(16_384)), "set", Some(Tokens(8_192)))
+        );
+        assert_eq!(
+            by_name(&local, "tools"),
+            (Some(Flag(true)), "assumed", None)
+        );
+        let cloud = seen.anthropic.capabilities.unwrap();
+        assert!(!cloud.detected);
+        assert_eq!(cloud.error.unwrap().code, "model_refused");
+        let plan = seen.claude_code.capabilities.unwrap();
+        assert_eq!(plan.source, Some("claude_list"));
+        assert_eq!(
+            by_name(&plan, "context_tokens"),
+            (Some(Tokens(1_000_000)), "detected", Some(Tokens(1_000_000)))
+        );
+
+        // The agent goes by the model in use.
+        let abilities = abilities(&settings, &detected);
+        assert!(abilities.thinking);
+        assert_eq!(abilities.context_tokens, Some(16_384));
+        assert_eq!(
+            super::abilities(&ModelSettings::default(), &detected),
+            Abilities::default()
+        );
+    }
+
+    #[test]
+    fn a_number_from_the_window_is_checked_as_a_number_of_tokens() {
+        let mut settings = ModelSettings::default();
+        settings.openai_compatible.model = "qwen3:8b".into();
+        let sent = |text: &str| -> CapabilityInput { serde_json::from_str(text).unwrap() };
+        let set = |name: &str, text: &str| {
+            set_capability(
+                &settings,
+                "openai_compatible",
+                name,
+                Some(sent(text).value()),
+            )
+        };
+        let refused = |name: &str, text: &str| set(name, text).unwrap_err().detail;
+        for wrong in ["0", "1.5", "-3", "4294967296"] {
+            assert_eq!(
+                refused("context_tokens", wrong),
+                "\"context_tokens\" is a number of tokens, 1 or more",
+                "{wrong}"
+            );
+        }
+        assert_eq!(refused("tools", "1.5"), "\"tools\" is yes or no");
+        assert_eq!(
+            refused("output_tokens", "true"),
+            "\"output_tokens\" is a number of tokens, 1 or more"
+        );
+        let kept = set("context_tokens", "8192").unwrap();
+        assert_eq!(
+            kept.openai_compatible.capabilities["qwen3:8b"].context_tokens,
+            Some(8192)
+        );
+        let kept = set("tools", "false").unwrap();
+        assert_eq!(
+            kept.openai_compatible.capabilities["qwen3:8b"].tools,
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn a_capability_set_by_hand_is_checked_and_can_go_back_to_detection() {
+        use CapabilityValue::{Flag, Tokens};
+
+        let mut settings = ModelSettings::default();
+        let refused = |settings: &ModelSettings, provider, name, value| {
+            set_capability(settings, provider, name, value)
+                .unwrap_err()
+                .detail
+        };
+        // No model named yet.
+        assert_eq!(
+            refused(&settings, "openai_compatible", "images", Some(Flag(false))),
+            "name the model first"
+        );
+        settings.openai_compatible.model = "qwen2.5:7b".into();
+        assert!(refused(&settings, "ollama", "images", None).contains("not a provider"));
+        assert!(
+            refused(&settings, "openai_compatible", "vision", None).contains("not a capability")
+        );
+        assert!(
+            refused(&settings, "openai_compatible", "images", Some(Tokens(1)))
+                .contains("yes or no")
+        );
+        for wrong in [Tokens(0), Flag(true)] {
+            assert!(
+                refused(
+                    &settings,
+                    "openai_compatible",
+                    "context_tokens",
+                    Some(wrong)
+                )
+                .contains("1 or more")
+            );
+        }
+        // What the adapter decides itself (AD-22).
+        assert!(refused(&settings, "claude_code", "tools", Some(Flag(true))).contains("decides"));
+        assert!(
+            refused(&settings, "anthropic", "streaming", Some(Flag(false))).contains("decides")
+        );
+
+        let set =
+            set_capability(&settings, "openai_compatible", "images", Some(Flag(false))).unwrap();
+        assert_eq!(
+            set.capabilities(ProviderKind::OpenaiCompatible)["qwen2.5:7b"].images,
+            Some(false)
+        );
+        let set =
+            set_capability(&set, "anthropic", "context_tokens", Some(Tokens(200_000))).unwrap();
+        assert_eq!(
+            set.capabilities(ProviderKind::Anthropic)["claude-sonnet-5-5"].context_tokens,
+            Some(200_000)
+        );
+        // Back to detection: nothing set leaves no entry.
+        let back = set_capability(&set, "openai_compatible", "images", None).unwrap();
+        assert!(back.capabilities(ProviderKind::OpenaiCompatible).is_empty());
+        assert_eq!(back.anthropic, set.anthropic);
+    }
+
+    #[test]
+    fn detection_asks_the_adapter_of_the_model() {
+        let mut settings = ModelSettings::default();
+        // Claude on the plan goes by the app's list: no program, no
+        // network.
+        let plan =
+            tauri::async_runtime::block_on(detect(&settings, ProviderKind::ClaudeCode, None, None))
+                .unwrap();
+        assert_eq!(plan.source, Some(acw_gateway::Source::ClaudeList));
+        assert_eq!(plan.found.tools, Some(false));
+        // The others need the guard.
+        let offline =
+            tauri::async_runtime::block_on(detect(&settings, ProviderKind::Anthropic, None, None));
+        assert_eq!(offline.unwrap_err().code, "network_client");
+        // Without a key, the Anthropic adapter goes by the list too.
+        let listed = tauri::async_runtime::block_on(detect(
+            &settings,
+            ProviderKind::Anthropic,
+            Some(net()),
+            Some(keychain()),
+        ))
+        .unwrap();
+        assert_eq!(listed.source, Some(acw_gateway::Source::ClaudeList));
+        // A server local-only mode keeps out (F-304).
+        settings.openai_compatible.base_url = "https://openrouter.ai/api/v1".into();
+        settings.openai_compatible.model = "qwen/qwen3-8b".into();
+        let remote = tauri::async_runtime::block_on(detect(
+            &settings,
+            ProviderKind::OpenaiCompatible,
+            Some(net()),
+            Some(keychain()),
+        ));
+        assert_eq!(remote.unwrap_err().code, "model_unreachable");
     }
 
     #[test]

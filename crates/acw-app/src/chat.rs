@@ -7,7 +7,7 @@ use acw_agent::{
     Attached, Called, Confirm, Conversation, Entry, Limit, Limits, Plan, PlanState, Question, Ran,
     Reached, State, Verdict, Waiting,
 };
-use acw_gateway::Role;
+use acw_gateway::{Abilities, Role};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -45,6 +45,8 @@ pub struct ChatView {
     /// Whether the cost limit counts the connected model: its price is
     /// known. A model without one is held to the other limits only.
     pub priced: bool,
+    /// What the model in use can do, as the panel needs it (F-302).
+    pub abilities: AbilitiesView,
 }
 
 /// A tool call that waits for the user's click before it runs.
@@ -98,6 +100,34 @@ pub struct ReachedView {
     pub limit: &'static str,
     pub allowed: f64,
     pub used: f64,
+}
+
+/// What the model in use can do, as the panel shows it (F-302).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct AbilitiesView {
+    /// It reads images: the paperclip takes them, and the images of
+    /// earlier messages go with the conversation.
+    pub images: bool,
+    /// It calls tools: without, it only talks and changes nothing.
+    pub tools: bool,
+    /// It reasons before it answers.
+    pub thinking: bool,
+}
+
+impl Default for AbilitiesView {
+    fn default() -> Self {
+        Self::from(Abilities::default())
+    }
+}
+
+impl From<Abilities> for AbilitiesView {
+    fn from(abilities: Abilities) -> Self {
+        Self {
+            images: abilities.images,
+            tools: abilities.tools,
+            thinking: abilities.thinking,
+        }
+    }
 }
 
 /// A plan card: the model's plan, the user's edit of it, and what came of
@@ -175,6 +205,9 @@ pub struct MessageView {
     pub verdict: Option<Verdict>,
     /// The limit the turn reached at this reply (F-209).
     pub limit: Option<ReachedView>,
+    /// The model reasoned for this reply. A reply cut off with no text
+    /// spent its tokens on that.
+    pub thought: bool,
 }
 
 /// The user's approval of a plan card.
@@ -218,13 +251,16 @@ pub struct SelectedView {
     pub reference: Option<Value>,
 }
 
-/// One piece of a reply's text. `seq` counts the turn's pieces from 0, so
-/// the window can tell whether it missed one.
+/// One piece of a reply's text, or word that the model has started to
+/// reason, with no text. `seq` counts the turn's pieces from 0, so the
+/// window can tell whether it missed one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Piece {
     pub turn: u64,
     pub seq: u64,
     pub text: String,
+    /// The model reasons now; text that follows ends it.
+    pub thinking: bool,
 }
 
 /// The selection as the conversation takes it.
@@ -241,8 +277,9 @@ pub fn to_agent(selected: &Selected) -> acw_agent::Selected {
     }
 }
 
-/// The slice for `chat`, with the connected model's name.
-pub fn view(chat: &Conversation, model: Option<&str>) -> ChatView {
+/// The slice for `chat`, with the connected model's name and what it can
+/// do.
+pub fn view(chat: &Conversation, model: Option<&str>, abilities: Abilities) -> ChatView {
     ChatView {
         model: model.map(str::to_string),
         messages: chat.entries().iter().map(message).collect(),
@@ -271,6 +308,7 @@ pub fn view(chat: &Conversation, model: Option<&str>) -> ChatView {
         }),
         limits: chat.limits().into(),
         priced: chat.price().is_some(),
+        abilities: abilities.into(),
     }
 }
 
@@ -363,6 +401,7 @@ fn message(entry: &Entry) -> MessageView {
         }),
         verdict: entry.verdict.clone(),
         limit: entry.limit.as_ref().map(reached),
+        thought: entry.thought,
     }
 }
 

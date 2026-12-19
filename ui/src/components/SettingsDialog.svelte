@@ -10,7 +10,8 @@
   // conversation goes on with it (UC-08). F-306: a card saves its
   // provider's API key in the OS keychain. A key goes to the core once and
   // is not kept here; the window only learns whether the keychain holds
-  // one.
+  // one. F-302: each card shows what its model can do, and the user can
+  // set each value by hand.
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { Failure, Limits, ModelProvider } from '../lib/core';
@@ -20,6 +21,7 @@
   import { failureMessage, LOCALES, t, type MessageKey } from '../lib/i18n/index.svelte';
   import { SETTINGS_SECTIONS, THEMES, type View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
+  import CapabilitiesTable from './CapabilitiesTable.svelte';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
 
@@ -411,6 +413,7 @@
                   <ActionButton id={`keys.remove.${key.provider}`} variant="text" />
                 </div>
               {/if}
+              <CapabilitiesTable {provider} />
             </div>
           {/each}
           <p class="note">{t('keys.where')}</p>

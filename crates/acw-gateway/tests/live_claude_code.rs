@@ -18,7 +18,7 @@ mod common;
 use std::sync::Arc;
 
 use acw_gateway::claude_code::{self, ClaudeCode};
-use acw_gateway::{Provider, Stop};
+use acw_gateway::{Piece, Provider, Stop};
 
 #[tokio::test]
 #[ignore = "live: needs Claude Code signed in with a Claude plan"]
@@ -35,7 +35,7 @@ async fn claude_code_answers_on_the_plan() {
     let adapter = ClaudeCode::new(Arc::clone(&net), program, workdir, &model);
     let request = common::conversation(true, 1024);
     let mut text = String::new();
-    let mut sink = |piece: &str| text.push_str(piece);
+    let mut sink = |piece: Piece| text.push_str(piece.text());
     let reply = adapter.chat(&request, &mut sink).await;
     println!("{model}: {text:?} {reply:?}");
     let reply = reply.unwrap();

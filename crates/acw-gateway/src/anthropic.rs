@@ -13,6 +13,12 @@
 //!
 //! A tool call is a `tool_use` block, its result a `tool_result` block at
 //! the start of the next user message, as the API asks.
+//!
+//! What a model can do comes from the Models API (`GET /v1/models/{id}`),
+//! which names its context window, its reply limit, and whether it reads
+//! images, keeps to a schema and thinks (F-302). Without a key, or when
+//! the API cannot be reached, the app's own list of Claude models stands
+//! in for the models it names.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -22,10 +28,11 @@ use acw_net::{Header, Net};
 use base64::Engine;
 use serde_json::{Value, json};
 
+use crate::capabilities::{self, Capabilities, Detection, Source};
 use crate::http::{self, Flow, Keys};
 use crate::{
-    Chat, ChatRequest, GatewayError, Opaque, Part, Provider, Reply, Role, Sink, Stop, ToolCall,
-    ToolDef, Usage,
+    Chat, ChatRequest, Detect, GatewayError, Opaque, Part, Piece, Provider, Reply, Role, Sink,
+    Stop, ToolCall, ToolDef, Usage,
 };
 
 /// The provider's name, as the keychain files its key and the connection
@@ -88,6 +95,69 @@ pub const MODELS: &[(&str, &str)] = &[
     ("claude-haiku-5-5", "Haiku 5.5"),
     ("claude-fable-5-2", "Fable 5.2"),
 ];
+
+/// What the Claude models the app knows can do, by id: the context window
+/// and the reply limit in tokens (Anthropic's model list, December 2026).
+/// Every one calls tools, reads images, keeps to a schema and thinks. The
+/// Models API answers for any other, given a key.
+const KNOWN: &[(&str, u32, u32)] = &[
+    ("claude-fable-5-2", 1_000_000, 128_000),
+    ("claude-fable-5-1", 1_000_000, 128_000),
+    ("claude-fable-5", 1_000_000, 128_000),
+    ("claude-opus-5-5", 1_000_000, 128_000),
+    ("claude-opus-5", 1_000_000, 128_000),
+    ("claude-opus-4-8", 1_000_000, 128_000),
+    ("claude-opus-4-7", 1_000_000, 128_000),
+    ("claude-opus-4-6", 1_000_000, 128_000),
+    ("claude-sonnet-5-5", 1_000_000, 128_000),
+    ("claude-sonnet-5", 1_000_000, 128_000),
+    ("claude-sonnet-4-6", 1_000_000, 128_000),
+    ("claude-haiku-5-5", 1_000_000, 128_000),
+    ("claude-haiku-4-5", 200_000, 64_000),
+];
+
+/// What the Claude model `model` can do, if the app's list names it.
+pub fn known(model: &str) -> Option<Capabilities> {
+    KNOWN
+        .iter()
+        .find(|(id, _, _)| *id == model)
+        .map(|&(_, context, output)| Capabilities {
+            tools: Some(true),
+            images: Some(true),
+            structured_output: Some(true),
+            streaming: Some(true),
+            thinking: Some(true),
+            context_tokens: Some(context),
+            output_tokens: Some(output),
+        })
+}
+
+/// What this adapter decides, whatever the user sets: it always streams.
+pub const FIXED: Capabilities = Capabilities {
+    tools: None,
+    images: None,
+    structured_output: None,
+    streaming: Some(true),
+    thinking: None,
+    context_tokens: None,
+    output_tokens: None,
+};
+
+/// What the Models API says of a model: its token limits, and whether it
+/// reads images, keeps to a schema and thinks. Every Claude model calls
+/// tools and streams.
+pub fn from_model(answer: &Value) -> Capabilities {
+    let supported = |name: &str| answer["capabilities"][name]["supported"].as_bool();
+    Capabilities {
+        tools: Some(true),
+        images: supported("image_input"),
+        structured_output: supported("structured_outputs"),
+        streaming: Some(true),
+        thinking: supported("thinking"),
+        context_tokens: capabilities::tokens(&answer["max_input_tokens"]),
+        output_tokens: capabilities::tokens(&answer["max_tokens"]),
+    }
+}
 
 /// One Claude model, reached through the Messages API.
 #[derive(Debug, Clone)]
@@ -163,6 +233,47 @@ impl Anthropic {
         body
     }
 
+    /// What the model can do (F-302): the Models API's answer, or the
+    /// app's list of Claude models without a key, a connection or an
+    /// answer, as when the API is overloaded. A model or a key the API
+    /// refuses is a failure; a model that neither knows, without an
+    /// answer, has nothing detected.
+    pub async fn detect(&self) -> Result<Detection, GatewayError> {
+        let listed = || Detection {
+            found: known(&self.model).unwrap_or_default(),
+            source: known(&self.model).map(|_| Source::ClaudeList),
+        };
+        let key = match self.keys.read().await {
+            Ok(Some(key)) => key,
+            Ok(None) | Err(_) => return Ok(listed()),
+        };
+        let headers = [
+            Header::Secret("x-api-key", key.expose()),
+            Header::Plain("anthropic-version", API_VERSION),
+        ];
+        let url = format!("{}/v1/models/{}", self.base_url, path_segment(&self.model));
+        let call = http::Call {
+            net: &self.net,
+            purpose: PROVIDER,
+            url: &url,
+            key: Some(key.expose()),
+            wait: self.wait.min(DETECT_TIMEOUT),
+            message_of: error_message,
+        };
+        match http::get_json(&call, &headers).await {
+            Ok(answer) => Ok(Detection {
+                found: from_model(&answer),
+                source: Some(Source::AnthropicApi),
+            }),
+            // Anthropic said: it does not know this model, or this key.
+            Err(err @ GatewayError::Provider { status, .. }) if !busy(status) => Err(err),
+            Err(err) if known(&self.model).is_none() => Err(err),
+            // No answer, such as in local-only mode, or one that says
+            // nothing of the model, such as overloaded: the list stands in.
+            Err(_) => Ok(listed()),
+        }
+    }
+
     async fn stream(
         &self,
         request: &ChatRequest,
@@ -206,9 +317,34 @@ impl Anthropic {
         Ok(Reply {
             stop: read.stop,
             usage: read.usage,
+            thought: read.thought,
             content: read.content()?,
         })
     }
+}
+
+/// How long the Models API may take to say what a model can do.
+const DETECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Whether an error status says only that the API cannot answer now:
+/// too many requests, overloaded, or a fault of its own. It says nothing
+/// of the model or the key.
+fn busy(status: u16) -> bool {
+    status == 429 || status >= 500
+}
+
+/// `text` as one segment of a URL's path: every byte but a letter, a digit
+/// and `-._~` is percent-encoded, so a model's name cannot leave it.
+pub(crate) fn path_segment(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 impl Provider for Anthropic {
@@ -218,6 +354,10 @@ impl Provider for Anthropic {
 
     fn chat<'a>(&'a self, request: &'a ChatRequest, sink: &'a mut Sink<'_>) -> Chat<'a> {
         http::boxed(self.stream(request, sink))
+    }
+
+    fn capabilities(&self) -> Detect<'_> {
+        Box::pin(self.detect())
     }
 }
 
@@ -312,6 +452,8 @@ struct Read {
     usage: Usage,
     /// The content blocks by their index.
     blocks: BTreeMap<u64, Block>,
+    /// A thinking block came: the model reasoned.
+    thought: bool,
 }
 
 impl Read {
@@ -346,6 +488,12 @@ impl Read {
                     // Blocks of features the request does not use.
                     _ => return Ok(Flow::More),
                 };
+                if matches!(block, Block::Thinking { .. } | Block::Whole(_)) {
+                    // The window shows that the model thinks; the text of
+                    // the block, if any, is not the reply's.
+                    self.thought = true;
+                    sink(Piece::Thinking);
+                }
                 self.blocks.insert(index, block);
             }
             "content_block_delta" => {
@@ -357,7 +505,7 @@ impl Read {
                     Some("text_delta") => {
                         let text = piece("text");
                         if !text.is_empty() {
-                            sink(text);
+                            sink(Piece::Text(text));
                         }
                         match self
                             .blocks
@@ -657,5 +805,78 @@ mod tests {
         assert_eq!(error_status("overloaded_error"), 529);
         assert_eq!(error_status("rate_limit_error"), 429);
         assert_eq!(error_status("something_new"), 500);
+    }
+
+    #[test]
+    fn the_models_api_says_what_a_model_can_do() {
+        // Shaped like Anthropic's answer to GET /v1/models/{id}.
+        let answer = json!({
+            "id": "claude-sonnet-5-5",
+            "display_name": "Claude Sonnet 5.5",
+            "max_input_tokens": 1_000_000,
+            "max_tokens": 128_000,
+            "capabilities": {
+                "image_input": { "supported": true },
+                "structured_outputs": { "supported": false },
+                "thinking": { "supported": true, "types": { "adaptive": { "supported": true } } }
+            }
+        });
+        let found = from_model(&answer);
+        assert_eq!(found.tools, Some(true));
+        assert_eq!(found.images, Some(true));
+        assert_eq!(found.structured_output, Some(false));
+        assert_eq!(found.streaming, Some(true));
+        assert_eq!(found.thinking, Some(true));
+        assert_eq!(found.context_tokens, Some(1_000_000));
+        assert_eq!(found.output_tokens, Some(128_000));
+        // An answer without capabilities leaves them open.
+        let bare = from_model(&json!({ "id": "claude-new" }));
+        assert_eq!((bare.images, bare.context_tokens), (None, None));
+    }
+
+    #[test]
+    fn the_app_knows_the_claude_models_it_offers() {
+        for (id, _) in MODELS {
+            let known = known(id).unwrap_or_else(|| panic!("{id} is not in the list"));
+            assert_eq!(known.tools, Some(true), "{id}");
+            assert_eq!(known.images, Some(true), "{id}");
+            assert_eq!(known.context_tokens, Some(1_000_000), "{id}");
+        }
+        assert_eq!(
+            known("claude-haiku-4-5").and_then(|k| k.output_tokens),
+            Some(64_000)
+        );
+        assert_eq!(known("claude-unknown"), None);
+        assert_eq!(FIXED.streaming, Some(true));
+    }
+
+    #[test]
+    fn a_model_s_name_stays_one_segment_of_the_path() {
+        assert_eq!(path_segment("claude-opus-5-5"), "claude-opus-5-5");
+        assert_eq!(path_segment("a/b?c#d e"), "a%2Fb%3Fc%23d%20e");
+        assert_eq!(path_segment("ü"), "%C3%BC");
+    }
+
+    #[test]
+    fn without_a_key_the_list_says_what_a_model_can_do() {
+        let net = Arc::new(Net::new(true, String::new).unwrap());
+        let keys = Keys::new(
+            Keychain::with_store(Arc::new(MemoryStore::default())),
+            PROVIDER,
+        );
+        let run = |model: &str| {
+            let adapter = Anthropic::new(Arc::clone(&net), keys.clone(), model);
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(adapter.detect())
+        };
+        let listed = run("claude-opus-5-5").unwrap();
+        assert_eq!(listed.source, Some(Source::ClaudeList));
+        assert_eq!(listed.found.output_tokens, Some(128_000));
+        let unknown = run("claude-unknown").unwrap();
+        assert_eq!(unknown, Detection::default());
+        assert!(net.log().connections.is_empty(), "nothing went out");
     }
 }

@@ -155,6 +155,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::model_set,
             commands::claude_code_check,
             commands::models_discover,
+            commands::models_detect,
+            commands::model_set_capability,
             commands::keys_save,
             commands::keys_remove,
         ])
@@ -175,6 +177,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             // it off the main thread (NF-05); while it is the model in use,
             // the app asks it at once whether it is signed in.
             networker.start_models(keychain.clone());
+            // F-302: what the model in use can do, off the main thread.
+            networker.detect_in_background(app.handle());
             let ask = networker.read(Workbench::claude_code_in_use);
             let (bench, handle) = (networker.clone(), app.handle().clone());
             tauri::async_runtime::spawn(async move {

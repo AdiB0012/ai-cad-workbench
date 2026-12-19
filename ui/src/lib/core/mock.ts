@@ -2,6 +2,8 @@ import type {
   FoundModels,
   AppInfo,
   Applied,
+  CapabilityName,
+  ChatAbilities,
   ChatCall,
   ChatConfirming,
   ChatPlan,
@@ -25,6 +27,7 @@ import type {
   ParameterView,
   PartView,
   Patch,
+  ModelProvider,
   ModelsView,
   Piece,
   PlanInput,
@@ -37,6 +40,14 @@ import type {
 import { mockMeasure, mockSelect, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 import { mockPreview } from './mock-preview';
+import {
+  CAPABILITY_NAMES,
+  fixedFor,
+  mockAbilities,
+  mockCapabilities,
+  type CapabilityValues,
+  type MockDetection,
+} from './mock-capabilities';
 
 /** A call the mocked core received. */
 export interface MockCall {
@@ -273,6 +284,11 @@ export interface MockCore extends Core {
   setClaudeCode(found: boolean, signedIn: boolean | null): void;
   /** The models the local server offers; `null` when nobody answers there. */
   serveModels(models: string[] | null): void;
+  /**
+   * What detection finds for `provider`'s `model` from now on, and who it
+   * asked, or why it fails (F-302). Without, it finds nothing.
+   */
+  detectAs(provider: ModelProvider, model: string, found: MockDetection | Failure): void;
 }
 
 /** A scripted reply of the mocked model. */
@@ -280,6 +296,8 @@ export interface MockReply {
   pieces: string[];
   /** Default `done`. `hang` waits until the reply is stopped. */
   end?: 'done' | 'cut_off' | 'hang' | { fail: Failure };
+  /** The model reasons first: a thinking piece comes before the text, and the reply says it thought. */
+  thinking?: boolean;
   /**
    * The tool calls the reply ends with, as the core has run them. A reply
    * that ends `done` with calls goes on with the next scripted reply, as a
@@ -484,7 +502,7 @@ function limitsInvalid(limits: Limits): string | null {
 }
 
 /** A conversation with nothing in it yet. */
-export function emptyChat(model: string | null): Slices['chat'] {
+export function emptyChat(model: string | null, abilities: ChatAbilities = mockAbilities(null)): Slices['chat'] {
   return {
     model,
     messages: [],
@@ -496,6 +514,7 @@ export function emptyChat(model: string | null): Slices['chat'] {
     confirming: null,
     limits: { ...DEFAULT_LIMITS },
     priced: false,
+    abilities,
   };
 }
 
@@ -531,9 +550,20 @@ export const CLAUDE_MODELS = [
 export function defaultModels(): ModelsView {
   return {
     provider: null,
-    anthropic: { model: 'claude-sonnet-5-5' },
-    claude_code: { model: 'claude-sonnet-5-5', looked: true, found: true, version: null, signed_in: null, error: null },
-    openai_compatible: { base_url: 'http://localhost:11434/v1', model: '', local: true, found: [] },
+    anthropic: {
+      model: 'claude-sonnet-5-5',
+      capabilities: mockCapabilities('anthropic', 'claude-sonnet-5-5', {}, undefined),
+    },
+    claude_code: {
+      model: 'claude-sonnet-5-5',
+      capabilities: mockCapabilities('claude_code', 'claude-sonnet-5-5', {}, undefined),
+      looked: true,
+      found: true,
+      version: null,
+      signed_in: null,
+      error: null,
+    },
+    openai_compatible: { base_url: 'http://localhost:11434/v1', model: '', capabilities: null, local: true, found: [] },
     claude_models: structuredClone(CLAUDE_MODELS),
     error: null,
   };
@@ -646,6 +676,49 @@ export function createMockCore(
   /** The Claude Code on this mocked computer, and whether it is signed in. */
   let claudeCode: { found: boolean; signedIn: boolean | null } = { found: true, signedIn: true };
   let localModels: string[] | null = [...MOCK_LOCAL_MODELS];
+  /** What detection finds, by `provider model` (F-302). */
+  const detections = new Map<string, MockDetection | Failure>();
+  /** What detection answered this session, by the model's key. */
+  const detected = new Map<string, MockDetection | Failure>();
+  /** What the user set by hand, by adapter and model, as the settings keep it. */
+  const setByHand: Record<ModelProvider, Record<string, CapabilityValues>> = {
+    anthropic: {},
+    claude_code: {},
+    openai_compatible: {},
+  };
+  /** The model `provider`'s adapter reaches, as detection keeps its answer. */
+  function modelKey(provider: ModelProvider): string {
+    const name = models[provider].model;
+    return provider === 'openai_compatible' ? `${provider} ${models.openai_compatible.base_url} ${name}` : `${provider} ${name}`;
+  }
+  /** Detects what `provider`'s model can do, unless detection answered for it and not `again`. */
+  function detect(provider: ModelProvider, again: boolean): void {
+    const name = models[provider].model;
+    const answer = detected.get(modelKey(provider));
+    if (name === '' || (answer && !('code' in answer) && !again)) return;
+    detected.set(modelKey(provider), detections.get(`${provider} ${name}`) ?? { found: {}, source: null });
+  }
+  /** The models slice's capabilities, as the core computes them. */
+  function withCapabilities(view: ModelsView): ModelsView {
+    const of = (provider: ModelProvider) =>
+      mockCapabilities(
+        provider,
+        view[provider].model,
+        setByHand[provider][view[provider].model] ?? {},
+        detected.get(modelKey(provider)),
+      );
+    return {
+      ...view,
+      anthropic: { ...view.anthropic, capabilities: of('anthropic') },
+      claude_code: { ...view.claude_code, capabilities: of('claude_code') },
+      openai_compatible: { ...view.openai_compatible, capabilities: of('openai_compatible') },
+    };
+  }
+  /** What the model in use can do, for the chat panel. */
+  function abilitiesNow(): ChatAbilities {
+    const provider = models.provider;
+    return mockAbilities(provider ? withCapabilities(models)[provider].capabilities : null);
+  }
   /** Connects what `models` pick, as the core's `connect` does. */
   function connectPicked(): void {
     const picked = models.provider;
@@ -731,6 +804,7 @@ export function createMockCore(
       approval: null,
       verdict: null,
       limit: null,
+      thought: false,
     };
   }
 
@@ -865,7 +939,9 @@ export function createMockCore(
       waiting,
       messages: [
         ...chat.messages.map((m) =>
-          m.id === turn ? { ...m, text: said, state: ended, error, calls, verdict, limit } : m,
+          m.id === turn
+            ? { ...m, text: said, state: ended, error, calls, verdict, limit, thought: script?.thinking === true }
+            : m,
         ),
         ...(next === null ? [] : [streaming(next)]),
       ],
@@ -882,12 +958,21 @@ export function createMockCore(
   function streamReply(turn: number, script: MockReply): void {
     replying = { turn, said: '', script, timers: [] };
     const reply = replying;
-    script.pieces.forEach((text, seq) => {
+    const first = script.thinking ? 1 : 0;
+    if (script.thinking) {
+      reply.timers.push(
+        setTimeout(() => {
+          for (const handler of pieceHandlers) handler({ turn, seq: 0, text: '', thinking: true });
+        }, PIECE_MS),
+      );
+    }
+    script.pieces.forEach((text, n) => {
+      const seq = n + first;
       reply.timers.push(
         setTimeout(
           () => {
             reply.said += text;
-            for (const handler of pieceHandlers) handler({ turn, seq, text });
+            for (const handler of pieceHandlers) handler({ turn, seq, text, thinking: false });
           },
           PIECE_MS * (seq + 1),
         ),
@@ -904,7 +989,7 @@ export function createMockCore(
             endReply(turn, end, null, script.calls);
           }
         },
-        PIECE_MS * (script.pieces.length + 1),
+        PIECE_MS * (script.pieces.length + first + 1),
       ),
     );
   }
@@ -921,9 +1006,10 @@ export function createMockCore(
         : null;
     // As in the core: Claude has a price, and a server on this computer costs nothing.
     const priced = model !== null && (models.provider !== 'openai_compatible' || models.openai_compatible.local);
-    state.chat = { ...state.chat, model, limits: { ...limits }, priced };
+    state.chat = { ...state.chat, model, limits: { ...limits }, priced, abilities: abilitiesNow() };
     state.privacy = structuredClone(privacy);
     state.keys = structuredClone(keys);
+    models = withCapabilities(models);
     state.models = structuredClone(models);
     state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
     const set: Partial<Record<SliceName, unknown>> = {};
@@ -965,7 +1051,7 @@ export function createMockCore(
       recovery: null,
       meshes: [],
       selection: [],
-      chat: emptyChat(model),
+      chat: emptyChat(model, abilitiesNow()),
       privacy: structuredClone(privacy),
       keys: structuredClone(keys),
       models: structuredClone(models),
@@ -1093,6 +1179,8 @@ export function createMockCore(
       if (said === '' && state.chat.draft.length === 0) {
         return fail('empty_message', 'the message has no text and no image');
       }
+      // F-302: the core detects what the model in use can do before its first turn.
+      if (models.provider) detect(models.provider, false);
       const id = chatIds++;
       const turn = chatIds++;
       const user: ChatMessage = {
@@ -1108,6 +1196,7 @@ export function createMockCore(
         approval: null,
         verdict: null,
         limit: null,
+        thought: false,
       };
       state.chat = {
         ...state.chat,
@@ -1153,6 +1242,7 @@ export function createMockCore(
         approval: null,
         verdict: null,
         limit: null,
+        thought: false,
       };
       state.chat = {
         ...state.chat,
@@ -1194,6 +1284,7 @@ export function createMockCore(
         approval: { plan, edited: changed },
         verdict: null,
         limit: null,
+        thought: false,
       };
       staged = { parts: state.parts, parameters: state.parameters };
       state.chat = {
@@ -1291,6 +1382,10 @@ export function createMockCore(
     },
     chat_attach_image: () => {
       if (!state.project) return fail('no_project', 'no project is open');
+      // F-302: a model that reads no images takes none; the picker does not open.
+      if (!abilitiesNow().images) {
+        return fail('no_image_input', 'the model in use reads no images; pick one that does in the model menu');
+      }
       const picked = nextImage;
       nextImage = null;
       if (!picked) return applied();
@@ -1325,7 +1420,7 @@ export function createMockCore(
       const checked = checkedModel(name);
       if (typeof checked !== 'string') return Promise.reject(checked);
       if (provider === 'anthropic') {
-        models = { ...models, provider, anthropic: { model: checked } };
+        models = { ...models, provider, anthropic: { ...models.anthropic, model: checked } };
       } else if (provider === 'claude_code') {
         models = { ...models, provider, claude_code: { ...models.claude_code, model: checked } };
       } else {
@@ -1366,6 +1461,31 @@ export function createMockCore(
       };
       if (models.provider === 'claude_code') connectPicked();
       return applied();
+    },
+    models_detect: ({ provider, again }) => {
+      const which = provider ?? models.provider;
+      if (which) detect(which, again);
+      return applied();
+    },
+    model_set_capability: ({ provider, name, value }) => {
+      if (provider !== 'anthropic' && provider !== 'claude_code' && provider !== 'openai_compatible') {
+        return fail('model_invalid', `"${String(provider)}" is not a provider the app has an adapter for`);
+      }
+      const named = models[provider].model;
+      if (named === '') return fail('model_invalid', 'name the model first');
+      if (!CAPABILITY_NAMES.includes(name)) return fail('model_invalid', `"${String(name)}" is not a capability the app knows`);
+      if (fixedFor(provider, name)) return fail('model_invalid', `the adapter decides "${name}" itself`);
+      const tokens = name === 'context_tokens' || name === 'output_tokens';
+      if (value !== null && tokens && (typeof value !== 'number' || !Number.isInteger(value) || value < 1)) {
+        return fail('model_invalid', `"${name}" is a number of tokens, 1 or more`);
+      }
+      if (value !== null && !tokens && typeof value !== 'boolean') return fail('model_invalid', `"${name}" is yes or no`);
+      const set: CapabilityValues = { ...(setByHand[provider][named] ?? {}) };
+      if (value === null) delete set[name as CapabilityName];
+      else set[name as CapabilityName] = value;
+      if (Object.keys(set).length === 0) delete setByHand[provider][named];
+      else setByHand[provider][named] = set;
+      return savedSettings();
     },
     models_discover: ({ base_url }) => {
       // Each address keeps its own answer, newest first, as the core keeps them.
@@ -1532,6 +1652,9 @@ export function createMockCore(
     },
     serveModels(offered) {
       localModels = offered;
+    },
+    detectAs(provider, name, found) {
+      detections.set(`${provider} ${name}`, found);
     },
     dropConnections(count) {
       privacy = { ...privacy, dropped: privacy.dropped + count };

@@ -20,8 +20,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use acw_gateway::{
-    Anthropic, ChatRequest, GatewayError, Keys, OpenAiCompatible, Part, Provider, Reply, Stop,
-    anthropic, openai,
+    Anthropic, ChatRequest, GatewayError, Keys, OpenAiCompatible, Part, Piece, Provider, Reply,
+    Stop, anthropic, openai,
 };
 use acw_net::NetError;
 use common::{Ending, Got, Replay};
@@ -34,20 +34,27 @@ const KEY: &str = "sk-test-0123456789abcdef";
 struct Outcome {
     text: String,
     pieces: usize,
+    /// The sink heard that the model thinks.
+    thought: bool,
     result: Result<Reply, GatewayError>,
 }
 
 async fn ask(provider: &dyn Provider, request: &ChatRequest) -> Outcome {
     let mut text = String::new();
     let mut pieces = 0;
-    let mut sink = |piece: &str| {
-        text.push_str(piece);
-        pieces += 1;
+    let mut thought = false;
+    let mut sink = |piece: Piece| match piece {
+        Piece::Text(piece) => {
+            text.push_str(piece);
+            pieces += 1;
+        }
+        Piece::Thinking => thought = true,
     };
     let result = provider.chat(request, &mut sink).await;
     Outcome {
         text,
         pieces,
+        thought,
         result,
     }
 }
@@ -172,7 +179,7 @@ impl Cases {
     /// The fewest cases the folder holds, so a lost file shows.
     fn at_least(self) -> usize {
         match self {
-            Self::Chat => 5,
+            Self::Chat => 6,
             Self::Tools => 3,
         }
     }
@@ -275,6 +282,12 @@ async fn replay_one(
             if let Some(content) = expect.get("content") {
                 assert_eq!(&content_json(&reply.content), content, "{name}: content");
             }
+            // F-302: a model that reasons says so, as it streams and at
+            // the end.
+            if let Some(thought) = expect.get("thought") {
+                assert_eq!(&json!(reply.thought), thought, "{name}: thought");
+                assert_eq!(&json!(outcome.thought), thought, "{name}: thinking piece");
+            }
             assert_eq!(
                 json!({
                     "input_tokens": reply.usage.input_tokens,
@@ -356,7 +369,7 @@ async fn dropping_a_reply_closes_its_connection() {
         let request = common::conversation(false, 1024);
         let mut text = String::new();
         {
-            let mut sink = |piece: &str| text.push_str(piece);
+            let mut sink = |piece: Piece| text.push_str(piece.text());
             let mut chat = provider.chat(&request, &mut sink);
             // The reply waits for more after its first piece.
             let waited =

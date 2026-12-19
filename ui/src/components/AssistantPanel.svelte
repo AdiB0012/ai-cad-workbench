@@ -11,6 +11,11 @@
   // A tool call that needs the user's click waits in a card under its reply,
   // with Allow and Don't allow; Stop still ends the turn (F-209, NF-12). A
   // turn that reached one of its limits says which (F-209).
+  // F-302: the panel follows what the model in use can do. Without image
+  // input the paperclip is off and a note says the conversation's images
+  // stay behind; without tools a note says the model only talks; a reply
+  // under way says when its model thinks, and a reply that thinking cut off
+  // with no text says so.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { ChatCall, ChatImage, ChatMessage, ChatReached } from '../lib/core';
@@ -189,8 +194,8 @@
       actions.register({
         id: 'chat.attach',
         label: () => 'chat.attach',
-        title: () => 'chat.attachTitle',
-        enabled: () => open && chat.model !== null && chat.draft.length < 4,
+        title: () => (chat.abilities.images ? 'chat.attachTitle' : 'chat.attachNoImages'),
+        enabled: () => open && chat.model !== null && chat.abilities.images && chat.draft.length < 4,
         run: () => void core.attachImage(t('chat.attachTitle'), t('chat.images')),
       }),
       actions.register({
@@ -243,8 +248,17 @@
     return kb < 1024 ? t('chat.sizeKb', { size: Math.max(1, Math.round(kb)).toString() }) : t('chat.sizeMb', { size: (kb / 1024).toFixed(1) });
   }
 
+  /** Whether the conversation or the next message holds an image the model in use cannot read (F-302). */
+  const imagesLeftOut = $derived(
+    chat.model !== null && !chat.abilities.images && (chat.draft.length > 0 || chat.messages.some((m) => m.images.length > 0)),
+  );
+
   function ending(message: ChatMessage): string | null {
     if (message.state === 'stopped') return t('chat.stopped');
+    // F-302: a thinking model can spend the whole limit before it writes.
+    if (message.state === 'cut_off' && message.thought && message.text.trim() === '') {
+      return chat.abilities.thinking ? t('chat.cutOffThinking') : `${t('chat.cutOffThinking')} ${t('chat.cutOffThinkingHint')}`;
+    }
     if (message.state === 'cut_off') return t('chat.cutOff');
     if (message.state === 'limit' && message.limit) return limitNote(message.limit);
     return null;
@@ -300,7 +314,12 @@
           <p class="text">{t(message.approval.edited ? 'chat.approvedEdited' : 'chat.approved')}</p>
         {/if}
         {#if message.state === 'streaming'}
-          <p class="text" aria-busy="true">{core.textOf(message)}<span class="caret" aria-hidden="true"></span></p>
+          <p class="text" aria-busy="true">
+            {core.textOf(message)}{#if core.thinkingOf(message)}<span class="thinking">{t('chat.thinking')}</span>{/if}<span
+              class="caret"
+              aria-hidden="true"
+            ></span>
+          </p>
         {:else if message.text !== ''}
           <p class="text">{message.text}</p>
         {/if}
@@ -423,6 +442,12 @@
       <!-- F-209: a tool call waits for the user's click in the card above. -->
       <p class="note waits">{t('chat.confirmLocked')}</p>
     {/if}
+    {#if imagesLeftOut}
+      <p class="note limit" data-testid="no-images">{t('chat.noImagesNote')}</p>
+    {/if}
+    {#if chat.model !== null && !chat.abilities.tools}
+      <p class="note limit" data-testid="no-tools">{t('chat.noToolsNote')}</p>
+    {/if}
     {#if locked}
       <!-- F-205: the change waits for the user; the card above offers the same. -->
       <div class="locked" role="group" aria-label={t('plan.decision')}>
@@ -523,6 +548,16 @@
     margin: 0;
     font-size: 12px;
     color: var(--muted);
+  }
+  .thinking {
+    font-style: italic;
+    color: var(--muted);
+  }
+  .text .thinking:not(:first-child) {
+    margin-left: 6px;
+  }
+  .note.limit {
+    color: var(--warn);
   }
   .note.failed {
     color: var(--bad);

@@ -272,24 +272,44 @@ describe('core state', () => {
       approval: null,
       verdict: null,
       limit: null,
+      thought: false,
     };
-    state.apply({ base: 0, revision: 1, set: { chat: { ...emptyChat('m'), messages: [reply], turn: 7 } } });
-    state.piece({ turn: 7, seq: 0, text: 'plate ' });
-    state.piece({ turn: 7, seq: 1, text: 'is 4 mm.' });
+    const abilities = { images: true, tools: true, thinking: true };
+    state.apply({ base: 0, revision: 1, set: { chat: { ...emptyChat('m', abilities), messages: [reply], turn: 7 } } });
+    // F-302: a thinking piece says the model reasons; text ends it.
+    expect(state.thinkingOf(state.chat.messages[0]!)).toBe(false);
+    state.piece({ turn: 7, seq: 0, text: '', thinking: true });
+    expect(state.thinkingOf(state.chat.messages[0]!)).toBe(true);
+    state.piece({ turn: 7, seq: 1, text: 'plate ', thinking: false });
+    expect(state.thinkingOf(state.chat.messages[0]!)).toBe(false);
+    state.piece({ turn: 7, seq: 2, text: 'is 4 mm.', thinking: false });
     expect(state.textOf(state.chat.messages[0]!)).toBe('The plate is 4 mm.');
     // A piece that comes twice changes nothing.
-    state.piece({ turn: 7, seq: 1, text: 'again' });
+    state.piece({ turn: 7, seq: 2, text: 'again', thinking: false });
     expect(state.textOf(state.chat.messages[0]!)).toBe('The plate is 4 mm.');
-    // A missed piece: the reply shows what the slice holds until it ends.
-    state.piece({ turn: 7, seq: 3, text: ' Later.' });
+    // A missed piece: the reply shows what the slice holds until it ends,
+    // and still says when the model reasons again.
+    state.piece({ turn: 7, seq: 4, text: ' Later.', thinking: false });
     expect(state.textOf(state.chat.messages[0]!)).toBe('The ');
+    state.piece({ turn: 7, seq: 5, text: '', thinking: true });
+    expect(state.thinkingOf(state.chat.messages[0]!)).toBe(true);
     const ended = { ...reply, text: 'The plate is 4 mm. Done. Later.', state: 'done' as const };
-    state.apply({ base: 1, revision: 2, set: { chat: { ...emptyChat('m'), messages: [ended] } } });
+    state.apply({ base: 1, revision: 2, set: { chat: { ...emptyChat('m', abilities), messages: [ended] } } });
+    expect(state.thinkingOf(state.chat.messages[0]!)).toBe(false);
     expect(state.textOf(state.chat.messages[0]!)).toBe('The plate is 4 mm. Done. Later.');
     // The next reply starts afresh with its first piece; one that starts
     // late waits for its end.
-    state.piece({ turn: 9, seq: 2, text: 'x' });
-    expect(state.streamed).toEqual({ turn: 9, seq: 0, text: '', gap: true });
+    state.piece({ turn: 9, seq: 2, text: 'x', thinking: false });
+    expect(state.streamed).toEqual({ turn: 9, seq: 0, text: '', gap: true, thinking: false });
+  });
+
+  it('refuses a number JSON cannot carry before it reaches the core (F-302)', async () => {
+    const { core, asked } = scriptedCore([{ revision: 0, slices: EMPTY }]);
+    const state = new CoreState(core);
+    await state.start();
+    // NaN would arrive as null, which means back to detection.
+    expect(await state.setCapability('openai_compatible', 'context_tokens', Number.NaN)).toBe(false);
+    expect(state.failure).toEqual({ code: 'model_invalid', detail: '"context_tokens" is a number of tokens, 1 or more' });
+    expect(asked).toEqual(['project_snapshot']);
   });
 });
-

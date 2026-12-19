@@ -126,6 +126,10 @@ struct Streaming {
 /// window's commands are done.
 const GIVE_WAY: Duration = Duration::from_millis(1);
 
+/// How long a turn waits for detection of its model before it goes by
+/// what the app knows (F-302, NF-05).
+pub const DETECT_WAIT: Duration = Duration::from_secs(2);
+
 /// Who asks for the workbench.
 #[derive(Clone, Copy, PartialEq)]
 enum Turn {
@@ -330,6 +334,65 @@ impl Bench {
         })
         .await
         .map_err(|err| Failure::new("io", err.to_string()))?
+    }
+
+    /// Detects what `provider`'s model can do, or the model in use's
+    /// without one, off the command queue, and takes in what it found
+    /// (F-302). Without `again`, a model detection answered for this
+    /// session is not asked again.
+    pub async fn detect_capabilities<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        provider: Option<String>,
+        again: bool,
+    ) -> Result<(), Failure> {
+        let asking = self.clone();
+        let wanted = tauri::async_runtime::spawn_blocking(move || {
+            asking.read(|wb| wb.detection_wanted(provider.as_deref(), again))
+        })
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))??;
+        let Some((settings, kind, net, keychain)) = wanted else {
+            return Ok(());
+        };
+        let result = crate::models::detect(&settings, kind, net, keychain).await;
+        let (bench, app) = (self.clone(), app.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            bench.change(&app, move |wb, _| {
+                wb.capabilities_detected(&settings, kind, result);
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?
+        .map(|_| ())
+    }
+
+    /// Detects, before a turn starts, what the model in use can do, unless
+    /// detection answered for it this session, so the turn's first
+    /// request goes by it (F-302). The turn waits [`DETECT_WAIT`] at most:
+    /// a slower detection goes on in the background and the turn goes by
+    /// what the app knows, so a server that does not answer holds up no
+    /// message for long (NF-05). A detection that fails leaves the turn to
+    /// what the app assumed.
+    async fn detect_before_turn<R: Runtime>(&self, app: &AppHandle<R>) {
+        let detecting = self.detect_in_background(app);
+        let _ = tokio::time::timeout(DETECT_WAIT, detecting).await;
+    }
+
+    /// Detects in the background what the model in use can do, as
+    /// [`Bench::detect_before_turn`] does, and says why it could not in
+    /// the log (F-302).
+    pub fn detect_in_background<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+    ) -> tauri::async_runtime::JoinHandle<()> {
+        let (bench, app) = (self.clone(), app.clone());
+        tauri::async_runtime::spawn(async move {
+            if let Err(err) = bench.detect_capabilities(&app, None, false).await {
+                eprintln!("the model's capabilities were not detected: {}", err.detail);
+            }
+        })
     }
 
     /// Where the app looks for Claude Code from now on, such as a test's
@@ -560,14 +623,19 @@ impl Bench {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 let mut seq = 0;
-                let mut sink = |piece: &str| {
+                let mut sink = |piece: acw_gateway::Piece<'_>| {
+                    let (text, thinking) = match piece {
+                        acw_gateway::Piece::Text(text) => (text, false),
+                        acw_gateway::Piece::Thinking => ("", true),
+                    };
                     said.lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .push_str(piece);
+                        .push_str(text);
                     let piece = Piece {
                         turn: id,
                         seq,
-                        text: piece.to_string(),
+                        text: text.to_string(),
+                        thinking,
                     };
                     seq += 1;
                     // A piece that does not arrive leaves a gap; the window
@@ -970,6 +1038,7 @@ pub async fn chat_send<R: Runtime>(
     text: String,
 ) -> Result<Applied, Failure> {
     let bench = bench.inner().clone();
+    bench.detect_before_turn(&app).await;
     tauri::async_runtime::spawn_blocking(move || {
         bench.change(&app, |wb, at| {
             let turn = wb.chat_send(&text, at)?;
@@ -994,6 +1063,7 @@ pub async fn chat_answer<R: Runtime>(
     answers: Vec<Option<String>>,
 ) -> Result<Applied, Failure> {
     let bench = bench.inner().clone();
+    bench.detect_before_turn(&app).await;
     tauri::async_runtime::spawn_blocking(move || {
         bench.change(&app, |wb, at| {
             let turn = wb.chat_answer(&answers, at)?;
@@ -1017,6 +1087,7 @@ pub async fn chat_approve<R: Runtime>(
     edited: Option<Value>,
 ) -> Result<Applied, Failure> {
     let bench = bench.inner().clone();
+    bench.detect_before_turn(&app).await;
     tauri::async_runtime::spawn_blocking(move || {
         bench.change(&app, |wb, at| {
             let turn = wb.chat_approve(plan, edited.as_ref(), at)?;
@@ -1111,6 +1182,17 @@ pub async fn chat_attach_image<R: Runtime>(
     title: String,
     images: String,
 ) -> Result<Applied, Failure> {
+    // F-302: a model that reads no images takes none, so the picker does
+    // not open for it.
+    let asking = bench.inner().clone();
+    let reads =
+        tauri::async_runtime::spawn_blocking(move || asking.read(|wb| wb.abilities().images))
+            .await
+            .map_err(|err| Failure::new("io", err.to_string()))?;
+    if !reads {
+        let refused = acw_agent::AgentError::NoImageInput;
+        return Err(Failure::new(refused.code(), refused.to_string()));
+    }
     let picker = window
         .dialog()
         .file()
@@ -1193,6 +1275,40 @@ pub async fn model_set<R: Runtime>(
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| {
         wb.set_model(&provider, &model, base_url.as_deref())
+    })
+    .await
+}
+
+/// Detects what `provider`'s model can do, or the model in use's without
+/// one, and sends the window what it found (F-302). With `again`, a model
+/// detection answered for this session is asked again.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn models_detect<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    provider: Option<String>,
+    again: bool,
+) -> Result<Applied, Failure> {
+    let bench = bench.inner().clone();
+    bench.detect_capabilities(&app, provider, again).await?;
+    tauri::async_runtime::spawn_blocking(move || bench.change(&app, |_, _| Ok(())))
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?
+}
+
+/// Sets the capability `name` of `provider`'s model by hand, or back to
+/// detection with no `value`, and keeps it in the settings (F-302).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn model_set_capability<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    provider: String,
+    name: String,
+    value: Option<crate::models::CapabilityInput>,
+) -> Result<Applied, Failure> {
+    let value = value.map(crate::models::CapabilityInput::value);
+    in_background(app, bench, move |wb, _| {
+        wb.set_capability(&provider, &name, value)
     })
     .await
 }

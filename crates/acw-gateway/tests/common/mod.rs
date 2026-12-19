@@ -307,3 +307,67 @@ async fn read_request(socket: &mut tokio::net::TcpStream) -> Got {
         }
     }
 }
+
+/// A server that answers each request by its method and path, such as
+/// `GET /v1/models`, with a JSON answer, and 404 for any other: a server
+/// asked several questions in turn. It keeps every request.
+pub struct Routes {
+    pub port: u16,
+    got: Arc<Mutex<Vec<Got>>>,
+}
+
+impl Routes {
+    /// Answers `"GET /path"` with `(status, body)` for each route given.
+    pub async fn start(routes: Vec<(&'static str, u16, String)>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&got);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                let request = read_request(&mut socket).await;
+                let line = request.head.lines().next().unwrap_or("").to_string();
+                kept.lock().unwrap().push(request);
+                let (status, body) = routes
+                    .iter()
+                    .find(|(route, _, _)| line.starts_with(&format!("{route} ")))
+                    .map(|(_, status, body)| (*status, body.clone()))
+                    .unwrap_or((404, r#"{"error":"not found"}"#.to_string()));
+                let answer = format!(
+                    "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(answer.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+        Self { port, got }
+    }
+
+    /// The server's address, as an adapter takes it.
+    pub fn url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// The request lines the server got, in order, such as
+    /// `POST /api/show`.
+    pub fn asked(&self) -> Vec<String> {
+        self.got
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|g| {
+                let line = g.head.lines().next().unwrap_or("");
+                line.rsplit_once(' ').map_or(line, |(l, _)| l).to_string()
+            })
+            .collect()
+    }
+
+    /// Every request the server got, in order.
+    pub fn got(&self) -> Vec<Got> {
+        self.got.lock().unwrap().clone()
+    }
+}

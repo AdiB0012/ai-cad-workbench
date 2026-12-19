@@ -60,7 +60,7 @@ describe('mocked core', () => {
     await core.invoke('chat_send', { text: 'Hello' });
     await core.invoke('model_set', { provider: 'anthropic', model: 'claude-sonnet-5-5', base_url: null });
     const { slices } = await core.invoke('project_snapshot');
-    expect(slices.models).toEqual({
+    expect(slices.models).toMatchObject({
       ...defaultModels(),
       provider: 'anthropic',
       anthropic: { model: 'claude-sonnet-5-5' },
@@ -68,6 +68,47 @@ describe('mocked core', () => {
     });
     expect(slices.chat.model).toBe('claude-sonnet-5-5');
     expect(slices.chat.messages[0]).toMatchObject({ role: 'user', text: 'Hello' });
+  });
+
+  it('detects what a model can do, and takes values set by hand (F-302)', async () => {
+    const core = createMockCore();
+    core.detectAs('openai_compatible', 'qwen2.5:7b', { found: { images: false, context_tokens: 32768 }, source: 'ollama' });
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    await core.invoke('model_set', { provider: 'openai_compatible', model: 'qwen2.5:7b', base_url: 'http://localhost:11434/v1' });
+    let { slices } = await core.invoke('project_snapshot');
+    expect(slices.models.openai_compatible.capabilities).toMatchObject({ model: 'qwen2.5:7b', detected: false });
+    expect(slices.chat.abilities.images).toBe(true);
+    // Before the first message, the core detects.
+    await core.invoke('chat_send', { text: 'Hello' });
+    ({ slices } = await core.invoke('project_snapshot'));
+    const local = slices.models.openai_compatible.capabilities;
+    expect(local?.source).toBe('ollama');
+    expect(local?.values.find((v) => v.name === 'images')).toEqual({
+      name: 'images',
+      value: false,
+      origin: 'detected',
+      detected: false,
+    });
+    expect(slices.chat.abilities).toEqual({ images: false, tools: true, thinking: false });
+    await expect(core.invoke('chat_attach_image', { title: 'Attach', images: 'Images' })).rejects.toMatchObject({
+      code: 'no_image_input',
+    });
+    // Set by hand, a value wins over detection; what the adapter decides cannot be set.
+    await core.invoke('model_set_capability', { provider: 'openai_compatible', name: 'images', value: true });
+    ({ slices } = await core.invoke('project_snapshot'));
+    expect(slices.chat.abilities.images).toBe(true);
+    expect(slices.models.openai_compatible.capabilities?.values[1]?.origin).toBe('set');
+    await expect(
+      core.invoke('model_set_capability', { provider: 'claude_code', name: 'tools', value: true }),
+    ).rejects.toMatchObject({ code: 'model_invalid' });
+    await expect(
+      core.invoke('model_set_capability', { provider: 'openai_compatible', name: 'context_tokens', value: 0 }),
+    ).rejects.toMatchObject({ code: 'model_invalid' });
+    await core.invoke('model_set_capability', { provider: 'openai_compatible', name: 'images', value: null });
+    ({ slices } = await core.invoke('project_snapshot'));
+    expect(slices.chat.abilities.images).toBe(false);
+    // Claude on the plan only talks (AD-22).
+    expect(slices.models.claude_code.capabilities?.values[0]).toMatchObject({ name: 'tools', value: false, origin: 'fixed' });
   });
 
   it('uses Claude on the plan once Claude Code is found, and says whether it is signed in (F-313)', async () => {

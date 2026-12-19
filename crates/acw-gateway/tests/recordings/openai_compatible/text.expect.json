@@ -1,5 +1,6 @@
 {
   "text": "Pong ✓",
   "stop": "end",
+  "thought": false,
   "usage": { "input_tokens": 58, "output_tokens": 3 }
 }

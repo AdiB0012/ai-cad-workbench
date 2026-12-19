@@ -169,7 +169,33 @@ pub(crate) async fn get_json(
     call: &Call<'_>,
     headers: &[Header<'_>],
 ) -> Result<Value, GatewayError> {
-    let request = call.net.get(call.url, headers).map_err(net_failure)?;
+    json_answer(call, headers, None).await
+}
+
+/// POSTs `body` with `headers` and reads the answer as JSON, whole: for a
+/// question to a server, or a reply that does not stream. An error status
+/// ends in [`GatewayError::Provider`], as for a chat.
+pub(crate) async fn post_json(
+    call: &Call<'_>,
+    headers: &[Header<'_>],
+    body: Vec<u8>,
+) -> Result<Value, GatewayError> {
+    json_answer(call, headers, Some(body)).await
+}
+
+/// GETs the call's address, or POSTs `body` there, and reads the answer as
+/// JSON, at most [`MAX_JSON_BYTES`]. Each piece of the answer may take the
+/// call's wait.
+async fn json_answer(
+    call: &Call<'_>,
+    headers: &[Header<'_>],
+    body: Option<Vec<u8>>,
+) -> Result<Value, GatewayError> {
+    let request = match body {
+        Some(body) => call.net.post_json(call.url, headers, body),
+        None => call.net.get(call.url, headers),
+    }
+    .map_err(net_failure)?;
     let mut reply = within(call.wait, async {
         call.net
             .send(call.purpose, request)

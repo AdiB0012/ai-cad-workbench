@@ -3,6 +3,7 @@
 // and snapshots. The UI never edits these itself (AD-01, F-107): a command
 // goes to the core, and the change comes back as a patch.
 import type {
+  CapabilityName,
   ChangeCommand,
   ChatMessage,
   ChatView,
@@ -79,6 +80,7 @@ export class CoreState {
     // Until the first snapshot brings the core's.
     limits: { tool_calls: 50, minutes: 15, tokens: 1_000_000, cost_usd: 2 },
     priced: false,
+    abilities: { images: true, tools: true, thinking: false },
   });
   /** Local-only mode and the connection log (F-304, NF-17): the core's privacy slice. */
   privacy = $state<PrivacyView>({ local_only: false, connections: [], dropped: 0, settings_error: null });
@@ -87,9 +89,9 @@ export class CoreState {
   /** The adapter the assistant uses and what each one reaches (F-300, F-313): the core's models slice. */
   models = $state<ModelsView>({
     provider: null,
-    anthropic: { model: '' },
-    claude_code: { model: '', looked: false, found: false, version: null, signed_in: null, error: null },
-    openai_compatible: { base_url: '', model: '', local: false, found: [] },
+    anthropic: { model: '', capabilities: null },
+    claude_code: { model: '', capabilities: null, looked: false, found: false, version: null, signed_in: null, error: null },
+    openai_compatible: { base_url: '', model: '', capabilities: null, local: false, found: [] },
     claude_models: [],
     error: null,
   });
@@ -101,9 +103,10 @@ export class CoreState {
   /**
    * The pieces of the reply under way that came after the chat slice, as
    * `agent:stream` events (F-309). A piece that skips one stops it: the
-   * reply then shows in full when it ends.
+   * reply then shows in full when it ends. `thinking` says the model reasons
+   * now: a thinking piece starts it, and text ends it (F-302).
    */
-  streamed = $state<{ turn: number; seq: number; text: string; gap: boolean } | null>(null);
+  streamed = $state<{ turn: number; seq: number; text: string; gap: boolean; thinking: boolean } | null>(null);
   /** Commands sent and not answered yet. */
   pending = $state(0);
   /** The last command that failed, until the next one works or the user dismisses it. */
@@ -152,19 +155,27 @@ export class CoreState {
       // late waits for the reply's end.
       this.streamed =
         piece.seq === 0
-          ? { turn: piece.turn, seq: 1, text: piece.text, gap: false }
-          : { turn: piece.turn, seq: 0, text: '', gap: true };
+          ? { turn: piece.turn, seq: 1, text: piece.text, gap: false, thinking: piece.thinking }
+          : { turn: piece.turn, seq: 0, text: '', gap: true, thinking: piece.thinking };
       return;
     }
     // A piece held already changes nothing; one that skips a piece stops
-    // the reply until it ends.
-    if (held.gap || piece.seq < held.seq) return;
+    // the reply's text until it ends, but still says whether it thinks.
+    if (piece.seq < held.seq) return;
+    if (piece.thinking || piece.text !== '') held.thinking = piece.thinking;
+    if (held.gap) return;
     if (piece.seq > held.seq) {
       held.gap = true;
       return;
     }
     held.text += piece.text;
     held.seq += 1;
+  }
+
+  /** Whether the reply `message` streams and its model reasons now, with no text since (F-302). */
+  thinkingOf(message: ChatMessage): boolean {
+    const held = this.streamed;
+    return message.state === 'streaming' && held?.turn === message.id && held.thinking;
   }
 
   /** A message's text as the window shows it: a reply under way with the pieces that came since. */
@@ -461,8 +472,32 @@ export class CoreState {
    * Picks the model the assistant talks to (F-300). The conversation goes
    * on with it (UC-08). `baseUrl` is the OpenAI-compatible server's address.
    */
-  setModel(provider: ModelProvider, model: string, baseUrl: string | null): Promise<boolean> {
-    return this.run('model_set', { provider, model, base_url: baseUrl });
+  async setModel(provider: ModelProvider, model: string, baseUrl: string | null): Promise<boolean> {
+    const ok = await this.run('model_set', { provider, model, base_url: baseUrl });
+    // F-302: what the model in use can do, so the panel knows before the
+    // first message. A pick the settings file did not keep is in use too.
+    if (ok || this.failure?.code === 'io') void this.detectCapabilities(null, false);
+    return ok;
+  }
+
+  /**
+   * Detects what `provider`'s model can do, or the model in use's with
+   * `null` (F-302). With `again`, a model detection answered for is asked
+   * again. What it found, or why it failed, comes in the models slice.
+   */
+  detectCapabilities(provider: ModelProvider | null, again: boolean): Promise<boolean> {
+    return this.ask('models_detect', { provider, again });
+  }
+
+  /** Sets a capability of `provider`'s model by hand, or back to detection with `null` (F-302). */
+  setCapability(provider: ModelProvider, name: CapabilityName, value: boolean | number | null): Promise<boolean> {
+    // JSON has no NaN or Infinity: either would arrive as null, which
+    // means back to detection. The core checks every other number.
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+      this.failure = { code: 'model_invalid', detail: `"${name}" is a number of tokens, 1 or more` };
+      return Promise.resolve(false);
+    }
+    return this.run('model_set_capability', { provider, name, value });
   }
 
   /** Looks for the user's Claude Code and asks it whether it is signed in (F-313). */
@@ -480,7 +515,7 @@ export class CoreState {
    * answer in a slice. It skips the queue: it needs no revision, and a
    * slow answer holds up no other command.
    */
-  private async ask<C extends 'claude_code_check' | 'models_discover'>(
+  private async ask<C extends 'claude_code_check' | 'models_discover' | 'models_detect'>(
     command: C,
     args?: Commands[C]['args'],
   ): Promise<boolean> {

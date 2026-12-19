@@ -136,9 +136,9 @@ fn a_reply_streams_in_pieces_and_ends_in_the_conversation() {
     assert_eq!(
         pieces,
         [
-            json!({ "turn": turn, "seq": 0, "text": "The plate " }),
-            json!({ "turn": turn, "seq": 1, "text": "is 4 mm " }),
-            json!({ "turn": turn, "seq": 2, "text": "thick." }),
+            json!({ "turn": turn, "seq": 0, "text": "The plate ", "thinking": false }),
+            json!({ "turn": turn, "seq": 1, "text": "is 4 mm ", "thinking": false }),
+            json!({ "turn": turn, "seq": 2, "text": "thick.", "thinking": false }),
         ]
     );
     let ended = s.next_chat();
@@ -154,6 +154,48 @@ fn a_reply_streams_in_pieces_and_ends_in_the_conversation() {
     let asked = model.requests();
     assert_eq!(asked.len(), 2);
     assert_eq!(asked[1].messages.len(), 3);
+}
+
+/// A thinking model says so before its text, and the reply says it
+/// thought: a reply its reasoning cut off with no text can say why
+/// (F-302, F-309).
+#[test]
+fn a_thinking_reply_says_so_first_and_a_cut_off_one_says_it_thought() {
+    let model = Arc::new(Scripted::new(
+        "thinking model",
+        [
+            Script::reply(&["Four."]).thinking(),
+            Script::reply(&[]).thinking().cut_off(),
+        ],
+    ));
+    let s = session(Some(Arc::clone(&model)));
+    let opened = s.invoke("project_snapshot", json!({})).unwrap();
+    assert_eq!(
+        opened["slices"]["chat"]["abilities"],
+        json!({ "images": true, "tools": true, "thinking": false })
+    );
+    s.invoke("chat_send", json!({ "text": "How thick?" }))
+        .unwrap();
+    let turn = s.next_chat()["turn"].as_u64().unwrap();
+    let mut pieces: Vec<Value> = (0..2).map(|_| s.next_piece()).collect();
+    pieces.sort_by_key(|p| p["seq"].as_u64());
+    assert_eq!(
+        pieces,
+        [
+            json!({ "turn": turn, "seq": 0, "text": "", "thinking": true }),
+            json!({ "turn": turn, "seq": 1, "text": "Four.", "thinking": false }),
+        ]
+    );
+    let ended = s.next_chat();
+    assert_eq!(ended["messages"][1]["text"], "Four.");
+    assert_eq!(ended["messages"][1]["thought"], true);
+
+    s.invoke("chat_send", json!({ "text": "Why?" })).unwrap();
+    s.next_chat();
+    let ended = s.next_chat();
+    assert_eq!(ended["messages"][3]["state"], "cut_off");
+    assert_eq!(ended["messages"][3]["text"], "");
+    assert_eq!(ended["messages"][3]["thought"], true);
 }
 
 /// The model reads the project through the tools of its phase, the calls

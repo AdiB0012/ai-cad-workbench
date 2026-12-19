@@ -19,6 +19,9 @@
 //! [`ClaudeCode`] reaches Claude on the user's own plan through the Claude
 //! Code they installed; that program makes its own connection, which the
 //! connection log records before it starts (F-313, AD-22).
+//! Each provider also says what its model can do ([`Capabilities`]):
+//! tool calling, image input, structured output, streaming, thinking and
+//! its token limits, as far as the provider can detect them (F-302).
 //! The `testing` feature adds a provider that answers from a script.
 
 use std::fmt;
@@ -29,6 +32,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 pub mod anthropic;
+pub mod capabilities;
 pub mod claude_code;
 mod http;
 pub mod openai;
@@ -38,6 +42,7 @@ mod sse;
 pub mod testing;
 
 pub use anthropic::Anthropic;
+pub use capabilities::{Abilities, Capabilities, Detection, Source};
 pub use claude_code::ClaudeCode;
 pub use http::{IDLE_TIMEOUT, Keys};
 pub use openai::OpenAiCompatible;
@@ -46,8 +51,32 @@ pub use price::Price;
 /// What a provider's `chat` call returns: the reply, once it has ended.
 pub type Chat<'a> = Pin<Box<dyn Future<Output = Result<Reply, GatewayError>> + Send + 'a>>;
 
-/// Where a provider sends each piece of the reply's text as it arrives.
-pub type Sink<'a> = dyn FnMut(&str) + Send + 'a;
+/// What a provider's `capabilities` call returns: what detection found.
+pub type Detect<'a> = Pin<Box<dyn Future<Output = Result<Detection, GatewayError>> + Send + 'a>>;
+
+/// Where a provider sends each piece of the reply as it arrives.
+pub type Sink<'a> = dyn FnMut(Piece<'_>) + Send + 'a;
+
+/// A piece of a reply as it streams.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Piece<'a> {
+    /// A piece of the reply's text.
+    Text(&'a str),
+    /// The model is thinking: it streams reasoning that the reply's text
+    /// does not hold. Sent when it starts to reason, and again when it
+    /// reasons after more text; not for each piece of the reasoning.
+    Thinking,
+}
+
+impl<'a> Piece<'a> {
+    /// The piece's text: none for thinking.
+    pub fn text(self) -> &'a str {
+        match self {
+            Self::Text(text) => text,
+            Self::Thinking => "",
+        }
+    }
+}
 
 /// One model, reached through one provider.
 pub trait Provider: Send + Sync {
@@ -58,6 +87,9 @@ pub trait Provider: Send + Sync {
     /// order; the pieces together are the reply's text. Dropping the future
     /// cancels the reply.
     fn chat<'a>(&'a self, request: &'a ChatRequest, sink: &'a mut Sink<'_>) -> Chat<'a>;
+
+    /// What the model can do, as far as the provider can tell (F-302).
+    fn capabilities(&self) -> Detect<'_>;
 }
 
 /// Who wrote a message.
@@ -221,6 +253,9 @@ pub struct Reply {
     /// The reply's text, tool calls and opaque pieces, in the order the
     /// model gave them. Its text parts together are the text the sink got.
     pub content: Vec<Part>,
+    /// The model reasoned before or between its answers, whether or not
+    /// the reasoning came back: it counts against the token limit.
+    pub thought: bool,
 }
 
 impl Reply {
