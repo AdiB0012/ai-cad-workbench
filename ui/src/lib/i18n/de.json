@@ -326,6 +326,8 @@
   "limits.tokens": "Tokens",
   "limits.cost": "Kosten in US-Dollar",
   "limits.cost.about": "Die Kosten zählen Claude über einen API-Schlüssel, zu den Listenpreisen von Anthropic. Claude über Ihr Abo und ein Server auf diesem Computer kosten nichts pro Token. Andere Server zählen nur gegen die anderen Grenzen.",
+  "limits.cost.unpriced": "Die App kennt keinen Preis für {model}, darum zählt die Kostengrenze es nicht. Die anderen Grenzen gelten weiter.",
+  "limits.whole": "Werkzeugaufrufe, Minuten und Tokens nehmen ganze Zahlen.",
   "limits.save": "Grenzen speichern",
   "limits.saveTitle": "Diese Grenzen ab der nächsten Anfrage verwenden",
   "limits.notKept": "Die Einstellungsdatei hat die Grenzen nicht behalten. Die App verwendet sie, bis sie geschlossen wird.",

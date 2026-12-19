@@ -115,6 +115,8 @@ impl Drop for Asking {
 struct Streaming {
     /// The reply's message id.
     turn: u64,
+    /// The stop and clock of the reply's turn (F-209).
+    control: Arc<TurnControl>,
     /// What it said so far.
     said: Arc<Mutex<String>>,
     task: tauri::async_runtime::JoinHandle<()>,
@@ -534,7 +536,9 @@ impl Bench {
                 .is_some_and(|c| Arc::ptr_eq(c, &control));
             if current
                 && control.current(epoch)
-                && let Err(err) = bench.halt(&app, Cause::Limit(Limit::Time)).await
+                && let Err(err) = bench
+                    .halt(&app, Some(control), Cause::Limit(Limit::Time))
+                    .await
             {
                 eprintln!("the turn did not stop at its time limit: {}", err.detail);
             }
@@ -549,6 +553,7 @@ impl Bench {
     fn stream<R: Runtime>(&self, app: &AppHandle<R>, turn: ChatTurn) {
         let said = Arc::new(Mutex::new(String::new()));
         let id = turn.id;
+        let control = Arc::clone(&turn.control);
         let task = {
             let said = Arc::clone(&said);
             let bench = self.clone();
@@ -609,6 +614,7 @@ impl Bench {
             .unwrap_or_else(PoisonError::into_inner)
             .replace(Streaming {
                 turn: id,
+                control,
                 said,
                 task,
             });
@@ -639,33 +645,57 @@ impl Bench {
             .clone()
     }
 
-    /// Stops the AI turn for `cause`: the user's Stop, or its time limit
-    /// (F-209, F-309). The turn's call or Verify that runs in the worker is
-    /// cancelled at once, so the stop never waits for a rebuild; a reply
-    /// that streams ends and keeps what it said.
-    async fn halt<R: Runtime>(&self, app: &AppHandle<R>, cause: Cause) -> Result<Applied, Failure> {
+    /// Stops the AI turn under way, or the one that waits for a click, for
+    /// the user (F-209, F-309).
+    async fn stop_turn<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Applied, Failure> {
         let control = self
             .control
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        if let Some(control) = control {
-            control.stop(cause);
-        }
-        let streaming = self
-            .reply
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        self.halt(app, control, Cause::User).await
+    }
+
+    /// Stops the AI turn of `control` for `cause`: the user's Stop, or its
+    /// time limit (F-209, F-309). The turn's call or Verify that runs in
+    /// the worker is cancelled at once, so the stop never waits for a
+    /// rebuild; a reply that streams ends and keeps what it said. A turn
+    /// that has ended since is left as it ended, and a later turn alone.
+    async fn halt<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        control: Option<Arc<TurnControl>>,
+        cause: Cause,
+    ) -> Result<Applied, Failure> {
         let bench = self.clone();
         let app = app.clone();
+        let Some(control) = control else {
+            // No turn runs or waits: nothing to stop.
+            return tauri::async_runtime::spawn_blocking(move || bench.change(&app, |_, _| Ok(())))
+                .await
+                .map_err(|err| Failure::new("io", err.to_string()))?;
+        };
+        control.stop(cause);
+        let streaming = {
+            let mut reply = self.reply.lock().unwrap_or_else(PoisonError::into_inner);
+            if reply
+                .as_ref()
+                .is_some_and(|r| Arc::ptr_eq(&r.control, &control))
+            {
+                reply.take()
+            } else {
+                None
+            }
+        };
         let Some(streaming) = streaming else {
             // No task streams: the turn's reply has not started, or a call
             // waits for the user's click. It ends here, so the window is
             // never left with a Stop that does nothing.
             return tauri::async_runtime::spawn_blocking(move || {
-                bench.change(&app, |wb, at| {
-                    wb.chat_stop_idle(cause, at);
+                bench.change(&app, move |wb, at| {
+                    if wb.turn_control().is_some_and(|c| Arc::ptr_eq(&c, &control)) {
+                        wb.chat_stop_idle(cause, at);
+                    }
                     Ok(())
                 })
             })
@@ -1027,7 +1057,7 @@ pub async fn chat_stop<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
 ) -> Result<Applied, Failure> {
-    bench.inner().clone().halt(&app, Cause::User).await
+    bench.inner().clone().stop_turn(&app).await
 }
 
 /// The user allows or declines the assistant's tool call that waits for

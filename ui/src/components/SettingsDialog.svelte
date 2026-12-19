@@ -184,12 +184,28 @@
   /** Why the core refused the last limits, or why the settings file did not keep them. */
   let limitsFailure = $state<Failure | null>(null);
 
-  /** The typed limits, or `null` while a field holds no number. */
+  /** The number typed for `name`, or `null` while the field holds none. */
+  function typedNumber(name: keyof Limits): number | null {
+    const text = limitText(name).trim().replace(',', '.');
+    const value = Number(text);
+    return text === '' || !Number.isFinite(value) ? null : value;
+  }
+
+  /** The largest whole number the core reads for a count. */
+  const WHOLE_MAX = 4_294_967_295;
+
+  /** Whether `name` holds a number the core cannot read: tool calls, minutes and tokens are whole numbers. */
+  function notWhole(name: keyof Limits): boolean {
+    const value = typedNumber(name);
+    return name !== 'cost_usd' && value !== null && !(Number.isInteger(value) && value >= 0 && value <= WHOLE_MAX);
+  }
+
+  /** The typed limits, or `null` while a field holds no number the core can read. The core checks the ranges. */
   function typedNumbers(): Limits | null {
     const out = { ...core.chat.limits };
     for (const field of LIMIT_FIELDS) {
-      const value = Number(limitText(field.name).trim().replace(',', '.'));
-      if (limitText(field.name).trim() === '' || !Number.isFinite(value)) return null;
+      const value = typedNumber(field.name);
+      if (value === null || notWhole(field.name)) return null;
       out[field.name] = value;
     }
     return out;
@@ -411,6 +427,12 @@
               </div>
             {/each}
             <p class="note">{t('limits.cost.about')}</p>
+            {#if LIMIT_FIELDS.some((f) => notWhole(f.name))}
+              <p class="bad" role="alert">{t('limits.whole')}</p>
+            {/if}
+            {#if core.chat.model && !core.chat.priced}
+              <p class="status bad">{t('limits.cost.unpriced', { model: core.chat.model })}</p>
+            {/if}
             {#if limitsFailure}
               <p class="bad" role="alert">
                 {limitsFailure.code === 'io' ? t('limits.notKept') : failureMessage(limitsFailure.code)}

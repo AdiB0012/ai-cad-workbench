@@ -274,10 +274,17 @@ pub fn load(folder: &Path) -> Loaded {
                 unreadable: None,
             }
         }
-        Ok(settings) if settings.schema_version == SCHEMA_VERSION => Loaded {
-            settings,
-            unreadable: None,
-        },
+        // Limits outside their ranges, such as from a hand edit, make the
+        // file one the app cannot read (F-209).
+        Ok(settings) if settings.schema_version == SCHEMA_VERSION => {
+            match settings.limits.checked() {
+                Ok(_) => Loaded {
+                    settings,
+                    unreadable: None,
+                },
+                Err(err) => fail_closed(format!("{}: {}", path.display(), err.detail)),
+            }
+        }
         Ok(settings) => fail_closed(format!(
             "{} has layout version {}, and this app reads {SCHEMA_VERSION}",
             path.display(),
@@ -589,6 +596,9 @@ mod tests {
             "{\"schema_version\": 5, \"local_only\": false}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
             "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",
+            // Limits outside their ranges.
+            "{\"schema_version\": 4, \"local_only\": false, \"limits\": {\"tool_calls\": 0, \"minutes\": 15, \"tokens\": 1000000, \"cost_usd\": 2.0}}",
+            "{\"schema_version\": 4, \"local_only\": false, \"limits\": {\"tool_calls\": 50, \"minutes\": 15, \"tokens\": 0, \"cost_usd\": 2.0}}",
         ] {
             fs::write(dir.path().join(FILE), text).unwrap();
             let loaded = load(dir.path());

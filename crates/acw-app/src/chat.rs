@@ -42,6 +42,9 @@ pub struct ChatView {
     pub confirming: Option<ConfirmingView>,
     /// The limits the next turn takes (F-209).
     pub limits: LimitsView,
+    /// Whether the cost limit counts the connected model: its price is
+    /// known. A model without one is held to the other limits only.
+    pub priced: bool,
 }
 
 /// A tool call that waits for the user's click before it runs.
@@ -267,6 +270,7 @@ pub fn view(chat: &Conversation, model: Option<&str>) -> ChatView {
             },
         }),
         limits: chat.limits().into(),
+        priced: chat.price().is_some(),
     }
 }
 

@@ -638,6 +638,11 @@ impl Conversation {
         self.price = price;
     }
 
+    /// What the connected model's tokens cost, when the price is known.
+    pub fn price(&self) -> Option<Price> {
+        self.price
+    }
+
     /// What the turn under way, or the last one, has used (F-209).
     pub fn spent(&self) -> Spent {
         self.spent
@@ -1075,10 +1080,10 @@ impl Conversation {
         ))
     }
 
-    /// The user stopped the turn while a call waited for their click: the
-    /// call and the reply's later calls do not run, and a build keeps
-    /// nothing. Answers whether a call waited.
-    pub fn stop_waiting(&mut self) -> bool {
+    /// The turn was stopped for `cause` while a call waited for the user's
+    /// click: the call and the reply's later calls do not run, and a build
+    /// keeps nothing. Answers whether a call waited.
+    pub fn stop_waiting(&mut self, cause: Cause) -> bool {
         if self.waiting() != Some(Waiting::Confirmation) {
             return false;
         }
@@ -1086,7 +1091,7 @@ impl Conversation {
             return false;
         };
         self.waiting = None;
-        let why = self.not_run_text(Cause::User);
+        let why = self.not_run_text(cause);
         if let Some(entry) = self.entry_mut(pending.reply) {
             entry
                 .calls
@@ -1096,7 +1101,7 @@ impl Conversation {
                     check: None,
                 }));
         }
-        self.halt(pending.reply, Cause::User);
+        self.halt(pending.reply, cause);
         true
     }
 
@@ -2697,8 +2702,8 @@ mod tests {
         );
         chat.finish(turn, String::new(), outcome, &mut host);
         assert_eq!(chat.waiting(), Some(Waiting::Confirmation));
-        assert!(chat.stop_waiting());
-        assert!(!chat.stop_waiting(), "nothing waits any more");
+        assert!(chat.stop_waiting(Cause::User));
+        assert!(!chat.stop_waiting(Cause::User), "nothing waits any more");
         assert_eq!(chat.waiting(), None);
         assert_eq!(chat.plans()[0].state, PlanState::Stopped);
         let entry = chat.entries().last().unwrap();

@@ -326,6 +326,8 @@
   "limits.tokens": "Tokens",
   "limits.cost": "Cost in US dollars",
   "limits.cost.about": "The cost counts Claude through an API key, at Anthropic's list prices. Claude on your plan and a server on this computer cost nothing per token. Other servers count against the other limits only.",
+  "limits.cost.unpriced": "The app knows no price for {model}, so the cost limit does not count it. The other limits still hold.",
+  "limits.whole": "Tool calls, minutes and tokens take whole numbers.",
   "limits.save": "Save limits",
   "limits.saveTitle": "Use these limits from the next request on",
   "limits.notKept": "The settings file did not keep the limits. The app uses them until it closes.",

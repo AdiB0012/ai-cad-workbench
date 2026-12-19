@@ -78,6 +78,7 @@ export class CoreState {
     confirming: null,
     // Until the first snapshot brings the core's.
     limits: { tool_calls: 50, minutes: 15, tokens: 1_000_000, cost_usd: 2 },
+    priced: false,
   });
   /** Local-only mode and the connection log (F-304, NF-17): the core's privacy slice. */
   privacy = $state<PrivacyView>({ local_only: false, connections: [], dropped: 0, settings_error: null });

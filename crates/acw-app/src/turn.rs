@@ -4,7 +4,6 @@
 //! clock nor a worker, so the app keeps both and tells it what happened
 //! ([`acw_agent::Host::stopped`]).
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -35,10 +34,19 @@ pub fn price_of(models: &ModelSettings) -> Option<Price> {
 #[derive(Clone, Default)]
 pub struct Halt(Arc<HaltInner>);
 
-#[derive(Default)]
 struct HaltInner {
-    held: AtomicBool,
+    /// Whether the halt is held; a call that runs watches it.
+    held: tokio::sync::watch::Sender<bool>,
     cancel: OnceLock<Box<dyn Fn() + Send + Sync>>,
+}
+
+impl Default for HaltInner {
+    fn default() -> Self {
+        Self {
+            held: tokio::sync::watch::Sender::new(false),
+            cancel: OnceLock::new(),
+        }
+    }
 }
 
 impl Halt {
@@ -52,19 +60,27 @@ impl Halt {
 
     /// Stops the running call, and every call until [`Halt::release`].
     fn hold(&self) {
-        self.0.held.store(true, Ordering::SeqCst);
+        self.0.held.send_replace(true);
         if let Some(cancel) = self.0.cancel.get() {
             cancel();
         }
     }
 
     fn release(&self) {
-        self.0.held.store(false, Ordering::SeqCst);
+        self.0.held.send_replace(false);
     }
 
     /// Whether calls fail at once: a stopped turn's call is under way.
     pub fn held(&self) -> bool {
-        self.0.held.load(Ordering::SeqCst)
+        *self.0.held.borrow()
+    }
+
+    /// Ends once the halt is held, at once if it is. A call that started
+    /// as the halt was taken waits on this, so the stop reaches it too.
+    pub async fn until_held(&self) {
+        let mut held = self.0.held.subscribe();
+        // The sender lives in `self`, so the channel stays open.
+        let _ = held.wait_for(|held| *held).await;
     }
 }
 
@@ -176,7 +192,7 @@ impl TurnControl {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use acw_agent::Limit;
 
@@ -209,6 +225,44 @@ mod tests {
         assert_eq!(control.work(|| 8), None);
         assert!(!control.stop(Cause::Limit(Limit::Time)));
         assert_eq!(control.stopped(), Some(Cause::User));
+    }
+
+    /// The review of PR 60: a call that starts as the halt is taken waits
+    /// on it, so the stop reaches it even when the worker's cancel came
+    /// before the call watched for it.
+    #[test]
+    fn a_call_hears_of_a_halt_taken_before_or_while_it_waits() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let (halt, _) = counted();
+        let control = TurnControl::new(halt.clone());
+        let waited = control.work(|| {
+            assert!(control.stop(Cause::User));
+            runtime.block_on(async {
+                tokio::time::timeout(Duration::from_secs(1), halt.until_held()).await
+            })
+        });
+        assert_eq!(waited, Some(Ok(())), "held before the wait");
+        let halt = Halt::default();
+        let control = TurnControl::new(halt.clone());
+        let waited = control.work(|| {
+            runtime.block_on(async {
+                let wait = halt.until_held();
+                tokio::pin!(wait);
+                assert!(
+                    tokio::time::timeout(Duration::from_millis(20), &mut wait)
+                        .await
+                        .is_err(),
+                    "nothing holds it yet"
+                );
+                assert!(control.stop(Cause::User));
+                tokio::time::timeout(Duration::from_secs(1), wait).await
+            })
+        });
+        assert_eq!(waited, Some(Ok(())), "held while it waits");
+        assert!(!halt.held());
     }
 
     #[test]

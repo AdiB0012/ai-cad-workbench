@@ -1433,7 +1433,7 @@ impl Workbench {
     pub fn chat_stop_idle(&mut self, cause: Cause, at: &str) {
         if let Some(turn) = self.chat.turn() {
             self.chat_finish(turn, String::new(), Outcome::Stopped(cause), at);
-        } else if self.chat.stop_waiting() {
+        } else if self.chat.stop_waiting(cause) {
             let ctx = self.chat.context();
             self.settle(Finished::Idle, &ctx, at);
         }

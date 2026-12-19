@@ -517,6 +517,8 @@ export interface ChatView {
   confirming: ChatConfirming | null;
   /** The limits the next turn takes (F-209). */
   limits: Limits;
+  /** Whether the cost limit counts the connected model: its price is known. A model without one is held to the other limits only. */
+  priced: boolean;
 }
 
 /** `agent:stream`: one piece of a reply. `seq` counts the turn's pieces from 0. */

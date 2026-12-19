@@ -547,6 +547,12 @@ test('a turn at its limit stops with a message, and the limits are set in Settin
   await limits.getByRole('button', { name: 'Save limits' }).click();
   await expect(limits.getByRole('button', { name: 'Save limits' })).toBeDisabled();
   await expect(limits.getByLabel('Cost in US dollars')).toHaveValue('0.5');
+  // Counts are whole numbers: the card says so before anything is sent.
+  await limits.getByLabel('Tokens').fill('2500.5');
+  await expect(limits.getByRole('alert')).toContainText('Tool calls, minutes and tokens take whole numbers.');
+  await expect(limits.getByRole('button', { name: 'Save limits' })).toBeDisabled();
+  await limits.getByLabel('Tokens').fill('1000000');
+  await expect(limits.getByRole('alert')).toHaveCount(0);
   // A limit outside its range is refused, and says so.
   await limits.getByLabel('Minutes').fill('0');
   await limits.getByLabel('Minutes').press('Enter');

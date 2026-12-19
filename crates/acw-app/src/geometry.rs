@@ -324,11 +324,32 @@ impl WorkerGeometry {
             });
         }
         let supervisor = &self.supervisor;
+        let halt = self.halt.clone();
         self.runtime.block_on(async move {
-            if retry {
-                supervisor.call_with_retry(WORKER, method, request).await
-            } else {
-                supervisor.call(WORKER, method, request).await
+            let call = async {
+                if retry {
+                    supervisor.call_with_retry(WORKER, method, request).await
+                } else {
+                    supervisor.call(WORKER, method, request).await
+                }
+            };
+            let Some(halt) = halt else {
+                return call.await;
+            };
+            // F-209: a stop that comes after the check above, as the call
+            // starts, may cancel the worker before the call watches for it.
+            // So the call also watches the halt. It is polled first, so it
+            // watches the worker's cancel before the halt is looked at;
+            // cancelling again then reaches it.
+            tokio::pin!(call);
+            tokio::select! {
+                biased;
+                out = &mut call => out,
+                () = halt.until_held() => {
+                    // The only error is an unknown worker, and this one is known.
+                    let _ = supervisor.cancel(WORKER);
+                    call.await
+                }
             }
         })
     }

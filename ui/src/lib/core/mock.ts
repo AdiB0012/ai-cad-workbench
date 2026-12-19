@@ -495,6 +495,7 @@ export function emptyChat(model: string | null): Slices['chat'] {
     waiting: null,
     confirming: null,
     limits: { ...DEFAULT_LIMITS },
+    priced: false,
   };
 }
 
@@ -918,7 +919,9 @@ export function createMockCore(
       state.chat.waiting === 'review' && staged
         ? mockPreview(state, staged, partMeshes(staged.parts, staged.parameters, meshFiles, stagedBoxes), boxes, stagedBoxes)
         : null;
-    state.chat = { ...state.chat, model, limits: { ...limits } };
+    // As in the core: Claude has a price, and a server on this computer costs nothing.
+    const priced = model !== null && (models.provider !== 'openai_compatible' || models.openai_compatible.local);
+    state.chat = { ...state.chat, model, limits: { ...limits }, priced };
     state.privacy = structuredClone(privacy);
     state.keys = structuredClone(keys);
     state.models = structuredClone(models);
