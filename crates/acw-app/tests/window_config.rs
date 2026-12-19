@@ -9,7 +9,9 @@
 use serde_json::Value;
 
 /// The arguments the main window must start WebView2 with. The first three
-/// are wry's defaults, which an explicit value replaces.
+/// are wry's defaults, which an explicit value replaces. They are copied
+/// from wry 0.58.2 (`src/webview2/mod.rs`): compare them again when wry is
+/// upgraded.
 const REQUIRED: [&str; 7] = [
     "msWebOOUI",
     "msPdfOOUI",
@@ -32,12 +34,13 @@ fn the_main_window_turns_off_the_webviews_background_traffic() {
     let main = windows.iter().find(|w| w["label"] == "main").unwrap();
     let args = main["additionalBrowserArgs"].as_str().unwrap();
     let words: Vec<&str> = args.split_whitespace().collect();
-    let features = words
+    // Chromium reads only the last `--disable-features`, so there must be one.
+    let lists: Vec<&str> = words
         .iter()
-        .find_map(|w| w.strip_prefix("--disable-features="))
-        .unwrap_or_default()
-        .split(',')
-        .collect::<Vec<_>>();
+        .filter_map(|w| w.strip_prefix("--disable-features="))
+        .collect();
+    assert_eq!(lists.len(), 1, "one --disable-features in {args:?}");
+    let features: Vec<&str> = lists[0].split(',').collect();
     for wanted in REQUIRED {
         let found = if wanted.starts_with("--") {
             words.contains(&wanted)
