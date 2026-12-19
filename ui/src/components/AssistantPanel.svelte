@@ -8,6 +8,9 @@
   // proposed answer (F-203). A plan waits in a card under the reply that
   // submitted it; once it is built and checked, its change waits there for
   // the user's Accept or Reject, and the composer is locked (F-204, F-205).
+  // A tool call that needs the user's click waits in a card under its reply,
+  // with Allow and Don't allow; Stop still ends the turn (F-209, NF-12). A
+  // turn that reached one of its limits says which (F-209).
   // F-302: the panel follows what the model in use can do. Without image
   // input the paperclip is off and a note says the conversation's images
   // stay behind; without tools a note says the model only talks; a reply
@@ -15,9 +18,9 @@
   // with no text says so.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { ChatCall, ChatImage, ChatMessage } from '../lib/core';
+  import type { ChatCall, ChatImage, ChatMessage, ChatReached } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { failureMessage, t } from '../lib/i18n/index.svelte';
+  import { failureMessage, locale, t } from '../lib/i18n/index.svelte';
   import { selectionLabel } from '../lib/selection-label';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
@@ -44,6 +47,21 @@
   /** The build's change waits for the user's decision: no message until then. */
   const locked = $derived(chat.waiting === 'review');
   let deciding = $state(false);
+  /** A tool call waits for the user's click: no message until then, but Stop ends the turn. */
+  const confirming = $derived(chat.waiting === 'confirmation' ? chat.confirming : null);
+  /** The turn runs, or waits for a click: Stop ends it (F-209). */
+  const stoppable = $derived(replying || confirming !== null);
+  let clicking = $state(false);
+
+  /** The user's click on the call that waits (F-209, NF-12). */
+  async function confirm(allow: boolean): Promise<void> {
+    clicking = true;
+    try {
+      if (await core.confirmCall(allow)) following = true;
+    } finally {
+      clicking = false;
+    }
+  }
 
   /** The longest history label made from a plan's summary. */
   const LABEL_CHARS = 80;
@@ -119,6 +137,7 @@
           chat.model !== null &&
           !replying &&
           !locked &&
+          confirming === null &&
           !sending &&
           (text.trim() !== '' || chat.draft.length > 0),
         run: () => void send(),
@@ -152,10 +171,24 @@
         run: () => void decide(false),
       }),
       actions.register({
+        id: 'chat.allow',
+        label: () => 'chat.allow',
+        title: () => 'chat.allowTitle',
+        enabled: () => confirming !== null && !clicking,
+        run: () => void confirm(true),
+      }),
+      actions.register({
+        id: 'chat.decline',
+        label: () => 'chat.decline',
+        title: () => 'chat.declineTitle',
+        enabled: () => confirming !== null && !clicking,
+        run: () => void confirm(false),
+      }),
+      actions.register({
         id: 'chat.stop',
         label: () => 'chat.stop',
         title: () => 'chat.stopTitle',
-        enabled: () => replying,
+        enabled: () => stoppable,
         run: () => void core.stopReply(),
       }),
       actions.register({
@@ -227,8 +260,22 @@
       return chat.abilities.thinking ? t('chat.cutOffThinking') : `${t('chat.cutOffThinking')} ${t('chat.cutOffThinkingHint')}`;
     }
     if (message.state === 'cut_off') return t('chat.cutOff');
-    if (message.state === 'step_limit') return t('chat.stepLimit');
+    if (message.state === 'limit' && message.limit) return limitNote(message.limit);
     return null;
+  }
+
+  /** What the turn's limit allowed, in the UI's language: a count, minutes, or US dollars. */
+  function limitNote(reached: ChatReached): string {
+    const number = new Intl.NumberFormat(locale(), {
+      minimumFractionDigits: reached.limit === 'cost' ? 2 : 0,
+      maximumFractionDigits: reached.limit === 'cost' ? 2 : 0,
+    });
+    return t(`chat.limit.${reached.limit}`, { allowed: number.format(reached.allowed) });
+  }
+
+  /** The waiting call's input, as text: the model wrote it, so it never shows as HTML (F-810). */
+  function inputText(input: unknown): string {
+    return JSON.stringify(input, null, 2) ?? '';
   }
 
   function outcome(call: ChatCall): string {
@@ -302,6 +349,19 @@
         {#each chat.plans.filter((p) => p.reply === message.id) as plan (plan.reply)}
           <PlanCard {plan} onstart={() => (following = true)} />
         {/each}
+        {#if confirming && confirming.reply === message.id}
+          <div class="confirm" role="group" aria-label={t('chat.confirm')}>
+            <p class="ask">
+              {t(confirming.why === 'risky' ? 'chat.confirmRisky' : 'chat.confirmOutside', { tool: confirming.tool })}
+            </p>
+            <pre class="input" aria-label={t('chat.confirmInput')}>{inputText(confirming.input)}</pre>
+            <div class="row">
+              <span class="spacer"></span>
+              <ActionButton id="chat.decline" variant="text" />
+              <ActionButton id="chat.allow" variant="text" />
+            </div>
+          </div>
+        {/if}
         {#if questions && questions.reply === message.id}
           <div class="questions" role="group" aria-label={t('chat.questions')}>
             <p class="note">{t('chat.questionsHint')}</p>
@@ -378,6 +438,10 @@
         {/each}
       </div>
     {/if}
+    {#if confirming}
+      <!-- F-209: a tool call waits for the user's click in the card above. -->
+      <p class="note waits">{t('chat.confirmLocked')}</p>
+    {/if}
     {#if imagesLeftOut}
       <p class="note limit" data-testid="no-images">{t('chat.noImagesNote')}</p>
     {/if}
@@ -398,14 +462,14 @@
       rows="3"
       placeholder={t('chat.placeholder')}
       aria-label={t('chat.message')}
-      disabled={!open || chat.model === null || locked}
+      disabled={!open || chat.model === null || locked || confirming !== null}
       {onkeydown}
     ></textarea>
     <div class="row">
       <ActionButton id="chat.attach"><Icon name="attach" /></ActionButton>
       <ModelMenu />
       <span class="spacer"></span>
-      {#if replying}
+      {#if stoppable}
         <ActionButton id="chat.stop"><Icon name="stop" /></ActionButton>
       {:else}
         <ActionButton id="chat.send"><Icon name="send" /></ActionButton>
@@ -620,6 +684,35 @@
   }
   .questions .row {
     gap: 6px;
+  }
+  .confirm {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--warn);
+    border-radius: 10px;
+  }
+  .confirm .ask {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .confirm .input {
+    margin: 0;
+    max-height: 160px;
+    overflow: auto;
+    padding: 6px 8px;
+    font-size: 12px;
+    background: var(--sunken);
+    border-radius: 6px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .confirm .row {
+    gap: 6px;
+  }
+  .waits {
+    padding: 0 2px 6px;
   }
   .start {
     color: var(--muted);

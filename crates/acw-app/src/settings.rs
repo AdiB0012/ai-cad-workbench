@@ -1,8 +1,9 @@
 //! The app's own settings, apart from any project: `settings.json` in the
 //! app's config folder (docs/architecture.md, "Files"). Local-only mode
-//! (F-304), the model the assistant uses (F-300, F-313) and what the user
-//! set by hand of what each model can do (F-302) live here. No secret
-//! does: keys stay in the OS keychain (F-306).
+//! (F-304), the model the assistant uses (F-300, F-313), what the user
+//! set by hand of what each model can do (F-302) and the limits of an AI
+//! turn (F-209) live here. No secret does: keys stay in the OS keychain
+//! (F-306).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -21,12 +22,13 @@ pub const FILE: &str = "settings.json";
 pub const SET_ASIDE: &str = "settings.unreadable.json";
 
 /// The version of the file's layout. Version 1 had no models, version 2
-/// no Claude subscription, and version 3 no capabilities set by hand; each
-/// reads as version 4 with the defaults of what it lacked.
-const SCHEMA_VERSION: u32 = 4;
+/// no Claude subscription, version 3 no capabilities set by hand and
+/// version 4 no turn limits; each reads as version 5 with the defaults of
+/// what it lacked.
+const SCHEMA_VERSION: u32 = 5;
 
 /// The app's own settings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppSettings {
     pub schema_version: u32,
@@ -35,6 +37,10 @@ pub struct AppSettings {
     /// The model the assistant uses, and each adapter's settings (F-300).
     #[serde(default)]
     pub models: ModelSettings,
+    /// The limits of one AI turn (F-209). Missing from files before
+    /// version 5, which read with the defaults.
+    #[serde(default)]
+    pub limits: LimitSettings,
 }
 
 impl Default for AppSettings {
@@ -43,7 +49,90 @@ impl Default for AppSettings {
             schema_version: SCHEMA_VERSION,
             local_only: false,
             models: ModelSettings::default(),
+            limits: LimitSettings::default(),
         }
+    }
+}
+
+/// The limits of one AI turn, as the user sets them (F-209).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LimitSettings {
+    pub tool_calls: u32,
+    pub minutes: u32,
+    pub tokens: u64,
+    pub cost_usd: f64,
+}
+
+impl Default for LimitSettings {
+    fn default() -> Self {
+        Self::from(acw_agent::Limits::DEFAULT)
+    }
+}
+
+impl From<acw_agent::Limits> for LimitSettings {
+    fn from(limits: acw_agent::Limits) -> Self {
+        Self {
+            tool_calls: limits.tool_calls,
+            minutes: limits.minutes,
+            tokens: limits.tokens,
+            cost_usd: limits.cost_usd,
+        }
+    }
+}
+
+impl From<LimitSettings> for acw_agent::Limits {
+    fn from(limits: LimitSettings) -> Self {
+        Self {
+            tool_calls: limits.tool_calls,
+            minutes: limits.minutes,
+            tokens: limits.tokens,
+            cost_usd: limits.cost_usd,
+        }
+    }
+}
+
+/// The range each limit takes: from a turn that can do something to one
+/// that cannot run away.
+pub const TOOL_CALLS: std::ops::RangeInclusive<u32> = 1..=1_000;
+pub const MINUTES: std::ops::RangeInclusive<u32> = 1..=240;
+pub const TOKENS: std::ops::RangeInclusive<u64> = 1_000..=100_000_000;
+pub const COST_USD: std::ops::RangeInclusive<f64> = 0.01..=1_000.0;
+
+impl LimitSettings {
+    /// The limits, if each lies in its range; else why not.
+    pub fn checked(self) -> Result<Self, Failure> {
+        let invalid = |detail: String| Err(Failure::new("limits_invalid", detail));
+        if !TOOL_CALLS.contains(&self.tool_calls) {
+            return invalid(format!(
+                "tool calls take {} to {}",
+                TOOL_CALLS.start(),
+                TOOL_CALLS.end()
+            ));
+        }
+        if !MINUTES.contains(&self.minutes) {
+            return invalid(format!(
+                "minutes take {} to {}",
+                MINUTES.start(),
+                MINUTES.end()
+            ));
+        }
+        if !TOKENS.contains(&self.tokens) {
+            return invalid(format!(
+                "tokens take {} to {}",
+                TOKENS.start(),
+                TOKENS.end()
+            ));
+        }
+        // NaN lies in no range.
+        if !COST_USD.contains(&self.cost_usd) {
+            return invalid(format!(
+                "the cost takes {} to {} US dollars",
+                COST_USD.start(),
+                COST_USD.end()
+            ));
+        }
+        Ok(self)
     }
 }
 
@@ -242,7 +331,7 @@ pub struct OpenAiSettings {
 }
 
 /// The settings as read at start, and why they could not be read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Loaded {
     pub settings: AppSettings,
     /// Set when the file exists but cannot be read. The app then starts in
@@ -268,15 +357,22 @@ pub fn load(folder: &Path) -> Loaded {
         Err(err) => return fail_closed(format!("{}: {err}", path.display())),
     };
     match serde_json::from_str::<AppSettings>(&text) {
-        // Version 1 had no models, version 2 no Claude subscription, and
-        // version 3 no capabilities set by hand: they read as the
-        // defaults. An older file cannot name what only a newer one knows.
+        // Version 1 had no models, version 2 no Claude subscription,
+        // version 3 no capabilities set by hand and version 4 no turn
+        // limits: they read as the defaults. An older file cannot name what
+        // only a newer one knows.
         Ok(settings)
-            if (settings.schema_version == 1 && settings.models == ModelSettings::default())
-                || (settings.schema_version == 2
-                    && settings.models.claude_code == ClaudeCodeSettings::default()
-                    && settings.models.sets_no_capabilities())
-                || (settings.schema_version == 3 && settings.models.sets_no_capabilities()) =>
+            if settings.limits == LimitSettings::default()
+                && match settings.schema_version {
+                    1 => settings.models == ModelSettings::default(),
+                    2 => {
+                        settings.models.claude_code == ClaudeCodeSettings::default()
+                            && settings.models.sets_no_capabilities()
+                    }
+                    3 => settings.models.sets_no_capabilities(),
+                    4 => true,
+                    _ => false,
+                } =>
         {
             Loaded {
                 settings: AppSettings {
@@ -286,10 +382,17 @@ pub fn load(folder: &Path) -> Loaded {
                 unreadable: None,
             }
         }
-        Ok(settings) if settings.schema_version == SCHEMA_VERSION => Loaded {
-            settings,
-            unreadable: None,
-        },
+        // Limits outside their ranges, such as from a hand edit, make the
+        // file one the app cannot read (F-209).
+        Ok(settings) if settings.schema_version == SCHEMA_VERSION => {
+            match settings.limits.checked() {
+                Ok(_) => Loaded {
+                    settings,
+                    unreadable: None,
+                },
+                Err(err) => fail_closed(format!("{}: {}", path.display(), err.detail)),
+            }
+        }
         Ok(settings) => fail_closed(format!(
             "{} has layout version {}, and this app reads {SCHEMA_VERSION}",
             path.display(),
@@ -402,7 +505,7 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "schema_version": 4,
+  "schema_version": 5,
   "local_only": true,
   "models": {
     "provider": null,
@@ -416,6 +519,12 @@ mod tests {
       "base_url": "http://localhost:11434/v1",
       "model": ""
     }
+  },
+  "limits": {
+    "tool_calls": 50,
+    "minutes": 15,
+    "tokens": 1000000,
+    "cost_usd": 2.0
   }
 }
 "#
@@ -483,7 +592,7 @@ mod tests {
         .unwrap();
         let loaded = load(dir.path());
         assert_eq!(loaded.unreadable, None);
-        assert_eq!(loaded.settings.schema_version, 4);
+        assert_eq!(loaded.settings.schema_version, 5);
         assert_eq!(loaded.settings.models.anthropic.model, "claude-opus-5-5");
         assert_eq!(
             loaded.settings.models.claude_code,
@@ -503,6 +612,46 @@ mod tests {
     }
 
     #[test]
+    fn a_version_4_file_reads_with_the_default_limits() {
+        let dir = TempDir::new().unwrap();
+        let models = r#""models": {
+            "provider": "openai_compatible",
+            "anthropic": {"model": "claude-opus-5-5"},
+            "claude_code": {"model": "claude-haiku-5-5"},
+            "openai_compatible": {"base_url": "http://localhost:11434/v1", "model": "qwen2.5:7b",
+                "capabilities": {"qwen2.5:7b": {"images": false}}}}"#;
+        fs::write(
+            dir.path().join(FILE),
+            format!(r#"{{"schema_version": 4, "local_only": false, {models}}}"#),
+        )
+        .unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(loaded.unreadable, None);
+        assert_eq!(loaded.settings.schema_version, 5);
+        assert_eq!(loaded.settings.models.claude_code.model, "claude-haiku-5-5");
+        // What version 4 set by hand stays (F-302).
+        assert_eq!(
+            loaded
+                .settings
+                .models
+                .capabilities(ProviderKind::OpenaiCompatible)["qwen2.5:7b"]
+                .images,
+            Some(false)
+        );
+        assert_eq!(loaded.settings.limits, LimitSettings::default());
+        // A version 4 file cannot name what only version 5 knows.
+        fs::write(
+            dir.path().join(FILE),
+            format!(
+                r#"{{"schema_version": 4, "local_only": false, {models},
+                "limits": {{"tool_calls": 9, "minutes": 1, "tokens": 9000, "cost_usd": 1.0}}}}"#
+            ),
+        )
+        .unwrap();
+        assert!(load(dir.path()).unreadable.is_some());
+    }
+
+    #[test]
     fn a_version_3_file_reads_with_nothing_set_by_hand_and_overrides_round_trip() {
         let dir = TempDir::new().unwrap();
         let v3 = r#"{"schema_version": 3, "local_only": false, "models": {
@@ -513,7 +662,7 @@ mod tests {
         fs::write(dir.path().join(FILE), v3).unwrap();
         let loaded = load(dir.path());
         assert_eq!(loaded.unreadable, None);
-        assert_eq!(loaded.settings.schema_version, 4);
+        assert_eq!(loaded.settings.schema_version, 5);
         assert!(loaded.settings.models.sets_no_capabilities());
 
         // F-302: what the user sets by hand is kept by model, and only
@@ -556,10 +705,10 @@ mod tests {
             }
         );
 
-        // A version 3 file cannot name what only version 4 knows.
+        // A version 3 file cannot name what only a later version knows.
         fs::write(
             dir.path().join(FILE),
-            text.replace("\"schema_version\": 4", "\"schema_version\": 3"),
+            text.replace("\"schema_version\": 5", "\"schema_version\": 3"),
         )
         .unwrap();
         assert!(load(dir.path()).unreadable.is_some());
@@ -573,14 +722,72 @@ mod tests {
     }
 
     #[test]
+    fn each_limit_lies_in_its_range() {
+        let limits = LimitSettings::default();
+        assert_eq!(limits.checked(), Ok(limits));
+        assert_eq!(acw_agent::Limits::from(limits), acw_agent::Limits::DEFAULT);
+        let low = LimitSettings {
+            tool_calls: 1,
+            minutes: 1,
+            tokens: 1_000,
+            cost_usd: 0.01,
+        };
+        assert!(low.checked().is_ok());
+        for (bad, says) in [
+            (
+                LimitSettings {
+                    tool_calls: 0,
+                    ..limits
+                },
+                "tool calls take 1 to 1000",
+            ),
+            (
+                LimitSettings {
+                    minutes: 241,
+                    ..limits
+                },
+                "minutes take 1 to 240",
+            ),
+            (
+                LimitSettings {
+                    tokens: 999,
+                    ..limits
+                },
+                "tokens take 1000 to 100000000",
+            ),
+            (
+                LimitSettings {
+                    cost_usd: f64::NAN,
+                    ..limits
+                },
+                "the cost takes",
+            ),
+            (
+                LimitSettings {
+                    cost_usd: 0.0,
+                    ..limits
+                },
+                "the cost takes",
+            ),
+        ] {
+            let err = bad.checked().unwrap_err();
+            assert_eq!(err.code, "limits_invalid");
+            assert!(err.detail.starts_with(says), "{}", err.detail);
+        }
+    }
+
+    #[test]
     fn a_file_that_cannot_be_read_starts_the_app_in_local_only_mode() {
         let dir = TempDir::new().unwrap();
         for text in [
             "{ not json",
             "{\"schema_version\": 1}",
-            "{\"schema_version\": 5, \"local_only\": false}",
+            "{\"schema_version\": 6, \"local_only\": false}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
             "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",
+            // Limits outside their ranges.
+            "{\"schema_version\": 5, \"local_only\": false, \"limits\": {\"tool_calls\": 0, \"minutes\": 15, \"tokens\": 1000000, \"cost_usd\": 2.0}}",
+            "{\"schema_version\": 5, \"local_only\": false, \"limits\": {\"tool_calls\": 50, \"minutes\": 15, \"tokens\": 0, \"cost_usd\": 2.0}}",
         ] {
             fs::write(dir.path().join(FILE), text).unwrap();
             let loaded = load(dir.path());

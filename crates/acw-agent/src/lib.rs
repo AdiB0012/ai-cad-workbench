@@ -16,8 +16,15 @@
 //! (Verify). A failed assertion goes back to the model, at most
 //! [`MAX_VERIFY_ROUNDS`] times in all; then the change waits for the
 //! user's Accept or Reject, with the verdict on the card. The ghost and
-//! the changed-parameter list come with F-205; the context builder and the
-//! turn guardrails with F-307 and F-209.
+//! the changed-parameter list come with F-205; the context builder with
+//! F-307.
+//!
+//! Guardrails (F-209): every turn runs under [`Limits`] on its tool calls,
+//! its time, its tokens and their cost. A turn that reaches one stops
+//! cleanly, and its last reply says which. The user's Stop ends a turn
+//! whichever reply streams and whichever call runs. A call that waits for
+//! the user's click, such as a tool that deletes, pauses the turn until
+//! the user allows or declines it.
 //!
 //! The requests follow what the model in use can do (F-302, [`Abilities`]):
 //! a model that reads no images gets a note in place of each image, one
@@ -34,10 +41,12 @@ use acw_gateway::{
     Abilities, ChatRequest, GatewayError, Image, MediaType, Message, Part, Reply, Role, Stop,
     ToolCall, ToolResult,
 };
+use acw_gateway::{Price, Usage};
 use acw_tools::{Actor, Context};
 use serde_json::Value;
 
 pub use acw_tools::Phase;
+pub use acw_tools::policy::Confirm;
 pub use acw_tools::tools::submit_plan::SubmitPlanInput as PlanInput;
 pub use acw_tools::verify::{Check, Depth, Status, Verdict};
 pub use toolbox::offered;
@@ -59,15 +68,81 @@ pub const IMAGE_BUDGET: usize = MAX_IMAGES * MAX_IMAGE_BYTES;
 /// A model's own reply limit, where known, lowers it (F-302).
 pub const MAX_TOKENS: u32 = 16_000;
 
+/// The limits of one AI turn (F-209). A turn that reaches one stops
+/// cleanly, and its last reply says which; the user raises them in the
+/// settings. A turn takes the limits that hold when it starts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Limits {
+    /// The tool calls the model makes in the turn, run or not.
+    pub tool_calls: u32,
+    /// The minutes the turn runs, without the time it waits for the user's
+    /// click. The app watches the clock; the conversation has none.
+    pub minutes: u32,
+    /// The input and output tokens of the turn's replies, as the provider
+    /// reports them.
+    pub tokens: u64,
+    /// What those tokens cost at the model's price, in US dollars. A model
+    /// whose price is unknown is not held to it.
+    pub cost_usd: f64,
+}
+
+impl Limits {
+    /// The limits a new installation starts with (docs/architecture.md,
+    /// "Guardrails").
+    pub const DEFAULT: Self = Self {
+        tool_calls: 50,
+        minutes: 15,
+        tokens: 1_000_000,
+        cost_usd: 2.0,
+    };
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// One of a turn's limits (F-209).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Limit {
+    ToolCalls,
+    Time,
+    Tokens,
+    Cost,
+}
+
+/// Why a turn stopped before its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// The user pressed Stop (F-209, F-309).
+    User,
+    /// The turn reached one of its limits.
+    Limit(Limit),
+}
+
+/// A limit a turn reached: which, what it allows, and what the turn had
+/// used. Time is in minutes and cost in US dollars.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reached {
+    pub limit: Limit,
+    pub allowed: f64,
+    pub used: f64,
+}
+
+/// What a turn has used so far (F-209).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Spent {
+    pub tool_calls: u32,
+    pub tokens: u64,
+    /// `None` when the model's price is unknown.
+    pub cost_usd: Option<f64>,
+}
+
 /// The most tokens a reply of a thinking model may take (F-302): its
 /// reasoning comes first and can use up a smaller limit before any text,
 /// as Qwen3-VL's did on Ollama (ACW-44).
 pub const THINKING_MAX_TOKENS: u32 = 32_000;
-
-/// The most replies one turn takes. A turn that reaches it stops, until
-/// the turn guardrails set the limits (F-209). The window's note for it,
-/// `chat.stepLimit`, names the number.
-pub const MAX_STEPS: usize = 20;
 
 /// How many times Verify measures one build: the first time, and after
 /// each of the model's fixes. A build still failing after the last one
@@ -153,9 +228,9 @@ pub enum State {
     Stopped,
     /// The model failed; the entry's error says why.
     Failed,
-    /// The reply's calls ran, but the turn had had [`MAX_STEPS`] replies,
-    /// so it stopped there.
-    StepLimit,
+    /// The turn reached one of its limits here and stopped; the entry's
+    /// `limit` says which (F-209).
+    Limit,
 }
 
 /// One message of the conversation.
@@ -184,6 +259,8 @@ pub struct Entry {
     /// What Verify measured when this reply ended the build without a call
     /// (F-204, AD-18).
     pub verdict: Option<Verdict>,
+    /// The limit the turn reached at this reply (F-209).
+    pub limit: Option<Reached>,
     /// The model reasoned in this reply, whether or not its reasoning came
     /// back: a reply cut off without text spent its tokens on it (F-302).
     pub thought: bool,
@@ -204,6 +281,7 @@ impl Entry {
             answers: Vec::new(),
             approval: None,
             verdict: None,
+            limit: None,
             thought: false,
         }
     }
@@ -294,13 +372,54 @@ impl Plan {
 }
 
 /// What the turn loop asks of the app: run each tool call, and measure the
-/// plan on the model the turn sees (F-202, F-204).
+/// plan on the model the turn sees (F-202, F-204). It also says whether a
+/// call waits for the user's click, and whether the turn was stopped from
+/// outside its replies (F-209).
 pub trait Host {
-    /// Runs `call` under `ctx` and answers its envelope as JSON.
-    fn run(&mut self, ctx: &Context, call: &ToolCall) -> Value;
+    /// Runs `call` under `ctx` and answers its envelope as JSON. With
+    /// `confirmed`, the user clicked to allow this very call. `None`: the
+    /// turn was stopped before the call could start, so it did not run.
+    fn run(&mut self, ctx: &Context, call: &ToolCall, confirmed: bool) -> Option<Value>;
     /// Measures `plan`'s assertions; with `parts`, only those about them
     /// (AD-18).
     fn verify(&mut self, plan: &PlanInput, depth: Depth, parts: Option<&[String]>) -> Verdict;
+    /// Why `call` waits for the user's click before it runs, if it does: a
+    /// tool that deletes, overwrites or leaves the project, or one that
+    /// acts outside the model after the turn read outside text (F-209,
+    /// NF-12).
+    fn confirm(&mut self, ctx: &Context, call: &ToolCall) -> Option<Confirm>;
+    /// Why the turn was stopped from outside: the user's Stop, or its time
+    /// limit. `None` while it runs.
+    fn stopped(&self) -> Option<Cause>;
+}
+
+/// A tool call that waits for the user's click before it runs (F-209,
+/// NF-12).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Confirming {
+    /// The reply that made the call.
+    pub reply: u64,
+    pub call: ToolCall,
+    pub why: Confirm,
+}
+
+/// What a reply's calls leave for the turn, while they run.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct SoFar {
+    /// A call asked the user questions or submitted a plan.
+    waiting: Option<Waiting>,
+    /// The plan a `submit_plan` call submitted, as the core read it.
+    proposed: Option<PlanInput>,
+}
+
+/// A reply's calls while one of them waits for the user's click.
+#[derive(Debug, Clone, PartialEq)]
+struct Pending {
+    reply: u64,
+    /// The calls still to run, the one that waits first.
+    calls: Vec<ToolCall>,
+    why: Confirm,
+    so_far: SoFar,
 }
 
 /// A tool call of a reply, and what came of it.
@@ -365,6 +484,9 @@ pub enum Waiting {
     /// The build was measured; its change waits in the staged workspace
     /// for the user's Accept or Reject (F-204, F-205).
     Review,
+    /// A tool call waits for the user's click: the turn goes on once the
+    /// user allows or declines it (F-209, NF-12).
+    Confirmation,
 }
 
 /// What [`Conversation::finish`] leaves for the app to do.
@@ -383,7 +505,8 @@ pub enum Finished {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Ended(Reply),
-    Stopped,
+    /// The user stopped the reply, or the turn ran out of time.
+    Stopped(Cause),
     Failed(GatewayError),
 }
 
@@ -413,6 +536,10 @@ pub enum AgentError {
     ReviewWaiting,
     /// No change waits for Accept or Reject.
     NoReview,
+    /// A tool call waits for the user's click first.
+    ConfirmationWaiting,
+    /// No tool call waits for the user's click.
+    NoConfirmation,
     /// The model in use reads no images (F-302).
     NoImageInput,
 }
@@ -432,6 +559,8 @@ impl AgentError {
             Self::NoPlan => "no_plan",
             Self::ReviewWaiting => "review_waiting",
             Self::NoReview => "no_review",
+            Self::ConfirmationWaiting => "confirmation_waiting",
+            Self::NoConfirmation => "no_confirmation",
             Self::NoImageInput => "no_image_input",
         }
     }
@@ -457,6 +586,10 @@ impl fmt::Display for AgentError {
             Self::NoPlan => write!(f, "no plan of the assistant waits for approval"),
             Self::ReviewWaiting => write!(f, "accept or reject the assistant's change first"),
             Self::NoReview => write!(f, "no change of the assistant waits for a decision"),
+            Self::ConfirmationWaiting => {
+                write!(f, "allow or decline the assistant's tool call first")
+            }
+            Self::NoConfirmation => write!(f, "no tool call of the assistant waits for a click"),
             Self::NoImageInput => write!(
                 f,
                 "the model in use reads no images; pick one that does in the model menu"
@@ -478,12 +611,22 @@ pub struct Conversation {
     turn: Option<u64>,
     /// The phase of the turn under way, or of the last one.
     phase: Phase,
-    /// The replies the turn under way has had.
-    steps: usize,
     /// What the last turn left waiting for the user.
     waiting: Option<Waiting>,
     /// The plan cards, in the order the model submitted them (F-204).
     plans: Vec<Plan>,
+    /// The limits the next turn takes (F-209).
+    limits: Limits,
+    /// The connected model's price, for the next turn; `None` when it is
+    /// unknown.
+    price: Option<Price>,
+    /// The limits and the price of the turn under way, or of the last one.
+    turn_limits: Limits,
+    turn_price: Option<Price>,
+    /// What the turn under way, or the last one, has used.
+    spent: Spent,
+    /// The reply's calls while one waits for the user's click.
+    pending: Option<Pending>,
     /// What the model in use can do (F-302).
     abilities: Abilities,
     /// What the model of the turn under way, or of the last one, could do
@@ -502,12 +645,64 @@ impl Conversation {
             next_id,
             turn: None,
             phase: Phase::Clarify,
-            steps: 0,
             waiting: None,
             plans: Vec::new(),
+            limits: Limits::DEFAULT,
+            price: None,
+            turn_limits: Limits::DEFAULT,
+            turn_price: None,
+            spent: Spent::default(),
+            pending: None,
             abilities: Abilities::default(),
             turn_abilities: Abilities::default(),
         }
+    }
+
+    /// The limits the next turn takes; a turn under way keeps its own
+    /// (F-209).
+    pub fn set_limits(&mut self, limits: Limits) {
+        self.limits = limits;
+    }
+
+    /// The limits the next turn takes.
+    pub fn limits(&self) -> Limits {
+        self.limits
+    }
+
+    /// The limits of the turn under way, or of the last one.
+    pub fn turn_limits(&self) -> Limits {
+        self.turn_limits
+    }
+
+    /// The price of the model the next turn talks to; `None` when it is
+    /// unknown. A turn under way keeps the price it started with, as it
+    /// keeps its model.
+    pub fn set_price(&mut self, price: Option<Price>) {
+        self.price = price;
+    }
+
+    /// What the connected model's tokens cost, when the price is known.
+    pub fn price(&self) -> Option<Price> {
+        self.price
+    }
+
+    /// What the turn under way, or the last one, has used (F-209).
+    pub fn spent(&self) -> Spent {
+        self.spent
+    }
+
+    /// The tool call that waits for the user's click, while it waits
+    /// (F-209, NF-12).
+    pub fn confirming(&self) -> Option<Confirming> {
+        if self.waiting() != Some(Waiting::Confirmation) {
+            return None;
+        }
+        let pending = self.pending.as_ref()?;
+        Some(Confirming {
+            reply: pending.reply,
+            call: pending.calls.first()?.clone(),
+            why: pending.why,
+        })
     }
 
     /// What the model in use can do (F-302). A turn under way goes on as
@@ -670,8 +865,10 @@ impl Conversation {
         if self.turn.is_some() {
             return Err(AgentError::TurnRunning);
         }
-        if self.waiting() == Some(Waiting::Review) {
-            return Err(AgentError::ReviewWaiting);
+        match self.waiting() {
+            Some(Waiting::Review) => return Err(AgentError::ReviewWaiting),
+            Some(Waiting::Confirmation) => return Err(AgentError::ConfirmationWaiting),
+            _ => {}
         }
         let text = text.trim();
         if text.is_empty() && self.draft.is_empty() {
@@ -683,7 +880,9 @@ impl Conversation {
         entry.selection = selection;
         let phase = match self.waiting {
             Some(Waiting::Answers) => Phase::Plan,
-            Some(Waiting::Approval | Waiting::Review) | None => Phase::Clarify,
+            Some(Waiting::Approval | Waiting::Review | Waiting::Confirmation) | None => {
+                Phase::Clarify
+            }
         };
         Ok(self.start_turn(entry, phase))
     }
@@ -794,7 +993,8 @@ impl Conversation {
     }
 
     /// Adds the user's message and starts its turn in `phase`. A plan that
-    /// waited for approval and was not approved is set aside.
+    /// waited for approval and was not approved is set aside. The turn
+    /// takes the limits and the price that hold now (F-209).
     fn start_turn(&mut self, entry: Entry, phase: Phase) -> (u64, ChatRequest) {
         for plan in &mut self.plans {
             if plan.state == PlanState::Proposed {
@@ -803,8 +1003,15 @@ impl Conversation {
         }
         self.entries.push(entry);
         self.waiting = None;
+        self.pending = None;
         self.phase = phase;
-        self.steps = 0;
+        self.turn_limits = self.limits;
+        self.turn_price = self.price;
+        self.spent = Spent {
+            tool_calls: 0,
+            tokens: 0,
+            cost_usd: self.price.map(|_| 0.0),
+        };
         self.turn_abilities = self.abilities;
         self.next_reply()
     }
@@ -817,23 +1024,31 @@ impl Conversation {
         entry.state = State::Streaming;
         self.entries.push(entry);
         self.turn = Some(id);
-        self.steps += 1;
         (id, request)
+    }
+
+    fn entry_mut(&mut self, id: u64) -> Option<&mut Entry> {
+        self.entries.iter_mut().find(|e| e.id == id)
     }
 
     /// Ends the reply `id` with its `text`. A reply that ended with tool
     /// calls has each run by `host`, in order, under the turn's context.
     /// Then the turn goes on with the next reply, unless a call asked the
-    /// user questions or submitted a plan, or the turn has had
-    /// [`MAX_STEPS`] replies.
+    /// user questions or submitted a plan, or the turn reached a limit
+    /// (F-209).
     ///
     /// In Act, each call that changed the model is followed by a plan
     /// check of the parts it touched, and a reply without a call ends the
     /// build: Verify measures every assertion (F-204, AD-18). A failed one
     /// sends the model back to fix it, up to [`MAX_VERIFY_ROUNDS`] in all;
     /// then the change waits for the user's Accept or Reject. A build that
-    /// ends otherwise, stopped, failed, cut off or out of steps, keeps
+    /// ends otherwise, stopped, failed, cut off or at a limit, keeps
     /// nothing: the app discards its workspace.
+    ///
+    /// A call that waits for the user's click pauses the turn: the reply's
+    /// later calls wait with it until [`Conversation::confirm`] (F-209,
+    /// NF-12). A turn stopped from outside, by the user or its time limit,
+    /// runs no further call ([`Host::stopped`]).
     ///
     /// A reply cut off at its token limit runs none of its calls: their
     /// input may be cut off too. A reply that was not the one under way
@@ -849,22 +1064,15 @@ impl Conversation {
             return Finished::Stale;
         }
         self.turn = None;
-        let context = self.context();
-        let acting = self.phase == Phase::Act;
-        let plan = if acting {
-            self.building().and_then(|p| p.approved.clone())
-        } else {
-            None
-        };
-        let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) else {
+        let plan = self.building_plan();
+        let Some(entry) = self.entry_mut(id) else {
             return Finished::Stale;
         };
         entry.text = text;
         let reply = match outcome {
             Outcome::Ended(reply) => reply,
-            Outcome::Stopped => {
-                entry.state = State::Stopped;
-                self.build_stopped(id);
+            Outcome::Stopped(cause) => {
+                self.halt(id, cause);
                 return Finished::Idle;
             }
             Outcome::Failed(error) => {
@@ -889,10 +1097,12 @@ impl Conversation {
                     check: None,
                 })
                 .collect();
+            self.spend(reply.usage);
             self.build_stopped(id);
             return Finished::Idle;
         }
         entry.state = State::Done;
+        self.spend(reply.usage);
         // A server that names the end `stop` while the reply made calls
         // still made them: they run, and the model gets their results.
         if calls.is_empty() {
@@ -901,29 +1111,149 @@ impl Conversation {
                 None => Finished::Idle,
             };
         }
-        let mut waiting = None;
-        let mut proposed = None;
-        for call in calls {
+        self.run_calls(id, calls, SoFar::default(), None, host)
+    }
+
+    /// The user allows or declines the tool call that waits for their
+    /// click (F-209, NF-12). An allowed call runs with the user's
+    /// confirmation; a declined one does not run, and the model hears
+    /// that the user declined it. Then the reply's later calls run, and
+    /// the turn goes on as after any call.
+    pub fn confirm(&mut self, allow: bool, host: &mut impl Host) -> Result<Finished, AgentError> {
+        if self.turn.is_some() {
+            return Err(AgentError::TurnRunning);
+        }
+        if self.waiting() != Some(Waiting::Confirmation) {
+            return Err(AgentError::NoConfirmation);
+        }
+        let Some(pending) = self.pending.take() else {
+            return Err(AgentError::NoConfirmation);
+        };
+        self.waiting = None;
+        Ok(self.run_calls(
+            pending.reply,
+            pending.calls,
+            pending.so_far,
+            Some(allow),
+            host,
+        ))
+    }
+
+    /// The turn was stopped for `cause` while a call waited for the user's
+    /// click: the call and the reply's later calls do not run, and a build
+    /// keeps nothing. Answers whether a call waited.
+    pub fn stop_waiting(&mut self, cause: Cause) -> bool {
+        if self.waiting() != Some(Waiting::Confirmation) {
+            return false;
+        }
+        let Some(pending) = self.pending.take() else {
+            return false;
+        };
+        self.waiting = None;
+        let why = self.not_run_text(cause);
+        if let Some(entry) = self.entry_mut(pending.reply) {
+            entry
+                .calls
+                .extend(pending.calls.into_iter().map(|call| Called {
+                    call,
+                    ran: Ran::NotRun(why.clone()),
+                    check: None,
+                }));
+        }
+        self.halt(pending.reply, cause);
+        true
+    }
+
+    /// The approved plan the build follows, while a turn of Act runs.
+    fn building_plan(&mut self) -> Option<PlanInput> {
+        if self.phase != Phase::Act {
+            return None;
+        }
+        self.building().and_then(|p| p.approved.clone())
+    }
+
+    /// Runs the calls of the reply `id`, in order, then goes on with the
+    /// turn. `so_far` is what the reply's earlier calls left. `click` is
+    /// the user's answer to the first call's confirmation, when the turn
+    /// goes on after it.
+    fn run_calls(
+        &mut self,
+        id: u64,
+        calls: Vec<ToolCall>,
+        mut so_far: SoFar,
+        mut click: Option<bool>,
+        host: &mut impl Host,
+    ) -> Finished {
+        let context = self.context();
+        let plan = self.building_plan();
+        let mut halted = None;
+        let mut calls = calls.into_iter();
+        while let Some(call) = calls.next() {
+            // F-209: a stopped turn and its tool-call limit run no more.
+            if halted.is_none() {
+                halted = host.stopped().or_else(|| {
+                    (self.spent.tool_calls >= self.turn_limits.tool_calls)
+                        .then_some(Cause::Limit(Limit::ToolCalls))
+                });
+            }
+            if let Some(cause) = halted {
+                let why = self.not_run_text(cause);
+                if let Some(entry) = self.entry_mut(id) {
+                    entry.calls.push(Called {
+                        call,
+                        ran: Ran::NotRun(why),
+                        check: None,
+                    });
+                }
+                continue;
+            }
             // One round of questions and one plan: a reply that has asked
             // them asks no more (F-203), and one that has submitted a plan
             // submits no other (F-204).
             let name = tool_name(&call.name).to_string();
             let name = name.as_str();
             let again = match name {
-                ASK_QUESTIONS if waiting == Some(Waiting::Answers) => Some(
+                ASK_QUESTIONS if so_far.waiting == Some(Waiting::Answers) => Some(
                     "The questions were asked already: ask them all in one call, at most 3 \
                      (F-203).",
                 ),
-                SUBMIT_PLAN if proposed.is_some() => Some(
+                SUBMIT_PLAN if so_far.proposed.is_some() => Some(
                     "A plan was submitted already: submit one plan per reply, with all its \
                      steps and assertions (F-204).",
                 ),
                 _ => None,
             };
-            let ran = match again {
-                Some(why) => Ran::NotRun(why.into()),
-                None => Ran::Answered(host.run(&context, &call)),
+            let confirmed = match (again, click.take()) {
+                (Some(why), _) => Err(why.to_string()),
+                (None, Some(false)) => {
+                    Err("The user declined this call, so it did not run.".to_string())
+                }
+                (None, Some(true)) => Ok(true),
+                (None, None) => {
+                    // F-209, NF-12: a call that waits for the user's click
+                    // pauses the turn, with the reply's later calls.
+                    if let Some(why) = host.confirm(&context, &call) {
+                        self.pending = Some(Pending {
+                            reply: id,
+                            calls: std::iter::once(call).chain(calls).collect(),
+                            why,
+                            so_far,
+                        });
+                        self.waiting = Some(Waiting::Confirmation);
+                        return Finished::Idle;
+                    }
+                    Ok(false)
+                }
             };
+            let ran = match confirmed {
+                Err(why) => Ran::NotRun(why),
+                Ok(confirmed) => match host.run(&context, &call, confirmed) {
+                    Some(envelope) => Ran::Answered(envelope),
+                    // A stop came between the check above and the call.
+                    None => Ran::NotRun(self.not_run_text(host.stopped().unwrap_or(Cause::User))),
+                },
+            };
+            self.spent.tool_calls += 1;
             let mut called = Called {
                 ran,
                 call,
@@ -931,12 +1261,12 @@ impl Conversation {
             };
             if called.ok() {
                 match name {
-                    ASK_QUESTIONS => waiting = Some(Waiting::Answers),
+                    ASK_QUESTIONS => so_far.waiting = Some(Waiting::Answers),
                     SUBMIT_PLAN => {
-                        waiting.get_or_insert(Waiting::Approval);
+                        so_far.waiting.get_or_insert(Waiting::Approval);
                         // The registry checked the input against the
                         // tool's schema and rules before the call ran.
-                        proposed =
+                        so_far.proposed =
                             serde_json::from_value::<PlanInput>(called.call.input.clone()).ok();
                     }
                     _ => {}
@@ -959,9 +1289,17 @@ impl Conversation {
                     called.check = Some(check);
                 }
             }
-            entry.calls.push(called);
+            if let Some(entry) = self.entry_mut(id) {
+                entry.calls.push(called);
+            }
         }
-        if let Some(proposed) = proposed {
+        // A stopped turn keeps neither its questions nor its plan: nothing
+        // waits for the user after a stop.
+        if let Some(cause) = halted.or_else(|| host.stopped()) {
+            self.halt(id, cause);
+            return Finished::Idle;
+        }
+        if let Some(proposed) = so_far.proposed {
             self.plans.push(Plan {
                 reply: id,
                 proposed,
@@ -972,7 +1310,7 @@ impl Conversation {
                 ended: None,
             });
         }
-        if let Some(waiting) = waiting {
+        if let Some(waiting) = so_far.waiting {
             // A plan the registry took but the core could not read has no
             // card, so it waits for nothing.
             if waiting == Waiting::Answers || self.plans.last().is_some_and(|p| p.reply == id) {
@@ -980,11 +1318,8 @@ impl Conversation {
             }
             return Finished::Idle;
         }
-        if self.steps >= MAX_STEPS {
-            if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
-                entry.state = State::StepLimit;
-            }
-            self.build_stopped(id);
+        if let Some(limit) = self.over_budget() {
+            self.halt(id, Cause::Limit(limit));
             return Finished::Idle;
         }
         let (id, request) = self.next_reply();
@@ -993,27 +1328,120 @@ impl Conversation {
 
     /// Verify, once the reply `id` ended the build without a call: the
     /// core measures every assertion of `plan` (F-204, AD-18). A failed
-    /// one goes back to the model while rounds and steps are left; else
-    /// the change waits for the user's decision.
+    /// one goes back to the model while rounds are left and the turn is
+    /// within its limits; else the change waits for the user's decision.
     fn verify_build(&mut self, id: u64, plan: &PlanInput, host: &mut impl Host) -> Finished {
+        if let Some(cause) = host.stopped() {
+            self.halt(id, cause);
+            return Finished::Idle;
+        }
         let verdict = host.verify(plan, Depth::Full, None);
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) {
+        // A stop that came while Verify measured may have cut it short.
+        if let Some(cause) = host.stopped() {
+            self.halt(id, cause);
+            return Finished::Idle;
+        }
+        let over = self.over_budget().map(|limit| self.reached(limit));
+        let failed = verdict.failed();
+        if let Some(entry) = self.entry_mut(id) {
             entry.verdict = Some(verdict.clone());
         }
-        let steps_left = self.steps < MAX_STEPS;
         let Some(card) = self.building() else {
             return Finished::Idle;
         };
         card.rounds += 1;
-        card.verdict = Some(verdict.clone());
-        if verdict.failed() && card.rounds < MAX_VERIFY_ROUNDS && steps_left {
+        card.verdict = Some(verdict);
+        let fix = failed && card.rounds < MAX_VERIFY_ROUNDS;
+        if fix && over.is_none() {
             let (id, request) = self.next_reply();
             return Finished::Next { id, request };
         }
         card.state = PlanState::Review;
         card.ended = Some(id);
         self.waiting = Some(Waiting::Review);
+        // F-209: the model would fix the build, but the turn is at a limit;
+        // the user decides on the change as it is.
+        if fix
+            && let Some(reached) = over
+            && let Some(entry) = self.entry_mut(id)
+        {
+            entry.state = State::Limit;
+            entry.limit = Some(reached);
+        }
         Finished::Idle
+    }
+
+    /// The turn stopped at the reply `id` for `cause`: the reply says why,
+    /// and a build keeps nothing.
+    fn halt(&mut self, id: u64, cause: Cause) {
+        let reached = match cause {
+            Cause::User => None,
+            Cause::Limit(limit) => Some(self.reached(limit)),
+        };
+        if let Some(entry) = self.entry_mut(id) {
+            entry.state = if reached.is_some() {
+                State::Limit
+            } else {
+                State::Stopped
+            };
+            entry.limit = reached;
+        }
+        self.build_stopped(id);
+    }
+
+    /// Adds a reply's tokens, and their cost at the turn's price, to what
+    /// the turn has used.
+    fn spend(&mut self, usage: Usage) {
+        self.spent.tokens = self
+            .spent
+            .tokens
+            .saturating_add(usage.input_tokens)
+            .saturating_add(usage.output_tokens);
+        if let (Some(cost), Some(price)) = (self.spent.cost_usd.as_mut(), self.turn_price) {
+            *cost += price.cost_usd(usage);
+        }
+    }
+
+    /// The limit that keeps the turn from its next reply, if one does.
+    fn over_budget(&self) -> Option<Limit> {
+        let (limits, spent) = (self.turn_limits, self.spent);
+        if spent.tool_calls >= limits.tool_calls {
+            Some(Limit::ToolCalls)
+        } else if spent.tokens >= limits.tokens {
+            Some(Limit::Tokens)
+        } else if spent.cost_usd.is_some_and(|cost| cost >= limits.cost_usd) {
+            Some(Limit::Cost)
+        } else {
+            None
+        }
+    }
+
+    /// What `limit` allows the turn, and what the turn has used of it.
+    fn reached(&self, limit: Limit) -> Reached {
+        let (limits, spent) = (self.turn_limits, self.spent);
+        let (allowed, used) = match limit {
+            Limit::ToolCalls => (f64::from(limits.tool_calls), f64::from(spent.tool_calls)),
+            // The app stops the turn when its minutes are up.
+            Limit::Time => (f64::from(limits.minutes), f64::from(limits.minutes)),
+            Limit::Tokens => (limits.tokens as f64, spent.tokens as f64),
+            Limit::Cost => (limits.cost_usd, spent.cost_usd.unwrap_or(0.0)),
+        };
+        Reached {
+            limit,
+            allowed,
+            used,
+        }
+    }
+
+    /// Why a call did not run, for the model, once the turn stopped.
+    fn not_run_text(&self, cause: Cause) -> String {
+        match cause {
+            Cause::User => "The user stopped the turn before this call ran.".into(),
+            Cause::Limit(limit) => format!(
+                "The turn reached its limit of {}, so this call did not run (F-209).",
+                limit_text(&self.reached(limit))
+            ),
+        }
     }
 
     /// The build of the turn ended at the reply `id` before Verify:
@@ -1090,6 +1518,15 @@ impl Conversation {
                         && let Some(note) = outcome_text(plan.state)
                     {
                         notes.push(Part::Text(note.into()));
+                    }
+                    // F-209: the model hears that its turn stopped at a
+                    // limit, and which.
+                    if let Some(reached) = &entry.limit {
+                        notes.push(Part::Text(format!(
+                            "Your turn stopped here: it reached its limit of {}. The user \
+                             can raise the limit in the settings.",
+                            limit_text(reached)
+                        )));
                     }
                     push(&mut messages, Role::User, notes);
                 }
@@ -1344,6 +1781,17 @@ fn mm_text(mm: f64) -> String {
     }
 }
 
+/// A limit with its unit, as the model reads it: "50 tool calls".
+fn limit_text(reached: &Reached) -> String {
+    let allowed = reached.allowed;
+    match reached.limit {
+        Limit::ToolCalls => format!("{allowed} tool calls"),
+        Limit::Time => format!("{allowed} minutes"),
+        Limit::Tokens => format!("{allowed} tokens"),
+        Limit::Cost => format!("{allowed:.2} US dollars"),
+    }
+}
+
 /// What came of a build after its last reply, as the model reads it.
 fn outcome_text(state: PlanState) -> Option<&'static str> {
     match state {
@@ -1441,11 +1889,17 @@ mod tests {
 
     /// A runner of calls is a host for the phases that build nothing.
     impl<F: FnMut(&Context, &ToolCall) -> Value> Host for F {
-        fn run(&mut self, ctx: &Context, call: &ToolCall) -> Value {
-            self(ctx, call)
+        fn run(&mut self, ctx: &Context, call: &ToolCall, _: bool) -> Option<Value> {
+            Some(self(ctx, call))
         }
         fn verify(&mut self, _: &PlanInput, _: Depth, _: Option<&[String]>) -> Verdict {
             panic!("no plan is built here")
+        }
+        fn confirm(&mut self, _: &Context, _: &ToolCall) -> Option<Confirm> {
+            None
+        }
+        fn stopped(&self) -> Option<Cause> {
+            None
         }
     }
 
@@ -1554,7 +2008,12 @@ mod tests {
     fn a_reply_ends_stopped_cut_off_or_failed_with_what_it_said() {
         let mut chat = Conversation::starting_at(1);
         let (turn, _) = chat.send("one", vec![]).unwrap();
-        chat.finish(turn, "Par".into(), Outcome::Stopped, &mut no_calls);
+        chat.finish(
+            turn,
+            "Par".into(),
+            Outcome::Stopped(Cause::User),
+            &mut no_calls,
+        );
         assert_eq!(chat.entries()[1].state, State::Stopped);
         assert_eq!(chat.entries()[1].text, "Par");
 
@@ -1828,7 +2287,12 @@ mod tests {
         assert!(other > turn);
         // The late end of the old reply does not touch the new one.
         assert_eq!(
-            next.finish(turn, "late".into(), Outcome::Stopped, &mut no_calls),
+            next.finish(
+                turn,
+                "late".into(),
+                Outcome::Stopped(Cause::User),
+                &mut no_calls
+            ),
             Finished::Stale
         );
         assert_eq!(next.turn(), Some(other));
@@ -2117,18 +2581,23 @@ mod tests {
         assert_eq!(parts[1], "Go on.");
     }
 
-    #[test]
-    fn a_turn_stops_after_its_last_step() {
-        let mut chat = Conversation::starting_at(1);
-        let (mut turn, _) = chat.send("Loop.", vec![]).unwrap();
+    /// Runs `chat`'s turn from its reply `turn`, each reply calling
+    /// `get_model_summary` once with `usage`, until the turn ends. Answers
+    /// how many replies it had and how many calls ran.
+    fn looping(chat: &mut Conversation, mut turn: u64, usage: Usage) -> (usize, usize) {
         let mut ran = Vec::new();
         let mut replies = 1;
         loop {
-            let outline = json!({ "detail": "outline" });
+            let Outcome::Ended(mut reply) =
+                replied("", &[("get_model_summary", json!({ "detail": "outline" }))])
+            else {
+                unreachable!()
+            };
+            reply.usage = usage;
             match chat.finish(
                 turn,
                 String::new(),
-                replied("", &[("get_model_summary", outline)]),
+                Outcome::Ended(reply),
                 &mut answering(&mut ran),
             ) {
                 Finished::Next { id, .. } => {
@@ -2139,12 +2608,369 @@ mod tests {
                 Finished::Stale => panic!("stale"),
             }
         }
-        assert_eq!(replies, MAX_STEPS);
-        assert_eq!(ran.len(), MAX_STEPS);
-        assert_eq!(chat.entries().last().unwrap().state, State::StepLimit);
+        (replies, ran.len())
+    }
+
+    #[test]
+    fn a_turn_stops_cleanly_at_its_tool_call_limit() {
+        let mut chat = Conversation::starting_at(1);
+        chat.set_limits(Limits {
+            tool_calls: 5,
+            ..Limits::DEFAULT
+        });
+        let (turn, _) = chat.send("Loop.", vec![]).unwrap();
+        let (replies, ran) = looping(&mut chat, turn, Usage::default());
+        assert_eq!((replies, ran), (5, 5));
+        let last = chat.entries().last().unwrap();
+        assert_eq!(last.state, State::Limit);
+        assert_eq!(
+            last.limit,
+            Some(Reached {
+                limit: Limit::ToolCalls,
+                allowed: 5.0,
+                used: 5.0
+            })
+        );
+        assert_eq!(chat.spent().tool_calls, 5);
+        // The model hears where and why its turn stopped.
+        let (_, request) = chat.send("Again.", vec![]).unwrap();
+        let notes = texts(request.messages.last().unwrap());
+        assert!(
+            notes
+                .iter()
+                .any(|n| n
+                    .starts_with("Your turn stopped here: it reached its limit of 5 tool calls.")),
+            "{notes:?}"
+        );
         // The next message starts a new turn with a fresh count.
-        chat.send("Again.", vec![]).unwrap();
         assert!(chat.turn().is_some());
+        assert_eq!(chat.spent().tool_calls, 0);
+    }
+
+    #[test]
+    fn calls_beyond_the_limit_in_one_reply_do_not_run() {
+        let mut chat = Conversation::starting_at(1);
+        chat.set_limits(Limits {
+            tool_calls: 2,
+            ..Limits::DEFAULT
+        });
+        let (turn, _) = chat.send("Look.", vec![]).unwrap();
+        let mut ran = Vec::new();
+        let summary = ("get_model_summary", json!({}));
+        let outcome = replied("", &[summary.clone(), summary.clone(), summary]);
+        let finished = chat.finish(turn, String::new(), outcome, &mut answering(&mut ran));
+        assert_eq!(finished, Finished::Idle);
+        assert_eq!(ran.len(), 2);
+        let entry = chat.entries().last().unwrap();
+        assert_eq!(entry.state, State::Limit);
+        assert_eq!(
+            entry.calls[2].ran,
+            Ran::NotRun(
+                "The turn reached its limit of 2 tool calls, so this call did not run (F-209)."
+                    .into()
+            )
+        );
+    }
+
+    #[test]
+    fn a_turn_stops_at_its_token_limit_before_the_next_reply() {
+        let mut chat = Conversation::starting_at(1);
+        chat.set_limits(Limits {
+            tokens: 2_500,
+            ..Limits::DEFAULT
+        });
+        let (turn, _) = chat.send("Loop.", vec![]).unwrap();
+        let usage = Usage {
+            input_tokens: 900,
+            output_tokens: 100,
+        };
+        // 1,000 tokens a reply: the third reaches 2,500, so no fourth.
+        let (replies, ran) = looping(&mut chat, turn, usage);
+        assert_eq!((replies, ran), (3, 3));
+        let last = chat.entries().last().unwrap();
+        assert_eq!(last.state, State::Limit);
+        assert_eq!(last.limit.unwrap().limit, Limit::Tokens);
+        assert_eq!(last.limit.unwrap().used, 3_000.0);
+        // An unknown price holds the turn to no cost.
+        assert_eq!(chat.spent().cost_usd, None);
+    }
+
+    #[test]
+    fn a_turn_stops_at_its_cost_limit_at_the_model_s_price() {
+        let mut chat = Conversation::starting_at(1);
+        chat.set_limits(Limits {
+            cost_usd: 0.05,
+            ..Limits::DEFAULT
+        });
+        chat.set_price(acw_gateway::price::claude("claude-sonnet-5-5"));
+        let (turn, _) = chat.send("Loop.", vec![]).unwrap();
+        // $0.02 + $0.01 a reply at Sonnet's $2 and $10 per million.
+        let usage = Usage {
+            input_tokens: 10_000,
+            output_tokens: 1_000,
+        };
+        let (replies, _) = looping(&mut chat, turn, usage);
+        assert_eq!(replies, 2);
+        let last = chat.entries().last().unwrap();
+        assert_eq!(last.limit.unwrap().limit, Limit::Cost);
+        assert!((chat.spent().cost_usd.unwrap() - 0.06).abs() < 1e-9);
+        // A model that costs nothing never reaches it: the turn runs to its
+        // 50 tool calls. Limits set while it runs hold from the next turn.
+        chat.set_price(Some(Price::FREE));
+        let (turn, _) = chat.send("Again.", vec![]).unwrap();
+        chat.set_limits(Limits {
+            tool_calls: 4,
+            ..Limits::DEFAULT
+        });
+        assert_eq!(looping(&mut chat, turn, usage).0, 50);
+        assert_eq!(chat.spent().cost_usd, Some(0.0));
+        assert_eq!(chat.limits().tool_calls, 4);
+    }
+
+    /// A host whose turn was stopped from outside after `calls` calls.
+    struct Stopping {
+        ran: Vec<String>,
+        after: usize,
+        cause: Cause,
+        confirm: Option<Confirm>,
+        confirmed: Vec<bool>,
+    }
+
+    impl Stopping {
+        fn new(after: usize, cause: Cause) -> Self {
+            Self {
+                ran: Vec::new(),
+                after,
+                cause,
+                confirm: None,
+                confirmed: Vec::new(),
+            }
+        }
+    }
+
+    impl Host for Stopping {
+        fn run(&mut self, _: &Context, call: &ToolCall, confirmed: bool) -> Option<Value> {
+            self.ran.push(call.name.clone());
+            self.confirmed.push(confirmed);
+            Some(
+                json!({ "ok": true, "measure": {}, "warnings": [], "affected": ["plate"],
+                    "change": { "ops": [] } }),
+            )
+        }
+        fn verify(&mut self, _: &PlanInput, _: Depth, _: Option<&[String]>) -> Verdict {
+            verdict(&[("thick", Status::Passed)])
+        }
+        fn confirm(&mut self, _: &Context, call: &ToolCall) -> Option<Confirm> {
+            (call.name == "export").then_some(self.confirm).flatten()
+        }
+        fn stopped(&self) -> Option<Cause> {
+            (self.ran.len() >= self.after).then_some(self.cause)
+        }
+    }
+
+    #[test]
+    fn a_stop_while_calls_run_runs_no_more_of_them() {
+        let mut chat = Conversation::starting_at(1);
+        let (turn, _) = chat.send("Look.", vec![]).unwrap();
+        let mut host = Stopping::new(1, Cause::User);
+        let summary = ("get_model_summary", json!({}));
+        let outcome = replied("Looking.", &[summary.clone(), summary]);
+        assert_eq!(
+            chat.finish(turn, "Looking.".into(), outcome, &mut host),
+            Finished::Idle
+        );
+        assert_eq!(host.ran.len(), 1);
+        let entry = chat.entries().last().unwrap();
+        assert_eq!(entry.state, State::Stopped);
+        assert_eq!(entry.limit, None);
+        assert_eq!(
+            entry.calls[1].ran,
+            Ran::NotRun("The user stopped the turn before this call ran.".into())
+        );
+        // Every call the model made gets its result at the next message.
+        let (_, request) = chat.send("Why?", vec![]).unwrap();
+        let results = texts(&request.messages[2]);
+        assert_eq!(results.len(), 3, "{results:?}");
+    }
+
+    #[test]
+    fn a_build_out_of_time_keeps_nothing_and_says_so() {
+        let (mut chat, plan) = planned();
+        chat.set_limits(Limits {
+            minutes: 7,
+            ..Limits::DEFAULT
+        });
+        let (turn, _) = chat.approve(plan, None, vec![]).unwrap();
+        let mut host = Stopping::new(1, Cause::Limit(Limit::Time));
+        let step = ("add_extrude", json!({ "part": "plate" }));
+        chat.finish(
+            turn,
+            String::new(),
+            replied("", &[step.clone(), step]),
+            &mut host,
+        );
+        assert_eq!(host.ran.len(), 1);
+        let entry = chat.entries().last().unwrap();
+        assert_eq!(entry.state, State::Limit);
+        assert_eq!(
+            entry.limit,
+            Some(Reached {
+                limit: Limit::Time,
+                allowed: 7.0,
+                used: 7.0
+            })
+        );
+        assert_eq!(chat.plans()[0].state, PlanState::Stopped);
+        assert_eq!(chat.waiting(), None);
+    }
+
+    #[test]
+    fn a_stop_before_verify_keeps_the_build_from_review() {
+        let (mut chat, plan) = planned();
+        let (turn, _) = chat.approve(plan, None, vec![]).unwrap();
+        let mut host = Stopping::new(0, Cause::User);
+        chat.finish(turn, "Done.".into(), replied("Done.", &[]), &mut host);
+        assert_eq!(chat.plans()[0].state, PlanState::Stopped);
+        assert_eq!(chat.plans()[0].rounds, 0, "Verify did not measure");
+        assert_eq!(chat.entries().last().unwrap().state, State::Stopped);
+    }
+
+    #[test]
+    fn a_failed_verify_at_a_limit_waits_for_the_user_as_it_is() {
+        let (mut chat, plan) = planned();
+        chat.set_limits(Limits {
+            tokens: 10,
+            ..Limits::DEFAULT
+        });
+        let (turn, _) = chat.approve(plan, None, vec![]).unwrap();
+        let Outcome::Ended(mut reply) = replied("Done.", &[]) else {
+            unreachable!()
+        };
+        reply.usage.input_tokens = 10;
+        let mut host = Builder::new(vec![verdict(&[("thick", Status::Failed)])]);
+        assert_eq!(
+            chat.finish(turn, "Done.".into(), Outcome::Ended(reply), &mut host),
+            Finished::Idle
+        );
+        // The model would fix the build, but the turn is out of tokens.
+        let card = &chat.plans()[0];
+        assert_eq!(card.state, PlanState::Review);
+        assert_eq!(card.rounds, 1);
+        let entry = chat.entries().last().unwrap();
+        assert_eq!(entry.state, State::Limit);
+        assert_eq!(entry.limit.unwrap().limit, Limit::Tokens);
+        assert!(entry.verdict.is_some());
+        assert_eq!(chat.waiting(), Some(Waiting::Review));
+    }
+
+    #[test]
+    fn a_call_that_waits_for_a_click_pauses_the_turn_until_the_user_allows_it() {
+        let mut chat = Conversation::starting_at(1);
+        let (turn, _) = chat.send("Export it.", vec![]).unwrap();
+        let mut host = Stopping::new(usize::MAX, Cause::User);
+        host.confirm = Some(Confirm::AfterOutsideText);
+        let outcome = replied(
+            "",
+            &[
+                ("get_model_summary", json!({})),
+                ("export", json!({ "part": "plate", "format": "step" })),
+                ("get_model_summary", json!({})),
+            ],
+        );
+        assert_eq!(
+            chat.finish(turn, String::new(), outcome, &mut host),
+            Finished::Idle
+        );
+        assert_eq!(host.ran, ["get_model_summary"]);
+        assert_eq!(chat.waiting(), Some(Waiting::Confirmation));
+        let waiting = chat.confirming().unwrap();
+        assert_eq!(waiting.reply, turn);
+        assert_eq!(waiting.call.name, "export");
+        assert_eq!(waiting.why, Confirm::AfterOutsideText);
+        // No message comes between: the user decides first.
+        assert_eq!(
+            chat.send("Hello?", vec![]).unwrap_err(),
+            AgentError::ConfirmationWaiting
+        );
+        // Allowed, the call runs with the click, and so do the later ones.
+        let Ok(Finished::Next { .. }) = chat.confirm(true, &mut host) else {
+            panic!("the turn goes on");
+        };
+        assert_eq!(
+            host.ran,
+            ["get_model_summary", "export", "get_model_summary"]
+        );
+        assert_eq!(host.confirmed, [false, true, false]);
+        assert_eq!(chat.confirming(), None);
+        assert_eq!(chat.entries()[1].calls.len(), 3);
+        assert_eq!(chat.spent().tool_calls, 3);
+        assert_eq!(
+            chat.confirm(true, &mut host).unwrap_err(),
+            AgentError::TurnRunning
+        );
+    }
+
+    #[test]
+    fn a_declined_call_does_not_run_and_the_model_hears_why() {
+        let mut chat = Conversation::starting_at(1);
+        let (turn, _) = chat.send("Export it.", vec![]).unwrap();
+        let mut host = Stopping::new(usize::MAX, Cause::User);
+        host.confirm = Some(Confirm::Risky);
+        let export = ("export", json!({ "part": "plate", "format": "step" }));
+        chat.finish(turn, String::new(), replied("", &[export]), &mut host);
+        let Ok(Finished::Next { request, .. }) = chat.confirm(false, &mut host) else {
+            panic!("the turn goes on without the call");
+        };
+        assert!(host.ran.is_empty());
+        let results = texts(request.messages.last().unwrap());
+        assert_eq!(
+            results,
+            ["result call-1 (error): The user declined this call, so it did not run."]
+        );
+    }
+
+    #[test]
+    fn a_click_that_comes_after_a_stop_runs_nothing() {
+        let mut chat = Conversation::starting_at(1);
+        let (turn, _) = chat.send("Export it.", vec![]).unwrap();
+        let mut host = Stopping::new(usize::MAX, Cause::User);
+        host.confirm = Some(Confirm::Risky);
+        let export = ("export", json!({ "part": "plate", "format": "step" }));
+        chat.finish(turn, String::new(), replied("", &[export]), &mut host);
+        let mut stopped = Stopping::new(0, Cause::User);
+        assert_eq!(chat.confirm(true, &mut stopped), Ok(Finished::Idle));
+        assert!(stopped.ran.is_empty());
+        assert_eq!(chat.entries().last().unwrap().state, State::Stopped);
+    }
+
+    #[test]
+    fn a_stop_while_a_call_waits_ends_the_turn_and_keeps_nothing() {
+        let (mut chat, plan) = planned();
+        let (turn, _) = chat.approve(plan, None, vec![]).unwrap();
+        let mut host = Stopping::new(usize::MAX, Cause::User);
+        host.confirm = Some(Confirm::Risky);
+        let outcome = replied(
+            "",
+            &[
+                ("add_extrude", json!({ "part": "plate" })),
+                ("export", json!({ "part": "plate", "format": "step" })),
+                ("add_hole", json!({ "part": "plate" })),
+            ],
+        );
+        chat.finish(turn, String::new(), outcome, &mut host);
+        assert_eq!(chat.waiting(), Some(Waiting::Confirmation));
+        assert!(chat.stop_waiting(Cause::User));
+        assert!(!chat.stop_waiting(Cause::User), "nothing waits any more");
+        assert_eq!(chat.waiting(), None);
+        assert_eq!(chat.plans()[0].state, PlanState::Stopped);
+        let entry = chat.entries().last().unwrap();
+        assert_eq!(entry.state, State::Stopped);
+        assert_eq!(entry.calls.len(), 3);
+        assert!(matches!(entry.calls[2].ran, Ran::NotRun(_)));
+        assert_eq!(
+            chat.confirm(true, &mut host).unwrap_err(),
+            AgentError::NoConfirmation
+        );
     }
 
     #[test]
@@ -2169,7 +2995,12 @@ mod tests {
         let mut chat = Conversation::starting_at(1);
         let (turn, _) = chat.send("Go.", vec![]).unwrap();
         assert_eq!(
-            chat.finish(turn, "Half".into(), Outcome::Stopped, &mut no_calls),
+            chat.finish(
+                turn,
+                "Half".into(),
+                Outcome::Stopped(Cause::User),
+                &mut no_calls
+            ),
             Finished::Idle
         );
         let (_, request) = chat.send("Again.", vec![]).unwrap();
@@ -2220,10 +3051,20 @@ mod tests {
     }
 
     impl Host for Builder {
-        fn run(&mut self, ctx: &Context, call: &ToolCall) -> Value {
+        fn run(&mut self, ctx: &Context, call: &ToolCall, _: bool) -> Option<Value> {
             self.ran.push((*ctx, call.name.clone()));
-            json!({ "ok": true, "measure": {}, "warnings": [], "affected": ["plate"],
-                    "change": { "ops": [] } })
+            Some(
+                json!({ "ok": true, "measure": {}, "warnings": [], "affected": ["plate"],
+                    "change": { "ops": [] } }),
+            )
+        }
+
+        fn confirm(&mut self, _: &Context, _: &ToolCall) -> Option<Confirm> {
+            None
+        }
+
+        fn stopped(&self) -> Option<Cause> {
+            None
         }
 
         fn verify(&mut self, plan: &PlanInput, depth: Depth, parts: Option<&[String]>) -> Verdict {
@@ -2480,7 +3321,7 @@ mod tests {
 
     #[test]
     fn a_build_that_ends_before_verify_keeps_nothing() {
-        for outcome in [Outcome::Stopped, ended(Stop::MaxTokens)] {
+        for outcome in [Outcome::Stopped(Cause::User), ended(Stop::MaxTokens)] {
             let (mut chat, reply) = planned();
             let (turn, _) = chat.approve(reply, None, vec![]).unwrap();
             let mut host = Builder::new(Vec::new());

@@ -476,6 +476,113 @@ test('a reply can be stopped, keeps what it said, and a failed one says why (F-3
   await expect(messages(page).nth(3)).toContainText('(429): rate limited');
 });
 
+test('a tool that needs the user waits in a card for Allow, and Stop still ends the turn (F-209, NF-12)', async ({
+  page,
+}) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  const ok = (id: string, tool: string, input: unknown) => ({ id, tool, input, state: 'ok' as const, code: null, detail: null });
+  const exporting = [ok('c1', 'export', { part: 'motor_mount', format: '<b>step</b>' })];
+  await page.evaluate(
+    (calls) =>
+      window.__acwMockCore?.scriptReply({
+        pieces: ['Exporting.'],
+        calls,
+        confirm: { call: 'c1', why: 'after_outside_text' },
+      }),
+    exporting,
+  );
+  await page.evaluate(() => window.__acwMockCore?.scriptReply({ pieces: ['Exported.'] }));
+  await box(page).fill('Export it like the sketch.');
+  await box(page).press('Enter');
+  const card = assistant(page).getByRole('group', { name: 'A tool waits for your OK' });
+  await expect(card).toContainText('The assistant wants to run export.');
+  // The model wrote the input: it shows as text (F-810).
+  await expect(card.getByLabel('What the tool gets')).toContainText('"format": "<b>step</b>"');
+  // Nothing else goes on until the user decides; Stop stays.
+  await expect(box(page)).toBeDisabled();
+  await expect(assistant(page)).toContainText('Allow or decline the tool above to go on');
+  await expect(assistant(page).getByRole('button', { name: 'Stop' })).toBeEnabled();
+  await card.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(card).toHaveCount(0);
+  await expect(messages(page).nth(1).locator('.call')).toContainText('done');
+  await expect(messages(page).nth(2)).toContainText('Exported.');
+  await expect(box(page)).toBeEnabled();
+  // The box takes text while a reply streams, but Enter sends only once
+  // the turn has ended.
+  await expect(messages(page).nth(2)).toHaveAttribute('data-state', 'done');
+
+  // Stopped while it waits: the call does not run.
+  await page.evaluate(
+    (calls) =>
+      window.__acwMockCore?.scriptReply({ pieces: ['Again.'], calls, confirm: { call: 'c1', why: 'risky' } }),
+    exporting,
+  );
+  await box(page).fill('Once more.');
+  await box(page).press('Enter');
+  await expect(card).toContainText('deletes, overwrites or leaves the project');
+  await assistant(page).getByRole('button', { name: 'Stop' }).click();
+  await expect(card).toHaveCount(0);
+  await expect(messages(page).nth(4)).toHaveAttribute('data-state', 'stopped');
+  await expect(messages(page).nth(4).locator('.call')).toContainText('not run');
+  const clicks = await page.evaluate(() =>
+    window.__acwMockCore?.calls.filter((c) => c.command === 'chat_confirm').map((c) => c.args),
+  );
+  expect(clicks).toEqual([{ allow: true }]);
+  expect(errors).toEqual([]);
+});
+
+test('a turn at its limit stops with a message, and the limits are set in Settings (F-209)', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  await page.evaluate(() =>
+    window.__acwMockCore?.scriptReply({
+      pieces: ['Looking.'],
+      limit: { limit: 'cost', allowed: 2, used: 2.04 },
+    }),
+  );
+  await box(page).fill('Look.');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'limit');
+  await expect(messages(page).nth(1)).toContainText(
+    'The assistant stopped: this request reached its limit of 2.00 US dollars.',
+  );
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Settings' });
+  await settings.getByRole('button', { name: 'AI providers' }).click();
+  const limits = settings.getByRole('group', { name: 'Limits per request' });
+  await expect(limits.getByLabel('Tool calls')).toHaveValue('50');
+  await expect(limits.getByRole('button', { name: 'Save limits' })).toBeDisabled();
+  await page.evaluate(() => window.__acwMockCore?.slow('limits_set', 300));
+  await limits.getByLabel('Tool calls').fill('20');
+  await limits.getByLabel('Cost in US dollars').fill('0.5');
+  await limits.getByRole('button', { name: 'Save limits' }).click();
+  await expect(limits.getByRole('button', { name: 'Save limits' })).toBeDisabled();
+  // A field changed while the limits are sent keeps what the user typed.
+  await limits.getByLabel('Tokens').fill('2000000');
+  await expect(limits.getByRole('button', { name: 'Save limits' })).toBeEnabled();
+  await expect(limits.getByLabel('Tokens')).toHaveValue('2000000');
+  await expect(limits.getByLabel('Cost in US dollars')).toHaveValue('0.5');
+  // Counts are whole numbers: the card says so before anything is sent.
+  await limits.getByLabel('Tokens').fill('2500.5');
+  await expect(limits.getByRole('alert')).toContainText('Tool calls, minutes and tokens take whole numbers.');
+  await expect(limits.getByRole('button', { name: 'Save limits' })).toBeDisabled();
+  await limits.getByLabel('Tokens').fill('1000000');
+  await expect(limits.getByRole('alert')).toHaveCount(0);
+  // A limit outside its range is refused, and says so.
+  await limits.getByLabel('Minutes').fill('0');
+  await limits.getByLabel('Minutes').press('Enter');
+  await expect(limits.getByRole('alert')).toContainText('A limit is outside its range.');
+  const set = await page.evaluate(() =>
+    window.__acwMockCore?.calls.filter((c) => c.command === 'limits_set').map((c) => c.args),
+  );
+  expect(set).toEqual([
+    { limits: { tool_calls: 20, minutes: 15, tokens: 1_000_000, cost_usd: 0.5 } },
+    { limits: { tool_calls: 20, minutes: 0, tokens: 1_000_000, cost_usd: 0.5 } },
+  ]);
+});
+
 test('a thinking model says so while it thinks, and a reply its thinking cut off says why (F-302)', async ({ page }) => {
   const { errors } = await open(page);
   await openGearbox(page);

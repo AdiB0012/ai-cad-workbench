@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createMockCore, defaultModels } from './core/mock';
+import { createMockCore, defaultModels, emptyChat } from './core/mock';
 import type { CommandName, Core, Patch, Slices, Snapshot } from './core/types';
 import { CoreState } from './core-state.svelte';
 
@@ -11,16 +11,7 @@ const EMPTY: Slices = {
   recovery: null,
   meshes: [],
   selection: [],
-  chat: {
-    model: null,
-    messages: [],
-    draft: [],
-    turn: null,
-    questions: null,
-    plans: [],
-    waiting: null,
-    abilities: { images: true, tools: true, thinking: false },
-  },
+  chat: emptyChat(null),
   privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
   keys: { providers: [], error: null },
   models: defaultModels(),
@@ -280,14 +271,11 @@ describe('core state', () => {
       answers: [],
       approval: null,
       verdict: null,
+      limit: null,
       thought: false,
     };
     const abilities = { images: true, tools: true, thinking: true };
-    state.apply({
-      base: 0,
-      revision: 1,
-      set: { chat: { model: 'm', messages: [reply], draft: [], turn: 7, questions: null, plans: [], waiting: null, abilities } },
-    });
+    state.apply({ base: 0, revision: 1, set: { chat: { ...emptyChat('m', abilities), messages: [reply], turn: 7 } } });
     // F-302: a thinking piece says the model reasons; text ends it.
     expect(state.thinkingOf(state.chat.messages[0]!)).toBe(false);
     state.piece({ turn: 7, seq: 0, text: '', thinking: true });
@@ -306,11 +294,7 @@ describe('core state', () => {
     state.piece({ turn: 7, seq: 5, text: '', thinking: true });
     expect(state.thinkingOf(state.chat.messages[0]!)).toBe(true);
     const ended = { ...reply, text: 'The plate is 4 mm. Done. Later.', state: 'done' as const };
-    state.apply({
-      base: 1,
-      revision: 2,
-      set: { chat: { model: 'm', messages: [ended], draft: [], turn: null, questions: null, plans: [], waiting: null, abilities } },
-    });
+    state.apply({ base: 1, revision: 2, set: { chat: { ...emptyChat('m', abilities), messages: [ended] } } });
     expect(state.thinkingOf(state.chat.messages[0]!)).toBe(false);
     expect(state.textOf(state.chat.messages[0]!)).toBe('The plate is 4 mm. Done. Later.');
     // The next reply starts afresh with its first piece; one that starts

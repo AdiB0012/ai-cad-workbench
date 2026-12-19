@@ -24,12 +24,14 @@ use crate::models::ModelsView;
 use crate::preview::{Measured, PreviewView};
 use crate::privacy::PrivacyView;
 use crate::selection::{Selected, Target};
-use crate::settings::{AppSettings, ProviderKind};
+use crate::settings::{AppSettings, LimitSettings, ProviderKind};
+use crate::turn::{Halt, TurnControl};
 use acw_agent::{
-    AgentError, Conversation, Depth, Finished, Host, Outcome, PlanInput, Verdict, Waiting,
+    AgentError, Cause, Confirm, Conversation, Depth, Finished, Host, Limits, Outcome, PlanInput,
+    Verdict, Waiting,
 };
 use acw_core::{Author, ProjectState};
-use acw_gateway::{ChatRequest, Provider, ToolCall};
+use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_tools::spec::Effect;
 use acw_tools::{
@@ -484,6 +486,12 @@ pub struct Workbench {
     chat: Conversation,
     /// The model the assistant talks to, once one is connected.
     provider: Option<Arc<dyn Provider>>,
+    /// What the connected model's tokens cost; `None` when unknown.
+    price: Option<Price>,
+    /// Stops the geometry worker's calls of a stopped turn (F-209).
+    halt: Halt,
+    /// The AI turn under way, or waiting for the user's click.
+    live: Option<LiveTurn>,
     /// The egress guard every request goes through (AD-08).
     net: Option<Arc<Net>>,
     /// Where the app's settings file lives, if the system gives a folder.
@@ -528,6 +536,16 @@ pub struct ChatTurn {
     pub id: u64,
     pub request: ChatRequest,
     pub provider: Arc<dyn Provider>,
+    /// The turn's stop and clock (F-209).
+    pub control: Arc<TurnControl>,
+}
+
+/// An AI turn from its first message to its end: the model it talks to,
+/// and its stop and clock (F-209).
+#[derive(Clone)]
+struct LiveTurn {
+    provider: Arc<dyn Provider>,
+    control: Arc<TurnControl>,
 }
 
 /// The next reply of a turn whose calls ran: what [`Workbench::chat_finish`]
@@ -561,6 +579,9 @@ impl Workbench {
             selection: Vec::new(),
             chat: Conversation::starting_at(1),
             provider: None,
+            price: None,
+            halt: Halt::default(),
+            live: None,
             net: None,
             settings_folder: None,
             settings: AppSettings::default(),
@@ -588,9 +609,47 @@ impl Workbench {
     ) {
         self.net = net;
         self.settings_folder = folder;
+        self.chat.set_limits(settings.limits.into());
         self.settings = settings;
         self.settings_unreadable = unreadable.is_some();
         self.settings_error = unreadable;
+    }
+
+    /// Sets the limits of the AI turns from the next one on, and keeps them
+    /// in the settings file (F-209). They take effect even when the file
+    /// cannot be written; the answer then says why it did not keep them.
+    pub fn set_limits(&mut self, limits: LimitSettings) -> Result<(), Failure> {
+        let limits = limits.checked()?;
+        let settings = AppSettings {
+            limits,
+            ..self.settings.clone()
+        };
+        let saved = self.save_settings(&settings);
+        self.settings = settings;
+        self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
+        self.chat.set_limits(limits.into());
+        saved
+    }
+
+    /// What stops the geometry worker's calls of a stopped turn; the
+    /// geometry connects to it when it starts (F-209).
+    pub fn halt(&self) -> Halt {
+        self.halt.clone()
+    }
+
+    /// The stop and clock of the AI turn under way, or of one that waits
+    /// for the user's click (F-209). `None` once the turn has ended.
+    pub fn turn_control(&self) -> Option<Arc<TurnControl>> {
+        let live = self.chat.turn().is_some() || self.chat.waiting() == Some(Waiting::Confirmation);
+        self.live
+            .as_ref()
+            .filter(|_| live)
+            .map(|turn| Arc::clone(&turn.control))
+    }
+
+    /// The limits of the turn under way, or of the last one.
+    pub fn turn_limits(&self) -> Limits {
+        self.chat.turn_limits()
     }
 
     /// Saves `settings` in the settings folder. A file the app could not
@@ -663,9 +722,18 @@ impl Workbench {
         }
     }
 
-    /// The model the assistant talks to, or none (F-300).
+    /// The model the assistant talks to, or none (F-300). Its price is
+    /// unknown, so its turns are held to every limit but the cost.
     pub fn set_provider(&mut self, provider: Option<Arc<dyn Provider>>) {
         self.provider = provider;
+        self.set_price(None);
+    }
+
+    /// What the connected model's tokens cost, for the turns from the next
+    /// one on (F-209).
+    fn set_price(&mut self, price: Option<Price>) {
+        self.price = price;
+        self.chat.set_price(price);
     }
 
     /// Connects the model the settings pick, with its key read from
@@ -896,12 +964,20 @@ impl Workbench {
                 self.model_error = Some(err);
             }
         }
+        self.set_price(crate::turn::price_of(&self.settings.models));
     }
 
-    /// A project that opens or closes starts a new conversation. A reply
-    /// of the old one that ends late finds no turn to end.
+    /// A project that opens or closes starts a new conversation, with the
+    /// same limits and price. A reply of the old one that ends late finds
+    /// no turn to end, and a turn under way stops.
     fn new_conversation(&mut self) {
-        self.chat = Conversation::starting_at(self.chat.next_id());
+        let mut chat = Conversation::starting_at(self.chat.next_id());
+        chat.set_limits(self.chat.limits());
+        chat.set_price(self.price);
+        self.chat = chat;
+        if let Some(turn) = self.live.take() {
+            turn.control.stop(Cause::User);
+        }
     }
 
     /// The geometry for projects opened from now on.
@@ -1302,9 +1378,13 @@ impl Workbench {
             return Err(agent_failure(AgentError::TurnRunning));
         }
         // The build's change holds the workspace until the user decides
-        // (F-204, F-205).
-        if self.chat.waiting() == Some(Waiting::Review) {
-            return Err(agent_failure(AgentError::ReviewWaiting));
+        // (F-204, F-205), and so does a call that waits for a click (F-209).
+        match self.chat.waiting() {
+            Some(Waiting::Review) => return Err(agent_failure(AgentError::ReviewWaiting)),
+            Some(Waiting::Confirmation) => {
+                return Err(agent_failure(AgentError::ConfirmationWaiting));
+            }
+            _ => {}
         }
         let selection = self.selection.iter().map(to_agent).collect();
         // F-302: the turn goes by what the model in use can do.
@@ -1320,11 +1400,19 @@ impl Workbench {
         path.begin(&ctx, revision, at, log)
             .map_err(|err| Failure::new("refused", err.to_string()))?;
         match start(&mut self.chat, selection) {
-            Ok((id, request)) => Ok(ChatTurn {
-                id,
-                request,
-                provider,
-            }),
+            Ok((id, request)) => {
+                let control = TurnControl::new(self.halt.clone());
+                self.live = Some(LiveTurn {
+                    provider: Arc::clone(&provider),
+                    control: Arc::clone(&control),
+                });
+                Ok(ChatTurn {
+                    id,
+                    request,
+                    provider,
+                    control,
+                })
+            }
             Err(err) => {
                 // Nothing was staged; the workspace closes again.
                 let _ = path.reject(&ctx, at, log);
@@ -1341,8 +1429,9 @@ impl Workbench {
     /// while the turn goes on.
     ///
     /// A turn that ends closes its workspace, unless its build waits for
-    /// the user's Accept or Reject: Clarify and Plan stage nothing, and a
-    /// build that ended before Verify keeps nothing (F-203, F-204).
+    /// the user's Accept or Reject, or a call waits for the user's click:
+    /// Clarify and Plan stage nothing, and a build that ended before
+    /// Verify keeps nothing (F-203, F-204, F-209).
     pub fn chat_finish(
         &mut self,
         turn: u64,
@@ -1351,18 +1440,77 @@ impl Workbench {
         at: &str,
     ) -> Option<NextReply> {
         let ctx = self.chat.context();
+        let control = self.live.as_ref().map(|t| Arc::clone(&t.control));
         let Phase::Open(open) = &mut self.phase else {
             // A turn ends with its project.
             return None;
         };
         let Open { path, log, .. } = &mut **open;
-        let mut host = TurnHost { path, log, at };
-        match self.chat.finish(turn, text, outcome, &mut host) {
+        let mut host = TurnHost {
+            path,
+            log,
+            at,
+            control: control.as_deref(),
+        };
+        let finished = self.chat.finish(turn, text, outcome, &mut host);
+        self.settle(finished, &ctx, at)
+    }
+
+    /// The user allows or declines the tool call that waits for their
+    /// click (F-209, NF-12). An allowed call runs with the user's
+    /// confirmation, which unlocks that call alone; then the turn goes on
+    /// as after any call. Answers the next reply to stream, on the model
+    /// the turn started on.
+    pub fn chat_confirm(&mut self, allow: bool, at: &str) -> Result<Option<ChatTurn>, Failure> {
+        self.open_mut()?;
+        let Some(turn) = self
+            .live
+            .clone()
+            .filter(|_| self.chat.waiting() == Some(Waiting::Confirmation))
+        else {
+            return Err(agent_failure(AgentError::NoConfirmation));
+        };
+        let ctx = self.chat.context();
+        let Phase::Open(open) = &mut self.phase else {
+            return Err(Failure::new("no_project", "no project is open"));
+        };
+        let Open { path, log, .. } = &mut **open;
+        let mut host = TurnHost {
+            path,
+            log,
+            at,
+            control: Some(&turn.control),
+        };
+        let finished = self.chat.confirm(allow, &mut host).map_err(agent_failure)?;
+        Ok(self.settle(finished, &ctx, at).map(|next| ChatTurn {
+            id: next.id,
+            request: next.request,
+            provider: turn.provider,
+            control: turn.control,
+        }))
+    }
+
+    /// What a step of the turn leaves: the next reply, or a turn that has
+    /// ended or waits for the user. A turn that has ended closes its
+    /// workspace, unless its change waits for Accept or Reject; one that
+    /// waits for a click keeps it open.
+    fn settle(&mut self, finished: Finished, ctx: &Context, at: &str) -> Option<NextReply> {
+        match finished {
             Finished::Next { id, request } => Some(NextReply { id, request }),
             Finished::Idle => {
-                let review = self.chat.waiting() == Some(Waiting::Review);
-                if !review && path.transactions().is_staging() {
-                    let _ = path.reject(&ctx, at, log);
+                let keep = matches!(
+                    self.chat.waiting(),
+                    Some(Waiting::Review | Waiting::Confirmation)
+                );
+                if let Phase::Open(open) = &mut self.phase
+                    && !keep
+                    && open.path.transactions().is_staging()
+                {
+                    let Open { path, log, .. } = &mut **open;
+                    let _ = path.reject(ctx, at, log);
+                }
+                if self.chat.waiting() != Some(Waiting::Confirmation) {
+                    self.live = None;
                 }
                 None
             }
@@ -1371,7 +1519,8 @@ impl Workbench {
     }
 
     /// Stops the turn whose reply `reply` the user saw streaming, with what
-    /// it said (F-309). The turn may have gone on to a later reply while
+    /// it said, for `cause`: the user's Stop or the turn's time limit
+    /// (F-209, F-309). The turn may have gone on to a later reply while
     /// the stop came: that reply then ends, with what `take` answers it
     /// said. A turn that has ended, and a new turn the user started since,
     /// are left alone.
@@ -1380,17 +1529,31 @@ impl Workbench {
         reply: u64,
         said: String,
         take: impl FnOnce(u64) -> String,
+        cause: Cause,
         at: &str,
     ) {
         match self.chat.turn() {
             Some(current) if current == reply => {
-                self.chat_finish(reply, said, Outcome::Stopped, at);
+                self.chat_finish(reply, said, Outcome::Stopped(cause), at);
             }
             Some(current) if self.chat.went_on_from(reply) => {
                 let said = take(current);
-                self.chat_finish(current, said, Outcome::Stopped, at);
+                self.chat_finish(current, said, Outcome::Stopped(cause), at);
             }
             Some(_) | None => {}
+        }
+    }
+
+    /// Stops the turn that has no reply streaming: one whose reply the
+    /// conversation still waits for, or one whose call waits for the
+    /// user's click (F-209). The window is never left with a Stop that
+    /// does nothing.
+    pub fn chat_stop_idle(&mut self, cause: Cause, at: &str) {
+        if let Some(turn) = self.chat.turn() {
+            self.chat_finish(turn, String::new(), Outcome::Stopped(cause), at);
+        } else if self.chat.stop_waiting(cause) {
+            let ctx = self.chat.context();
+            self.settle(Finished::Idle, &ctx, at);
         }
     }
 
@@ -1720,20 +1883,39 @@ struct TurnHost<'a> {
     path: &'a mut CommandPath,
     log: &'a mut dyn ActionLog,
     at: &'a str,
+    /// The turn's stop: a stop cancels the call or Verify that runs.
+    control: Option<&'a TurnControl>,
+}
+
+impl TurnHost<'_> {
+    /// Runs `work`, a call or Verify, under the turn's stop.
+    fn work<T>(control: Option<&TurnControl>, work: impl FnOnce() -> T) -> Option<T> {
+        match control {
+            Some(control) => control.work(work),
+            None => Some(work()),
+        }
+    }
 }
 
 impl Host for TurnHost<'_> {
-    fn run(&mut self, ctx: &Context, call: &ToolCall) -> Value {
+    fn run(&mut self, ctx: &Context, call: &ToolCall, confirmed: bool) -> Option<Value> {
+        // F-209: the user's click unlocks this very call, and no other.
+        let confirmation = if confirmed {
+            self.path.user_clicked(ctx, &call.name, &call.input)
+        } else {
+            None
+        };
         let request = Request {
             tool: &call.name,
             input: &call.input,
-            confirmation: None,
+            confirmation: confirmation.as_ref(),
             at: self.at,
         };
-        let envelope = self.path.call(ctx, request, self.log);
+        let (path, log) = (&mut *self.path, &mut *self.log);
+        let envelope = Self::work(self.control, || path.call(ctx, request, log))?;
         // An envelope is plain data; should it ever not serialise, the
         // model and the window still hear that the call failed.
-        serde_json::to_value(&envelope).unwrap_or_else(|err| {
+        Some(serde_json::to_value(&envelope).unwrap_or_else(|err| {
             serde_json::json!({
                 "ok": false,
                 "error": {
@@ -1741,11 +1923,22 @@ impl Host for TurnHost<'_> {
                     "message": format!("the result of {} could not be read: {err}", call.name),
                 },
             })
-        })
+        }))
     }
 
     fn verify(&mut self, plan: &PlanInput, depth: Depth, parts: Option<&[String]>) -> Verdict {
-        self.path.verify(plan, depth, parts)
+        let path = &mut *self.path;
+        // A turn stopped first measures nothing; the loop sees the stop.
+        Self::work(self.control, || path.verify(plan, depth, parts))
+            .unwrap_or(Verdict { checks: Vec::new() })
+    }
+
+    fn confirm(&mut self, ctx: &Context, call: &ToolCall) -> Option<Confirm> {
+        self.path.confirm_needed(ctx, &call.name, &call.input)
+    }
+
+    fn stopped(&self) -> Option<Cause> {
+        self.control.and_then(TurnControl::stopped)
     }
 }
 
@@ -2786,7 +2979,7 @@ mod tests {
 
         // The stop for the reply under way.
         let turn = wb.chat_send("One", AT).unwrap();
-        wb.chat_stop(turn.id, "Par".into(), never, AT);
+        wb.chat_stop(turn.id, "Par".into(), never, Cause::User, AT);
         assert_eq!(wb.chat_turn(), None);
         assert_eq!(wb.chat.entries()[1].text, "Par");
         assert!(!staging(&wb));
@@ -2809,6 +3002,7 @@ mod tests {
                 assert_eq!(id, next.id);
                 "Half".into()
             },
+            Cause::User,
             AT,
         );
         assert_eq!(wb.chat_turn(), None);
@@ -2822,9 +3016,299 @@ mod tests {
         let turn = wb.chat_send("Three", AT).unwrap();
         wb.chat_finish(turn.id, "Done.".into(), replied("Done.", &[]), AT);
         let new = wb.chat_send("Four", AT).unwrap();
-        wb.chat_stop(turn.id, String::new(), never, AT);
+        wb.chat_stop(turn.id, String::new(), never, Cause::User, AT);
         assert_eq!(wb.chat_turn(), Some(new.id));
         assert!(staging(&wb));
+    }
+
+    /// A turn that read an image, at its call to `export`: the call waits
+    /// for the user's click (NF-12, F-209).
+    fn confirming(dir: &TempDir) -> (Workbench, u64) {
+        use acw_gateway::testing::Scripted;
+
+        let mut wb = plate(dir);
+        wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
+        wb.chat_attach("sketch.png", b"\x89PNG\r\n\x1a\n-sketch".to_vec())
+            .unwrap();
+        let turn = wb.chat_send("Export it like this.", AT).unwrap();
+        let plan = serde_json::json!({
+            "summary": "The plate as STEP",
+            "steps": ["Export the plate"],
+            "assertions": [{ "id": "fits", "kind": "fits_target", "part": "plate" }]
+        });
+        let planned = calling("Here is the plan.", &[("submit_plan", plan)]);
+        assert!(
+            wb.chat_finish(turn.id, String::new(), planned, AT)
+                .is_none()
+        );
+        let reply = wb.chat.plans()[0].reply;
+        let turn = wb.chat_approve(reply, None, AT).unwrap();
+        let export = serde_json::json!({ "part": "plate", "format": "step" });
+        let outcome = calling("Exporting.", &[("export", export)]);
+        assert!(
+            wb.chat_finish(turn.id, String::new(), outcome, AT)
+                .is_none()
+        );
+        (wb, turn.id)
+    }
+
+    /// ACW-40, "Done when": an action that needs the user asks first. The
+    /// turn waits with its workspace and its stop; nothing else goes on
+    /// until the user decides (F-209, NF-12).
+    #[test]
+    fn a_call_that_needs_a_click_waits_for_the_user() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, reply) = confirming(&dir);
+        assert_eq!(wb.chat.waiting(), Some(Waiting::Confirmation));
+        assert_eq!(wb.chat_turn(), None);
+        assert!(staging(&wb), "the turn keeps its workspace");
+        assert!(wb.turn_control().is_some(), "the stop still reaches it");
+        wb.publish();
+        let chat = serde_json::to_value(&wb.snapshot().slices.chat).unwrap();
+        assert_eq!(chat["waiting"], "confirmation");
+        assert_eq!(
+            chat["confirming"],
+            serde_json::json!({
+                "reply": reply,
+                "id": "call-0",
+                "tool": "export",
+                "input": { "part": "plate", "format": "step" },
+                "why": "after_outside_text"
+            })
+        );
+        assert_eq!(
+            wb.chat_send("Hello?", AT).err().map(|f| f.code),
+            Some("confirmation_waiting")
+        );
+
+        // Declined, the call does not run, and the turn goes on with why.
+        let next = wb
+            .chat_confirm(false, AT)
+            .unwrap()
+            .expect("the turn goes on");
+        let calls = &wb
+            .chat
+            .entries()
+            .iter()
+            .find(|e| e.id == reply)
+            .unwrap()
+            .calls;
+        assert_eq!(
+            calls[0].ran,
+            acw_agent::Ran::NotRun("The user declined this call, so it did not run.".into())
+        );
+        assert_eq!(
+            wb.chat_confirm(true, AT).err().map(|f| f.code),
+            Some("no_confirmation")
+        );
+        wb.chat_finish(next.id, "Built.".into(), replied("Built.", &[]), AT);
+        assert_eq!(wb.chat.waiting(), Some(Waiting::Review));
+        assert!(wb.turn_control().is_none());
+        wb.chat_reject(AT).unwrap();
+        assert!(!staging(&wb));
+        assert_eq!(
+            wb.chat_confirm(true, AT).err().map(|f| f.code),
+            Some("no_confirmation")
+        );
+    }
+
+    /// Allowed, the call runs with the user's click: the gate passes it.
+    #[test]
+    fn an_allowed_call_runs_with_the_click() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, reply) = confirming(&dir);
+        wb.chat_confirm(true, AT)
+            .unwrap()
+            .expect("the turn goes on");
+        let ran = &wb
+            .chat
+            .entries()
+            .iter()
+            .find(|e| e.id == reply)
+            .unwrap()
+            .calls[0]
+            .ran;
+        let acw_agent::Ran::Answered(envelope) = ran else {
+            panic!("the call ran: {ran:?}");
+        };
+        // The gate let it through: whatever export answers, it does not
+        // wait for a click any more.
+        let said = envelope["error"]["message"].as_str().unwrap_or_default();
+        assert!(!said.contains("confirmation"), "{envelope}");
+        // Without a click, the same call is refused.
+        let Phase::Open(open) = &mut wb.phase else {
+            panic!("the project is open");
+        };
+        let Open { path, log, .. } = &mut **open;
+        let ctx = Context {
+            phase: Some(acw_agent::Phase::Act),
+            ..wb.chat.context()
+        };
+        let input = serde_json::json!({ "part": "plate", "format": "step" });
+        let request = Request {
+            tool: "export",
+            input: &input,
+            confirmation: None,
+            at: AT,
+        };
+        let refused = serde_json::to_value(path.call(&ctx, request, log)).unwrap();
+        assert_eq!(refused["error"]["code"], "DENIED", "{refused}");
+        let said = refused["error"]["message"].as_str().unwrap();
+        assert!(said.contains("waits for the user's confirmation"), "{said}");
+    }
+
+    /// A stop while a call waits ends the turn and keeps nothing (F-209).
+    #[test]
+    fn a_stop_while_a_call_waits_ends_the_turn() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, _) = confirming(&dir);
+        let control = wb.turn_control().unwrap();
+        assert!(control.stop(Cause::User));
+        wb.chat_stop_idle(Cause::User, AT);
+        assert_eq!(wb.chat.waiting(), None);
+        assert!(!staging(&wb));
+        assert!(wb.turn_control().is_none());
+        assert_eq!(
+            wb.chat.entries().last().unwrap().state,
+            acw_agent::State::Stopped
+        );
+        assert_eq!(
+            wb.chat_confirm(true, AT).err().map(|f| f.code),
+            Some("no_confirmation")
+        );
+        // The next message starts a new turn.
+        assert!(wb.chat_send("Again.", AT).is_ok());
+    }
+
+    /// A worker whose rebuild runs until the turn's halt cancels it, as a
+    /// long kernel call would.
+    struct Blocking {
+        started: std::sync::mpsc::Sender<()>,
+        cancelled: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
+    }
+
+    impl Geometry for Blocking {
+        fn rebuild_part(&mut self, _request: &Value) -> Result<Value, ToolError> {
+            let _ = self.started.send(());
+            let (cancelled, wake) = &*self.cancelled;
+            let mut cancelled = cancelled.lock().unwrap();
+            while !*cancelled {
+                cancelled = wake.wait(cancelled).unwrap();
+            }
+            Err(ToolError::new(
+                acw_tools::ErrorCode::LimitExceeded,
+                "rebuild_part on the geometry worker was cancelled",
+            ))
+        }
+    }
+
+    /// ACW-40, "Done when": the stop ends the turn within the UI's
+    /// response target while the worker runs one of its calls, and leaves
+    /// the model as it was (F-209, NF-05).
+    #[test]
+    fn a_stop_cancels_the_call_the_worker_runs() {
+        use std::time::{Duration, Instant};
+
+        use acw_gateway::testing::Scripted;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        wb.close().unwrap();
+        let (started, rebuilding) = std::sync::mpsc::channel();
+        let cancelled = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let worker = Arc::clone(&cancelled);
+        wb.set_geometry(Arc::new(move |_: &Path| {
+            Box::new(Blocking {
+                started: started.clone(),
+                cancelled: Arc::clone(&worker),
+            })
+        }));
+        let cancel = Arc::clone(&cancelled);
+        wb.halt().connect(move || {
+            *cancel.0.lock().unwrap() = true;
+            cancel.1.notify_all();
+        });
+        wb.open(&folder, AT).unwrap();
+        wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
+        let plan = serde_json::json!({
+            "summary": "A thicker plate",
+            "steps": ["Set the base to 5 mm"],
+            "assertions": [{ "id": "fits", "kind": "fits_target", "part": "plate" }]
+        });
+        let turn = wb.chat_send("Make the plate thicker.", AT).unwrap();
+        let planned = calling("Here is the plan.", &[("submit_plan", plan)]);
+        assert!(
+            wb.chat_finish(turn.id, String::new(), planned, AT)
+                .is_none()
+        );
+        let reply = wb.chat.plans()[0].reply;
+        let turn = wb.chat_approve(reply, None, AT).unwrap();
+        let control = wb.turn_control().unwrap();
+        let halt = wb.halt();
+
+        let base = serde_json::json!({ "name": "base_t", "value": "5 mm", "intent": "The base" });
+        let outcome = calling("", &[("set_parameter", base)]);
+        let running = std::thread::spawn(move || {
+            let next = wb.chat_finish(turn.id, String::new(), outcome, AT);
+            (wb, next)
+        });
+        rebuilding.recv_timeout(Duration::from_secs(5)).unwrap();
+        let asked = Instant::now();
+        assert!(control.stop(Cause::User));
+        let (wb, next) = running.join().unwrap();
+        let took = asked.elapsed();
+        assert!(took < Duration::from_millis(100), "the stop took {took:?}");
+        assert!(next.is_none(), "no reply follows a stop");
+        assert!(!halt.held(), "the next call may start the worker again");
+        let entry = wb.chat.entries().last().unwrap();
+        assert_eq!(entry.state, acw_agent::State::Stopped);
+        assert_eq!(wb.chat.plans()[0].state, acw_agent::PlanState::Stopped);
+        assert_eq!(wb.chat.waiting(), None);
+        assert!(!staging(&wb), "the stopped build keeps nothing");
+        assert!(wb.turn_control().is_none());
+        let shown = wb.snapshot().slices.parameters;
+        assert!(
+            shown.iter().all(|p| p.value.as_deref() != Some("5 mm")),
+            "{shown:?}"
+        );
+    }
+
+    /// The limits the user sets hold from the next turn on, and stay in
+    /// the settings file (F-209).
+    #[test]
+    fn limits_hold_from_the_next_turn_and_are_saved() {
+        use acw_gateway::testing::Scripted;
+
+        let dir = TempDir::new().unwrap();
+        let settings = dir.path().join("config");
+        std::fs::create_dir_all(&settings).unwrap();
+        let mut wb = Workbench::new();
+        wb.set_net(None, Some(settings.clone()), AppSettings::default(), None);
+        let limits = LimitSettings {
+            tool_calls: 5,
+            minutes: 2,
+            tokens: 20_000,
+            cost_usd: 0.25,
+        };
+        let wrong = LimitSettings {
+            tool_calls: 0,
+            ..limits
+        };
+        assert_eq!(
+            wb.set_limits(wrong).err().map(|f| f.code),
+            Some("limits_invalid")
+        );
+        wb.set_limits(limits).unwrap();
+        let saved = crate::settings::load(&settings).settings;
+        assert_eq!(saved.limits, limits);
+        // A new app reads them back.
+        let mut wb = Workbench::new();
+        wb.set_net(None, Some(settings), saved, None);
+        wb.create(&dir.path().join("gearbox"), AT).unwrap();
+        wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
+        wb.chat_send("Hi", AT).unwrap();
+        assert_eq!(wb.turn_limits(), Limits::from(limits));
     }
 
     #[test]

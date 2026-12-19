@@ -18,6 +18,7 @@ pub mod privacy;
 pub mod selection;
 pub mod settings;
 pub mod startup;
+pub mod turn;
 pub mod workbench;
 
 use std::sync::Arc;
@@ -146,6 +147,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::chat_accept,
             commands::chat_reject,
             commands::chat_stop,
+            commands::chat_confirm,
+            commands::limits_set,
             commands::chat_attach_image,
             commands::chat_detach_image,
             commands::privacy_set_local_only,
@@ -186,7 +189,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             networker.start_keys(app.handle(), keychain);
             // Without the worker, parameters still change; parts do not
             // (F-104).
-            match geometry::start(app.handle()) {
+            match geometry::start(app.handle(), rebuilder.worker_halt()) {
                 Ok(make) => rebuilder.set_geometry(make),
                 Err(err) => eprintln!("parts cannot be rebuilt in this session: {err}"),
             }

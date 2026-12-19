@@ -17,6 +17,7 @@ import type {
   PartMesh,
   PrivacyView,
   KeysView,
+  Limits,
   ModelProvider,
   ModelsView,
   PartView,
@@ -75,6 +76,10 @@ export class CoreState {
     questions: null,
     plans: [],
     waiting: null,
+    confirming: null,
+    // Until the first snapshot brings the core's.
+    limits: { tool_calls: 50, minutes: 15, tokens: 1_000_000, cost_usd: 2 },
+    priced: false,
     abilities: { images: true, tools: true, thinking: false },
   });
   /** Local-only mode and the connection log (F-304, NF-17): the core's privacy slice. */
@@ -434,9 +439,19 @@ export class CoreState {
     return this.run('chat_reject');
   }
 
-  /** Stops the reply under way; what it said stays (F-309). */
+  /** Stops the turn under way, also a tool call it runs or a click it waits for; what it said stays (F-309, F-209). */
   stopReply(): Promise<boolean> {
     return this.run('chat_stop');
+  }
+
+  /** The user's click on the tool call that waits: `allow` runs it; otherwise it does not run (F-209, NF-12). */
+  confirmCall(allow: boolean): Promise<boolean> {
+    return this.run('chat_confirm', { allow });
+  }
+
+  /** Sets the limits of the AI turns from the next one on (F-209). */
+  setLimits(limits: Limits): Promise<boolean> {
+    return this.run('limits_set', { limits });
   }
 
   /** Lets the user pick an image in the core's file picker, for the next message. */

@@ -7,21 +7,23 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Runtime, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-use acw_agent::{MAX_IMAGE_BYTES, Outcome};
+use acw_agent::{Cause, Limit, MAX_IMAGE_BYTES, Outcome};
 use acw_gateway::Provider;
 
 use crate::Shell;
 use crate::chat::{AGENT_STREAM, Piece};
 use crate::clock;
 use crate::selection::Target;
+use crate::settings::LimitSettings;
 use crate::startup::SmokeReport;
+use crate::turn::TurnControl;
 use crate::workbench::{Applied, ChatTurn, EditResult, Failure, MakeGeometry, Snapshot, Workbench};
 
 /// The event that carries a [`crate::workbench::Patch`] to the UI.
@@ -94,6 +96,9 @@ pub struct Bench {
     /// The reply that streams, kept apart from the workbench so a piece
     /// never waits for a rebuild.
     reply: Arc<Mutex<Option<Streaming>>>,
+    /// The AI turn under way or waiting for a click, kept apart from the
+    /// workbench so a stop never waits for a tool call (F-209).
+    control: Arc<Mutex<Option<Arc<TurnControl>>>>,
 }
 
 /// Clears the flag of an ask of Claude Code when the ask ends, even when
@@ -110,6 +115,8 @@ impl Drop for Asking {
 struct Streaming {
     /// The reply's message id.
     turn: u64,
+    /// The stop and clock of the reply's turn (F-209).
+    control: Arc<TurnControl>,
     /// What it said so far.
     said: Arc<Mutex<String>>,
     task: tauri::async_runtime::JoinHandle<()>,
@@ -152,6 +159,7 @@ impl Default for Bench {
             asking_claude_code: Arc::new(AtomicBool::new(false)),
             queued: Arc::new(AtomicUsize::new(0)),
             reply: Arc::new(Mutex::new(None)),
+            control: Arc::new(Mutex::new(None)),
         }
     }
 }
@@ -402,6 +410,15 @@ impl Bench {
         self.read(Workbench::net)
     }
 
+    /// What stops the geometry worker's running call when an AI turn is
+    /// stopped (F-209).
+    pub fn worker_halt(&self) -> crate::turn::Halt {
+        self.workbench
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .halt()
+    }
+
     /// The geometry for projects opened from now on (F-104).
     pub fn set_geometry(&self, geometry: MakeGeometry) {
         self.workbench
@@ -476,6 +493,7 @@ impl Bench {
         // may start its turn's next reply, and a turn read before that
         // would stop the new reply (F-309).
         self.let_go_of_replies(bench.chat_turn());
+        self.follow_turn(app, &bench);
         drop(bench);
         if waiting {
             self.build_view(app);
@@ -532,6 +550,64 @@ impl Bench {
         }
     }
 
+    /// Keeps the record of the AI turn, and its clock, in step with the
+    /// workbench after each change (F-209). A turn that runs has its clock
+    /// running and a timer for its time limit; one that waits for the
+    /// user's click, or has ended, has its clock stopped. Called while the
+    /// workbench is held.
+    fn follow_turn<R: Runtime>(&self, app: &AppHandle<R>, wb: &Workbench) {
+        let now = Instant::now();
+        let control = wb.turn_control();
+        let before = std::mem::replace(
+            &mut *self.control.lock().unwrap_or_else(PoisonError::into_inner),
+            control.clone(),
+        );
+        if let Some(before) = before
+            && !control.as_ref().is_some_and(|c| Arc::ptr_eq(c, &before))
+        {
+            before.pause_clock(now);
+        }
+        match control {
+            Some(control) if wb.chat_turn().is_some() => self.run_clock(app, wb, &control, now),
+            Some(control) => control.pause_clock(now),
+            None => {}
+        }
+    }
+
+    /// Runs the turn's clock from `now`, with a timer that stops the turn
+    /// when its minutes are up. A clock that runs already keeps its timer.
+    fn run_clock<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        wb: &Workbench,
+        control: &Arc<TurnControl>,
+        now: Instant,
+    ) {
+        let limit = Duration::from_secs(u64::from(wb.turn_limits().minutes) * 60);
+        let Some((left, epoch)) = control.run_clock(limit, now) else {
+            return;
+        };
+        let (bench, app, control) = (self.clone(), app.clone(), Arc::clone(control));
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(left).await;
+            // A turn that paused, ended or stopped since set its own timer.
+            let current = bench
+                .control
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|c| Arc::ptr_eq(c, &control));
+            if current
+                && control.current(epoch)
+                && let Err(err) = bench
+                    .halt(&app, Some(control), Cause::Limit(Limit::Time))
+                    .await
+            {
+                eprintln!("the turn did not stop at its time limit: {}", err.detail);
+            }
+        });
+    }
+
     /// Streams the reply of `turn` on the async runtime. Each piece goes to
     /// the window as an `agent:stream` event as it arrives; the end goes to
     /// the workbench as a change. Dropping the task stops the reply. It is
@@ -540,6 +616,7 @@ impl Bench {
     fn stream<R: Runtime>(&self, app: &AppHandle<R>, turn: ChatTurn) {
         let said = Arc::new(Mutex::new(String::new()));
         let id = turn.id;
+        let control = Arc::clone(&turn.control);
         let task = {
             let said = Arc::clone(&said);
             let bench = self.clone();
@@ -572,7 +649,7 @@ impl Bench {
                     Err(err) => Outcome::Failed(err),
                 };
                 let text = said.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                let provider = turn.provider;
+                let (provider, control) = (turn.provider, turn.control);
                 let ended = tauri::async_runtime::spawn_blocking(move || {
                     let streamer = bench.clone();
                     let window = app.clone();
@@ -587,6 +664,7 @@ impl Bench {
                                     id: next.id,
                                     request: next.request,
                                     provider,
+                                    control,
                                 },
                             );
                         }
@@ -604,6 +682,7 @@ impl Bench {
             .unwrap_or_else(PoisonError::into_inner)
             .replace(Streaming {
                 turn: id,
+                control,
                 said,
                 task,
             });
@@ -634,23 +713,56 @@ impl Bench {
             .clone()
     }
 
-    /// Stops the reply under way and keeps what it said (F-309).
-    async fn stop_reply<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Applied, Failure> {
-        let streaming = self
-            .reply
+    /// Stops the AI turn under way, or the one that waits for a click, for
+    /// the user (F-209, F-309).
+    async fn stop_turn<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Applied, Failure> {
+        let control = self
+            .control
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take();
+            .clone();
+        self.halt(app, control, Cause::User).await
+    }
+
+    /// Stops the AI turn of `control` for `cause`: the user's Stop, or its
+    /// time limit (F-209, F-309). The turn's call or Verify that runs in
+    /// the worker is cancelled at once, so the stop never waits for a
+    /// rebuild; a reply that streams ends and keeps what it said. A turn
+    /// that has ended since is left as it ended, and a later turn alone.
+    async fn halt<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        control: Option<Arc<TurnControl>>,
+        cause: Cause,
+    ) -> Result<Applied, Failure> {
         let bench = self.clone();
         let app = app.clone();
+        let Some(control) = control else {
+            // No turn runs or waits: nothing to stop.
+            return tauri::async_runtime::spawn_blocking(move || bench.change(&app, |_, _| Ok(())))
+                .await
+                .map_err(|err| Failure::new("io", err.to_string()))?;
+        };
+        control.stop(cause);
+        let streaming = {
+            let mut reply = self.reply.lock().unwrap_or_else(PoisonError::into_inner);
+            if reply
+                .as_ref()
+                .is_some_and(|r| Arc::ptr_eq(&r.control, &control))
+            {
+                reply.take()
+            } else {
+                None
+            }
+        };
         let Some(streaming) = streaming else {
-            // No task streams. A reply the conversation still waits for
-            // ends here, so the window is never left with a Stop that
-            // does nothing.
+            // No task streams: the turn's reply has not started, or a call
+            // waits for the user's click. It ends here, so the window is
+            // never left with a Stop that does nothing.
             return tauri::async_runtime::spawn_blocking(move || {
-                bench.change(&app, |wb, at| {
-                    if let Some(turn) = wb.chat_turn() {
-                        wb.chat_finish(turn, String::new(), Outcome::Stopped, at);
+                bench.change(&app, move |wb, at| {
+                    if wb.turn_control().is_some_and(|c| Arc::ptr_eq(&c, &control)) {
+                        wb.chat_stop_idle(cause, at);
                     }
                     Ok(())
                 })
@@ -673,7 +785,13 @@ impl Bench {
                 // The reply may have ended as the stop came, and its turn
                 // gone on with its calls' results: the stop then ends the
                 // turn's reply that streams now.
-                wb.chat_stop(turn, text, |current| streamer.take_reply(current), at);
+                wb.chat_stop(
+                    turn,
+                    text,
+                    |current| streamer.take_reply(current),
+                    cause,
+                    at,
+                );
                 Ok(())
             })
         })
@@ -1003,13 +1121,52 @@ pub async fn chat_reject<R: Runtime>(
     in_background(app, bench, |wb, at| wb.chat_reject(at)).await
 }
 
-/// Stops the reply under way; what it said so far stays (F-309).
+/// Stops the AI turn under way: its reply, what it said so far staying,
+/// and its tool call in the worker (F-209, F-309).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn chat_stop<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
 ) -> Result<Applied, Failure> {
-    bench.inner().clone().stop_reply(&app).await
+    bench.inner().clone().stop_turn(&app).await
+}
+
+/// The user allows or declines the assistant's tool call that waits for
+/// their click (F-209, NF-12). The turn goes on, and its next reply
+/// streams like any other.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_confirm<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    allow: bool,
+) -> Result<Applied, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (streamer, window) = (bench.clone(), app.clone());
+        bench.change(&app, move |wb, at| {
+            // The turn's clock runs again while its calls run.
+            if let Some(control) = wb.turn_control() {
+                streamer.run_clock(&window, wb, &control, Instant::now());
+            }
+            if let Some(turn) = wb.chat_confirm(allow, at)? {
+                streamer.stream(&window, turn);
+            }
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+}
+
+/// Sets the limits of the AI turns from the next one on (F-209); the core
+/// keeps them in the app's settings.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn limits_set<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    limits: LimitSettings,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.set_limits(limits)).await
 }
 
 /// The system's file picker for an image, over the window. The core reads
