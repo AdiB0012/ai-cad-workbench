@@ -31,14 +31,27 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 /// use (F-306). Nothing keeps a copy between calls.
 #[derive(Debug, Clone)]
 pub struct Keys {
-    keychain: Keychain,
+    /// `None` for an adapter that must send no key.
+    keychain: Option<Keychain>,
     provider: &'static str,
 }
 
 impl Keys {
     /// The key saved for `provider` in `keychain`.
     pub fn new(keychain: Keychain, provider: &'static str) -> Self {
-        Self { keychain, provider }
+        Self {
+            keychain: Some(keychain),
+            provider,
+        }
+    }
+
+    /// No key, for a request to an address the saved key does not belong
+    /// to, such as a server the user has not picked yet (F-306).
+    pub fn none(provider: &'static str) -> Self {
+        Self {
+            keychain: None,
+            provider,
+        }
     }
 
     /// The provider whose key this is, as the keychain files it.
@@ -49,7 +62,9 @@ impl Keys {
     /// Reads the key on a blocking thread: the keychain may wait for the
     /// user to unlock it.
     pub(crate) async fn read(&self) -> Result<Option<Secret>, NetError> {
-        let keychain = self.keychain.clone();
+        let Some(keychain) = self.keychain.clone() else {
+            return Ok(None);
+        };
         let provider = self.provider;
         tokio::task::spawn_blocking(move || keychain.read(provider))
             .await
@@ -142,6 +157,54 @@ pub(crate) async fn open(
         ));
     }
     Ok(reply)
+}
+
+/// The most bytes of a JSON answer to a GET that are read, such as a
+/// server's list of models.
+const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
+
+/// GETs the call's address with `headers` and reads the answer as JSON. An
+/// error status ends in [`GatewayError::Provider`], as for a chat.
+pub(crate) async fn get_json(
+    call: &Call<'_>,
+    headers: &[Header<'_>],
+) -> Result<Value, GatewayError> {
+    let request = call.net.get(call.url, headers).map_err(net_failure)?;
+    let mut reply = within(call.wait, async {
+        call.net
+            .send(call.purpose, request)
+            .await
+            .map_err(net_failure)
+    })
+    .await?;
+    let status = reply.status();
+    let mut body = Vec::new();
+    loop {
+        let piece = within(call.wait, async {
+            reply.chunk().await.map_err(net_failure)
+        })
+        .await?;
+        let Some(piece) = piece else { break };
+        body.extend_from_slice(&piece);
+        if body.len() > MAX_JSON_BYTES {
+            return Err(GatewayError::Protocol(format!(
+                "the answer is over {MAX_JSON_BYTES} bytes"
+            )));
+        }
+    }
+    let text = String::from_utf8_lossy(&body);
+    if !status.is_success() {
+        let message = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| (call.message_of)(&v))
+            .unwrap_or_else(|| text.into_owned());
+        return Err(GatewayError::Provider {
+            status: status.as_u16(),
+            message: clean(&message, call.key),
+        });
+    }
+    serde_json::from_str(&text)
+        .map_err(|err| GatewayError::Protocol(format!("the answer is not JSON: {err}")))
 }
 
 /// The start of an error answer, as text.

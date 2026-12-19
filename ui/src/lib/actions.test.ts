@@ -169,6 +169,8 @@ describe('project actions', () => {
       'feature.suppress',
       'keys.remove.anthropic',
       'keys.remove.openai_compatible',
+      'model.check',
+      'model.discover',
       'notice.dismiss',
       'privacy.localOnly',
       'project.close',
@@ -194,6 +196,22 @@ describe('project actions', () => {
     expect(core.calls.filter((c) => c.command === 'privacy_set_local_only').map((c) => c.args)).toEqual([
       { on: true },
       { on: false },
+    ]);
+  });
+
+  it('ask Claude Code and the local server through the core, and not in local-only mode (F-313, F-304)', async () => {
+    const { core, state, actions } = project();
+    await state.start();
+    actions.run('model.check');
+    await expect.poll(() => state.models.claude_code.version).toBe('2.1.353 (Claude Code)');
+    actions.run('model.discover');
+    await expect.poll(() => state.models.openai_compatible.found[0]?.models).toEqual(['llama3.2:3b', 'qwen3-vl:8b']);
+    await state.setLocalOnly(true);
+    expect(actions.isEnabled('model.check')).toBe(false);
+    // The local server stays in reach.
+    expect(actions.isEnabled('model.discover')).toBe(true);
+    expect(core.calls.filter((c) => c.command === 'models_discover').map((c) => c.args)).toEqual([
+      { base_url: 'http://localhost:11434/v1' },
     ]);
   });
 

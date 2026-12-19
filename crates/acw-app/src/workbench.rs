@@ -23,7 +23,7 @@ use crate::keys::{KeyStatus, KeysView};
 use crate::models::ModelsView;
 use crate::privacy::PrivacyView;
 use crate::selection::{Selected, Target};
-use crate::settings::AppSettings;
+use crate::settings::{AppSettings, ProviderKind};
 use acw_agent::{AgentError, Conversation, Finished, Outcome};
 use acw_gateway::{ChatRequest, Provider, ToolCall};
 use acw_net::{Keychain, Net};
@@ -446,7 +446,17 @@ pub struct Workbench {
     model_keychain: Option<Keychain>,
     /// Why the model the settings pick is not connected.
     model_error: Option<Failure>,
+    /// What the app knows of the user's Claude Code (F-313).
+    claude_code: crate::models::ClaudeCodeFound,
+    /// Where the app looks for Claude Code.
+    find_claude_code: crate::models::Finder,
+    /// The models the servers last asked offered, newest first, one entry
+    /// for each address.
+    found_models: Vec<crate::models::Found>,
 }
+
+/// How many servers' answers the models slice keeps.
+const MAX_FOUND: usize = 8;
 
 /// A reply to stream: what [`Workbench::chat_send`] answers.
 pub struct ChatTurn {
@@ -495,6 +505,9 @@ impl Workbench {
             keys: KeyStatus::default(),
             model_keychain: None,
             model_error: None,
+            claude_code: crate::models::ClaudeCodeFound::default(),
+            find_claude_code: Arc::new(acw_gateway::claude_code::find),
+            found_models: Vec::new(),
         }
     }
 
@@ -584,13 +597,85 @@ impl Workbench {
     }
 
     /// Connects the model the settings pick, with its key read from
-    /// `keychain` at the moment of use (F-300, F-306). A model given
+    /// `keychain` at the moment of use (F-300, F-306). Claude on the plan
+    /// connects once the app found Claude Code (F-313). A model given
     /// before, such as a test's scripted one, stays.
     pub fn start_models(&mut self, keychain: Keychain) {
         self.model_keychain = Some(keychain);
         if self.provider.is_none() {
             self.connect_model();
         }
+    }
+
+    /// Where the app looks for Claude Code from now on, such as a test's
+    /// stand-in.
+    pub fn set_claude_code_finder(&mut self, find: crate::models::Finder) {
+        self.find_claude_code = find;
+    }
+
+    /// Where the app looks for Claude Code.
+    pub fn claude_code_finder(&self) -> crate::models::Finder {
+        Arc::clone(&self.find_claude_code)
+    }
+
+    /// Whether local-only mode is on (F-304).
+    pub fn local_only(&self) -> bool {
+        self.settings.local_only
+    }
+
+    /// The app's own folder Claude Code runs in: under the settings
+    /// folder, which only this user can write, so nothing else can leave
+    /// files there for it (F-313, AD-22).
+    pub fn claude_code_dir(&self) -> Option<PathBuf> {
+        self.settings_folder
+            .as_ref()
+            .map(|folder| folder.join("claude-code"))
+    }
+
+    /// Takes in what a look for Claude Code found (F-313). A look that
+    /// asked nothing keeps the last answer of the same program. While it
+    /// is the model in use, it connects again once the program was found,
+    /// moved or went.
+    pub fn claude_code_checked(&mut self, mut found: crate::models::ClaudeCodeFound) {
+        let first = !self.claude_code.looked;
+        let moved = found.program != self.claude_code.program;
+        if found.status.is_none() && !moved {
+            found.status = self.claude_code.status.take();
+        }
+        self.claude_code = found;
+        if (first || moved) && self.claude_code_in_use() {
+            self.connect_model();
+        }
+    }
+
+    /// Whether the settings pick Claude on the user's plan (F-313).
+    pub fn claude_code_in_use(&self) -> bool {
+        self.settings.models.provider == Some(ProviderKind::ClaudeCode)
+    }
+
+    /// Takes in the models the server at `base_url` offered, or why it did
+    /// not answer. Each address keeps its own answer, so a slow answer for
+    /// one never stands for another.
+    pub fn models_found(
+        &mut self,
+        base_url: String,
+        models: Result<acw_gateway::openai::ModelList, Failure>,
+    ) {
+        self.found_models.retain(|found| found.base_url != base_url);
+        self.found_models
+            .insert(0, crate::models::Found { base_url, models });
+        self.found_models.truncate(MAX_FOUND);
+    }
+
+    /// The address of the OpenAI-compatible server the settings name: the
+    /// one its saved key belongs to (F-306).
+    pub fn saved_base_url(&self) -> String {
+        self.settings.models.openai_compatible.base_url.clone()
+    }
+
+    /// The keychain the adapters read their keys from, once set up.
+    pub fn model_keychain(&self) -> Option<Keychain> {
+        self.model_keychain.clone()
     }
 
     /// Picks `provider`'s adapter with `model`, and `base_url` for the
@@ -621,7 +706,13 @@ impl Workbench {
         let Some(keychain) = &self.model_keychain else {
             return;
         };
-        match crate::models::connect(&self.settings.models, self.net.as_ref(), keychain) {
+        let workdir = self.claude_code_dir();
+        let place = crate::models::ClaudeCodePlace {
+            looked: self.claude_code.looked,
+            program: self.claude_code.program.as_deref(),
+            workdir: workdir.as_deref(),
+        };
+        match crate::models::connect(&self.settings.models, self.net.as_ref(), keychain, place) {
             Ok(provider) => {
                 self.provider = provider;
                 self.model_error = None;
@@ -1124,7 +1215,12 @@ impl Workbench {
             self.settings_error.as_deref(),
         );
         slices.keys = crate::keys::view(&self.keys);
-        slices.models = crate::models::view(&self.settings.models, self.model_error.as_ref());
+        slices.models = crate::models::view(
+            &self.settings.models,
+            self.model_error.as_ref(),
+            &self.claude_code,
+            &self.found_models,
+        );
         slices
     }
 

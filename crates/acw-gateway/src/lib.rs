@@ -16,6 +16,9 @@
 //! [`Anthropic`] for the Messages API, and [`OpenAiCompatible`] for OpenAI,
 //! OpenRouter, Ollama, LM Studio, llama.cpp server and vLLM (F-300). Each
 //! reads its API key from the OS keychain at the moment of use (F-306).
+//! [`ClaudeCode`] reaches Claude on the user's own plan through the Claude
+//! Code they installed; that program makes its own connection, which the
+//! connection log records before it starts (F-313, AD-22).
 //! The `testing` feature adds a provider that answers from a script.
 
 use std::fmt;
@@ -26,6 +29,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 pub mod anthropic;
+pub mod claude_code;
 mod http;
 pub mod openai;
 mod sse;
@@ -33,6 +37,7 @@ mod sse;
 pub mod testing;
 
 pub use anthropic::Anthropic;
+pub use claude_code::ClaudeCode;
 pub use http::{IDLE_TIMEOUT, Keys};
 pub use openai::OpenAiCompatible;
 

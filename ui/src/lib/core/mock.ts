@@ -1,4 +1,5 @@
 import type {
+  FoundModels,
   AppInfo,
   Applied,
   ChatCall,
@@ -260,6 +261,10 @@ export interface MockCore extends Core {
   failKeychain(failure: Failure | null): void;
   /** Makes every save of the app's settings file fail with `failure`, or work again with `null`. */
   failSettings(failure: Failure | null): void;
+  /** Puts Claude Code on this computer or takes it away, signed in or not; the next check finds it so (F-313). */
+  setClaudeCode(found: boolean, signedIn: boolean | null): void;
+  /** The models the local server offers; `null` when nobody answers there. */
+  serveModels(models: string[] | null): void;
 }
 
 /** A scripted reply of the mocked model. */
@@ -407,15 +412,38 @@ function emptySlices(): Slices {
   };
 }
 
-/** The models slice of a first start, as the core's settings have it (F-300). */
+/** The Claude models the core's menu offers (F-300, F-313). */
+export const CLAUDE_MODELS = [
+  { id: 'claude-opus-5-5', label: 'Opus 5.5' },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
+  { id: 'claude-haiku-5-5', label: 'Haiku 5.5' },
+  { id: 'claude-fable-5-2', label: 'Fable 5.2' },
+];
+
+/** The models slice of a first start, as the core's settings have it (F-300, F-313). */
 export function defaultModels(): ModelsView {
   return {
     provider: null,
     anthropic: { model: 'claude-opus-5-5' },
-    openai_compatible: { base_url: 'http://localhost:11434/v1', model: '' },
+    claude_code: { model: 'claude-opus-5-5', looked: true, found: true, version: null, signed_in: null, error: null },
+    openai_compatible: { base_url: 'http://localhost:11434/v1', model: '', local: true, found: [] },
+    claude_models: structuredClone(CLAUDE_MODELS),
     error: null,
   };
 }
+
+/** Whether `baseUrl` names this computer, as the core's guard tells (F-304). */
+function onThisComputer(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname;
+    return host === 'localhost' || host === '[::1]' || host.startsWith('127.');
+  } catch {
+    return false;
+  }
+}
+
+/** The models the mocked local server offers, until a test changes them. */
+export const MOCK_LOCAL_MODELS = ['llama3.2:3b', 'qwen3-vl:8b'];
 
 /** A model's name as the core takes it: 1 to 256 characters, no spaces or control characters. */
 function checkedModel(model: string): string | Failure {
@@ -425,6 +453,7 @@ function checkedModel(model: string): string | Failure {
   if (/[\s\p{Cc}]/u.test(name)) {
     return { code: 'model_invalid', detail: "a model's name has no spaces or control characters" };
   }
+  if (name.startsWith('-')) return { code: 'model_invalid', detail: "a model's name does not start with a dash" };
   return name;
 }
 
@@ -505,6 +534,27 @@ export function createMockCore(
   let keychainFailure: Failure | null = null;
   /** The models slice. Like the core's settings, it belongs to the app, not to a project. */
   let models: ModelsView = defaultModels();
+  /** The Claude Code on this mocked computer, and whether it is signed in. */
+  let claudeCode: { found: boolean; signedIn: boolean | null } = { found: true, signedIn: true };
+  let localModels: string[] | null = [...MOCK_LOCAL_MODELS];
+  /** Connects what `models` pick, as the core's `connect` does. */
+  function connectPicked(): void {
+    const picked = models.provider;
+    if (picked === 'claude_code' && !models.claude_code.found) {
+      model = null;
+      models = {
+        ...models,
+        error: {
+          code: 'model_setup',
+          detail:
+            'Claude Code is not on this computer. Install it from claude.com/code, sign in with your Claude account, then check again',
+        },
+      };
+      return;
+    }
+    if (picked) model = models[picked].model;
+    models = { ...models, error: null };
+  }
   let settingsFailure: Failure | null = null;
   /**
    * Answers a change of the app's settings as the core does once it took
@@ -898,23 +948,83 @@ export function createMockCore(
     },
     keys_remove: ({ provider }) => keychain(provider, false),
     model_set: ({ provider, model: name, base_url }) => {
-      if (provider !== 'anthropic' && provider !== 'openai_compatible') {
+      if (provider !== 'anthropic' && provider !== 'claude_code' && provider !== 'openai_compatible') {
         return fail('model_invalid', `"${String(provider)}" is not a provider the app has an adapter for`);
       }
       const checked = checkedModel(name);
       if (typeof checked !== 'string') return Promise.reject(checked);
       if (provider === 'anthropic') {
-        models = { ...models, provider, anthropic: { model: checked }, error: null };
+        models = { ...models, provider, anthropic: { model: checked } };
+      } else if (provider === 'claude_code') {
+        models = { ...models, provider, claude_code: { ...models.claude_code, model: checked } };
       } else {
         if (base_url === null) return fail('model_invalid', 'the OpenAI-compatible adapter needs an address');
         const address = checkedBaseUrl(base_url);
         if (typeof address !== 'string') return Promise.reject(address);
-        models = { ...models, provider, openai_compatible: { base_url: address, model: checked }, error: null };
+        models = {
+          ...models,
+          provider,
+          openai_compatible: {
+            ...models.openai_compatible,
+            base_url: address,
+            model: checked,
+            local: onThisComputer(address),
+          },
+        };
       }
       // The conversation stays and goes on with the new model (UC-08).
       // The pick holds even when the settings file cannot keep it.
-      model = checked;
+      connectPicked();
       return savedSettings();
+    },
+    claude_code_check: () => {
+      const { found, signedIn } = claudeCode;
+      const asked = found && !privacy.local_only;
+      models = {
+        ...models,
+        claude_code: {
+          ...models.claude_code,
+          found,
+          version: asked ? '2.1.353 (Claude Code)' : null,
+          signed_in: asked ? signedIn : null,
+          error:
+            found && privacy.local_only
+              ? { code: 'local_only', detail: 'local-only mode is on, so the app does not ask Claude Code' }
+              : null,
+        },
+      };
+      if (models.provider === 'claude_code') connectPicked();
+      return applied();
+    },
+    models_discover: ({ base_url }) => {
+      // Each address keeps its own answer, newest first, as the core keeps them.
+      const answered = (found: FoundModels) => {
+        const others = models.openai_compatible.found.filter((f) => f.base_url !== found.base_url);
+        models = { ...models, openai_compatible: { ...models.openai_compatible, found: [found, ...others].slice(0, 8) } };
+      };
+      const address = checkedBaseUrl(base_url);
+      if (typeof address !== 'string') {
+        answered({ base_url, models: [], total: 0, error: address });
+        return applied();
+      }
+      const reachable = onThisComputer(address) || !privacy.local_only;
+      const offered = onThisComputer(address) && reachable ? localModels : null;
+      const sorted = offered ? [...offered].sort() : [];
+      const found: FoundModels = offered
+        ? { base_url: address, models: sorted.slice(0, 100), total: sorted.length, error: null }
+        : {
+            base_url: address,
+            models: [],
+            total: 0,
+            error: {
+              code: 'model_unreachable',
+              detail: reachable
+                ? `the model could not be reached: nothing answers at ${address}`
+                : `the model could not be reached: ${new URL(address).hostname} is not this computer`,
+            },
+          };
+      answered(found);
+      return applied();
     },
     chat_detach_image: ({ id }) => {
       if (!state.project) return fail('no_project', 'no project is open');
@@ -1040,6 +1150,12 @@ export function createMockCore(
     },
     failSettings(failure) {
       settingsFailure = failure;
+    },
+    setClaudeCode(found, signedIn) {
+      claudeCode = { found, signedIn };
+    },
+    serveModels(offered) {
+      localModels = offered;
     },
     dropConnections(count) {
       privacy = { ...privacy, dropped: privacy.dropped + count };

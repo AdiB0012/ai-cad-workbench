@@ -61,13 +61,60 @@ describe('mocked core', () => {
     await core.invoke('model_set', { provider: 'anthropic', model: 'claude-sonnet-5-5', base_url: null });
     const { slices } = await core.invoke('project_snapshot');
     expect(slices.models).toEqual({
+      ...defaultModels(),
       provider: 'anthropic',
       anthropic: { model: 'claude-sonnet-5-5' },
-      openai_compatible: { base_url: 'http://localhost:11434/v1', model: 'qwen3:8b' },
-      error: null,
+      openai_compatible: { base_url: 'http://localhost:11434/v1', model: 'qwen3:8b', local: true, found: [] },
     });
     expect(slices.chat.model).toBe('claude-sonnet-5-5');
     expect(slices.chat.messages[0]).toMatchObject({ role: 'user', text: 'Hello' });
+  });
+
+  it('uses Claude on the plan once Claude Code is found, and says whether it is signed in (F-313)', async () => {
+    const core = createMockCore();
+    core.setClaudeCode(false, null);
+    await core.invoke('claude_code_check');
+    await core.invoke('model_set', { provider: 'claude_code', model: 'claude-haiku-5-5', base_url: null });
+    let { slices } = await core.invoke('project_snapshot');
+    expect(slices.chat.model).toBeNull();
+    expect(slices.models.error?.code).toBe('model_setup');
+    expect(slices.models.claude_code).toMatchObject({ found: false, model: 'claude-haiku-5-5' });
+
+    core.setClaudeCode(true, false);
+    await core.invoke('claude_code_check');
+    ({ slices } = await core.invoke('project_snapshot'));
+    expect(slices.chat.model).toBe('claude-haiku-5-5');
+    expect(slices.models.claude_code).toMatchObject({ found: true, version: '2.1.353 (Claude Code)', signed_in: false });
+
+    // Local-only mode asks no program.
+    await core.invoke('privacy_set_local_only', { on: true });
+    await core.invoke('claude_code_check');
+    ({ slices } = await core.invoke('project_snapshot'));
+    expect(slices.models.claude_code).toMatchObject({ version: null, signed_in: null, error: { code: 'local_only' } });
+  });
+
+  it('lists the models a local server offers, and says why a server did not answer', async () => {
+    const core = createMockCore();
+    await core.invoke('models_discover', { base_url: 'http://localhost:11434/v1/' });
+    let { slices } = await core.invoke('project_snapshot');
+    expect(slices.models.openai_compatible.found).toEqual([
+      { base_url: 'http://localhost:11434/v1', models: ['llama3.2:3b', 'qwen3-vl:8b'], total: 2, error: null },
+    ]);
+    core.serveModels(null);
+    await core.invoke('models_discover', { base_url: 'http://localhost:11434/v1' });
+    ({ slices } = await core.invoke('project_snapshot'));
+    expect(slices.models.openai_compatible.found[0]?.error?.code).toBe('model_unreachable');
+    await core.invoke('privacy_set_local_only', { on: true });
+    await core.invoke('models_discover', { base_url: 'https://openrouter.ai/api/v1' });
+    ({ slices } = await core.invoke('project_snapshot'));
+    // Each address keeps its own answer, newest first.
+    expect(slices.models.openai_compatible.found.map((f) => f.base_url)).toEqual([
+      'https://openrouter.ai/api/v1',
+      'http://localhost:11434/v1',
+    ]);
+    expect(slices.models.openai_compatible.found[0]?.error?.detail).toContain('openrouter.ai is not this computer');
+    // The settings did not change.
+    expect(slices.models.openai_compatible.base_url).toBe('http://localhost:11434/v1');
   });
 
   it('takes answers only while questions wait (F-203)', async () => {
@@ -83,6 +130,7 @@ describe('mocked core', () => {
       { provider: 'ollama', model: 'qwen3:8b', base_url: null },
       { provider: 'anthropic', model: 'claude opus', base_url: null },
       { provider: 'anthropic', model: ' ', base_url: null },
+      { provider: 'claude_code', model: '--help', base_url: null },
       { provider: 'openai_compatible', model: 'qwen3:8b', base_url: null },
       { provider: 'openai_compatible', model: 'qwen3:8b', base_url: 'localhost:11434' },
       { provider: 'openai_compatible', model: 'qwen3:8b', base_url: 'http://localhost:11434/v1?x=1' },

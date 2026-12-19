@@ -69,11 +69,13 @@ export class CoreState {
   privacy = $state<PrivacyView>({ local_only: false, connections: [], dropped: 0, settings_error: null });
   /** Which providers have an API key in the OS keychain (F-306): the core's keys slice. */
   keys = $state<KeysView>({ providers: [], error: null });
-  /** The adapter the assistant uses and what each one reaches (F-300): the core's models slice. */
+  /** The adapter the assistant uses and what each one reaches (F-300, F-313): the core's models slice. */
   models = $state<ModelsView>({
     provider: null,
     anthropic: { model: '' },
-    openai_compatible: { base_url: '', model: '' },
+    claude_code: { model: '', looked: false, found: false, version: null, signed_in: null, error: null },
+    openai_compatible: { base_url: '', model: '', local: false, found: [] },
+    claude_models: [],
     error: null,
   });
   /**
@@ -412,6 +414,35 @@ export class CoreState {
    */
   setModel(provider: ModelProvider, model: string, baseUrl: string | null): Promise<boolean> {
     return this.run('model_set', { provider, model, base_url: baseUrl });
+  }
+
+  /** Looks for the user's Claude Code and asks it whether it is signed in (F-313). */
+  checkClaudeCode(): Promise<boolean> {
+    return this.ask('claude_code_check');
+  }
+
+  /** Asks the OpenAI-compatible server at `baseUrl` which models it offers, for the model menu (F-300). */
+  discoverModels(baseUrl: string): Promise<boolean> {
+    return this.ask('models_discover', { base_url: baseUrl });
+  }
+
+  /**
+   * Sends a command that only asks a program or a server and puts the
+   * answer in a slice. It skips the queue: it needs no revision, and a
+   * slow answer holds up no other command.
+   */
+  private async ask<C extends 'claude_code_check' | 'models_discover'>(
+    command: C,
+    args?: Commands[C]['args'],
+  ): Promise<boolean> {
+    try {
+      const applied = await this.core.invoke(command, args);
+      await this.caughtUp(applied.revision);
+      return true;
+    } catch (err) {
+      this.failed(err);
+      return false;
+    }
   }
 
   /** Saves a provider's API key in the OS keychain (F-306). The key goes to the core and is not kept here. */

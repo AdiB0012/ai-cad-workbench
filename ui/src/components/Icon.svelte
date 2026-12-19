@@ -11,6 +11,7 @@
     chevronRight: ['M6 4l4 4-4 4'],
     chevronUp: ['M4 10l4-4 4 4'],
     chevronDown: ['M4 6l4 4 4-4'],
+    check: ['M3.5 8.5l3 3 6-7'],
     chat: ['M2.5 3.5h11v7.5h-6L4.5 13.5V11h-2z'],
     fit: ['M2 5.5V2h3.5M10.5 2H14v3.5M14 10.5V14h-3.5M5.5 14H2v-3.5'],
     settings: ['M2.5 4.5h4M9.5 4.5h4M2.5 11.5h6M11.5 11.5h2'],

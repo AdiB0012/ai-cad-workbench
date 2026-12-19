@@ -1,14 +1,14 @@
 //! Picking the model, and going on with one conversation on another model,
-//! through Tauri IPC on Tauri's mock runtime (F-300, UC-08). A server on
-//! this computer stands in for an OpenAI-compatible one such as Ollama;
-//! the cloud model is reached only as far as the egress guard.
+//! through Tauri IPC on Tauri's mock runtime (F-300, F-313, UC-08). A
+//! server on this computer stands in for an OpenAI-compatible one such as
+//! Ollama; the cloud model is reached only as far as the egress guard.
 
 // Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
 #![allow(clippy::unwrap_used)]
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -36,10 +36,16 @@ struct Run {
     chats: mpsc::Receiver<Value>,
 }
 
-/// The app with its settings in `settings` and its keys in memory. The
-/// mock runtime runs no setup, so the test starts the guard, the model and
-/// the keychain as the app's setup does.
+/// The app with its settings in `settings` and its keys in memory, on a
+/// computer without Claude Code.
 fn start(settings: &Path) -> Run {
+    start_with(settings, None)
+}
+
+/// As [`start`], with Claude Code at `claude_code`. The mock runtime runs
+/// no setup, so the test starts the guard, the model and the keychain as
+/// the app's setup does, and looks for Claude Code before the window opens.
+fn start_with(settings: &Path, claude_code: Option<PathBuf>) -> Run {
     let shell = Shell::new(Options::default(), StartClock::started_at(Instant::now()));
     let app = acw_app::builder(mock_builder(), shell)
         .build(mock_context(noop_assets()))
@@ -58,6 +64,8 @@ fn start(settings: &Path) -> Run {
     bench.start_net(app.handle(), Some(settings.to_path_buf()));
     let keychain = Keychain::with_store(Arc::new(MemoryStore::default()));
     bench.start_models(keychain.clone());
+    bench.set_claude_code_finder(Arc::new(move || claude_code.clone()));
+    tauri::async_runtime::block_on(bench.look_for_claude_code(app.handle(), false)).unwrap();
     bench.start_keys(app.handle(), keychain);
     let window = WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
@@ -71,6 +79,10 @@ fn start(settings: &Path) -> Run {
 }
 
 impl Run {
+    fn bench(&self) -> tauri::State<'_, Bench> {
+        self._app.state::<Bench>()
+    }
+
     fn invoke(&self, cmd: &str, args: Value) -> Result<Value, Value> {
         let request = InvokeRequest {
             cmd: cmd.into(),
@@ -98,8 +110,12 @@ impl Run {
     fn ask(&self, text: &str) -> Value {
         while self.chats.try_recv().is_ok() {}
         self.invoke("chat_send", json!({ "text": text })).unwrap();
+        let mut seen = Value::Null;
         loop {
-            let chat = self.chats.recv_timeout(Duration::from_secs(10)).unwrap();
+            let Ok(chat) = self.chats.recv_timeout(Duration::from_secs(10)) else {
+                panic!("no reply to {text:?} within 10 s; the last chat was {seen}");
+            };
+            seen = chat.clone();
             let messages = chat["messages"].as_array().unwrap();
             let [.., asked, last] = messages.as_slice() else {
                 continue;
@@ -208,7 +224,26 @@ fn one_conversation_goes_on_with_another_model() {
         json!({
             "provider": null,
             "anthropic": { "model": "claude-opus-5-5" },
-            "openai_compatible": { "base_url": "http://localhost:11434/v1", "model": "" },
+            "claude_code": {
+                "model": "claude-opus-5-5",
+                "looked": true,
+                "found": false,
+                "version": null,
+                "signed_in": null,
+                "error": null,
+            },
+            "openai_compatible": {
+                "base_url": "http://localhost:11434/v1",
+                "model": "",
+                "local": true,
+                "found": [],
+            },
+            "claude_models": [
+                { "id": "claude-opus-5-5", "label": "Opus 5.5" },
+                { "id": "claude-sonnet-5-5", "label": "Sonnet 5.5" },
+                { "id": "claude-haiku-5-5", "label": "Haiku 5.5" },
+                { "id": "claude-fable-5-2", "label": "Fable 5.2" },
+            ],
             "error": null,
         })
     );
@@ -422,7 +457,7 @@ fn a_settings_file_the_app_could_not_read_is_set_aside_before_a_pick_is_saved() 
     let settings = dir.path().join("config");
     std::fs::create_dir_all(&settings).unwrap();
     // The settings of a newer version of the app.
-    let newer = r#"{ "schema_version": 3, "local_only": false, "printers": ["P1S"] }"#;
+    let newer = r#"{ "schema_version": 4, "local_only": false, "printers": ["P1S"] }"#;
     std::fs::write(settings.join("settings.json"), newer).unwrap();
     let run = start(&settings);
     // It could not be read, so the app starts in local-only mode.
@@ -445,7 +480,7 @@ fn a_settings_file_the_app_could_not_read_is_set_aside_before_a_pick_is_saved() 
             &saved["local_only"],
             &saved["models"]["provider"]
         ),
-        (&json!(2), &json!(true), &json!("anthropic"))
+        (&json!(3), &json!(true), &json!("anthropic"))
     );
     // Later saves keep what was set aside.
     run.invoke(
@@ -478,4 +513,269 @@ fn a_pick_the_settings_file_cannot_keep_still_takes_effect_and_says_so() {
     assert_eq!(slices["models"]["provider"], "anthropic");
     assert!(slices["privacy"]["settings_error"].is_string(), "{slices}");
     assert_eq!(std::fs::read_to_string(&blocked).unwrap(), "not a folder");
+}
+
+/// A server on this computer that answers `GET /v1/models` once with
+/// `models`, in the shape Ollama gives, and gives back the request's head.
+fn models_server(models: &'static [&'static str]) -> (String, mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/v1",
+        listener.local_addr().unwrap().port()
+    );
+    let (tx, heads) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        while !got.windows(4).any(|w| w == b"\r\n\r\n") {
+            let n = socket.read(&mut buf).unwrap();
+            got.extend_from_slice(&buf[..n]);
+        }
+        assert!(got.starts_with(b"GET /v1/models "));
+        let _ = tx.send(String::from_utf8_lossy(&got).to_lowercase());
+        let data: Vec<Value> = models
+            .iter()
+            .map(|id| json!({ "id": id, "object": "model", "owned_by": "library" }))
+            .collect();
+        let body = json!({ "object": "list", "data": data }).to_string();
+        let answer = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+             content-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        socket.write_all(answer.as_bytes()).unwrap();
+    });
+    (url, heads)
+}
+
+#[test]
+fn the_menu_lists_the_local_server_s_models() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = start(&dir.path().join("config"));
+    run.keys_known();
+    let (url, _) = models_server(&["qwen3:8b", "llama3.2:1b", "qwen3-vl:8b"]);
+    run.invoke("models_discover", json!({ "base_url": format!("{url}/") }))
+        .unwrap();
+    let found = &run.slices()["models"]["openai_compatible"]["found"];
+    assert_eq!(
+        found,
+        &json!([{
+            "base_url": url,
+            "models": ["llama3.2:1b", "qwen3-vl:8b", "qwen3:8b"],
+            "total": 3,
+            "error": null,
+        }])
+    );
+    // A second server keeps its own answer beside the first.
+    let (other, _) = models_server(&["phi4"]);
+    run.invoke("models_discover", json!({ "base_url": other }))
+        .unwrap();
+    let found = &run.slices()["models"]["openai_compatible"]["found"];
+    assert_eq!(found[0]["models"], json!(["phi4"]));
+    assert_eq!(found[1]["base_url"], url);
+    // Nobody answers at the first now: the menu says why.
+    run.invoke("models_discover", json!({ "base_url": url }))
+        .unwrap();
+    let found = &run.slices()["models"]["openai_compatible"]["found"];
+    assert_eq!(found[0]["base_url"], url);
+    assert_eq!(found[0]["models"], json!([]));
+    assert_eq!(found[0]["error"]["code"], "model_unreachable");
+    assert_eq!(found.as_array().unwrap().len(), 2, "one answer per address");
+    // The settings did not change.
+    assert_eq!(
+        run.slices()["models"]["openai_compatible"]["base_url"],
+        "http://localhost:11434/v1"
+    );
+}
+
+#[test]
+fn claude_on_the_plan_needs_claude_code_on_this_computer() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let settings = dir.path().join("config");
+    let run = start(&settings);
+    // Picked without Claude Code: kept, but not connected, and the
+    // settings say why.
+    run.invoke(
+        "model_set",
+        json!({ "provider": "claude_code", "model": "claude-sonnet-5-5", "base_url": null }),
+    )
+    .unwrap();
+    let slices = run.slices();
+    assert_eq!(slices["chat"]["model"], Value::Null);
+    assert_eq!(slices["models"]["provider"], "claude_code");
+    assert_eq!(
+        slices["models"]["claude_code"]["model"],
+        "claude-sonnet-5-5"
+    );
+    assert_eq!(slices["models"]["error"]["code"], "model_setup");
+    assert!(
+        slices["models"]["error"]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("Claude Code is not on this computer"),
+        "{slices}"
+    );
+    drop(run);
+
+    // Where it is found at the next start, the pick connects.
+    let run = start_with(&settings, Some(dir.path().join("bin").join("claude")));
+    let slices = run.slices();
+    assert_eq!(slices["chat"]["model"], "claude-sonnet-5-5");
+    assert_eq!(slices["models"]["claude_code"]["found"], true);
+    assert_eq!(slices["models"]["error"], Value::Null);
+    let file = std::fs::read_to_string(settings.join("settings.json")).unwrap();
+    assert!(file.contains("\"provider\": \"claude_code\""), "{file}");
+
+    // Local-only mode: the app asks no program, and says so.
+    run.invoke("privacy_set_local_only", json!({ "on": true }))
+        .unwrap();
+    run.invoke("claude_code_check", json!({})).unwrap();
+    let claude_code = &run.slices()["models"]["claude_code"];
+    assert_eq!(claude_code["found"], true, "{claude_code}");
+    assert_eq!(claude_code["error"]["code"], "local_only", "{claude_code}");
+    assert_eq!(claude_code["signed_in"], Value::Null);
+}
+
+#[test]
+fn the_saved_key_goes_only_to_the_saved_server() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = start(&dir.path().join("config"));
+    run.keys_known();
+    let (saved, heads) = models_server(&["qwen3:8b"]);
+    run.invoke(
+        "model_set",
+        json!({ "provider": "openai_compatible", "model": "qwen3:8b", "base_url": saved }),
+    )
+    .unwrap();
+    run.invoke(
+        "keys_save",
+        json!({ "provider": "openai_compatible", "key": KEY }),
+    )
+    .unwrap();
+    // The server the key was saved with gets it.
+    run.invoke("models_discover", json!({ "base_url": saved }))
+        .unwrap();
+    let head = heads.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(head.contains(&format!("authorization: bearer {}", KEY.to_lowercase())));
+    // An address typed but not picked does not, though it is this computer.
+    let (typed, heads) = models_server(&["phi4"]);
+    run.invoke("models_discover", json!({ "base_url": typed }))
+        .unwrap();
+    let head = heads.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(!head.contains("authorization"), "{head}");
+    assert_eq!(
+        run.slices()["models"]["openai_compatible"]["found"][0]["models"],
+        json!(["phi4"])
+    );
+}
+
+/// A stand-in for Claude Code: a script that answers `--version` and
+/// `auth status` as Claude Code does, and answers a reply with `frames`,
+/// then waits.
+#[cfg(unix)]
+fn claude_code_script(dir: &Path, signed_in: bool, frames: &[Value]) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("claude");
+    let lines: String = frames.iter().map(|f| format!("{f}\n")).collect();
+    let reply = dir.join("reply.jsonl");
+    std::fs::write(&reply, lines).unwrap();
+    let auth = if signed_in {
+        "echo '{\"loggedIn\": true}'"
+    } else {
+        "echo '{\"loggedIn\": false}'; exit 1"
+    };
+    let script = format!(
+        "#!/bin/sh\n\
+         case \"$1\" in\n\
+           --version) echo '2.1.353 (Claude Code)'; exit 0 ;;\n\
+           auth) {auth} ;;\n\
+         esac\n\
+         head -n 1 > /dev/null\n\
+         cat '{}'\n\
+         touch '{}'\n\
+         sleep 30\n",
+        reply.display(),
+        dir.join("replying").display()
+    );
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn checking_again_finds_claude_code_once_it_is_installed() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = start(&dir.path().join("config"));
+    run.invoke(
+        "model_set",
+        json!({ "provider": "claude_code", "model": "claude-sonnet-5-5", "base_url": null }),
+    )
+    .unwrap();
+    assert_eq!(run.slices()["models"]["claude_code"]["looked"], true);
+    assert_eq!(run.slices()["chat"]["model"], Value::Null);
+    // The user installs it, and checks again.
+    let program = claude_code_script(dir.path(), false, &[]);
+    run.bench()
+        .set_claude_code_finder(Arc::new(move || Some(program.clone())));
+    run.invoke("claude_code_check", json!({})).unwrap();
+    let slices = run.slices();
+    let claude_code = &slices["models"]["claude_code"];
+    assert_eq!(claude_code["found"], true);
+    assert_eq!(claude_code["version"], "2.1.353 (Claude Code)");
+    assert_eq!(
+        claude_code["signed_in"], false,
+        "a signed-out Claude Code ends with 1"
+    );
+    assert_eq!(slices["chat"]["model"], "claude-sonnet-5-5", "it connects");
+    assert_eq!(slices["models"]["error"], Value::Null);
+}
+
+#[cfg(unix)]
+#[test]
+fn turning_local_only_on_stops_claude_code_mid_reply() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let settings = dir.path().join("config");
+    let frames = [
+        json!({ "type": "system", "subtype": "init", "parent_tool_use_id": null }),
+        json!({ "type": "stream_event", "parent_tool_use_id": null, "event": {
+            "type": "content_block_delta", "index": 0,
+            "delta": { "type": "text_delta", "text": "Hello" } } }),
+    ];
+    let program = claude_code_script(dir.path(), true, &frames);
+    let run = start_with(&settings, Some(program));
+    run.invoke(
+        "project_create",
+        json!({ "folder": dir.path().join("gearbox").to_str().unwrap() }),
+    )
+    .unwrap();
+    run.invoke(
+        "model_set",
+        json!({ "provider": "claude_code", "model": "claude-opus-5-5", "base_url": null }),
+    )
+    .unwrap();
+    run.invoke("chat_send", json!({ "text": "Hi" })).unwrap();
+    // The stand-in printed its frames and waits.
+    let started = Instant::now();
+    while !dir.path().join("replying").exists() {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    run.invoke("privacy_set_local_only", json!({ "on": true }))
+        .unwrap();
+    let reply = loop {
+        let chat = run.slices()["chat"].clone();
+        let last = chat["messages"].as_array().unwrap().last().unwrap().clone();
+        if chat["turn"].is_null() {
+            break last;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "{chat}");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(reply["state"], "failed", "{reply}");
+    assert_eq!(reply["error"]["code"], "model_unreachable", "{reply}");
+    let log = &run.slices()["privacy"]["connections"];
+    assert_eq!(log[0]["purpose"], "claude_code", "{log}");
 }
