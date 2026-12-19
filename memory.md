@@ -23,7 +23,7 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 
 | Decision | Ticket | Goes into |
 | --- | --- | --- |
-| Data for fits, materials and printers may come from vendor sites (Bambu Lab, filament datasheets). Every value cites its source | ACW-55, ACW-60, ACW-54 | The data files' source fields. The cloud environment must allow those hosts |
+| Data for fits, materials and printers may come from vendor sites (Bambu Lab, filament datasheets). Every value cites its source | ACW-55, ACW-54 | The data files' source fields |
 | Windows is checked first. The Linux checks of ACW-30 (the viewport and NF-01) and ACW-45 (AC-06) wait until the owner has a Linux machine | ACW-30, ACW-45 | Spec section 9, the release gates for Windows and Linux |
 
 ## Waiting on the owner
@@ -51,4 +51,5 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 - On Windows, stage it with `--target x86_64-pc-windows-msvc` (`uv` comes from `workers/build-tools.txt`) and set `ACW_PYTHON=target\python-runtime\python\python.exe`.
 - The real keychain test on Linux needs a Secret Service: install `gnome-keyring` and `dbus`, then under `dbus-run-session` run `printf 'pw\n' | gnome-keyring-daemon --unlock --components=secrets` before `cargo test -p acw-net --test system_keychain -- --ignored`.
 - Driving the real app under Xvfb: without a window manager, keys sent with `xdotool` do not reach the window, so click instead. The folder picker starts at Home: start the app with `HOME` set to a scratch folder and pick by clicking.
+- Vendor data from a cloud container: the environment allows bambulab.com, polymaker.com and prusa3d.com with their subdomains; another vendor's host needs the owner to allow it. bambulab.com's product pages answer with a JavaScript challenge, but Bambu Lab's wiki (`wiki.bambulab.com`), store (`us.store.bambulab.com`) and PDFs (`cdn1.bambulab.com`) answer plain requests.
 - Driving the real app on Windows: start it with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222 --remote-debugging-address=127.0.0.1` and connect Playwright with `connectOverCDP`. WebView2 appends this variable to the app's own arguments, so the privacy switches stay on. The port lets any local program drive the window and read what is typed, so start the app again without it before a key is typed.

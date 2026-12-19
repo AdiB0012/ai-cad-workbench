@@ -1,0 +1,126 @@
+# Bambu Lab P1S: a built-in printer profile (F-801, D-07).
+#
+# Every group of values cites its sources, keys in [sources]. The values
+# come from Bambu Lab's own publications (owner decision, ACW-60). Plate
+# coordinates start at the plate's front-left corner, with X to the right
+# and Y to the back, as in Bambu Studio.
+
+schema_version = 1
+id = "bambu-lab-p1s"
+name = "Bambu Lab P1S"
+vendor = "Bambu Lab"
+
+# How far the tool head can travel on each axis.
+[build_volume]
+x_mm = 256.0
+y_mm = 256.0
+z_mm = 256.0
+cite = ["p1s-specs"]
+
+# What a stock printer prints on: Bambu Studio keeps the tool head out of
+# the cutter corner and leaves room for Z hop below the top. Bambu Lab
+# names no edge margin: apart from that corner, the whole plate prints.
+[usable]
+x_mm = 256.0
+y_mm = 256.0
+height_mm = 250.0
+edge_margin_mm = 0.0
+cite = ["print-volume"]
+
+# The cutter lever presses on a stopper here to cut the filament.
+[[usable.exclusion_zones]]
+name = "Filament cutter stopper"
+x_min_mm = 0.0
+y_min_mm = 0.0
+x_max_mm = 18.0
+y_max_mm = 28.0
+cite = ["print-volume"]
+
+[enclosure]
+enclosed = true
+cite = ["filament-guide"]
+
+[[nozzles]]
+diameter_mm = 0.4
+material = "stainless_steel"
+included = true
+cite = ["p1s-specs"]
+
+[[nozzles]]
+diameter_mm = 0.2
+material = "stainless_steel"
+included = false
+cite = ["p1s-specs", "p1-hotend"]
+
+[[nozzles]]
+diameter_mm = 0.4
+material = "hardened_steel"
+included = false
+cite = ["p1-hotend"]
+
+[[nozzles]]
+diameter_mm = 0.6
+material = "hardened_steel"
+included = false
+cite = ["p1-hotend"]
+
+[[nozzles]]
+diameter_mm = 0.8
+material = "hardened_steel"
+included = false
+cite = ["p1-hotend"]
+
+[[plates]]
+id = "textured_pei"
+name = "Bambu Textured PEI Plate"
+included = true
+cite = ["p1s-specs"]
+
+[[plates]]
+id = "cool"
+name = "Bambu Cool Plate"
+included = false
+cite = ["p1s-specs"]
+
+[[plates]]
+id = "engineering"
+name = "Bambu Engineering Plate"
+included = false
+cite = ["p1s-specs"]
+
+[[plates]]
+id = "high_temperature"
+name = "Bambu High Temperature Plate"
+included = false
+cite = ["p1s-specs"]
+
+[[plates]]
+id = "cool_supertack"
+name = "Bambu Cool Plate SuperTack"
+included = false
+cite = ["supertack"]
+
+[sources.p1s-specs]
+title = "Unboxing P1S, section P1S Specifications (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/en/p1/manual/unboxing-p1s"
+checked = "2026-12-19"
+
+[sources.print-volume]
+title = "Print volume limitations, and how to use the full build volume 256x256x256mm (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/en/knowledge-sharing/print-volume-limitations"
+checked = "2026-12-19"
+
+[sources.filament-guide]
+title = "Filament guide, section AMS & AMS lite: open-frame and enclosed printers (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/en/general/filament-guide-material-table"
+checked = "2026-12-19"
+
+[sources.p1-hotend]
+title = "Bambu Hotend - P1 Series (Bambu Lab Store)"
+url = "https://us.store.bambulab.com/products/bambu-hotend-p1-series"
+checked = "2026-12-19"
+
+[sources.supertack]
+title = "Bambu Cool Plate SuperTack, section Compatible Models (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/en/filament-acc/acc/bambu-cool-plate-supertack"
+checked = "2026-12-19"
