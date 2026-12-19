@@ -118,6 +118,31 @@ describe('MeshLoader', () => {
     expect(c.reads).toEqual(['h1', 'h2', 'h1']);
   });
 
+  it('drops a view that an empty one overtook, as a ghost whose change was rejected', async () => {
+    const c = core();
+    const ghost = new MeshLoader(c.read);
+    const waiting = ghost.view([part('a', ['staged'])]);
+    await expect(ghost.view([])).resolves.toEqual({ bodies: [], failed: [] });
+    // The read ends after Reject: nothing is drawn from it.
+    await c.finish('staged');
+    await expect(waiting).resolves.toBeNull();
+  });
+
+  it('takes a mesh the other loader holds without reading it again', async () => {
+    const c = core();
+    const ghost = new MeshLoader(c.read);
+    const model = new MeshLoader(c.read, ghost);
+    const shown = ghost.view([part('a', ['staged'])]);
+    await c.finish('staged');
+    await shown;
+    // Accept: the model shows what the ghost showed, and the ghost goes.
+    const accepted = model.view([part('a', ['staged'])]);
+    await ghost.view([]);
+    expect((await accepted)?.bodies.map((b) => b.handle)).toEqual(['staged']);
+    expect(c.reads).toEqual(['staged']);
+    expect(model.kept).toBe(1);
+  });
+
   it('drops the views under way when it is cleared', async () => {
     const c = core();
     const loader = new MeshLoader(c.read);

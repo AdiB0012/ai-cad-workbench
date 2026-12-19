@@ -13,6 +13,7 @@ pub mod geometry;
 pub mod keys;
 pub mod mesh;
 pub mod models;
+pub mod preview;
 pub mod privacy;
 pub mod selection;
 pub mod settings;

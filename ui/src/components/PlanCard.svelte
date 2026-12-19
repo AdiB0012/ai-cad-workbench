@@ -4,8 +4,9 @@
   // its steps and limits or removes a check, then approves it, and the
   // assistant builds it. After the build the core measures each check, so
   // the marks are the app's, never the assistant's (AD-18). A build that
-  // waits for the user's decision shows Accept and Reject, which the
-  // assistant panel registers, since the composer offers them too (F-205).
+  // waits for the user's decision shows its preview, with Accept and Reject,
+  // which the assistant panel registers, since the composer offers them too
+  // (F-205).
   // The assistant wrote the plan: it shows as text, never as HTML (F-810).
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
@@ -14,6 +15,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
+  import PreviewList from './PreviewList.svelte';
 
   let { plan, onstart }: { plan: ChatPlan; onstart?: () => void } = $props();
 
@@ -298,6 +300,7 @@
     </div>
   {/if}
   {#if reviewing}
+    <PreviewList />
     <p class="note">{t('plan.reviewHint')}</p>
     <div class="row">
       <span class="spacer"></span>

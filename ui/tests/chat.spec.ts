@@ -300,10 +300,28 @@ test('a plan waits as a card, the user edits and approves it, and the app checks
   // The change waits: the composer is locked until the user decides.
   await expect(box(page)).toBeDisabled();
   await expect(assistant(page)).toContainText('Locked while the assistant\'s change waits.');
+  // F-205: the change shows as a ghost over the saved model, and the card
+  // lists what it alters, each value before and after.
+  const preview = card.getByRole('region', { name: 'Preview' });
+  await expect(preview).toContainText('Not applied');
+  const rows = preview.locator('dl > div');
+  await expect(rows).toHaveText([
+    /^base_t\s*4.00 mm\s*→\s*to\s*5.00 mm\s*$/,
+    /^plate_h\s*48.00 mm\s*→\s*to\s*60.00 mm\s*$/,
+    /^motor_mount: size along Z\s*4.00 mm\s*→\s*to\s*5.00 mm\s*$/,
+    /^motor_mount: volume\s*9.47 cm³\s*→\s*to\s*11.84 cm³\s*$/,
+  ]);
+  await expect(page.locator('canvas')).toHaveAttribute('data-ghost', '1');
+  await expect(page.getByText("Assistant's change, not applied")).toBeVisible();
+  // The saved model is unchanged until Accept.
+  await expect(page.getByRole('complementary', { name: 'Project', exact: true })).toContainText(/base_t\s*4.00 mm/);
 
   await card.getByRole('button', { name: 'Accept' }).click();
   await expect(card).toContainText('Accepted');
   await expect(box(page)).toBeEnabled();
+  await expect(preview).toHaveCount(0);
+  await expect(page.locator('canvas')).toHaveAttribute('data-ghost', '0');
+  await expect(page.getByText("Assistant's change, not applied")).toHaveCount(0);
   expect(await sent(page, 'chat_accept')).toEqual([{ label: 'Assistant: A thicker base plate' }]);
   await page.getByRole('tab', { name: 'History' }).click();
   await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem').first()).toHaveText(
@@ -322,7 +340,8 @@ test('a plan is approved from the palette, and a rejected build keeps nothing (F
     (replies) => {
       for (const reply of replies) window.__acwMockCore?.scriptReply(reply);
     },
-    [PROPOSING, BUILDING, { pieces: ['Built.'] }],
+    // A slow build, so the user can put the assistant away meanwhile.
+    [PROPOSING, { ...BUILDING, pieces: Array(30).fill('.') }, { pieces: ['Built.'] }],
   );
   await box(page).fill('Make the base thicker.');
   await box(page).press('Enter');
@@ -332,7 +351,11 @@ test('a plan is approved from the palette, and a rejected build keeps nothing (F
   await page.keyboard.press('Control+K');
   await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('Approve and build');
   await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Minimize the assistant' }).click();
+  await expect(page.getByRole('complementary', { name: 'Assistant, minimized' })).toBeVisible();
+  // The preview brings the assistant to the front (spec section 7).
   await expect(card).toContainText('Waits for your decision');
+  await expect(page.locator('canvas')).toHaveAttribute('data-ghost', '1');
   // Checks this version cannot make are not counted as held: the work is not done.
   await expect(card).toContainText('Verified by the app, not the assistant: 1 of 2 hold');
   await expect(card.getByRole('list', { name: 'Done when' }).getByRole('listitem').nth(1)).toContainText(
@@ -346,6 +369,7 @@ test('a plan is approved from the palette, and a rejected build keeps nothing (F
   await decision.getByRole('button', { name: 'Reject' }).click();
   await expect(card).toContainText('Rejected');
   await expect(decision).toHaveCount(0);
+  await expect(page.locator('canvas')).toHaveAttribute('data-ghost', '0');
   await expect(card.getByRole('button', { name: 'Accept' })).toHaveCount(0);
   await page.getByRole('tab', { name: 'History' }).click();
   await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem')).toHaveText([

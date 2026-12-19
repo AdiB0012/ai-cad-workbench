@@ -162,13 +162,38 @@
     section = span ? { ...section, at: snapped(section.at, span) } : null;
   }
 
-  const loader = new MeshLoader((handle) => core.loadMesh(handle));
+  /**
+   * The ghost's meshes have a loader of their own, as each loader keeps one
+   * view and the one before. After Accept the model takes them from it.
+   */
+  const ghostLoader = new MeshLoader((handle) => core.loadMesh(handle));
+  const loader = new MeshLoader((handle) => core.loadMesh(handle), ghostLoader);
+  /** How many bodies the ghost of a waiting change draws (F-205), for the legend and for tests. */
+  let ghosted = $state(0);
+  /** Ghost meshes that did not load, as `[part, why]`. */
+  let ghostUnloaded = $state<[string, string][]>([]);
+  /** The parts a waiting change adds, alters or removes: the saved model's bodies of them show see-through. */
+  const replacedParts = $derived(
+    new Set([
+      ...(core.pendingChange?.parts.map((p) => p.part) ?? []),
+      ...(core.pendingChange?.meshes.map((m) => m.part) ?? []),
+    ]),
+  );
 
   /** Parts that wait for a rebuild, and parts or bodies the view cannot show, with why. */
   const waiting = $derived(core.meshes.filter((m) => m.state === 'building').length);
+  /** Parts of the ghost that wait for a rebuild: the ghost draws them fainter, as their mesh may be out of date. */
+  const ghostWaiting = $derived((core.pendingChange?.meshes ?? []).filter((m) => m.state === 'building').length);
   const notShown = $derived<[string, string][]>([
     ...core.meshes.filter((m) => m.error !== null).map((m): [string, string] => [m.part, m.error ?? '']),
     ...unloaded,
+  ]);
+  /** Parts of the ghost the view cannot show, with why. */
+  const ghostNotShown = $derived<[string, string][]>([
+    ...(core.pendingChange?.meshes ?? [])
+      .filter((m) => m.error !== null)
+      .map((m): [string, string] => [m.part, m.error ?? '']),
+    ...ghostUnloaded,
   ]);
 
   function colors(): SceneColors {
@@ -180,6 +205,7 @@
       modelEdge: style.getPropertyValue('--model-edge').trim() || '#3A3D45',
       modelCut: style.getPropertyValue('--model-cut').trim() || '#7EA2F0',
       picked: style.getPropertyValue('--accent').trim() || '#2563EB',
+      ghost: style.getPropertyValue('--accent').trim() || '#2563EB',
     };
   }
 
@@ -288,6 +314,7 @@
       current.dispose();
       scene = null;
       loader.clear();
+      ghostLoader.clear();
     };
   });
 
@@ -313,6 +340,30 @@
         picks = [];
       }
     });
+  });
+
+  // F-205: the ghost of a waiting change shows over the model, which shows
+  // the parts the change replaces see-through.
+  $effect(() => {
+    const current = scene;
+    const ghost = core.pendingChange?.meshes ?? [];
+    if (!current) {
+      return;
+    }
+    void ghostLoader.view(ghost).then((loaded) => {
+      if (!loaded || scene !== current) {
+        return;
+      }
+      current.setGhost(loaded.bodies);
+      ghosted = current.ghosted;
+      ghostUnloaded = loaded.failed;
+    });
+  });
+
+  $effect(() => {
+    void drawn;
+    const parts = replacedParts;
+    scene?.setReplaced(core.meshes.filter((m) => parts.has(m.part)).flatMap((m) => m.bodies.map((b) => b.handle)));
   });
 
   // The selection shows over its bodies; while measuring, the picks do.
@@ -371,6 +422,7 @@
     data-transparent={transparent}
     data-picked={picks.length}
     data-marked={marked}
+    data-ghost={ghosted}
     class:measuring
     onpointerdown={(event) => {
       // Only the primary button picks; the others turn and move the view.
@@ -473,13 +525,22 @@
         <ActionButton id="selection.clear" variant="text" />
       </section>
     {/if}
-    {#if waiting > 0 || notShown.length > 0}
+    {#if ghosted > 0}
+      <p class="legend"><span class="dash" aria-hidden="true"></span>{t('viewport.legendPreview')}</p>
+    {/if}
+    {#if waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
       <ul class="status" role="status" aria-label={t('viewport.status')}>
         {#if waiting > 0}
           <li>{t('viewport.building', { count: waiting })}</li>
         {/if}
+        {#if ghostWaiting > 0}
+          <li>{t('viewport.buildingPreview', { count: ghostWaiting })}</li>
+        {/if}
         {#each notShown as [part, why], i (i)}
           <li class="not-shown">{t('viewport.notShown', { part, reason: why })}</li>
+        {/each}
+        {#each ghostNotShown as [part, why], i (i)}
+          <li class="not-shown">{t('viewport.notShownPreview', { part, reason: why })}</li>
         {/each}
       </ul>
     {/if}
@@ -618,6 +679,28 @@
   .not-shown {
     color: var(--bad);
     overflow-wrap: anywhere;
+  }
+  .legend {
+    position: absolute;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100% - 24px);
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    background: var(--panel);
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    font-size: 12px;
+    color: var(--accent);
+    pointer-events: none;
+  }
+  .dash {
+    width: 16px;
+    border-top: 2px dashed var(--accent);
   }
   .no-webgl {
     position: absolute;

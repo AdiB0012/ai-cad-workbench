@@ -1,0 +1,641 @@
+//! A change that waits for the user's Accept or Reject, as the window shows
+//! it (F-205; architecture, "UI architecture" and "Viewport"). The core
+//! compares the staged model with the committed one: which named
+//! parameters, parts and features the change adds, removes or alters, with
+//! their values before and after, and what each part it alters measures in
+//! the kernel's rebuild. The viewport draws the staged meshes of those
+//! parts see-through over the committed model.
+//!
+//! Every value comes from the two states and their rebuilds, never from
+//! the language model (AD-04, AD-18).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use acw_core::{Evaluation, ProjectState};
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+use crate::workbench::{FeatureView, PartMesh, features_of};
+
+/// The preview slice: set while a change waits for the user (F-205).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PreviewView {
+    /// Each named parameter whose expression or value the change alters,
+    /// by name (F-102).
+    pub parameters: Vec<ParameterChange>,
+    /// Each part the change adds, removes or alters, in the staged model's
+    /// order, then the parts it removes.
+    pub parts: Vec<PartChange>,
+    /// The ghost: each part the change adds or alters, as the staged model
+    /// builds it, in the staged model's order (F-109).
+    pub meshes: Vec<PartMesh>,
+}
+
+/// What the change does to an item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Change {
+    Added,
+    Removed,
+    Changed,
+}
+
+/// A named parameter before and after the change.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ParameterChange {
+    pub name: String,
+    /// `None` when the change adds it.
+    pub before: Option<Valued>,
+    /// `None` when the change removes it.
+    pub after: Option<Valued>,
+}
+
+/// A parameter's expression and what it evaluates to.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Valued {
+    /// The expression as written (F-102).
+    pub expression: String,
+    /// The value with its unit, as the app shows it (NF-21), when the
+    /// expression evaluates.
+    pub value: Option<String>,
+}
+
+/// A part the change adds, removes or alters.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PartChange {
+    pub part: String,
+    pub change: Change,
+    /// The part file's own fields that changed, apart from its features:
+    /// `target`, `bodies`, or one alias as `aliases.<name>` (Appendix B,
+    /// 2).
+    pub fields: Vec<FieldChange>,
+    /// The features the change adds, removes, alters or moves, in the
+    /// staged graph's order, then the features it removes. A part the
+    /// change adds lists each of its features as added.
+    pub features: Vec<FeatureChange>,
+    /// What the kernel measured of the part before the change, once its
+    /// rebuild is known.
+    pub before: Option<Measured>,
+    /// What the kernel measured of the part after the change, once its
+    /// staged rebuild is known.
+    pub after: Option<Measured>,
+}
+
+/// What a rebuild measured of a part: its bodies together.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Measured {
+    /// The size of the box around the bodies along X, Y and Z, in mm.
+    pub size_mm: [f64; 3],
+    /// The volume of the bodies, in mm³.
+    pub volume_mm3: f64,
+}
+
+impl Measured {
+    /// What the worker's rebuild result says of its bodies (architecture,
+    /// "Worker API"): the box around them all and their volume. `None`
+    /// when no body has a box.
+    pub fn of(result: &Value) -> Option<Self> {
+        let bodies = result.get("bodies")?.as_object()?;
+        let mut low = [f64::INFINITY; 3];
+        let mut high = [f64::NEG_INFINITY; 3];
+        let mut volume = 0.0;
+        let mut boxed = false;
+        for body in bodies.values() {
+            let corner = |key: &str| -> Option<[f64; 3]> {
+                let xyz = body.get("bbox_mm")?.get(key)?.as_array()?;
+                Some([
+                    xyz.first()?.as_f64()?,
+                    xyz.get(1)?.as_f64()?,
+                    xyz.get(2)?.as_f64()?,
+                ])
+            };
+            let (Some(min), Some(max)) = (corner("min"), corner("max")) else {
+                continue;
+            };
+            boxed = true;
+            for axis in 0..3 {
+                low[axis] = low[axis].min(min[axis]);
+                high[axis] = high[axis].max(max[axis]);
+            }
+            volume += body
+                .get("volume_mm3")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
+        }
+        boxed.then(|| Self {
+            size_mm: [high[0] - low[0], high[1] - low[1], high[2] - low[2]],
+            volume_mm3: volume,
+        })
+    }
+}
+
+/// A feature the change adds, removes, alters or moves.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FeatureChange {
+    pub id: String,
+    /// The feature type, such as `extrude`.
+    pub kind: String,
+    pub change: Change,
+    /// It stands elsewhere among the part's other features than before
+    /// (F-107).
+    pub moved: bool,
+    /// Each input that changed, as the feature's add tool takes it, with
+    /// units in the names (`distance_mm`). A field of a group is named
+    /// `group.field`, as the properties panel shows it. `suppressed` says
+    /// whether the rebuild leaves the feature out (F-107).
+    pub fields: Vec<FieldChange>,
+}
+
+/// One field before and after the change.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FieldChange {
+    pub field: String,
+    /// `None` when the field is new.
+    pub before: Option<Value>,
+    /// `None` when the field is gone.
+    pub after: Option<Value>,
+}
+
+/// The preview of the change from `committed` to `staged`. `ghost` holds
+/// the staged meshes of each part whose rebuild the change alters, which
+/// includes a part whose graph is the same but uses a changed parameter.
+/// `before` and `after` hold what the rebuilds measured, by part.
+pub fn view(
+    committed: &ProjectState,
+    staged: &ProjectState,
+    ghost: Vec<PartMesh>,
+    before: &BTreeMap<String, Measured>,
+    after: &BTreeMap<String, Measured>,
+) -> PreviewView {
+    let change = committed.diff(staged);
+    let rebuilt: BTreeSet<&str> = ghost.iter().map(|m| m.part.as_str()).collect();
+    let mut parts = Vec::new();
+    let removed = committed.part_ids().filter(|id| staged.part(id).is_none());
+    for id in staged.part_ids().chain(removed) {
+        let (was, now) = (committed.part(id), staged.part(id));
+        if !change.parts.contains_key(id) && !rebuilt.contains(id) {
+            continue;
+        }
+        let kind = match (was, now) {
+            (None, _) => Change::Added,
+            (_, None) => Change::Removed,
+            _ => Change::Changed,
+        };
+        let (fields, features) = match kind {
+            Change::Removed => (Vec::new(), Vec::new()),
+            _ => (part_fields(was, now), feature_changes(was, now)),
+        };
+        parts.push(PartChange {
+            part: id.to_string(),
+            change: kind,
+            fields,
+            features,
+            before: before.get(id).copied().filter(|_| was.is_some()),
+            after: after.get(id).copied().filter(|_| now.is_some()),
+        });
+    }
+    PreviewView {
+        parameters: parameter_changes(committed, staged),
+        parts,
+        meshes: ghost,
+    }
+}
+
+/// Each parameter whose expression changed, and each whose value changed
+/// because a parameter it uses did, by name.
+fn parameter_changes(committed: &ProjectState, staged: &ProjectState) -> Vec<ParameterChange> {
+    let (was, now) = (committed.params().evaluate(), staged.params().evaluate());
+    let names: BTreeSet<&str> = committed
+        .params()
+        .names()
+        .chain(staged.params().names())
+        .collect();
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let before = valued(committed, &was, name);
+            let after = valued(staged, &now, name);
+            (before != after).then(|| ParameterChange {
+                name: name.to_string(),
+                before,
+                after,
+            })
+        })
+        .collect()
+}
+
+fn valued(state: &ProjectState, evaluation: &Evaluation, name: &str) -> Option<Valued> {
+    let expression = state.params().source(name)?.to_string();
+    Some(Valued {
+        expression,
+        value: evaluation.value(name).map(|q| q.display()),
+    })
+}
+
+/// The part file's own fields that changed, apart from its id, schema
+/// version and features. Each alias is a field of its own.
+fn part_fields(was: Option<&Value>, now: Option<&Value>) -> Vec<FieldChange> {
+    let own = |graph: Option<&Value>| -> Map<String, Value> {
+        let mut map = graph
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        for key in ["part", "schema_version", "features"] {
+            map.remove(key);
+        }
+        map
+    };
+    let mut fields = Vec::new();
+    compare(&own(was), &own(now), &mut fields);
+    fields
+}
+
+/// What happened to each feature: added, removed, altered or moved.
+fn feature_changes(was: Option<&Value>, now: Option<&Value>) -> Vec<FeatureChange> {
+    let before = features_of(was);
+    let after = features_of(now);
+    let old: BTreeMap<&str, &FeatureView> = before.iter().map(|f| (f.id.as_str(), f)).collect();
+    let kept: BTreeSet<&str> = after
+        .iter()
+        .map(|f| f.id.as_str())
+        .filter(|id| old.contains_key(id))
+        .collect();
+    let moved = moved(
+        before
+            .iter()
+            .map(|f| f.id.as_str())
+            .filter(|id| kept.contains(id)),
+        after
+            .iter()
+            .map(|f| f.id.as_str())
+            .filter(|id| kept.contains(id)),
+    );
+    let mut changes = Vec::new();
+    for feature in &after {
+        let Some(was) = old.get(feature.id.as_str()) else {
+            changes.push(FeatureChange {
+                id: feature.id.clone(),
+                kind: feature.kind.clone(),
+                change: Change::Added,
+                moved: false,
+                fields: Vec::new(),
+            });
+            continue;
+        };
+        let mut fields = Vec::new();
+        if was.suppressed != feature.suppressed {
+            fields.push(FieldChange {
+                field: "suppressed".into(),
+                before: Some(Value::Bool(was.suppressed)),
+                after: Some(Value::Bool(feature.suppressed)),
+            });
+        }
+        let inputs = |f: &FeatureView| f.inputs.as_object().cloned().unwrap_or_default();
+        let (mut a, mut b) = (inputs(was), inputs(feature));
+        // The id names the feature already.
+        a.remove("id");
+        b.remove("id");
+        compare(&a, &b, &mut fields);
+        let shifted = moved.contains(feature.id.as_str());
+        if shifted || !fields.is_empty() {
+            changes.push(FeatureChange {
+                id: feature.id.clone(),
+                kind: feature.kind.clone(),
+                change: Change::Changed,
+                moved: shifted,
+                fields,
+            });
+        }
+    }
+    let now: BTreeSet<&str> = after.iter().map(|f| f.id.as_str()).collect();
+    for feature in before.iter().filter(|f| !now.contains(f.id.as_str())) {
+        changes.push(FeatureChange {
+            id: feature.id.clone(),
+            kind: feature.kind.clone(),
+            change: Change::Removed,
+            moved: false,
+            fields: Vec::new(),
+        });
+    }
+    changes
+}
+
+/// The features of `after` that stand elsewhere among the others than in
+/// `before`: those outside the longest run both keep in the same order.
+/// Moving one feature to the top names that one feature, not every
+/// feature it passed.
+fn moved<'a>(
+    before: impl Iterator<Item = &'a str>,
+    after: impl Iterator<Item = &'a str>,
+) -> BTreeSet<&'a str> {
+    let (a, b): (Vec<&str>, Vec<&str>) = (before.collect(), after.collect());
+    // The length of the longest common run of a[i..] and b[j..].
+    let mut run = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            run[i][j] = if a[i] == b[j] {
+                run[i + 1][j + 1] + 1
+            } else {
+                run[i + 1][j].max(run[i][j + 1])
+            };
+        }
+    }
+    let mut stays = BTreeSet::new();
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        if a[i] == b[j] {
+            stays.insert(a[i]);
+            i += 1;
+            j += 1;
+        } else if run[i + 1][j] >= run[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    b.into_iter().filter(|id| !stays.contains(id)).collect()
+}
+
+/// Each field of `before` and `after` that differs, in `after`'s order,
+/// then the fields only `before` has. A group's fields, such as a
+/// pattern's `linear.count`, are compared one by one.
+fn compare(before: &Map<String, Value>, after: &Map<String, Value>, out: &mut Vec<FieldChange>) {
+    let keys = after
+        .keys()
+        .chain(before.keys().filter(|k| !after.contains_key(*k)));
+    for key in keys {
+        let (was, now) = (before.get(key), after.get(key));
+        if was == now {
+            continue;
+        }
+        match (was.and_then(group), now.and_then(group)) {
+            (Some(a), Some(b)) => {
+                let mut inner = Vec::new();
+                compare(a, b, &mut inner);
+                out.extend(inner.into_iter().map(|f| FieldChange {
+                    field: format!("{key}.{}", f.field),
+                    ..f
+                }));
+            }
+            _ => out.push(FieldChange {
+                field: key.clone(),
+                before: was.cloned(),
+                after: now.cloned(),
+            }),
+        }
+    }
+}
+
+/// A field that groups fields of its own, such as a pattern's `linear` or
+/// the aliases: an object that is not an expression `{"expr": ...}`.
+fn group(value: &Value) -> Option<&Map<String, Value>> {
+    let map = value.as_object()?;
+    let expression = map.len() == 1 && map.get("expr").is_some_and(Value::is_string);
+    (!expression).then_some(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use acw_core::ChangeSet;
+    use serde_json::json;
+
+    use super::*;
+    use crate::workbench::MeshState;
+
+    fn plate(distance: &str, extra: Option<Value>) -> Value {
+        let mut features = vec![
+            json!({ "type": "sketch", "id": "outline", "intent": "i-1", "on": { "plane": "XY" },
+                    "entities": [{ "id": "r", "rect": { "centre": ["0 mm", "0 mm"], "w": "20 mm", "h": "10 mm" } }] }),
+            json!({ "type": "extrude", "id": "body", "intent": "i-1", "profile": "outline",
+                    "distance": distance, "operation": "new" }),
+        ];
+        features.extend(extra);
+        json!({ "schema_version": 1, "part": "plate", "bodies": ["main"], "aliases": {}, "features": features })
+    }
+
+    fn state(change: ChangeSet) -> ProjectState {
+        let mut state = ProjectState::new();
+        state.apply(&change).unwrap();
+        state
+    }
+
+    fn ghost(part: &str) -> PartMesh {
+        PartMesh {
+            part: part.into(),
+            state: MeshState::Ready,
+            bodies: Vec::new(),
+            error: None,
+        }
+    }
+
+    fn measured(z: f64, volume: f64) -> Measured {
+        Measured {
+            size_mm: [20.0, 10.0, z],
+            volume_mm3: volume,
+        }
+    }
+
+    /// A changed parameter lists itself and every parameter whose value
+    /// follows it, and the part that uses it comes with its sizes, though
+    /// its graph is the same (F-205).
+    #[test]
+    fn a_parameter_lists_what_follows_it_and_the_parts_it_rebuilds() {
+        let committed = state(
+            ChangeSet::default()
+                .set_parameter("base_t", "4 mm")
+                .set_parameter("height", "base_t + 50 mm")
+                .set_parameter("gap", "1 mm")
+                .set_part("plate", plate("base_t", None)),
+        );
+        let mut staged = committed.clone();
+        staged
+            .apply(&ChangeSet::default().set_parameter("base_t", "7 mm"))
+            .unwrap();
+        let before = BTreeMap::from([("plate".to_string(), measured(4.0, 800.0))]);
+        let after = BTreeMap::from([("plate".to_string(), measured(7.0, 1400.0))]);
+        let preview = view(&committed, &staged, vec![ghost("plate")], &before, &after);
+
+        let names: Vec<&str> = preview.parameters.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["base_t", "height"]);
+        let base = &preview.parameters[0];
+        assert_eq!(
+            base.before.as_ref().unwrap().value.as_deref(),
+            Some("4.00 mm")
+        );
+        assert_eq!(
+            base.after.as_ref().unwrap().value.as_deref(),
+            Some("7.00 mm")
+        );
+        let height = &preview.parameters[1];
+        assert_eq!(height.before.as_ref().unwrap().expression, "base_t + 50 mm");
+        assert_eq!(
+            height.after.as_ref().unwrap().value.as_deref(),
+            Some("57.00 mm")
+        );
+
+        assert_eq!(preview.parts.len(), 1);
+        let plate = &preview.parts[0];
+        assert_eq!(plate.change, Change::Changed);
+        assert!(plate.features.is_empty() && plate.fields.is_empty());
+        assert_eq!(plate.before.unwrap().size_mm[2], 4.0);
+        assert_eq!(plate.after.unwrap().volume_mm3, 1400.0);
+        assert_eq!(preview.meshes.len(), 1);
+    }
+
+    /// An added feature, a changed input, a suppressed feature and a new
+    /// alias are each listed with their values before and after.
+    #[test]
+    fn features_and_fields_list_what_changed() {
+        let hole = json!({ "type": "hole", "id": "bore", "intent": "i-2", "kind": "plain",
+                           "d": "3 mm", "at": ["0 mm", "0 mm"], "on": "body.end" });
+        let committed = state(ChangeSet::default().set_part("plate", plate("4 mm", None)));
+        let mut graph = plate("6 mm", Some(hole));
+        graph["aliases"] = json!({ "top": "body.end" });
+        graph["features"][0]["suppressed"] = json!(true);
+        let staged = state(ChangeSet::default().set_part("plate", graph));
+        let preview = view(
+            &committed,
+            &staged,
+            Vec::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
+
+        assert!(preview.parameters.is_empty());
+        let plate = &preview.parts[0];
+        assert_eq!(plate.change, Change::Changed);
+        assert_eq!(plate.fields.len(), 1);
+        assert_eq!(plate.fields[0].field, "aliases.top");
+        assert_eq!(plate.fields[0].before, None);
+        assert_eq!(plate.fields[0].after, Some(json!("body.end")));
+
+        let ids: Vec<(&str, Change)> = plate
+            .features
+            .iter()
+            .map(|f| (f.id.as_str(), f.change))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ("outline", Change::Changed),
+                ("body", Change::Changed),
+                ("bore", Change::Added)
+            ]
+        );
+        let outline = &plate.features[0];
+        assert_eq!(outline.fields[0].field, "suppressed");
+        assert_eq!(outline.fields[0].after, Some(json!(true)));
+        let body = &plate.features[1];
+        assert_eq!(body.kind, "extrude");
+        assert_eq!(body.fields.len(), 1);
+        assert_eq!(body.fields[0].field, "distance_mm");
+        assert_eq!(body.fields[0].before, Some(json!(4.0)));
+        assert_eq!(body.fields[0].after, Some(json!(6.0)));
+        assert!(plate.features.iter().all(|f| !f.moved));
+    }
+
+    /// A group's field is compared on its own, and an expression is a
+    /// value, not a group.
+    #[test]
+    fn a_group_s_field_is_named_with_its_group() {
+        let a = Map::from_iter([
+            (
+                "linear".to_string(),
+                json!({ "count": 3, "spacing_mm": 10.0 }),
+            ),
+            ("distance_mm".to_string(), json!({ "expr": "base_t" })),
+        ]);
+        let b = Map::from_iter([
+            (
+                "linear".to_string(),
+                json!({ "count": 4, "spacing_mm": 10.0 }),
+            ),
+            (
+                "distance_mm".to_string(),
+                json!({ "expr": "base_t + 1 mm" }),
+            ),
+        ]);
+        let mut out = Vec::new();
+        compare(&a, &b, &mut out);
+        let fields: Vec<&str> = out.iter().map(|f| f.field.as_str()).collect();
+        assert_eq!(fields, ["distance_mm", "linear.count"]);
+        assert_eq!(out[0].after, Some(json!({ "expr": "base_t + 1 mm" })));
+        assert_eq!(out[1].before, Some(json!(3)));
+    }
+
+    /// Moving one feature names that feature alone, and a removed feature
+    /// comes last.
+    #[test]
+    fn a_moved_feature_is_named_once_and_a_removed_one_last() {
+        let set = |ids: &[&str]| -> BTreeSet<String> {
+            moved(["a", "b", "c", "d"].into_iter(), ids.iter().copied())
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+        };
+        assert!(set(&["a", "b", "c", "d"]).is_empty());
+        assert_eq!(
+            set(&["d", "a", "b", "c"]),
+            BTreeSet::from(["d".to_string()])
+        );
+        assert_eq!(set(&["b", "a", "c", "d"]).len(), 1);
+
+        let fillet =
+            json!({ "type": "fillet", "id": "round", "intent": "i-3", "edges": [], "r": "1 mm" });
+        let committed = state(ChangeSet::default().set_part("plate", plate("4 mm", Some(fillet))));
+        let staged = state(ChangeSet::default().set_part("plate", plate("4 mm", None)));
+        let preview = view(
+            &committed,
+            &staged,
+            Vec::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        );
+        let features = &preview.parts[0].features;
+        assert_eq!(features.len(), 1);
+        assert_eq!(
+            (features[0].id.as_str(), features[0].change),
+            ("round", Change::Removed)
+        );
+    }
+
+    /// A part the change adds lists its features as added; a part it
+    /// removes lists none, and keeps only what it measured before.
+    #[test]
+    fn added_and_removed_parts() {
+        let committed = state(ChangeSet::default().set_part("old", plate("4 mm", None)));
+        let staged = state(ChangeSet::default().set_part("plate", plate("4 mm", None)));
+        let before = BTreeMap::from([("old".to_string(), measured(4.0, 800.0))]);
+        let after = BTreeMap::from([("plate".to_string(), measured(4.0, 800.0))]);
+        let preview = view(&committed, &staged, vec![ghost("plate")], &before, &after);
+        let kinds: Vec<(&str, Change)> = preview
+            .parts
+            .iter()
+            .map(|p| (p.part.as_str(), p.change))
+            .collect();
+        assert_eq!(kinds, [("plate", Change::Added), ("old", Change::Removed)]);
+        let added = &preview.parts[0];
+        assert!(added.features.iter().all(|f| f.change == Change::Added));
+        assert_eq!(added.features.len(), 2);
+        assert!(added.before.is_none() && added.after.is_some());
+        let removed = &preview.parts[1];
+        assert!(removed.features.is_empty());
+        assert!(removed.before.is_some() && removed.after.is_none());
+    }
+
+    /// A rebuild's bodies are measured together: the box around them all
+    /// and their volume.
+    #[test]
+    fn a_rebuild_is_measured_over_its_bodies() {
+        let result = json!({ "part": "plate", "bodies": {
+            "main": { "volume_mm3": 100.0, "bbox_mm": { "min": [0.0, 0.0, 0.0], "max": [10.0, 5.0, 2.0] } },
+            "cutter": { "volume_mm3": 20.0, "bbox_mm": { "min": [-5.0, 1.0, 1.0], "max": [1.0, 2.0, 8.0] } },
+            "bare": {}
+        } });
+        let measured = Measured::of(&result).unwrap();
+        assert_eq!(measured.size_mm, [15.0, 5.0, 8.0]);
+        assert_eq!(measured.volume_mm3, 120.0);
+        assert_eq!(Measured::of(&Value::Null), None);
+        assert_eq!(Measured::of(&json!({ "bodies": { "main": {} } })), None);
+    }
+}
