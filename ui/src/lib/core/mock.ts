@@ -16,6 +16,7 @@ import type {
   Events,
   Failure,
   FeatureView,
+  IntentView,
   History,
   InputValue,
   ParameterView,
@@ -331,8 +332,13 @@ export function mockProjects(): Record<string, MockProject> {
           feature('outline', 'sketch', {
             on: { plane: 'XY' },
             entities: [{ id: 'r', rect: { centre_mm: [0, 0], w_mm: 60, h_mm: 40 } }],
-          }),
-          feature('base', 'extrude', { profile: 'outline', distance_mm: { expr: 'base_t' }, operation: 'new' }),
+          }, 'Footprint of the motor mount', 'user'),
+          feature(
+            'base',
+            'extrude',
+            { profile: 'outline', distance_mm: { expr: 'base_t' }, operation: 'new' },
+            'Plate the motor screws onto',
+          ),
           feature('bolt_holes', 'hole', {
             face: 'base.end',
             kind: 'plain',
@@ -344,8 +350,13 @@ export function mockProjects(): Record<string, MockProject> {
               { id: 'h3', at_mm: [24, 14] },
               { id: 'h4', at_mm: [-24, 14] },
             ],
-          }),
-          feature('corners', 'fillet', { edges: ['base.side.e1', 'base.side.e3'], radius_mm: 2 }),
+          }, 'M3 clearance for the motor flange screws'),
+          feature(
+            'corners',
+            'fillet',
+            { edges: ['base.side.e1', 'base.side.e3'], radius_mm: 2 },
+            'Round the outer edges so nothing snags the wiring',
+          ),
         ],
       },
       {
@@ -354,21 +365,29 @@ export function mockProjects(): Record<string, MockProject> {
           feature('gear_outline', 'sketch', {
             on: { plane: 'XY' },
             entities: [{ id: 'c', circle: { centre_mm: [0, 0], d_mm: 40 } }],
-          }),
-          feature('blank', 'extrude', { profile: 'gear_outline', distance_mm: 8, operation: 'new' }),
+          }, 'Pitch circle of the spur gear', 'user'),
+          feature(
+            'blank',
+            'extrude',
+            { profile: 'gear_outline', distance_mm: 8, operation: 'new' },
+            'Gear disc as thick as the face width',
+          ),
           feature('lightening', 'hole', {
             face: 'blank.end',
             kind: 'plain',
             diameter_mm: 6,
             depth_mm: 'through',
             at: [{ id: 'l1', at_mm: [12, 0] }],
-          }),
+          }, 'Take weight out of the gear'),
           feature('ring', 'pattern', {
             features: ['lightening'],
             polar: { axis: { axis: 'Z' }, count: { expr: 'hole_n' }, angle_deg: 360 },
-          }),
+          }, 'Repeat the weight-saving hole around the axis'),
           // The loft tool cannot change a loft's inputs in this version (Appendix A, 2.1).
-          { ...feature('hub', 'loft', { sections: ['hub_low', 'hub_high'], ruled: false }), settable: false },
+          {
+            ...feature('hub', 'loft', { sections: ['hub_low', 'hub_high'], ruled: false }, 'Step down to the motor shaft'),
+            settable: false,
+          },
         ],
       },
     ],
@@ -392,6 +411,15 @@ export function mockProjects(): Record<string, MockProject> {
       history: { undo: [], redo: [] },
       recovery: { edits: ['Set base_t', 'Set plate_h'], damaged: false, can_discard: true },
     },
+    // intent.jsonl lost the record of why corners exists (F-207).
+    '/projects/lost-reason': {
+      ...gearbox,
+      name: 'lost-reason',
+      parts: gearbox.parts.map((part) => ({
+        ...part,
+        features: part.features.map((f) => (f.id === 'corners' ? { ...f, intent: null } : f)),
+      })),
+    },
     '/projects/cut-off': {
       ...gearbox,
       name: 'cut-off',
@@ -401,8 +429,19 @@ export function mockProjects(): Record<string, MockProject> {
   };
 }
 
-function feature(id: string, kind: string, inputs: Record<string, InputValue>): FeatureView {
-  return { id, kind, suppressed: false, inputs: { id, ...inputs }, settable: true };
+/** When the mock's features were written, as the core stamps intent records. */
+const WRITTEN_AT = '2026-12-18T09:00:00Z';
+
+/** A feature with its intent record: every feature keeps one (F-207). */
+function feature(
+  id: string,
+  kind: string,
+  inputs: Record<string, InputValue>,
+  why: string,
+  author: IntentView['author'] = 'ai',
+): FeatureView {
+  const intent = { text: why, author, at: WRITTEN_AT };
+  return { id, kind, suppressed: false, inputs: { id, ...inputs }, settable: true, intent };
 }
 
 /** The providers that take an API key, as the core lists them (F-300, F-306). */

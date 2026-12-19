@@ -183,7 +183,10 @@ pub fn view(
         };
         let (fields, features) = match kind {
             Change::Removed => (Vec::new(), Vec::new()),
-            _ => (part_fields(was, now), feature_changes(was, now)),
+            _ => (
+                part_fields(was, now),
+                feature_changes(features_of(was, committed), features_of(now, staged)),
+            ),
         };
         parts.push(PartChange {
             part: id.to_string(),
@@ -251,9 +254,7 @@ fn part_fields(was: Option<&Value>, now: Option<&Value>) -> Vec<FieldChange> {
 }
 
 /// What happened to each feature: added, removed, altered or moved.
-fn feature_changes(was: Option<&Value>, now: Option<&Value>) -> Vec<FeatureChange> {
-    let before = features_of(was);
-    let after = features_of(now);
+fn feature_changes(before: Vec<FeatureView>, after: Vec<FeatureView>) -> Vec<FeatureChange> {
     let old: BTreeMap<&str, &FeatureView> = before.iter().map(|f| (f.id.as_str(), f)).collect();
     let kept: BTreeSet<&str> = after
         .iter()

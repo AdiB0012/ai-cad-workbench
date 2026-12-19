@@ -28,6 +28,7 @@ use crate::settings::{AppSettings, ProviderKind};
 use acw_agent::{
     AgentError, Conversation, Depth, Finished, Host, Outcome, PlanInput, Verdict, Waiting,
 };
+use acw_core::{Author, ProjectState};
 use acw_gateway::{ChatRequest, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_tools::spec::Effect;
@@ -99,6 +100,21 @@ pub struct FeatureView {
     /// Whether `set_feature` can change the inputs. A feature without an
     /// add tool can still be suppressed and moved.
     pub settable: bool,
+    /// Why the feature exists, from its record in `intent.jsonl` (F-207).
+    /// `None` when the record is missing: the part then does not rebuild
+    /// (Appendix B, section 6, rule 6).
+    pub intent: Option<IntentView>,
+}
+
+/// An intent record as the window shows it (D-09).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct IntentView {
+    /// The reason, as the user or the model wrote it.
+    pub text: String,
+    /// Who wrote it: `user` or `ai`.
+    pub author: Author,
+    /// When, as RFC 3339 in UTC. The window shows it in local time.
+    pub at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1365,7 +1381,7 @@ impl Workbench {
                         .part_ids()
                         .map(|id| PartView {
                             id: id.to_string(),
-                            features: features_of(state.part(id)),
+                            features: features_of(state.part(id), state),
                         })
                         .collect(),
                     parameters: state
@@ -1625,8 +1641,9 @@ fn check_base(path: &CommandPath, based_on: u64) -> Result<(), Failure> {
     }
 }
 
-/// A part's features in graph order: id and type (Appendix B).
-pub(crate) fn features_of(graph: Option<&Value>) -> Vec<FeatureView> {
+/// The features of part graph `graph` in graph order: id, type, inputs
+/// and the record of why each exists, from `records` (Appendix B; F-207).
+pub(crate) fn features_of(graph: Option<&Value>, records: &ProjectState) -> Vec<FeatureView> {
     graph
         .and_then(|g| g.get("features"))
         .and_then(Value::as_array)
@@ -1640,6 +1657,11 @@ pub(crate) fn features_of(graph: Option<&Value>) -> Vec<FeatureView> {
                         suppressed: f.get("suppressed").and_then(Value::as_bool) == Some(true),
                         inputs: acw_tools::edit::to_input(f),
                         settable: acw_tools::edit::SETTABLE.contains(&kind.as_str()),
+                        intent: records.intent(&text(f, "intent")).map(|i| IntentView {
+                            text: i.text.clone(),
+                            author: i.author,
+                            at: i.at.clone(),
+                        }),
                         kind,
                     }
                 })
@@ -1729,6 +1751,13 @@ mod tests {
         fs::write(
             folder.join("parts/plate.feat.json"),
             serde_json::to_string_pretty(&part).unwrap(),
+        )
+        .unwrap();
+        // Every feature keeps the record of why it exists (F-207).
+        fs::write(
+            folder.join("intent.jsonl"),
+            r#"{"schema_version":1,"id":"i-1","part":"plate","text":"A plate to test with","author":"user","at":"2026-12-19T00:00:00Z"}
+"#,
         )
         .unwrap();
         wb.set_geometry(Arc::new(|_: &Path| Box::new(acw_tools::Unchecked)));
@@ -2650,6 +2679,63 @@ mod tests {
             body.inputs,
             serde_json::json!({ "id": "body", "profile": "outline",
                 "distance_mm": { "expr": "base_t" }, "operation": "new" })
+        );
+    }
+
+    #[test]
+    fn every_feature_shows_why_it_exists_and_who_said_so() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let shown = wb.snapshot().slices;
+        let why = shown.parts[0].features[0].intent.clone().unwrap();
+        assert_eq!(
+            why,
+            IntentView {
+                text: "A plate to test with".into(),
+                author: Author::User,
+                at: "2026-12-19T00:00:00Z".into(),
+            }
+        );
+        // A feature added by hand gets its own record, stamped by the
+        // command path (F-207, F-902).
+        let based_on = shown_revision(&wb);
+        let input = serde_json::json!({ "part": "plate", "id": "boss", "profile": "outline",
+            "intent": "A boss for the cover screw", "distance_mm": 2, "operation": "add" });
+        let added = wb
+            .edit("add_extrude", &input, "Add boss", based_on, AT)
+            .unwrap();
+        assert!(added.ok, "{:?}", added.error);
+        wb.publish();
+        let boss = wb.snapshot().slices.parts[0].features[2].clone();
+        assert_eq!(boss.id, "boss");
+        assert_eq!(
+            boss.intent,
+            Some(IntentView {
+                text: "A boss for the cover screw".into(),
+                author: Author::User,
+                at: AT.into(),
+            })
+        );
+    }
+
+    #[test]
+    fn a_feature_whose_record_is_gone_stops_its_part_and_says_why() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        wb.close().unwrap();
+        fs::write(folder.join("intent.jsonl"), "").unwrap();
+        wb.open(&folder, AT).unwrap();
+        while wb.build_view() {}
+        wb.publish();
+        let shown = wb.snapshot().slices;
+        assert!(shown.parts[0].features.iter().all(|f| f.intent.is_none()));
+        let mesh = &shown.meshes[0];
+        assert_eq!(mesh.state, MeshState::Failed);
+        let error = mesh.error.clone().unwrap();
+        assert!(
+            error.contains("intent.jsonl has no record \"i-1\""),
+            "{error}"
         );
     }
 

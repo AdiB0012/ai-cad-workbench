@@ -8,7 +8,7 @@
 use std::sync::{Arc, Mutex};
 
 use acw_core::transaction::NoJournal;
-use acw_core::{ChangeSet, ProjectState, Transactions};
+use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
 use acw_tools::{
     Actor, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Event, Geometry, MemoryLog,
     NoWorker, Phase, Registry, ReplayPolicy, Request, Shown, Sinks, ToolError, Unchecked,
@@ -110,6 +110,24 @@ fn report(distance: f64) -> Value {
     entry
 }
 
+/// `change` with a record for each intent id in `ids`: every feature keeps
+/// the record of why it exists (F-207; Appendix B, section 6, rule 6).
+fn with_records(mut change: ChangeSet, ids: &[&str]) -> ChangeSet {
+    for id in ids {
+        change = change.add_intent(
+            id,
+            Intent {
+                part: Some("plate".into()),
+                feature: None,
+                text: format!("Why {id}"),
+                author: Author::User,
+                at: "2026-12-19T00:00:00Z".into(),
+            },
+        );
+    }
+    change
+}
+
 fn plate(distance: &str) -> Value {
     json!({
         "schema_version": 1, "part": "plate", "bodies": ["main"], "aliases": {},
@@ -130,10 +148,13 @@ fn project(t: &str, geometry: Box<dyn Geometry + Send>) -> CommandPath {
 /// A project with `count` parts whose thickness is `t`, at revision 1. The
 /// first is `plate`, the others `plate_<n>`.
 fn parts(t: &str, count: usize, geometry: Box<dyn Geometry + Send>) -> CommandPath {
-    let mut change = ChangeSet::default()
-        .set_parameter("t", t)
-        .set_parameter("spare", "1 mm")
-        .set_part("plate", plate("t"));
+    let mut change = with_records(
+        ChangeSet::default()
+            .set_parameter("t", t)
+            .set_parameter("spare", "1 mm")
+            .set_part("plate", plate("t")),
+        &["i-1"],
+    );
     for n in 1..count {
         let id = format!("plate_{n}");
         let mut graph = plate("t");

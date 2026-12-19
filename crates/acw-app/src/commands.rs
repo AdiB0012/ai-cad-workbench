@@ -1206,6 +1206,13 @@ mod tests {
             )
             .unwrap();
         }
+        // Every feature keeps the record of why it exists (F-207).
+        std::fs::write(
+            folder.join("intent.jsonl"),
+            r#"{"schema_version":1,"id":"i-1","text":"A plate to test with","author":"user","at":"2026-12-19T00:00:00Z"}
+"#,
+        )
+        .unwrap();
         let geometry = geometry.clone();
         bench.set_geometry(Arc::new(move |root: &Path| {
             Box::new(Slow {

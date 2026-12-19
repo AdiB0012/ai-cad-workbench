@@ -4,7 +4,15 @@ Dec 19, 2026
 
 ## Document information
 
-**Version.** 0.31, draft. It implements Pflichtenheft version 0.8. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.32, draft. It implements Pflichtenheft version 0.8. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.32
+
+Version 0.32 shows why each feature exists (ACW-39, F-207).
+
+| Area | Change |
+| --- | --- |
+| State in the UI | Each feature in the parts slice carries its intent record. The project tree shows the reason under the feature's name; the properties show it whole, with who wrote it and when. |
 
 ### Changes in version 0.31
 
@@ -833,6 +841,7 @@ The Svelte UI is a thin view. It renders state the core pushes, sends commands b
 One Svelte store per slice, each fed only by events: project tree with lifecycle status, parameters, selection, chat and plan card, checks, settings. A hand edit such as a slider drag sends a tool call; the UI never edits its own copy (F-107, F-902).
 
 - **Feature properties.** Each feature carries its inputs as its add tool takes them, units in the names, and whether `set_feature` can change them. A changed field sends `set_feature` with that one field. A field of a group, such as a pattern's `linear.count`, sends its group with that one field changed, because `set` takes whole fields. Lists are shown, not edited.
+- **Intent.** Each feature carries its intent record: the reason, who wrote it (`user` or `ai`) and when, in UTC (F-207, D-09). The project tree shows the reason under the feature's name, cut to one line. The properties show it whole, with who wrote it and when, in local time. A feature whose record is missing says so, and its part does not rebuild (Appendix B, section 6, rule 6).
 - **Selection.** The selection slice lists what the user selected, as the AI will get it (F-110): the part, the kind (`face`, `edge` or `part`) and the reference as tools take it (Appendix B, 5). A face is named by a name only it carries in its body. Without one, it is named by the name the fewest faces of its body carry, the first in name order on a tie, with `"expect": "all"`. An edge is named by the names of its two faces, and only when each face has a name of its own: an edge reference has no `expect` in the tool types (see "Open questions"), so the core refuses the pick with `edge_unnamed`. A part has no reference. The core owns the selection (AD-01). It keeps a reference while the model has its names, so an edit that keeps a name keeps the selection (F-106). A face whose name now names several faces, as after a cut splits it, is kept with `"expect": "all"`. An edge is kept while each name is carried by one face and the two faces still meet. The core drops a reference whose part is gone, or whose part was rebuilt without the name; a part that waits for its rebuild, or failed, keeps its selection. A project that closes or opens starts with none.
 - **Chat.** The chat slice lists the conversation's messages, the images attached to the next message, the reply under way and the connected model's name. A reply under way holds the text it had when the slice was sent. The window adds each piece that follows, in the order of `seq`. After a missed piece it adds no more, and shows the reply in full when it ends. Messages show as text, never as HTML (F-810). The slice also lists the plan cards: each with its state, the plan as the model proposed it and as the user approved it, and the last verdict. It says what the conversation waits for: answers, an approval or a decision (F-203, F-204).
 - **Privacy.** The privacy slice holds whether local-only mode is on, the connections the core asked for in this session, oldest first, and why the settings file could not be read or written. Each connection gives its time, its purpose, host and port, whether the guard let it go and whether local-only mode was on (NF-17). The log keeps the newest 1,000 connections and counts the older ones it dropped; the window shows that count. The status bar shows "Local only" while the mode is on; a click opens the privacy settings (F-304).

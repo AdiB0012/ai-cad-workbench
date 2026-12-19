@@ -131,6 +131,36 @@ test('an expression sets a parameter, and a refusal says why', async ({ page }) 
   expect((await sent(page, 'edit_call')).length).toBe(3);
 });
 
+test('each feature shows why it exists, and its properties say who wrote that and when', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  const features = panel(page).getByRole('listbox', { name: 'Features of motor_mount' });
+  // The tree cuts the reason to one line; the whole text stays in the title.
+  const holes = features.getByRole('option', { name: /^bolt_holes/ });
+  await expect(holes).toContainText('M3 clearance for the motor flange screws');
+  await expect(holes.getByTitle('M3 clearance for the motor flange screws')).toBeVisible();
+
+  await holes.click();
+  const props = properties(page);
+  await expect(props).toContainText('Why M3 clearance for the motor flange screws');
+  await expect(props).toContainText(/Written by the AI · Dec 18, 2026/);
+  await features.getByRole('option', { name: /^outline/ }).click();
+  await expect(props).toContainText('Why Footprint of the motor mount');
+  await expect(props).toContainText(/Written by you · Dec 18, 2026/);
+  expect(errors).toEqual([]);
+});
+
+test('a feature whose reason is lost says so', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/lost-reason'));
+  await panel(page).getByRole('button', { name: 'Open project…' }).click();
+  const features = panel(page).getByRole('listbox', { name: 'Features of motor_mount' });
+  const corners = features.getByRole('option', { name: /^corners/ });
+  await expect(corners).toContainText('No reason recorded');
+  await corners.click();
+  await expect(properties(page)).toContainText('intent.jsonl has no record of why this feature exists.');
+  await expect(properties(page)).not.toContainText('Written by');
+});
+
 test('a picked feature shows its inputs and changes through set_feature', async ({ page }) => {
   await openGearbox(page);
   await expect(properties(page)).toContainText('Select a feature to see its properties.');

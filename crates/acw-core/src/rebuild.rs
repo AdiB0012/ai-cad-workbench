@@ -11,9 +11,10 @@
 //! Before it resolves anything, the core checks the rules of Appendix B,
 //! section 6, that a rebuild depends on: ids, references, targets, bodies
 //! and aliases. A broken rule is an [`Error::Feature`] that names the
-//! feature and the field. Rule 6 (intent records) belongs to the project
-//! store, and the one-body rule to the commit check: a turn may make a
-//! helper body before the `boolean` that uses it up.
+//! feature and the field. Rule 6 (intent records) needs the project state,
+//! so [`part_request`] checks it, and the one-body rule belongs to the
+//! commit check: a turn may make a helper body before the `boolean` that
+//! uses it up.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -105,6 +106,11 @@ pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
 /// state has no such part. `values` are the state's parameters, evaluated
 /// once for all its parts. A graph that does not read as Appendix B says is
 /// an [`Error::Feature`] that names the part.
+///
+/// The state holds the intent records too, so this is where rule 6 of
+/// Appendix B, section 6, is checked: every feature, suppressed or not,
+/// names a record the state has (F-207). It comes after the rules the
+/// graph alone decides, in the appendix's order.
 pub fn part_request(
     state: &ProjectState,
     id: &str,
@@ -119,7 +125,23 @@ pub fn part_request(
         field: String::new(),
         message: format!("the feature graph does not read: {e}"),
     })?;
-    request(&graph, values).map(Some)
+    let request = request(&graph, values)?;
+    for feature in &graph.features {
+        let common = feature.common();
+        if state.intent(common.intent).is_none() {
+            return Err(Error::Feature {
+                part: id.to_string(),
+                feature: common.id.to_string(),
+                field: "intent".into(),
+                message: format!(
+                    "intent.jsonl has no record {:?}; every feature keeps the record of why \
+                     it exists (F-207)",
+                    common.intent
+                ),
+            });
+        }
+    }
+    Ok(Some(request))
 }
 
 /// What a request's rebuild depends on, as one string: the part and the
@@ -2764,11 +2786,57 @@ mod tests {
             "schema_version": 1, "part": "plate", "bodies": ["main"],
             "features": with(plate(), on_face("plate.end")),
         });
+        state_with(graph, &["i-1", "i-2"])
+    }
+
+    /// A state with part `graph` and an intent record for each of `records`.
+    fn state_with(graph: Value, records: &[&str]) -> ProjectState {
+        let mut change = crate::state::ChangeSet::default().set_part("plate", graph);
+        for id in records {
+            change = change.add_intent(
+                id,
+                crate::state::Intent {
+                    part: Some("plate".into()),
+                    feature: None,
+                    text: format!("why {id}"),
+                    author: crate::state::Author::User,
+                    at: "2026-12-19T00:00:00Z".into(),
+                },
+            );
+        }
         let mut state = ProjectState::new();
+        state.apply(&change).unwrap();
         state
-            .apply(&crate::state::ChangeSet::default().set_part("plate", graph))
-            .unwrap();
-        state
+    }
+
+    #[test]
+    fn a_feature_without_its_intent_record_is_refused_at_that_feature() {
+        let graph = json!({
+            "schema_version": 1, "part": "plate", "bodies": ["main"],
+            "features": with(plate(), on_face("plate.end")),
+        });
+        let state = state_with(graph.clone(), &["i-1"]);
+        match part_request(&state, "plate", &ok()).unwrap_err() {
+            Error::Feature {
+                part,
+                feature,
+                field,
+                message,
+            } => {
+                assert_eq!((part.as_str(), field.as_str()), ("plate", "intent"));
+                assert_eq!(feature, "s2");
+                assert!(message.contains("\"i-2\""), "{message}");
+            }
+            other => panic!("not a feature error: {other:?}"),
+        }
+        // A suppressed feature still keeps its record (Appendix B, 6).
+        let mut quiet = graph;
+        quiet["features"][2]["suppressed"] = json!(true);
+        let state = state_with(quiet, &["i-1"]);
+        assert!(matches!(
+            part_request(&state, "plate", &ok()),
+            Err(Error::Feature { field, .. }) if field == "intent"
+        ));
     }
 
     #[test]

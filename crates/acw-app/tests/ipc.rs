@@ -192,6 +192,13 @@ fn a_part_s_meshes_are_built_after_the_open_in_a_patch_of_their_own() {
         ]
     });
     std::fs::write(folder.join("parts/plate.feat.json"), part.to_string()).unwrap();
+    // Every feature keeps the record of why it exists (F-207).
+    std::fs::write(
+        folder.join("intent.jsonl"),
+        r#"{"schema_version":1,"id":"i-1","part":"plate","text":"A plate to test with","author":"user","at":"2026-12-19T00:00:00Z"}
+"#,
+    )
+    .unwrap();
     while rx.try_recv().is_ok() {}
 
     invoke_with(&window, "project_open", json!({ "folder": folder_text })).unwrap();

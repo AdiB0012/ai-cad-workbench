@@ -1,13 +1,15 @@
 <script lang="ts">
-  // The picked feature's properties (F-107). Each input shows as its add
-  // tool takes it; a changed field goes to the core as one set_feature call
-  // and comes back as a patch. Suppressing and moving are registered actions
-  // (NF-20). Fields the tool cannot change in this version stay read-only
+  // The picked feature's properties (F-107). First why the feature exists,
+  // who wrote that and when (F-207). Each input shows as its add tool takes
+  // it; a changed field goes to the core as one set_feature call and comes
+  // back as a patch. Suppressing and moving are registered actions (NF-20).
+  // Fields the tool cannot change in this version stay read-only
   // (Appendix A, 2.1).
   import { getContext } from 'svelte';
   import type { CoreState } from '../lib/core-state.svelte';
   import { fieldText, fieldValue, isScalar, type PropertyRow, propertyRows, setFor } from '../lib/edit/fields';
   import { t } from '../lib/i18n/index.svelte';
+  import { byline } from '../lib/intent';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
 
@@ -53,6 +55,14 @@
       <span class="kind">{selection.feature.kind}</span>
       {#if selection.feature.suppressed}<span class="mark">{t('feature.suppressedMark')}</span>{/if}
     </p>
+    {#if selection.feature.intent}
+      <div class="intent">
+        <p class="why"><span class="label">{t('intent.label')}</span> {selection.feature.intent.text}</p>
+        <p class="by">{byline(selection.feature.intent)}</p>
+      </div>
+    {:else}
+      <p class="note">{t('intent.missingNote')}</p>
+    {/if}
     <div class="actions">
       <ActionButton id="feature.suppress" variant="text" />
       <ActionButton id="feature.moveUp" variant="text" />
@@ -114,6 +124,21 @@
   .mark {
     color: var(--muted);
     font-size: 12px;
+  }
+  .intent {
+    margin: 0 0 8px;
+    font-size: 12px;
+  }
+  .intent p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .label,
+  .by {
+    color: var(--muted);
+  }
+  .label {
+    font-weight: 600;
   }
   .actions {
     display: flex;

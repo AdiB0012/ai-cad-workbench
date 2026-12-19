@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use acw_core::{ChangeSet, ProjectState, Transactions};
+use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{Depth, Status, Verdict};
 use acw_tools::{
@@ -486,6 +486,24 @@ fn a_check_that_fails_says_what_was_measured_and_wanted() {
     assert_eq!(verdict.checks[0].measured_mm, Some(5.0));
 }
 
+/// `change` with a record for each intent id in `ids`: every feature keeps
+/// the record of why it exists (F-207; Appendix B, section 6, rule 6).
+fn with_records(mut change: ChangeSet, ids: &[&str]) -> ChangeSet {
+    for id in ids {
+        change = change.add_intent(
+            id,
+            Intent {
+                part: Some("plate".into()),
+                feature: None,
+                text: format!("Why {id}"),
+                author: Author::User,
+                at: "2026-12-19T00:00:00Z".into(),
+            },
+        );
+    }
+    change
+}
+
 #[test]
 fn a_hole_feature_is_checked_by_its_points_kind_and_size() {
     // A part as a project file holds it, with a plain hole feature: the
@@ -506,7 +524,14 @@ fn a_hole_feature_is_checked_by_its_points_kind_and_size() {
           "kind": "plain", "diameter": "3 mm" }
     ] });
     state
-        .apply(&ChangeSet::default().set_part("plate", plate))
+        .apply(&with_records(
+            ChangeSet::default().set_part("plate", plate),
+            &[
+                "feature.plate.outline",
+                "feature.plate.base",
+                "feature.plate.inserts",
+            ],
+        ))
         .unwrap();
     let kernel = Kernel::default();
     let mut path = CommandPath::new(
