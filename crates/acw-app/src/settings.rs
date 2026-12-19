@@ -176,12 +176,16 @@ fn fail_closed(reason: String) -> Loaded {
     }
 }
 
-/// Writes `settings` to `folder`, through a temporary file.
 /// Moves the settings file in `folder` to [`SET_ASIDE`], in place of any
 /// set aside before. Without a file there is nothing to move.
 pub fn set_aside(folder: &Path) -> Result<(), Failure> {
     let path = folder.join(FILE);
-    if fs::symlink_metadata(&path).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound) {
+    // Windows also says "not found" when the folder is a file. As in `load`,
+    // that case is not "no file": the move is tried and fails as on other
+    // systems.
+    if fs::symlink_metadata(&path).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+        && !folder.is_file()
+    {
         return Ok(());
     }
     fs::rename(&path, folder.join(SET_ASIDE)).map_err(|err| {
@@ -192,6 +196,7 @@ pub fn set_aside(folder: &Path) -> Result<(), Failure> {
     })
 }
 
+/// Writes `settings` to `folder`, through a temporary file.
 pub fn save(folder: &Path, settings: &AppSettings) -> Result<(), Failure> {
     fs::create_dir_all(folder).map_err(|err| Failure::new("io", err.to_string()))?;
     let text = serde_json::to_string_pretty(settings)
@@ -221,10 +226,19 @@ mod tests {
                 text
             );
         }
-        // A file where the folder should be: nothing can move.
+        // A file where the folder should be: nothing can move. Windows says
+        // "not found" here, and this must still fail on every system.
         let blocked = dir.path().join("blocked");
         fs::write(&blocked, "not a folder").unwrap();
         assert_eq!(set_aside(&blocked).unwrap_err().code, "io");
+        assert_eq!(fs::read_to_string(&blocked).unwrap(), "not a folder");
+        // A folder in the way of the set-aside name: the file stays put.
+        let stuck = dir.path().join("stuck");
+        fs::create_dir_all(stuck.join(SET_ASIDE)).unwrap();
+        fs::write(stuck.join(SET_ASIDE).join("kept"), "").unwrap();
+        fs::write(stuck.join(FILE), "not json").unwrap();
+        assert_eq!(set_aside(&stuck).unwrap_err().code, "io");
+        assert_eq!(fs::read_to_string(stuck.join(FILE)).unwrap(), "not json");
     }
 
     #[test]
