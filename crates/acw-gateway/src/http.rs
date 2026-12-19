@@ -31,14 +31,27 @@ pub const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 /// use (F-306). Nothing keeps a copy between calls.
 #[derive(Debug, Clone)]
 pub struct Keys {
-    keychain: Keychain,
+    /// `None` for an adapter that must send no key.
+    keychain: Option<Keychain>,
     provider: &'static str,
 }
 
 impl Keys {
     /// The key saved for `provider` in `keychain`.
     pub fn new(keychain: Keychain, provider: &'static str) -> Self {
-        Self { keychain, provider }
+        Self {
+            keychain: Some(keychain),
+            provider,
+        }
+    }
+
+    /// No key, for a request to an address the saved key does not belong
+    /// to, such as a server the user has not picked yet (F-306).
+    pub fn none(provider: &'static str) -> Self {
+        Self {
+            keychain: None,
+            provider,
+        }
     }
 
     /// The provider whose key this is, as the keychain files it.
@@ -49,7 +62,9 @@ impl Keys {
     /// Reads the key on a blocking thread: the keychain may wait for the
     /// user to unlock it.
     pub(crate) async fn read(&self) -> Result<Option<Secret>, NetError> {
-        let keychain = self.keychain.clone();
+        let Some(keychain) = self.keychain.clone() else {
+            return Ok(None);
+        };
         let provider = self.provider;
         tokio::task::spawn_blocking(move || keychain.read(provider))
             .await

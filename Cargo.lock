@@ -45,6 +45,7 @@ version = "0.1.0"
 dependencies = [
  "acw-net",
  "base64 0.23.1",
+ "rustix",
  "serde_json",
  "tempfile",
  "tokio",

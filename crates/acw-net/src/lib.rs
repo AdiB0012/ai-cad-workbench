@@ -12,9 +12,10 @@
 //! reply included.
 //!
 //! An outside program that connects on its own, such as the user's Claude
-//! Code (AD-22), asks [`Net::outside`] before it starts: the connection is
-//! logged, refused in local-only mode, and [`Outside::cut`] tells the caller
-//! to stop the program when the mode turns on.
+//! Code (AD-22), asks [`Net::outside`] before it starts: local-only mode
+//! refuses it, [`Outside::started`] logs the connection once the program
+//! runs, and [`Outside::cut`] tells the caller to stop the program when the
+//! mode turns on.
 //!
 //! HTTPS uses rustls with the aws-lc-rs provider (AD-20), and the system's
 //! trust store checks certificates.
@@ -383,37 +384,30 @@ impl Net {
         })
     }
 
-    /// Records a connection that an outside program makes for the core,
+    /// Asks for a connection that an outside program makes for the core,
     /// which the guard cannot see: Claude Code, which the subscription
     /// provider starts, connects to its provider by itself (AD-22). The log
     /// names `host` and `port` as the program's maker gives them, for
     /// `purpose`. Local-only mode refuses it unless the host is this
-    /// computer, so the caller must not start the program then. The answer
-    /// watches the mode: turning it on later ends the program's work
-    /// (F-304, NF-17).
-    pub fn outside(&self, purpose: &str, host: &str, port: u16) -> Result<Outside, NetError> {
+    /// computer, and the log has the refusal; the caller must not start the
+    /// program then. Once the program runs, [`Outside::started`] logs the
+    /// connection, and the answer watches the mode: turning it on later
+    /// ends the program's work (F-304, NF-17).
+    pub fn outside(&self, purpose: &str, host: &str, port: u16) -> Result<Outside<'_>, NetError> {
         let parsed =
             url::Host::parse(host).map_err(|_| NetError::BadUrl(format!("{host}:{port}")))?;
-        let local_only = self.local_only();
-        let this_computer = is_this_computer(&parsed);
-        let allowed = !local_only || this_computer;
-        self.record(Connection {
-            at: (self.clock)(),
+        let outside = Outside {
+            net: self,
             purpose: purpose.to_string(),
             host: parsed.to_string(),
             port,
-            allowed,
-            local_only,
-        });
-        if !allowed {
-            return Err(NetError::LocalOnly {
-                host: parsed.to_string(),
-            });
+            this_computer: is_this_computer(&parsed),
+            mode: self.mode.subscribe(),
+        };
+        if !outside.allowed() {
+            return Err(outside.log(false));
         }
-        Ok(Outside {
-            mode: (!this_computer).then(|| self.mode.subscribe()),
-            host: parsed.to_string(),
-        })
+        Ok(outside)
     }
 
     fn record(&self, connection: Connection) {
@@ -491,23 +485,59 @@ impl Reply {
 }
 
 /// A connection an outside program makes for the core, as
-/// [`Net::outside`] logged it.
+/// [`Net::outside`] allowed it.
 #[derive(Debug)]
-pub struct Outside {
-    /// The mode to watch, for a host that is not this computer.
-    mode: Option<watch::Receiver<bool>>,
+pub struct Outside<'a> {
+    net: &'a Net,
+    purpose: String,
     host: String,
+    port: u16,
+    this_computer: bool,
+    mode: watch::Receiver<bool>,
 }
 
-impl Outside {
+impl Outside<'_> {
+    /// Logs the connection, once the program runs. Local-only mode that
+    /// turned on since [`Net::outside`] refuses it now, and the log says
+    /// so: the caller then stops the program.
+    pub fn started(&mut self) -> Result<(), NetError> {
+        if self.allowed() {
+            self.log(true);
+            Ok(())
+        } else {
+            Err(self.log(false))
+        }
+    }
+
     /// Returns once local-only mode is on, with the error that says so;
     /// never for a host on this computer, or once the guard is gone. The
     /// caller then stops the program.
     pub async fn cut(&mut self) -> NetError {
-        match &mut self.mode {
-            Some(mode) => switched_on(mode).await,
-            None => std::future::pending::<()>().await,
+        if self.this_computer {
+            std::future::pending::<()>().await;
         }
+        switched_on(&mut self.mode).await;
+        self.refused()
+    }
+
+    fn allowed(&self) -> bool {
+        self.this_computer || !self.net.local_only()
+    }
+
+    /// Logs the connection as `allowed` or not; answers the refusal.
+    fn log(&self, allowed: bool) -> NetError {
+        self.net.record(Connection {
+            at: (self.net.clock)(),
+            purpose: self.purpose.clone(),
+            host: self.host.clone(),
+            port: self.port,
+            allowed,
+            local_only: self.net.local_only(),
+        });
+        self.refused()
+    }
+
+    fn refused(&self) -> NetError {
         NetError::LocalOnly {
             host: self.host.clone(),
         }
@@ -805,7 +835,12 @@ mod tests {
         let mut outside = net
             .outside("claude_code", "api.anthropic.com", 443)
             .unwrap();
-        // Local-only mode is refused before the program starts, and logged.
+        assert!(net.log().connections.is_empty(), "not before it runs");
+        outside.started().unwrap();
+        // A program that never ran is never logged as connected.
+        let mut late = net
+            .outside("claude_code", "api.anthropic.com", 443)
+            .unwrap();
         net.set_local_only(true);
         assert_eq!(
             tokio::time::timeout(Duration::from_secs(5), outside.cut())
@@ -815,12 +850,17 @@ mod tests {
             "local_only",
             "turning the mode on ends the program's work"
         );
+        // A program that started as the mode turned on is refused, and
+        // logged as refused.
+        assert_eq!(late.started().unwrap_err().code(), "local_only");
+        // Local-only mode is refused before the program starts, and logged.
         let refused = net
             .outside("claude_code", "api.anthropic.com", 443)
             .unwrap_err();
         assert_eq!(refused.code(), "local_only");
         // A program that talks to this computer only is never cut.
         let mut here = net.outside("test", "localhost", 8080).unwrap();
+        here.started().unwrap();
         assert!(
             tokio::time::timeout(Duration::from_millis(50), here.cut())
                 .await
@@ -841,6 +881,7 @@ mod tests {
             [
                 ("claude_code", "api.anthropic.com", 443, true, false),
                 ("claude_code", "api.anthropic.com", 443, false, true),
+                ("claude_code", "api.anthropic.com", 443, false, true),
                 ("test", "localhost", 8080, true, true),
             ]
         );
@@ -850,7 +891,7 @@ mod tests {
         );
         assert_eq!(
             net.log().connections.len(),
-            3,
+            4,
             "a bad host is not a connection"
         );
     }

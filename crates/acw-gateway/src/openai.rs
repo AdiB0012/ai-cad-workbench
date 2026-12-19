@@ -35,6 +35,15 @@ pub const DEFAULT_BASE_URL: &str = "http://localhost:11434/v1";
 /// more than a menu can show.
 pub const MAX_MODELS: usize = 100;
 
+/// The models a server offers: the first [`MAX_MODELS`] names by name,
+/// and how many it offers in all, so the menu can say when it shows only
+/// some.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelList {
+    pub names: Vec<String>,
+    pub total: usize,
+}
+
 /// How long a server may take to list its models.
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -155,9 +164,10 @@ impl OpenAiCompatible {
     /// The names of the models the server offers (`GET {base_url}/models`,
     /// which Ollama, LM Studio, llama.cpp server, vLLM, OpenAI and
     /// OpenRouter all answer), sorted, at most [`MAX_MODELS`], for the
-    /// model picker. The key goes as for a chat. A name with spaces or
+    /// model picker, with how many it offers in all. The key goes as for a
+    /// chat, if this adapter's [`Keys`] has one. A name with spaces or
     /// control characters is left out.
-    pub async fn models(&self) -> Result<Vec<String>, GatewayError> {
+    pub async fn models(&self) -> Result<ModelList, GatewayError> {
         let endpoint = acw_net::endpoint(&self.base_url).map_err(http::net_failure)?;
         let key = match self.keys.read().await {
             Ok(Some(key)) if may_carry_key(&endpoint) => Some(key),
@@ -198,8 +208,9 @@ impl OpenAiCompatible {
             .collect();
         names.sort();
         names.dedup();
+        let total = names.len();
         names.truncate(MAX_MODELS);
-        Ok(names)
+        Ok(ModelList { names, total })
     }
 
     fn is_openai(&self) -> bool {

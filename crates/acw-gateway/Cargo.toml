@@ -32,6 +32,13 @@ tokio = { version = "1.54.2", features = ["io-util", "macros", "process", "rt", 
 # wiped (docs/architecture.md, "Security and privacy").
 zeroize = "1.9.2"
 
+[target.'cfg(unix)'.dependencies]
+# Already in the tree through tempfile (Apache 2.0 with LLVM exception, or
+# Apache 2.0, or MIT); stopping a reply kills Claude Code's whole process
+# group, so a launcher's child stops too (F-309, AD-22). Safe calls only:
+# the workspace forbids unsafe code.
+rustix = { version = "1.1.6", features = ["process"] }
+
 [dev-dependencies]
 acw-net = { path = "../acw-net", features = ["testing"] }
 # Already in the tree through acw-workers; the tests poll the scripted
