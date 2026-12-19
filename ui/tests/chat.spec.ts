@@ -101,6 +101,109 @@ test('a reply shows the tools it called, and the turn goes on with their results
   expect(outside).toEqual([]);
 });
 
+/** A reply that asks two questions, the first with answers to pick from. */
+const ASKING = {
+  pieces: ['Two questions first.'],
+  calls: [
+    {
+      id: 'call-1',
+      tool: 'ask_questions',
+      input: {
+        questions: [
+          { question: 'Which motor does the mount hold?', default: '540 can', options: ['540 can', '380 can'] },
+          { question: 'How thick is the base plate?', default: '3 mm' },
+        ],
+      },
+      state: 'ok' as const,
+      code: null,
+      detail: null,
+    },
+  ],
+};
+
+/** A reply that submits a plan. */
+const PLANNING = {
+  pieces: ['Here is the plan.'],
+  calls: [
+    {
+      id: 'call-1',
+      tool: 'submit_plan',
+      input: { steps: ['Base plate'], assertions: [{ id: 'fits', kind: 'fits_target', part: 'mount' }] },
+      state: 'ok' as const,
+      code: null,
+      detail: null,
+    },
+  ],
+};
+
+test('the questions wait in a card, and the answers go back for the plan (F-203)', async ({ page }) => {
+  const { errors, outside } = await open(page);
+  await openGearbox(page);
+  await page.evaluate(
+    ({ asking, planning }) => {
+      window.__acwMockCore?.scriptReply(asking);
+      window.__acwMockCore?.scriptReply(planning);
+    },
+    { asking: ASKING, planning: PLANNING },
+  );
+  await box(page).fill('Make a motor mount.');
+  await box(page).press('Enter');
+  const card = messages(page).nth(1).getByRole('group', { name: 'Questions from the assistant' });
+  await expect(card).toBeVisible();
+  // The turn ended: the card waits for the user.
+  await expect(assistant(page).getByRole('button', { name: 'Send', exact: true })).toBeVisible();
+  const motor = card.getByRole('textbox', { name: 'Which motor does the mount hold?' });
+  const plate = card.getByRole('textbox', { name: 'How thick is the base plate?' });
+  await expect(motor).toHaveAttribute('placeholder', '540 can');
+  await expect(card).toContainText('Proposal: 3 mm');
+  await card.getByRole('radio', { name: '380 can' }).check();
+  await expect(motor).toHaveValue('380 can');
+  await expect(plate).toHaveValue('');
+  await card.getByRole('button', { name: 'Send answers' }).click();
+
+  await expect(messages(page)).toHaveCount(4);
+  await expect(card).toHaveCount(0);
+  const answers = messages(page).nth(2).getByRole('definition');
+  await expect(answers).toHaveText(['380 can', /^3 mm\s*proposal$/]);
+  await expect(messages(page).nth(3)).toHaveAttribute('data-state', 'done');
+  await expect(messages(page).nth(3)).toContainText('Here is the plan.');
+  await expect(messages(page).nth(3)).toContainText(/submit_plan\s*done/);
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('the proposals are one click away, also from the palette (F-203, NF-20)', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  await page.evaluate((asking) => window.__acwMockCore?.scriptReply(asking), ASKING);
+  await box(page).fill('Make a motor mount.');
+  await box(page).press('Enter');
+  const card = messages(page).nth(1).getByRole('group', { name: 'Questions from the assistant' });
+  await expect(card).toBeVisible();
+  const plate = card.getByRole('textbox', { name: 'How thick is the base plate?' });
+  await plate.fill('4 mm');
+  await card.getByRole('radio', { name: '380 can' }).check();
+  // A change to the conversation, such as an attached image, keeps what was typed.
+  await page.evaluate(() =>
+    window.__acwMockCore?.pickImage({ name: 'sketch.png', media_type: 'image/png', bytes: 2048 }),
+  );
+  await assistant(page).getByRole('button', { name: 'Attach' }).click();
+  await expect(assistant(page)).toContainText('sketch.png');
+  await expect(plate).toHaveValue('4 mm');
+  await expect(card.getByRole('radio', { name: '380 can' })).toBeChecked();
+  // Taking the proposals takes every one, the typed answers too.
+  await box(page).focus();
+  await page.keyboard.press('Control+K');
+  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('Take every proposed answer');
+  await page.keyboard.press('Enter');
+  await expect(messages(page)).toHaveCount(4);
+  await expect(messages(page).nth(2).getByRole('definition')).toHaveText([
+    /^540 can\s*proposal$/,
+    /^3 mm\s*proposal$/,
+  ]);
+  await expect(card).toHaveCount(0);
+});
+
 test('the selection and the attached images go with the message', async ({ page }) => {
   await open(page);
   await openGearbox(page);

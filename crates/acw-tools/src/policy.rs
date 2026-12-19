@@ -92,6 +92,9 @@ pub enum Confirm {
     AfterOutsideText,
 }
 
+/// The tool that asks the user the clarify phase's questions (F-203).
+const ASK_QUESTIONS: &str = "ask_questions";
+
 /// True when a model in this context may see the tool in its tool list.
 pub fn offered(spec: &ToolSpec, ctx: &Context) -> bool {
     if spec.risk == Risk::NeverAi && ctx.actor.is_model() {
@@ -99,7 +102,9 @@ pub fn offered(spec: &ToolSpec, ctx: &Context) -> bool {
     }
     match (ctx.actor, ctx.phase) {
         // Clarify and Plan offer only read tools; Act adds the rest.
-        (_, Some(Phase::Clarify | Phase::Plan)) => spec.effect == Effect::Read,
+        (_, Some(Phase::Clarify)) => spec.effect == Effect::Read,
+        // Plan follows the user's answers, so it asks no more (F-203).
+        (_, Some(Phase::Plan)) => spec.effect == Effect::Read && spec.name != ASK_QUESTIONS,
         (_, Some(Phase::Act)) => true,
         // The in-app agent always works in a phase; without one it gets
         // the narrowest list.
@@ -117,6 +122,13 @@ pub fn gate(spec: &ToolSpec, ctx: &Context) -> Result<Option<Confirm>, ToolError
     if spec.risk == Risk::NeverAi && ctx.actor.is_model() {
         return Err(ToolError::denied(format!(
             "{} is the user's to do; no model may call it",
+            spec.id()
+        )));
+    }
+    if !offered(spec, ctx) && ctx.phase == Some(Phase::Plan) && spec.name == ASK_QUESTIONS {
+        return Err(ToolError::denied(format!(
+            "{} belongs to the clarify phase: the user has answered its questions, \
+             so the plan phase asks no more (F-203)",
             spec.id()
         )));
     }
@@ -165,6 +177,7 @@ mod tests {
     const DELETE_PART: ToolSpec = spec("delete_part", Effect::Propose, Risk::Confirm);
     const EXPORT: ToolSpec = spec("export", Effect::Io, Risk::Safe);
     const SUMMARY: ToolSpec = spec("get_model_summary", Effect::Read, Risk::Safe);
+    const ASK: ToolSpec = spec("ask_questions", Effect::Read, Risk::Safe);
 
     /// The agent in its act phase; every other actor outside phases.
     fn ctx(actor: Actor, read_outside_text: bool) -> Context {
@@ -231,5 +244,16 @@ mod tests {
         assert!(!offered(&EXPORT, &lost));
         assert!(offered(&EXPORT, &Context::mcp_client()));
         assert!(offered(&EXPORT, &Context::agent(Phase::Act)));
+    }
+
+    #[test]
+    fn questions_belong_to_the_clarify_phase() {
+        // F-203: one round of questions; the plan follows the answers.
+        assert!(offered(&ASK, &Context::agent(Phase::Clarify)));
+        assert!(!offered(&ASK, &Context::agent(Phase::Plan)));
+        let err = gate(&ASK, &Context::agent(Phase::Plan)).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Denied);
+        assert!(err.message.contains("clarify phase"), "{}", err.message);
+        assert_eq!(gate(&ASK, &Context::agent(Phase::Clarify)), Ok(None));
     }
 }

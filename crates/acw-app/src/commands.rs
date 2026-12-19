@@ -794,6 +794,27 @@ pub async fn chat_send<R: Runtime>(
     .map_err(|err| Failure::new("io", err.to_string()))?
 }
 
+/// Answers the model's questions, one answer each in their order; `null`
+/// takes the question's default (F-203). The turn plans from them and
+/// streams like a message's.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_answer<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    answers: Vec<Option<String>>,
+) -> Result<Applied, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change(&app, |wb, at| {
+            let turn = wb.chat_answer(&answers, at)?;
+            bench.stream(&app, turn);
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+}
+
 /// Stops the reply under way; what it said so far stays (F-309).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn chat_stop<R: Runtime>(

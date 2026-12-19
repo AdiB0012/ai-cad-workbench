@@ -70,6 +70,13 @@ describe('mocked core', () => {
     expect(slices.chat.messages[0]).toMatchObject({ role: 'user', text: 'Hello' });
   });
 
+  it('takes answers only while questions wait (F-203)', async () => {
+    const core = createMockCore();
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    await core.invoke('model_set', { provider: 'anthropic', model: 'claude-opus-5-5', base_url: null });
+    await expect(core.invoke('chat_answer', { answers: [] })).rejects.toMatchObject({ code: 'no_questions' });
+  });
+
   it('refuses a model pick that cannot work, and changes nothing', async () => {
     const core = createMockCore();
     const refused = [

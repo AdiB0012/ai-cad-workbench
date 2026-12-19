@@ -1,6 +1,7 @@
 //! The tool list each phase offers the model (docs/architecture.md, "Agent
 //! phases"): the tool list enforces the phases. Clarify and Plan offer only
-//! `read` tools; Act adds the rest; no model sees a `never_ai` tool.
+//! `read` tools, and Plan none to ask the user again; Act adds the rest; no
+//! model sees a `never_ai` tool.
 
 use std::sync::LazyLock;
 
@@ -63,7 +64,6 @@ mod tests {
         let registry = Registry::new();
         for phase in [Phase::Clarify, Phase::Plan] {
             let names = names(phase);
-            assert!(names.contains(&"ask_questions".to_string()), "{names:?}");
             assert!(names.contains(&"submit_plan".to_string()), "{names:?}");
             assert!(names.contains(&"get_model_summary".to_string()));
             for name in &names {
@@ -71,7 +71,13 @@ mod tests {
                 assert_eq!(spec.effect, acw_tools::spec::Effect::Read, "{name}");
             }
         }
-        assert_eq!(names(Phase::Clarify), names(Phase::Plan));
+        // F-203: Clarify asks; Plan follows the answers and asks no more.
+        let mut plan = names(Phase::Plan);
+        plan.push("ask_questions".to_string());
+        plan.sort();
+        let mut clarify = names(Phase::Clarify);
+        clarify.sort();
+        assert_eq!(clarify, plan);
     }
 
     #[test]

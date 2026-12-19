@@ -3,7 +3,7 @@
 //! conversation (AD-01): the window sends a message, and gets the
 //! conversation back in a patch and each piece of the reply as an event.
 
-use acw_agent::{Attached, Called, Conversation, Entry, Ran, State};
+use acw_agent::{Attached, Called, Conversation, Entry, Question, Ran, State};
 use acw_gateway::Role;
 use serde::Serialize;
 use serde_json::Value;
@@ -25,6 +25,35 @@ pub struct ChatView {
     pub draft: Vec<ImageView>,
     /// The reply under way: its message's id.
     pub turn: Option<u64>,
+    /// The model's questions, while they wait for the user's answers
+    /// (F-203).
+    pub questions: Option<QuestionsView>,
+}
+
+/// The questions a reply asked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct QuestionsView {
+    /// The reply that asked them.
+    pub reply: u64,
+    pub items: Vec<QuestionView>,
+}
+
+/// One question, with the answer the model proposes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct QuestionView {
+    pub question: String,
+    pub default: String,
+    /// Answers to pick from; empty when the model named none.
+    pub options: Vec<String>,
+}
+
+/// The user's answer to one question.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AnswerView {
+    pub question: String,
+    pub answer: String,
+    /// The user took the model's default.
+    pub default: bool,
 }
 
 /// One message. A reply under way holds the text it had when the slice was
@@ -45,6 +74,8 @@ pub struct MessageView {
     pub error: Option<Failure>,
     /// The reply's tool calls, in order (F-202).
     pub calls: Vec<CallView>,
+    /// The user's answers to the model's questions (F-203).
+    pub answers: Vec<AnswerView>,
 }
 
 /// A tool call of a reply, and what came of it.
@@ -110,6 +141,18 @@ pub fn view(chat: &Conversation, model: Option<&str>) -> ChatView {
         messages: chat.entries().iter().map(message).collect(),
         draft: chat.draft().iter().map(image).collect(),
         turn: chat.turn(),
+        questions: chat.questions().map(|q| QuestionsView {
+            reply: q.reply,
+            items: q.items.iter().map(question).collect(),
+        }),
+    }
+}
+
+fn question(item: &Question) -> QuestionView {
+    QuestionView {
+        question: item.question.clone(),
+        default: item.default.clone(),
+        options: item.options.clone(),
     }
 }
 
@@ -144,6 +187,15 @@ fn message(entry: &Entry) -> MessageView {
             .as_ref()
             .map(|e| Failure::new(e.code(), e.to_string())),
         calls: entry.calls.iter().map(call).collect(),
+        answers: entry
+            .answers
+            .iter()
+            .map(|a| AnswerView {
+                question: a.question.clone(),
+                answer: a.answer.clone(),
+                default: a.default,
+            })
+            .collect(),
     }
 }
 

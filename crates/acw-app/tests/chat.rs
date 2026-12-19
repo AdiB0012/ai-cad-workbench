@@ -229,6 +229,132 @@ fn a_reply_calls_a_tool_and_the_turn_goes_on_with_its_result() {
     assert_eq!(kinds, ["begin", "call", "call", "reject"], "{log}");
 }
 
+/// A plan as the model submits it with `submit_plan`.
+fn plan() -> Value {
+    json!({
+        "summary": "A motor mount",
+        "steps": ["Base plate", "Motor face with screw holes"],
+        "assertions": [{ "id": "fits", "kind": "fits_target", "part": "mount" }]
+    })
+}
+
+/// The tools a request offered.
+fn tools(request: &acw_gateway::ChatRequest) -> Vec<&str> {
+    request.tools.iter().map(|t| t.name.as_str()).collect()
+}
+
+/// ACW-36, first "Done when": a request with missing dimensions asks; the
+/// second: accepting every default leads to a plan with no more questions
+/// (F-203).
+#[test]
+fn missing_dimensions_bring_questions_and_the_defaults_a_plan() {
+    let questions = json!({ "questions": [
+        { "question": "Which motor does the mount hold?", "default": "540 can", "options": ["540 can", "380 can"] },
+        { "question": "How thick is the base plate?", "default": "3 mm" }
+    ]});
+    let again = json!({ "questions": [
+        { "question": "Which screws hold the motor?", "default": "M3" }
+    ]});
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [
+            Script::reply(&["Let me look."]).calling("get_model_summary", json!({})),
+            Script::reply(&["Two questions first."]).calling("ask_questions", questions),
+            // The plan phase asks no more: the gate refuses a second round.
+            Script::reply(&[]).calling("ask_questions", again),
+            Script::reply(&["Here is the plan."]).calling("submit_plan", plan()),
+        ],
+    ));
+    let s = session(Some(Arc::clone(&model)));
+    s.invoke("chat_send", json!({ "text": "Make a motor mount." }))
+        .unwrap();
+    s.next_chat();
+    s.next_chat();
+    let asked = s.next_chat();
+    assert!(asked["turn"].is_null());
+    assert_eq!(asked["messages"][2]["calls"][0]["state"], "ok");
+    let card = &asked["questions"];
+    assert_eq!(card["reply"], asked["messages"][2]["id"]);
+    assert_eq!(
+        card["items"][0]["question"],
+        "Which motor does the mount hold?"
+    );
+    assert_eq!(card["items"][0]["options"], json!(["540 can", "380 can"]));
+    assert_eq!(card["items"][1]["default"], "3 mm");
+    assert_eq!(card["items"][1]["options"], json!([]));
+
+    // Answers must match the questions one to one.
+    let err = s
+        .invoke("chat_answer", json!({ "answers": [null] }))
+        .unwrap_err();
+    assert_eq!(err["code"], "answers_mismatch");
+
+    // The user takes every default.
+    s.invoke("chat_answer", json!({ "answers": [null, null] }))
+        .unwrap();
+    let started = s.next_chat();
+    assert!(started["questions"].is_null());
+    let answers = &started["messages"][3]["answers"];
+    assert_eq!(answers[0]["answer"], "540 can");
+    assert_eq!(answers[1]["answer"], "3 mm");
+    assert_eq!(answers[1]["default"], true);
+    s.next_chat();
+    let planned = s.next_chat();
+    assert!(planned["turn"].is_null());
+    assert!(planned["questions"].is_null());
+    let refused = &planned["messages"][4]["calls"][0];
+    assert_eq!(refused["tool"], "ask_questions");
+    assert_eq!(refused["code"], "DENIED");
+    let submitted = &planned["messages"][5]["calls"][0];
+    assert_eq!(submitted["tool"], "submit_plan");
+    assert_eq!(submitted["state"], "ok");
+
+    let requests = model.requests();
+    assert_eq!(requests.len(), 4);
+    assert!(tools(&requests[1]).contains(&"ask_questions"));
+    for plan_request in &requests[2..] {
+        assert!(!tools(plan_request).contains(&"ask_questions"));
+        assert!(tools(plan_request).contains(&"submit_plan"));
+    }
+    // The answers follow the questions' result, defaults marked.
+    let parts = &requests[2].messages.last().unwrap().parts;
+    assert!(matches!(&parts[0], acw_gateway::Part::ToolResult(r) if !r.is_error));
+    let acw_gateway::Part::Text(text) = &parts[1] else {
+        panic!("the answers go as text: {parts:?}");
+    };
+    assert!(text.contains("540 can (your default)"), "{text}");
+    assert!(text.contains("3 mm (your default)"), "{text}");
+
+    // No questions are left to answer.
+    let err = s
+        .invoke("chat_answer", json!({ "answers": [null, null] }))
+        .unwrap_err();
+    assert_eq!(err["code"], "no_questions");
+}
+
+/// ACW-36, first "Done when": a complete request goes straight to the plan
+/// (F-203).
+#[test]
+fn a_complete_request_goes_straight_to_the_plan() {
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [Script::reply(&["Here is the plan."]).calling("submit_plan", plan())],
+    ));
+    let s = session(Some(Arc::clone(&model)));
+    s.invoke(
+        "chat_send",
+        json!({ "text": "Make a 60 x 40 x 3 mm plate with four M3 holes, 5 mm from each corner." }),
+    )
+    .unwrap();
+    s.next_chat();
+    let planned = s.next_chat();
+    assert!(planned["turn"].is_null());
+    assert!(planned["questions"].is_null());
+    assert_eq!(planned["messages"][1]["calls"][0]["tool"], "submit_plan");
+    assert_eq!(planned["messages"][1]["calls"][0]["state"], "ok");
+    assert_eq!(model.requests().len(), 1);
+}
+
 /// A stop during a later reply of the turn ends the turn (F-309).
 #[test]
 fn a_stop_ends_the_turn_while_it_goes_on_after_its_calls() {
