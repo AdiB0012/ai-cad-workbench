@@ -4,7 +4,7 @@
   // message with its images and the current selection. Messages show as
   // text, never as HTML (F-810). The assistant's questions wait in a card
   // under the reply that asked them, each with its proposed answer (F-203).
-  import { getContext, tick } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { ChatCall, ChatImage, ChatMessage } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -30,10 +30,14 @@
   const open = $derived(core.project !== null);
   const replying = $derived(chat.turn !== null);
   const questions = $derived(chat.questions);
+  /** The reply whose questions the card shows. Every chat patch brings a new slice, so the card goes by this. */
+  const asking = $derived(questions?.reply ?? null);
 
-  // New questions start with blank answers.
+  // New questions start with blank answers; what the user typed stays
+  // through any other change to the conversation.
   $effect.pre(() => {
-    answers = (questions?.items ?? []).map(() => '');
+    void asking;
+    answers = untrack(() => (questions?.items ?? []).map(() => ''));
   });
 
   /** Sends the card's answers; with `proposals`, every proposed one (F-203). */

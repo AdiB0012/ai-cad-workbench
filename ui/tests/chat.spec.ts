@@ -180,8 +180,18 @@ test('the proposals are one click away, also from the palette (F-203, NF-20)', a
   await box(page).press('Enter');
   const card = messages(page).nth(1).getByRole('group', { name: 'Questions from the assistant' });
   await expect(card).toBeVisible();
-  await card.getByRole('textbox', { name: 'How thick is the base plate?' }).fill('4 mm');
-  // Taking the proposals takes every one, the typed answer too.
+  const plate = card.getByRole('textbox', { name: 'How thick is the base plate?' });
+  await plate.fill('4 mm');
+  await card.getByRole('radio', { name: '380 can' }).check();
+  // A change to the conversation, such as an attached image, keeps what was typed.
+  await page.evaluate(() =>
+    window.__acwMockCore?.pickImage({ name: 'sketch.png', media_type: 'image/png', bytes: 2048 }),
+  );
+  await assistant(page).getByRole('button', { name: 'Attach' }).click();
+  await expect(assistant(page)).toContainText('sketch.png');
+  await expect(plate).toHaveValue('4 mm');
+  await expect(card.getByRole('radio', { name: '380 can' })).toBeChecked();
+  // Taking the proposals takes every one, the typed answers too.
   await box(page).focus();
   await page.keyboard.press('Control+K');
   await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('Take every proposed answer');
