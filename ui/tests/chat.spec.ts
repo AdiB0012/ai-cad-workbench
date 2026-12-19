@@ -542,10 +542,15 @@ test('a turn at its limit stops with a message, and the limits are set in Settin
   const limits = settings.getByRole('group', { name: 'Limits per request' });
   await expect(limits.getByLabel('Tool calls')).toHaveValue('50');
   await expect(limits.getByRole('button', { name: 'Save limits' })).toBeDisabled();
+  await page.evaluate(() => window.__acwMockCore?.slow('limits_set', 300));
   await limits.getByLabel('Tool calls').fill('20');
   await limits.getByLabel('Cost in US dollars').fill('0.5');
   await limits.getByRole('button', { name: 'Save limits' }).click();
   await expect(limits.getByRole('button', { name: 'Save limits' })).toBeDisabled();
+  // A field changed while the limits are sent keeps what the user typed.
+  await limits.getByLabel('Tokens').fill('2000000');
+  await expect(limits.getByRole('button', { name: 'Save limits' })).toBeEnabled();
+  await expect(limits.getByLabel('Tokens')).toHaveValue('2000000');
   await expect(limits.getByLabel('Cost in US dollars')).toHaveValue('0.5');
   // Counts are whole numbers: the card says so before anything is sent.
   await limits.getByLabel('Tokens').fill('2500.5');

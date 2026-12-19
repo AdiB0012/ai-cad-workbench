@@ -219,12 +219,19 @@
   async function saveLimits(): Promise<void> {
     const next = typedNumbers();
     if (!next) return;
+    const sent = { ...typedLimits };
     savingLimits = true;
     try {
       const ok = await core.setLimits(next);
       const failure = ok ? null : core.failure;
-      // `io`: the settings file did not keep them; the core uses them all the same.
-      if (ok || failure?.code === 'io') typedLimits = {};
+      // `io`: the settings file did not keep them; the core uses them all
+      // the same. The fields then show what the core holds, except one the
+      // user changed while the limits were sent.
+      if (ok || failure?.code === 'io') {
+        for (const field of LIMIT_FIELDS) {
+          if (typedLimits[field.name] === sent[field.name]) typedLimits[field.name] = undefined;
+        }
+      }
       limitsFailure = failure;
     } finally {
       savingLimits = false;
