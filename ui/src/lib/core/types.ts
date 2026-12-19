@@ -279,6 +279,87 @@ export interface ChatMessage {
   calls: ChatCall[];
   /** The user's answers to the assistant's questions (F-203). */
   answers: ChatAnswer[];
+  /** The plan card this message approved, and whether the user edited it first (F-204). */
+  approval: ChatApproval | null;
+  /** What Verify measured after this reply ended the build (AD-18). */
+  verdict: Verdict | null;
+}
+
+/** The user's approval of a plan card. */
+export interface ChatApproval {
+  /** The reply that proposed the plan. */
+  plan: number;
+  edited: boolean;
+}
+
+/** What a plan says it builds and how success is measured: `submit_plan`'s input (Appendix A). */
+export interface PlanInput {
+  summary?: string;
+  steps: string[];
+  assertions: PlanAssertion[];
+}
+
+/** One check the core measures in Verify (F-204, AD-18). The fields beyond `id`, `kind` and `part` depend on the kind. */
+export interface PlanAssertion {
+  id: string;
+  kind: 'size' | 'hole' | 'clearance' | 'checks_pass' | 'fits_target';
+  part?: string;
+  axis?: 'X' | 'Y' | 'Z';
+  /** hole: the feature that makes the holes. */
+  feature?: string;
+  /** hole: one hole of the feature. */
+  point?: string;
+  /** clearance: the face measured from, by its Appendix B name. */
+  ref?: string;
+  /** clearance: the face measured to. */
+  to?: string;
+  min_mm?: number;
+  max_mm?: number;
+  hole_kind?: string;
+  size?: string;
+}
+
+/**
+ * How one assertion stood when the core measured it. `pending`: it is
+ * measured once the build is done. `unchecked`: this version cannot check it.
+ */
+export type CheckStatus = 'passed' | 'failed' | 'pending' | 'unchecked';
+
+export interface PlanCheck {
+  /** The assertion's id. */
+  id: string;
+  status: CheckStatus;
+  measured_mm: number | null;
+  /** What was measured and wanted, or why it was not checked. */
+  detail: string | null;
+}
+
+/** What the core measured of a plan's assertions: not what the assistant said (AD-18). */
+export interface Verdict {
+  checks: PlanCheck[];
+}
+
+/**
+ * Where a plan card stands: it waits for approval, was set aside by another
+ * message, is being built, waits for the user's Accept or Reject, or ended.
+ */
+export type PlanState = 'proposed' | 'set_aside' | 'building' | 'review' | 'accepted' | 'rejected' | 'stopped';
+
+/** A plan card under the reply that proposed it (F-204). */
+export interface ChatPlan {
+  /** The reply that proposed it. */
+  reply: number;
+  state: PlanState;
+  /** The plan as the assistant submitted it. */
+  proposed: PlanInput;
+  /** The plan the user approved, with their edits: the one built and measured. */
+  approved: PlanInput | null;
+  /** The last Verify of the build. */
+  verdict: Verdict | null;
+  /** How many times Verify measured the build. */
+  rounds: number;
+  /** The reply the build ended with. */
+  ended: number | null;
 }
 
 /** A question the assistant asked, with the answer it proposes (F-203). */
@@ -315,6 +396,10 @@ export interface ChatView {
   turn: number | null;
   /** The assistant's questions, while they wait for answers (F-203). */
   questions: ChatQuestions | null;
+  /** The plan cards, oldest first (F-204). */
+  plans: ChatPlan[];
+  /** What the conversation waits for from the user. */
+  waiting: 'answers' | 'approval' | 'review' | null;
 }
 
 /** `agent:stream`: one piece of a reply. `seq` counts the turn's pieces from 0. */
@@ -416,6 +501,12 @@ export interface Commands {
   chat_send: { args: { text: string }; result: Applied };
   /** Answers the assistant's questions, one each in order; `null` takes the default. The turn plans from them (F-203). */
   chat_answer: { args: { answers: (string | null)[] }; result: Applied };
+  /** Approves the plan card of the reply `plan` and starts its build (F-204). `edited` is the user's version; the core checks it with `submit_plan`'s rules (`plan_invalid`). */
+  chat_approve: { args: { plan: number; edited: PlanInput | null }; result: Applied };
+  /** Accepts the build's change: it commits as one undo step named `label` (F-205). */
+  chat_accept: { args: { label: string }; result: Applied };
+  /** Rejects the build's change: nothing of it is kept (F-205). */
+  chat_reject: { args: NoArgs; result: Applied };
   /** Stops the reply under way; what it said stays (F-309). */
   chat_stop: { args: NoArgs; result: Applied };
   /** The core's own file picker for an image; `images` names its file filter. Nothing changes when the user cancels. */
@@ -447,6 +538,9 @@ export type ChangeCommand =
   | 'selection_clear'
   | 'chat_send'
   | 'chat_answer'
+  | 'chat_approve'
+  | 'chat_accept'
+  | 'chat_reject'
   | 'chat_stop'
   | 'chat_attach_image'
   | 'chat_detach_image'

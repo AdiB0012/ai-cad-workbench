@@ -4,7 +4,7 @@ Dec 19, 2026
 
 ## Document information
 
-**Version.** 0.5, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.6, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,16 @@ Dec 19, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.6
+
+Version 0.6 lets a plan name what its own steps will make, and says how Verify measures it (ACW-37, F-204, AD-18).
+
+| Area | Change |
+| --- | --- |
+| 2.3 Phases and risk | Act offers neither `ask_questions` nor `submit_plan`: the user approved the plan, and Act builds it. |
+| 2.8 Plans and Verify | New: a plan's names resolve in Verify, after the build. Each assertion kind takes its own fields. A hole names its feature; a clearance names two faces. |
+| `submit_plan@1` | Assertions take `feature`, `point` and `to`. The call fails only with `INVALID_INPUT`, since it resolves no name. |
 
 ### Changes in version 0.5
 
@@ -100,7 +110,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 
 ### 2.3 Phases and risk
 
-- **By phase.** Clarify offers only `read` tools, `ask_questions` and `submit_plan` among them. Plan offers the same tools but `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act adds the `propose` and `io` tools (architecture, "Agent phases").
+- **By phase.** Clarify offers only `read` tools, `ask_questions` and `submit_plan` among them. Plan offers the same tools but `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act adds the `propose` and `io` tools, and offers neither `ask_questions` nor `submit_plan`: the user approved the plan, so Act builds it (F-204; architecture, "Agent phases").
 - **`confirm`** tools wait for the user's click.
 - **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904). `start_print` (R2) stays out of reach (F-810).
 - **After outside text.** Once a turn has read text from outside, every `io` tool and every settings change needs a click. The tool gate enforces this, not the catalogue (NF-12).
@@ -143,6 +153,20 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **`create_part`** adds a part with no body and no feature. Its first feature declares its body. A part that exists already refuses the call. A part gets its own manufacturing target from `set_target`, as every part does (F-800). `create_part` is `safe` and `set_target` is `confirm`, so a new part cannot change a target without the user's click.
 - **`add_boolean`** never makes a body, so its `operation` has no `new`, and its `tool` is another body than the one it changes. It names no faces, so `faces_made` is empty.
 - **`add_loft`** lists each profile once. Each profile is one loop without holes; the rebuild refuses others. **`add_sweep`** takes another sketch as its path than its profile. A path is open lines and arcs, so a path with a circle is `INVALID_INPUT`.
+
+### 2.8 Plans and Verify
+
+`submit_plan` gives the core the plan card. Verify measures its assertions after the build, so the model never marks its own work as done (F-204, AD-18).
+
+- **Names resolve later.** An assertion may name a part, a feature and faces that the plan's own steps will make. The call checks only their form, so it fails only with `INVALID_INPUT`. Verify resolves them after the build. A name the build did not make fails its check, and the check says which name.
+- **Each kind takes its own fields.** Every kind names its `part`. A field that belongs to another kind is `INVALID_INPUT` at that field.
+  - `size` takes `axis`, `min_mm` and `max_mm`. The part's bounding box along the axis lies within them.
+  - `hole` takes `feature` and at least one of `hole_kind`, `size`, `min_mm` and `max_mm`, and may take `point`. The feature is an `add_hole` feature, or an `add_extrude` that cuts the circles of its profile. Every hole of the feature, or its hole at `point`, is built, of the kind and size given, with its diameter within the bounds. A cut of circles makes `plain` holes without a size.
+  - `clearance` takes `ref`, `to` and `min_mm`, and may take `max_mm`. The shortest distance between the two faces lies within them. Faces are named as Appendix B, 5.1 names them, or by an alias.
+  - `checks_pass` and `fits_target` take nothing more. This version has no print checks (F-504) and no manufacturing targets (F-800), so Verify reports them as not checked.
+- **After each step** of Act, the core checks the assertions about the parts the call changed, from the rebuild the gate kept, and adds the result to the call's result. Sizes, and whether a hole is built and of what kind and size, are checked then. Diameters and distances need the kernel, so they wait for Verify.
+- **Verify** runs when a reply of Act makes no call. It measures every assertion on the staged workspace, with the kernel. A bound holds within 1e-6 mm. The model gets the verdict and cannot overrule it. A failed check sends the model back to fix the build, up to 3 rounds in all. Then the change waits for the user's decision (F-205).
+- **Done** means every check passed. A check that could not be measured, or that this version does not check, keeps the work from counting as done.
 
 ## 3. Catalogue
 
@@ -216,7 +240,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `ask_questions@1` | yes | read | safe | Clarify phase: at most 3 focused questions, each with a proposed default. The turn ends and waits for the user (F-203). | F-203 |
-| `submit_plan@1` | yes | read | safe | Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval. | F-204 |
+| `submit_plan@1` | yes | read | safe | Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). Assertions may name parts, features and faces the plan's steps will make: they resolve in Verify, after the build. The turn waits for the user's approval. | F-204 |
 | `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100 |
 | `set_target@1` |  | propose | confirm | Change the project's or a part's manufacturing target; every check runs again and the app lists what changed. | F-800, F-805 |
 | `record_print@1` |  | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |

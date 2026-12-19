@@ -266,10 +266,14 @@ fn plan_and_clarify_offer_only_read_tools() {
     ];
     assert_eq!(ids(&Context::agent(Phase::Clarify)), read);
     assert_eq!(ids(&Context::agent(Phase::Plan)), read[1..]);
-    // Act adds the propose and io tools: every tool of the catalogue.
+    // Act adds the propose and io tools, and builds the approved plan
+    // without asking or planning again (F-204): every other tool.
     let all = registry.entries().count();
     assert_eq!(all, 26);
-    assert_eq!(ids(&Context::agent(Phase::Act)).len(), all);
+    let act = ids(&Context::agent(Phase::Act));
+    assert_eq!(act.len(), all - 2);
+    assert!(!act.contains(&"ask_questions@1".to_string()));
+    assert!(!act.contains(&"submit_plan@1".to_string()));
     let err = error_of(registry.check(&Context::agent(Phase::Plan), "add_extrude", &extrude()));
     assert_eq!(err.code, ErrorCode::Denied);
     assert_eq!(err.tool.as_deref(), Some("add_extrude@1"));

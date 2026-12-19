@@ -3,7 +3,9 @@
 //! conversation (AD-01): the window sends a message, and gets the
 //! conversation back in a patch and each piece of the reply as an event.
 
-use acw_agent::{Attached, Called, Conversation, Entry, Question, Ran, State};
+use acw_agent::{
+    Attached, Called, Conversation, Entry, Plan, PlanState, Question, Ran, State, Verdict, Waiting,
+};
 use acw_gateway::Role;
 use serde::Serialize;
 use serde_json::Value;
@@ -28,6 +30,35 @@ pub struct ChatView {
     /// The model's questions, while they wait for the user's answers
     /// (F-203).
     pub questions: Option<QuestionsView>,
+    /// The plan cards, oldest first, each under the reply that proposed
+    /// it (F-204).
+    pub plans: Vec<PlanView>,
+    /// What the conversation waits for from the user: `answers`,
+    /// `approval` or `review`.
+    pub waiting: Option<&'static str>,
+}
+
+/// A plan card: the model's plan, the user's edit of it, and what came of
+/// its build (F-204).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PlanView {
+    /// The reply that proposed it.
+    pub reply: u64,
+    /// `proposed`, `set_aside`, `building`, `review`, `accepted`,
+    /// `rejected` or `stopped`.
+    pub state: &'static str,
+    /// The plan as the model submitted it: `submit_plan`'s input.
+    pub proposed: Value,
+    /// The plan the user approved, with their edits: the one built and
+    /// measured.
+    pub approved: Option<Value>,
+    /// The last Verify of the build: what the core measured, not what the
+    /// model said (AD-18).
+    pub verdict: Option<Verdict>,
+    /// How many times Verify measured the build.
+    pub rounds: usize,
+    /// The reply the build ended with.
+    pub ended: Option<u64>,
 }
 
 /// The questions a reply asked.
@@ -76,6 +107,19 @@ pub struct MessageView {
     pub calls: Vec<CallView>,
     /// The user's answers to the model's questions (F-203).
     pub answers: Vec<AnswerView>,
+    /// The plan card this message approved, and whether the user edited
+    /// it first (F-204).
+    pub approval: Option<ApprovalView>,
+    /// What Verify measured after this reply ended the build (AD-18).
+    pub verdict: Option<Verdict>,
+}
+
+/// The user's approval of a plan card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ApprovalView {
+    /// The reply that proposed the plan.
+    pub plan: u64,
+    pub edited: bool,
 }
 
 /// A tool call of a reply, and what came of it.
@@ -145,6 +189,34 @@ pub fn view(chat: &Conversation, model: Option<&str>) -> ChatView {
             reply: q.reply,
             items: q.items.iter().map(question).collect(),
         }),
+        plans: chat.plans().iter().map(plan).collect(),
+        waiting: chat.waiting().map(|w| match w {
+            Waiting::Answers => "answers",
+            Waiting::Approval => "approval",
+            Waiting::Review => "review",
+        }),
+    }
+}
+
+fn plan(card: &Plan) -> PlanView {
+    // A plan is plain data; it serialises.
+    let json = |p| serde_json::to_value(p).unwrap_or_default();
+    PlanView {
+        reply: card.reply,
+        state: match card.state {
+            PlanState::Proposed => "proposed",
+            PlanState::SetAside => "set_aside",
+            PlanState::Building => "building",
+            PlanState::Review => "review",
+            PlanState::Accepted => "accepted",
+            PlanState::Rejected => "rejected",
+            PlanState::Stopped => "stopped",
+        },
+        proposed: json(&card.proposed),
+        approved: card.approved.as_ref().map(json),
+        verdict: card.verdict.clone(),
+        rounds: card.rounds,
+        ended: card.ended,
     }
 }
 
@@ -196,6 +268,11 @@ fn message(entry: &Entry) -> MessageView {
                 default: a.default,
             })
             .collect(),
+        approval: entry.approval.as_ref().map(|a| ApprovalView {
+            plan: a.plan,
+            edited: a.edited,
+        }),
+        verdict: entry.verdict.clone(),
     }
 }
 

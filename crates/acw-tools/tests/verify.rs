@@ -1,0 +1,529 @@
+//! ACW-37 (F-204, AD-18): Verify measures a plan's assertions on the staged
+//! model. A plan may name a part, a hole feature and faces that its own
+//! steps will make; they resolve only when Verify runs, after the build.
+
+// Test helpers sit outside #[test] functions, where clippy allows unwrap.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::{Arc, Mutex};
+
+use acw_core::{ChangeSet, ProjectState, Transactions};
+use acw_tools::tools::submit_plan::SubmitPlanInput;
+use acw_tools::verify::{Depth, Status, Verdict};
+use acw_tools::{
+    CommandPath, Context, CoreExecutor, Geometry, MemoryLog, Phase, Registry, Request, ToolError,
+};
+use serde_json::{Value, json};
+
+const AT: &str = "2026-12-19T10:00:00Z";
+
+/// A stand-in for the worker. The first extrude makes a body 10 × 10 mm
+/// and as thick as its distance, with `<id>.start` and `<id>.end`; an
+/// extrude that cuts makes `<id>.side[<circle>]` for each circle of its
+/// profile; a hole makes `<id>[<point>].wall` for each point. Its `query`
+/// measures a hole's radius from its circle or the hole's diameter, and
+/// the distance between two faces as the body's thickness. It keeps every
+/// query it was asked.
+#[derive(Clone, Default)]
+struct Kernel {
+    queries: Arc<Mutex<Vec<Value>>>,
+}
+
+impl Kernel {
+    fn thickness(request: &Value) -> Option<f64> {
+        request["features"]
+            .as_array()?
+            .iter()
+            .find(|f| f["type"] == "extrude" && f["operation"] == "new")?["distance_mm"]
+            .as_f64()
+    }
+
+    fn feature<'a>(request: &'a Value, id: &str) -> &'a Value {
+        request["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["id"] == id)
+            .unwrap()
+    }
+}
+
+impl Geometry for Kernel {
+    fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let mut names = serde_json::Map::new();
+        let mut made = Vec::new();
+        for feature in request["features"].as_array().unwrap() {
+            let id = feature["id"].as_str().unwrap();
+            let mut faces = Vec::new();
+            match feature["type"].as_str().unwrap() {
+                "extrude" if feature["operation"] == "cut" => {
+                    let profile = Self::feature(request, feature["profile"].as_str().unwrap());
+                    for entity in profile["entities"].as_array().unwrap() {
+                        if entity.get("circle").is_some() {
+                            faces.push(format!("{id}.side[{}]", entity["id"].as_str().unwrap()));
+                        }
+                    }
+                }
+                "extrude" => {
+                    faces.push(format!("{id}.start"));
+                    faces.push(format!("{id}.end"));
+                }
+                "hole" => {
+                    for point in feature["points"].as_array().unwrap() {
+                        faces.push(format!("{id}[{}].wall", point["id"].as_str().unwrap()));
+                    }
+                }
+                _ => {}
+            }
+            for face in &faces {
+                names.insert(face.clone(), json!(1));
+            }
+            made.push(json!({ "id": id, "faces_made": faces }));
+        }
+        let bodies = match Self::thickness(request) {
+            Some(t) => json!({ "main": { "volume_mm3": 100.0 * t, "names": names, "bbox_mm": {
+                "min": [0.0, 0.0, 0.0], "max": [10.0, 10.0, t], "size": [10.0, 10.0, t] } } }),
+            None => json!({}),
+        };
+        Ok(json!({ "part": request["part"], "bodies": bodies, "features": made, "references": [] }))
+    }
+
+    fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
+        self.queries
+            .lock()
+            .unwrap()
+            .push(request["measure"].clone());
+        let measure = &request["measure"];
+        let face = |n: usize| measure["refs"][n]["face"].as_str().unwrap().to_string();
+        match measure["what"].as_str().unwrap() {
+            "radius" => {
+                let wall = face(0);
+                let d = match wall.split_once(".side[") {
+                    // `<cut>.side[<circle>]`: the circle's diameter.
+                    Some((cut, circle)) => {
+                        let circle = circle.trim_end_matches(']');
+                        let profile = Self::feature(request, cut)["profile"].as_str().unwrap();
+                        let entities = Self::feature(request, profile)["entities"].clone();
+                        let entity = entities
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|e| e["id"] == circle)
+                            .unwrap()
+                            .clone();
+                        entity["circle"]["d_mm"].as_f64().unwrap()
+                    }
+                    None => {
+                        let hole = wall.split('[').next().unwrap();
+                        Self::feature(request, hole)["diameter_mm"]
+                            .as_f64()
+                            .unwrap()
+                    }
+                };
+                Ok(json!({ "radius_mm": d / 2.0 }))
+            }
+            "distance" => {
+                let known = |name: &str| name.ends_with(".start") || name.ends_with(".end");
+                for name in [face(0), face(1)] {
+                    if !known(&name) {
+                        return Err(ToolError::new(
+                            acw_tools::ErrorCode::RefNotFound,
+                            format!("no feature named the face {name:?}"),
+                        )
+                        .at_reference(name));
+                    }
+                }
+                Ok(json!({ "distance_mm": Self::thickness(request).unwrap() }))
+            }
+            other => panic!("no {other} expected"),
+        }
+    }
+}
+
+fn project(kernel: &Kernel) -> CommandPath {
+    CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(kernel.clone()),
+        Transactions::new(ProjectState::new(), 1),
+    )
+}
+
+fn request<'a>(tool: &'a str, input: &'a Value) -> Request<'a> {
+    Request {
+        tool,
+        input,
+        confirmation: None,
+        at: AT,
+    }
+}
+
+/// A plan for a plate that does not exist yet: 4 mm thick, two plain
+/// 3 mm holes, the top 4 mm from the bottom, and the print checks.
+fn plan() -> Value {
+    json!({
+        "summary": "A plate with two holes",
+        "steps": ["Create the part plate", "A 10 mm square, 4 mm thick", "Two 3 mm holes a and b"],
+        "assertions": [
+            { "id": "thick", "kind": "size", "part": "plate", "axis": "Z", "min_mm": 3.95, "max_mm": 4.05 },
+            { "id": "holes", "kind": "hole", "part": "plate", "feature": "holes", "hole_kind": "plain",
+              "min_mm": 2.9, "max_mm": 3.1 },
+            { "id": "hole_b", "kind": "hole", "part": "plate", "feature": "holes", "point": "b",
+              "hole_kind": "plain" },
+            { "id": "top", "kind": "clearance", "part": "plate", "ref": "base.end", "to": "base.start",
+              "min_mm": 3.9 },
+            { "id": "checks", "kind": "checks_pass", "part": "plate" }
+        ]
+    })
+}
+
+fn typed(plan: &Value) -> SubmitPlanInput {
+    serde_json::from_value(plan.clone()).unwrap()
+}
+
+/// Builds the plan's plate in an open turn, `t` mm thick, with holes of
+/// `d` mm at points a and b. This version's `add_hole` waits for the fit
+/// table (F-503), so the holes are cut from circles.
+fn build(path: &mut CommandPath, t: f64, d: f64) {
+    let agent = Context::agent(Phase::Act);
+    let mut log = MemoryLog::default();
+    let line = |e: &str, a: [f64; 2], b: [f64; 2]| json!({ "id": e, "line": { "from_mm": a, "to_mm": b } });
+    let calls = [
+        ("create_part", json!({ "part": "plate" })),
+        (
+            "add_sketch",
+            json!({ "part": "plate", "id": "outline", "intent": "The outline", "on": { "plane": "XY" },
+                "entities": [
+                    line("e_front", [0.0, 0.0], [10.0, 0.0]),
+                    line("e_right", [10.0, 0.0], [10.0, 10.0]),
+                    line("e_back", [10.0, 10.0], [0.0, 10.0]),
+                    line("e_left", [0.0, 10.0], [0.0, 0.0]),
+                ] }),
+        ),
+        (
+            "add_extrude",
+            json!({ "part": "plate", "id": "base", "intent": "The plate", "profile": "outline",
+                "distance_mm": t, "operation": "new" }),
+        ),
+        (
+            "add_sketch",
+            json!({ "part": "plate", "id": "circles", "intent": "The holes", "on": { "face": "base.end" },
+                "entities": [
+                    { "id": "a", "circle": { "centre_mm": [3, 3], "d_mm": d } },
+                    { "id": "b", "circle": { "centre_mm": [7, 7], "d_mm": d } },
+                ] }),
+        ),
+        (
+            "add_extrude",
+            json!({ "part": "plate", "id": "holes", "intent": "Two holes", "profile": "circles",
+                "distance_mm": t, "operation": "cut" }),
+        ),
+    ];
+    for (tool, input) in calls {
+        let done = path.call(&agent, request(tool, &input), &mut log);
+        assert!(done.ok, "{tool}: {done:?}");
+    }
+}
+
+fn statuses(verdict: &Verdict) -> Vec<(&str, Status)> {
+    verdict
+        .checks
+        .iter()
+        .map(|c| (c.id.as_str(), c.status))
+        .collect()
+}
+
+#[test]
+fn a_plan_may_name_what_its_steps_will_make() {
+    // The ACW-36 live check: the first plan of a part not built yet failed,
+    // because a hole assertion needed a face name. It names the feature.
+    let registry = Registry::new();
+    let checked = registry.check(&Context::agent(Phase::Plan), "submit_plan", &plan());
+    assert!(checked.is_ok(), "{:?}", checked.err());
+
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    let verdict = path.verify(&typed(&plan()), Depth::Full, None);
+    let none = Status::Failed;
+    assert_eq!(
+        statuses(&verdict),
+        [
+            ("thick", none),
+            ("holes", none),
+            ("hole_b", none),
+            ("top", none),
+            ("checks", Status::Unchecked),
+        ]
+    );
+    assert_eq!(
+        verdict.checks[0].detail.as_deref(),
+        Some("there is no part \"plate\"")
+    );
+    assert!(verdict.failed() && !verdict.passed());
+}
+
+#[test]
+fn verify_measures_the_staged_build_with_the_kernel() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    build(&mut path, 4.0, 3.0);
+
+    // After a step: what the kept rebuild shows, and nothing asked of the
+    // kernel. Only the assertions about the parts the step touched.
+    let quick = path.verify(&typed(&plan()), Depth::Quick, Some(&["plate".to_string()]));
+    assert_eq!(
+        statuses(&quick),
+        [
+            ("thick", Status::Passed),
+            ("holes", Status::Pending),
+            ("hole_b", Status::Passed),
+            ("top", Status::Pending),
+            ("checks", Status::Unchecked),
+        ]
+    );
+    assert_eq!(quick.checks[0].measured_mm, Some(4.0));
+    assert!(kernel.queries.lock().unwrap().is_empty());
+    let elsewhere = path.verify(&typed(&plan()), Depth::Quick, Some(&["lid".to_string()]));
+    assert!(elsewhere.checks.is_empty());
+
+    // Once the build is done: the kernel measures the diameter and the
+    // distance.
+    let full = path.verify(&typed(&plan()), Depth::Full, None);
+    assert_eq!(
+        statuses(&full),
+        [
+            ("thick", Status::Passed),
+            ("holes", Status::Passed),
+            ("hole_b", Status::Passed),
+            ("top", Status::Passed),
+            ("checks", Status::Unchecked),
+        ]
+    );
+    assert_eq!(full.checks[1].measured_mm, Some(3.0));
+    assert_eq!(full.checks[3].measured_mm, Some(4.0));
+    assert_eq!(
+        full.checks[4].detail.as_deref(),
+        Some("the print checks (F-504) do not run in this version")
+    );
+    // Not done while one check cannot run, though nothing failed.
+    assert!(!full.passed() && !full.failed());
+    assert_eq!(
+        *kernel.queries.lock().unwrap(),
+        [
+            json!({ "what": "radius", "refs": [{ "face": "holes.side[a]", "expect": "all" }] }),
+            json!({ "what": "distance", "refs": [
+                { "face": "base.end", "expect": "all" }, { "face": "base.start", "expect": "all" }
+            ] }),
+        ]
+    );
+
+    // Verify reads the staged workspace: the committed model has no plate.
+    assert!(path.transactions().state().part("plate").is_none());
+    path.reject(&agent, AT, &mut log).unwrap();
+    let after = path.verify(&typed(&plan()), Depth::Full, None);
+    assert_eq!(after.checks[0].status, Status::Failed);
+}
+
+#[test]
+fn a_check_that_fails_says_what_was_measured_and_wanted() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    // 5 mm thick, with 3.5 mm holes.
+    build(&mut path, 5.0, 3.5);
+
+    let wrong = json!({
+        "steps": ["Plate"],
+        "assertions": [
+            { "id": "thick", "kind": "size", "part": "plate", "axis": "Z", "min_mm": 3.95, "max_mm": 4.05 },
+            { "id": "wide", "kind": "size", "part": "plate", "axis": "X", "max_mm": 10 },
+            { "id": "holes", "kind": "hole", "part": "plate", "feature": "holes", "max_mm": 3.1 },
+            { "id": "inserts", "kind": "hole", "part": "plate", "feature": "holes", "hole_kind": "heat_insert" },
+            { "id": "sized", "kind": "hole", "part": "plate", "feature": "holes", "size": "M3" },
+            { "id": "c", "kind": "hole", "part": "plate", "feature": "holes", "point": "c", "max_mm": 4 },
+            { "id": "not_hole", "kind": "hole", "part": "plate", "feature": "base", "max_mm": 4 },
+            { "id": "missing", "kind": "hole", "part": "plate", "feature": "vents", "max_mm": 4 },
+            { "id": "gap", "kind": "clearance", "part": "plate", "ref": "base.end", "to": "base.start",
+              "min_mm": 6 },
+            { "id": "guess", "kind": "clearance", "part": "plate", "ref": "holes.wall", "to": "base.start",
+              "min_mm": 1 },
+            { "id": "fits", "kind": "fits_target", "part": "plate" }
+        ]
+    });
+    let registry = Registry::new();
+    assert!(
+        registry
+            .check(&Context::agent(Phase::Plan), "submit_plan", &wrong)
+            .is_ok()
+    );
+    let verdict = path.verify(&typed(&wrong), Depth::Full, None);
+    let detail = |id: &str| {
+        let check = verdict.checks.iter().find(|c| c.id == id).unwrap();
+        (check.status, check.detail.clone().unwrap_or_default())
+    };
+    assert_eq!(
+        detail("thick"),
+        (
+            Status::Failed,
+            "its extent along Z is 5 mm; the plan wants 3.95 to 4.05 mm".into()
+        )
+    );
+    // A bound met exactly holds.
+    assert_eq!(detail("wide").0, Status::Passed);
+    assert_eq!(
+        detail("holes"),
+        (
+            Status::Failed,
+            "the diameter of holes.side[a] is 3.5 mm; the plan wants at most 3.1 mm".into()
+        )
+    );
+    assert_eq!(
+        detail("inserts"),
+        (
+            Status::Failed,
+            "feature \"holes\" makes plain holes, and the plan says heat_insert".into()
+        )
+    );
+    assert_eq!(
+        detail("sized"),
+        (
+            Status::Failed,
+            "feature \"holes\" has size none, and the plan says M3".into()
+        )
+    );
+    assert_eq!(
+        detail("c"),
+        (
+            Status::Failed,
+            "feature \"holes\" made no hole at point \"c\"".into()
+        )
+    );
+    assert_eq!(
+        detail("not_hole"),
+        (
+            Status::Failed,
+            "feature \"base\" is of type extrude and makes no holes: a hole is an add_hole \
+             feature, or an extrude that cuts circles"
+                .into()
+        )
+    );
+    assert_eq!(
+        detail("missing"),
+        (
+            Status::Failed,
+            "part \"plate\" has no feature \"vents\"".into()
+        )
+    );
+    assert_eq!(
+        detail("gap"),
+        (
+            Status::Failed,
+            "the distance from base.end to base.start is 5 mm; the plan wants at least 6 mm".into()
+        )
+    );
+    // A face name the build did not make fails, with the kernel's reason.
+    let (status, why) = detail("guess");
+    assert_eq!(status, Status::Failed);
+    assert!(why.contains("holes.wall"), "{why}");
+    assert_eq!(
+        detail("fits"),
+        (
+            Status::Unchecked,
+            "parts have no manufacturing target (F-800) in this version".into()
+        )
+    );
+    assert_eq!(verdict.checks[0].measured_mm, Some(5.0));
+}
+
+#[test]
+fn a_hole_feature_is_checked_by_its_points_kind_and_size() {
+    // A part as a project file holds it, with a plain hole feature: the
+    // kind add_hole makes once the fit table comes (F-503).
+    let mut state = ProjectState::new();
+    let plate = json!({ "schema_version": 1, "part": "plate", "bodies": ["main"], "features": [
+        { "type": "sketch", "id": "outline", "intent": "feature.plate.outline", "on": { "plane": "XY" },
+          "entities": [
+            { "id": "e_front", "line": { "from": ["0 mm", "0 mm"], "to": ["10 mm", "0 mm"] } },
+            { "id": "e_right", "line": { "from": ["10 mm", "0 mm"], "to": ["10 mm", "10 mm"] } },
+            { "id": "e_back", "line": { "from": ["10 mm", "10 mm"], "to": ["0 mm", "10 mm"] } },
+            { "id": "e_left", "line": { "from": ["0 mm", "10 mm"], "to": ["0 mm", "0 mm"] } }
+          ] },
+        { "type": "extrude", "id": "base", "intent": "feature.plate.base", "profile": "outline",
+          "distance": "4 mm", "operation": "new" },
+        { "type": "hole", "id": "inserts", "intent": "feature.plate.inserts", "on": { "face": "base.end" },
+          "at": [{ "id": "a", "at": ["3 mm", "3 mm"] }, { "id": "b", "at": ["7 mm", "7 mm"] }],
+          "kind": "plain", "diameter": "3 mm" }
+    ] });
+    state
+        .apply(&ChangeSet::default().set_part("plate", plate))
+        .unwrap();
+    let kernel = Kernel::default();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(kernel.clone()),
+        Transactions::new(state, 1),
+    );
+    let plan = json!({ "steps": ["Plate"], "assertions": [
+        { "id": "all", "kind": "hole", "part": "plate", "feature": "inserts", "hole_kind": "plain",
+          "min_mm": 2.95, "max_mm": 3.05 },
+        { "id": "b", "kind": "hole", "part": "plate", "feature": "inserts", "point": "b", "max_mm": 3.05 },
+        { "id": "c", "kind": "hole", "part": "plate", "feature": "inserts", "point": "c", "hole_kind": "plain" },
+        { "id": "m3", "kind": "hole", "part": "plate", "feature": "inserts", "size": "M3" }
+    ] });
+    let verdict = path.verify(&typed(&plan), Depth::Full, None);
+    assert_eq!(
+        statuses(&verdict),
+        [
+            ("all", Status::Passed),
+            ("b", Status::Passed),
+            ("c", Status::Failed),
+            ("m3", Status::Failed),
+        ]
+    );
+    assert_eq!(verdict.checks[0].measured_mm, Some(3.0));
+    assert_eq!(
+        *kernel.queries.lock().unwrap(),
+        [
+            json!({ "what": "radius", "refs": [{ "face": "inserts[a].wall", "expect": "all" }] }),
+            json!({ "what": "radius", "refs": [{ "face": "inserts[b].wall", "expect": "all" }] }),
+        ]
+    );
+    assert_eq!(
+        verdict.checks[2].detail.as_deref(),
+        Some("feature \"inserts\" made no hole at point \"c\"")
+    );
+}
+
+#[test]
+fn a_clearance_may_name_a_face_by_its_alias() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    build(&mut path, 4.0, 3.0);
+    let alias = json!({ "part": "plate", "alias": "top", "face": "base.end" });
+    let done = path.call(&agent, request("set_alias", &alias), &mut log);
+    assert!(done.ok, "{done:?}");
+
+    let plan = json!({
+        "steps": ["A plate 4 mm thick"],
+        "assertions": [{ "id": "gap", "kind": "clearance", "part": "plate", "ref": "top",
+                         "to": "base.start", "min_mm": 3.9 }]
+    });
+    let verdict = path.verify(&typed(&plan), Depth::Full, None);
+    assert_eq!(statuses(&verdict), [("gap", Status::Passed)]);
+    // The worker knows face names only: the core follows the alias.
+    assert_eq!(
+        kernel.queries.lock().unwrap().last(),
+        Some(&json!({ "what": "distance", "refs": [
+            { "face": "base.end", "expect": "all" }, { "face": "base.start", "expect": "all" }
+        ] }))
+    );
+}

@@ -347,6 +347,46 @@ impl Gate {
         Ok(outcome)
     }
 
+    /// The rebuild of `part` in `state`: kept from earlier, or made now.
+    /// `None` when `state` has no such part. Verify reads its measurements
+    /// (F-204, AD-18).
+    pub fn rebuilt(
+        &mut self,
+        state: &ProjectState,
+        part: &str,
+    ) -> Result<Option<Value>, ToolError> {
+        match Self::request(state, part, &state.params().evaluate()) {
+            Request::Made(request) => self.rebuild(&request).map(Some),
+            Request::Absent => Ok(None),
+            Request::Refused(err) => Err(err),
+        }
+    }
+
+    /// A query of the worker on `part` of `state`, with `measure` as the
+    /// worker's `query` takes it, such as `{"what": "radius", "refs": [...]}`
+    /// (F-109). Verify measures with it (F-204, AD-18).
+    pub fn query(
+        &mut self,
+        state: &ProjectState,
+        part: &str,
+        measure: Value,
+    ) -> Result<Value, ToolError> {
+        let mut request = match Self::request(state, part, &state.params().evaluate()) {
+            Request::Made(request) => request,
+            Request::Absent => {
+                return Err(ToolError::invalid(
+                    "part",
+                    format!("there is no part {part:?}"),
+                ));
+            }
+            Request::Refused(err) => return Err(err),
+        };
+        if let Some(fields) = request.as_object_mut() {
+            fields.insert("measure".into(), measure);
+        }
+        self.geometry.query(&request)
+    }
+
     /// `find_faces@1` on the worker, on `input`'s part of `state` (F-106).
     /// The worker lists every face name of the part with what its faces
     /// are; the core keeps the names that match every filter the call
@@ -539,7 +579,7 @@ fn names_of(result: &Value, feature: &str) -> Vec<String> {
 
 /// Every name the features of a rebuild result made, in the worker's
 /// order of features, each once.
-fn all_names(result: &Value) -> Vec<String> {
+pub(crate) fn all_names(result: &Value) -> Vec<String> {
     let mut seen = std::collections::BTreeSet::new();
     result
         .get("features")
@@ -557,7 +597,7 @@ fn all_names(result: &Value) -> Vec<String> {
 /// A part's volume and box from a rebuild result: the volumes of its
 /// bodies added up, and the box around them all. `None` when the result
 /// holds no body, or a body without its measurements.
-fn part_size(result: &Value) -> Option<(f64, Value)> {
+pub(crate) fn part_size(result: &Value) -> Option<(f64, Value)> {
     let bodies = result.get("bodies")?.as_object()?;
     let mut volume = 0.0;
     let mut corners: Option<([f64; 3], [f64; 3])> = None;

@@ -5,7 +5,9 @@
   // beside the send button switches the model and where it runs (F-300,
   // F-313). Messages show as text, never as HTML (F-810). The assistant's
   // questions wait in a card under the reply that asked them, each with its
-  // proposed answer (F-203).
+  // proposed answer (F-203). A plan waits in a card under the reply that
+  // submitted it; once it is built and checked, its change waits there for
+  // the user's Accept or Reject, and the composer is locked (F-204, F-205).
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { ChatCall, ChatImage, ChatMessage } from '../lib/core';
@@ -15,6 +17,7 @@
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
   import ModelMenu from './ModelMenu.svelte';
+  import PlanCard from './PlanCard.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
@@ -33,6 +36,31 @@
   const open = $derived(core.project !== null);
   const replying = $derived(chat.turn !== null);
   const questions = $derived(chat.questions);
+  /** The build's change waits for the user's decision: no message until then. */
+  const locked = $derived(chat.waiting === 'review');
+  let deciding = $state(false);
+
+  /** The longest history label made from a plan's summary. */
+  const LABEL_CHARS = 80;
+
+  /** The history label of the build's change: the plan's summary, in short (F-205). */
+  function buildLabel(): string {
+    const plan = chat.plans.find((p) => p.state === 'review');
+    const summary = (plan?.approved ?? plan?.proposed)?.summary?.trim() ?? '';
+    if (summary === '') return t('plan.acceptLabelPlain');
+    const short = summary.length > LABEL_CHARS ? `${summary.slice(0, LABEL_CHARS - 1)}…` : summary;
+    return t('plan.acceptLabel', { summary: short });
+  }
+
+  /** Accepts or rejects the build's change (F-204, F-205). */
+  async function decide(accept: boolean): Promise<void> {
+    deciding = true;
+    try {
+      if (await (accept ? core.acceptBuild(buildLabel()) : core.rejectBuild())) following = true;
+    } finally {
+      deciding = false;
+    }
+  }
   /** The reply whose questions the card shows. Every chat patch brings a new slice, so the card goes by this. */
   const asking = $derived(questions?.reply ?? null);
 
@@ -85,6 +113,7 @@
           open &&
           chat.model !== null &&
           !replying &&
+          !locked &&
           !sending &&
           (text.trim() !== '' || chat.draft.length > 0),
         run: () => void send(),
@@ -102,6 +131,20 @@
         title: () => 'chat.answerDefaultsTitle',
         enabled: () => questions !== null && chat.model !== null && !replying && !answering,
         run: () => void answer(true),
+      }),
+      actions.register({
+        id: 'chat.accept',
+        label: () => 'chat.accept',
+        title: () => 'chat.acceptTitle',
+        enabled: () => locked && !deciding,
+        run: () => void decide(true),
+      }),
+      actions.register({
+        id: 'chat.reject',
+        label: () => 'chat.reject',
+        title: () => 'chat.rejectTitle',
+        enabled: () => locked && !deciding,
+        run: () => void decide(false),
       }),
       actions.register({
         id: 'chat.stop',
@@ -206,6 +249,9 @@
             {/each}
           </dl>
         {/if}
+        {#if message.approval}
+          <p class="text">{t(message.approval.edited ? 'chat.approvedEdited' : 'chat.approved')}</p>
+        {/if}
         {#if message.state === 'streaming'}
           <p class="text" aria-busy="true">{core.textOf(message)}<span class="caret" aria-hidden="true"></span></p>
         {:else if message.text !== ''}
@@ -224,6 +270,17 @@
             {/each}
           </ul>
         {/if}
+        {#if message.verdict}
+          <p class="note verdict">
+            {t('chat.verdict', {
+              held: String(message.verdict.checks.filter((c) => c.status === 'passed').length),
+              all: String(message.verdict.checks.length),
+            })}
+          </p>
+        {/if}
+        {#each chat.plans.filter((p) => p.reply === message.id) as plan (plan.reply)}
+          <PlanCard {plan} onstart={() => (following = true)} />
+        {/each}
         {#if questions && questions.reply === message.id}
           <div class="questions" role="group" aria-label={t('chat.questions')}>
             <p class="note">{t('chat.questionsHint')}</p>
@@ -300,13 +357,21 @@
         {/each}
       </div>
     {/if}
+    {#if locked}
+      <!-- F-205: the change waits for the user; the card above offers the same. -->
+      <div class="locked" role="group" aria-label={t('plan.decision')}>
+        <p class="note">{t('plan.locked')}</p>
+        <ActionButton id="chat.reject" variant="text" />
+        <ActionButton id="chat.accept" variant="text" />
+      </div>
+    {/if}
     <textarea
       bind:this={box}
       bind:value={text}
       rows="3"
       placeholder={t('chat.placeholder')}
       aria-label={t('chat.message')}
-      disabled={!open || chat.model === null}
+      disabled={!open || chat.model === null || locked}
       {onkeydown}
     ></textarea>
     <div class="row">
@@ -537,6 +602,14 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+  }
+  .locked {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .locked .note {
+    flex: 1;
   }
   .attached {
     display: flex;

@@ -24,13 +24,15 @@ use crate::models::ModelsView;
 use crate::privacy::PrivacyView;
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, ProviderKind};
-use acw_agent::{AgentError, Conversation, Finished, Outcome};
+use acw_agent::{
+    AgentError, Conversation, Depth, Finished, Host, Outcome, PlanInput, Verdict, Waiting,
+};
 use acw_gateway::{ChatRequest, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_tools::spec::Effect;
 use acw_tools::{
-    Actor, CommandPath, Context, CoreExecutor, Envelope, FileActionLog, Geometry, NoWorker,
-    Registry, Request, Shown, Sinks, ToolError, Warning,
+    ActionLog, Actor, CommandPath, Context, CoreExecutor, Envelope, FileActionLog, Geometry,
+    NoWorker, Registry, Request, Shown, Sinks, ToolError, Warning,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -1033,6 +1035,79 @@ impl Workbench {
         self.chat_start(at, false, |chat, selection| chat.answer(answers, selection))
     }
 
+    /// Approves the plan card of the reply `plan`, with the current
+    /// selection, and starts its build in Act (F-204). `edited` is the
+    /// user's version of the plan, from the card's fields: it must pass
+    /// `submit_plan`'s input rules, as the model's plan did, or nothing
+    /// starts (`plan_invalid`).
+    pub fn chat_approve(
+        &mut self,
+        plan: u64,
+        edited: Option<&Value>,
+        at: &str,
+    ) -> Result<ChatTurn, Failure> {
+        let edited = match edited {
+            None => None,
+            Some(input) => Some(self.edited_plan(input)?),
+        };
+        self.chat_start(at, false, |chat, selection| {
+            chat.approve(plan, edited, selection)
+        })
+    }
+
+    /// The user's edit of a plan, checked by the registry against
+    /// `submit_plan`'s schema and rules, as a model's call is.
+    fn edited_plan(&mut self, input: &Value) -> Result<PlanInput, Failure> {
+        let open = self.open_mut()?;
+        let invalid = |detail: String| Failure::new("plan_invalid", detail);
+        open.path
+            .registry()
+            .check(
+                &Context::agent(acw_agent::Phase::Plan),
+                "submit_plan",
+                input,
+            )
+            .map_err(|err| invalid(err.to_string()))?;
+        serde_json::from_value(input.clone()).map_err(|err| invalid(err.to_string()))
+    }
+
+    /// The user accepts the change the assistant's build left in the
+    /// staged workspace: it commits as one undo step named `label`, in the
+    /// UI's language (F-204, F-205).
+    pub fn chat_accept(&mut self, label: &str, at: &str) -> Result<(), Failure> {
+        self.decided(|chat| chat.accept())?;
+        let Open { session, path, log } = self.open_mut()?;
+        let mut sinks = Sinks {
+            journal: session.journal(),
+            log,
+        };
+        path.accept(&Context::user(), label, at, &mut sinks)
+            .map_err(|err| Failure::new("refused", err.to_string()))?;
+        Ok(())
+    }
+
+    /// The user rejects the change the assistant's build left in the
+    /// staged workspace: nothing of it is kept (F-204, F-205).
+    pub fn chat_reject(&mut self, at: &str) -> Result<(), Failure> {
+        self.decided(|chat| chat.reject())?;
+        let Open { path, log, .. } = self.open_mut()?;
+        path.reject(&Context::user(), at, log)
+            .map_err(|err| Failure::new("refused", err.to_string()))
+    }
+
+    /// Records the user's decision on the build's change in the
+    /// conversation, once a change waits for one.
+    fn decided(
+        &mut self,
+        decide: impl FnOnce(&mut Conversation) -> Result<(), AgentError>,
+    ) -> Result<(), Failure> {
+        self.open_mut()?;
+        if self.chat.waiting() != Some(Waiting::Review) {
+            return Err(agent_failure(AgentError::NoReview));
+        }
+        decide(&mut self.chat).map_err(agent_failure)
+    }
+
     /// Starts a turn with the user's message that `start` adds, in the
     /// staged workspace. `images` says whether the message carries images.
     fn chat_start(
@@ -1051,6 +1126,11 @@ impl Workbench {
             .ok_or_else(|| Failure::new("no_model", "no model is connected"))?;
         if self.chat.turn().is_some() {
             return Err(agent_failure(AgentError::TurnRunning));
+        }
+        // The build's change holds the workspace until the user decides
+        // (F-204, F-205).
+        if self.chat.waiting() == Some(Waiting::Review) {
+            return Err(agent_failure(AgentError::ReviewWaiting));
         }
         let selection = self.selection.iter().map(to_agent).collect();
         let Phase::Open(open) = &mut self.phase else {
@@ -1079,9 +1159,13 @@ impl Workbench {
     /// Ends the reply `turn` with what it said. The tool calls it made run
     /// here, one after another, in the turn's workspace and under the
     /// agent's context, so the phase gate and the action log hold for them
-    /// as for every call (F-202, F-902). Answers the next reply to stream,
-    /// while the turn goes on. A turn that ends closes its workspace:
-    /// Clarify and Plan stage nothing (F-203, F-204).
+    /// as for every call (F-202, F-902). In Act, the plan is measured on
+    /// the workspace (F-204, AD-18). Answers the next reply to stream,
+    /// while the turn goes on.
+    ///
+    /// A turn that ends closes its workspace, unless its build waits for
+    /// the user's Accept or Reject: Clarify and Plan stage nothing, and a
+    /// build that ended before Verify keeps nothing (F-203, F-204).
     pub fn chat_finish(
         &mut self,
         turn: u64,
@@ -1095,30 +1179,12 @@ impl Workbench {
             return None;
         };
         let Open { path, log, .. } = &mut **open;
-        let run = |ctx: &Context, call: &ToolCall| {
-            let request = Request {
-                tool: &call.name,
-                input: &call.input,
-                confirmation: None,
-                at,
-            };
-            let envelope = path.call(ctx, request, log);
-            // An envelope is plain data; should it ever not serialise, the
-            // model and the window still hear that the call failed.
-            serde_json::to_value(&envelope).unwrap_or_else(|err| {
-                serde_json::json!({
-                    "ok": false,
-                    "error": {
-                        "code": "DENIED",
-                        "message": format!("the result of {} could not be read: {err}", call.name),
-                    },
-                })
-            })
-        };
-        match self.chat.finish(turn, text, outcome, run) {
+        let mut host = TurnHost { path, log, at };
+        match self.chat.finish(turn, text, outcome, &mut host) {
             Finished::Next { id, request } => Some(NextReply { id, request }),
             Finished::Idle => {
-                if path.transactions().is_staging() {
+                let review = self.chat.waiting() == Some(Waiting::Review);
+                if !review && path.transactions().is_staging() {
                     let _ = path.reject(&ctx, at, log);
                 }
                 None
@@ -1401,6 +1467,41 @@ fn an_edit(path: &CommandPath, tool: &str) -> Result<(), Failure> {
 }
 
 /// A refusal of the conversation, as the window names it.
+/// What a turn's calls and plan checks run on: the open project's
+/// command path, in the turn's workspace (F-202, F-204).
+struct TurnHost<'a> {
+    path: &'a mut CommandPath,
+    log: &'a mut dyn ActionLog,
+    at: &'a str,
+}
+
+impl Host for TurnHost<'_> {
+    fn run(&mut self, ctx: &Context, call: &ToolCall) -> Value {
+        let request = Request {
+            tool: &call.name,
+            input: &call.input,
+            confirmation: None,
+            at: self.at,
+        };
+        let envelope = self.path.call(ctx, request, self.log);
+        // An envelope is plain data; should it ever not serialise, the
+        // model and the window still hear that the call failed.
+        serde_json::to_value(&envelope).unwrap_or_else(|err| {
+            serde_json::json!({
+                "ok": false,
+                "error": {
+                    "code": "DENIED",
+                    "message": format!("the result of {} could not be read: {err}", call.name),
+                },
+            })
+        })
+    }
+
+    fn verify(&mut self, plan: &PlanInput, depth: Depth, parts: Option<&[String]>) -> Verdict {
+        self.path.verify(plan, depth, parts)
+    }
+}
+
 fn agent_failure(err: acw_agent::AgentError) -> Failure {
     Failure::new(err.code(), err.to_string())
 }
