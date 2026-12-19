@@ -252,8 +252,9 @@ fn plan_and_clarify_offer_only_read_tools() {
     let registry = Registry::new();
     let ids =
         |ctx: &Context| -> Vec<String> { registry.offered(ctx).iter().map(|s| s.id()).collect() };
-    // Appendix A, 2.3: Clarify and Plan offer only read tools,
-    // ask_questions and submit_plan among them.
+    // Appendix A, 2.3: Clarify offers only read tools, ask_questions and
+    // submit_plan among them. Plan follows the answers and asks no more
+    // (F-203).
     let read = [
         "ask_questions@1",
         "check_printability@1",
@@ -263,8 +264,8 @@ fn plan_and_clarify_offer_only_read_tools() {
         "measure@1",
         "submit_plan@1",
     ];
-    assert_eq!(ids(&Context::agent(Phase::Plan)), read);
     assert_eq!(ids(&Context::agent(Phase::Clarify)), read);
+    assert_eq!(ids(&Context::agent(Phase::Plan)), read[1..]);
     // Act adds the propose and io tools: every tool of the catalogue.
     let all = registry.entries().count();
     assert_eq!(all, 26);

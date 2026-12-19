@@ -50,6 +50,32 @@ jobs:
           ACW_LIVE_ANTHROPIC_MODEL: ${{ vars.ACW_LIVE_ANTHROPIC_MODEL }}
         run: cargo test -p acw-gateway --test live --locked -- --ignored --exact anthropic_calls_a_tool_live
 
+  # The agent's turn loop in the app, against the real model: a request
+  # with missing dimensions asks, the defaults bring a plan, a complete
+  # request plans at once (F-203).
+  agent:
+    name: Agent with Anthropic
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # Linux packages Tauri needs to build the app (as in ci.yml).
+      TAURI_LINUX_PACKAGES: libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Linux packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $TAURI_LINUX_PACKAGES
+      - uses: Swatinem/rust-cache@v2
+      # The build runs without the key, so no build script can read it.
+      - name: Build the live check
+        run: cargo test -p acw-app --test live --locked --no-run
+      - name: Clarify and plan with Anthropic
+        env:
+          ACW_LIVE_ANTHROPIC_KEY: ${{ secrets.ACW_LIVE_ANTHROPIC_KEY }}
+          ACW_LIVE_ANTHROPIC_MODEL: ${{ vars.ACW_LIVE_ANTHROPIC_MODEL }}
+        run: cargo test -p acw-app --test live --locked -- --ignored --nocapture
+
   ollama:
     name: OpenAI-compatible (Ollama)
     runs-on: ubuntu-24.04

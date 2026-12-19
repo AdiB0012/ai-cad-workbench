@@ -2,6 +2,7 @@ import type {
   AppInfo,
   Applied,
   ChatCall,
+  ChatQuestion,
   ChatImage,
   ChatMessage,
   ConnectionView,
@@ -269,7 +270,9 @@ export interface MockReply {
   /**
    * The tool calls the reply ends with, as the core has run them. A reply
    * that ends `done` with calls goes on with the next scripted reply, as a
-   * turn goes on with its calls' results.
+   * turn goes on with its calls' results, unless an `ask_questions` or a
+   * `submit_plan` call is `ok`: then the turn ends, and its questions wait
+   * for answers (F-203).
    */
   calls?: ChatCall[];
 }
@@ -397,7 +400,7 @@ function emptySlices(): Slices {
     recovery: null,
     meshes: [],
     selection: [],
-    chat: { model: null, messages: [], draft: [], turn: null },
+    chat: { model: null, messages: [], draft: [], turn: null, questions: null },
     privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
     keys: { providers: KEY_PROVIDERS.map((provider) => ({ provider, saved: false })), error: null },
     models: defaultModels(),
@@ -544,7 +547,23 @@ export function createMockCore(
 
   /** A reply that streams. */
   function streaming(id: number): ChatMessage {
-    return { id, role: 'assistant', text: '', images: [], selection: [], state: 'streaming', error: null, calls: [] };
+    return {
+      id,
+      role: 'assistant',
+      text: '',
+      images: [],
+      selection: [],
+      state: 'streaming',
+      error: null,
+      calls: [],
+      answers: [],
+    };
+  }
+
+  /** The questions of an `ask_questions` call's input. */
+  function questionsOf(input: unknown): ChatQuestion[] {
+    const asked = (input as { questions?: { question: string; default: string; options?: string[] }[] }).questions;
+    return (asked ?? []).map((q) => ({ question: q.question, default: q.default, options: q.options ?? [] }));
   }
 
   /**
@@ -560,10 +579,14 @@ export function createMockCore(
     if (replying?.turn !== turn) return;
     const said = replying.said;
     dropReply();
-    const next = state === 'done' && calls.length > 0 ? chatIds++ : null;
+    const ran = (tool: string) => calls.find((c) => c.tool === tool && c.state === 'ok');
+    const asked = state === 'done' ? ran('ask_questions') : undefined;
+    const waits = asked !== undefined || (state === 'done' && ran('submit_plan') !== undefined);
+    const next = state === 'done' && calls.length > 0 && !waits ? chatIds++ : null;
     changeChat((chat) => ({
       ...chat,
       turn: next,
+      questions: asked ? { reply: turn, items: questionsOf(asked.input) } : null,
       messages: [
         ...chat.messages.map((m) => (m.id === turn ? { ...m, text: said, state, error, calls } : m)),
         ...(next === null ? [] : [streaming(next)]),
@@ -657,7 +680,7 @@ export function createMockCore(
       recovery: null,
       meshes: [],
       selection: [],
-      chat: { model, messages: [], draft: [], turn: null },
+      chat: { model, messages: [], draft: [], turn: null, questions: null },
       privacy: structuredClone(privacy),
       keys: structuredClone(keys),
       models: structuredClone(models),
@@ -789,10 +812,56 @@ export function createMockCore(
         state: 'done',
         error: null,
         calls: [],
+        answers: [],
       };
-      state.chat = { ...state.chat, messages: [...state.chat.messages, user, streaming(turn)], draft: [], turn };
+      state.chat = {
+        ...state.chat,
+        messages: [...state.chat.messages, user, streaming(turn)],
+        draft: [],
+        turn,
+        questions: null,
+      };
       const result = applied();
       streamReply(turn, scripts.shift() ?? { pieces: ['You said: ', said] });
+      return result;
+    },
+    chat_answer: ({ answers }) => {
+      if (!state.project) return fail('no_project', 'no project is open');
+      if (!model) return fail('no_model', 'no model is connected');
+      if (state.chat.turn !== null) return fail('turn_running', 'the assistant is still answering');
+      const questions = state.chat.questions;
+      if (!questions) return fail('no_questions', 'the assistant has asked no questions to answer');
+      if (answers.length !== questions.items.length) {
+        return fail(
+          'answers_mismatch',
+          `the assistant asked ${questions.items.length} questions, and ${answers.length} answers came`,
+        );
+      }
+      const id = chatIds++;
+      const turn = chatIds++;
+      const user: ChatMessage = {
+        id,
+        role: 'user',
+        text: '',
+        images: [],
+        selection: structuredClone(state.selection),
+        state: 'done',
+        error: null,
+        calls: [],
+        answers: questions.items.map((q, n) => {
+          const given = answers[n]?.trim() ?? '';
+          const answer = given === '' ? q.default : given;
+          return { question: q.question, answer, default: answer === q.default };
+        }),
+      };
+      state.chat = {
+        ...state.chat,
+        messages: [...state.chat.messages, user, streaming(turn)],
+        turn,
+        questions: null,
+      };
+      const result = applied();
+      streamReply(turn, scripts.shift() ?? { pieces: ['Planned with your answers.'] });
       return result;
     },
     chat_stop: () => {

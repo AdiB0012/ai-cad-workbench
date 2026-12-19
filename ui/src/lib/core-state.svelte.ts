@@ -64,7 +64,7 @@ export class CoreState {
    */
   selectedRefs = $state<Selected[]>([]);
   /** The assistant panel's conversation (F-200): the core's chat slice. */
-  chat = $state<ChatView>({ model: null, messages: [], draft: [], turn: null });
+  chat = $state<ChatView>({ model: null, messages: [], draft: [], turn: null, questions: null });
   /** Local-only mode and the connection log (F-304, NF-17): the core's privacy slice. */
   privacy = $state<PrivacyView>({ local_only: false, connections: [], dropped: 0, settings_error: null });
   /** Which providers have an API key in the OS keychain (F-306): the core's keys slice. */
@@ -380,6 +380,11 @@ export class CoreState {
   /** Sends a message to the assistant, with the attached images and the selection (F-200). */
   sendMessage(text: string): Promise<boolean> {
     return this.run('chat_send', { text });
+  }
+
+  /** Answers the assistant's questions, one each in order; `null` takes the default (F-203). */
+  answerQuestions(answers: (string | null)[]): Promise<boolean> {
+    return this.run('chat_answer', { answers });
   }
 
   /** Stops the reply under way; what it said stays (F-309). */

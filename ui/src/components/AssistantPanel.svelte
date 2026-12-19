@@ -2,7 +2,8 @@
   // The assistant panel (spec section 7; F-200, F-309): the conversation the
   // core keeps, the reply as it streams, and the box to write the next
   // message with its images and the current selection. Messages show as
-  // text, never as HTML (F-810).
+  // text, never as HTML (F-810). The assistant's questions wait in a card
+  // under the reply that asked them, each with its proposed answer (F-203).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { ChatCall, ChatImage, ChatMessage } from '../lib/core';
@@ -21,10 +22,37 @@
   let list = $state<HTMLElement>();
   /** Whether the list follows new text: until the user scrolls up. */
   let following = $state(true);
+  /** The answers typed into the questions card, one per question. */
+  let answers = $state<string[]>([]);
+  let answering = $state(false);
 
   const chat = $derived(core.chat);
   const open = $derived(core.project !== null);
   const replying = $derived(chat.turn !== null);
+  const questions = $derived(chat.questions);
+
+  // New questions start with blank answers.
+  $effect.pre(() => {
+    answers = (questions?.items ?? []).map(() => '');
+  });
+
+  /** Sends the card's answers; with `proposals`, every proposed one (F-203). */
+  async function answer(proposals: boolean): Promise<void> {
+    answering = true;
+    try {
+      const given = answers.map((a) => (proposals || a.trim() === '' ? null : a));
+      if (await core.answerQuestions(given)) following = true;
+    } finally {
+      answering = false;
+    }
+  }
+
+  function onanswerkey(event: KeyboardEvent): void {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      actions.run('chat.answer');
+    }
+  }
 
   async function send(): Promise<void> {
     const message = text;
@@ -53,6 +81,20 @@
           !sending &&
           (text.trim() !== '' || chat.draft.length > 0),
         run: () => void send(),
+      }),
+      actions.register({
+        id: 'chat.answer',
+        label: () => 'chat.answer',
+        title: () => 'chat.answerTitle',
+        enabled: () => questions !== null && chat.model !== null && !replying && !answering,
+        run: () => void answer(false),
+      }),
+      actions.register({
+        id: 'chat.answerDefaults',
+        label: () => 'chat.answerDefaults',
+        title: () => 'chat.answerDefaultsTitle',
+        enabled: () => questions !== null && chat.model !== null && !replying && !answering,
+        run: () => void answer(true),
       }),
       actions.register({
         id: 'chat.stop',
@@ -150,6 +192,16 @@
             {#each message.images as image (image.id)}<li class="chip"><Icon name="image" size={12} />{image.name}</li>{/each}
           </ul>
         {/if}
+        {#if message.answers.length > 0}
+          <dl class="answers" aria-label={t('chat.answers')}>
+            {#each message.answers as given, i (i)}
+              <dt>{given.question}</dt>
+              <dd>
+                {given.answer}{#if given.default}<span class="proposal">{t('chat.tookProposal')}</span>{/if}
+              </dd>
+            {/each}
+          </dl>
+        {/if}
         {#if message.state === 'streaming'}
           <p class="text" aria-busy="true">{core.textOf(message)}<span class="caret" aria-hidden="true"></span></p>
         {:else if message.text !== ''}
@@ -167,6 +219,46 @@
               </li>
             {/each}
           </ul>
+        {/if}
+        {#if questions && questions.reply === message.id}
+          <div class="questions" role="group" aria-label={t('chat.questions')}>
+            <p class="note">{t('chat.questionsHint')}</p>
+            <!-- The model wrote the questions and options: they show as text. -->
+            {#each questions.items as item, i (i)}
+              <div class="question">
+                <label for={`answer-${message.id}-${i}`}>{item.question}</label>
+                {#if item.options.length > 0}
+                  <div class="options" role="radiogroup" aria-label={t('chat.options')}>
+                    {#each item.options as option, j (j)}
+                      <label class="option">
+                        <input
+                          type="radio"
+                          name={`options-${message.id}-${i}`}
+                          value={option}
+                          checked={answers[i] === option}
+                          onchange={() => (answers[i] = option)}
+                        />
+                        {option}
+                      </label>
+                    {/each}
+                  </div>
+                {/if}
+                <input
+                  id={`answer-${message.id}-${i}`}
+                  type="text"
+                  bind:value={answers[i]}
+                  placeholder={item.default}
+                  onkeydown={onanswerkey}
+                />
+                <span class="proposed">{t('chat.proposed', { answer: item.default })}</span>
+              </div>
+            {/each}
+            <div class="row">
+              <span class="spacer"></span>
+              <ActionButton id="chat.answerDefaults" variant="text" />
+              <ActionButton id="chat.answer" variant="text" />
+            </div>
+          </div>
         {/if}
         {#if ending(message)}<p class="note">{ending(message)}</p>{/if}
         {#if message.state === 'failed' && message.error}
@@ -339,6 +431,72 @@
     flex-basis: 100%;
     padding-left: 18px;
     overflow-wrap: anywhere;
+  }
+  .answers {
+    margin: 0;
+    background: var(--accent-soft);
+    border-radius: 10px;
+    padding: 8px 10px;
+    display: grid;
+    gap: 2px;
+  }
+  .answers dt {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .answers dd {
+    margin: 0 0 4px;
+    overflow-wrap: anywhere;
+  }
+  .proposal {
+    margin-left: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .questions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .question {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .question > label {
+    overflow-wrap: anywhere;
+  }
+  .question input[type='text'] {
+    font: inherit;
+    color: inherit;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 8px;
+  }
+  .options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .option {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px 2px 4px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 12px;
+  }
+  .proposed {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .questions .row {
+    gap: 6px;
   }
   .start {
     color: var(--muted);

@@ -128,6 +128,8 @@ pub struct Entry {
     /// The reply's tool calls in the order the model made them, each with
     /// what came of it.
     pub calls: Vec<Called>,
+    /// The user's answers to the model's questions, in their order (F-203).
+    pub answers: Vec<Answer>,
 }
 
 impl Entry {
@@ -142,8 +144,36 @@ impl Entry {
             error: None,
             content: Vec::new(),
             calls: Vec::new(),
+            answers: Vec::new(),
         }
     }
+}
+
+/// A question the model asked with `ask_questions` (F-203).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    pub question: String,
+    /// The answer the model proposes.
+    pub default: String,
+    /// Answers to pick from, if the model named some.
+    pub options: Vec<String>,
+}
+
+/// The questions the last turn left for the user (F-203).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Questions {
+    /// The reply that asked them.
+    pub reply: u64,
+    pub items: Vec<Question>,
+}
+
+/// The user's answer to one question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub question: String,
+    pub answer: String,
+    /// The user took the model's default.
+    pub default: bool,
 }
 
 /// A tool call of a reply, and what came of it.
@@ -227,6 +257,13 @@ pub enum AgentError {
     NotAnImage,
     TooManyImages,
     NoSuchImage(u64),
+    /// No questions wait for answers.
+    NoQuestions,
+    /// The answers do not match the questions one to one.
+    AnswersMismatch {
+        questions: usize,
+        answers: usize,
+    },
 }
 
 impl AgentError {
@@ -239,6 +276,8 @@ impl AgentError {
             Self::NotAnImage => "not_an_image",
             Self::TooManyImages => "too_many_images",
             Self::NoSuchImage(_) => "no_image",
+            Self::NoQuestions => "no_questions",
+            Self::AnswersMismatch { .. } => "answers_mismatch",
         }
     }
 }
@@ -255,6 +294,11 @@ impl fmt::Display for AgentError {
             Self::NotAnImage => write!(f, "the file is not a PNG, JPEG, GIF or WebP image"),
             Self::TooManyImages => write!(f, "a message takes {MAX_IMAGES} images at most"),
             Self::NoSuchImage(id) => write!(f, "no image {id} is attached"),
+            Self::NoQuestions => write!(f, "the assistant has asked no questions to answer"),
+            Self::AnswersMismatch { questions, answers } => write!(
+                f,
+                "the assistant asked {questions} questions, and {answers} answers came"
+            ),
         }
     }
 }
@@ -344,6 +388,25 @@ impl Conversation {
         self.waiting
     }
 
+    /// The questions the last turn asked, while they wait for answers: the
+    /// input of its successful `ask_questions` call (F-203).
+    pub fn questions(&self) -> Option<Questions> {
+        if self.waiting() != Some(Waiting::Answers) {
+            return None;
+        }
+        self.entries.iter().rev().find_map(|entry| {
+            entry
+                .calls
+                .iter()
+                .find(|c| c.ok() && tool_name(&c.call.name) == ASK_QUESTIONS)
+                .and_then(|c| questions_of(&c.call.input))
+                .map(|items| Questions {
+                    reply: entry.id,
+                    items,
+                })
+        })
+    }
+
     /// The gate's view of the turn's calls. Every image the conversation
     /// carries is outside content, so a conversation with one counts as
     /// having read outside text (NF-12).
@@ -412,18 +475,66 @@ impl Conversation {
         if text.is_empty() && self.draft.is_empty() {
             return Err(AgentError::EmptyMessage);
         }
-        let id = self.take_id();
-        let mut entry = Entry::new(id, Role::User);
+        let mut entry = Entry::new(self.take_id(), Role::User);
         entry.text = text.to_string();
         entry.images = std::mem::take(&mut self.draft);
         entry.selection = selection;
-        self.entries.push(entry);
-        self.phase = match self.waiting.take() {
+        let phase = match self.waiting {
             Some(Waiting::Answers) => Phase::Plan,
             Some(Waiting::Approval) | None => Phase::Clarify,
         };
+        Ok(self.start_turn(entry, phase))
+    }
+
+    /// Answers the questions the last turn asked, one answer each in their
+    /// order, and starts a turn in Plan (F-203). An answer left out or
+    /// blank takes the question's default. The images attached to the next
+    /// message stay there.
+    pub fn answer(
+        &mut self,
+        answers: &[Option<String>],
+        selection: Vec<Selected>,
+    ) -> Result<(u64, ChatRequest), AgentError> {
+        if self.turn.is_some() {
+            return Err(AgentError::TurnRunning);
+        }
+        let questions = self.questions().ok_or(AgentError::NoQuestions)?;
+        if answers.len() != questions.items.len() {
+            return Err(AgentError::AnswersMismatch {
+                questions: questions.items.len(),
+                answers: answers.len(),
+            });
+        }
+        let mut entry = Entry::new(self.take_id(), Role::User);
+        entry.answers = questions
+            .items
+            .into_iter()
+            .zip(answers)
+            .map(|(item, given)| {
+                let given = given.as_deref().map(str::trim).unwrap_or_default();
+                let answer = if given.is_empty() {
+                    item.default.clone()
+                } else {
+                    given.to_string()
+                };
+                Answer {
+                    default: answer == item.default,
+                    question: item.question,
+                    answer,
+                }
+            })
+            .collect();
+        entry.selection = selection;
+        Ok(self.start_turn(entry, Phase::Plan))
+    }
+
+    /// Adds the user's message and starts its turn in `phase`.
+    fn start_turn(&mut self, entry: Entry, phase: Phase) -> (u64, ChatRequest) {
+        self.entries.push(entry);
+        self.waiting = None;
+        self.phase = phase;
         self.steps = 0;
-        Ok(self.next_reply())
+        self.next_reply()
     }
 
     /// Adds a reply that streams, and answers its id and request.
@@ -495,13 +606,22 @@ impl Conversation {
         }
         let mut waiting = None;
         for call in calls {
-            let called = Called {
-                ran: Ran::Answered(run(&context, &call)),
-                call,
+            // One round of questions: a reply that has asked them asks no
+            // more (F-203).
+            let asked_already = waiting == Some(Waiting::Answers);
+            let ran = if asked_already && tool_name(&call.name) == ASK_QUESTIONS {
+                Ran::NotRun(
+                    "The questions were asked already: ask them all in one call, at most 3 \
+                     (F-203)."
+                        .into(),
+                )
+            } else {
+                Ran::Answered(run(&context, &call))
             };
+            let called = Called { ran, call };
             if called.ok() {
                 match tool_name(&called.call.name) {
-                    "ask_questions" => waiting = Some(Waiting::Answers),
+                    ASK_QUESTIONS => waiting = Some(Waiting::Answers),
                     "submit_plan" => {
                         waiting.get_or_insert(Waiting::Approval);
                     }
@@ -589,9 +709,36 @@ impl Conversation {
     }
 }
 
+/// The tool that asks the user questions (F-203).
+const ASK_QUESTIONS: &str = "ask_questions";
+
 /// The tool a call names, without a version.
 fn tool_name(name: &str) -> &str {
     name.split('@').next().unwrap_or(name)
+}
+
+/// The questions of an `ask_questions` input. The registry checked the
+/// input against the tool's schema before the call ran.
+fn questions_of(input: &Value) -> Option<Vec<Question>> {
+    let text = |value: &Value| value.as_str().map(str::to_string);
+    input["questions"]
+        .as_array()?
+        .iter()
+        .map(|item| {
+            Some(Question {
+                question: text(&item["question"])?,
+                default: text(&item["default"])?,
+                options: match item.get("options") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(options) => options
+                        .as_array()?
+                        .iter()
+                        .map(text)
+                        .collect::<Option<_>>()?,
+                },
+            })
+        })
+        .collect()
 }
 
 /// Adds `parts` as a message of `role`, to the last one if it has that
@@ -648,10 +795,32 @@ fn user_parts(entry: &Entry, kept: &BTreeSet<u64>) -> Vec<Part> {
             "[{left_out} image(s) the user attached here are left out to keep the request small.]"
         )));
     }
+    if !entry.answers.is_empty() {
+        parts.push(Part::Text(answers_text(&entry.answers)));
+    }
     if !entry.text.is_empty() {
         parts.push(Part::Text(entry.text.clone()));
     }
     parts
+}
+
+/// The user's answers as the model reads them (F-203).
+fn answers_text(answers: &[Answer]) -> String {
+    let mut text = String::from("The user's answers to your questions:");
+    for (n, answer) in answers.iter().enumerate() {
+        let default = if answer.default {
+            " (your default)"
+        } else {
+            ""
+        };
+        text.push_str(&format!(
+            "\n{}. {}\n   {}{default}",
+            n + 1,
+            answer.question,
+            answer.answer
+        ));
+    }
+    text
 }
 
 /// The selection as the model reads it (F-110).
@@ -1066,6 +1235,107 @@ mod tests {
         // approval brings Act (F-204).
         chat.send("Make it wider.", vec![]).unwrap();
         assert_eq!(chat.phase(), Phase::Clarify);
+    }
+
+    /// A conversation whose first turn asked `questions` and ended.
+    fn asked(questions: Value) -> Conversation {
+        let mut chat = Conversation::starting_at(1);
+        let (turn, _) = chat.send("Make a motor mount.", vec![]).unwrap();
+        let mut ran = Vec::new();
+        let end = chat.finish(
+            turn,
+            String::new(),
+            replied("", &[("ask_questions", questions)]),
+            answering(&mut ran),
+        );
+        assert_eq!(end, Finished::Idle);
+        chat
+    }
+
+    #[test]
+    fn the_questions_wait_for_answers_and_each_answer_or_its_default_goes_on() {
+        let mut chat = asked(json!({ "questions": [
+            { "question": "Which motor?", "default": "540 can", "options": ["540 can", "380 can"] },
+            { "question": "How thick is the plate?", "default": "3 mm" },
+            { "question": "Which screws hold it?", "default": "M3" }
+        ]}));
+        let questions = chat.questions().unwrap();
+        assert_eq!(questions.reply, 2);
+        assert_eq!(questions.items.len(), 3);
+        assert_eq!(questions.items[0].options, ["540 can", "380 can"]);
+        assert_eq!(questions.items[1].default, "3 mm");
+        assert!(questions.items[1].options.is_empty());
+
+        assert_eq!(
+            chat.answer(&[None], vec![]),
+            Err(AgentError::AnswersMismatch {
+                questions: 3,
+                answers: 1
+            })
+        );
+        let (_, request) = chat
+            .answer(&[Some(" 380 can ".into()), None, Some("  ".into())], vec![])
+            .unwrap();
+        assert_eq!(chat.phase(), Phase::Plan);
+        assert_eq!(chat.questions(), None);
+        let answers = &chat.entries()[2].answers;
+        assert_eq!(answers[0].answer, "380 can");
+        assert!(!answers[0].default);
+        assert!(answers[1].default && answers[2].default);
+        assert_eq!(answers[2].answer, "M3");
+
+        // The answers follow the questions' result; the plan phase offers
+        // no second round (F-203).
+        assert!(!request.tools.iter().any(|t| t.name == "ask_questions"));
+        let parts = texts(request.messages.last().unwrap());
+        assert!(parts[0].starts_with("result call-1: "), "{parts:?}");
+        assert_eq!(
+            parts[1],
+            "The user's answers to your questions:\n\
+             1. Which motor?\n   380 can\n\
+             2. How thick is the plate?\n   3 mm (your default)\n\
+             3. Which screws hold it?\n   M3 (your default)"
+        );
+        assert_eq!(parts.len(), 2);
+    }
+
+    #[test]
+    fn answers_need_questions_and_a_typed_message_answers_them_too() {
+        let mut chat = Conversation::starting_at(1);
+        assert_eq!(chat.answer(&[], vec![]), Err(AgentError::NoQuestions));
+        assert_eq!(AgentError::NoQuestions.code(), "no_questions");
+
+        let mut chat = asked(json!({ "questions": [
+            { "question": "Which motor?", "default": "540 can" }
+        ]}));
+        let (turn, _) = chat.send("A 380 can.", vec![]).unwrap();
+        assert_eq!(chat.phase(), Phase::Plan);
+        assert_eq!(chat.questions(), None);
+        assert_eq!(chat.answer(&[None], vec![]), Err(AgentError::TurnRunning));
+        chat.finish(turn, "Planned.".into(), replied("Planned.", &[]), no_calls);
+        assert_eq!(chat.answer(&[None], vec![]), Err(AgentError::NoQuestions));
+    }
+
+    #[test]
+    fn a_reply_asks_one_round_of_questions() {
+        let mut chat = Conversation::starting_at(1);
+        let (turn, _) = chat.send("Make a motor mount.", vec![]).unwrap();
+        let first = json!({ "questions": [{ "question": "Which motor?", "default": "540" }] });
+        let second = json!({ "questions": [{ "question": "Which servo?", "default": "9 g" }] });
+        let mut ran = Vec::new();
+        chat.finish(
+            turn,
+            String::new(),
+            replied("", &[("ask_questions", first), ("ask_questions", second)]),
+            answering(&mut ran),
+        );
+        assert_eq!(ran.len(), 1);
+        let calls = &chat.entries()[1].calls;
+        assert!(calls[0].ok());
+        assert!(matches!(&calls[1].ran, Ran::NotRun(why) if why.contains("one call")));
+        let questions = chat.questions().unwrap();
+        assert_eq!(questions.items.len(), 1);
+        assert_eq!(questions.items[0].question, "Which motor?");
     }
 
     #[test]

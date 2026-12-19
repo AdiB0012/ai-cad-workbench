@@ -4,7 +4,7 @@ Dec 19, 2026
 
 ## Document information
 
-**Version.** 0.4, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.5, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,14 @@ Dec 19, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.5
+
+Version 0.5 gives a request one round of questions (ACW-36, F-203).
+
+| Area | Change |
+| --- | --- |
+| 2.3 Phases and risk | Plan does not offer `ask_questions`: the user has answered, and the plan follows. |
 
 ### Changes in version 0.4
 
@@ -92,7 +100,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 
 ### 2.3 Phases and risk
 
-- **By phase.** Clarify and Plan offer only `read` tools, `ask_questions` and `submit_plan` among them. Act adds the `propose` and `io` tools (architecture, "Agent phases").
+- **By phase.** Clarify offers only `read` tools, `ask_questions` and `submit_plan` among them. Plan offers the same tools but `ask_questions`: the user has answered, so a request gets one round of questions (F-203). Act adds the `propose` and `io` tools (architecture, "Agent phases").
 - **`confirm`** tools wait for the user's click.
 - **`never_ai`** tools are in no model's list. `record_print` and `report_fit` are the user's own statements about a print (F-900, F-904). `start_print` (R2) stays out of reach (F-810).
 - **After outside text.** Once a turn has read text from outside, every `io` tool and every settings change needs a click. The tool gate enforces this, not the catalogue (NF-12).

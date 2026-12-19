@@ -4,7 +4,17 @@ Dec 19, 2026
 
 ## Document information
 
-**Version.** 0.27, draft. It implements Pflichtenheft version 0.7. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.28, draft. It implements Pflichtenheft version 0.7. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.28
+
+Version 0.28 adds the clarify phase's questions and answers (ACW-36, F-203).
+
+| Area | Change |
+| --- | --- |
+| Agent phases | Plan does not offer `ask_questions`: a request gets one round of questions. |
+| AI agent and model gateway | Conversation: the questions wait in a card with their defaults. The answers, or the defaults, go to the model after the questions' result, and the turn plans. |
+| Tests | The weekly live check runs Clarify and Plan in the app with Anthropic. |
 
 ### Changes in version 0.27
 
@@ -662,7 +672,7 @@ The sequence diagram under “The life of an AI turn” shows these phases in on
 | Preview | Shows the uncommitted change set as a ghost with a list of changed parameters (F-205) | Accept commits; Reject discards |
 | Recover | Says in plain words what failed and where; offers up to 3 previewed fixes and the last good state (F-214) | Preview, or Stop |
 
-The tool list enforces the phases. Clarify and Plan offer the model only `read` tools, so nothing can change before the plan is approved; `propose` tools appear in Act (F-203, F-204).
+The tool list enforces the phases. Clarify and Plan offer the model only `read` tools, so nothing can change before the plan is approved; `propose` tools appear in Act (F-203, F-204). Plan does not offer `ask_questions`: the user has answered, so a request gets one round of questions (F-203).
 
 ### Conversation
 
@@ -682,6 +692,7 @@ The turn loop:
 - The tool calls of a reply run one after another through the command path, in the workspace and under the agent's context, so the phase gate holds and each call lands in the action log (F-213). Their results go back to the model as the user's, and the next reply follows.
 - A turn ends with a reply that makes no call, with a successful `ask_questions`, which waits for the answers, or `submit_plan`, which waits for approval. It also ends when a reply is stopped, fails or is cut off, and after 20 replies (`step_limit`), until the guardrails set the limits (F-209). A turn that ends closes its workspace: Clarify and Plan stage nothing.
 - A message that follows the model's questions answers them, so its turn is in Plan; any other message starts in Clarify (F-203). Approval moves to Act with F-204.
+- The questions wait in a card under the reply that asked them, each with its default and the options the model named. The user answers some or all, or takes every default; a blank answer takes the default. The answers go to the model as the user's message after the questions' result, each default marked as one. A reply that calls `ask_questions` twice runs only the first call.
 - A reply cut off at its token limit runs none of its calls, since their input may be cut off too. The model gets a note for each instead of a result.
 - The instructions are the same for every request. Opaque pieces, such as thinking blocks, go back only for the replies of the turn under way: within a turn the request only grows at its end, as a provider that checks a block against what came before it asks. At the next message they all stay behind.
 
@@ -907,7 +918,7 @@ ai-cad-workbench/
 | --- | --- | --- | --- |
 | Unit | Fit and material math, expressions, schemas, migrations | cargo test, pytest | Every commit |
 | Geometry golden | Reference projects rebuild with equal volume, size, face count and reference report. `golden/references` also checks, at hand-worked positions, that holes stay on their faces after upstream edits (F-106). The requests the core makes from each project are recorded, so a change to either side shows | pytest on `golden/`; cargo test for the requests | Every commit |
-| Gateway contract | Each adapter against recorded responses in `crates/acw-gateway/tests/recordings/`: the request it sends, and the text, stop, usage or failure it reads. The weekly live check sends one message to Anthropic and to a small model on Ollama | cargo test | Every commit; live weekly |
+| Gateway contract | Each adapter against recorded responses in `crates/acw-gateway/tests/recordings/`: the request it sends, and the text, stop, usage or failure it reads. The weekly live check sends one message to Anthropic and to a small model on Ollama, and has Anthropic call a tool. It also runs the agent's Clarify and Plan in the app with Anthropic: a request with missing dimensions asks, the defaults bring a plan, and a complete request plans at once (F-203) | cargo test | Every commit; live weekly |
 | Crash | The core and each worker are killed in the middle of a transaction; every committed edit is back after the restart (NF-08) | cargo test with a kill harness | Every commit |
 | UI | Main flows against a mocked core in a browser; a few smoke flows in the real app | Playwright; [WebdriverIO](https://v2.tauri.app/develop/tests/webdriver/) for the real app | Every commit |
 | Injection, recovery, workflow | Hostile text, planted failures, end-to-end flows | acw-eval scenarios | Every release |
