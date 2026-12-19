@@ -1,10 +1,10 @@
 # Appendix A – Tool catalogue
 
-Dec 18, 2026
+Dec 19, 2026
 
 ## Document information
 
-**Version.** 0.2, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.3, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,16 @@ Dec 18, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.3
+
+Version 0.3 says what the modeling and query tools do where version 0.2 left it open (ACW-35).
+
+| Area | Change |
+| --- | --- |
+| 2.1 Inputs | A new feature goes at the end of its part, and the id its intent record gets. |
+| 2.2 Results | A sketch's measurements come from the core. `edit_sketch`'s `faces_made` lists every name new to the part. |
+| 2.6 Finding faces | New: how `find_faces` reads its filters, and what it lists. |
 
 ### Changes in version 0.2
 
@@ -49,6 +59,8 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 - **Units in field names.** A length field ends in `_mm` and an angle in `_deg`, points included (`from_mm`, `at_mm`). A value is a number in that unit, or an expression with units such as `{"expr": "rail_h"}` (F-102, NF-21). The core writes it into the feature graph as a quantity with units under the name without the suffix: a `6` in `distance_mm` becomes `"distance": "6 mm"` (Appendix B, section 3). Integer fields are counts and are named as counts.
 - **Bounds.** A radius, distance, thickness, spacing, diameter or depth is above zero. An angle of a revolve or a polar pattern lies above 0 and at most 360 degrees. The schema checks numbers, and the core checks an expression's resolved value against the same bounds (`INVALID_INPUT`).
 - **What a feature tool takes.** A tool that adds a feature takes the part, the feature's `id`, and `intent`: one sentence on why the feature exists. The core stores the sentence in `intent.jsonl` and writes its id into the graph (F-207).
+  - The new feature goes at the end of its part. A part that already has a feature of that id refuses the call (`INVALID_INPUT`).
+  - Its intent record is `feature.<part>.<feature>`. A feature of the same id that was deleted keeps its record, so the new one takes the first free `feature.<part>.<feature>.<n>`, from 2 on.
 - **References by name.** A reference is a face name or alias, an edge named by its two faces, a plane or an axis, as in Appendix B, section 5.2. A tool never takes a face index (F-106).
 - **No fit-critical numbers.** `add_hole` takes a kind and a size, and the rules engine takes the diameter from the part's fit table in `targets.lock`. For heat inserts, tapped holes, captive nuts and bearing seats it takes the depth too, and the tool refuses a `depth_mm`. Only a `plain` hole takes a diameter, and only `plain` and `clearance` holes take a depth (AD-04, AD-13, F-503). A tool like this is marked `fit_critical`.
 - **Edits keep the rules.** `set_feature` merges its `set` into the feature's current inputs and validates the result against the add tool's input schema. Every rule of the add tool holds for edits too.
@@ -65,6 +77,8 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 - **Measurements.** Each definition fixes its `measure` fields, with their units in their names, so Verify can compare them with the plan's assertions (AD-18).
 - **Feature tools** report the part's volume and its change, the bounding box, and `faces_made`: the names the feature made. The agent refers to faces by those names in later calls.
 - **Edits** report the same fields, measured on the rebuild that checked the edit. The volume and box are the part's, over every body it holds after the edit: a helper body that a `boolean` used up counts in the body it went into. A part with no body left has no measurements, and the edit carries `MEASURE_MISSING`. `faces_made` lists only the names the edit made: none when an edit keeps the feature's names, all of them when a suppressed feature comes back.
+- **Sketches** are measured by the core, from the sketch as the rebuild request resolves it: its closed loops, its open chains, and the area its closed loops bound. The core follows the rebuild's rules: two points closer than 1e-6 mm are one, a circle is a loop by itself, and a loop inside an odd number of loops is a hole. A sketch whose arc has its three points on one line gets no area; the rebuild refuses it.
+- **`edit_sketch`** reports the part's volume and box like an edit. Its `faces_made` lists every name new to the part, because the names an edit of a sketch makes belong to the features that use the sketch: a new entity gives the extrude a new side.
 - **Fit-critical tools** report where their numbers came from (`fit_source`). They warn with `FIT_UNCALIBRATED` while the fit table is still a default (F-501).
 
 ### 2.3 Phases and risk
@@ -88,6 +102,19 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | The model picked a hole's diameter itself | A fit-critical size is never an input |
 | Faces had no stable names | Every reference is a name from Appendix B |
 | It offered 47 tools at once (spike notes on ACW-13) | Each phase offers only its own tools, and R1 has the 40 below |
+
+### 2.6 Finding faces
+
+`find_faces` lists face names, never faces by index (F-106).
+
+- Every filter the call gives must hold. Without filters, it lists every name of the part.
+- `feature` is the first identifier of a name. A pattern copy `f[i]/<name>` and a hole `f[<id>].wall` belong to `f` (Appendix B, 5.1). A feature the part does not have is `INVALID_INPUT`.
+- `role` is what follows the last `.` outside brackets, without its key: `side` for `plate.side[e_front]`, `inner` for `hollow.inner[floor.end]`.
+- `surface` is the kind of every face that carries the name. `other` covers every other kind, and faces of mixed kinds.
+- `normal` keeps planar faces whose outward normal lies within 1e-6 rad of that axis.
+- `near_mm` keeps the names nearest the point: those whose faces lie within 0.01 mm of the nearest (NF-21). A point on an edge finds the faces on both sides.
+- A name that several faces carry, such as a split face, is one entry. Its area is theirs together, and it has a normal only when they all face one way. A face that no feature named is not listed, because no reference can name it.
+- The list is sorted by name, and each entry carries the aliases that point at its name.
 
 ## 3. Catalogue
 

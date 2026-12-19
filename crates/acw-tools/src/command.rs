@@ -131,15 +131,20 @@ impl CommandPath {
         if let Some(at) = envelope.measure_from.take() {
             match self.gate.measure(before, &after, &at) {
                 Ok(measure) => {
-                    envelope.measure = measure;
+                    // The executor's own measurements, such as a pattern's
+                    // copies, stay beside the rebuild's.
+                    envelope.measure.extend(measure);
                     self.registry.conform_measure(tool, envelope);
                 }
-                Err(why) => warnings.push(
-                    Warning::new("MEASURE_MISSING")
-                        .in_part(at.part)
-                        .at_feature(at.feature)
-                        .saying(why),
-                ),
+                Err(why) => {
+                    envelope.measure.clear();
+                    warnings.push(
+                        Warning::new("MEASURE_MISSING")
+                            .in_part(at.part)
+                            .at_feature(at.feature)
+                            .saying(why),
+                    );
+                }
             }
         }
         Ok(warnings)
@@ -192,7 +197,7 @@ impl CommandPath {
                 ToolError::denied(format!("{} is not a read", checked.spec().id())),
             );
         }
-        let reads = Reads {
+        let routed = Routed {
             core: self.executor.as_ref(),
             gate: RefCell::new(&mut self.gate),
         };
@@ -200,7 +205,7 @@ impl CommandPath {
             &checked,
             &ctx,
             request.confirmation,
-            &reads,
+            &routed,
             self.transactions.state(),
         )
     }
@@ -323,11 +328,15 @@ impl CommandPath {
             Err(err) => return (Envelope::from(Err(err)), None),
         };
         let id = checked.spec().id();
+        let routed = Routed {
+            core: self.executor.as_ref(),
+            gate: RefCell::new(&mut self.gate),
+        };
         let mut envelope = self.registry.dispatch(
             &checked,
             &ctx,
             request.confirmation,
-            self.executor.as_ref(),
+            &routed,
             self.transactions.state(),
         );
         if !envelope.ok {
@@ -423,11 +432,15 @@ impl CommandPath {
             Err(err) => return Envelope::from(Err(err)),
         };
         let id = checked.spec().id();
+        let routed = Routed {
+            core: self.executor.as_ref(),
+            gate: RefCell::new(&mut self.gate),
+        };
         let mut envelope = self.registry.dispatch(
             &checked,
             ctx,
             request.confirmation,
-            self.executor.as_ref(),
+            &routed,
             self.transactions.view(),
         );
         if !envelope.ok {
@@ -853,17 +866,20 @@ pub struct ReplayPolicy {
     pub run_io: bool,
 }
 
-/// The executor of [`CommandPath::read`]: `measure` runs on the gate's
-/// worker (Appendix A: executor `worker`), every other read in the core.
-struct Reads<'a> {
+/// The executor of every call on the command path: the query tools that
+/// read the kernel's shapes, `measure` and `find_faces`, run on the gate's
+/// worker (Appendix A: executor `worker`), for the user's window and for a
+/// turn alike; every other tool goes to the core's executor.
+struct Routed<'a> {
     core: &'a dyn Executor,
     gate: RefCell<&'a mut Gate>,
 }
 
-impl Executor for Reads<'_> {
+impl Executor for Routed<'_> {
     fn run(&self, call: &Call, ctx: &Context, model: &ProjectState) -> Result<Outcome, ToolError> {
         match call {
             Call::Measure(input) => self.gate.borrow_mut().measure_part(model, input),
+            Call::FindFaces(input) => self.gate.borrow_mut().find_faces(model, input),
             other => self.core.run(other, ctx, model),
         }
     }

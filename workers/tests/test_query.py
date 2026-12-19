@@ -133,6 +133,10 @@ def test_a_name_no_feature_made_is_not_found() -> None:
     ({"what": "radius"}, "takes 1 references"),
     ({"what": "area", "refs": [{"face": 3}]}, "a reference is"),
     ({"what": "area", "refs": [{"edge": ["a"]}]}, "a reference is"),
+    ({"what": "faces", "refs": []}, "faces takes only near_mm"),
+    ({"what": "faces", "near_mm": [0, 0]}, "near_mm is a point"),
+    ({"what": "faces", "near_mm": [0, 0, float("nan")]}, "near_mm is a point"),
+    ({"what": "faces", "near_mm": [0, True, 0]}, "near_mm is a point"),
 ])
 def test_a_measure_the_tool_does_not_take_is_refused(spec: Any, why: str) -> None:
     reason = check(spec)
@@ -258,3 +262,69 @@ def test_a_name_whose_faces_were_cut_away_says_so_without_a_feature() -> None:
     assert "removed by feature 'trim'" in stopped.detail
     assert stopped.data()["feature"] is None
     assert stopped.data()["reference"] == "boss.end"
+
+
+def listed(features: list[dict[str, Any]], near: list[float] | None = None
+           ) -> dict[str, dict[str, Any]]:
+    """The `faces` query of `find_faces@1`, by name."""
+    spec: dict[str, Any] = {"what": "faces"}
+    if near is not None:
+        spec["near_mm"] = near
+    params = part(*features)
+    params["measure"] = spec
+    assert check(spec) is None
+    faces = query(params)["faces"]
+    names = [f["name"] for f in faces]
+    assert names == sorted(names)
+    return {f.pop("name"): f for f in faces}
+
+
+def test_the_faces_of_a_drilled_plate_are_listed_by_name() -> None:
+    faces = listed(drilled())
+    assert sorted(faces) == [
+        "h[a].wall", "plate.end", "plate.side[e_back]", "plate.side[e_front]",
+        "plate.side[e_left]", "plate.side[e_right]", "plate.start",
+    ]
+    top = faces["plate.end"]
+    assert top["faces"] == 1 and top["kind"] == "plane"
+    assert top["facing"] == pytest.approx([0, 0, 1])
+    assert top["area_mm2"] == pytest.approx(800 - math.pi * 4)
+    assert faces["plate.start"]["facing"] == pytest.approx([0, 0, -1])
+    wall = faces["h[a].wall"]
+    assert wall["kind"] == "cylinder" and "facing" not in wall
+    assert wall["area_mm2"] == pytest.approx(math.pi * 4 * 6)
+    assert all("distance_mm" not in f for f in faces.values())
+
+
+def test_faces_near_a_point_say_how_far_they_lie() -> None:
+    faces = listed(drilled(), near=[0.0, 0.0, 6.0])
+    assert faces["plate.end"]["distance_mm"] == pytest.approx(0, abs=1e-6)
+    assert faces["h[a].wall"]["distance_mm"] == pytest.approx(8)
+    assert faces["plate.start"]["distance_mm"] == pytest.approx(6)
+    # At the hole's centre the top is as far as the hole's rim.
+    faces = listed(drilled(), near=[-10.0, 0.0, 6.0])
+    assert faces["plate.end"]["distance_mm"] == pytest.approx(2)
+    assert faces["h[a].wall"]["distance_mm"] == pytest.approx(2)
+
+
+def test_a_split_face_is_one_name_of_several_faces() -> None:
+    # A groove across the whole plate splits its top in two (Appendix B, 5.4).
+    groove = [*plate(),
+              sketch("g", rect("g", -2, -10, 2, 10), face="plate.end"),
+              extrude("cut", "g", 2.0, "cut", "reverse")]
+    top = listed(groove)["plate.end"]
+    assert top["faces"] == 2 and top["kind"] == "plane"
+    assert top["facing"] == pytest.approx([0, 0, 1])
+    assert top["area_mm2"] == pytest.approx(800 - 4 * 20)
+
+
+def test_a_part_with_no_body_lists_no_faces() -> None:
+    assert listed([sketch("outline", rect("e", -20, -10, 20, 10))]) == {}
+
+
+def test_the_server_lists_faces_and_refuses_a_bad_point() -> None:
+    params = {**part(*plate()), "measure": {"what": "faces"}}
+    names = [f["name"] for f in _ask("query", params)["result"]["faces"]]
+    assert "plate.end" in names
+    params["measure"] = {"what": "faces", "near_mm": [0, 0]}
+    assert _ask("query", params)["error"]["code"] == INVALID_PARAMS

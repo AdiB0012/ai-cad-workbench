@@ -46,6 +46,12 @@ pub enum Normal {
 #[serde(transparent)]
 pub struct Role(String);
 
+impl Role {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl<'de> Deserialize<'de> for Role {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;

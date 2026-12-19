@@ -41,6 +41,7 @@ use serde_json::{Map, Value, json};
 use crate::core_executor::from_core;
 use crate::envelope::{FeatureAt, Outcome as Envelope, Warning};
 use crate::error::{ErrorCode, ToolError};
+use crate::tools::find_faces::{FindFacesInput, FoundFace, FoundFaces, Normal};
 use crate::tools::measure::MeasureInput;
 
 /// Rebuilds a part from its `rebuild_part` request (architecture, "Worker
@@ -250,11 +251,15 @@ impl Gate {
             Request::Absent | Request::Refused(_) => None,
         };
         let was_volume = was.as_ref().and_then(part_size).map_or(0.0, |(v, _)| v);
-        let had = was
-            .as_ref()
-            .map(|r| names_of(r, &at.feature))
-            .unwrap_or_default();
-        let faces_made: Vec<String> = names_of(&result, &at.feature)
+        let names = |r: &Value| {
+            if at.whole_part {
+                all_names(r)
+            } else {
+                names_of(r, &at.feature)
+            }
+        };
+        let had = was.as_ref().map(names).unwrap_or_default();
+        let faces_made: Vec<String> = names(&result)
             .into_iter()
             .filter(|name| !had.contains(name))
             .collect();
@@ -342,6 +347,138 @@ impl Gate {
         Ok(outcome)
     }
 
+    /// `find_faces@1` on the worker, on `input`'s part of `state` (F-106).
+    /// The worker lists every face name of the part with what its faces
+    /// are; the core keeps the names that match every filter the call
+    /// gives, and adds their aliases. With `near_mm`, only the names nearest
+    /// the point are kept: those within [`NEAR_TIE_MM`] of the nearest.
+    /// The answer is sorted by name (NF-09).
+    pub fn find_faces(
+        &mut self,
+        state: &ProjectState,
+        input: &FindFacesInput,
+    ) -> Result<Envelope, ToolError> {
+        let part = input.part.as_str();
+        let values = state.params().evaluate();
+        let graph = state
+            .part(part)
+            .ok_or_else(|| ToolError::invalid("part", format!("there is no part {part:?}")))?;
+        if let Some(feature) = &input.feature {
+            let known = graph
+                .get("features")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|f| f.get("id").and_then(Value::as_str) == Some(feature.as_str()));
+            if !known {
+                return Err(ToolError::invalid(
+                    "feature",
+                    format!("part {part:?} has no feature {:?}", feature.as_str()),
+                )
+                .in_part(part));
+            }
+        }
+        let near = match &input.near_mm {
+            None => None,
+            Some(point) => {
+                let mut out = [0.0; 3];
+                for (i, (slot, length)) in out.iter_mut().zip(point).enumerate() {
+                    *slot = match &length.0 {
+                        crate::types::Value::Number(n) => *n,
+                        crate::types::Value::Expr(text) => values
+                            .resolve(text, acw_core::Dimension::LENGTH)
+                            .map_err(|e| {
+                                ToolError::invalid(format!("near_mm[{i}]"), e.to_string())
+                            })?,
+                    };
+                }
+                Some(out)
+            }
+        };
+        let mut request = match Self::request(state, part, &values) {
+            Request::Made(request) => request,
+            Request::Absent => {
+                return Err(ToolError::invalid(
+                    "part",
+                    format!("there is no part {part:?}"),
+                ));
+            }
+            Request::Refused(err) => return Err(err),
+        };
+        let mut what = json!({ "what": "faces" });
+        if let Some(point) = near {
+            what["near_mm"] = json!(point);
+        }
+        if let Some(fields) = request.as_object_mut() {
+            fields.insert("measure".into(), what);
+        }
+        let listed = self
+            .geometry
+            .query(&request)
+            .map_err(|err| rebuild_as_input(part, err))?;
+        let aliases: Vec<(&str, &str)> = graph
+            .get("aliases")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+            .filter_map(|(alias, name)| Some((alias.as_str(), name.as_str()?)))
+            .collect();
+        // An answer the core cannot read breaks the protocol, which the
+        // tool layer reports as a crashed worker. Skipping the entry would
+        // answer with a shorter list, which reads as "no such face".
+        let broken = |what: String| {
+            let mut err = ToolError::new(
+                ErrorCode::WorkerCrashed,
+                format!("the geometry worker's list of faces is unreadable: {what}"),
+            );
+            err.part = Some(part.to_string());
+            err
+        };
+        let entries = listed
+            .get("faces")
+            .and_then(Value::as_array)
+            .ok_or_else(|| broken("it has no `faces`".into()))?;
+        let mut found: Vec<(f64, FoundFace)> = Vec::new();
+        for entry in entries {
+            let face = Listed::read(entry)
+                .ok_or_else(|| broken(format!("an entry lacks its name, kind or area: {entry}")))?;
+            if near.is_some() && face.distance.is_none() {
+                return Err(broken(format!(
+                    "{} has no distance from near_mm",
+                    face.name
+                )));
+            }
+            if !face.matches(input) {
+                continue;
+            }
+            let mut names: Vec<String> = aliases
+                .iter()
+                .filter(|(_, name)| *name == face.name)
+                .map(|(alias, _)| (*alias).to_string())
+                .collect();
+            names.sort();
+            found.push((
+                face.distance.unwrap_or(0.0),
+                FoundFace {
+                    name: face.name.to_string(),
+                    aliases: Some(names),
+                    surface: face.surface().to_string(),
+                    area_mm2: face.area,
+                    normal_unit: face.facing,
+                },
+            ));
+        }
+        if near.is_some() {
+            let nearest = found.iter().map(|(d, _)| *d).fold(f64::INFINITY, f64::min);
+            found.retain(|(d, _)| *d <= nearest + NEAR_TIE_MM);
+        }
+        let mut faces: Vec<FoundFace> = found.into_iter().map(|(_, f)| f).collect();
+        faces.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut outcome = Envelope::measured(&FoundFaces { faces });
+        outcome.affected = vec![part.to_string()];
+        Ok(outcome)
+    }
+
     /// Lets go of the result kept under `key`, so the next request for it
     /// rebuilds. The view uses it when the files a result names are gone
     /// from the project's cache.
@@ -396,6 +533,23 @@ fn names_of(result: &Value, feature: &str) -> Vec<String> {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Every name the features of a rebuild result made, in the worker's
+/// order of features, each once.
+fn all_names(result: &Value) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    result
+        .get("features")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|f| f.get("faces_made").and_then(Value::as_array))
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| seen.insert(*name))
         .map(str::to_string)
         .collect()
 }
@@ -583,6 +737,157 @@ fn number(x: f64) -> String {
     }
 }
 
+/// How much farther than the nearest a face may lie from `find_faces`'s
+/// `near_mm` and still count as nearest (mm): the precision values show
+/// to (NF-21). A point on an edge finds both faces that meet there.
+pub const NEAR_TIE_MM: f64 = 0.01;
+
+/// How far a planar face's outward normal may lie from the axis that
+/// `find_faces`'s `normal` names and still face that way (radians), as
+/// Appendix A, 2.6 says: far above the noise of a kernel normal, far below
+/// any turn a person makes. The same size as [`TURNED_RAD`], but a rule of
+/// its own: a change to one leaves the other.
+pub const FACING_RAD: f64 = 1e-6;
+
+/// One face name as the worker lists it for `find_faces`: what its faces
+/// are, together.
+struct Listed<'v> {
+    name: &'v str,
+    /// The kind of every face that carries the name, or `mixed`.
+    kind: &'v str,
+    area: f64,
+    /// The outward unit normal, when the faces are planar and face one way.
+    facing: Option<[f64; 3]>,
+    /// How far the faces lie from `near_mm`, when the call gave one.
+    distance: Option<f64>,
+}
+
+impl<'v> Listed<'v> {
+    /// The entry's fields, or None when one is missing or malformed. Only
+    /// `facing` and `distance_mm` may be absent.
+    fn read(entry: &'v Value) -> Option<Self> {
+        let facing = match entry.get("facing") {
+            None => None,
+            Some(v) => Some(point(v)?),
+        };
+        let distance = match entry.get("distance_mm") {
+            None => None,
+            Some(v) => Some(v.as_f64()?),
+        };
+        Some(Self {
+            name: entry.get("name")?.as_str()?,
+            kind: entry.get("kind")?.as_str()?,
+            area: entry.get("area_mm2")?.as_f64()?,
+            facing,
+            distance,
+        })
+    }
+
+    /// The surface as `find_faces` names it: one of its five kinds, or
+    /// `other` for every other kind and for faces of mixed kinds.
+    fn surface(&self) -> &'static str {
+        match self.kind {
+            "plane" => "plane",
+            "cylinder" => "cylinder",
+            "cone" => "cone",
+            "sphere" => "sphere",
+            "torus" => "torus",
+            _ => "other",
+        }
+    }
+
+    /// Whether the name passes every filter the call gives.
+    fn matches(&self, input: &FindFacesInput) -> bool {
+        if let Some(feature) = &input.feature
+            && feature_of(self.name) != feature.as_str()
+        {
+            return false;
+        }
+        if let Some(role) = &input.role
+            && role_of(self.name) != Some(role.as_str())
+        {
+            return false;
+        }
+        if let Some(surface) = input.surface
+            && serde_json::to_value(surface)
+                .ok()
+                .as_ref()
+                .and_then(Value::as_str)
+                != Some(self.surface())
+        {
+            return false;
+        }
+        if let Some(normal) = input.normal {
+            let axis = normal_axis(normal);
+            match self.facing {
+                Some(facing) if turned(facing, axis) <= FACING_RAD => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
+fn normal_axis(normal: Normal) -> [f64; 3] {
+    match normal {
+        Normal::PlusX => [1.0, 0.0, 0.0],
+        Normal::MinusX => [-1.0, 0.0, 0.0],
+        Normal::PlusY => [0.0, 1.0, 0.0],
+        Normal::MinusY => [0.0, -1.0, 0.0],
+        Normal::PlusZ => [0.0, 0.0, 1.0],
+        Normal::MinusZ => [0.0, 0.0, -1.0],
+    }
+}
+
+/// The feature that made a face name: its first identifier. A pattern
+/// copy `f[i]/<name>` and a hole `f[<id>].wall` belong to `f` (Appendix
+/// B, 5.1).
+pub fn feature_of(name: &str) -> &str {
+    let end = name.find(['[', '.', '/']).unwrap_or(name.len());
+    &name[..end]
+}
+
+/// A face name's role: what follows its last `.` outside brackets, without
+/// any key, such as `wall`, `side` or `inner` (Appendix B, 5.1).
+pub fn role_of(name: &str) -> Option<&str> {
+    let mut depth = 0usize;
+    let mut last = None;
+    for (i, c) in name.char_indices() {
+        match c {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            '.' if depth == 0 => last = Some(i),
+            _ => {}
+        }
+    }
+    let role = &name[last? + 1..];
+    Some(role.split('[').next().unwrap_or(role))
+}
+
+/// A failure of the part's own rebuild as `find_faces@1` reports it:
+/// `INVALID_INPUT`, which its error list has, since the part's faces
+/// cannot be listed. The worker's own failures, a crash or a time limit,
+/// stay as they are.
+fn rebuild_as_input(part: &str, err: ToolError) -> ToolError {
+    match err.code {
+        ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded => return err,
+        ErrorCode::InvalidInput if err.feature.is_none() => return err,
+        _ => {}
+    }
+    let message = match &err.feature {
+        Some(_) => format!(
+            "{part} does not rebuild, so its faces cannot be listed: {}",
+            err.message
+        ),
+        None => format!("the kernel could not list the faces: {}", err.message),
+    };
+    let mut out = ToolError::new(ErrorCode::InvalidInput, message);
+    out.part = Some(part.to_string());
+    out.feature = err.feature.clone();
+    out.reference = err.reference.clone();
+    out
+}
+
 /// A kernel failure as `measure@1` reports it: `INVALID_INPUT`, which its
 /// error list has. A failure at a feature means the part does not rebuild;
 /// one without a feature is the measuring itself, such as a distance the
@@ -612,6 +917,30 @@ mod tests {
 
     fn report(entries: Value) -> Value {
         json!({ "references": entries })
+    }
+
+    #[test]
+    fn a_face_name_gives_its_feature_and_role() {
+        // The examples of Appendix B, 5.1.
+        let names = [
+            ("floor.end", "floor", Some("end")),
+            ("floor.side[e_nose]", "floor", Some("side")),
+            ("servo_inserts[front].wall", "servo_inserts", Some("wall")),
+            ("vents[2]/vent[a].wall", "vents", Some("wall")),
+            ("axles[1]/axle_boss.side[c]", "axles", Some("side")),
+            ("rail_round.face[rail]", "rail_round", Some("face")),
+            ("hollow.inner[floor.end]", "hollow", Some("inner")),
+            (
+                "hollow.inner[vents[2]/vent[a].wall]",
+                "hollow",
+                Some("inner"),
+            ),
+            ("top", "top", None),
+        ];
+        for (name, feature, role) in names {
+            assert_eq!(feature_of(name), feature, "{name}");
+            assert_eq!(role_of(name), role, "{name}");
+        }
     }
 
     #[test]

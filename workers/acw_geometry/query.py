@@ -28,6 +28,13 @@ instead.
 
 A reference that does not resolve is reported with the reference and no
 feature: the query is no feature of the part (F-214).
+
+`faces` lists the part's face names for `find_faces@1` (F-106): each name
+once, with how many faces carry it, their kind and, for planar faces that
+all face one way, that way, as the reference report gives them; their area;
+and with `near_mm`, how far the faces lie from that point. The core filters
+the list and adds the aliases. A face no feature named is not listed: no
+reference can name it.
 """
 
 from __future__ import annotations
@@ -39,6 +46,7 @@ from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Builder, BRep_Tool
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
@@ -54,10 +62,13 @@ from OCP.TopoDS import TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 from acw_geometry.errors import RebuildError
 from acw_geometry.naming import faces_of
 from acw_geometry.rebuild import Replay, replay, shared_edges
+from acw_geometry.rebuild import _resolved as _report
 from acw_geometry.sketch import outward_normal
 
 # What `measure@1` can measure (Appendix A, `tools-v1.json`).
 QUANTITIES = ("bbox", "distance", "angle", "radius", "area", "thickness")
+# The face list of `find_faces@1`.
+FACES = "faces"
 
 # How many references each measurement takes.
 REFS = {"distance": (2,), "angle": (2,), "radius": (1,), "bbox": (0, 1), "area": (0, 1),
@@ -104,8 +115,10 @@ class Ref:
 def check(spec: Any) -> str | None:
     """Why `spec`, the query's `measure`, is not one, or None. The core
     checks the same against the tool's schema first."""
+    if isinstance(spec, dict) and spec.get("what") == FACES:
+        return _check_faces(spec)
     if not isinstance(spec, dict) or spec.get("what") not in QUANTITIES:
-        return f"measure takes {{\"what\": one of {', '.join(QUANTITIES)}}}"
+        return f"measure takes {{\"what\": one of {', '.join((*QUANTITIES, FACES))}}}"
     refs = spec.get("refs") or []
     if not isinstance(refs, list) or len(refs) not in REFS[spec["what"]]:
         counts = " or ".join(str(n) for n in REFS[spec["what"]])
@@ -119,11 +132,26 @@ def check(spec: Any) -> str | None:
     return None
 
 
+def _check_faces(spec: dict[str, Any]) -> str | None:
+    """Why a `faces` query is not one, or None."""
+    if set(spec) - {"what", "near_mm"}:
+        return "faces takes only near_mm"
+    near = spec.get("near_mm")
+    if near is not None and not (
+            isinstance(near, list) and len(near) == 3
+            and all(isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c)
+                    for c in near)):
+        return "near_mm is a point: three finite numbers in mm"
+    return None
+
+
 def query(params: dict[str, Any]) -> dict[str, Any]:
     """Replay the part of `params` and measure what its `measure` asks."""
     spec = params["measure"]
     state, _ = replay(params)
     what = spec["what"]
+    if what == FACES:
+        return {"faces": _faces(state, spec.get("near_mm"))}
     refs = [_resolve(state, ref) for ref in spec.get("refs") or []]
     whole = [body.shape for _, body in sorted(state.bodies.items())]
     if not whole:
@@ -140,6 +168,33 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
     if what == "radius":
         return {"radius_mm": _radius(refs[0])}
     return {"thickness_mm": _thickness(refs[0] if refs else None, whole)}
+
+
+def _faces(state: Replay, near: list[float] | None) -> list[dict[str, Any]]:
+    """Every face name of the part's bodies, sorted by name, with what its
+    faces are together, and with `near` how far they lie from it."""
+    point = None if near is None else BRepBuilderAPI_MakeVertex(gp_Pnt(*near)).Vertex()
+    named: dict[str, list[TopoDS_Face]] = {}
+    for _, body in sorted(state.bodies.items()):
+        for name, faces in body.names.faces.items():
+            named.setdefault(name, []).extend(faces)
+    listed = []
+    for name, faces in sorted(named.items()):
+        if not faces:
+            continue
+        entry: dict[str, Any] = {"name": name, **_report(faces),
+                                 "area_mm2": _area(faces, None)}
+        if point is not None:
+            entry["distance_mm"] = min(_point_distance(point, face, name) for face in faces)
+        listed.append(entry)
+    return listed
+
+
+def _point_distance(point: TopoDS_Shape, face: TopoDS_Face, name: str) -> float:
+    dist = BRepExtrema_DistShapeShape(point, face)
+    if not dist.IsDone():
+        raise QueryError("KERNEL_FAILED", f"the distance from near_mm to {name} could not be found")
+    return dist.Value()
 
 
 def _resolve(state: Replay, ref: dict[str, Any]) -> Ref:

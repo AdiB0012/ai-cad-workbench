@@ -2,15 +2,20 @@
 //! `core`). Each one reads the model and proposes a change set; none
 //! changes the model (architecture, rule 3).
 //!
-//! Tools that need the geometry worker or the rules engine come with their
-//! executors. Until then the core refuses them with `DENIED`, naming the
-//! tool.
+//! The modeling tools that add a feature or change a sketch run here too
+//! ([`crate::add`]): the core proposes the change, and the rebuild gate
+//! builds it on the geometry worker and measures it. The query tools that
+//! read the kernel's shapes, `measure` and `find_faces`, go to the worker
+//! from the command path. Tools that need the rules engine, the checks or
+//! an export come with their executors; until then the core refuses them
+//! with `DENIED`, naming the tool.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::{Author, ChangeSet, Dimension, Intent, ProjectState};
 use serde_json::{Map, Value, json};
 
+use crate::add;
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
 use crate::policy::{Actor, Context};
@@ -19,8 +24,10 @@ use crate::tools::submit_plan::SubmitPlanInput;
 use crate::tools::{Call, Detail, GetModelSummaryInput, SetParameterInput};
 
 /// Runs `get_model_summary`, `set_parameter`, `set_feature`,
-/// `ask_questions` and `submit_plan`. `set_feature`'s measurements come
-/// from the rebuild that checks its change (`Outcome::measure_from`).
+/// `ask_questions`, `submit_plan` and the modeling tools of Appendix A,
+/// 3.3 that have full definitions. The measurements of `set_feature` and
+/// of every tool that adds a feature, but a sketch, come from the rebuild
+/// that checks its change (`Outcome::measure_from`).
 pub struct CoreExecutor;
 
 impl Executor for CoreExecutor {
@@ -32,8 +39,18 @@ impl Executor for CoreExecutor {
             // The turn ends and waits for the answers; nothing changes.
             Call::AskQuestions(_) => Ok(Outcome::measured(&json!({}))),
             Call::SubmitPlan(input) => Ok(submit_plan(input)),
+            // Modeling (F-101, F-107).
+            Call::AddSketch(input) => add::add_sketch(input, ctx, model),
+            Call::EditSketch(input) => add::edit_sketch(input, ctx, model),
+            Call::AddExtrude(input) => add::feature("extrude", input, ctx, model),
+            Call::AddRevolve(input) => add::feature("revolve", input, ctx, model),
+            Call::AddFillet(input) => add::feature("fillet", input, ctx, model),
+            Call::AddChamfer(input) => add::feature("chamfer", input, ctx, model),
+            Call::AddShell(input) => add::feature("shell", input, ctx, model),
+            Call::AddPattern(input) => add::pattern(input, ctx, model),
+            Call::AddMirror(input) => add::feature("mirror", input, ctx, model),
             other => Err(ToolError::denied(format!(
-                "{} has no executor in this build yet",
+                "{} has no executor in this build",
                 other.spec().id()
             ))),
         }

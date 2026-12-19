@@ -313,13 +313,11 @@ fn a_turn_belongs_to_its_caller() {
 fn tools_without_an_executor_are_refused_by_name() {
     let mut path = motor_mount();
     let mut log = MemoryLog::default();
-    let input = json!({
-        "part": "motor_mount", "id": "rim", "intent": "Round the rim",
-        "edges": [{"id": "e", "edge": ["base.end", "base.side[a]"]}], "radius_mm": 1
-    });
+    // Exports come with F-702 (ACW-52).
+    let input = json!({ "part": "motor_mount", "format": "stl" });
     let envelope = path.hand(
-        request("add_fillet", &input),
-        "Round",
+        request("export", &input),
+        "Export",
         128,
         &mut Sinks {
             journal: &mut NoJournal,
@@ -329,7 +327,7 @@ fn tools_without_an_executor_are_refused_by_name() {
     let err = envelope.error.unwrap();
     assert_eq!(err.code, ErrorCode::Denied);
     assert!(
-        err.message.contains("add_fillet@1 has no executor"),
+        err.message.contains("export@1 has no executor"),
         "{}",
         err.message
     );
