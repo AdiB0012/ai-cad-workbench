@@ -15,7 +15,11 @@ every commit (docs/architecture.md, "Tests"). One folder per adapter.
 
 ## Where the answers come from
 
-The cases checked in so far are written by hand from each provider's
+`live.sse` in each folder is a real answer, recorded by the live check. Its
+first line names the model. In the Anthropic recording, the message id and
+the thinking signature are replaced with made-up values.
+
+The other cases are written by hand from each provider's
 documented format, not recorded from a live server. The first lines of each
 stream say so in an SSE comment, which every client skips. They name the
 server whose shape they follow, such as Ollama, OpenRouter or vLLM.
@@ -36,4 +40,7 @@ The repository is public (`.claude/rules/security.md`).
   `sk-`, `Bearer` and `x-api-key`.
 - No organisation or request IDs that tie it to an account. Replace them with
   made-up ones of the same shape.
+- No message ids and no thinking signatures. The recorder writes them as they
+  came: replace them with made-up ones, and say so in a comment line.
+- A comment line names the server, such as Ollama and its version.
 - No personal data in the conversation.

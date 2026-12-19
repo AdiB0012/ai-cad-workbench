@@ -1,0 +1,11 @@
+: Recorded from qwen3-vl:8b-instruct by the live check (ACW_LIVE_RECORD=1).
+: Server: Ollama 0.40.24, the test conversation with its image.
+
+data: {"id":"chatcmpl-V6F6UAY7BLGEUL4ZJVLBMOZ54H","object":"chat.completion.chunk","created":1797685016,"model":"qwen3-vl:8b-instruct","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":"pong"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-V6F6UAY7BLGEUL4ZJVLBMOZ54H","object":"chat.completion.chunk","created":1797685016,"model":"qwen3-vl:8b-instruct","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+data: {"id":"chatcmpl-V6F6UAY7BLGEUL4ZJVLBMOZ54H","object":"chat.completion.chunk","created":1797685016,"model":"qwen3-vl:8b-instruct","system_fingerprint":"fp_ollama","choices":[],"usage":{"prompt_tokens":1112,"prompt_tokens_details":{"cached_tokens":1111},"completion_tokens":2,"total_tokens":1114},"timings":{"prompt_n":1112,"prompt_ms":19,"prompt_per_token_ms":0.0170863309352518,"prompt_per_second":58526.31578947369,"predicted_n":2,"predicted_ms":18,"predicted_per_token_ms":9,"predicted_per_second":111.11111111111111}}
+
+data: [DONE]
+
