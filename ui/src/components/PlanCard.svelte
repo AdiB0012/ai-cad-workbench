@@ -199,9 +199,14 @@
 
   type Mark = PlanCheck['status'] | 'waiting';
 
-  /** The check of the assertion at `index`; ids come from the model, so they go by place too. */
+  /**
+   * The check of the assertion at `index`. A verdict of the whole plan has
+   * one check per assertion, in order, so it goes by place; any other goes
+   * by id, and an assertion it did not measure waits.
+   */
   function markOf(a: PlanAssertion, index: number): { mark: Mark; check: PlanCheck | undefined } {
-    const check = checks.find((c) => c.id === a.id) ?? checks[index];
+    const whole = checks.length === shown.assertions.length;
+    const check = whole ? checks[index] : checks.find((c) => c.id === a.id);
     return { mark: check?.status ?? 'waiting', check };
   }
 

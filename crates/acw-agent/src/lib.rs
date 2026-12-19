@@ -1199,6 +1199,12 @@ fn step_check_text(check: &Verdict) -> String {
     for c in &check.checks {
         text.push_str(&format!("\n- {}", check_line(c)));
     }
+    if check.failed() {
+        text.push_str(
+            "\nA check may fail until the plan's later steps are built. Fix what this call \
+             got wrong, and leave the rest to the steps still to come: Verify decides at the end.",
+        );
+    }
     text
 }
 
@@ -2009,6 +2015,21 @@ mod tests {
 
     fn last_text(request: &ChatRequest) -> String {
         texts(request.messages.last().unwrap()).join("\n")
+    }
+
+    #[test]
+    fn a_failed_step_check_leaves_later_steps_to_verify() {
+        // A step check runs on a half-built part: the model reads that a
+        // failure may belong to a step still to come.
+        let held = step_check_text(&verdict(&[("thick", Status::Passed)]));
+        assert!(!held.contains("later steps"), "{held}");
+        let failed = step_check_text(&verdict(&[("thick", Status::Failed)]));
+        assert!(
+            failed.contains("- thick: failed, 4 mm (the plan wants 3.95 to 4.05 mm)"),
+            "{failed}"
+        );
+        assert!(failed.contains("A check may fail until the plan's later steps are built."));
+        assert!(failed.ends_with("Verify decides at the end."), "{failed}");
     }
 
     #[test]

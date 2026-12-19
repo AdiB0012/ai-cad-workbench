@@ -9,8 +9,9 @@
 //!   when Verify runs fails its assertion and says so.
 //! - **Each kind is measured by code.** `size` reads the part's box from
 //!   its rebuild. `hole` reads the hole feature from the graph and its
-//!   holes from the rebuild, and with a bound the kernel measures the
-//!   diameter on the first hole's wall. `clearance` is the kernel's
+//!   holes from the rebuild: each hole the feature should make must be
+//!   there, and with a bound the kernel measures the diameter of every
+//!   hole's wall. `clearance` is the kernel's
 //!   shortest distance between two named faces.
 //! - **What this version cannot check is said, not passed.** `checks_pass`
 //!   needs the print checks (F-504) and `fits_target` the part's
@@ -18,8 +19,9 @@
 //!   a plan that holds one is never shown as done.
 //! - **After each step, only what is kept.** [`Depth::Quick`] reads the
 //!   rebuilds the gate kept and asks the kernel nothing, so it is cheap
-//!   enough to run after every call of a turn. What needs the kernel waits
-//!   for [`Depth::Full`], when the build is done.
+//!   enough to run after every call of a turn. What needs the kernel, and
+//!   a hole feature a later step makes, wait for [`Depth::Full`], when the
+//!   build is done.
 
 use acw_core::ProjectState;
 use serde::Serialize;
@@ -37,7 +39,8 @@ pub const SLACK_MM: f64 = 1e-6;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Depth {
     /// Only from the rebuilds the gate kept: after each step of a turn.
-    /// An assertion that needs the kernel's own measurement is pending.
+    /// An assertion that needs the kernel's own measurement, or names a
+    /// feature not built yet, is pending.
     Quick,
     /// Every assertion, with the kernel's measurements: once the build is
     /// done.
@@ -52,8 +55,8 @@ pub enum Status {
     Passed,
     /// Code measured it, and it does not hold; or what it names is missing.
     Failed,
-    /// It needs the kernel's measurement, which waits until the build is
-    /// done ([`Depth::Quick`] only).
+    /// It needs the kernel's measurement, or what it names is not built
+    /// yet: both wait until the build is done ([`Depth::Quick`] only).
     Pending,
     /// This version cannot check it.
     Unchecked,
@@ -215,6 +218,15 @@ fn hole(
         .and_then(|graph| graph["features"].as_array())
         .and_then(|features| features.iter().find(|f| f["id"] == feature));
     let Some(found) = found else {
+        // After a step, a feature a later step makes is not there yet.
+        if depth == Depth::Quick {
+            return Check::new(
+                id,
+                Status::Pending,
+                None,
+                Some(format!("feature {feature:?} is not built yet")),
+            );
+        }
         return Check::failed(
             id,
             None,
@@ -224,8 +236,9 @@ fn hole(
     if found["suppressed"] == true {
         return Check::failed(id, None, format!("feature {feature:?} is suppressed"));
     }
-    // The holes the feature made, by point, each with its wall's name.
-    let Some(holes) = holes_of(state, part, found, &final_names(result)) else {
+    // The holes the feature makes, by point, each with its wall's name.
+    let names = final_names(result);
+    let Some(holes) = holes_of(state, part, found, &names) else {
         return Check::failed(
             id,
             None,
@@ -269,25 +282,33 @@ fn hole(
             ),
         );
     }
-    let wall = match &a.point {
-        Some(point) => match holes.iter().find(|(p, _)| p == point.as_str()) {
-            Some((_, wall)) => wall.clone(),
-            None => {
-                return Check::failed(
-                    id,
-                    None,
-                    format!(
-                        "feature {feature:?} made no hole at point {:?}",
-                        point.as_str()
-                    ),
-                );
-            }
-        },
-        None => match holes.first() {
-            Some((_, wall)) => wall.clone(),
-            None => return Check::failed(id, None, format!("feature {feature:?} made no hole")),
-        },
+    // The holes the assertion is about: the one at its point, or every
+    // hole of the feature. Each must be built: its wall is in the part.
+    let walls: Vec<String> = match &a.point {
+        Some(point) => holes
+            .iter()
+            .filter(|(p, _)| p == point.as_str())
+            .map(|(_, wall)| wall.clone())
+            .collect(),
+        None => holes.iter().map(|(_, wall)| wall.clone()).collect(),
     };
+    let missing = match &a.point {
+        Some(point) if walls.is_empty() => Some(point.as_str()),
+        _ => holes
+            .iter()
+            .find(|(_, wall)| walls.contains(wall) && !names.contains(wall))
+            .map(|(p, _)| p.as_str()),
+    };
+    if let Some(point) = missing {
+        return Check::failed(
+            id,
+            None,
+            format!("feature {feature:?} made no hole at point {point:?}"),
+        );
+    }
+    if walls.is_empty() {
+        return Check::failed(id, None, format!("feature {feature:?} made no hole"));
+    }
     if a.min_mm.is_none() && a.max_mm.is_none() {
         return Check::passed(id, None);
     }
@@ -299,19 +320,54 @@ fn hole(
             Some("the diameter is measured when the build is done".into()),
         );
     }
-    // Every hole of one feature has the diameter the feature gives it, so
-    // the first hole stands for them all.
-    let measure = json!({ "what": "radius", "refs": [{ "face": wall, "expect": "all" }] });
-    match gate.query(state, part, measure) {
-        Ok(found) => match found["radius_mm"].as_f64() {
-            Some(radius) => bounded(id, 2.0 * radius, a, &format!("the diameter of {wall}")),
-            None => Check::failed(id, None, format!("the kernel gave no radius for {wall}")),
-        },
-        Err(err) => Check::failed(
+    // Each hole is measured: circles cut by one extrude may differ. The
+    // first hole out of bounds fails the check.
+    let mut diameters = Vec::new();
+    for wall in &walls {
+        let measure = json!({ "what": "radius", "refs": [{ "face": wall, "expect": "all" }] });
+        let diameter = match gate.query(state, part, measure) {
+            Ok(found) => match found["radius_mm"].as_f64() {
+                Some(radius) => 2.0 * radius,
+                None => {
+                    return Check::failed(
+                        id,
+                        None,
+                        format!("the kernel gave no radius for {wall}"),
+                    );
+                }
+            },
+            Err(err) => {
+                return Check::failed(
+                    id,
+                    None,
+                    format!("{wall} could not be measured: {}", err.message),
+                );
+            }
+        };
+        let check = bounded(id, diameter, a, &format!("the diameter of {wall}"));
+        if check.status == Status::Failed {
+            return check;
+        }
+        diameters.push(diameter);
+    }
+    let (low, high) = diameters
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), d| {
+            (lo.min(*d), hi.max(*d))
+        });
+    if high - low <= SLACK_MM {
+        Check::passed(id, Some(low))
+    } else {
+        Check::new(
             id,
+            Status::Passed,
             None,
-            format!("{wall} could not be measured: {}", err.message),
-        ),
+            Some(format!(
+                "the diameters of its holes run from {} to {} mm",
+                round(low),
+                round(high)
+            )),
+        )
     }
 }
 
@@ -374,11 +430,13 @@ fn clearance(
     }
 }
 
-/// The holes `feature` made, as (point id, wall name) in the order of the
-/// names: an add_hole feature's `<id>[<point>].wall`, or an extrude cut's
-/// `<id>.side[<circle>]` for each circle of its profile (Appendix B, 5.1).
-/// Only names the rebuild still carries count. `None` for a feature that
-/// makes no holes. Holes come from extrudes too, because this version's
+/// The holes `feature` makes, as (point id, wall name): an add_hole
+/// feature's `<id>[<point>].wall` for each of its points, or an extrude
+/// cut's `<id>.side[<circle>]` for each circle of its profile (Appendix B,
+/// 5.1). Whether each was built is for the caller to see in the part's
+/// names. Points that come from elsewhere, such as an interface, are known
+/// only by the names the rebuild carries. `None` for a feature that makes
+/// no holes. Holes come from extrudes too, because this version's
 /// `add_hole` waits for the fit table (F-503).
 fn holes_of(
     state: &ProjectState,
@@ -387,41 +445,68 @@ fn holes_of(
     names: &[String],
 ) -> Option<Vec<(String, String)>> {
     let id = feature["id"].as_str()?;
+    let sketch = |sid: &str| {
+        state
+            .part(part)?
+            .get("features")?
+            .as_array()?
+            .iter()
+            .find(|f| f["id"] == sid && f["type"] == "sketch")
+            .cloned()
+    };
+    let entities = |sketch: &Value, kind: &str| -> Vec<String> {
+        sketch["entities"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| e.get(kind).is_some())
+            .filter_map(|e| e["id"].as_str().map(str::to_string))
+            .collect()
+    };
     match feature["type"].as_str()? {
         "hole" => {
-            let prefix = format!("{id}[");
-            Some(
-                names
+            let points: Vec<String> = match &feature["at"] {
+                Value::Array(points) => points
                     .iter()
-                    .filter_map(|name| {
-                        let point = name.strip_prefix(&prefix)?.strip_suffix("].wall")?;
-                        Some((point.to_string(), name.clone()))
+                    .filter_map(|p| p["id"].as_str().map(str::to_string))
+                    .collect(),
+                Value::Object(at) if at.get("sketch").is_some_and(Value::is_string) => {
+                    let sid = at["sketch"].as_str().unwrap_or_default();
+                    entities(&sketch(sid)?, "point")
+                }
+                _ => {
+                    let prefix = format!("{id}[");
+                    names
+                        .iter()
+                        .filter_map(|name| {
+                            let point = name.strip_prefix(&prefix)?.strip_suffix("].wall")?;
+                            Some(point.to_string())
+                        })
+                        .collect()
+                }
+            };
+            Some(
+                points
+                    .into_iter()
+                    .map(|p| {
+                        let wall = format!("{id}[{p}].wall");
+                        (p, wall)
                     })
                     .collect(),
             )
         }
         "extrude" if feature["operation"] == "cut" => {
-            let profile = feature["profile"].as_str()?;
-            let sketch = state
-                .part(part)?
-                .get("features")?
-                .as_array()?
-                .iter()
-                .find(|f| f["id"] == profile && f["type"] == "sketch")?;
-            let circles: Vec<&str> = sketch["entities"]
-                .as_array()?
-                .iter()
-                .filter(|e| e.get("circle").is_some())
-                .filter_map(|e| e["id"].as_str())
-                .collect();
+            let circles = entities(&sketch(feature["profile"].as_str()?)?, "circle");
             if circles.is_empty() {
                 return None;
             }
             Some(
                 circles
                     .into_iter()
-                    .map(|c| (c.to_string(), format!("{id}.side[{c}]")))
-                    .filter(|(_, wall)| names.contains(wall))
+                    .map(|c| {
+                        let wall = format!("{id}.side[{c}]");
+                        (c, wall)
+                    })
                     .collect(),
             )
         }

@@ -1073,9 +1073,10 @@ impl Workbench {
 
     /// The user accepts the change the assistant's build left in the
     /// staged workspace: it commits as one undo step named `label`, in the
-    /// UI's language (F-204, F-205).
+    /// UI's language (F-204, F-205). The conversation hears of it only
+    /// once the commit is made: a refused commit leaves the change waiting.
     pub fn chat_accept(&mut self, label: &str, at: &str) -> Result<(), Failure> {
-        self.decided(|chat| chat.accept())?;
+        self.review_waiting()?;
         let Open { session, path, log } = self.open_mut()?;
         let mut sinks = Sinks {
             journal: session.journal(),
@@ -1083,29 +1084,30 @@ impl Workbench {
         };
         path.accept(&Context::user(), label, at, &mut sinks)
             .map_err(|err| Failure::new("refused", err.to_string()))?;
-        Ok(())
+        self.chat.accept().map_err(agent_failure)
     }
 
     /// The user rejects the change the assistant's build left in the
-    /// staged workspace: nothing of it is kept (F-204, F-205).
+    /// staged workspace: nothing of it is kept (F-204, F-205). A workspace
+    /// that no longer stages anything has nothing to drop, so the user can
+    /// always leave the review.
     pub fn chat_reject(&mut self, at: &str) -> Result<(), Failure> {
-        self.decided(|chat| chat.reject())?;
+        self.review_waiting()?;
         let Open { path, log, .. } = self.open_mut()?;
-        path.reject(&Context::user(), at, log)
-            .map_err(|err| Failure::new("refused", err.to_string()))
+        if path.transactions().is_staging() {
+            path.reject(&Context::user(), at, log)
+                .map_err(|err| Failure::new("refused", err.to_string()))?;
+        }
+        self.chat.reject().map_err(agent_failure)
     }
 
-    /// Records the user's decision on the build's change in the
-    /// conversation, once a change waits for one.
-    fn decided(
-        &mut self,
-        decide: impl FnOnce(&mut Conversation) -> Result<(), AgentError>,
-    ) -> Result<(), Failure> {
+    /// Whether a build's change waits for the user's decision.
+    fn review_waiting(&mut self) -> Result<(), Failure> {
         self.open_mut()?;
         if self.chat.waiting() != Some(Waiting::Review) {
             return Err(agent_failure(AgentError::NoReview));
         }
-        decide(&mut self.chat).map_err(agent_failure)
+        Ok(())
     }
 
     /// Starts a turn with the user's message that `start` adds, in the
@@ -1921,6 +1923,92 @@ mod tests {
             usage: Usage::default(),
             content,
         })
+    }
+
+    /// A reply that said `text` and made the tool `calls`, with their
+    /// inputs, as an adapter gives it.
+    fn calling(text: &str, calls: &[(&str, serde_json::Value)]) -> Outcome {
+        use acw_gateway::{Part, Reply, Stop, ToolCall, Usage};
+        let mut content = vec![Part::Text(text.into())];
+        for (n, (tool, input)) in calls.iter().enumerate() {
+            content.push(Part::ToolCall(ToolCall {
+                id: format!("call-{n}"),
+                name: (*tool).into(),
+                input: input.clone(),
+            }));
+        }
+        Outcome::Ended(Reply {
+            stop: Stop::ToolUse,
+            usage: Usage::default(),
+            content,
+        })
+    }
+
+    /// The review of PR 53: the conversation hears of the user's decision
+    /// only once the command path has committed or dropped the change. A
+    /// refused Accept leaves the change waiting, and Reject always lets
+    /// the user out (F-204, F-205).
+    #[test]
+    fn a_refused_accept_leaves_the_change_waiting() {
+        use acw_agent::{PlanState, Waiting};
+        use acw_gateway::testing::Scripted;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
+        let plan = serde_json::json!({
+            "summary": "A thicker plate",
+            "steps": ["Set the base to 5 mm"],
+            "assertions": [{ "id": "fits", "kind": "fits_target", "part": "plate" }]
+        });
+        let turn = wb.chat_send("Make the plate thicker.", AT).unwrap();
+        let planned = calling("Here is the plan.", &[("submit_plan", plan)]);
+        assert!(
+            wb.chat_finish(turn.id, String::new(), planned, AT)
+                .is_none()
+        );
+        assert_eq!(wb.chat.waiting(), Some(Waiting::Approval));
+        let reply = wb.chat.plans()[0].reply;
+        assert_eq!(
+            wb.chat_accept("Assistant", AT).err().map(|f| f.code),
+            Some("no_review")
+        );
+
+        let turn = wb.chat_approve(reply, None, AT).unwrap();
+        let base = serde_json::json!({ "name": "base_t", "value": "5 mm", "intent": "The base" });
+        let next = wb
+            .chat_finish(
+                turn.id,
+                String::new(),
+                calling("", &[("set_parameter", base)]),
+                AT,
+            )
+            .unwrap();
+        assert!(
+            wb.chat_finish(next.id, "Built.".into(), replied("Built.", &[]), AT)
+                .is_none()
+        );
+        assert_eq!(wb.chat.waiting(), Some(Waiting::Review));
+        assert!(staging(&wb));
+
+        // The workspace goes away behind the conversation's back: Accept
+        // is refused, and the change still waits for the user.
+        let Phase::Open(open) = &mut wb.phase else {
+            panic!("the project is open");
+        };
+        let Open { path, log, .. } = &mut **open;
+        path.reject(&Context::user(), AT, log).unwrap();
+        assert_eq!(
+            wb.chat_accept("Assistant", AT).err().map(|f| f.code),
+            Some("refused")
+        );
+        assert_eq!(wb.chat.waiting(), Some(Waiting::Review));
+        assert_eq!(wb.chat.plans()[0].state, PlanState::Review);
+
+        // Reject has nothing left to drop, and ends the review.
+        wb.chat_reject(AT).unwrap();
+        assert_eq!(wb.chat.waiting(), None);
+        assert_eq!(wb.chat.plans()[0].state, PlanState::Rejected);
     }
 
     fn staging(wb: &Workbench) -> bool {

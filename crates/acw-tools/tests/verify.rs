@@ -59,7 +59,11 @@ impl Geometry for Kernel {
                 "extrude" if feature["operation"] == "cut" => {
                     let profile = Self::feature(request, feature["profile"].as_str().unwrap());
                     for entity in profile["entities"].as_array().unwrap() {
-                        if entity.get("circle").is_some() {
+                        // A circle off the 10 mm plate cuts nothing.
+                        let on_plate = entity["circle"]["centre_mm"][0]
+                            .as_f64()
+                            .is_some_and(|x| x < 10.0);
+                        if on_plate {
                             faces.push(format!("{id}.side[{}]", entity["id"].as_str().unwrap()));
                         }
                     }
@@ -185,6 +189,11 @@ fn typed(plan: &Value) -> SubmitPlanInput {
 /// `d` mm at points a and b. This version's `add_hole` waits for the fit
 /// table (F-503), so the holes are cut from circles.
 fn build(path: &mut CommandPath, t: f64, d: f64) {
+    build_steps(path, t, d, usize::MAX);
+}
+
+/// The plate of [`build`], up to its first `steps` calls.
+fn build_steps(path: &mut CommandPath, t: f64, d: f64, steps: usize) {
     let agent = Context::agent(Phase::Act);
     let mut log = MemoryLog::default();
     let line = |e: &str, a: [f64; 2], b: [f64; 2]| json!({ "id": e, "line": { "from_mm": a, "to_mm": b } });
@@ -219,7 +228,7 @@ fn build(path: &mut CommandPath, t: f64, d: f64) {
                 "distance_mm": t, "operation": "cut" }),
         ),
     ];
-    for (tool, input) in calls {
+    for (tool, input) in calls.into_iter().take(steps) {
         let done = path.call(&agent, request(tool, &input), &mut log);
         assert!(done.ok, "{tool}: {done:?}");
     }
@@ -260,6 +269,42 @@ fn a_plan_may_name_what_its_steps_will_make() {
         Some("there is no part \"plate\"")
     );
     assert!(verdict.failed() && !verdict.passed());
+}
+
+#[test]
+fn a_feature_a_later_step_makes_is_pending_until_the_build_is_done() {
+    // After the plate's first extrude the holes are not cut yet: a step
+    // check says so without failing, and Verify at the end fails it.
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    let mut log = MemoryLog::default();
+    path.begin(&Context::agent(Phase::Act), 1, AT, &mut log)
+        .unwrap();
+    build_steps(&mut path, 4.0, 3.0, 3);
+
+    let quick = path.verify(&typed(&plan()), Depth::Quick, Some(&["plate".to_string()]));
+    assert_eq!(
+        statuses(&quick),
+        [
+            ("thick", Status::Passed),
+            ("holes", Status::Pending),
+            ("hole_b", Status::Pending),
+            ("top", Status::Pending),
+            ("checks", Status::Unchecked),
+        ]
+    );
+    assert_eq!(
+        quick.checks[1].detail.as_deref(),
+        Some("feature \"holes\" is not built yet")
+    );
+    assert!(!quick.failed());
+
+    let full = path.verify(&typed(&plan()), Depth::Full, None);
+    assert_eq!(full.checks[1].status, Status::Failed);
+    assert_eq!(
+        full.checks[1].detail.as_deref(),
+        Some("part \"plate\" has no feature \"holes\"")
+    );
 }
 
 #[test]
@@ -314,6 +359,7 @@ fn verify_measures_the_staged_build_with_the_kernel() {
         *kernel.queries.lock().unwrap(),
         [
             json!({ "what": "radius", "refs": [{ "face": "holes.side[a]", "expect": "all" }] }),
+            json!({ "what": "radius", "refs": [{ "face": "holes.side[b]", "expect": "all" }] }),
             json!({ "what": "distance", "refs": [
                 { "face": "base.end", "expect": "all" }, { "face": "base.start", "expect": "all" }
             ] }),
@@ -490,7 +536,9 @@ fn a_hole_feature_is_checked_by_its_points_kind_and_size() {
     assert_eq!(
         *kernel.queries.lock().unwrap(),
         [
+            // Every hole of the feature, then the one at its point.
             json!({ "what": "radius", "refs": [{ "face": "inserts[a].wall", "expect": "all" }] }),
+            json!({ "what": "radius", "refs": [{ "face": "inserts[b].wall", "expect": "all" }] }),
             json!({ "what": "radius", "refs": [{ "face": "inserts[b].wall", "expect": "all" }] }),
         ]
     );
@@ -525,5 +573,75 @@ fn a_clearance_may_name_a_face_by_its_alias() {
         Some(&json!({ "what": "distance", "refs": [
             { "face": "base.end", "expect": "all" }, { "face": "base.start", "expect": "all" }
         ] }))
+    );
+}
+
+#[test]
+fn every_hole_of_a_feature_is_built_and_measured() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    build(&mut path, 4.0, 3.0);
+    // Three more circles in one cut: two of 3 and 4 mm on the plate, and
+    // one off it, which cuts nothing.
+    let circles = json!({ "part": "plate", "id": "more", "intent": "More holes", "on": { "face": "base.end" },
+        "entities": [
+            { "id": "p", "circle": { "centre_mm": [5, 2], "d_mm": 3 } },
+            { "id": "q", "circle": { "centre_mm": [5, 8], "d_mm": 4 } },
+        ] });
+    let cut = json!({ "part": "plate", "id": "vents", "intent": "Vents", "profile": "more",
+        "distance_mm": 4, "operation": "cut" });
+    let off = json!({ "part": "plate", "id": "off", "intent": "Off the plate", "on": { "face": "base.end" },
+        "entities": [{ "id": "r", "circle": { "centre_mm": [20, 5], "d_mm": 3 } }] });
+    let missed = json!({ "part": "plate", "id": "missed", "intent": "Misses", "profile": "off",
+        "distance_mm": 4, "operation": "cut" });
+    for (tool, input) in [
+        ("add_sketch", &circles),
+        ("add_extrude", &cut),
+        ("add_sketch", &off),
+        ("add_extrude", &missed),
+    ] {
+        let done = path.call(&agent, request(tool, input), &mut log);
+        assert!(done.ok, "{tool}: {done:?}");
+    }
+
+    let plan = json!({
+        "steps": ["Vents of 3 mm"],
+        "assertions": [
+            { "id": "vents", "kind": "hole", "part": "plate", "feature": "vents", "min_mm": 2.9, "max_mm": 3.1 },
+            { "id": "any", "kind": "hole", "part": "plate", "feature": "vents", "min_mm": 2.9, "max_mm": 4.1 },
+            { "id": "missed", "kind": "hole", "part": "plate", "feature": "missed", "hole_kind": "plain" }
+        ]
+    });
+    let verdict = path.verify(&typed(&plan), Depth::Full, None);
+    let detail = |n: usize| {
+        let check = &verdict.checks[n];
+        (check.status, check.detail.clone().unwrap_or_default())
+    };
+    // The second hole is too wide, though the first holds.
+    assert_eq!(
+        detail(0),
+        (
+            Status::Failed,
+            "the diameter of vents.side[q] is 4 mm; the plan wants 2.9 to 3.1 mm".into()
+        )
+    );
+    assert_eq!(
+        detail(1),
+        (
+            Status::Passed,
+            "the diameters of its holes run from 3 to 4 mm".into()
+        )
+    );
+    assert_eq!(verdict.checks[1].measured_mm, None);
+    // A circle that cut nothing is a hole the build did not make.
+    assert_eq!(
+        detail(2),
+        (
+            Status::Failed,
+            "feature \"missed\" made no hole at point \"r\"".into()
+        )
     );
 }
