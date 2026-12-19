@@ -44,7 +44,8 @@ pub const IMAGE_BUDGET: usize = MAX_IMAGES * MAX_IMAGE_BYTES;
 pub const MAX_TOKENS: u32 = 16_000;
 
 /// The most replies one turn takes. A turn that reaches it stops, until
-/// the turn guardrails set the limits (F-209).
+/// the turn guardrails set the limits (F-209). The window's note for it,
+/// `chat.stepLimit`, names the number.
 pub const MAX_STEPS: usize = 20;
 
 /// The instructions before every conversation. They stay the same for
@@ -315,6 +316,24 @@ impl Conversation {
     /// The phase of the turn under way, or of the last one.
     pub fn phase(&self) -> Phase {
         self.phase
+    }
+
+    /// Whether the reply under way belongs to the same turn as the reply
+    /// `earlier`: the turn went on after `earlier`'s calls, and no message
+    /// of the user came in between.
+    pub fn went_on_from(&self, earlier: u64) -> bool {
+        let Some(current) = self.turn else {
+            return false;
+        };
+        let at = |id: u64| self.entries.iter().position(|e| e.id == id);
+        let (Some(from), Some(to)) = (at(earlier), at(current)) else {
+            return false;
+        };
+        from < to
+            && self.entries[from].role == Role::Assistant
+            && self.entries[from..=to]
+                .iter()
+                .all(|e| e.role == Role::Assistant)
     }
 
     /// What the last turn left waiting for the user, once it has ended.
@@ -1152,5 +1171,29 @@ mod tests {
         );
         let (_, request) = chat.send("Again.", vec![]).unwrap();
         assert_eq!(texts(&request.messages[1]), ["Half"]);
+    }
+
+    #[test]
+    fn a_later_reply_of_the_same_turn_is_told_from_a_new_turn() {
+        let mut chat = Conversation::starting_at(1);
+        let (first, _) = chat.send("Look.", vec![]).unwrap();
+        assert!(!chat.went_on_from(first), "the reply under way itself");
+        let mut ran = Vec::new();
+        let Finished::Next { id: second, .. } = chat.finish(
+            first,
+            String::new(),
+            replied("", &[("get_model_summary", json!({}))]),
+            answering(&mut ran),
+        ) else {
+            panic!("the turn goes on");
+        };
+        assert!(chat.went_on_from(first));
+        chat.finish(second, "Done.".into(), replied("Done.", &[]), no_calls);
+        assert!(!chat.went_on_from(first), "no reply is under way");
+        // A new message starts a new turn: its reply is not the old turn's.
+        chat.send("Next.", vec![]).unwrap();
+        assert!(!chat.went_on_from(first));
+        assert!(!chat.went_on_from(second));
+        assert!(!chat.went_on_from(999));
     }
 }

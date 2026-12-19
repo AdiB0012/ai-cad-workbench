@@ -530,19 +530,10 @@ impl Bench {
         tauri::async_runtime::spawn_blocking(move || {
             let streamer = bench.clone();
             bench.change(&app, move |wb, at| {
-                match wb.chat_turn() {
-                    Some(current) if current == turn => {
-                        wb.chat_finish(turn, text, Outcome::Stopped, at);
-                    }
-                    // The reply had ended as the stop came, and the turn
-                    // went on with its calls' results: the stop ends the
-                    // turn's reply that streams now (F-309).
-                    Some(current) => {
-                        let said = streamer.take_reply(current);
-                        wb.chat_finish(current, said, Outcome::Stopped, at);
-                    }
-                    None => {}
-                }
+                // The reply may have ended as the stop came, and its turn
+                // gone on with its calls' results: the stop then ends the
+                // turn's reply that streams now.
+                wb.chat_stop(turn, text, |current| streamer.take_reply(current), at);
                 Ok(())
             })
         })

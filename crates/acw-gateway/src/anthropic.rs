@@ -400,8 +400,12 @@ impl Read {
         }
     }
 
-    /// The reply's parts, in the order of their blocks.
+    /// The reply's parts, in the order of their blocks. A tool's input that
+    /// is not JSON makes the answer unreadable, unless the reply was cut
+    /// off at its limit: then the input was cut off too, and it stays as
+    /// text. The agent runs no call of a cut-off reply.
     fn content(self) -> Result<Vec<Part>, GatewayError> {
+        let cut_off = self.stop == Stop::MaxTokens;
         let mut parts = Vec::new();
         for block in self.blocks.into_values() {
             parts.push(match block {
@@ -412,11 +416,15 @@ impl Read {
                     let input = if json.trim().is_empty() {
                         json!({})
                     } else {
-                        serde_json::from_str(&json).map_err(|err| {
-                            GatewayError::Protocol(format!(
-                                "the input of {name} is not JSON: {err}"
-                            ))
-                        })?
+                        match serde_json::from_str(&json) {
+                            Ok(input) => input,
+                            Err(_) if cut_off => Value::String(json),
+                            Err(err) => {
+                                return Err(GatewayError::Protocol(format!(
+                                    "the input of {name} is not JSON: {err}"
+                                )));
+                            }
+                        }
                     };
                     Part::ToolCall(ToolCall { id, name, input })
                 }

@@ -63,7 +63,7 @@
   "chat.callOk": "erledigt",
   "chat.callFailed": "fehlgeschlagen",
   "chat.callNotRun": "nicht ausgeführt",
-  "chat.stepLimit": "Der Zug hat nach seinen meisten Schritten angehalten. Senden Sie eine Nachricht, um weiterzumachen.",
+  "chat.stepLimit": "Der Assistent hat nach 20 Antworten in Folge angehalten. Senden Sie eine Nachricht, damit er weitermacht.",
   "viewport.label": "3D-Ansicht",
   "viewport.tools": "Ansichtswerkzeuge",
   "viewport.fit": "Ansicht einpassen",

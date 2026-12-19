@@ -158,7 +158,8 @@
         {#if message.calls.length > 0}
           <!-- F-202: the tools the reply called, and what came of each. -->
           <ul class="calls" aria-label={t('chat.calls')}>
-            {#each message.calls as call (call.id)}
+            <!-- The model names the ids, so they may repeat: the list is keyed by place. -->
+            {#each message.calls as call, i (i)}
               <li class="call" data-state={call.state} title={call.detail ?? ''}>
                 <Icon name="tool" size={12} /><span class="tool">{call.tool}</span>
                 <span class="outcome">{outcome(call)}</span>

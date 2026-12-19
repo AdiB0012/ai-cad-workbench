@@ -63,7 +63,7 @@
   "chat.callOk": "done",
   "chat.callFailed": "failed",
   "chat.callNotRun": "not run",
-  "chat.stepLimit": "The turn stopped after its most steps. Send a message to go on.",
+  "chat.stepLimit": "The assistant stopped after 20 replies in a row. Send a message to go on.",
   "viewport.label": "3D view",
   "viewport.tools": "View tools",
   "viewport.fit": "Fit view",
