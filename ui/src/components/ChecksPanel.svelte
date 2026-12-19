@@ -1,15 +1,24 @@
 <script lang="ts">
+  import { getContext } from 'svelte';
+  import { innerHeight, innerWidth } from 'svelte/reactivity/window';
   import { t } from '../lib/i18n/index.svelte';
-  import type { BottomTab, PanelState } from '../lib/view.svelte';
+  import type { BottomTab, PanelState, View } from '../lib/view.svelte';
+  import { panelRoom } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import HistoryList from './HistoryList.svelte';
   import Icon from './Icon.svelte';
+  import ResizeGrip from './ResizeGrip.svelte';
 
   let { state, tab }: { state: PanelState; tab: BottomTab } = $props();
+
+  const view = getContext<View>('view');
+  // Never more than the window leaves the list (see panelRoom).
+  const height = $derived(view.shown('checks', panelRoom('checks', innerWidth.current ?? Infinity, innerHeight.current ?? Infinity)));
 </script>
 
 {#if state !== 'hidden'}
   <section class="checks" aria-label={t('panel.checks')}>
+    {#if state === 'open'}<ResizeGrip panel="checks" edge="top" label="panel.checks.resize" />{/if}
     <div class="bar">
       <div class="tabs" role="tablist" aria-label={t('panel.checks.tabs')}>
         <ActionButton id="checks.showChecks" variant="text" role="tab" />
@@ -23,7 +32,7 @@
       {/if}
     </div>
     {#if state === 'open'}
-      <div class="list" role="tabpanel">
+      <div class="list" role="tabpanel" style:height={`${height}px`}>
         {#if tab === 'checks'}
           <p class="empty">{t('checks.empty')}</p>
         {:else}
@@ -36,6 +45,7 @@
 
 <style>
   .checks {
+    position: relative;
     background: var(--panel);
     border-top: 1px solid var(--border);
   }
@@ -63,9 +73,10 @@
     flex: 1;
   }
   .list {
+    box-sizing: border-box;
     border-top: 1px solid var(--divider);
     padding: 2px 16px 8px;
-    min-height: 120px;
+    overflow: auto;
   }
   .empty {
     color: var(--muted);
