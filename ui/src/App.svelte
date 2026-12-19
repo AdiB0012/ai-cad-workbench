@@ -59,6 +59,17 @@
     }
   }
 
+  // When an AI turn shows a preview, the assistant panel comes to the front
+  // (spec section 7, F-205), with the Accept and Reject the preview needs.
+  let previewing = false;
+  $effect(() => {
+    const now = coreState.pendingChange !== null;
+    if (now && !previewing) {
+      view.expand('assistant');
+    }
+    previewing = now;
+  });
+
   // The page behind the app follows the theme too (scroll bars, overscroll).
   $effect(() => {
     document.documentElement.dataset.theme = view.theme;

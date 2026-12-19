@@ -1,0 +1,135 @@
+// The preview slice as the mocked core makes it (F-205), after
+// crates/acw-app/src/preview.rs: the staged model compared with the
+// committed one. The mock keeps no part fields and has no tool that sets
+// an alias or moves a feature, so its preview has no field or moved rows;
+// src/lib/preview.test.ts covers their wording.
+import type { MockBox } from './mock-mesh';
+import { evaluated, volume } from './mock-model';
+import type {
+  FeatureChange,
+  FieldChange,
+  InputValue,
+  Measured,
+  ParameterChange,
+  ParameterView,
+  PartChange,
+  PartMesh,
+  PartView,
+  PreviewView,
+} from './types';
+
+/** The parts and parameters, as the mocked core keeps a model. */
+interface Model {
+  parts: PartView[];
+  parameters: ParameterView[];
+}
+
+/**
+ * What the change from `committed` to `staged` alters. `ghost` is the
+ * staged model's meshes; the ghost keeps the parts whose mesh changed.
+ * `boxes` and `stagedBoxes` are the boxes the meshes were made from.
+ */
+export function mockPreview(
+  committed: Model & { meshes: PartMesh[] },
+  staged: Model,
+  ghost: PartMesh[],
+  boxes: Map<string, MockBox>,
+  stagedBoxes: Map<string, MockBox>,
+): PreviewView {
+  const handles = (mesh: PartMesh | undefined) => JSON.stringify(mesh?.bodies.map((b) => b.handle) ?? null);
+  const meshes = ghost.filter(
+    (mesh) => handles(mesh) !== handles(committed.meshes.find((m) => m.part === mesh.part)),
+  );
+  const rebuilt = new Set(meshes.map((m) => m.part));
+  const parts: PartChange[] = [];
+  const removed = committed.parts.filter((p) => !staged.parts.some((s) => s.id === p.id));
+  for (const part of [...staged.parts, ...removed]) {
+    const was = committed.parts.find((p) => p.id === part.id);
+    const now = staged.parts.find((p) => p.id === part.id);
+    const features = now ? featureChanges(was, now) : [];
+    if (!rebuilt.has(part.id) && features.length === 0 && was && now) continue;
+    parts.push({
+      part: part.id,
+      change: !was ? 'added' : !now ? 'removed' : 'changed',
+      fields: [],
+      features,
+      before: was ? measured(boxes.get(part.id), was, committed.parameters) : null,
+      after: now ? measured(stagedBoxes.get(part.id), now, staged.parameters) : null,
+    });
+  }
+  return { parameters: parameterChanges(committed.parameters, staged.parameters), parts, meshes };
+}
+
+function measured(box: MockBox | undefined, part: PartView, parameters: ParameterView[]): Measured | null {
+  if (!box) return null;
+  return {
+    size_mm: [box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]],
+    volume_mm3: volume(part, parameters),
+  };
+}
+
+function parameterChanges(before: ParameterView[], after: ParameterView[]): ParameterChange[] {
+  const [was, now] = [evaluated(before), evaluated(after)];
+  const names = [...new Set([...was, ...now].map((p) => p.name))].sort();
+  return names.flatMap((name) => {
+    const valued = (list: ParameterView[]) => {
+      const p = list.find((q) => q.name === name);
+      return p ? { expression: p.expression, value: p.value } : null;
+    };
+    const [a, b] = [valued(was), valued(now)];
+    return JSON.stringify(a) === JSON.stringify(b) ? [] : [{ name, before: a, after: b }];
+  });
+}
+
+function featureChanges(was: PartView | undefined, now: PartView): FeatureChange[] {
+  const changes: FeatureChange[] = [];
+  for (const feature of now.features) {
+    const old = was?.features.find((f) => f.id === feature.id);
+    if (!old) {
+      changes.push({ id: feature.id, kind: feature.kind, change: 'added', moved: false, fields: [] });
+      continue;
+    }
+    const fields: FieldChange[] = [];
+    if (old.suppressed !== feature.suppressed) {
+      fields.push({ field: 'suppressed', before: old.suppressed, after: feature.suppressed });
+    }
+    compare(old.inputs, feature.inputs, '', fields);
+    if (fields.length > 0) {
+      changes.push({ id: feature.id, kind: feature.kind, change: 'changed', moved: false, fields });
+    }
+  }
+  for (const feature of was?.features ?? []) {
+    if (!now.features.some((f) => f.id === feature.id)) {
+      changes.push({ id: feature.id, kind: feature.kind, change: 'removed', moved: false, fields: [] });
+    }
+  }
+  return changes;
+}
+
+function isGroup(value: InputValue | undefined): value is { [key: string]: InputValue } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !(Object.keys(value).length === 1 && typeof value.expr === 'string')
+  );
+}
+
+function compare(
+  before: Record<string, InputValue>,
+  after: Record<string, InputValue>,
+  prefix: string,
+  out: FieldChange[],
+): void {
+  const keys = [...Object.keys(after), ...Object.keys(before).filter((k) => !(k in after))];
+  for (const key of keys) {
+    if (key === 'id' && prefix === '') continue;
+    const [a, b] = [before[key], after[key]];
+    if (JSON.stringify(a) === JSON.stringify(b)) continue;
+    if (isGroup(a) && isGroup(b)) {
+      compare(a, b, `${prefix}${key}.`, out);
+    } else {
+      out.push({ field: `${prefix}${key}`, before: a ?? null, after: b ?? null });
+    }
+  }
+}

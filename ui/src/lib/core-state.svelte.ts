@@ -22,6 +22,7 @@ import type {
   Patch,
   Piece,
   PlanInput,
+  PreviewView,
   SelectTarget,
   Selected,
   ProjectInfo,
@@ -79,6 +80,11 @@ export class CoreState {
     claude_models: [],
     error: null,
   });
+  /**
+   * The change that waits for the user's Accept or Reject: what it alters,
+   * and the ghost the viewport draws of it (F-205). The core's preview slice.
+   */
+  pendingChange = $state<PreviewView | null>(null);
   /**
    * The pieces of the reply under way that came after the chat slice, as
    * `agent:stream` events (F-309). A piece that skips one stops it: the
@@ -219,6 +225,7 @@ export class CoreState {
     if (set.privacy !== undefined) this.privacy = set.privacy;
     if (set.keys !== undefined) this.keys = set.keys;
     if (set.models !== undefined) this.models = set.models;
+    if (set.preview !== undefined) this.pendingChange = set.preview;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {

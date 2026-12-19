@@ -21,6 +21,7 @@ use acw_store::{Opened, Opening, Project, Recovery, Session};
 use crate::chat::{ChatView, to_agent};
 use crate::keys::{KeyStatus, KeysView};
 use crate::models::ModelsView;
+use crate::preview::{Measured, PreviewView};
 use crate::privacy::PrivacyView;
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, ProviderKind};
@@ -60,6 +61,10 @@ pub struct Slices {
     pub keys: KeysView,
     /// The adapter the assistant uses and each adapter's settings (F-300).
     pub models: ModelsView,
+    /// The change that waits for the user's Accept or Reject: what it
+    /// alters, and the ghost the viewport draws of it (F-205). `None`
+    /// while no change waits.
+    pub preview: Option<PreviewView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -239,6 +244,31 @@ impl PartMesh {
 struct Viewed {
     key: Option<String>,
     mesh: PartMesh,
+    /// What the rebuild it shows measured, once known.
+    measured: Option<Measured>,
+}
+
+/// The parts of the staged model whose rebuild differs from the committed
+/// model's, `committed` as the viewport shows it: the parts the ghost of a
+/// waiting change draws (F-205). A part the change adds is in it; a part
+/// it removes is not, as the staged model has none. A part that the core
+/// cannot rebuild in either model is left out, and one that it can rebuild
+/// in only one of them is in it, so the preview says why it shows nothing.
+fn altered(committed: &[Viewed], staged: Vec<(String, Shown)>) -> Vec<(String, Shown)> {
+    let committed: BTreeMap<&str, Option<&str>> = committed
+        .iter()
+        .map(|v| (v.mesh.part.as_str(), v.key.as_deref()))
+        .collect();
+    staged
+        .into_iter()
+        .filter(|(part, shown)| {
+            let key = match shown {
+                Shown::Refused(_) => None,
+                Shown::Request { key, .. } => Some(key.as_str()),
+            };
+            committed.get(part.as_str()) != Some(&key)
+        })
+        .collect()
 }
 
 /// What the viewport shows of `part` now, from what the gate has and what
@@ -248,15 +278,21 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
         Shown::Refused(err) => Viewed {
             key: None,
             mesh: PartMesh::failed(part, err.message.clone()),
+            measured: None,
         },
         Shown::Request {
             key,
             outcome: Some(outcome),
-        } => Viewed {
-            key: Some(key),
-            mesh: match outcome {
-                Ok(result) => PartMesh::built(part, &result),
-                Err(err) => PartMesh::failed(part, err.message.clone()),
+        } => match outcome {
+            Ok(result) => Viewed {
+                key: Some(key),
+                measured: Measured::of(&result),
+                mesh: PartMesh::built(part, &result),
+            },
+            Err(err) => Viewed {
+                key: Some(key),
+                mesh: PartMesh::failed(part, err.message.clone()),
+                measured: None,
             },
         },
         Shown::Request { key, outcome: None } => match was {
@@ -273,6 +309,7 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
             was => Viewed {
                 key: Some(key),
                 mesh: PartMesh::building(part, was.map(|w| w.mesh.bodies).unwrap_or_default()),
+                measured: None,
             },
         },
     }
@@ -419,6 +456,9 @@ pub struct Workbench {
     geometry: MakeGeometry,
     /// The viewport's parts, in the model's order.
     view: Vec<Viewed>,
+    /// The ghost, while a build's change waits for the user: each part the
+    /// change adds or alters, as the staged workspace builds it (F-205).
+    ghost: Vec<Viewed>,
     /// The rebuilds let go of because their mesh files were gone from the
     /// cache, by key: each is made again once.
     remade: BTreeSet<String>,
@@ -494,6 +534,7 @@ impl Workbench {
             save_error: None,
             geometry: Arc::new(|_: &Path| Box::new(NoWorker)),
             view: Vec::new(),
+            ghost: Vec::new(),
             remade: BTreeSet::new(),
             selection: Vec::new(),
             chat: Conversation::starting_at(1),
@@ -1346,9 +1387,32 @@ impl Workbench {
                     privacy: PrivacyView::default(),
                     keys: KeysView::default(),
                     models: ModelsView::default(),
+                    preview: self.pending(open),
                 }
             }
         }
+    }
+
+    /// The change a build left in the staged workspace, while it waits for
+    /// the user's Accept or Reject (F-205).
+    fn pending(&self, open: &Open) -> Option<PreviewView> {
+        let transactions = open.path.transactions();
+        if self.chat.waiting() != Some(Waiting::Review) || !transactions.is_staging() {
+            return None;
+        }
+        let measured = |parts: &[Viewed]| -> BTreeMap<String, Measured> {
+            parts
+                .iter()
+                .filter_map(|v| Some((v.mesh.part.clone(), v.measured?)))
+                .collect()
+        };
+        Some(crate::preview::view(
+            transactions.state(),
+            transactions.view(),
+            self.ghost.iter().map(|v| v.mesh.clone()).collect(),
+            &measured(&self.view),
+            &measured(&self.ghost),
+        ))
     }
 
     /// The patch from what the window holds to the state now, if anything
@@ -1376,14 +1440,30 @@ impl Workbench {
     }
 }
 
+/// The part a view update may rebuild: of the committed model, or of the
+/// ghost (F-205).
+#[derive(Debug, Clone, Copy)]
+enum Build<'a> {
+    Model(&'a str),
+    Ghost(&'a str),
+}
+
 impl Workbench {
     /// Bring the viewport's parts up to the model, from the rebuilds the
     /// gate kept. A part with none waits as `building`; only the part
-    /// `build` names is rebuilt now.
-    fn update_view(&mut self, build: Option<&str>) {
+    /// `build` names is rebuilt now. While a build's change waits for the
+    /// user, the ghost holds each part whose rebuild the change alters, as
+    /// the staged workspace builds it (F-205).
+    fn update_view(&mut self, build: Option<Build<'_>>) {
         let Phase::Open(open) = &mut self.phase else {
             self.view.clear();
+            self.ghost.clear();
             return;
+        };
+        let (model, ghost) = match build {
+            Some(Build::Model(part)) => (Some(part), None),
+            Some(Build::Ghost(part)) => (None, Some(part)),
+            None => (None, None),
         };
         let mut was: BTreeMap<String, Viewed> = std::mem::take(&mut self.view)
             .into_iter()
@@ -1391,18 +1471,32 @@ impl Workbench {
             .collect();
         self.view = open
             .path
-            .shown(build)
+            .shown(model)
             .into_iter()
             .map(|(part, shown)| {
                 let before = was.remove(&part);
                 viewed(part, shown, before)
             })
             .collect();
+        let mut was: BTreeMap<String, Viewed> = std::mem::take(&mut self.ghost)
+            .into_iter()
+            .map(|v| (v.mesh.part.clone(), v))
+            .collect();
+        let reviewing = self.chat.waiting() == Some(Waiting::Review);
+        if let Some(staged) = open.path.staged_shown(ghost).filter(|_| reviewing) {
+            self.ghost = altered(&self.view, staged)
+                .into_iter()
+                .map(|(part, shown)| {
+                    let before = was.remove(&part);
+                    viewed(part, shown, before)
+                })
+                .collect();
+        }
         // The cache may be deleted at any time. A part whose mesh files are
         // gone is rebuilt once to write them again; if they are still gone
         // after that, it says so instead of rebuilding for ever.
         let root = open.session.project().root();
-        for view in &mut self.view {
+        for view in self.view.iter_mut().chain(self.ghost.iter_mut()) {
             let Some(key) = view.key.clone() else {
                 continue;
             };
@@ -1420,34 +1514,43 @@ impl Workbench {
                 open.path.forget_rebuild(&key);
                 let bodies = std::mem::take(&mut view.mesh.bodies);
                 view.mesh = PartMesh::building(view.mesh.part.clone(), bodies);
+                view.measured = None;
             } else {
                 view.mesh = PartMesh::failed(
                     view.mesh.part.clone(),
                     "its rebuild left no mesh file in the project's cache".to_string(),
                 );
+                view.measured = None;
             }
         }
     }
 
-    /// Whether a part waits for the rebuild that makes its meshes.
+    /// Whether a part of the model or of the ghost waits for the rebuild
+    /// that makes its meshes.
     pub fn view_waiting(&self) -> bool {
         self.view
             .iter()
+            .chain(&self.ghost)
             .any(|v| v.mesh.state == MeshState::Building)
     }
 
     /// Rebuild the first part that waits for its meshes, as a command of
-    /// its own (AD-16), and say whether there was one.
+    /// its own (AD-16), and say whether there was one. The model's parts
+    /// come before the ghost's.
     pub fn build_view(&mut self) -> bool {
-        let Some(part) = self
-            .view
-            .iter()
-            .find(|v| v.mesh.state == MeshState::Building)
-            .map(|v| v.mesh.part.clone())
-        else {
-            return false;
+        let waiting = |parts: &[Viewed]| {
+            parts
+                .iter()
+                .find(|v| v.mesh.state == MeshState::Building)
+                .map(|v| v.mesh.part.clone())
         };
-        self.update_view(Some(&part));
+        if let Some(part) = waiting(&self.view) {
+            self.update_view(Some(Build::Model(&part)));
+        } else if let Some(part) = waiting(&self.ghost) {
+            self.update_view(Some(Build::Ghost(&part)));
+        } else {
+            return false;
+        }
         true
     }
 }
@@ -1523,7 +1626,7 @@ fn check_base(path: &CommandPath, based_on: u64) -> Result<(), Failure> {
 }
 
 /// A part's features in graph order: id and type (Appendix B).
-fn features_of(graph: Option<&Value>) -> Vec<FeatureView> {
+pub(crate) fn features_of(graph: Option<&Value>) -> Vec<FeatureView> {
     graph
         .and_then(|g| g.get("features"))
         .and_then(Value::as_array)
@@ -1637,8 +1740,9 @@ mod tests {
         wb
     }
 
-    /// A stand-in for the worker that answers each plate with one mesh,
-    /// named after its thickness, or as `fail` says. It counts rebuilds.
+    /// A stand-in for the worker that answers each part with one mesh,
+    /// named after the distance of its first extrude, or as `fail` says. A
+    /// part with no extrude yet has no body. It counts rebuilds.
     #[derive(Clone, Default)]
     struct Meshes {
         rebuilds: Arc<std::sync::Mutex<u32>>,
@@ -1662,7 +1766,15 @@ mod tests {
             if let Some(err) = self.fail.lock().unwrap().clone() {
                 return Err(err);
             }
-            let t = request["features"][1]["distance_mm"].as_f64().unwrap();
+            let part = request["part"].as_str().unwrap().to_string();
+            let Some(t) = request["features"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find_map(|feature| feature["distance_mm"].as_f64())
+            else {
+                return Ok(serde_json::json!({ "part": part, "bodies": {} }));
+            };
             let body = if self.mesh_error {
                 serde_json::json!({ "mesh_error": "the mesh could not be written: No space left" })
             } else {
@@ -1673,9 +1785,11 @@ mod tests {
                 }
                 serde_json::json!({ "mesh": { "handle": handle, "triangles": 12,
                     "faces": [["body.end"], ["body.side[c]"], ["body.start"]],
-                    "edges": [[0, 1], [1, 2], [1, 1]] } })
+                    "edges": [[0, 1], [1, 2], [1, 1]] },
+                    "volume_mm3": 100.0 * t,
+                    "bbox_mm": { "min": [-10.0, -10.0, 0.0], "max": [10.0, 10.0, t] } })
             };
-            Ok(serde_json::json!({ "part": "plate", "bodies": { "main": body } }))
+            Ok(serde_json::json!({ "part": part, "bodies": { "main": body } }))
         }
     }
 
@@ -2009,6 +2123,273 @@ mod tests {
         wb.chat_reject(AT).unwrap();
         assert_eq!(wb.chat.waiting(), None);
         assert_eq!(wb.chat.plans()[0].state, PlanState::Rejected);
+    }
+
+    /// A build that waits for the user's decision, on the meshed plate:
+    /// the plan sets `base_t` to 5 mm.
+    fn reviewing(dir: &TempDir, geometry: Meshes) -> Workbench {
+        let base = serde_json::json!({ "name": "base_t", "value": "5 mm", "intent": "The base" });
+        reviewing_with(dir, geometry, &[("set_parameter", base)])
+    }
+
+    /// A build that waits for the user's decision, on the meshed plate:
+    /// the plan's one step makes `calls`.
+    fn reviewing_with(
+        dir: &TempDir,
+        geometry: Meshes,
+        calls: &[(&str, serde_json::Value)],
+    ) -> Workbench {
+        use acw_gateway::testing::Scripted;
+
+        let mut wb = meshed(dir, geometry);
+        while wb.build_view() {}
+        wb.publish();
+        wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
+        let plan = serde_json::json!({
+            "summary": "A change to the plate",
+            "steps": ["Change the plate"],
+            "assertions": [{ "id": "fits", "kind": "fits_target", "part": "plate" }]
+        });
+        let turn = wb.chat_send("Change the plate.", AT).unwrap();
+        let planned = calling("Here is the plan.", &[("submit_plan", plan)]);
+        assert!(
+            wb.chat_finish(turn.id, String::new(), planned, AT)
+                .is_none()
+        );
+        let reply = wb.chat.plans()[0].reply;
+        let turn = wb.chat_approve(reply, None, AT).unwrap();
+        let next = wb
+            .chat_finish(turn.id, String::new(), calling("", calls), AT)
+            .unwrap();
+        assert!(
+            wb.chat_finish(next.id, "Built.".into(), replied("Built.", &[]), AT)
+                .is_none()
+        );
+        assert_eq!(wb.chat.waiting(), Some(Waiting::Review));
+        wb
+    }
+
+    /// While a build's change waits, the viewport keeps the saved model
+    /// and the preview slice holds the ghost of the staged one, with the
+    /// changed parameter and the part's sizes before and after. Accept
+    /// shows the change as the model; the preview goes away (F-205,
+    /// AC-05).
+    #[test]
+    fn a_waiting_change_shows_its_ghost_and_what_it_changes() {
+        use crate::preview::Change;
+
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = reviewing(&dir, geometry.clone());
+        let patch = wb.publish().unwrap();
+        assert!(keys(&patch).contains(&"preview"), "{:?}", keys(&patch));
+        let slices = wb.snapshot().slices;
+        // The model as saved: 4 mm.
+        assert!(slices.meshes[0].bodies[0].handle.ends_with('4'));
+        let preview = slices.preview.expect("a change waits");
+        // The ghost: the staged plate, 5 mm, from the rebuild the gate made
+        // when the call was staged. Nothing waits for a rebuild.
+        assert_eq!(preview.meshes.len(), 1);
+        assert_eq!(preview.meshes[0].state, MeshState::Ready);
+        assert!(preview.meshes[0].bodies[0].handle.ends_with('5'));
+        assert!(!wb.view_waiting());
+        assert_eq!(geometry.rebuilds(), 2);
+        let base = &preview.parameters[0];
+        assert_eq!(base.name, "base_t");
+        assert_eq!(
+            base.before.as_ref().unwrap().value.as_deref(),
+            Some("4.00 mm")
+        );
+        assert_eq!(
+            base.after.as_ref().unwrap().value.as_deref(),
+            Some("5.00 mm")
+        );
+        let plate = &preview.parts[0];
+        assert_eq!(
+            (plate.part.as_str(), plate.change),
+            ("plate", Change::Changed)
+        );
+        assert_eq!(plate.before.unwrap().size_mm, [20.0, 20.0, 4.0]);
+        assert_eq!(plate.after.unwrap().size_mm, [20.0, 20.0, 5.0]);
+        assert_eq!(plate.after.unwrap().volume_mm3, 500.0);
+
+        wb.chat_accept("Assistant: A thicker plate", AT).unwrap();
+        wb.publish();
+        let slices = wb.snapshot().slices;
+        assert_eq!(slices.preview, None);
+        assert!(slices.meshes[0].bodies[0].handle.ends_with('5'));
+        assert_eq!(slices.history.undo[0], "Assistant: A thicker plate");
+        // The committed model shows the ghost's rebuild: no third one.
+        assert!(!wb.view_waiting());
+        assert_eq!(geometry.rebuilds(), 2);
+
+        // Undo takes the whole change back, and no ghost comes back.
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        wb.publish();
+        let slices = wb.snapshot().slices;
+        assert_eq!(slices.preview, None);
+        assert!(slices.meshes[0].bodies[0].handle.ends_with('4'));
+        assert!(!wb.view_waiting());
+    }
+
+    /// A change that adds a part: the ghost holds the new part alone, as
+    /// the plate's rebuild does not change, and the preview names the
+    /// part as new with its size. Accept adds it to the model; undo takes
+    /// it out again, with no ghost (F-205).
+    #[test]
+    fn a_new_part_is_the_whole_ghost_and_undo_after_accept_takes_it_away() {
+        use crate::preview::Change;
+
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let circle =
+            serde_json::json!({ "id": "c", "circle": { "centre_mm": [0, 0], "d_mm": 20 } });
+        let calls = [
+            ("create_part", serde_json::json!({ "part": "lid" })),
+            (
+                "add_sketch",
+                serde_json::json!({ "part": "lid", "id": "outline", "intent": "The lid",
+                    "on": { "plane": "XY" }, "entities": [circle] }),
+            ),
+            (
+                "add_extrude",
+                serde_json::json!({ "part": "lid", "id": "body", "intent": "The lid",
+                    "profile": "outline", "distance_mm": 3, "operation": "new" }),
+            ),
+        ];
+        let mut wb = reviewing_with(&dir, geometry.clone(), &calls);
+        wb.publish();
+        let parts = |meshes: &[PartMesh]| -> Vec<String> {
+            let mut parts: Vec<String> = meshes.iter().map(|m| m.part.clone()).collect();
+            parts.sort();
+            parts
+        };
+        let slices = wb.snapshot().slices;
+        assert_eq!(parts(&slices.meshes), ["plate"]);
+        let preview = slices.preview.expect("a change waits");
+        assert_eq!(parts(&preview.meshes), ["lid"]);
+        assert_eq!(preview.meshes[0].state, MeshState::Ready);
+        assert!(preview.meshes[0].bodies[0].handle.ends_with('3'));
+        assert!(preview.parameters.is_empty());
+        assert_eq!(preview.parts.len(), 1);
+        let lid = &preview.parts[0];
+        assert_eq!((lid.part.as_str(), lid.change), ("lid", Change::Added));
+        assert!(lid.before.is_none());
+        assert_eq!(lid.after.unwrap().size_mm, [20.0, 20.0, 3.0]);
+        let features: Vec<(&str, Change)> = lid
+            .features
+            .iter()
+            .map(|f| (f.id.as_str(), f.change))
+            .collect();
+        assert_eq!(
+            features,
+            [("outline", Change::Added), ("body", Change::Added)]
+        );
+        assert!(!wb.view_waiting());
+
+        wb.chat_accept("Assistant: A lid", AT).unwrap();
+        wb.publish();
+        let slices = wb.snapshot().slices;
+        assert_eq!(slices.preview, None);
+        assert_eq!(parts(&slices.meshes), ["lid", "plate"]);
+        assert!(!wb.view_waiting());
+
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        wb.publish();
+        let slices = wb.snapshot().slices;
+        assert_eq!(slices.preview, None);
+        assert_eq!(parts(&slices.meshes), ["plate"]);
+        assert!(slices.meshes[0].bodies[0].handle.ends_with('4'));
+    }
+
+    /// The ghost holds the staged parts whose rebuild differs from the
+    /// committed model's: a changed or new part, and a part that one model
+    /// can rebuild and the other cannot. An unchanged part, a part both
+    /// models refuse and a removed part are not in it (F-205).
+    #[test]
+    fn the_ghost_holds_the_parts_whose_rebuild_differs() {
+        let viewed = |part: &str, key: Option<&str>| Viewed {
+            key: key.map(str::to_string),
+            mesh: PartMesh::failed(part.to_string(), String::new()),
+            measured: None,
+        };
+        let request = |part: &str, key: &str| {
+            (
+                part.to_string(),
+                Shown::Request {
+                    key: key.to_string(),
+                    outcome: None,
+                },
+            )
+        };
+        let refused = |part: &str| {
+            (
+                part.to_string(),
+                Shown::Refused(ToolError::invalid("distance_mm", "no such parameter")),
+            )
+        };
+        let committed = [
+            viewed("same", Some("s1")),
+            viewed("changed", Some("c1")),
+            viewed("broken", None),
+            viewed("breaks", Some("b1")),
+            viewed("mended", None),
+            viewed("removed", Some("r1")),
+        ];
+        let staged = vec![
+            request("same", "s1"),
+            request("changed", "c2"),
+            refused("broken"),
+            refused("breaks"),
+            request("mended", "m1"),
+            request("new", "n1"),
+            refused("new_broken"),
+        ];
+        let ghost: Vec<String> = altered(&committed, staged)
+            .into_iter()
+            .map(|(part, _)| part)
+            .collect();
+        assert_eq!(ghost, ["changed", "breaks", "mended", "new", "new_broken"]);
+    }
+
+    /// Reject leaves the model as it was and takes the ghost away. A ghost
+    /// whose mesh file is gone waits for one rebuild, as a part of the
+    /// model does.
+    #[test]
+    fn a_rejected_change_leaves_the_model_and_a_ghost_rebuilds_its_mesh() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = reviewing(&dir, geometry.clone());
+        wb.publish();
+        let ghost = wb.snapshot().slices.preview.unwrap().meshes[0].clone();
+        let root = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        fs::remove_file(crate::mesh::file(&root, &ghost.bodies[0].handle)).unwrap();
+        wb.publish();
+        let waiting = wb.snapshot().slices.preview.unwrap().meshes[0].clone();
+        assert_eq!(waiting.state, MeshState::Building);
+        assert_eq!(waiting.bodies, ghost.bodies);
+        // The model's own part is fine; only the ghost waits.
+        assert_eq!(mesh_of(&wb).state, MeshState::Ready);
+        assert!(wb.view_waiting());
+        assert!(wb.build_view());
+        wb.publish();
+        assert_eq!(wb.snapshot().slices.preview.unwrap().meshes[0], ghost);
+        assert_eq!(geometry.rebuilds(), 3);
+        assert!(!wb.view_waiting());
+
+        wb.chat_reject(AT).unwrap();
+        wb.publish();
+        let slices = wb.snapshot().slices;
+        assert_eq!(slices.preview, None);
+        assert!(slices.meshes[0].bodies[0].handle.ends_with('4'));
+        assert!(
+            slices
+                .history
+                .undo
+                .iter()
+                .all(|l| !l.starts_with("Assistant"))
+        );
+        assert!(!wb.view_waiting());
     }
 
     fn staging(wb: &Workbench) -> bool {

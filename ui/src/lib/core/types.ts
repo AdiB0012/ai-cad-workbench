@@ -136,6 +136,76 @@ export interface Slices {
   keys: KeysView;
   /** The adapter the assistant uses and what each adapter reaches (F-300). */
   models: ModelsView;
+  /** The change that waits for the user's Accept or Reject, or `null` (F-205). */
+  preview: PreviewView | null;
+}
+
+/** What a change does to an item (F-205). */
+export type ChangeKind = 'added' | 'removed' | 'changed';
+
+/** A parameter's expression, and its value with its unit when it evaluates. */
+export interface Valued {
+  expression: string;
+  value: string | null;
+}
+
+/** A named parameter before and after the change. */
+export interface ParameterChange {
+  name: string;
+  /** `null` when the change adds it. */
+  before: Valued | null;
+  /** `null` when the change removes it. */
+  after: Valued | null;
+}
+
+/** One field before and after the change: an input as the add tool takes it, `suppressed`, or a part's own field. */
+export interface FieldChange {
+  /** `distance_mm`, `linear.count` for a group's field, `aliases.top`, or `suppressed`. */
+  field: string;
+  /** `null` when the field is new. */
+  before: InputValue;
+  /** `null` when the field is gone. */
+  after: InputValue;
+}
+
+/** A feature the change adds, removes, alters or moves. */
+export interface FeatureChange {
+  id: string;
+  kind: string;
+  change: ChangeKind;
+  /** It stands elsewhere among the part's other features than before. */
+  moved: boolean;
+  fields: FieldChange[];
+}
+
+/** What the kernel's rebuild measured of a part: its bodies together. */
+export interface Measured {
+  /** The box around the bodies along X, Y and Z, in mm. */
+  size_mm: [number, number, number];
+  volume_mm3: number;
+}
+
+/** A part the change adds, removes or alters. */
+export interface PartChange {
+  part: string;
+  change: ChangeKind;
+  /** The part file's own fields that changed, such as `aliases.top`. */
+  fields: FieldChange[];
+  features: FeatureChange[];
+  /** What the rebuild measured before the change, once known. */
+  before: Measured | null;
+  /** What the staged rebuild measured, once known. */
+  after: Measured | null;
+}
+
+/** The preview slice: what a waiting change alters, and its ghost (F-205). */
+export interface PreviewView {
+  /** Each named parameter whose expression or value changes, by name. */
+  parameters: ParameterChange[];
+  /** Each part the change adds, removes or alters. */
+  parts: PartChange[];
+  /** The ghost: each part the change adds or alters, as the staged model builds it. */
+  meshes: PartMesh[];
 }
 
 /** One connection the core asked for: sent, or refused by the guard. */

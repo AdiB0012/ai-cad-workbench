@@ -27,6 +27,7 @@ import {
   WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GhostLayer } from './ghost';
 import { edgeSegments, segmentEdges, type ParsedMesh } from './mesh';
 
 /** Colours the scene takes from the theme's CSS variables. */
@@ -41,6 +42,8 @@ export interface SceneColors {
   modelCut: string;
   /** A face picked for measuring. */
   picked: string;
+  /** The ghost of a change that waits for the user (F-205). */
+  ghost: string;
 }
 
 /** One face of one body's mesh: the mesh's handle and the face's number in it. */
@@ -94,6 +97,8 @@ interface Drawn {
   parsed: ParsedMesh;
   /** The edge each segment of `edges` belongs to. */
   segmentEdge: Uint32Array;
+  /** Its part waits for a rebuild. */
+  waiting: boolean;
 }
 
 /** How see-through a body is while its part waits for a rebuild. */
@@ -182,6 +187,14 @@ export class ViewportScene {
   private readonly selectedEdges = new LineBasicMaterial();
   private selectionMarks: (Mesh | LineSegments)[] = [];
   private readonly raycaster = new Raycaster();
+  /**
+   * The ghost of a change that waits for the user's decision (F-205): the
+   * staged meshes, see-through in the accent colour over the model, with
+   * dashed edges. It cannot be picked.
+   */
+  private readonly ghost = new GhostLayer();
+  /** The bodies a waiting change replaces: drawn see-through, like a part that waits. */
+  private replaced = new Set<string>();
 
   constructor(canvas: HTMLCanvasElement, colors: SceneColors) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -202,6 +215,7 @@ export class ViewportScene {
     headlight.position.set(0.3, 0.5, 1);
     this.camera.add(headlight);
     this.scene.add(this.camera);
+    this.scene.add(this.ghost.group);
 
     // Cuts apply to the model only, not to the build plane.
     this.renderer.localClippingEnabled = true;
@@ -252,15 +266,46 @@ export class ViewportScene {
         this.bodies.set(body.handle, drawn);
         this.scene.add(drawn.group);
       }
-      drawn.mesh.material = body.waiting ? this.waitingFaces : this.faces;
-      drawn.edges.material = body.waiting ? this.waitingEdges : this.edges;
-      drawn.cut.material = body.waiting ? this.waitingCut : this.cut;
-      drawn.cut.visible = this.showsCut();
+      drawn.waiting = body.waiting;
+      this.dress(body.handle, drawn);
     }
     if (wasEmpty && this.bodies.size > 0) {
       this.fitView();
     }
     this.requestRender();
+  }
+
+  /** Gives a body the materials of its state: see-through while its part waits or a change replaces it. */
+  private dress(handle: string, drawn: Drawn): void {
+    const dim = drawn.waiting || this.replaced.has(handle);
+    drawn.mesh.material = dim ? this.waitingFaces : this.faces;
+    drawn.edges.material = dim ? this.waitingEdges : this.edges;
+    drawn.cut.material = dim ? this.waitingCut : this.cut;
+    drawn.cut.visible = this.showsCut();
+  }
+
+  /** Draws the bodies `handles` names see-through: those a waiting change replaces (F-205). */
+  setReplaced(handles: Iterable<string>): void {
+    this.replaced = new Set(handles);
+    for (const [handle, drawn] of this.bodies) {
+      this.dress(handle, drawn);
+    }
+    this.requestRender();
+  }
+
+  /**
+   * Draws `bodies` as the ghost of a waiting change, and nothing else
+   * there; an empty list takes the ghost away (F-205). A body whose part
+   * waits for a rebuild draws fainter.
+   */
+  setGhost(bodies: SceneBody[]): void {
+    this.ghost.set(bodies);
+    this.requestRender();
+  }
+
+  /** The bodies the ghost draws, for tests. */
+  get ghosted(): number {
+    return this.ghost.size;
   }
 
   /** The bodies and triangles drawn, for tests and the status bar. */
@@ -301,6 +346,7 @@ export class ViewportScene {
     for (const { mesh } of this.bodies.values()) {
       box.expandByObject(mesh);
     }
+    this.ghost.expand(box);
     return box.isEmpty() ? null : [box.min[axis], box.max[axis]];
   }
 
@@ -536,6 +582,7 @@ export class ViewportScene {
       material.clippingPlanes = planes;
       material.needsUpdate = true;
     }
+    this.ghost.setClipping(planes);
     for (const drawn of this.bodies.values()) {
       drawn.cut.visible = this.showsCut();
     }
@@ -556,7 +603,7 @@ export class ViewportScene {
     const cut = new Mesh(geometry, this.cut);
     cut.visible = this.showsCut();
     group.add(mesh, cut, edges);
-    return { group, mesh, edges, cut, parsed, segmentEdge: segmentEdges(parsed) };
+    return { group, mesh, edges, cut, parsed, segmentEdge: segmentEdges(parsed), waiting: false };
   }
 
   /** Redraws the plane in the theme's colours. */
@@ -582,6 +629,7 @@ export class ViewportScene {
     this.selectedFaces.color.set(colors.picked);
     this.selectedEdges.color.set(colors.picked);
     this.waitingCut.color.set(colors.modelCut);
+    this.ghost.setColor(colors.ghost);
     this.requestRender();
   }
 
@@ -595,6 +643,7 @@ export class ViewportScene {
     for (const { group } of this.bodies.values()) {
       box.expandByObject(group);
     }
+    this.ghost.expand(box);
     if (box.isEmpty()) {
       this.camera.position.copy(HOME_POSITION);
       this.controls.target.copy(HOME_TARGET);
@@ -646,6 +695,7 @@ export class ViewportScene {
       (this.grid.material as Material).dispose();
     }
     this.setBodies([]);
+    this.ghost.dispose();
     this.setPicked([]);
     this.setSelected([], []);
     for (const material of [
