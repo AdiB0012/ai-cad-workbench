@@ -136,3 +136,40 @@ test('without WebGL 2 the viewport says why', async ({ page }) => {
   await expect(page.getByRole('alert')).toHaveText(/needs WebGL 2/);
   await expect(page.getByRole('button', { name: 'Fit view' })).toHaveCount(0);
 });
+
+test('the side panels resize by drag, by keys and back from the palette', async ({ page }) => {
+  await open(page);
+  const project = page.getByRole('complementary', { name: 'Project', exact: true });
+  const assistant = page.getByRole('complementary', { name: 'Assistant', exact: true });
+  const width = async (panel: typeof project) => Math.round((await panel.boundingBox())!.width);
+  const projectStart = await width(project);
+  const assistantStart = await width(assistant);
+
+  // Drag the project panel's edge 80 px to the right: it grows by 80.
+  const projectGrip = page.getByRole('separator', { name: 'Resize the project panel' });
+  const box = (await projectGrip.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 80, box.y + box.height / 2, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => width(project)).toBe(projectStart + 80);
+  await expect(projectGrip).toHaveAttribute('aria-valuenow', String(projectStart + 80));
+
+  // The assistant's edge is on its left: the right arrow narrows it.
+  const assistantGrip = page.getByRole('separator', { name: 'Resize the assistant' });
+  await assistantGrip.focus();
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(() => width(assistant)).toBe(assistantStart + 16);
+  await page.keyboard.press('Shift+ArrowRight');
+  await expect.poll(() => width(assistant)).toBe(assistantStart + 16 - 64);
+  await page.keyboard.press('Home');
+  await expect(assistantGrip).toHaveAttribute('aria-valuenow', '280');
+
+  // A double-click puts one panel back; the palette puts both back.
+  await projectGrip.dblclick();
+  await expect.poll(() => width(project)).toBe(projectStart);
+  await page.keyboard.press('Control+K');
+  await page.getByRole('combobox', { name: 'Command palette' }).fill('Reset panel widths');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => width(assistant)).toBe(assistantStart);
+});

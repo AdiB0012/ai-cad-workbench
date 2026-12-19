@@ -5,6 +5,18 @@ import type { ModeId } from './modes';
 /** A side or bottom panel: open, minimized to a rail, or hidden. */
 export type PanelState = 'open' | 'minimized' | 'hidden';
 export type PanelId = 'project' | 'assistant' | 'checks';
+/** The panels beside the viewport, which the user can make wider or narrower. */
+export type SidePanelId = 'project' | 'assistant';
+/**
+ * Each side panel's width in CSS pixels: the first one, and the limits a
+ * drag or a key stays within. The viewport takes what is left.
+ */
+export const PANEL_WIDTHS: Record<SidePanelId, { initial: number; min: number; max: number }> = {
+  project: { initial: 260, min: 200, max: 560 },
+  assistant: { initial: 340, min: 280, max: 720 },
+};
+/** How far one arrow key moves a panel's edge; Shift moves it four times as far. */
+export const RESIZE_STEP = 16;
 export const THEMES = ['light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
 export type BottomTab = 'checks' | 'history';
@@ -29,6 +41,11 @@ export class View {
   });
   dialog = $state<Dialog | null>(null);
   settingsSection = $state<SettingsSection>('general');
+  /** The side panels' widths in CSS pixels, while the window runs. */
+  widths = $state<Record<SidePanelId, number>>({
+    project: PANEL_WIDTHS.project.initial,
+    assistant: PANEL_WIDTHS.assistant.initial,
+  });
 
   constructor(theme: Theme = 'light') {
     this.theme = theme;
@@ -62,6 +79,18 @@ export class View {
 
   closeDialog(): void {
     this.dialog = null;
+  }
+
+  /** Sets a side panel's width, kept within its limits. */
+  resize(panel: SidePanelId, width: number): void {
+    const { min, max } = PANEL_WIDTHS[panel];
+    this.widths[panel] = Math.round(Math.min(max, Math.max(min, width)));
+  }
+
+  /** Puts both side panels back to their first width. */
+  resetWidths(): void {
+    this.widths.project = PANEL_WIDTHS.project.initial;
+    this.widths.assistant = PANEL_WIDTHS.assistant.initial;
   }
 
   setTheme(theme: Theme): void {
