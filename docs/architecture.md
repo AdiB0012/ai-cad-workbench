@@ -1,10 +1,18 @@
 # AI CAD Workbench system architecture
 
-Dec 18, 2026
+Dec 19, 2026
 
 ## Document information
 
-**Version.** 0.23, draft. It implements Pflichtenheft version 0.7. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.24, draft. It implements Pflichtenheft version 0.7. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.24
+
+Version 0.24 turns off the background traffic of the Windows webview, which local-only mode cannot guard (ACW-45, AC-06).
+
+| Area | Change |
+| --- | --- |
+| Security and privacy | The arguments the window starts WebView2 with, and why. |
 
 ### Changes in version 0.23
 
@@ -773,7 +781,7 @@ Four gates guard the core: one for tool calls, one for imported text, one for sc
 - `acw-net` guards every socket the core opens. Local-only mode therefore also turns the LAN printer path off, because the printer is not localhost (F-304).
 - In local-only mode the guard checks a request's host before anything is sent: only `localhost` and loopback addresses pass. The client it then uses resolves names to loopback addresses only and uses no proxy, so a name that points elsewhere, or a proxy setting, cannot take the request off the computer. No client follows a redirect: a caller that wants the next hop sends it through the guard again, so each hop is checked and logged. Turning the mode on cuts every request to another computer still under way, and the rest of its reply. Every request, sent or refused, goes into the connection log (NF-17).
 - HTTPS is reqwest on rustls with the aws-lc-rs provider, which offers the hybrid post-quantum key exchange X25519MLKEM768; the system's trust store checks certificates (AD-20). The guard does not start if the process's TLS provider lacks that key exchange.
-- Three things sit outside the guard and are shown as such in the connection view: the system webview, the workers, and outside programs such as the slicer and Bambu Connect. The UI loads no remote resource, and workers start without network access where the OS can enforce it. The R1 packet capture measures the rest, including the [diagnostic data the WebView2 runtime sends on its own](https://learn.microsoft.com/microsoft-edge/webview2/concepts/data-privacy) (AC-06).
+- Three things sit outside the guard and are shown as such in the connection view: the system webview, the workers, and outside programs such as the slicer and Bambu Connect. The UI loads no remote resource, and workers start without network access where the OS can enforce it. The R1 packet capture measures the rest, including the [diagnostic data the WebView2 runtime sends on its own](https://learn.microsoft.com/microsoft-edge/webview2/concepts/data-privacy) (AC-06). On Windows the window starts WebView2 with background networking, component updates, domain reliability reports and pings turned off, next to wry's three default `--disable-features`, which an explicit value replaces (`additionalBrowserArgs` in `tauri.conf.json`). Without them, the webview's network service looked up names and contacted `edge.microsoft.com` about a minute after every start, also in local-only mode. The window needs none of it, because it loads no remote resource (F-810).
 - Signed installers, with Rust and Python dependencies locked by hash (NF-14).
 - The MCP server listens on localhost only and needs a per-session token (NF-15, R3).
 - Before the user turns on Developer Mode, the app explains what it opens on the network (F-811).
