@@ -283,9 +283,16 @@ async fn a_program_that_fails_to_start_or_stops_early_says_what_it_printed() {
         .result
         .unwrap_err();
     assert_eq!(err.code(), "model_setup");
+    // The exit status reads as the system words it.
+    let exit = if cfg!(windows) {
+        "exit code: 1"
+    } else {
+        "exit status: 1"
+    };
     assert!(
-        err.to_string()
-            .contains("Claude Code did not start (exit status: 1): error: unknown option"),
+        err.to_string().contains(&format!(
+            "Claude Code did not start ({exit}): error: unknown option"
+        )),
         "{err}"
     );
     assert!(setup.left().is_empty(), "a failure leaves no instructions");
