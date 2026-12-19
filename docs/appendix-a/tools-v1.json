@@ -1050,8 +1050,7 @@
       ],
       "summary": "Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target.",
       "requirements": [
-        "F-100",
-        "F-800"
+        "F-100"
       ],
       "input": {
         "type": "object",
@@ -3001,21 +3000,23 @@
       ],
       "example": {
         "input": {
-          "id": "logo",
-          "intent": "The logo prints badly on the underside",
-          "part": "chassis"
+          "part": "chassis",
+          "id": "rail_round",
+          "intent": "Sharp rail edges hold the servo tray better"
         },
         "measure": {
+          "volume_mm3": 61850.86,
+          "volume_change_mm3": 0.86,
           "bbox_mm": {
-            "max": [
-              120.0,
-              50.0,
-              11.0
-            ],
             "min": [
               -120.0,
               -50.0,
               0.0
+            ],
+            "max": [
+              120.0,
+              50.0,
+              11.0
             ],
             "size": [
               240.0,
@@ -3023,10 +3024,17 @@
               11.0
             ]
           },
-          "faces_made": [],
-          "volume_change_mm3": 0.0,
-          "volume_mm3": 61850.0
-        }
+          "faces_made": []
+        },
+        "warnings": [
+          {
+            "code": "ALIAS_REMOVED",
+            "part": "chassis",
+            "feature": "rail_round",
+            "reference": "rail_round.face[rail]",
+            "message": "the alias \"rail_edge\" pointed at rail_round.face[rail], which rail_round made"
+          }
+        ]
       }
     },
     {

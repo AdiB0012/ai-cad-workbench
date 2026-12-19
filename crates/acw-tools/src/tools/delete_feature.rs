@@ -45,12 +45,12 @@ impl Tool for DeleteFeature {
         Example {
             input: json!({
                 "part": "chassis",
-                "id": "logo",
-                "intent": "The logo prints badly on the underside"
+                "id": "rail_round",
+                "intent": "Sharp rail edges hold the servo tray better"
             }),
             measure: json!({
-                "volume_mm3": 61850.0,
-                "volume_change_mm3": 0.0,
+                "volume_mm3": 61850.86,
+                "volume_change_mm3": 0.86,
                 "bbox_mm": {
                     "min": [-120.0, -50.0, 0.0],
                     "max": [120.0, 50.0, 11.0],
@@ -58,7 +58,13 @@ impl Tool for DeleteFeature {
                 },
                 "faces_made": []
             }),
-            warnings: vec![],
+            warnings: vec![json!({
+                "code": "ALIAS_REMOVED",
+                "part": "chassis",
+                "feature": "rail_round",
+                "reference": "rail_round.face[rail]",
+                "message": "the alias \"rail_edge\" pointed at rail_round.face[rail], which rail_round made"
+            })],
         }
     }
 }

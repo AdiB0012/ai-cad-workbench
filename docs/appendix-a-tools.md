@@ -128,13 +128,13 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 ### 2.7 Removing, naming and new parts
 
 - **`delete_feature`** removes the one feature. A later feature that uses its names, its sketch or its body stops the rebuild at that feature, so the deletion is refused with that feature's error, `REF_NOT_FOUND` or `INVALID_INPUT`, and guided recovery starts there (F-214). Change or delete the later feature first.
-  - Only what names the feature goes with it. An alias that points at one of its names is removed with an `ALIAS_REMOVED` warning, which names the alias's face. A body that no remaining feature works on, makes or uses as a tool leaves `bodies`.
+  - Only what names the feature goes with it. An alias that points at one of its names is removed with an `ALIAS_REMOVED` warning, which names the alias's face. While a later feature still refers to such an alias, the deletion is refused at that feature (`INVALID_INPUT`), naming the alias. A body that no remaining feature works on, makes or uses as a tool leaves `bodies`.
   - Its intent record stays, since it says why the feature existed (F-207). The call's `intent`, when given, is an edit record beside it.
   - It reports like an edit, over the whole part: `faces_made` lists the names the part has again, such as faces a deleted cut had taken away.
 - **`set_alias`** adds an alias, points it at another face name, or removes it when `face` is left out. It reports the face it points at and the one it pointed at before (`was`). An alias points at a face name some feature makes, never at another alias (Appendix B, 5.1). A reference that uses the alias follows it to its new face, so the part rebuilds. An alias a reference still uses cannot be removed (`INVALID_INPUT`).
-- **`create_part`** adds a part with no body and no feature. Its first feature declares its body. A part that exists already refuses the call. A part gets its own manufacturing target from `set_target`, as every part does (F-800).
+- **`create_part`** adds a part with no body and no feature. Its first feature declares its body. A part that exists already refuses the call. A part gets its own manufacturing target from `set_target`, as every part does (F-800). `create_part` is `safe` and `set_target` is `confirm`, so a new part cannot change a target without the user's click.
 - **`add_boolean`** never makes a body, so its `operation` has no `new`, and its `tool` is another body than the one it changes. It names no faces, so `faces_made` is empty.
-- **`add_loft`** lists each profile once. Each profile is one loop without holes; the rebuild refuses others. **`add_sweep`** takes another sketch as its path than its profile.
+- **`add_loft`** lists each profile once. Each profile is one loop without holes; the rebuild refuses others. **`add_sweep`** takes another sketch as its path than its profile. A path is open lines and arcs, so a path with a circle is `INVALID_INPUT`.
 
 ## 3. Catalogue
 
@@ -209,7 +209,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | --- | --- | --- | --- | --- | --- |
 | `ask_questions@1` | yes | read | safe | Clarify phase: at most 3 focused questions, each with a proposed default. The turn ends and waits for the user (F-203). | F-203 |
 | `submit_plan@1` | yes | read | safe | Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval. | F-204 |
-| `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100, F-800 |
+| `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100 |
 | `set_target@1` |  | propose | confirm | Change the project's or a part's manufacturing target; every check runs again and the app lists what changed. | F-800, F-805 |
 | `record_print@1` |  | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
 | `report_fit@1` |  | propose | never_ai | The user reports for each hole, seat or joint: fits, too tight or too loose. | F-904 |

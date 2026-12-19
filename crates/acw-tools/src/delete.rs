@@ -10,7 +10,9 @@
 //!
 //! - an alias that points at one of its names goes with it, with an
 //!   `ALIAS_REMOVED` warning, since an alias must point at a name some
-//!   feature makes (Appendix B, 5.1 rule 5);
+//!   feature makes (Appendix B, 5.1 rule 5). While a later feature still
+//!   refers to such an alias, the deletion is refused at that feature,
+//!   naming the alias, before the gate would only find the alias gone;
 //! - a body that no feature left works on, makes or uses as a tool leaves
 //!   the part's `bodies`.
 //!
@@ -51,6 +53,9 @@ pub fn delete_feature(
         .ok_or_else(|| ToolError::invalid("id", format!("part {part:?} has no feature {id:?}")))?;
     features.remove(index);
     let used = used_bodies(features);
+    // The features that stay, to look for references to an alias that
+    // would go.
+    let remaining = features.clone();
 
     let mut warnings = Vec::new();
     if let Some(aliases) = graph.get_mut("aliases").and_then(Value::as_object_mut) {
@@ -61,6 +66,20 @@ pub fn delete_feature(
                 (feature_of(name) == id).then(|| (alias.clone(), name.to_string()))
             })
             .collect();
+        for (alias, name) in &gone {
+            if let Some(user) = remaining.iter().find(|f| refers_to(f, alias)) {
+                let user = user.get("id").and_then(Value::as_str).unwrap_or_default();
+                return Err(ToolError::invalid(
+                    "id",
+                    format!(
+                        "{user} refers to the alias {alias:?}, which points at {name}, a face \
+                         {id} makes; change {user} first, or delete it too"
+                    ),
+                )
+                .in_part(part)
+                .at_feature(user));
+            }
+        }
         for (alias, name) in gone {
             aliases.remove(&alias);
             warnings.push(
@@ -110,6 +129,20 @@ pub fn delete_feature(
         }),
         ..Outcome::default()
     })
+}
+
+/// Whether `value` holds a face or edge reference that names `alias`, in
+/// any field (Appendix B, 5.2).
+fn refers_to(value: &Value, alias: &str) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(key, v)| match (key.as_str(), v) {
+            ("face", Value::String(name)) => name == alias,
+            ("edge", Value::Array(pair)) => pair.iter().any(|n| n.as_str() == Some(alias)),
+            _ => refers_to(v, alias),
+        }),
+        Value::Array(items) => items.iter().any(|v| refers_to(v, alias)),
+        _ => false,
+    }
 }
 
 /// Every body a feature works on, makes or uses up as a tool.

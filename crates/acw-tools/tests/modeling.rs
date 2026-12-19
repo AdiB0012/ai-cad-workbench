@@ -1213,3 +1213,156 @@ fn create_part_adds_an_empty_part_in_the_act_phase() {
         ["lid", "plate"]
     );
 }
+
+#[test]
+fn delete_feature_at_the_edges() {
+    // The only feature that made the body: the part keeps its sketch and
+    // has nothing left to measure.
+    let mut path = sketched_plate();
+    let bare = hand(
+        &mut path,
+        "delete_feature",
+        json!({ "part": "plate", "id": "plate" }),
+    );
+    assert!(bare.ok, "{bare:?}");
+    assert!(bare.measure.is_empty(), "{:?}", bare.measure);
+    assert_eq!(bare.warnings[0].code, "MEASURE_MISSING");
+    assert_eq!(graph(&path, "plate")["bodies"], json!(["main"]));
+
+    // A boolean goes, and the cutter it used is a body again.
+    let mut path = plate_with_cutter();
+    let boolean = json!({ "part": "plate", "id": "slot", "intent": "Cut the slot",
+                          "operation": "cut", "tool": "cutter" });
+    assert!(hand(&mut path, "add_boolean", boolean).ok);
+    assert!(
+        hand(
+            &mut path,
+            "delete_feature",
+            json!({ "part": "plate", "id": "slot" })
+        )
+        .ok
+    );
+    assert_eq!(graph(&path, "plate")["bodies"], json!(["main", "cutter"]));
+
+    // An alias a later feature refers to keeps the feature it names.
+    assert!(
+        hand(
+            &mut path,
+            "set_alias",
+            json!({ "part": "plate", "alias": "cutter_top", "face": "cutter.end" }),
+        )
+        .ok
+    );
+    let mut mark = square("mark", "A mark on the cutter's top");
+    mark["on"] = json!({ "face": "cutter_top" });
+    mark["body"] = json!("cutter");
+    let marked = hand(&mut path, "add_sketch", mark);
+    assert!(marked.ok, "{marked:?}");
+    let refused = hand(
+        &mut path,
+        "delete_feature",
+        json!({ "part": "plate", "id": "cutter" }),
+    );
+    let err = refusal(&refused);
+    assert_eq!(
+        (err.code, err.feature.as_deref()),
+        (ErrorCode::InvalidInput, Some("mark"))
+    );
+    assert!(err.message.contains("\"cutter_top\""), "{}", err.message);
+    assert_eq!(
+        graph(&path, "plate")["aliases"],
+        json!({ "cutter_top": "cutter.end" })
+    );
+
+    // An alias to a pattern copy's name goes with the pattern.
+    let mut path = sketched_plate();
+    assert!(
+        hand(
+            &mut path,
+            "add_extrude",
+            extrude("boss", "outline", json!(2), "add")
+        )
+        .ok
+    );
+    let pattern = json!({
+        "part": "plate", "id": "bosses", "intent": "Two bosses in a row",
+        "features": ["boss"],
+        "linear": { "direction": { "axis": "X" }, "count": 2, "spacing_mm": 12 }
+    });
+    assert!(hand(&mut path, "add_pattern", pattern).ok);
+    assert!(
+        hand(
+            &mut path,
+            "set_alias",
+            json!({ "part": "plate", "alias": "copy_top", "face": "bosses[1]/boss.end" }),
+        )
+        .ok
+    );
+    let unpatterned = hand(
+        &mut path,
+        "delete_feature",
+        json!({ "part": "plate", "id": "bosses" }),
+    );
+    assert!(unpatterned.ok, "{unpatterned:?}");
+    assert_eq!(
+        unpatterned.warnings[0].reference.as_deref(),
+        Some("bosses[1]/boss.end")
+    );
+    assert_eq!(graph(&path, "plate").get("aliases"), None);
+}
+
+#[test]
+fn set_feature_edits_a_sweep_and_a_boolean_by_their_add_tools() {
+    let mut path = plate_with_cutter();
+    let boolean = json!({ "part": "plate", "id": "slot", "intent": "Cut the slot",
+                          "operation": "cut", "tool": "cutter" });
+    assert!(hand(&mut path, "add_boolean", boolean).ok);
+    let edited = hand(
+        &mut path,
+        "set_feature",
+        json!({ "part": "plate", "id": "slot", "set": { "operation": "intersect" } }),
+    );
+    assert!(edited.ok, "{edited:?}");
+    assert_eq!(
+        features(&path, "plate").last().unwrap()["operation"],
+        json!("intersect")
+    );
+    // add_boolean's rules hold: no new body, and not its own tool.
+    for set in [json!({ "operation": "new" }), json!({ "tool": "main" })] {
+        let refused = hand(
+            &mut path,
+            "set_feature",
+            json!({ "part": "plate", "id": "slot", "set": set }),
+        );
+        assert_eq!(refusal(&refused).code, ErrorCode::InvalidInput, "{set}");
+    }
+
+    let mut path = sketched_plate();
+    let ring = json!({ "part": "plate", "id": "ring", "intent": "The guide's section",
+        "on": { "plane": "XZ" },
+        "entities": [{ "id": "g_ring", "circle": { "centre_mm": [0, 2], "d_mm": 1 } }] });
+    assert!(hand(&mut path, "add_sketch", ring).ok);
+    let route = json!({ "part": "plate", "id": "route", "intent": "The guide's route",
+        "on": { "plane": "XY" },
+        "entities": [{ "id": "r_1", "line": { "from_mm": [0, 0], "to_mm": [0, 8] } }] });
+    assert!(hand(&mut path, "add_sketch", route).ok);
+    let sweep = json!({ "part": "plate", "id": "guide", "intent": "A guide along the route",
+                        "profile": "ring", "path": "route", "operation": "add" });
+    assert!(hand(&mut path, "add_sweep", sweep).ok);
+    let edited = hand(
+        &mut path,
+        "set_feature",
+        json!({ "part": "plate", "id": "guide", "set": { "operation": "cut" } }),
+    );
+    assert!(edited.ok, "{edited:?}");
+    assert_eq!(
+        features(&path, "plate").last().unwrap()["operation"],
+        json!("cut")
+    );
+    let refused = hand(
+        &mut path,
+        "set_feature",
+        json!({ "part": "plate", "id": "guide", "set": { "path": "ring" } }),
+    );
+    assert_eq!(refusal(&refused).code, ErrorCode::InvalidInput);
+}

@@ -13,6 +13,7 @@ Version 0.26 adds the executors of the tools Appendix A version 0.4 defines in f
 | Area | Change |
 | --- | --- |
 | Tool layer contract | Executors: deleting a feature, setting an alias and creating a part run in the core, and the rebuild gate checks the part they change. |
+| Layout, modes and languages | `delete_feature@1` is defined in full, so only `delete_part@1` waits for its definition before the right-click menu offers it. |
 
 ### Changes in version 0.25
 
@@ -791,7 +792,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
   - **Refused picks.** When the core refuses an edge pick with `edge_unnamed` (see "Open questions"), the menu does not open for it, and the refusal shows as for a left click. The menu decides nothing about edge references.
   - **Calls.** An entry that changes the model sends `edit_call` with its tool, like every hand edit. It lands in the action log and the undo history, and the agent can make the same call with the same input (F-902). An entry that only reads, such as measuring, sends `read_call`. A `confirm` tool, such as `delete_part@1`, opens its confirmation first.
   - **Forms.** An entry for a tool that adds a feature first opens a form built from the tool's input schema, with the selection in its reference fields. The form follows the schema's rules, so a field shows only where the schema takes it. A hole by kind asks for its size name, such as M3, and the rules engine takes its diameter, and for inserts, tapped holes, captive nuts and bearing seats its depth, from the fit table (AD-04). Only a `plain` hole asks for a diameter. A hole's position is typed in mm, in the frame of its face (Appendix B, 4.2). The form prefills the feature's `id` with the feature type and the lowest number no feature of the part uses, such as `fillet_1`, from the project tree slice. Feature ids are unique within a part (Appendix B, 6), so the core still refuses an `id` in use. The form prefills the reason with the entry's name and sends it as `intent` (F-207).
-  - **Before the build.** `delete_feature@1` and `delete_part@1` have only catalogue entries in Appendix A. Their full definitions come before the menu offers them (ACW-78).
+  - **Before the build.** `delete_part@1` has only a catalogue entry in Appendix A. Its full definition comes before the menu offers it (ACW-78).
 - UI strings come from message files: English first, German from day one (NF-19). The window starts in the system language and theme. The status bar and the general settings switch the language; the general settings switch the theme.
 - First run follows section 7 of the spec: printer profile, model connection, a guided motor mount on default fits, then the fit coupon. Its 15-minute target is measured (NF-18, AC-16).
 

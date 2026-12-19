@@ -37,7 +37,7 @@ impl Tool for CreatePart {
         executor: &[Runs::Core],
         fit_critical: false,
         summary: "Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target.",
-        requirements: &["F-100", "F-800"],
+        requirements: &["F-100"],
         errors: &[
             ErrorCode::InvalidInput,
             ErrorCode::LimitExceeded,
