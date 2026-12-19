@@ -420,7 +420,7 @@ Every error names where it happened (part, feature, reference) and carries up to
 - **Feature tools** run in the core. The executor turns the input into the graph's form (Appendix A, 2.1), appends the feature to its part, declares the body a sketch or a `new` operation names, and writes the intent record. The rebuild gate then rebuilds the part, and the tool's measurements come from that rebuild, never from the executor.
 - **Sketches** have no solid, so the core measures them from the rebuild request: its loops, its open chains and the area they bound (Appendix A, 2.2).
 - **`measure` and `find_faces`** go to the geometry worker's `query`, on the part as the caller sees it: the committed model for a read, the staged one inside a turn.
-- **A tool without an executor** in this build is refused with `DENIED`, which names the tool. The registry still validates its input, so the catalogue and the schemas stay whole while executors arrive ticket by ticket.
+- **A tool without an executor** is refused with `DENIED`, which names the tool. The registry validates its input first, so every tool in the catalogue keeps its schema, whether it runs or not.
 
 ## Geometry worker, feature graph and stable references
 

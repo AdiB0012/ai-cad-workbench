@@ -423,16 +423,31 @@ impl Gate {
             .flatten()
             .filter_map(|(alias, name)| Some((alias.as_str(), name.as_str()?)))
             .collect();
-        let mut found: Vec<(f64, FoundFace)> = Vec::new();
-        for entry in listed
+        // An answer the core cannot read breaks the protocol, which the
+        // tool layer reports as a crashed worker. Skipping the entry would
+        // answer with a shorter list, which reads as "no such face".
+        let broken = |what: String| {
+            let mut err = ToolError::new(
+                ErrorCode::WorkerCrashed,
+                format!("the geometry worker's list of faces is unreadable: {what}"),
+            );
+            err.part = Some(part.to_string());
+            err
+        };
+        let entries = listed
             .get("faces")
             .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let Some(face) = Listed::read(entry) else {
-                continue;
-            };
+            .ok_or_else(|| broken("it has no `faces`".into()))?;
+        let mut found: Vec<(f64, FoundFace)> = Vec::new();
+        for entry in entries {
+            let face = Listed::read(entry)
+                .ok_or_else(|| broken(format!("an entry lacks its name, kind or area: {entry}")))?;
+            if near.is_some() && face.distance.is_none() {
+                return Err(broken(format!(
+                    "{} has no distance from near_mm",
+                    face.name
+                )));
+            }
             if !face.matches(input) {
                 continue;
             }
@@ -727,6 +742,13 @@ fn number(x: f64) -> String {
 /// to (NF-21). A point on an edge finds both faces that meet there.
 pub const NEAR_TIE_MM: f64 = 0.01;
 
+/// How far a planar face's outward normal may lie from the axis that
+/// `find_faces`'s `normal` names and still face that way (radians), as
+/// Appendix A, 2.6 says: far above the noise of a kernel normal, far below
+/// any turn a person makes. The same size as [`TURNED_RAD`], but a rule of
+/// its own: a change to one leaves the other.
+pub const FACING_RAD: f64 = 1e-6;
+
 /// One face name as the worker lists it for `find_faces`: what its faces
 /// are, together.
 struct Listed<'v> {
@@ -741,18 +763,23 @@ struct Listed<'v> {
 }
 
 impl<'v> Listed<'v> {
-    /// The entry's fields, or None when one is missing or malformed.
+    /// The entry's fields, or None when one is missing or malformed. Only
+    /// `facing` and `distance_mm` may be absent.
     fn read(entry: &'v Value) -> Option<Self> {
         let facing = match entry.get("facing") {
             None => None,
-            Some(v) => point(v),
+            Some(v) => Some(point(v)?),
+        };
+        let distance = match entry.get("distance_mm") {
+            None => None,
+            Some(v) => Some(v.as_f64()?),
         };
         Some(Self {
             name: entry.get("name")?.as_str()?,
             kind: entry.get("kind")?.as_str()?,
             area: entry.get("area_mm2")?.as_f64()?,
             facing,
-            distance: entry.get("distance_mm").and_then(Value::as_f64),
+            distance,
         })
     }
 
@@ -793,7 +820,7 @@ impl<'v> Listed<'v> {
         if let Some(normal) = input.normal {
             let axis = normal_axis(normal);
             match self.facing {
-                Some(facing) if turned(facing, axis) <= TURNED_RAD => {}
+                Some(facing) if turned(facing, axis) <= FACING_RAD => {}
                 _ => return false,
             }
         }

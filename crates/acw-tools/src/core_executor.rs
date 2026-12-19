@@ -50,7 +50,7 @@ impl Executor for CoreExecutor {
             Call::AddPattern(input) => add::pattern(input, ctx, model),
             Call::AddMirror(input) => add::feature("mirror", input, ctx, model),
             other => Err(ToolError::denied(format!(
-                "{} has no executor in this build yet",
+                "{} has no executor in this build",
                 other.spec().id()
             ))),
         }

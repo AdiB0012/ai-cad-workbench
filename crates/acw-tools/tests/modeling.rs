@@ -777,6 +777,68 @@ fn a_part_that_does_not_rebuild_has_no_faces_to_list() {
     assert!(err.message.contains("does not rebuild"), "{}", err.message);
 }
 
+/// A geometry whose every query answers with the same list.
+struct Listing(Value);
+
+impl Geometry for Listing {
+    fn rebuild_part(&mut self, _request: &Value) -> Result<Value, ToolError> {
+        Ok(Value::Null)
+    }
+    fn query(&mut self, _request: &Value) -> Result<Value, ToolError> {
+        Ok(self.0.clone())
+    }
+}
+
+fn listed(name: &str, distance: f64) -> Value {
+    json!({ "name": name, "faces": 1, "kind": "plane", "area_mm2": 1.0, "distance_mm": distance })
+}
+
+#[test]
+fn near_keeps_the_names_within_0_01_mm_of_the_nearest() {
+    let listing = json!({ "faces": [
+        listed("plate.end", 2.0),
+        listed("plate.side[a]", 2.009),
+        listed("plate.side[b]", 2.011),
+        listed("plate.start", 6.0),
+    ] });
+    let mut path = project(Box::new(Listing(listing)));
+    let mut log = MemoryLog::default();
+    let input = json!({ "part": "plate", "near_mm": [0, 0, 8] });
+    let found = path.read(request("find_faces", &input), &mut log);
+    assert_eq!(names(&found), ["plate.end", "plate.side[a]"]);
+}
+
+#[test]
+fn a_face_list_the_core_cannot_read_is_a_broken_worker_not_a_short_list() {
+    let near = json!({ "part": "plate", "near_mm": [0, 0, 0] });
+    let all = json!({ "part": "plate" });
+    let cases = [
+        (json!({ "listed": [] }), &all),
+        (
+            json!({ "faces": [listed("plate.end", 0.0), { "name": "plate.start", "kind": "plane" }] }),
+            &all,
+        ),
+        (
+            json!({ "faces": [{ "name": "plate.end", "faces": 1, "kind": "plane", "area_mm2": 1.0 }] }),
+            &near,
+        ),
+        (
+            json!({ "faces": [{ "name": "plate.end", "faces": 1, "kind": "plane", "area_mm2": 1.0,
+                                "facing": "up" }] }),
+            &all,
+        ),
+    ];
+    for (listing, input) in cases {
+        let mut path = project(Box::new(Listing(listing.clone())));
+        let mut log = MemoryLog::default();
+        let envelope = path.read(request("find_faces", input), &mut log);
+        let err = envelope.error.unwrap_or_else(|| panic!("{listing}"));
+        assert_eq!(err.code, ErrorCode::WorkerCrashed, "{listing}");
+        assert_eq!(err.part.as_deref(), Some("plate"));
+        assert!(err.message.contains("unreadable"), "{}", err.message);
+    }
+}
+
 #[test]
 fn the_query_group_is_read_only_and_offered_in_every_phase() {
     let registry = Registry::new();

@@ -384,6 +384,69 @@ fn line(id: &str, from: [f64; 2], to: [f64; 2]) -> Value {
 
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_core_measures_a_sketch_as_the_worker_builds_it() {
+    // Appendix A, 2.2: the area the core gives a sketch is the area the
+    // worker's extrude sweeps. The outline has an arc that bulges out, one
+    // bitten in and a shallow one; a bore makes a hole in it.
+    use acw_tools::{Context, Phase};
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open_with_block(scratch.path());
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, "2026-12-19T10:00:00Z", &mut log)
+        .unwrap();
+    let mut call = |tool: &str, input: Value| {
+        let envelope = path.call(
+            &agent,
+            Request {
+                tool,
+                input: &input,
+                confirmation: None,
+                at: "2026-12-19T10:00:00Z",
+            },
+            &mut log,
+        );
+        assert!(envelope.ok, "{tool}: {envelope:?}");
+        envelope.measure
+    };
+    let arc = |id: &str, from: [f64; 2], through: [f64; 2], to: [f64; 2]| json!({ "id": id, "arc": { "from_mm": from, "through_mm": through, "to_mm": to } });
+    let sketch = call(
+        "add_sketch",
+        json!({
+            "part": "block", "id": "outline", "intent": "A plate with round ends and a bore",
+            "on": { "plane": "XY" },
+            "entities": [
+                line("e_front", [-20.0, -10.0], [20.0, -10.0]),
+                arc("e_round", [20.0, -10.0], [30.0, 0.0], [20.0, 10.0]),
+                line("e_back_r", [20.0, 10.0], [5.0, 10.0]),
+                arc("e_bite", [5.0, 10.0], [0.0, 5.0], [-5.0, 10.0]),
+                line("e_back_l", [-5.0, 10.0], [-20.0, 10.0]),
+                arc("e_flat", [-20.0, 10.0], [-22.0, 0.0], [-20.0, -10.0]),
+                { "id": "bore", "circle": { "centre_mm": [12.0, 0.0], "d_mm": 6.0 } }
+            ]
+        }),
+    );
+    assert_eq!(
+        (&sketch["closed_loops"], &sketch["open_chains"]),
+        (&json!(2), &json!(0))
+    );
+    let area = sketch["area_mm2"].as_f64().unwrap();
+    let plate = call(
+        "add_extrude",
+        json!({
+            "part": "block", "id": "plate", "intent": "The plate", "profile": "outline",
+            "distance_mm": 5, "operation": "new"
+        }),
+    );
+    let volume = plate["volume_mm3"].as_f64().unwrap();
+    assert!(
+        (volume - 5.0 * area).abs() <= volume * 1e-7,
+        "the worker swept {volume} mm³, the core measured {area} mm²"
+    );
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn an_agent_turn_models_a_part_with_every_modeling_tool() {
     // F-202: each modeling tool of Appendix A, 3.3 with a full definition,
     // and the query tools, in one AI turn on the real worker.

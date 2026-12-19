@@ -13,6 +13,9 @@
 //! - A loop inside an odd number of other loops is a hole, so the area is
 //!   that of the loops at an even depth less that of the loops at an odd
 //!   depth. Point entities take no part.
+//! - Whether a loop lies inside another is decided on the true lines, arcs
+//!   and circles, not on a polygon that stands for them, so a loop however
+//!   close to another nests as the worker nests it.
 //!
 //! The area comes only when the sketch has a closed loop and its curves can
 //! be measured: an arc whose three points lie on one line cannot. The
@@ -26,11 +29,6 @@ use crate::tools::add_sketch::SketchMeasure;
 
 /// Two sketch points closer than this are one point (mm), as in the worker.
 pub const JOIN_MM: f64 = 1e-6;
-
-/// How many straight pieces stand for a full turn when the core asks
-/// whether a point lies inside a loop. The answer is only wrong for loops
-/// that nearly touch, which the rebuild refuses.
-const TURN_PIECES: f64 = 256.0;
 
 type P = [f64; 2];
 
@@ -65,14 +63,40 @@ impl Curve {
     }
 }
 
-/// A closed loop: its signed area, counter-clockwise positive, and the
-/// polygon that stands for it in a test of what lies inside.
+/// A closed loop: its signed area, counter-clockwise positive, and what
+/// it is made of, for the test of what lies inside it.
 #[derive(Debug, Clone)]
 struct Loop {
     area: f64,
-    polygon: Vec<P>,
+    boundary: Boundary,
     /// A point on the loop, for the test against the other loops.
     on: P,
+}
+
+/// What a loop is made of.
+#[derive(Debug, Clone)]
+enum Boundary {
+    Circle {
+        centre: P,
+        r: f64,
+    },
+    /// Lines and arcs in order, each run the way the loop goes.
+    Curves(Vec<Curve>),
+}
+
+impl Boundary {
+    /// Whether `p` lies inside, by the angle the loop turns about it: a
+    /// full turn inside, none outside. `p` lies off the loop, since the
+    /// rebuild refuses loops that touch.
+    fn holds(&self, p: P) -> bool {
+        match self {
+            Self::Circle { centre, r } => distance(*centre, p) < *r,
+            Self::Curves(curves) => {
+                let turn: f64 = curves.iter().map(|c| turn_about(*c, p)).sum();
+                turn.abs() > PI
+            }
+        }
+    }
 }
 
 /// The measurements of a resolved sketch feature, as the rebuild request
@@ -228,98 +252,127 @@ fn walk(curves: &[Curve], ends: &[(usize, usize)], at: &[Vec<usize>], start: usi
 }
 
 fn circle_loop(centre: P, r: f64) -> Loop {
-    let pieces = TURN_PIECES as usize;
-    let polygon = (0..pieces)
-        .map(|i| {
-            let t = 2.0 * PI * i as f64 / TURN_PIECES;
-            [centre[0] + r * t.cos(), centre[1] + r * t.sin()]
-        })
-        .collect();
     Loop {
         area: PI * r * r,
-        polygon,
+        boundary: Boundary::Circle { centre, r },
         on: [centre[0] + r, centre[1]],
     }
 }
 
-/// The circle through three points: its centre and radius, or None when
-/// they lie on one line.
-fn circle_through(a: P, m: P, b: P) -> Option<(P, f64)> {
-    let d = 2.0 * (a[0] * (m[1] - b[1]) + m[0] * (b[1] - a[1]) + b[0] * (a[1] - m[1]));
-    if d.abs() < f64::EPSILON {
-        return None;
-    }
-    let sq = |p: P| p[0] * p[0] + p[1] * p[1];
-    let x = (sq(a) * (m[1] - b[1]) + sq(m) * (b[1] - a[1]) + sq(b) * (a[1] - m[1])) / d;
-    let y = (sq(a) * (b[0] - m[0]) + sq(m) * (a[0] - b[0]) + sq(b) * (m[0] - a[0])) / d;
-    let centre = [x, y];
-    Some((centre, distance(centre, a)))
+fn sub(a: P, b: P) -> P {
+    [a[0] - b[0], a[1] - b[1]]
 }
 
-/// The angle an arc from `a` through `m` to `b` turns about its centre, in
-/// radians: positive counter-clockwise.
-fn sweep(centre: P, a: P, m: P, b: P) -> f64 {
-    let angle = |p: P| (p[1] - centre[1]).atan2(p[0] - centre[0]);
-    let ccw = |from: f64, to: f64| (to - from).rem_euclid(2.0 * PI);
-    let (ta, tm, tb) = (angle(a), angle(m), angle(b));
-    let to_b = ccw(ta, tb);
-    if ccw(ta, tm) < to_b {
-        to_b
+fn cross(a: P, b: P) -> f64 {
+    a[0] * b[1] - a[1] * b[0]
+}
+
+fn dot(a: P, b: P) -> f64 {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+/// The arc from `a` through `m` to `b`: the angle it turns about its
+/// centre in radians, counter-clockwise positive, and its radius. None
+/// when the three points lie on one line, which the worker refuses too.
+///
+/// Both come from the points alone, without the centre, so an arc of a
+/// huge radius keeps its precision: half the turn is the angle at `m`
+/// subtracted from a half turn (the inscribed angle), and the radius is
+/// the product of the triangle's sides over twice its doubled area.
+fn arc_shape(a: P, m: P, b: P) -> Option<(f64, f64)> {
+    let (u, v) = (sub(a, m), sub(b, m));
+    let twice_area = cross(u, v);
+    if twice_area == 0.0 {
+        return None;
+    }
+    // A left turn at `m` is an arc counter-clockwise about its centre.
+    let sense = -twice_area.signum();
+    let half = twice_area.abs().atan2(-dot(u, v));
+    let chord = distance(a, b);
+    let r = u[0].hypot(u[1]) * v[0].hypot(v[1]) * chord / (2.0 * twice_area.abs());
+    Some((sense * 2.0 * half, r))
+}
+
+/// `θ - sin θ`, without the cancellation of the two for a small angle.
+fn turn_less_sine(theta: f64) -> f64 {
+    if theta.abs() < 1e-3 {
+        let t3 = theta * theta * theta;
+        t3 / 6.0 - t3 * theta * theta / 120.0 + t3 * t3 * theta / 5040.0
     } else {
-        to_b - 2.0 * PI
+        theta - theta.sin()
+    }
+}
+
+/// Whether `p` lies inside the circle through `a`, `m` and `b`.
+fn in_circle(a: P, m: P, b: P, p: P) -> bool {
+    let rows = [sub(a, p), sub(m, p), sub(b, p)];
+    let lift = |q: P| q[0] * q[0] + q[1] * q[1];
+    let det = lift(rows[0]) * cross(rows[1], rows[2]) - lift(rows[1]) * cross(rows[0], rows[2])
+        + lift(rows[2]) * cross(rows[0], rows[1]);
+    // The determinant is positive inside when the three run
+    // counter-clockwise, and negative inside when they run clockwise.
+    det * cross(sub(m, a), sub(b, m)) > 0.0
+}
+
+/// The angle a curve turns about `p`, in radians: counter-clockwise
+/// positive.
+///
+/// A line turns by the angle its ends make at `p`. An arc turns by the
+/// angle of its chord, plus a full turn when `p` lies in the segment
+/// between the arc and its chord, since the arc then runs around `p`. One
+/// cross product decides both, so a point on the chord gets one answer.
+fn turn_about(curve: Curve, p: P) -> f64 {
+    let (a, b) = curve.ends();
+    let (pa, pb) = (sub(a, p), sub(b, p));
+    // Positive when `p` lies left of the chord from `a` to `b`.
+    let side = cross(pa, pb);
+    let chord = side.atan2(dot(pa, pb));
+    let Curve::Arc(a, m, b) = curve else {
+        return chord;
+    };
+    let Some((theta, _)) = arc_shape(a, m, b) else {
+        return chord;
+    };
+    if side == 0.0 && dot(pa, pb) < 0.0 {
+        // On the chord: the arc runs half around `p`, its own way.
+        return theta.signum() * PI;
+    }
+    // A counter-clockwise arc bulges right of its chord, a clockwise one
+    // left.
+    let arc_side = if theta > 0.0 { side < 0.0 } else { side > 0.0 };
+    if arc_side && in_circle(a, m, b, p) {
+        chord + theta.signum() * 2.0 * PI
+    } else {
+        chord
     }
 }
 
 /// A loop from its curves in order: its signed area by Green's theorem
 /// (each line's chord term, and each arc's chord term plus the circular
-/// segment between the arc and its chord), and its polygon. None when an
-/// arc's three points lie on one line.
+/// segment between the arc and its chord). None when an arc's three
+/// points lie on one line.
 fn closed_loop(curves: &[Curve]) -> Option<Loop> {
     let mut area = 0.0;
-    let mut polygon = Vec::new();
     for curve in curves {
         let (a, b) = curve.ends();
-        area += (a[0] * b[1] - b[0] * a[1]) / 2.0;
-        polygon.push(a);
+        area += cross(a, b) / 2.0;
         if let Curve::Arc(a, m, b) = *curve {
-            let (centre, r) = circle_through(a, m, b)?;
-            let theta = sweep(centre, a, m, b);
-            // The segment lies to the left of the chord when the arc turns
-            // counter-clockwise, and adds to a counter-clockwise loop.
-            area += r * r / 2.0 * (theta - theta.sin());
-            let pieces = (theta.abs() / (2.0 * PI) * TURN_PIECES).ceil().max(1.0) as usize;
-            let start = (a[1] - centre[1]).atan2(a[0] - centre[0]);
-            for i in 1..pieces {
-                let t = start + theta * i as f64 / pieces as f64;
-                polygon.push([centre[0] + r * t.cos(), centre[1] + r * t.sin()]);
-            }
+            let (theta, r) = arc_shape(a, m, b)?;
+            // A counter-clockwise arc bulges right of its chord, out of a
+            // counter-clockwise loop, so its segment adds to the area.
+            area += r * r / 2.0 * turn_less_sine(theta);
         }
     }
     Some(Loop {
         area,
-        polygon,
         on: curves.first()?.middle(),
+        boundary: Boundary::Curves(curves.to_vec()),
     })
 }
 
-/// Whether `p` lies inside the polygon, by the even-odd rule.
-fn inside(polygon: &[P], p: P) -> bool {
-    let mut odd = false;
-    let n = polygon.len();
-    for i in 0..n {
-        let (a, b) = (polygon[i], polygon[(i + 1) % n]);
-        if (a[1] > p[1]) != (b[1] > p[1]) {
-            let x = a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
-            if p[0] < x {
-                odd = !odd;
-            }
-        }
-    }
-    odd
-}
-
 /// The area the loops bound: a loop inside an odd number of others is a
-/// hole in the face around it.
+/// hole in the face around it. As in the worker, only a larger loop can
+/// hold another.
 fn bounded_area(loops: &[Loop]) -> f64 {
     let mut total = 0.0;
     for (i, this) in loops.iter().enumerate() {
@@ -327,7 +380,7 @@ fn bounded_area(loops: &[Loop]) -> f64 {
             .iter()
             .enumerate()
             .filter(|(j, other)| {
-                *j != i && other.area.abs() > this.area.abs() && inside(&other.polygon, this.on)
+                *j != i && other.area.abs() > this.area.abs() && other.boundary.holds(this.on)
             })
             .count();
         let sign = if depth % 2 == 0 { 1.0 } else { -1.0 };
@@ -501,6 +554,96 @@ mod tests {
             line("d", [0.0, 10.0], [0.0, 0.0]),
         ]);
         assert_eq!((m.closed_loops, m.open_chains), (0, 1));
+    }
+
+    #[test]
+    fn a_loop_close_to_another_nests_as_the_worker_nests_it() {
+        // A 0.1 mm square 1 µm inside a 100 mm circle, between where a
+        // polygon of the circle would put two of its corners.
+        let (r, gap, a) = (100.0, 1e-3, PI / 256.0);
+        let q = [(r - gap) * a.cos(), (r - gap) * a.sin()];
+        let t = [-a.sin() * 0.05, a.cos() * 0.05];
+        let n = [-a.cos() * 0.1, -a.sin() * 0.1];
+        let at = |p: P, k: f64, d: P| [p[0] + k * d[0], p[1] + k * d[1]];
+        let corners = [
+            at(q, -1.0, t),
+            at(q, 1.0, t),
+            at(at(q, 1.0, t), 1.0, n),
+            at(at(q, -1.0, t), 1.0, n),
+        ];
+        let m = sketch(vec![
+            circle("rim", [0.0, 0.0], 2.0 * r),
+            line("near", corners[0], corners[1]),
+            line("b", corners[1], corners[2]),
+            line("c", corners[2], corners[3]),
+            line("d", corners[3], corners[0]),
+        ]);
+        assert_eq!(m.closed_loops, 2);
+        assert!(close(m.area_mm2.unwrap(), PI * r * r - 0.01), "{m:?}");
+    }
+
+    #[test]
+    fn a_point_on_an_arc_s_chord_or_in_its_segment_is_inside() {
+        // The 20 × 10 mm slot, listed both ways round. The first hole
+        // touches the right arc's chord at (5, 0); the second lies in the
+        // segment between that arc and its chord.
+        let ccw = vec![
+            line("bottom", [-5.0, -5.0], [5.0, -5.0]),
+            arc("right", [5.0, -5.0], [10.0, 0.0], [5.0, 5.0]),
+            line("top", [5.0, 5.0], [-5.0, 5.0]),
+            arc("left", [-5.0, 5.0], [-10.0, 0.0], [-5.0, -5.0]),
+        ];
+        let cw = vec![
+            line("bottom", [5.0, -5.0], [-5.0, -5.0]),
+            arc("left", [-5.0, -5.0], [-10.0, 0.0], [-5.0, 5.0]),
+            line("top", [-5.0, 5.0], [5.0, 5.0]),
+            arc("right", [5.0, 5.0], [10.0, 0.0], [5.0, -5.0]),
+        ];
+        let slot = 100.0 + PI * 25.0;
+        for outline in [ccw, cw] {
+            let mut on_chord = outline.clone();
+            on_chord.push(circle("hole", [3.0, 0.0], 4.0));
+            let m = sketch(on_chord);
+            assert!(close(m.area_mm2.unwrap(), slot - PI * 4.0), "{m:?}");
+            let mut in_segment = outline;
+            in_segment.push(circle("hole", [7.0, 0.0], 2.0));
+            let m = sketch(in_segment);
+            assert!(close(m.area_mm2.unwrap(), slot - PI), "{m:?}");
+        }
+
+        // Inside and outside a major arc: the three-quarter circle.
+        let pac = vec![
+            line("r1", [0.0, 0.0], [0.0, 10.0]),
+            arc(
+                "rim",
+                [0.0, 10.0],
+                [10.0 * (PI / 4.0).cos(), -10.0 * (PI / 4.0).sin()],
+                [-10.0, 0.0],
+            ),
+            line("r2", [-10.0, 0.0], [0.0, 0.0]),
+        ];
+        let mut held = pac.clone();
+        held.push(circle("hole", [3.0, -3.0], 2.0));
+        assert!(close(sketch(held).area_mm2.unwrap(), 74.0 * PI));
+        let mut apart = pac;
+        apart.push(circle("apart", [-3.0, 3.0], 2.0));
+        assert!(close(sketch(apart).area_mm2.unwrap(), 76.0 * PI));
+    }
+
+    #[test]
+    fn a_shallow_arc_keeps_its_small_segment() {
+        // A 100 × 10 mm plate whose bottom bulges out by 1 µm. The segment
+        // of so flat an arc is two thirds of chord times rise.
+        let rise = 1e-6;
+        let m = sketch(vec![
+            arc("bottom", [0.0, 0.0], [50.0, -rise], [100.0, 0.0]),
+            line("b", [100.0, 0.0], [100.0, 10.0]),
+            line("c", [100.0, 10.0], [0.0, 10.0]),
+            line("d", [0.0, 10.0], [0.0, 0.0]),
+        ]);
+        let area = m.area_mm2.unwrap();
+        let expected = 1000.0 + 2.0 / 3.0 * 100.0 * rise;
+        assert!((area - expected).abs() < 1e-10, "{area} vs {expected}");
     }
 
     #[test]
