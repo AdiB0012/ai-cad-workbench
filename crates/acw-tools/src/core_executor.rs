@@ -2,13 +2,13 @@
 //! `core`). Each one reads the model and proposes a change set; none
 //! changes the model (architecture, rule 3).
 //!
-//! The modeling tools that add a feature or change a sketch run here too
-//! ([`crate::add`]): the core proposes the change, and the rebuild gate
-//! builds it on the geometry worker and measures it. The query tools that
-//! read the kernel's shapes, `measure` and `find_faces`, go to the worker
-//! from the command path. Tools that need the rules engine, the checks or
-//! an export come with their executors; until then the core refuses them
-//! with `DENIED`, naming the tool.
+//! The modeling tools run here too: those that add a feature, change a
+//! sketch or create a part ([`crate::add`]), delete a feature
+//! ([`crate::delete`]) or set an alias ([`crate::alias`]). The core
+//! proposes the change, and the rebuild gate builds it on the geometry
+//! worker and measures it. The query tools that read the kernel's shapes,
+//! `measure` and `find_faces`, go to the worker from the command path.
+//! A tool without an executor is refused with `DENIED`, naming the tool.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +16,8 @@ use acw_core::{Author, ChangeSet, Dimension, Intent, ProjectState};
 use serde_json::{Map, Value, json};
 
 use crate::add;
+use crate::alias;
+use crate::delete;
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
 use crate::policy::{Actor, Context};
@@ -49,6 +51,12 @@ impl Executor for CoreExecutor {
             Call::AddShell(input) => add::feature("shell", input, ctx, model),
             Call::AddPattern(input) => add::pattern(input, ctx, model),
             Call::AddMirror(input) => add::feature("mirror", input, ctx, model),
+            Call::AddLoft(input) => add::feature("loft", input, ctx, model),
+            Call::AddSweep(input) => add::feature("sweep", input, ctx, model),
+            Call::AddBoolean(input) => add::feature("boolean", input, ctx, model),
+            Call::DeleteFeature(input) => delete::delete_feature(input, ctx, model),
+            Call::SetAlias(input) => alias::set_alias(input, model),
+            Call::CreatePart(input) => add::create_part(input, model),
             other => Err(ToolError::denied(format!(
                 "{} has no executor in this build",
                 other.spec().id()

@@ -1,27 +1,33 @@
-//! The tool catalogue of Appendix A: its 20 full definitions, one module
-//! per tool.
+//! The tool catalogue of Appendix A: its full definitions, one module per
+//! tool.
 //!
 //! The list below is the one place a tool is registered. It builds
 //! [`Call`], the typed call an executor receives, and the registry's
 //! entries.
 
+pub mod add_boolean;
 pub mod add_chamfer;
 mod add_extrude;
 pub mod add_fillet;
 mod add_hole;
+pub mod add_loft;
 pub mod add_mirror;
 pub mod add_pattern;
 pub mod add_revolve;
 pub mod add_shell;
 pub mod add_sketch;
+pub mod add_sweep;
 pub mod ask_questions;
 pub mod check_printability;
+pub mod create_part;
+pub mod delete_feature;
 pub mod edit_sketch;
 pub mod export;
 pub mod find_faces;
 mod get_model_summary;
 pub mod mass_properties;
 pub mod measure;
+pub mod set_alias;
 pub mod set_feature;
 mod set_parameter;
 pub mod submit_plan;
@@ -104,6 +110,7 @@ catalogue! {
     // Project and agent flow
     AskQuestions => ask_questions::AskQuestions,
     SubmitPlan => submit_plan::SubmitPlan,
+    CreatePart => create_part::CreatePart,
     // Modeling
     SetParameter => SetParameter,
     SetFeature => set_feature::SetFeature,
@@ -116,6 +123,11 @@ catalogue! {
     AddShell => add_shell::AddShell,
     AddPattern => add_pattern::AddPattern,
     AddMirror => add_mirror::AddMirror,
+    AddLoft => add_loft::AddLoft,
+    AddSweep => add_sweep::AddSweep,
+    AddBoolean => add_boolean::AddBoolean,
+    DeleteFeature => delete_feature::DeleteFeature,
+    SetAlias => set_alias::SetAlias,
     // Manufacturing
     AddHole => AddHole,
     CheckPrintability => check_printability::CheckPrintability,

@@ -21,6 +21,15 @@ Version 0.27 follows Pflichtenheft version 0.8: Claude on the user's own plan, t
 | Tests | The adapter runs against a stand-in program that replays recordings. |
 | Decisions | AD-22: Claude on the user's plan runs through their own Claude Code (owner decision on ACW-80). |
 
+### Changes in version 0.26
+
+Version 0.26 adds the executors of the tools Appendix A version 0.4 defines in full (ACW-35, F-202).
+
+| Area | Change |
+| --- | --- |
+| Tool layer contract | Executors: deleting a feature, setting an alias and creating a part run in the core, and the rebuild gate checks the part they change. |
+| Layout, modes and languages | `delete_feature@1` is defined in full, so only `delete_part@1` waits for its definition before the right-click menu offers it. |
+
 ### Changes in version 0.25
 
 Version 0.25 says where the modeling and query tools run (ACW-35, F-202).
@@ -434,6 +443,7 @@ Every error names where it happened (part, feature, reference) and carries up to
 
 - **Feature tools** run in the core. The executor turns the input into the graph's form (Appendix A, 2.1), appends the feature to its part, declares the body a sketch or a `new` operation names, and writes the intent record. The rebuild gate then rebuilds the part, and the tool's measurements come from that rebuild, never from the executor.
 - **Sketches** have no solid, so the core measures them from the rebuild request: its loops, its open chains and the area they bound (Appendix A, 2.2).
+- **Edits of a part's graph** run in the core too: `set_feature`, `delete_feature`, `set_alias`, and `create_part` for a new part. The rebuild gate checks the part each one changes, so a deletion that a later feature depends on is refused at that feature, with its error (Appendix A, 2.7). A deletion is measured like an edit, over the whole part.
 - **`measure` and `find_faces`** go to the geometry worker's `query`, on the part as the caller sees it: the committed model for a read, the staged one inside a turn.
 - **A tool without an executor** is refused with `DENIED`, which names the tool. The registry validates its input first, so every tool in the catalogue keeps its schema, whether it runs or not.
 
@@ -800,7 +810,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
   - **Refused picks.** When the core refuses an edge pick with `edge_unnamed` (see "Open questions"), the menu does not open for it, and the refusal shows as for a left click. The menu decides nothing about edge references.
   - **Calls.** An entry that changes the model sends `edit_call` with its tool, like every hand edit. It lands in the action log and the undo history, and the agent can make the same call with the same input (F-902). An entry that only reads, such as measuring, sends `read_call`. A `confirm` tool, such as `delete_part@1`, opens its confirmation first.
   - **Forms.** An entry for a tool that adds a feature first opens a form built from the tool's input schema, with the selection in its reference fields. The form follows the schema's rules, so a field shows only where the schema takes it. A hole by kind asks for its size name, such as M3, and the rules engine takes its diameter, and for inserts, tapped holes, captive nuts and bearing seats its depth, from the fit table (AD-04). Only a `plain` hole asks for a diameter. A hole's position is typed in mm, in the frame of its face (Appendix B, 4.2). The form prefills the feature's `id` with the feature type and the lowest number no feature of the part uses, such as `fillet_1`, from the project tree slice. Feature ids are unique within a part (Appendix B, 6), so the core still refuses an `id` in use. The form prefills the reason with the entry's name and sends it as `intent` (F-207).
-  - **Before the build.** `delete_feature@1` and `delete_part@1` have only catalogue entries in Appendix A. Their full definitions come before the menu offers them (ACW-78).
+  - **Before the build.** `delete_part@1` has only a catalogue entry in Appendix A. Its full definition comes before the menu offers it (ACW-78).
 - UI strings come from message files: English first, German from day one (NF-19). The window starts in the system language and theme. The status bar and the general settings switch the language; the general settings switch the theme.
 - First run follows section 7 of the spec: printer profile, model connection, a guided motor mount on default fits, then the fit coupon. Its 15-minute target is measured (NF-18, AC-16).
 

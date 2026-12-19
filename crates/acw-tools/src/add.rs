@@ -28,6 +28,7 @@ use crate::policy::Context;
 use crate::sketch;
 use crate::tools::add_pattern::AddPatternInput;
 use crate::tools::add_sketch::AddSketchInput;
+use crate::tools::create_part::{CreatePartInput, PartMeasure};
 use crate::tools::edit_sketch::EditSketchInput;
 
 /// The body a feature works on when it names none (Appendix B, 4.1).
@@ -74,6 +75,27 @@ pub fn pattern(
     if let Some(copies) = copies {
         outcome.measure.insert("copies".into(), json!(copies));
     }
+    Ok(outcome)
+}
+
+/// `create_part@1`: an empty part, with no body and no feature (F-100;
+/// Appendix B, section 2). Its first feature declares its body.
+pub fn create_part(input: &CreatePartInput, model: &ProjectState) -> Result<Outcome, ToolError> {
+    let part = input.part.as_str();
+    if model.part(part).is_some() {
+        return Err(invalid("part", format!("there is a part {part:?} already")));
+    }
+    let graph = json!({
+        "schema_version": acw_core::graph::SCHEMA_VERSION,
+        "part": part,
+        "bodies": [],
+        "features": [],
+    });
+    let mut outcome = Outcome::measured(&PartMeasure {
+        part: part.to_string(),
+    });
+    outcome.change = serde_json::to_value(ChangeSet::default().set_part(part, graph)).ok();
+    outcome.affected = vec![part.to_string()];
     Ok(outcome)
 }
 

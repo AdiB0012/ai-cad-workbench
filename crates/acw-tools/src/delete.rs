@@ -1,0 +1,161 @@
+//! `delete_feature@1`: remove a feature from its part (F-107). Hand edits,
+//! the agent and MCP clients run the same code (F-902).
+//!
+//! The core takes the feature out of the graph and nothing else that
+//! depends on it: a later feature that uses its names, its sketch or its
+//! body then stops the rebuild at that feature, and the rebuild gate
+//! refuses the deletion with that feature's error (`REF_NOT_FOUND` or
+//! `INVALID_INPUT`), which starts guided recovery (F-214). Nothing is
+//! deleted behind the caller's back, except what only names the feature:
+//!
+//! - an alias that points at one of its names goes with it, with an
+//!   `ALIAS_REMOVED` warning, since an alias must point at a name some
+//!   feature makes (Appendix B, 5.1 rule 5). While a later feature still
+//!   refers to such an alias, the deletion is refused at that feature,
+//!   naming the alias, before the gate would only find the alias gone;
+//! - a body that no feature left works on, makes or uses as a tool leaves
+//!   the part's `bodies`.
+//!
+//! The feature's intent record stays: it says why the feature existed
+//! (F-207). The reason for the deletion, when the call gives one, is an
+//! edit record beside it.
+
+use acw_core::{ChangeSet, Intent, ProjectState};
+use serde_json::Value;
+
+use crate::core_executor::author;
+use crate::edit::{edit_record, position};
+use crate::envelope::{FeatureAt, Outcome, Warning};
+use crate::error::ToolError;
+use crate::geometry::feature_of;
+use crate::policy::Context;
+use crate::tools::delete_feature::DeleteFeatureInput;
+
+/// The body a feature works on when it names none (Appendix B, 4.1).
+const MAIN: &str = "main";
+
+pub fn delete_feature(
+    input: &DeleteFeatureInput,
+    ctx: &Context,
+    model: &ProjectState,
+) -> Result<Outcome, ToolError> {
+    let part = input.part.as_str();
+    let id = input.id.as_str();
+    let mut graph = model
+        .part(part)
+        .cloned()
+        .ok_or_else(|| ToolError::invalid("part", format!("there is no part {part:?}")))?;
+    let features = graph
+        .get_mut("features")
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| ToolError::invalid("part", format!("part {part:?} has no feature list")))?;
+    let index = position(features, id)
+        .ok_or_else(|| ToolError::invalid("id", format!("part {part:?} has no feature {id:?}")))?;
+    features.remove(index);
+    let used = used_bodies(features);
+    // The features that stay, to look for references to an alias that
+    // would go.
+    let remaining = features.clone();
+
+    let mut warnings = Vec::new();
+    if let Some(aliases) = graph.get_mut("aliases").and_then(Value::as_object_mut) {
+        let gone: Vec<(String, String)> = aliases
+            .iter()
+            .filter_map(|(alias, name)| {
+                let name = name.as_str()?;
+                (feature_of(name) == id).then(|| (alias.clone(), name.to_string()))
+            })
+            .collect();
+        for (alias, name) in &gone {
+            if let Some(user) = remaining.iter().find(|f| refers_to(f, alias)) {
+                let user = user.get("id").and_then(Value::as_str).unwrap_or_default();
+                return Err(ToolError::invalid(
+                    "id",
+                    format!(
+                        "{user} refers to the alias {alias:?}, which points at {name}, a face \
+                         {id} makes; change {user} first, or delete it too"
+                    ),
+                )
+                .in_part(part)
+                .at_feature(user));
+            }
+        }
+        for (alias, name) in gone {
+            aliases.remove(&alias);
+            warnings.push(
+                Warning::new("ALIAS_REMOVED")
+                    .in_part(part)
+                    .at_feature(id)
+                    .at_reference(name.clone())
+                    .saying(format!(
+                        "the alias {alias:?} pointed at {name}, which {id} made"
+                    )),
+            );
+        }
+        if aliases.is_empty()
+            && let Some(fields) = graph.as_object_mut()
+        {
+            fields.remove("aliases");
+        }
+    }
+    if let Some(bodies) = graph.get_mut("bodies").and_then(Value::as_array_mut) {
+        bodies.retain(|b| b.as_str().is_some_and(|b| used.contains(&b.to_string())));
+    }
+
+    let mut change = ChangeSet::default().set_part(part, graph);
+    if let Some(intent) = &input.intent {
+        change = change.add_intent(
+            &edit_record(model, part, id),
+            Intent {
+                part: Some(part.to_string()),
+                feature: Some(id.to_string()),
+                text: intent.as_str().to_string(),
+                author: author(ctx.actor),
+                // The command path stamps the time (NF-09).
+                at: String::new(),
+            },
+        );
+    }
+    Ok(Outcome {
+        change: serde_json::to_value(&change).ok(),
+        warnings,
+        affected: vec![part.to_string()],
+        // The part's size after the deletion, and the names it has again,
+        // such as faces a deleted cut had taken away.
+        measure_from: Some(FeatureAt {
+            part: part.to_string(),
+            feature: id.to_string(),
+            whole_part: true,
+        }),
+        ..Outcome::default()
+    })
+}
+
+/// Whether `value` holds a face or edge reference that names `alias`, in
+/// any field (Appendix B, 5.2).
+fn refers_to(value: &Value, alias: &str) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(key, v)| match (key.as_str(), v) {
+            ("face", Value::String(name)) => name == alias,
+            ("edge", Value::Array(pair)) => pair.iter().any(|n| n.as_str() == Some(alias)),
+            _ => refers_to(v, alias),
+        }),
+        Value::Array(items) => items.iter().any(|v| refers_to(v, alias)),
+        _ => false,
+    }
+}
+
+/// Every body a feature works on, makes or uses up as a tool.
+fn used_bodies(features: &[Value]) -> Vec<String> {
+    let mut used: Vec<String> = Vec::new();
+    for feature in features {
+        let body = feature.get("body").and_then(Value::as_str).unwrap_or(MAIN);
+        let tool = feature.get("tool").and_then(Value::as_str);
+        for b in std::iter::once(body).chain(tool) {
+            if !used.iter().any(|u| u == b) {
+                used.push(b.to_string());
+            }
+        }
+    }
+    used
+}

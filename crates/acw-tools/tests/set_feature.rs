@@ -493,7 +493,9 @@ fn the_reason_for_an_edit_is_kept_beside_the_feature_s_own() {
 }
 
 #[test]
-fn features_without_an_add_tool_can_still_be_suppressed() {
+fn a_loft_is_edited_through_its_add_tool() {
+    // Every feature type has an add tool, so `set` reads a loft with
+    // add_loft@1's rules (Appendix A, 2.1, "Edits keep the rules").
     let mut graph = plate();
     graph["features"]
         .as_array_mut()
@@ -502,14 +504,20 @@ fn features_without_an_add_tool_can_still_be_suppressed() {
                       "profiles": ["outline", "lid_s"], "operation": "add" }));
     let mut path = with(graph, Box::new(Kernel::default()));
     let mut log = MemoryLog::default();
-    let refused = hand(
+    let edited = hand(
         &mut path,
         json!({ "part": "plate", "id": "blend", "set": { "ruled": true } }),
         &mut log,
     );
-    let err = error(&refused);
-    assert_eq!(err.field.as_deref(), Some("set"));
-    assert!(err.message.contains("loft"), "{}", err.message);
+    assert!(edited.ok, "{:?}", edited.error);
+    assert_eq!(feature(&path, "blend")["ruled"], json!(true));
+    // A loft runs through two sketches at least.
+    let refused = hand(
+        &mut path,
+        json!({ "part": "plate", "id": "blend", "set": { "profiles": ["outline"] } }),
+        &mut log,
+    );
+    assert_eq!(error(&refused).code, ErrorCode::InvalidInput);
     assert!(
         hand(
             &mut path,

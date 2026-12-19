@@ -4,18 +4,27 @@ Dec 19, 2026
 
 ## Document information
 
-**Version.** 0.3, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.4, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
-**Not yet in.** Two inputs named on ACW-20 come later: the spike parts (ACW-14) and the list of tools the test prints show missing (ACW-15). A later version takes them in. The choice of the 20 full definitions may change then.
+**Not yet in.** Two inputs named on ACW-20 come later: the spike parts (ACW-14) and the list of tools the test prints show missing (ACW-15). A later version takes them in. The choice of full definitions may change then.
 
 **Files.**
 
-- `docs/appendix-a/tools-v1.json` holds the 20 full definitions and the other catalogue entries. Each full definition has an input schema, its measurements, its errors and an example.
+- `docs/appendix-a/tools-v1.json` holds the full definitions and the other catalogue entries. Each full definition has an input schema, its measurements, its errors and an example.
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.4
+
+Version 0.4 defines in full the modeling tools that had one-line entries, and `create_part` (ACW-35).
+
+| Area | Change |
+| --- | --- |
+| 2.7 Removing, naming and new parts | New: what `delete_feature`, `set_alias`, `create_part`, `add_loft`, `add_sweep` and `add_boolean` do beyond their schemas. |
+| 3. Catalogue | `add_loft`, `add_sweep`, `add_boolean`, `delete_feature`, `set_alias` and `create_part` are full: 26 full definitions. `create_part` takes no target; `set_target` gives a part its own (F-800). |
 
 ### Changes in version 0.3
 
@@ -116,9 +125,20 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - A name that several faces carry, such as a split face, is one entry. Its area is theirs together, and it has a normal only when they all face one way. A face that no feature named is not listed, because no reference can name it.
 - The list is sorted by name, and each entry carries the aliases that point at its name.
 
+### 2.7 Removing, naming and new parts
+
+- **`delete_feature`** removes the one feature. A later feature that uses its names, its sketch or its body stops the rebuild at that feature, so the deletion is refused with that feature's error, `REF_NOT_FOUND` or `INVALID_INPUT`, and guided recovery starts there (F-214). Change or delete the later feature first.
+  - Only what names the feature goes with it. An alias that points at one of its names is removed with an `ALIAS_REMOVED` warning, which names the alias's face. While a later feature still refers to such an alias, the deletion is refused at that feature (`INVALID_INPUT`), naming the alias. A body that no remaining feature works on, makes or uses as a tool leaves `bodies`.
+  - Its intent record stays, since it says why the feature existed (F-207). The call's `intent`, when given, is an edit record beside it.
+  - It reports like an edit, over the whole part: `faces_made` lists the names the part has again, such as faces a deleted cut had taken away.
+- **`set_alias`** adds an alias, points it at another face name, or removes it when `face` is left out. It reports the face it points at and the one it pointed at before (`was`). An alias points at a face name some feature makes, never at another alias (Appendix B, 5.1). A reference that uses the alias follows it to its new face, so the part rebuilds. An alias a reference still uses cannot be removed (`INVALID_INPUT`).
+- **`create_part`** adds a part with no body and no feature. Its first feature declares its body. A part that exists already refuses the call. A part gets its own manufacturing target from `set_target`, as every part does (F-800). `create_part` is `safe` and `set_target` is `confirm`, so a new part cannot change a target without the user's click.
+- **`add_boolean`** never makes a body, so its `operation` has no `new`, and its `tool` is another body than the one it changes. It names no faces, so `faces_made` is empty.
+- **`add_loft`** lists each profile once. Each profile is one loop without holes; the rebuild refuses others. **`add_sweep`** takes another sketch as its path than its profile. A path is open lines and arcs, so a path with a circle is `INVALID_INPUT`.
+
 ## 3. Catalogue
 
-"Full" marks the 20 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, the F-101 features a printed part needs, holes, checks and export. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 26 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, holes, checks and export. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -149,11 +169,11 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | `add_shell@1` | yes | propose | safe | Hollow a body to a wall thickness, opening the named faces. Inner faces are named after the outer faces they offset. | F-101, F-504 |
 | `add_pattern@1` | yes | propose | safe | Repeat earlier features along a direction or around an axis. Copy i is named f[i]/<name> (Appendix B, 4.3). | F-101 |
 | `add_mirror@1` | yes | propose | safe | Mirror earlier features across a plane. The copy's names are f[1]/<name>. | F-101 |
-| `add_loft@1` |  | propose | safe | Loft through two or more sketches; sides are named after the first sketch's entities. | F-101 |
-| `add_sweep@1` |  | propose | safe | Sweep a sketch along a path sketch. | F-101 |
-| `add_boolean@1` |  | propose | safe | Add, cut or intersect a helper body into a body; the helper body is used up. | F-101 |
-| `delete_feature@1` |  | propose | safe | Remove a feature. References to its names fail loudly and start guided recovery. | F-107 |
-| `set_alias@1` |  | propose | safe | Give a face name a short alias, such as top. | F-106, F-110 |
+| `add_loft@1` | yes | propose | safe | Loft through two or more sketches; sides are named after the first sketch's entities. | F-101 |
+| `add_sweep@1` | yes | propose | safe | Sweep a sketch along a path sketch. | F-101 |
+| `add_boolean@1` | yes | propose | safe | Add, cut or intersect a helper body into a body; the helper body is used up. | F-101 |
+| `delete_feature@1` | yes | propose | safe | Remove a feature. References to its names fail loudly and start guided recovery. | F-107 |
+| `set_alias@1` | yes | propose | safe | Give a face name a short alias, such as top. | F-106, F-110 |
 
 ### 3.4 Manufacturing
 
@@ -189,7 +209,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | --- | --- | --- | --- | --- | --- |
 | `ask_questions@1` | yes | read | safe | Clarify phase: at most 3 focused questions, each with a proposed default. The turn ends and waits for the user (F-203). | F-203 |
 | `submit_plan@1` | yes | read | safe | Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval. | F-204 |
-| `create_part@1` |  | propose | safe | Add an empty part file, optionally with its own manufacturing target. | F-100, F-800 |
+| `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100 |
 | `set_target@1` |  | propose | confirm | Change the project's or a part's manufacturing target; every check runs again and the app lists what changed. | F-800, F-805 |
 | `record_print@1` |  | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
 | `report_fit@1` |  | propose | never_ai | The user reports for each hole, seat or joint: fits, too tight or too loose. | F-904 |
@@ -197,7 +217,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 ## 4. Open points for the owner
 
-1. **Spike inputs.** ACW-14 and ACW-15 will show which tools are missing and which are used most. A later version revisits the catalogue and the 20 full definitions.
+1. **Spike inputs.** ACW-14 and ACW-15 will show which tools are missing and which are used most. A later version revisits the catalogue and its full definitions.
 2. **Pins, snap fits, dovetails and alignment pins** (F-503). Their inputs are defined after the first prints, together with their feature types in Appendix B.
 3. **Clarify and plan as tools.** This draft makes `ask_questions` and `submit_plan` tool calls, so every model reports them the same way, and Verify reads the plan's assertions as data. The assertion kinds follow the architecture's open question: size, hole, clearance, passed checks, fit in the build volume. The R1 evaluation tasks will show which are missing.
 4. **Export file names.** A name with the version hash never overwrites another version (F-209), but it is not easy to read. A readable name would need a confirmation before it overwrites.
