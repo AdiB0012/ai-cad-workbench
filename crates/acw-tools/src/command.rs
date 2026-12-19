@@ -28,7 +28,7 @@ use crate::envelope::{Envelope, Outcome, Warning};
 use crate::error::ToolError;
 use crate::geometry::{Gate, Geometry, Shown};
 use crate::log::{ActionLog, Event, redact, was_redacted};
-use crate::policy::{Actor, Context};
+use crate::policy::{Actor, Confirm, Context};
 use crate::registry::{Confirmation, Executor, Registry};
 use crate::spec::Effect;
 use crate::tools::Call;
@@ -608,6 +608,26 @@ impl CommandPath {
             revision,
         });
         Ok(revision)
+    }
+
+    /// Why `tool` with `input` waits for the user's click before it runs
+    /// in the open workspace, if it does (F-209, NF-12). It goes by the
+    /// turn's own record of outside text, as the call itself does. An input
+    /// the registry refuses waits for nothing: the call fails on its own.
+    pub fn confirm_needed(&self, ctx: &Context, tool: &str, input: &Value) -> Option<Confirm> {
+        let ctx = Context {
+            read_outside_text: ctx.read_outside_text
+                || self.turn.as_ref().is_some_and(|t| t.read_outside_text),
+            ..*ctx
+        };
+        self.registry.check(&ctx, tool, input).ok()?.confirm()
+    }
+
+    /// The user's click on the confirmation of `tool` with `input`, for
+    /// [`CommandPath::call`]: it unlocks that call alone (F-209). Only the
+    /// app's confirmation asks for one, after the user clicked there.
+    pub fn user_clicked(&self, ctx: &Context, tool: &str, input: &Value) -> Option<Confirmation> {
+        self.confirmation_for(ctx, tool, input)
     }
 
     /// The user's click for a call, as the log says it was given.

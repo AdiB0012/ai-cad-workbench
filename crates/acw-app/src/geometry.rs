@@ -26,6 +26,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::Error;
+use crate::turn::Halt;
 use crate::workbench::MakeGeometry;
 
 /// The environment variable that names a Python for development.
@@ -215,8 +216,12 @@ fn millis(duration: Duration) -> u64 {
 /// Start the geometry supervisor for the app's session and return what
 /// makes each project's geometry. The worker itself starts on the first
 /// rebuild and is kept warm (architecture, "Runtime processes"); its own
-/// output goes to `geometry.log` in the app's log folder.
-pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<MakeGeometry, Error> {
+/// output goes to `geometry.log` in the app's log folder. `halt` stops the
+/// worker's running call when the user stops an AI turn (F-209).
+pub fn start<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    halt: Halt,
+) -> Result<MakeGeometry, Error> {
     use tauri::Manager as _;
     let resource_dir = app
         .path()
@@ -240,9 +245,15 @@ pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<MakeGeometr
         let _entered = runtime.enter();
         Arc::new(Supervisor::new([worker_spec(python, log)]))
     };
+    let cancel = Arc::clone(&supervisor);
+    halt.connect(move || {
+        // The only error is an unknown worker, and this one is known.
+        let _ = cancel.cancel(WORKER);
+    });
     Ok(Arc::new(move |root: &Path| {
         Box::new(
             WorkerGeometry::new(Arc::clone(&supervisor), runtime.clone())
+                .with_halt(halt.clone())
                 .with_meshes(&acw_store::layout::mesh_dir(root)),
         )
     }))
@@ -262,6 +273,9 @@ pub struct WorkerGeometry {
     runtime: tokio::runtime::Handle,
     /// The project's `.cache/mesh/` folder, as text for the request.
     meshes: Option<String>,
+    /// While a stopped AI turn's call unwinds, calls fail at once instead of
+    /// starting the worker again (F-209).
+    halt: Option<Halt>,
 }
 
 impl WorkerGeometry {
@@ -270,7 +284,15 @@ impl WorkerGeometry {
             supervisor,
             runtime,
             meshes: None,
+            halt: None,
         }
+    }
+
+    /// Calls fail as cancelled while `halt` is held (F-209).
+    #[must_use]
+    pub fn with_halt(mut self, halt: Halt) -> Self {
+        self.halt = Some(halt);
+        self
     }
 
     /// Have the worker write each rebuilt body's display mesh to `folder`,
@@ -295,6 +317,12 @@ impl WorkerGeometry {
     }
 
     fn call_method(&self, method: &str, request: Value, retry: bool) -> Result<Value, WorkerError> {
+        if self.halt.as_ref().is_some_and(Halt::held) {
+            return Err(WorkerError::Cancelled {
+                worker: WORKER.into(),
+                method: method.into(),
+            });
+        }
         let supervisor = &self.supervisor;
         self.runtime.block_on(async move {
             if retry {

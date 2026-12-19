@@ -4,7 +4,8 @@
 //! conversation back in a patch and each piece of the reply as an event.
 
 use acw_agent::{
-    Attached, Called, Conversation, Entry, Plan, PlanState, Question, Ran, State, Verdict, Waiting,
+    Attached, Called, Confirm, Conversation, Entry, Limit, Limits, Plan, PlanState, Question, Ran,
+    Reached, State, Verdict, Waiting,
 };
 use acw_gateway::Role;
 use serde::Serialize;
@@ -34,8 +35,66 @@ pub struct ChatView {
     /// it (F-204).
     pub plans: Vec<PlanView>,
     /// What the conversation waits for from the user: `answers`,
-    /// `approval` or `review`.
+    /// `approval`, `review` or `confirmation`.
     pub waiting: Option<&'static str>,
+    /// The tool call that waits for the user's click, while it waits
+    /// (F-209, NF-12).
+    pub confirming: Option<ConfirmingView>,
+    /// The limits the next turn takes (F-209).
+    pub limits: LimitsView,
+}
+
+/// A tool call that waits for the user's click before it runs.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ConfirmingView {
+    /// The reply that made the call.
+    pub reply: u64,
+    /// The call's id, as the model named it.
+    pub id: String,
+    /// The tool, as the model called it.
+    pub tool: String,
+    /// The call's input, as the model gave it: the window shows it as text.
+    pub input: Value,
+    /// `risky`: the tool deletes, overwrites or leaves the project.
+    /// `after_outside_text`: the turn read outside content, such as an
+    /// attached image, and the tool acts outside the model.
+    pub why: &'static str,
+}
+
+/// The limits of an AI turn (F-209).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct LimitsView {
+    pub tool_calls: u32,
+    pub minutes: u32,
+    pub tokens: u64,
+    pub cost_usd: f64,
+}
+
+impl Default for LimitsView {
+    fn default() -> Self {
+        Self::from(Limits::DEFAULT)
+    }
+}
+
+impl From<Limits> for LimitsView {
+    fn from(limits: Limits) -> Self {
+        Self {
+            tool_calls: limits.tool_calls,
+            minutes: limits.minutes,
+            tokens: limits.tokens,
+            cost_usd: limits.cost_usd,
+        }
+    }
+}
+
+/// The limit a turn reached at a reply: which, what it allows and what the
+/// turn had used. Time is in minutes, cost in US dollars.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct ReachedView {
+    /// `tool_calls`, `time`, `tokens` or `cost`.
+    pub limit: &'static str,
+    pub allowed: f64,
+    pub used: f64,
 }
 
 /// A plan card: the model's plan, the user's edit of it, and what came of
@@ -98,8 +157,7 @@ pub struct MessageView {
     pub images: Vec<ImageView>,
     /// What the user had selected when sending it, as the model got it.
     pub selection: Vec<SelectedView>,
-    /// `done`, `streaming`, `cut_off`, `stopped`, `failed` or
-    /// `step_limit`.
+    /// `done`, `streaming`, `cut_off`, `stopped`, `failed` or `limit`.
     pub state: &'static str,
     /// Why a reply failed.
     pub error: Option<Failure>,
@@ -112,6 +170,8 @@ pub struct MessageView {
     pub approval: Option<ApprovalView>,
     /// What Verify measured after this reply ended the build (AD-18).
     pub verdict: Option<Verdict>,
+    /// The limit the turn reached at this reply (F-209).
+    pub limit: Option<ReachedView>,
 }
 
 /// The user's approval of a plan card.
@@ -194,7 +254,32 @@ pub fn view(chat: &Conversation, model: Option<&str>) -> ChatView {
             Waiting::Answers => "answers",
             Waiting::Approval => "approval",
             Waiting::Review => "review",
+            Waiting::Confirmation => "confirmation",
         }),
+        confirming: chat.confirming().map(|c| ConfirmingView {
+            reply: c.reply,
+            id: c.call.id,
+            tool: c.call.name,
+            input: c.call.input,
+            why: match c.why {
+                Confirm::Risky => "risky",
+                Confirm::AfterOutsideText => "after_outside_text",
+            },
+        }),
+        limits: chat.limits().into(),
+    }
+}
+
+fn reached(reached: &Reached) -> ReachedView {
+    ReachedView {
+        limit: match reached.limit {
+            Limit::ToolCalls => "tool_calls",
+            Limit::Time => "time",
+            Limit::Tokens => "tokens",
+            Limit::Cost => "cost",
+        },
+        allowed: reached.allowed,
+        used: reached.used,
     }
 }
 
@@ -252,7 +337,7 @@ fn message(entry: &Entry) -> MessageView {
             State::CutOff => "cut_off",
             State::Stopped => "stopped",
             State::Failed => "failed",
-            State::StepLimit => "step_limit",
+            State::Limit => "limit",
         },
         error: entry
             .error
@@ -273,6 +358,7 @@ fn message(entry: &Entry) -> MessageView {
             edited: a.edited,
         }),
         verdict: entry.verdict.clone(),
+        limit: entry.limit.as_ref().map(reached),
     }
 }
 

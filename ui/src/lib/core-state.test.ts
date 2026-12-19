@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createMockCore, defaultModels } from './core/mock';
+import { createMockCore, defaultModels, emptyChat } from './core/mock';
 import type { CommandName, Core, Patch, Slices, Snapshot } from './core/types';
 import { CoreState } from './core-state.svelte';
 
@@ -11,7 +11,7 @@ const EMPTY: Slices = {
   recovery: null,
   meshes: [],
   selection: [],
-  chat: { model: null, messages: [], draft: [], turn: null, questions: null, plans: [], waiting: null },
+  chat: emptyChat(null),
   privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
   keys: { providers: [], error: null },
   models: defaultModels(),
@@ -271,8 +271,9 @@ describe('core state', () => {
       answers: [],
       approval: null,
       verdict: null,
+      limit: null,
     };
-    state.apply({ base: 0, revision: 1, set: { chat: { model: 'm', messages: [reply], draft: [], turn: 7, questions: null, plans: [], waiting: null } } });
+    state.apply({ base: 0, revision: 1, set: { chat: { ...emptyChat('m'), messages: [reply], turn: 7 } } });
     state.piece({ turn: 7, seq: 0, text: 'plate ' });
     state.piece({ turn: 7, seq: 1, text: 'is 4 mm.' });
     expect(state.textOf(state.chat.messages[0]!)).toBe('The plate is 4 mm.');
@@ -283,7 +284,7 @@ describe('core state', () => {
     state.piece({ turn: 7, seq: 3, text: ' Later.' });
     expect(state.textOf(state.chat.messages[0]!)).toBe('The ');
     const ended = { ...reply, text: 'The plate is 4 mm. Done. Later.', state: 'done' as const };
-    state.apply({ base: 1, revision: 2, set: { chat: { model: 'm', messages: [ended], draft: [], turn: null, questions: null, plans: [], waiting: null } } });
+    state.apply({ base: 1, revision: 2, set: { chat: { ...emptyChat('m'), messages: [ended] } } });
     expect(state.textOf(state.chat.messages[0]!)).toBe('The plate is 4 mm. Done. Later.');
     // The next reply starts afresh with its first piece; one that starts
     // late waits for its end.

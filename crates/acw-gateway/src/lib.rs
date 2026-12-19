@@ -32,6 +32,7 @@ pub mod anthropic;
 pub mod claude_code;
 mod http;
 pub mod openai;
+pub mod price;
 mod sse;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
@@ -40,6 +41,7 @@ pub use anthropic::Anthropic;
 pub use claude_code::ClaudeCode;
 pub use http::{IDLE_TIMEOUT, Keys};
 pub use openai::OpenAiCompatible;
+pub use price::Price;
 
 /// What a provider's `chat` call returns: the reply, once it has ended.
 pub type Chat<'a> = Pin<Box<dyn Future<Output = Result<Reply, GatewayError>> + Send + 'a>>;

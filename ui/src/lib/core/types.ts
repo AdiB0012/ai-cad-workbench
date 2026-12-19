@@ -323,10 +323,41 @@ export interface ChatImage {
 
 /**
  * Where a message stands: a reply streams, then ends done, cut off, stopped
- * or failed. `step_limit`: its calls ran, but the turn had had its most
- * replies and stopped there.
+ * or failed. `limit`: the turn reached one of its limits and stopped there
+ * (F-209); `limit` on the message says which.
  */
-export type ChatState = 'done' | 'streaming' | 'cut_off' | 'stopped' | 'failed' | 'step_limit';
+export type ChatState = 'done' | 'streaming' | 'cut_off' | 'stopped' | 'failed' | 'limit';
+
+/** A limit of an AI turn (F-209). */
+export type LimitName = 'tool_calls' | 'time' | 'tokens' | 'cost';
+
+/** The limit a turn reached: what it allowed, and what the turn had used. Time is in minutes, cost in US dollars. */
+export interface ChatReached {
+  limit: LimitName;
+  allowed: number;
+  used: number;
+}
+
+/** The limits of an AI turn (F-209). */
+export interface Limits {
+  tool_calls: number;
+  minutes: number;
+  tokens: number;
+  cost_usd: number;
+}
+
+/** A tool call that waits for the user's click before it runs (F-209, NF-12). */
+export interface ChatConfirming {
+  /** The reply that made the call. */
+  reply: number;
+  /** The call's id, as the model named it. */
+  id: string;
+  tool: string;
+  /** The call's input, as the model gave it: shown as text. */
+  input: unknown;
+  /** `risky`: the tool deletes, overwrites or leaves the project. `after_outside_text`: the turn read outside content, such as an image, and the tool acts outside the model. */
+  why: 'risky' | 'after_outside_text';
+}
 
 /** A tool call of a reply, and what came of it (F-202). */
 export interface ChatCall {
@@ -363,6 +394,8 @@ export interface ChatMessage {
   approval: ChatApproval | null;
   /** What Verify measured after this reply ended the build (AD-18). */
   verdict: Verdict | null;
+  /** The limit the turn reached at this reply, for state `limit` (F-209). */
+  limit: ChatReached | null;
 }
 
 /** The user's approval of a plan card. */
@@ -479,7 +512,11 @@ export interface ChatView {
   /** The plan cards, oldest first (F-204). */
   plans: ChatPlan[];
   /** What the conversation waits for from the user. */
-  waiting: 'answers' | 'approval' | 'review' | null;
+  waiting: 'answers' | 'approval' | 'review' | 'confirmation' | null;
+  /** The tool call that waits for the user's click, while it waits (F-209, NF-12). */
+  confirming: ChatConfirming | null;
+  /** The limits the next turn takes (F-209). */
+  limits: Limits;
 }
 
 /** `agent:stream`: one piece of a reply. `seq` counts the turn's pieces from 0. */
@@ -587,8 +624,12 @@ export interface Commands {
   chat_accept: { args: { label: string }; result: Applied };
   /** Rejects the build's change: nothing of it is kept (F-205). */
   chat_reject: { args: NoArgs; result: Applied };
-  /** Stops the reply under way; what it said stays (F-309). */
+  /** Stops the turn under way, also a tool call it runs or a click it waits for; what it said stays (F-309, F-209). */
   chat_stop: { args: NoArgs; result: Applied };
+  /** The user's click on the call that waits: `allow` runs it, otherwise the model hears that the user declined (F-209, NF-12). */
+  chat_confirm: { args: { allow: boolean }; result: Applied };
+  /** Sets the limits of the AI turns from the next one on; the core keeps them in the app's settings (`limits_invalid` outside their ranges, F-209). */
+  limits_set: { args: { limits: Limits }; result: Applied };
   /** The core's own file picker for an image; `images` names its file filter. Nothing changes when the user cancels. */
   chat_attach_image: { args: { title: string; images: string }; result: Applied };
   chat_detach_image: { args: { id: number }; result: Applied };
@@ -622,6 +663,8 @@ export type ChangeCommand =
   | 'chat_accept'
   | 'chat_reject'
   | 'chat_stop'
+  | 'chat_confirm'
+  | 'limits_set'
   | 'chat_attach_image'
   | 'chat_detach_image'
   | 'privacy_set_local_only'

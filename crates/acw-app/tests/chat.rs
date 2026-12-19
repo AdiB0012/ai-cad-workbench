@@ -700,3 +700,61 @@ fn a_rejected_build_keeps_nothing() {
         "{said:?}"
     );
 }
+
+/// ACW-40, "Done when": a turn past one of its limits stops cleanly with
+/// a message; the calls beyond it do not run (F-209).
+#[test]
+fn a_turn_past_its_tool_call_limit_stops_with_a_message() {
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [Script::reply(&["Looking twice."])
+            .calling("get_model_summary", json!({}))
+            .calling("get_model_summary", json!({}))],
+    ));
+    let s = session(Some(Arc::clone(&model)));
+    let limits = json!({ "tool_calls": 1, "minutes": 15, "tokens": 1_000_000, "cost_usd": 2.0 });
+    // The app in these tests may have no settings folder: the limits hold
+    // all the same.
+    let _ = s.invoke("limits_set", json!({ "limits": limits }));
+    assert_eq!(s.next_chat()["limits"], limits);
+
+    s.invoke("chat_send", json!({ "text": "Look." })).unwrap();
+    s.next_chat();
+    let ended = s.next_chat();
+    assert!(ended["turn"].is_null(), "{ended}");
+    let reply = &ended["messages"][1];
+    assert_eq!(reply["state"], "limit");
+    assert_eq!(
+        reply["limit"],
+        json!({ "limit": "tool_calls", "allowed": 1.0, "used": 1.0 })
+    );
+    assert_eq!(model.requests().len(), 1, "no reply after the limit");
+    // The next message starts a turn of its own.
+    model.push(Script::reply(&["Ok."]));
+    s.invoke("chat_send", json!({ "text": "Go on." })).unwrap();
+    s.next_chat();
+    assert_eq!(s.next_chat()["messages"][3]["text"], "Ok.");
+}
+
+/// A limit outside its range is refused, and the limits stay as they were.
+#[test]
+fn a_limit_outside_its_range_is_refused() {
+    let s = session(None);
+    let wrong = json!({ "tool_calls": 50, "minutes": 0, "tokens": 1_000_000, "cost_usd": 2.0 });
+    let err = s
+        .invoke("limits_set", json!({ "limits": wrong }))
+        .unwrap_err();
+    assert_eq!(err["code"], "limits_invalid");
+    let snapshot = s.invoke("project_snapshot", json!({})).unwrap();
+    assert_eq!(snapshot["slices"]["chat"]["limits"]["minutes"], 15);
+}
+
+/// Nothing waits for a click, so there is nothing to allow.
+#[test]
+fn a_click_with_nothing_waiting_is_refused() {
+    let s = session(None);
+    let err = s
+        .invoke("chat_confirm", json!({ "allow": true }))
+        .unwrap_err();
+    assert_eq!(err["code"], "no_confirmation");
+}

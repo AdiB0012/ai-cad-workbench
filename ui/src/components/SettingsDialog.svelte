@@ -13,7 +13,7 @@
   // one.
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { Failure, ModelProvider } from '../lib/core';
+  import type { Failure, Limits, ModelProvider } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { foundAt, planStatus, serverStatus, type StatusLine } from '../lib/model-status';
   import { cutOff, KEY_PROVIDERS, MODEL_PROVIDERS, modelLabel, providerName, sourceName } from '../lib/project-actions';
@@ -167,6 +167,69 @@
     if (event.key === 'Enter' && !event.isComposing) {
       event.preventDefault();
       actions.run('settings.model.discover');
+    }
+  }
+
+  /** The limits of an AI turn, in the order the card shows them, with each field's range and step (F-209). */
+  const LIMIT_FIELDS: { name: keyof Limits; label: MessageKey; min: number; max: number; step: number }[] = [
+    { name: 'tool_calls', label: 'limits.toolCalls', min: 1, max: 1000, step: 1 },
+    { name: 'minutes', label: 'limits.minutes', min: 1, max: 240, step: 1 },
+    { name: 'tokens', label: 'limits.tokens', min: 1000, max: 100_000_000, step: 1000 },
+    { name: 'cost_usd', label: 'limits.cost', min: 0.01, max: 1000, step: 0.01 },
+  ];
+  /** What the user typed into each limit's field, until it is saved. */
+  let typedLimits = $state<Partial<Record<keyof Limits, string>>>({});
+  const limitText = (name: keyof Limits) => typedLimits[name] ?? String(core.chat.limits[name]);
+  let savingLimits = $state(false);
+  /** Why the core refused the last limits, or why the settings file did not keep them. */
+  let limitsFailure = $state<Failure | null>(null);
+
+  /** The typed limits, or `null` while a field holds no number. */
+  function typedNumbers(): Limits | null {
+    const out = { ...core.chat.limits };
+    for (const field of LIMIT_FIELDS) {
+      const value = Number(limitText(field.name).trim().replace(',', '.'));
+      if (limitText(field.name).trim() === '' || !Number.isFinite(value)) return null;
+      out[field.name] = value;
+    }
+    return out;
+  }
+
+  const limitsChanged = $derived.by(() => {
+    const next = typedNumbers();
+    return next !== null && LIMIT_FIELDS.some((f) => next[f.name] !== core.chat.limits[f.name]);
+  });
+
+  async function saveLimits(): Promise<void> {
+    const next = typedNumbers();
+    if (!next) return;
+    savingLimits = true;
+    try {
+      const ok = await core.setLimits(next);
+      const failure = ok ? null : core.failure;
+      // `io`: the settings file did not keep them; the core uses them all the same.
+      if (ok || failure?.code === 'io') typedLimits = {};
+      limitsFailure = failure;
+    } finally {
+      savingLimits = false;
+    }
+  }
+
+  $effect.pre(() =>
+    actions.register({
+      id: 'settings.limits.save',
+      label: () => 'limits.save',
+      title: () => 'limits.saveTitle',
+      palette: false,
+      enabled: () => !savingLimits && limitsChanged,
+      run: () => void saveLimits(),
+    }),
+  );
+
+  function onLimitKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      actions.run('settings.limits.save');
     }
   }
 
@@ -328,6 +391,37 @@
             </div>
           {/each}
           <p class="note">{t('keys.where')}</p>
+          <!-- F-209: the limits of each AI turn. -->
+          <div class="card limits" role="group" aria-labelledby="settings-limits">
+            <h4 id="settings-limits">{t('limits.title')}</h4>
+            <p class="note">{t('limits.about')}</p>
+            {#each LIMIT_FIELDS as field (field.name)}
+              <div class="field">
+                <label for={`settings-limit-${field.name}`}>{t(field.label)}</label>
+                <input
+                  id={`settings-limit-${field.name}`}
+                  type="number"
+                  inputmode="decimal"
+                  min={field.min}
+                  max={field.max}
+                  step={field.step}
+                  bind:value={() => limitText(field.name), (value) => (typedLimits[field.name] = String(value ?? ''))}
+                  onkeydown={onLimitKeydown}
+                />
+              </div>
+            {/each}
+            <p class="note">{t('limits.cost.about')}</p>
+            {#if limitsFailure}
+              <p class="bad" role="alert">
+                {limitsFailure.code === 'io' ? t('limits.notKept') : failureMessage(limitsFailure.code)}
+                {limitsFailure.detail}
+              </p>
+            {/if}
+            <div class="field">
+              <span class="spacer"></span>
+              <ActionButton id="settings.limits.save" variant="text" />
+            </div>
+          </div>
         {:else if section === 'privacy'}
           <div class="choice" role="group" aria-labelledby="settings-local-only">
             <span id="settings-local-only">{t('privacy.localOnlyTitle')}</span>
@@ -557,6 +651,19 @@
   }
   .key .state.bad {
     color: var(--bad);
+  }
+  .limits {
+    margin-top: 12px;
+  }
+  .limits h4 {
+    margin: 0;
+  }
+  .limits input {
+    flex: 0 1 160px;
+    font-variant-numeric: tabular-nums;
+  }
+  .spacer {
+    flex: 1;
   }
 
 </style>

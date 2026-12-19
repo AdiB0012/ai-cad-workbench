@@ -3,7 +3,9 @@ import type {
   AppInfo,
   Applied,
   ChatCall,
+  ChatConfirming,
   ChatPlan,
+  ChatReached,
   ChatQuestion,
   ChatImage,
   ChatMessage,
@@ -19,6 +21,7 @@ import type {
   IntentView,
   History,
   InputValue,
+  Limits,
   ParameterView,
   PartView,
   Patch,
@@ -287,6 +290,19 @@ export interface MockReply {
    */
   calls?: ChatCall[];
   /**
+   * The call of `calls`, by its id, that waits for the user's click before
+   * it runs, and why (F-209, NF-12). The turn pauses there: the calls
+   * before it ran. Allowed, it runs as scripted; declined, it does not run
+   * and the turn goes on without it. A stop ends the turn.
+   */
+  confirm?: { call: string; why: ChatConfirming['why'] };
+  /**
+   * The limit the turn reaches as this reply ends (F-209): the turn stops
+   * there with a message, and a build keeps nothing. Calls beyond the limit
+   * are scripted as `not_run`.
+   */
+  limit?: ChatReached;
+  /**
    * In a build, what Verify measures when this reply ends without a call.
    * Default: every assertion holds, but `checks_pass` and `fits_target`,
    * which this version does not check. A failed check sends the model back,
@@ -444,6 +460,44 @@ function feature(
   return { id, kind, suppressed: false, inputs: { id, ...inputs }, settable: true, intent };
 }
 
+/** The limits of an AI turn until the user sets others, as in the core (F-209). */
+export const DEFAULT_LIMITS: Limits = { tool_calls: 50, minutes: 15, tokens: 1_000_000, cost_usd: 2 };
+
+/** Each limit's range, as the core checks it (F-209). */
+const LIMIT_RANGES: Record<keyof Limits, [number, number]> = {
+  tool_calls: [1, 1000],
+  minutes: [1, 240],
+  tokens: [1000, 100_000_000],
+  cost_usd: [0.01, 1000],
+};
+
+/** Why `limits` cannot be set, or `null` when each lies in its range. */
+function limitsInvalid(limits: Limits): string | null {
+  for (const [name, [min, max]] of Object.entries(LIMIT_RANGES) as [keyof Limits, [number, number]][]) {
+    const value = limits[name];
+    const whole = name !== 'cost_usd';
+    if (!Number.isFinite(value) || value < min || value > max || (whole && !Number.isInteger(value))) {
+      return `${name}: from ${min} to ${max}`;
+    }
+  }
+  return null;
+}
+
+/** A conversation with nothing in it yet. */
+export function emptyChat(model: string | null): Slices['chat'] {
+  return {
+    model,
+    messages: [],
+    draft: [],
+    turn: null,
+    questions: null,
+    plans: [],
+    waiting: null,
+    confirming: null,
+    limits: { ...DEFAULT_LIMITS },
+  };
+}
+
 /** The providers that take an API key, as the core lists them (F-300, F-306). */
 const KEY_PROVIDERS = ['anthropic', 'openai_compatible'];
 
@@ -456,7 +510,7 @@ function emptySlices(): Slices {
     recovery: null,
     meshes: [],
     selection: [],
-    chat: { model: null, messages: [], draft: [], turn: null, questions: null, plans: [], waiting: null },
+    chat: emptyChat(null),
     privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
     keys: { providers: KEY_PROVIDERS.map((provider) => ({ provider, saved: false })), error: null },
     models: defaultModels(),
@@ -642,6 +696,10 @@ export function createMockCore(
   let chatIds = 1;
   /** The model a build changes, while its workspace is open (F-204): what Accept commits. */
   let staged: Model | null = null;
+  /** The limits of the next turn (F-209). */
+  let limits: Limits = { ...DEFAULT_LIMITS };
+  /** The turn that waits for the user's click on one of its calls (F-209). */
+  let waitingCall: { turn: number; said: string; script: MockReply; calls: ChatCall[]; at: number } | null = null;
   /** The reply under way. */
   let replying: {
     turn: number;
@@ -654,6 +712,7 @@ export function createMockCore(
   function dropReply(): void {
     for (const timer of replying?.timers ?? []) clearTimeout(timer);
     replying = null;
+    waitingCall = null;
   }
 
   /** A reply that streams. */
@@ -670,6 +729,7 @@ export function createMockCore(
       answers: [],
       approval: null,
       verdict: null,
+      limit: null,
     };
   }
 
@@ -728,6 +788,27 @@ export function createMockCore(
     const said = replying.said;
     const script = replying.script;
     dropReply();
+    // F-209, NF-12: a call that needs the user's click pauses the turn.
+    const confirm = ended === 'done' ? script?.confirm : undefined;
+    const at = confirm ? calls.findIndex((c) => c.id === confirm.call) : -1;
+    const call = calls[at];
+    if (confirm && call) {
+      waitingCall = { turn, said, script: { ...script, confirm: undefined }, calls, at };
+      changeChat((chat) => ({
+        ...chat,
+        turn: null,
+        waiting: 'confirmation',
+        confirming: { reply: turn, id: call.id, tool: call.tool, input: structuredClone(call.input), why: confirm.why },
+        messages: chat.messages.map((m) =>
+          m.id === turn ? { ...m, text: said, state: 'done', calls: calls.slice(0, at) } : m,
+        ),
+      }));
+      publish();
+      return;
+    }
+    // F-209: a turn at one of its limits stops with a message.
+    const limit = ended === 'done' ? (script?.limit ?? null) : null;
+    if (limit) ended = 'limit';
     const ran = (tool: string) => calls.find((c) => c.tool === tool && c.state === 'ok');
     const asked = ended === 'done' ? ran('ask_questions') : undefined;
     const submitted = ended === 'done' ? ran('submit_plan') : undefined;
@@ -782,7 +863,9 @@ export function createMockCore(
       plans,
       waiting,
       messages: [
-        ...chat.messages.map((m) => (m.id === turn ? { ...m, text: said, state: ended, error, calls, verdict } : m)),
+        ...chat.messages.map((m) =>
+          m.id === turn ? { ...m, text: said, state: ended, error, calls, verdict, limit } : m,
+        ),
         ...(next === null ? [] : [streaming(next)]),
       ],
     }));
@@ -835,7 +918,7 @@ export function createMockCore(
       state.chat.waiting === 'review' && staged
         ? mockPreview(state, staged, partMeshes(staged.parts, staged.parameters, meshFiles, stagedBoxes), boxes, stagedBoxes)
         : null;
-    state.chat = { ...state.chat, model };
+    state.chat = { ...state.chat, model, limits: { ...limits } };
     state.privacy = structuredClone(privacy);
     state.keys = structuredClone(keys);
     state.models = structuredClone(models);
@@ -879,7 +962,7 @@ export function createMockCore(
       recovery: null,
       meshes: [],
       selection: [],
-      chat: { model, messages: [], draft: [], turn: null, questions: null, plans: [], waiting: null },
+      chat: emptyChat(model),
       privacy: structuredClone(privacy),
       keys: structuredClone(keys),
       models: structuredClone(models),
@@ -1000,6 +1083,9 @@ export function createMockCore(
       if (!model) return fail('no_model', 'no model is connected');
       if (state.chat.turn !== null) return fail('turn_running', 'the assistant is still answering');
       if (state.chat.waiting === 'review') return fail('review_waiting', "accept or reject the assistant's change first");
+      if (state.chat.waiting === 'confirmation') {
+        return fail('confirmation_waiting', 'allow or decline the call that waits first');
+      }
       const said = text.trim();
       if (said === '' && state.chat.draft.length === 0) {
         return fail('empty_message', 'the message has no text and no image');
@@ -1018,6 +1104,7 @@ export function createMockCore(
         answers: [],
         approval: null,
         verdict: null,
+        limit: null,
       };
       state.chat = {
         ...state.chat,
@@ -1062,6 +1149,7 @@ export function createMockCore(
         }),
         approval: null,
         verdict: null,
+        limit: null,
       };
       state.chat = {
         ...state.chat,
@@ -1102,6 +1190,7 @@ export function createMockCore(
         answers: [],
         approval: { plan, edited: changed },
         verdict: null,
+        limit: null,
       };
       staged = { parts: state.parts, parameters: state.parameters };
       state.chat = {
@@ -1150,7 +1239,52 @@ export function createMockCore(
     },
     chat_stop: () => {
       if (replying) endReply(replying.turn, 'stopped');
+      else if (waitingCall) {
+        // A stop while a call waits ends the turn; a build keeps nothing.
+        const { turn, said, calls, at } = waitingCall;
+        waitingCall = null;
+        const notRun = (c: ChatCall): ChatCall => ({
+          ...c,
+          state: 'not_run',
+          code: null,
+          detail: 'The user stopped the turn before this call ran.',
+        });
+        const plan = building();
+        if (plan) staged = null;
+        changeChat((chat) => ({
+          ...chat,
+          waiting: null,
+          confirming: null,
+          plans: chat.plans.map((p) => (p === plan ? { ...p, state: 'stopped', ended: turn } : p)),
+          messages: chat.messages.map((m) =>
+            m.id === turn
+              ? { ...m, text: said, state: 'stopped', calls: [...calls.slice(0, at), ...calls.slice(at).map(notRun)] }
+              : m,
+          ),
+        }));
+      }
       return applied();
+    },
+    chat_confirm: ({ allow }) => {
+      if (!state.project) return fail('no_project', 'no project is open');
+      if (!waitingCall) return fail('no_confirmation', 'no tool call waits for a click');
+      const { turn, said, script, calls, at } = waitingCall;
+      waitingCall = null;
+      const call = calls[at]!;
+      const decided: ChatCall = allow
+        ? call
+        : { ...call, state: 'not_run', code: null, detail: 'The user declined this call, so it did not run.' };
+      state.chat = { ...state.chat, waiting: null, confirming: null };
+      replying = { turn, said, script, timers: [] };
+      endReply(turn, 'done', null, [...calls.slice(0, at), decided, ...calls.slice(at + 1)]);
+      return applied();
+    },
+    limits_set: ({ limits: next }) => {
+      const wrong = limitsInvalid(next);
+      if (wrong) return fail('limits_invalid', wrong);
+      // They hold even when the file cannot be written, as in the core.
+      limits = { ...next };
+      return savedSettings();
     },
     chat_attach_image: () => {
       if (!state.project) return fail('no_project', 'no project is open');

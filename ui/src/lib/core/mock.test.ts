@@ -184,6 +184,79 @@ describe('mocked core', () => {
     expect(rejected.parameters.find((p) => p.name === 'base_t')?.value).toBe('6.00 mm');
   });
 
+  it('pauses the turn at a call that needs a click, and goes on once the user decides (F-209, NF-12)', async () => {
+    const core = createMockCore(undefined, undefined, undefined, 'Mock model');
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    const ok = (id: string, tool: string, input: unknown) => ({ id, tool, input, state: 'ok' as const, code: null, detail: null });
+    const chat = async () => (await core.invoke('project_snapshot')).slices.chat;
+    const script = () =>
+      core.scriptReply({
+        pieces: ['Exporting.'],
+        calls: [ok('c1', 'get_model_summary', {}), ok('c2', 'export', { part: 'motor_mount', format: 'step' })],
+        confirm: { call: 'c2', why: 'after_outside_text' },
+      });
+    script();
+    core.scriptReply({ pieces: ['Exported.'] });
+    await core.invoke('chat_send', { text: 'Export it.' });
+    await expect.poll(async () => (await chat()).waiting).toBe('confirmation');
+    let waiting = await chat();
+    expect(waiting.turn).toBeNull();
+    expect(waiting.confirming).toEqual({
+      reply: 2,
+      id: 'c2',
+      tool: 'export',
+      input: { part: 'motor_mount', format: 'step' },
+      why: 'after_outside_text',
+    });
+    expect(waiting.messages[1]?.calls.map((c) => c.tool)).toEqual(['get_model_summary']);
+    await expect(core.invoke('chat_send', { text: 'Hm?' })).rejects.toMatchObject({ code: 'confirmation_waiting' });
+
+    // Declined: the call does not run, and the turn goes on.
+    await core.invoke('chat_confirm', { allow: false });
+    waiting = await chat();
+    expect(waiting.confirming).toBeNull();
+    expect(waiting.messages[1]?.calls[1]).toMatchObject({ tool: 'export', state: 'not_run' });
+    await expect.poll(async () => (await chat()).messages[2]?.text).toBe('Exported.');
+    await expect(core.invoke('chat_confirm', { allow: true })).rejects.toMatchObject({ code: 'no_confirmation' });
+
+    // A stop while the call waits ends the turn; nothing of it runs.
+    script();
+    await core.invoke('chat_send', { text: 'Again.' });
+    await expect.poll(async () => (await chat()).waiting).toBe('confirmation');
+    await core.invoke('chat_stop');
+    const stopped = await chat();
+    expect(stopped.waiting).toBeNull();
+    expect(stopped.messages.at(-1)).toMatchObject({ state: 'stopped' });
+    expect(stopped.messages.at(-1)?.calls.map((c) => c.state)).toEqual(['ok', 'not_run']);
+  });
+
+  it('ends a turn at its limit with a message, and keeps the limits the user sets (F-209)', async () => {
+    const core = createMockCore(undefined, undefined, undefined, 'Mock model');
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    const chat = async () => (await core.invoke('project_snapshot')).slices.chat;
+    expect((await chat()).limits).toEqual({ tool_calls: 50, minutes: 15, tokens: 1_000_000, cost_usd: 2 });
+    await expect(
+      core.invoke('limits_set', { limits: { tool_calls: 0, minutes: 15, tokens: 1_000_000, cost_usd: 2 } }),
+    ).rejects.toMatchObject({ code: 'limits_invalid' });
+    await expect(
+      core.invoke('limits_set', { limits: { tool_calls: 5, minutes: 1.5, tokens: 1_000_000, cost_usd: 2 } }),
+    ).rejects.toMatchObject({ code: 'limits_invalid' });
+    const limits = { tool_calls: 5, minutes: 2, tokens: 20_000, cost_usd: 0.25 };
+    await core.invoke('limits_set', { limits });
+    expect((await chat()).limits).toEqual(limits);
+
+    core.scriptReply({ pieces: ['Thinking.'], limit: { limit: 'tokens', allowed: 20_000, used: 20_400 } });
+    await core.invoke('chat_send', { text: 'Think.' });
+    await expect.poll(async () => (await chat()).messages[1]?.state).toBe('limit');
+    const ended = await chat();
+    expect(ended.turn).toBeNull();
+    expect(ended.messages[1]?.limit).toEqual({ limit: 'tokens', allowed: 20_000, used: 20_400 });
+    // A new project keeps the limits.
+    await core.invoke('project_close');
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    expect((await chat()).limits).toEqual(limits);
+  });
+
   it('refuses a model pick that cannot work, and changes nothing', async () => {
     const core = createMockCore();
     const refused = [
