@@ -164,6 +164,17 @@ impl CommandPath {
         self.gate.shown(self.transactions.state(), build)
     }
 
+    /// Each part of the staged workspace as the viewport's ghost shows it
+    /// (F-205), like [`CommandPath::shown`]. `None` while no workspace is
+    /// open. The parts a call changed were rebuilt when it was staged, so
+    /// their results are kept.
+    pub fn staged_shown(&mut self, build: Option<&str>) -> Option<Vec<(String, Shown)>> {
+        if !self.transactions.is_staging() {
+            return None;
+        }
+        Some(self.gate.shown(self.transactions.view(), build))
+    }
+
     /// Measures `plan`'s assertions on the model a turn sees: the staged
     /// workspace while one is open (F-204, AD-18). With `parts`, only the
     /// assertions about those parts. It changes nothing, and no model can

@@ -133,6 +133,57 @@ describe('mocked core', () => {
     await expect(core.invoke('chat_reject')).rejects.toMatchObject({ code: 'no_review' });
   });
 
+  it('shows a waiting build as a preview with its ghost, which Accept and Reject take away (F-205)', async () => {
+    const core = createMockCore(undefined, undefined, undefined, 'Mock model');
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    const ok = (tool: string, input: unknown) => ({ id: tool, tool, input, state: 'ok' as const, code: null, detail: null });
+    const plan = {
+      steps: ['Make the base 6 mm thick'],
+      assertions: [{ id: 'thick', kind: 'size', part: 'motor_mount', axis: 'Z', min_mm: 5.9, max_mm: 6.1 }],
+    };
+    const build = async () => {
+      core.scriptReply({ pieces: ['Plan.'], calls: [ok('submit_plan', plan)] });
+      core.scriptReply({ pieces: ['Building.'], calls: [ok('set_parameter', { name: 'base_t', value: '6 mm' })] });
+      core.scriptReply({ pieces: ['Built.'] });
+      await core.invoke('chat_send', { text: 'Thicker.' });
+      await expect.poll(async () => (await core.invoke('project_snapshot')).slices.chat.waiting).toBe('approval');
+      const { slices } = await core.invoke('project_snapshot');
+      await core.invoke('chat_approve', { plan: slices.chat.plans.at(-1)!.reply, edited: null });
+      await expect.poll(async () => (await core.invoke('project_snapshot')).slices.chat.waiting).toBe('review');
+      return (await core.invoke('project_snapshot')).slices;
+    };
+
+    const slices = await build();
+    const preview = slices.preview!;
+    expect(preview.parameters.map((p) => [p.name, p.before?.value, p.after?.value])).toEqual([
+      ['base_t', '4.00 mm', '6.00 mm'],
+      ['plate_h', '48.00 mm', '72.00 mm'],
+    ]);
+    expect(preview.parts).toHaveLength(1);
+    expect(preview.parts[0]).toMatchObject({ part: 'motor_mount', change: 'changed', features: [] });
+    expect(preview.parts[0]?.before?.size_mm[2]).toBe(4);
+    expect(preview.parts[0]?.after?.size_mm[2]).toBe(6);
+    // The ghost: the staged motor mount alone; the model still shows 4 mm.
+    expect(preview.meshes.map((m) => m.part)).toEqual(['motor_mount']);
+    const saved = slices.meshes.find((m) => m.part === 'motor_mount')!;
+    expect(preview.meshes[0]?.bodies[0]?.handle).not.toBe(saved.bodies[0]?.handle);
+    expect(slices.parameters.find((p) => p.name === 'base_t')?.value).toBe('4.00 mm');
+    await expect(core.mesh(preview.meshes[0]!.bodies[0]!.handle)).resolves.toBeInstanceOf(ArrayBuffer);
+
+    await core.invoke('chat_accept', { label: 'Assistant: thicker' });
+    const accepted = (await core.invoke('project_snapshot')).slices;
+    expect(accepted.preview).toBeNull();
+    expect(accepted.meshes.find((m) => m.part === 'motor_mount')?.bodies[0]?.handle).toBe(
+      preview.meshes[0]?.bodies[0]?.handle,
+    );
+
+    await build();
+    await core.invoke('chat_reject');
+    const rejected = (await core.invoke('project_snapshot')).slices;
+    expect(rejected.preview).toBeNull();
+    expect(rejected.parameters.find((p) => p.name === 'base_t')?.value).toBe('6.00 mm');
+  });
+
   it('refuses a model pick that cannot work, and changes nothing', async () => {
     const core = createMockCore();
     const refused = [

@@ -32,6 +32,7 @@ import type {
 } from './types';
 import { mockMeasure, mockSelect, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
+import { mockPreview } from './mock-preview';
 
 /** A call the mocked core received. */
 export interface MockCall {
@@ -420,6 +421,7 @@ function emptySlices(): Slices {
     privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
     keys: { providers: KEY_PROVIDERS.map((provider) => ({ provider, saved: false })), error: null },
     models: defaultModels(),
+    preview: null,
   };
 }
 
@@ -530,6 +532,8 @@ export function createMockCore(
   const meshFiles = new Map<string, ArrayBuffer>();
   /** Each part's box, as the meshes show it, for `measure`. */
   const boxes = new Map<string, MockBox>();
+  /** Each part's box in the staged model, for the preview's sizes (F-205). */
+  const stagedBoxes = new Map<string, MockBox>();
   const pieceHandlers = new Set<(piece: Piece) => void>();
   let model: string | null = connected;
   /** Local-only mode and the log belong to the app, not to a project. */
@@ -787,6 +791,11 @@ export function createMockCore(
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
+    // F-205: a build's change waits with its ghost and what it alters.
+    state.preview =
+      state.chat.waiting === 'review' && staged
+        ? mockPreview(state, staged, partMeshes(staged.parts, staged.parameters, meshFiles, stagedBoxes), boxes, stagedBoxes)
+        : null;
     state.chat = { ...state.chat, model };
     state.privacy = structuredClone(privacy);
     state.keys = structuredClone(keys);
@@ -835,6 +844,7 @@ export function createMockCore(
       privacy: structuredClone(privacy),
       keys: structuredClone(keys),
       models: structuredClone(models),
+      preview: null,
     };
   }
 
