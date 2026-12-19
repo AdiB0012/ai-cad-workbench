@@ -39,6 +39,16 @@ export interface FeatureView {
   inputs: Record<string, InputValue>;
   /** Whether `set_feature` can change the inputs; every feature can be suppressed and moved. */
   settable: boolean;
+  /** Why the feature exists (F-207); `null` when `intent.jsonl` lost its record, and the part then does not rebuild. */
+  intent: IntentView | null;
+}
+
+/** An intent record: why a feature exists, who wrote it and when (D-09). */
+export interface IntentView {
+  text: string;
+  author: 'user' | 'ai';
+  /** RFC 3339 in UTC; the window shows it in local time. */
+  at: string;
 }
 
 export interface PartView {
