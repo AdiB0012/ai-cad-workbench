@@ -132,6 +132,32 @@ pub enum CapabilityValue {
     Tokens(u32),
 }
 
+/// A capability's value as the window sends it: yes or no, or any
+/// number, which the core checks (F-302). A number that is not a whole
+/// number of tokens from 1 up becomes 0 tokens, which every capability
+/// refuses with the reason.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum CapabilityInput {
+    Flag(bool),
+    Number(f64),
+}
+
+impl CapabilityInput {
+    /// The value to check and keep.
+    pub fn value(self) -> CapabilityValue {
+        match self {
+            Self::Flag(flag) => CapabilityValue::Flag(flag),
+            Self::Number(n) => CapabilityValue::Tokens(
+                u32::try_from(n as i64)
+                    .ok()
+                    .filter(|t| f64::from(*t) == n)
+                    .unwrap_or(0),
+            ),
+        }
+    }
+}
+
 /// The capabilities, in the order the settings show them (F-302).
 pub const CAPABILITIES: [&str; 7] = [
     "tools",
@@ -1097,6 +1123,44 @@ mod tests {
         assert_eq!(
             super::abilities(&ModelSettings::default(), &detected),
             Abilities::default()
+        );
+    }
+
+    #[test]
+    fn a_number_from_the_window_is_checked_as_a_number_of_tokens() {
+        let mut settings = ModelSettings::default();
+        settings.openai_compatible.model = "qwen3:8b".into();
+        let sent = |text: &str| -> CapabilityInput { serde_json::from_str(text).unwrap() };
+        let set = |name: &str, text: &str| {
+            set_capability(
+                &settings,
+                "openai_compatible",
+                name,
+                Some(sent(text).value()),
+            )
+        };
+        let refused = |name: &str, text: &str| set(name, text).unwrap_err().detail;
+        for wrong in ["0", "1.5", "-3", "4294967296"] {
+            assert_eq!(
+                refused("context_tokens", wrong),
+                "\"context_tokens\" is a number of tokens, 1 or more",
+                "{wrong}"
+            );
+        }
+        assert_eq!(refused("tools", "1.5"), "\"tools\" is yes or no");
+        assert_eq!(
+            refused("output_tokens", "true"),
+            "\"output_tokens\" is a number of tokens, 1 or more"
+        );
+        let kept = set("context_tokens", "8192").unwrap();
+        assert_eq!(
+            kept.openai_compatible.capabilities["qwen3:8b"].context_tokens,
+            Some(8192)
+        );
+        let kept = set("tools", "false").unwrap();
+        assert_eq!(
+            kept.openai_compatible.capabilities["qwen3:8b"].tools,
+            Some(false)
         );
     }
 

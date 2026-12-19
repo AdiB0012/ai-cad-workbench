@@ -154,9 +154,73 @@ fn local_server(words: &'static str) -> (String, mpsc::Receiver<Value>) {
     (url, asked)
 }
 
-/// What Ollama's own endpoint says of a text model.
+/// What Ollama's own endpoint says of a text model whose Modelfile sets
+/// its context window.
 const OLLAMA_SHOW: &str = r#"{"capabilities": ["completion", "tools"],
+    "parameters": "num_ctx 8192",
     "model_info": {"general.architecture": "qwen3", "qwen3.context_length": 40960}}"#;
+
+/// Answers one of detection's requests on `socket`, as Ollama does
+/// (F-302).
+fn answer_detection(socket: &mut std::net::TcpStream, line: &str) {
+    let (status, answer) = match line.split(' ').take(2).collect::<Vec<_>>()[..] {
+        ["GET", "/v1/models"] => ("200 OK", r#"{"object": "list", "data": []}"#),
+        ["POST", "/api/show"] => ("200 OK", OLLAMA_SHOW),
+        _ => ("404 Not Found", r#"{"error": "not found"}"#),
+    };
+    let reply = format!(
+        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n\
+         content-length: {}\r\nconnection: close\r\n\r\n{answer}",
+        answer.len()
+    );
+    socket.write_all(reply.as_bytes()).unwrap();
+}
+
+/// A server on this computer that answers one chat request with `words`
+/// in one whole answer, and gives back the request's body. With
+/// `list_hangs`, detection's first request never gets an answer; the
+/// others it answers as Ollama does.
+fn whole_server(list_hangs: bool, words: &'static str) -> (String, mpsc::Receiver<Value>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/v1",
+        listener.local_addr().unwrap().port()
+    );
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        let (mut socket, body) = loop {
+            let (mut socket, _) = listener.accept().unwrap();
+            let (line, body) = read_request(&mut socket);
+            if line.starts_with("POST /v1/chat/completions ") {
+                break (socket, body);
+            }
+            if list_hangs && line.starts_with("GET /v1/models ") {
+                held.push(socket);
+                continue;
+            }
+            answer_detection(&mut socket, &line);
+        };
+        tx.send(serde_json::from_slice(&body).unwrap()).unwrap();
+        let answer = json!({
+            "id": "chatcmpl-1", "object": "chat.completion",
+            "choices": [{ "index": 0, "finish_reason": "stop",
+                          "message": { "role": "assistant", "content": words } }],
+            "usage": { "prompt_tokens": 10, "completion_tokens": 2 }
+        })
+        .to_string();
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+             content-length: {}\r\nconnection: close\r\n\r\n{answer}",
+            answer.len()
+        );
+        socket.write_all(reply.as_bytes()).unwrap();
+        // The unanswered request stays open until the test is over.
+        std::thread::sleep(Duration::from_secs(15));
+        drop(held);
+    });
+    (url, rx)
+}
 
 /// Reads one request from `socket`: its first line and its body.
 fn read_request(socket: &mut std::net::TcpStream) -> (String, Vec<u8>) {
@@ -205,17 +269,7 @@ fn gated_server(
             if line.starts_with("POST /v1/chat/completions ") {
                 break (socket, body);
             }
-            let (status, answer) = match line.split(' ').take(2).collect::<Vec<_>>()[..] {
-                ["GET", "/v1/models"] => ("200 OK", r#"{"object": "list", "data": []}"#),
-                ["POST", "/api/show"] => ("200 OK", OLLAMA_SHOW),
-                _ => ("404 Not Found", r#"{"error": "not found"}"#),
-            };
-            let reply = format!(
-                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n\
-                 content-length: {}\r\nconnection: close\r\n\r\n{answer}",
-                answer.len()
-            );
-            socket.write_all(reply.as_bytes()).unwrap();
+            answer_detection(&mut socket, &line);
         };
         tx.send(serde_json::from_slice(&body).unwrap()).unwrap();
         let framed = |text: String| format!("{:x}\r\n{text}\r\n", text.len());
@@ -333,7 +387,7 @@ fn one_conversation_goes_on_with_another_model() {
     assert_eq!(local["source"], "ollama");
     assert_eq!(
         local["values"][5],
-        json!({ "name": "context_tokens", "value": 40960, "origin": "detected", "detected": 40960 })
+        json!({ "name": "context_tokens", "value": 8192, "origin": "detected", "detected": 8192 })
     );
     let refused = run
         .invoke(
@@ -533,6 +587,88 @@ fn a_reply_under_way_ends_on_the_model_it_started_on() {
     assert_eq!(run.ask("And the bracket?")["text"], "Grey.");
     let request = asked_second.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(request["model"], "llama3.2:1b");
+}
+
+#[test]
+fn a_model_set_by_hand_not_to_stream_gets_its_reply_whole() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = start(&dir.path().join("config"));
+    run.keys_known();
+    run.invoke(
+        "project_create",
+        json!({ "folder": dir.path().join("gearbox").to_str().unwrap() }),
+    )
+    .unwrap();
+    let (local, asked) = whole_server(false, "Orange.");
+    run.invoke(
+        "model_set",
+        json!({ "provider": "openai_compatible", "model": "qwen3:8b", "base_url": local }),
+    )
+    .unwrap();
+    // F-302: the user says the model cannot stream, and the next request
+    // asks for the whole reply.
+    run.invoke(
+        "model_set_capability",
+        json!({ "provider": "openai_compatible", "name": "streaming", "value": false }),
+    )
+    .unwrap();
+    let streaming = &run.slices()["models"]["openai_compatible"]["capabilities"]["values"][3];
+    assert_eq!(
+        (
+            streaming["name"].as_str(),
+            streaming["value"].as_bool(),
+            streaming["origin"].as_str()
+        ),
+        (Some("streaming"), Some(false), Some("set"))
+    );
+    assert_eq!(run.ask("What colour is the plate?")["text"], "Orange.");
+    let request = asked.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(request["stream"], false);
+    assert!(request.get("stream_options").is_none(), "{request}");
+    // A number the window cannot have meant is refused with the reason.
+    let refused = run
+        .invoke(
+            "model_set_capability",
+            json!({ "provider": "openai_compatible", "name": "context_tokens", "value": 1.5 }),
+        )
+        .unwrap_err();
+    assert_eq!(refused["code"], "model_invalid");
+}
+
+#[test]
+fn a_server_that_does_not_answer_detection_holds_up_a_message_briefly() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = start(&dir.path().join("config"));
+    run.keys_known();
+    run.invoke(
+        "project_create",
+        json!({ "folder": dir.path().join("gearbox").to_str().unwrap() }),
+    )
+    .unwrap();
+    let (local, asked) = whole_server(true, "Orange.");
+    run.invoke(
+        "model_set",
+        json!({ "provider": "openai_compatible", "model": "qwen3:8b", "base_url": local }),
+    )
+    .unwrap();
+    // F-302, NF-05: the send waits for detection a short while, then the
+    // turn goes by what the app assumes.
+    let started = Instant::now();
+    run.invoke("chat_send", json!({ "text": "What colour is the plate?" }))
+        .unwrap();
+    let waited = started.elapsed();
+    assert!(
+        waited >= acw_app::commands::DETECT_WAIT && waited < Duration::from_secs(5),
+        "the send waited {waited:?}"
+    );
+    assert_eq!(
+        asked.recv_timeout(Duration::from_secs(5)).unwrap()["model"],
+        "qwen3:8b"
+    );
+    assert!(
+        run.slices()["models"]["openai_compatible"]["capabilities"]["detected"] == false,
+        "detection has not answered yet"
+    );
 }
 
 #[test]

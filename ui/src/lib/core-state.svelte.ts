@@ -476,6 +476,12 @@ export class CoreState {
 
   /** Sets a capability of `provider`'s model by hand, or back to detection with `null` (F-302). */
   setCapability(provider: ModelProvider, name: CapabilityName, value: boolean | number | null): Promise<boolean> {
+    // JSON has no NaN or Infinity: either would arrive as null, which
+    // means back to detection. The core checks every other number.
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+      this.failure = { code: 'model_invalid', detail: `"${name}" is a number of tokens, 1 or more` };
+      return Promise.resolve(false);
+    }
     return this.run('model_set_capability', { provider, name, value });
   }
 

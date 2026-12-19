@@ -46,9 +46,15 @@ async fn ollama_says_a_text_model_takes_no_images() {
         "model_info": { "general.architecture": "qwen2", "qwen2.context_length": 32768 },
         "capabilities": ["completion", "tools"]
     });
+    // Loaded, it runs with Ollama's own window, not the one it was
+    // trained for.
+    let running = json!({ "models": [
+        { "name": "qwen2.5:7b", "model": "qwen2.5:7b", "size_vram": 5_000_000_000_u64, "context_length": 4096 }
+    ]});
     let routes = Routes::start(vec![
         ("GET /v1/models", 200, ollama_list("qwen2.5:7b")),
         ("POST /api/show", 200, show.to_string()),
+        ("GET /api/ps", 200, running.to_string()),
     ])
     .await;
     let detection = local(&routes, "qwen2.5:7b").detect().await.unwrap();
@@ -61,11 +67,14 @@ async fn ollama_says_a_text_model_takes_no_images() {
             structured_output: Some(true),
             streaming: Some(true),
             thinking: Some(false),
-            context_tokens: Some(32768),
+            context_tokens: Some(4096),
             output_tokens: None,
         }
     );
-    assert_eq!(routes.asked(), ["GET /v1/models", "POST /api/show"]);
+    assert_eq!(
+        routes.asked(),
+        ["GET /v1/models", "POST /api/show", "GET /api/ps"]
+    );
     let show_request = &routes.got()[1];
     assert_eq!(show_request.json(), json!({ "model": "qwen2.5:7b" }));
     assert_eq!(
@@ -96,6 +105,63 @@ async fn ollama_says_a_model_thinks_and_reads_images() {
         Some(8192),
         "the context the server runs it with"
     );
+}
+
+#[tokio::test]
+async fn a_model_ollama_has_not_loaded_leaves_its_window_open() {
+    // Not loaded and no `num_ctx`: the length it was trained for is not
+    // the window Ollama will give it.
+    let show = json!({
+        "model_info": { "general.architecture": "qwen3", "qwen3.context_length": 40960 },
+        "capabilities": ["completion", "tools", "thinking"]
+    });
+    let routes = Routes::start(vec![
+        ("GET /v1/models", 200, ollama_list("qwen3")),
+        ("POST /api/show", 200, show.to_string()),
+        ("GET /api/ps", 200, json!({ "models": [] }).to_string()),
+    ])
+    .await;
+    let found = local(&routes, "qwen3").detect().await.unwrap().found;
+    assert_eq!(found.thinking, Some(true));
+    assert_eq!(found.context_tokens, None);
+    // A newer Ollama says the window it serves, and a name without a tag
+    // is its `latest`.
+    let serving = json!({ "capabilities": ["completion"], "serving_context_length": 32768 });
+    assert_eq!(
+        openai::from_ollama(&serving).unwrap().context_tokens,
+        Some(32768)
+    );
+    let running = json!({ "models": [{ "name": "qwen3:latest", "context_length": 8192 }] });
+    assert_eq!(
+        openai::ollama_running_context(&running, "qwen3"),
+        Some(8192)
+    );
+    assert_eq!(openai::ollama_running_context(&running, "qwen3:8b"), None);
+}
+
+#[tokio::test]
+async fn a_server_that_refuses_the_key_says_so() {
+    // Every endpoint wants a key the app does not have, or not this one:
+    // the refusal is named, not taken for a model that says nothing.
+    let refusal =
+        json!({ "error": { "message": "Invalid API key", "type": "invalid_request_error" } })
+            .to_string();
+    let routes = Routes::start(vec![
+        ("GET /v1/models", 401, refusal.clone()),
+        ("POST /api/show", 401, refusal.clone()),
+        ("GET /api/v1/models", 401, refusal.clone()),
+        ("GET /props", 401, refusal),
+    ])
+    .await;
+    let err = local(&routes, "qwen3:8b").detect().await.unwrap_err();
+    assert!(
+        matches!(err, GatewayError::Provider { status: 401, .. }),
+        "{err:?}"
+    );
+    // A server that only lacks the list still says nothing, and no error.
+    let routes = Routes::start(vec![]).await;
+    let detection = local(&routes, "qwen3:8b").detect().await.unwrap();
+    assert_eq!(detection.source, None);
 }
 
 #[tokio::test]
@@ -248,6 +314,18 @@ async fn the_models_api_says_what_a_claude_model_can_do() {
             json!({ "type": "error", "error": { "type": "not_found_error", "message": "model: claude-gone" } })
                 .to_string(),
         ),
+        (
+            "GET /v1/models/claude-opus-5-5",
+            529,
+            json!({ "type": "error", "error": { "type": "overloaded_error", "message": "Overloaded" } })
+                .to_string(),
+        ),
+        (
+            "GET /v1/models/claude-next",
+            529,
+            json!({ "type": "error", "error": { "type": "overloaded_error", "message": "Overloaded" } })
+                .to_string(),
+        ),
     ])
     .await;
     let make = |model: &str| {
@@ -276,6 +354,15 @@ async fn the_models_api_says_what_a_claude_model_can_do() {
             status: 404,
             message: "model: claude-gone".into()
         })
+    );
+    // An overloaded API says nothing of the model: the app's list stands
+    // in for a model on it, and a model it does not name is a failure.
+    let listed = make("claude-opus-5-5").detect().await.unwrap();
+    assert_eq!(listed.source, Some(Source::ClaudeList));
+    assert_eq!(listed.found.images, Some(true));
+    assert_eq!(
+        make("claude-next").detect().await.unwrap_err().code(),
+        "model_refused"
     );
 }
 

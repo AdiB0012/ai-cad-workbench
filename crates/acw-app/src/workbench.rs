@@ -655,6 +655,12 @@ impl Workbench {
     /// `provider`'s key: whether it now holds one, or why it failed.
     pub fn key_answered(&mut self, provider: &str, answer: &Result<bool, Failure>) {
         self.keys.answered(provider, answer);
+        // F-302: what detection found without the key, or with the old
+        // one, may not hold with this one, so it is asked again.
+        if answer.is_ok() {
+            let kind = ProviderKind::named(provider);
+            self.detected.retain(|d| Some(d.key.provider) != kind);
+        }
     }
 
     /// The model the assistant talks to, or none (F-300).
@@ -2171,6 +2177,34 @@ mod tests {
     /// the image of an earlier message stays behind with a note, the
     /// paperclip refuses a new one, and the conversation goes on (UC-08,
     /// F-302).
+    #[test]
+    fn a_changed_key_has_its_adapter_s_model_detected_again() {
+        use acw_gateway::Detection;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        wb.set_net(
+            None,
+            Some(dir.path().join("config")),
+            AppSettings::default(),
+            None,
+        );
+        wb.set_model("anthropic", "claude-next", None).unwrap();
+        // Without a key, nothing names a model the app's list does not.
+        let (settings, kind, _, _) = wb.detection_wanted(None, false).unwrap().unwrap();
+        wb.capabilities_detected(&settings, kind, Ok(Detection::default()));
+        assert!(wb.detection_wanted(None, false).unwrap().is_none());
+        // Another adapter's key, or a key that was not saved, changes
+        // nothing here.
+        wb.key_answered("openai_compatible", &Ok(true));
+        wb.key_answered("anthropic", &Err(Failure::new("keychain_failed", "locked")));
+        assert!(wb.detection_wanted(None, false).unwrap().is_none());
+        // F-302: with a key saved, the Models API may answer, so the model
+        // is asked again.
+        wb.key_answered("anthropic", &Ok(true));
+        assert!(wb.detection_wanted(None, false).unwrap().is_some());
+    }
+
     #[test]
     fn after_a_switch_to_a_model_without_images_the_conversation_goes_on() {
         use acw_gateway::testing::{Script, Scripted};

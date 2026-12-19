@@ -318,5 +318,14 @@ describe('core state', () => {
     state.piece({ turn: 9, seq: 2, text: 'x', thinking: false });
     expect(state.streamed).toEqual({ turn: 9, seq: 0, text: '', gap: true, thinking: false });
   });
-});
 
+  it('refuses a number JSON cannot carry before it reaches the core (F-302)', async () => {
+    const { core, asked } = scriptedCore([{ revision: 0, slices: EMPTY }]);
+    const state = new CoreState(core);
+    await state.start();
+    // NaN would arrive as null, which means back to detection.
+    expect(await state.setCapability('openai_compatible', 'context_tokens', Number.NaN)).toBe(false);
+    expect(state.failure).toEqual({ code: 'model_invalid', detail: '"context_tokens" is a number of tokens, 1 or more' });
+    expect(asked).toEqual(['project_snapshot']);
+  });
+});

@@ -119,6 +119,10 @@ struct Streaming {
 /// window's commands are done.
 const GIVE_WAY: Duration = Duration::from_millis(1);
 
+/// How long a turn waits for detection of its model before it goes by
+/// what the app knows (F-302, NF-05).
+pub const DETECT_WAIT: Duration = Duration::from_secs(2);
+
 /// Who asks for the workbench.
 #[derive(Clone, Copy, PartialEq)]
 enum Turn {
@@ -358,19 +362,29 @@ impl Bench {
 
     /// Detects, before a turn starts, what the model in use can do, unless
     /// detection answered for it this session, so the turn's first
-    /// request goes by it (F-302). A detection that fails leaves the turn
-    /// to what the app assumed.
+    /// request goes by it (F-302). The turn waits [`DETECT_WAIT`] at most:
+    /// a slower detection goes on in the background and the turn goes by
+    /// what the app knows, so a server that does not answer holds up no
+    /// message for long (NF-05). A detection that fails leaves the turn to
+    /// what the app assumed.
     async fn detect_before_turn<R: Runtime>(&self, app: &AppHandle<R>) {
-        if let Err(err) = self.detect_capabilities(app, None, false).await {
-            eprintln!("the model's capabilities were not detected: {}", err.detail);
-        }
+        let detecting = self.detect_in_background(app);
+        let _ = tokio::time::timeout(DETECT_WAIT, detecting).await;
     }
 
     /// Detects in the background what the model in use can do, as
-    /// [`Bench::detect_before_turn`] does (F-302).
-    pub fn detect_in_background<R: Runtime>(&self, app: &AppHandle<R>) {
+    /// [`Bench::detect_before_turn`] does, and says why it could not in
+    /// the log (F-302).
+    pub fn detect_in_background<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+    ) -> tauri::async_runtime::JoinHandle<()> {
         let (bench, app) = (self.clone(), app.clone());
-        tauri::async_runtime::spawn(async move { bench.detect_before_turn(&app).await });
+        tauri::async_runtime::spawn(async move {
+            if let Err(err) = bench.detect_capabilities(&app, None, false).await {
+                eprintln!("the model's capabilities were not detected: {}", err.detail);
+            }
+        })
     }
 
     /// Where the app looks for Claude Code from now on, such as a test's
@@ -1133,8 +1147,9 @@ pub async fn model_set_capability<R: Runtime>(
     bench: State<'_, Bench>,
     provider: String,
     name: String,
-    value: Option<crate::models::CapabilityValue>,
+    value: Option<crate::models::CapabilityInput>,
 ) -> Result<Applied, Failure> {
+    let value = value.map(crate::models::CapabilityInput::value);
     in_background(app, bench, move |wb, _| {
         wb.set_capability(&provider, &name, value)
     })

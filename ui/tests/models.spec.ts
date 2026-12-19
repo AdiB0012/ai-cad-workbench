@@ -488,6 +488,20 @@ test("a model that reads no images gets none, and the settings show what each mo
     provider: "openai_compatible",
     again: true,
   });
+  // A number of tokens the core cannot keep is refused with the reason;
+  // a whole one is kept.
+  const context = table.getByRole("spinbutton", { name: "Context size" });
+  await context.fill("1.5");
+  await context.press("Tab");
+  await expect(table.getByRole("alert")).toHaveText(
+    'That value cannot be kept. "context_tokens" is a number of tokens, 1 or more',
+  );
+  await context.fill("8192");
+  await context.press("Tab");
+  await expect(table.getByRole("alert")).toHaveCount(0);
+  await expect(table.locator('tr[data-capability="context_tokens"]')).toContainText(
+    "set by you",
+  );
   await page.keyboard.press("Escape");
   await expect(attach).toBeEnabled();
   await expect(composer.getByTestId("no-images")).toHaveCount(0);

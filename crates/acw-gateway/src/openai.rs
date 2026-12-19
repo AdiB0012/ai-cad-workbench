@@ -70,6 +70,19 @@ pub struct ModelList {
 /// do.
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// What detection found, or the server's refusal of the key when no
+/// source answered: a key that is missing or wrong is named, not hidden
+/// as a model that says nothing (F-302).
+fn answered(
+    detection: Detection,
+    refused: Option<GatewayError>,
+) -> Result<Detection, GatewayError> {
+    match refused {
+        Some(err) if detection.source.is_none() => Err(err),
+        _ => Ok(detection),
+    }
+}
+
 /// OpenAI's own API, which names the token limit `max_completion_tokens`
 /// and refuses `max_tokens` for its reasoning models. Every other server
 /// takes `max_tokens`.
@@ -237,8 +250,8 @@ impl OpenAiCompatible {
     /// calling or the context window open, Ollama's, LM Studio's and
     /// llama.cpp server's own endpoints are asked in turn, under the
     /// address without its `/v1`, until one answers. A server that cannot
-    /// be reached is a failure; one that says nothing has nothing
-    /// detected.
+    /// be reached is a failure, and so is one that refused the key and
+    /// said nothing; one that says nothing has nothing detected.
     pub async fn detect(&self) -> Result<Detection, GatewayError> {
         let endpoint = acw_net::endpoint(&self.base_url).map_err(http::net_failure)?;
         let key = match self.keys.read().await {
@@ -276,6 +289,21 @@ impl OpenAiCompatible {
             }
         };
         let mut detection = Detection::default();
+        // The first refusal of the key, named when nothing else answers.
+        let mut refused = None;
+        let mut keep_refusal = |err: GatewayError| {
+            if refused.is_none()
+                && matches!(
+                    err,
+                    GatewayError::Provider {
+                        status: 401 | 403,
+                        ..
+                    }
+                )
+            {
+                refused = Some(err);
+            }
+        };
         match ask(&format!("{}/models", self.base_url), None).await {
             Ok(list) => {
                 let entry = list["data"]
@@ -293,7 +321,7 @@ impl OpenAiCompatible {
             }
             // A server without the list may still answer on its own
             // endpoints.
-            Err(GatewayError::Provider { .. }) => {}
+            Err(err @ GatewayError::Provider { .. }) => keep_refusal(err),
             Err(err) => return Err(err),
         }
         let open = |found: &Capabilities| {
@@ -305,7 +333,7 @@ impl OpenAiCompatible {
             .strip_suffix("/v1")
             .filter(|_| !self.is_openai());
         let Some(root) = root.filter(|_| open(&detection.found)) else {
-            return Ok(detection);
+            return answered(detection, refused);
         };
         let probes: [(Source, String, Option<Value>); 3] = [
             (
@@ -320,7 +348,11 @@ impl OpenAiCompatible {
             let answer = match ask(&url, body).await {
                 Ok(answer) => answer,
                 // Not this kind of server.
-                Err(GatewayError::Provider { .. } | GatewayError::Protocol(_)) => continue,
+                Err(err @ GatewayError::Provider { .. }) => {
+                    keep_refusal(err);
+                    continue;
+                }
+                Err(GatewayError::Protocol(_)) => continue,
                 // The server went away: what it said so far stands.
                 Err(_) => break,
             };
@@ -329,7 +361,15 @@ impl OpenAiCompatible {
                 Source::LmStudio => from_lm_studio(&answer, &self.model),
                 _ => from_llama_cpp(&answer),
             };
-            let Some(found) = found else { continue };
+            let Some(mut found) = found else { continue };
+            // Ollama runs a model with a window of its own choosing unless
+            // the model sets one; a loaded model says which (F-302).
+            if source == Source::Ollama
+                && found.context_tokens.is_none()
+                && let Ok(running) = ask(&format!("{root}/api/ps"), None).await
+            {
+                found.context_tokens = ollama_running_context(&running, &self.model);
+            }
             // The server's own word goes over its list's: llama.cpp
             // server lists the context its model was trained for, and says
             // here the one it runs it with.
@@ -339,7 +379,7 @@ impl OpenAiCompatible {
             };
             break;
         }
-        Ok(detection)
+        answered(detection, refused)
     }
 
     fn is_openai(&self) -> bool {
@@ -482,17 +522,17 @@ pub fn from_listed(entry: &Value) -> Capabilities {
 }
 
 /// What Ollama says of a model (`POST /api/show`): its capabilities, such
-/// as `vision`, `tools` and `thinking`, and its context window, from its
-/// parameters when they set `num_ctx`, else from the model's own
-/// metadata. Every Ollama model that completes text takes a schema and
-/// streams. `None` for an answer that is not Ollama's.
+/// as `vision`, `tools` and `thinking`, and its context window when its
+/// parameters set `num_ctx` or the server says the one it serves. The
+/// length the model was trained for is not the window: Ollama runs a
+/// model with a smaller one unless told otherwise. Every Ollama model
+/// that completes text takes a schema and streams. `None` for an answer
+/// that is not Ollama's.
 pub fn from_ollama(show: &Value) -> Option<Capabilities> {
     let listed = &show["capabilities"];
     listed.as_array()?;
     let has = |name: &str| capabilities::lists(listed, name);
-    let architecture = show["model_info"]["general.architecture"].as_str();
-    let trained = architecture
-        .and_then(|a| capabilities::tokens(&show["model_info"][format!("{a}.context_length")]));
+    let serving = capabilities::tokens(&show["serving_context_length"]);
     let set = show["parameters"].as_str().and_then(|text| {
         text.lines().find_map(|line| {
             let mut words = line.split_whitespace();
@@ -509,16 +549,36 @@ pub fn from_ollama(show: &Value) -> Option<Capabilities> {
         structured_output: Some(completes),
         streaming: Some(true),
         thinking: has("thinking"),
-        context_tokens: set.or(trained),
+        context_tokens: set.or(serving),
         output_tokens: None,
     })
 }
 
+/// The context window Ollama runs `model` with, while it is loaded
+/// (`GET /api/ps`). A name without a tag is Ollama's `latest`.
+pub fn ollama_running_context(running: &Value, model: &str) -> Option<u32> {
+    let tagged = if model.contains(':') {
+        model.to_string()
+    } else {
+        format!("{model}:latest")
+    };
+    running["models"]
+        .as_array()?
+        .iter()
+        .find(|m| {
+            [&m["name"], &m["model"]]
+                .iter()
+                .any(|name| name.as_str().is_some_and(|n| n == model || n == tagged))
+        })
+        .and_then(|m| capabilities::tokens(&m["context_length"]))
+}
+
 /// What LM Studio says of `model` (`GET /api/v1/models`): whether it reads
-/// images, was trained for tools and reasons, and its context window: as
-/// loaded, else the most it takes. LM Studio holds every language model to
-/// a schema on request, and streams. `None` when the answer does not name
-/// the model.
+/// images, was trained for tools and reasons, and its context window as
+/// loaded. The most it takes is not the window: LM Studio loads a model
+/// with a smaller one unless told otherwise. LM Studio holds every
+/// language model to a schema on request, and streams. `None` when the
+/// answer does not name the model.
 pub fn from_lm_studio(list: &Value, model: &str) -> Option<Capabilities> {
     let entry = list["models"].as_array()?.iter().find(|m| {
         m["key"].as_str() == Some(model)
@@ -541,7 +601,7 @@ pub fn from_lm_studio(list: &Value, model: &str) -> Option<Capabilities> {
         structured_output: Some(language),
         streaming: Some(true),
         thinking: caps.is_object().then(|| caps["reasoning"].is_object()),
-        context_tokens: loaded.or_else(|| capabilities::tokens(&entry["max_context_length"])),
+        context_tokens: loaded,
         output_tokens: None,
     })
 }

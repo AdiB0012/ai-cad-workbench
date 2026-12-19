@@ -208,9 +208,10 @@ impl Anthropic {
     }
 
     /// What the model can do (F-302): the Models API's answer, or the
-    /// app's list of Claude models without a key or a connection. A model
-    /// the API does not know is a failure; one that neither knows, without
-    /// an answer, has nothing detected.
+    /// app's list of Claude models without a key, a connection or an
+    /// answer, as when the API is overloaded. A model or a key the API
+    /// refuses is a failure; a model that neither knows, without an
+    /// answer, has nothing detected.
     pub async fn detect(&self) -> Result<Detection, GatewayError> {
         let listed = || Detection {
             found: known(&self.model).unwrap_or_default(),
@@ -239,9 +240,10 @@ impl Anthropic {
                 source: Some(Source::AnthropicApi),
             }),
             // Anthropic said: it does not know this model, or this key.
-            Err(err @ GatewayError::Provider { .. }) => Err(err),
+            Err(err @ GatewayError::Provider { status, .. }) if !busy(status) => Err(err),
             Err(err) if known(&self.model).is_none() => Err(err),
-            // No answer, such as in local-only mode: the list stands in.
+            // No answer, such as in local-only mode, or one that says
+            // nothing of the model, such as overloaded: the list stands in.
             Err(_) => Ok(listed()),
         }
     }
@@ -297,6 +299,13 @@ impl Anthropic {
 
 /// How long the Models API may take to say what a model can do.
 const DETECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Whether an error status says only that the API cannot answer now:
+/// too many requests, overloaded, or a fault of its own. It says nothing
+/// of the model or the key.
+fn busy(status: u16) -> bool {
+    status == 429 || status >= 500
+}
 
 /// `text` as one segment of a URL's path: every byte but a letter, a digit
 /// and `-._~` is percent-encoded, so a model's name cannot leave it.

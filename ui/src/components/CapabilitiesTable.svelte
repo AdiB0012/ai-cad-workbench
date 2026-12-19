@@ -8,7 +8,7 @@
   // opens; Detect again asks anew.
   import { getContext, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { CapabilityView, ModelProvider } from '../lib/core';
+  import type { CapabilityView, Failure, ModelProvider } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { failureMessage, locale, t } from '../lib/i18n/index.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -19,6 +19,8 @@
   const actions = getContext<Actions>('actions');
   const view = $derived(core.models[provider].capabilities);
   let detecting = $state(false);
+  /** Why the core refused the last value the user set, until one is kept. */
+  let refused = $state<Failure | null>(null);
 
   async function detect(again: boolean): Promise<void> {
     detecting = true;
@@ -71,14 +73,21 @@
     return cap.value === true ? 'yes' : 'no';
   }
 
-  function setFlag(cap: CapabilityView, picked: string): void {
-    void core.setCapability(provider, cap.name, picked === 'auto' ? null : picked === 'yes');
+  async function set(cap: CapabilityView, value: boolean | number | null): Promise<void> {
+    const ok = await core.setCapability(provider, cap.name, value);
+    refused = ok ? null : core.failure;
   }
 
-  function setTokens(cap: CapabilityView, typed: string): void {
-    const text = typed.trim();
-    // The core checks the number: a wrong one is refused and said why.
-    void core.setCapability(provider, cap.name, text === '' ? null : Number(text));
+  function setFlag(cap: CapabilityView, picked: string): void {
+    void set(cap, picked === 'auto' ? null : picked === 'yes');
+  }
+
+  function setTokens(cap: CapabilityView, field: HTMLInputElement): void {
+    const text = field.value.trim();
+    // A text the field cannot read as a number shows as empty, which
+    // would mean Auto: it is refused instead. The core checks the rest.
+    if (field.validity.badInput) void set(cap, Number.NaN);
+    else void set(cap, text === '' ? null : Number(text));
   }
 
   function sourceLine(): string {
@@ -119,7 +128,7 @@
                   inputmode="numeric"
                   placeholder={auto(cap)}
                   value={cap.origin === 'set' ? cap.value : ''}
-                  onchange={(event) => setTokens(cap, event.currentTarget.value)}
+                  onchange={(event) => setTokens(cap, event.currentTarget)}
                 />
               {:else}
                 <select id={field} value={choice(cap)} onchange={(event) => setFlag(cap, event.currentTarget.value)}>
@@ -134,6 +143,9 @@
         {/each}
       </tbody>
     </table>
+    {#if refused}
+      <p class="bad" role="alert">{t('capability.refused')} <span class="detail">{refused.detail}</span></p>
+    {/if}
   </div>
 {/if}
 
