@@ -1180,6 +1180,23 @@ mod tests {
     }
 
     #[test]
+    fn a_full_context_window_cuts_the_reply_off() {
+        for reason in ["max_tokens", "model_context_window_exceeded"] {
+            let mut read = Read {
+                text: "Part".into(),
+                ..Read::default()
+            };
+            let frame = json!({
+                "type": "result", "subtype": "success", "is_error": false, "stop_reason": reason,
+                "usage": { "input_tokens": 3, "output_tokens": 1 },
+            });
+            let reply = read.result(&frame).unwrap();
+            assert_eq!(reply.stop, Stop::MaxTokens, "{reason}");
+            assert_eq!(reply.content, vec![Part::Text("Part".into())], "{reason}");
+        }
+    }
+
+    #[test]
     fn claude_code_only_answers_and_reads_its_instructions_from_a_file() {
         let net = Arc::new(Net::new(true, String::new).unwrap());
         let adapter = ClaudeCode::new(net, "claude".into(), "/tmp/acw".into(), "claude-sonnet-5-5");
