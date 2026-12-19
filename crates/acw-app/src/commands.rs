@@ -409,9 +409,11 @@ impl Bench {
         }
         let waiting = bench.view_waiting();
         let revision = bench.revision();
-        let turn = bench.chat_turn();
+        // While the workbench is held: once it is let go, a reply that ends
+        // may start its turn's next reply, and a turn read before that
+        // would stop the new reply (F-309).
+        self.let_go_of_replies(bench.chat_turn());
         drop(bench);
-        self.let_go_of_replies(turn);
         if waiting {
             self.build_view(app);
         }
@@ -457,7 +459,7 @@ impl Bench {
     }
 
     /// Stops a streaming reply that is no longer the conversation's turn:
-    /// its project closed, or it ended.
+    /// its project closed, or it ended. Called while the workbench is held.
     fn let_go_of_replies(&self, turn: Option<u64>) {
         let mut reply = self.reply.lock().unwrap_or_else(PoisonError::into_inner);
         if reply.as_ref().is_some_and(|r| Some(r.turn) != turn)
@@ -883,6 +885,51 @@ pub async fn chat_answer<R: Runtime>(
     })
     .await
     .map_err(|err| Failure::new("io", err.to_string()))?
+}
+
+/// Approves the plan card of the reply `plan` and starts its build, which
+/// streams like a message's turn (F-204). `edited` is the user's version
+/// of the plan, as `submit_plan` takes it; the core checks it with that
+/// tool's rules, or answers `plan_invalid` and starts nothing.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_approve<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    plan: u64,
+    edited: Option<Value>,
+) -> Result<Applied, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change(&app, |wb, at| {
+            let turn = wb.chat_approve(plan, edited.as_ref(), at)?;
+            bench.stream(&app, turn);
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+}
+
+/// Accepts the change the assistant's build left in the staged workspace:
+/// it commits as one undo step named `label`, in the UI's language (F-204,
+/// F-205).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_accept<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    label: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.chat_accept(&label, at)).await
+}
+
+/// Rejects the change the assistant's build left in the staged workspace:
+/// nothing of it is kept (F-204, F-205).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn chat_reject<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, |wb, at| wb.chat_reject(at)).await
 }
 
 /// Stops the reply under way; what it said so far stays (F-309).

@@ -164,6 +164,19 @@ impl CommandPath {
         self.gate.shown(self.transactions.state(), build)
     }
 
+    /// Measures `plan`'s assertions on the model a turn sees: the staged
+    /// workspace while one is open (F-204, AD-18). With `parts`, only the
+    /// assertions about those parts. It changes nothing, and no model can
+    /// call it: it is no tool (see [`crate::verify`]).
+    pub fn verify(
+        &mut self,
+        plan: &crate::tools::submit_plan::SubmitPlanInput,
+        depth: crate::verify::Depth,
+        parts: Option<&[String]>,
+    ) -> crate::verify::Verdict {
+        crate::verify::verify(plan, self.transactions.view(), &mut self.gate, depth, parts)
+    }
+
     /// Lets go of the rebuild kept under `key` (see [`Gate::forget`]).
     pub fn forget_rebuild(&mut self, key: &str) {
         self.gate.forget(key);

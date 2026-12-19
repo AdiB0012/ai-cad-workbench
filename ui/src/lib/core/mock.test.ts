@@ -124,6 +124,15 @@ describe('mocked core', () => {
     await expect(core.invoke('chat_answer', { answers: [] })).rejects.toMatchObject({ code: 'no_questions' });
   });
 
+  it('takes an approval only while a plan waits, and a decision only while a change waits (F-204)', async () => {
+    const core = createMockCore();
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    await core.invoke('model_set', { provider: 'anthropic', model: 'claude-opus-5-5', base_url: null });
+    await expect(core.invoke('chat_approve', { plan: 1, edited: null })).rejects.toMatchObject({ code: 'no_plan' });
+    await expect(core.invoke('chat_accept', { label: 'Assistant' })).rejects.toMatchObject({ code: 'no_review' });
+    await expect(core.invoke('chat_reject')).rejects.toMatchObject({ code: 'no_review' });
+  });
+
   it('refuses a model pick that cannot work, and changes nothing', async () => {
     const core = createMockCore();
     const refused = [

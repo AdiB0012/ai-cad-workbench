@@ -24,13 +24,15 @@ use crate::models::ModelsView;
 use crate::privacy::PrivacyView;
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, ProviderKind};
-use acw_agent::{AgentError, Conversation, Finished, Outcome};
+use acw_agent::{
+    AgentError, Conversation, Depth, Finished, Host, Outcome, PlanInput, Verdict, Waiting,
+};
 use acw_gateway::{ChatRequest, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_tools::spec::Effect;
 use acw_tools::{
-    Actor, CommandPath, Context, CoreExecutor, Envelope, FileActionLog, Geometry, NoWorker,
-    Registry, Request, Shown, Sinks, ToolError, Warning,
+    ActionLog, Actor, CommandPath, Context, CoreExecutor, Envelope, FileActionLog, Geometry,
+    NoWorker, Registry, Request, Shown, Sinks, ToolError, Warning,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -1033,6 +1035,81 @@ impl Workbench {
         self.chat_start(at, false, |chat, selection| chat.answer(answers, selection))
     }
 
+    /// Approves the plan card of the reply `plan`, with the current
+    /// selection, and starts its build in Act (F-204). `edited` is the
+    /// user's version of the plan, from the card's fields: it must pass
+    /// `submit_plan`'s input rules, as the model's plan did, or nothing
+    /// starts (`plan_invalid`).
+    pub fn chat_approve(
+        &mut self,
+        plan: u64,
+        edited: Option<&Value>,
+        at: &str,
+    ) -> Result<ChatTurn, Failure> {
+        let edited = match edited {
+            None => None,
+            Some(input) => Some(self.edited_plan(input)?),
+        };
+        self.chat_start(at, false, |chat, selection| {
+            chat.approve(plan, edited, selection)
+        })
+    }
+
+    /// The user's edit of a plan, checked by the registry against
+    /// `submit_plan`'s schema and rules, as a model's call is.
+    fn edited_plan(&mut self, input: &Value) -> Result<PlanInput, Failure> {
+        let open = self.open_mut()?;
+        let invalid = |detail: String| Failure::new("plan_invalid", detail);
+        open.path
+            .registry()
+            .check(
+                &Context::agent(acw_agent::Phase::Plan),
+                "submit_plan",
+                input,
+            )
+            .map_err(|err| invalid(err.to_string()))?;
+        serde_json::from_value(input.clone()).map_err(|err| invalid(err.to_string()))
+    }
+
+    /// The user accepts the change the assistant's build left in the
+    /// staged workspace: it commits as one undo step named `label`, in the
+    /// UI's language (F-204, F-205). The conversation hears of it only
+    /// once the commit is made: a refused commit leaves the change waiting.
+    pub fn chat_accept(&mut self, label: &str, at: &str) -> Result<(), Failure> {
+        self.review_waiting()?;
+        let Open { session, path, log } = self.open_mut()?;
+        let mut sinks = Sinks {
+            journal: session.journal(),
+            log,
+        };
+        path.accept(&Context::user(), label, at, &mut sinks)
+            .map_err(|err| Failure::new("refused", err.to_string()))?;
+        self.chat.accept().map_err(agent_failure)
+    }
+
+    /// The user rejects the change the assistant's build left in the
+    /// staged workspace: nothing of it is kept (F-204, F-205). A workspace
+    /// that no longer stages anything has nothing to drop, so the user can
+    /// always leave the review.
+    pub fn chat_reject(&mut self, at: &str) -> Result<(), Failure> {
+        self.review_waiting()?;
+        let Open { path, log, .. } = self.open_mut()?;
+        if path.transactions().is_staging() {
+            path.reject(&Context::user(), at, log)
+                .map_err(|err| Failure::new("refused", err.to_string()))?;
+        }
+        self.chat.reject().map_err(agent_failure)
+    }
+
+    /// Whether a build's change waits for the user's decision.
+    fn review_waiting(&mut self) -> Result<(), Failure> {
+        self.open_mut()?;
+        if self.chat.waiting() != Some(Waiting::Review) {
+            return Err(agent_failure(AgentError::NoReview));
+        }
+        Ok(())
+    }
+
     /// Starts a turn with the user's message that `start` adds, in the
     /// staged workspace. `images` says whether the message carries images.
     fn chat_start(
@@ -1051,6 +1128,11 @@ impl Workbench {
             .ok_or_else(|| Failure::new("no_model", "no model is connected"))?;
         if self.chat.turn().is_some() {
             return Err(agent_failure(AgentError::TurnRunning));
+        }
+        // The build's change holds the workspace until the user decides
+        // (F-204, F-205).
+        if self.chat.waiting() == Some(Waiting::Review) {
+            return Err(agent_failure(AgentError::ReviewWaiting));
         }
         let selection = self.selection.iter().map(to_agent).collect();
         let Phase::Open(open) = &mut self.phase else {
@@ -1079,9 +1161,13 @@ impl Workbench {
     /// Ends the reply `turn` with what it said. The tool calls it made run
     /// here, one after another, in the turn's workspace and under the
     /// agent's context, so the phase gate and the action log hold for them
-    /// as for every call (F-202, F-902). Answers the next reply to stream,
-    /// while the turn goes on. A turn that ends closes its workspace:
-    /// Clarify and Plan stage nothing (F-203, F-204).
+    /// as for every call (F-202, F-902). In Act, the plan is measured on
+    /// the workspace (F-204, AD-18). Answers the next reply to stream,
+    /// while the turn goes on.
+    ///
+    /// A turn that ends closes its workspace, unless its build waits for
+    /// the user's Accept or Reject: Clarify and Plan stage nothing, and a
+    /// build that ended before Verify keeps nothing (F-203, F-204).
     pub fn chat_finish(
         &mut self,
         turn: u64,
@@ -1095,30 +1181,12 @@ impl Workbench {
             return None;
         };
         let Open { path, log, .. } = &mut **open;
-        let run = |ctx: &Context, call: &ToolCall| {
-            let request = Request {
-                tool: &call.name,
-                input: &call.input,
-                confirmation: None,
-                at,
-            };
-            let envelope = path.call(ctx, request, log);
-            // An envelope is plain data; should it ever not serialise, the
-            // model and the window still hear that the call failed.
-            serde_json::to_value(&envelope).unwrap_or_else(|err| {
-                serde_json::json!({
-                    "ok": false,
-                    "error": {
-                        "code": "DENIED",
-                        "message": format!("the result of {} could not be read: {err}", call.name),
-                    },
-                })
-            })
-        };
-        match self.chat.finish(turn, text, outcome, run) {
+        let mut host = TurnHost { path, log, at };
+        match self.chat.finish(turn, text, outcome, &mut host) {
             Finished::Next { id, request } => Some(NextReply { id, request }),
             Finished::Idle => {
-                if path.transactions().is_staging() {
+                let review = self.chat.waiting() == Some(Waiting::Review);
+                if !review && path.transactions().is_staging() {
                     let _ = path.reject(&ctx, at, log);
                 }
                 None
@@ -1401,6 +1469,41 @@ fn an_edit(path: &CommandPath, tool: &str) -> Result<(), Failure> {
 }
 
 /// A refusal of the conversation, as the window names it.
+/// What a turn's calls and plan checks run on: the open project's
+/// command path, in the turn's workspace (F-202, F-204).
+struct TurnHost<'a> {
+    path: &'a mut CommandPath,
+    log: &'a mut dyn ActionLog,
+    at: &'a str,
+}
+
+impl Host for TurnHost<'_> {
+    fn run(&mut self, ctx: &Context, call: &ToolCall) -> Value {
+        let request = Request {
+            tool: &call.name,
+            input: &call.input,
+            confirmation: None,
+            at: self.at,
+        };
+        let envelope = self.path.call(ctx, request, self.log);
+        // An envelope is plain data; should it ever not serialise, the
+        // model and the window still hear that the call failed.
+        serde_json::to_value(&envelope).unwrap_or_else(|err| {
+            serde_json::json!({
+                "ok": false,
+                "error": {
+                    "code": "DENIED",
+                    "message": format!("the result of {} could not be read: {err}", call.name),
+                },
+            })
+        })
+    }
+
+    fn verify(&mut self, plan: &PlanInput, depth: Depth, parts: Option<&[String]>) -> Verdict {
+        self.path.verify(plan, depth, parts)
+    }
+}
+
 fn agent_failure(err: acw_agent::AgentError) -> Failure {
     Failure::new(err.code(), err.to_string())
 }
@@ -1820,6 +1923,92 @@ mod tests {
             usage: Usage::default(),
             content,
         })
+    }
+
+    /// A reply that said `text` and made the tool `calls`, with their
+    /// inputs, as an adapter gives it.
+    fn calling(text: &str, calls: &[(&str, serde_json::Value)]) -> Outcome {
+        use acw_gateway::{Part, Reply, Stop, ToolCall, Usage};
+        let mut content = vec![Part::Text(text.into())];
+        for (n, (tool, input)) in calls.iter().enumerate() {
+            content.push(Part::ToolCall(ToolCall {
+                id: format!("call-{n}"),
+                name: (*tool).into(),
+                input: input.clone(),
+            }));
+        }
+        Outcome::Ended(Reply {
+            stop: Stop::ToolUse,
+            usage: Usage::default(),
+            content,
+        })
+    }
+
+    /// The review of PR 53: the conversation hears of the user's decision
+    /// only once the command path has committed or dropped the change. A
+    /// refused Accept leaves the change waiting, and Reject always lets
+    /// the user out (F-204, F-205).
+    #[test]
+    fn a_refused_accept_leaves_the_change_waiting() {
+        use acw_agent::{PlanState, Waiting};
+        use acw_gateway::testing::Scripted;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
+        let plan = serde_json::json!({
+            "summary": "A thicker plate",
+            "steps": ["Set the base to 5 mm"],
+            "assertions": [{ "id": "fits", "kind": "fits_target", "part": "plate" }]
+        });
+        let turn = wb.chat_send("Make the plate thicker.", AT).unwrap();
+        let planned = calling("Here is the plan.", &[("submit_plan", plan)]);
+        assert!(
+            wb.chat_finish(turn.id, String::new(), planned, AT)
+                .is_none()
+        );
+        assert_eq!(wb.chat.waiting(), Some(Waiting::Approval));
+        let reply = wb.chat.plans()[0].reply;
+        assert_eq!(
+            wb.chat_accept("Assistant", AT).err().map(|f| f.code),
+            Some("no_review")
+        );
+
+        let turn = wb.chat_approve(reply, None, AT).unwrap();
+        let base = serde_json::json!({ "name": "base_t", "value": "5 mm", "intent": "The base" });
+        let next = wb
+            .chat_finish(
+                turn.id,
+                String::new(),
+                calling("", &[("set_parameter", base)]),
+                AT,
+            )
+            .unwrap();
+        assert!(
+            wb.chat_finish(next.id, "Built.".into(), replied("Built.", &[]), AT)
+                .is_none()
+        );
+        assert_eq!(wb.chat.waiting(), Some(Waiting::Review));
+        assert!(staging(&wb));
+
+        // The workspace goes away behind the conversation's back: Accept
+        // is refused, and the change still waits for the user.
+        let Phase::Open(open) = &mut wb.phase else {
+            panic!("the project is open");
+        };
+        let Open { path, log, .. } = &mut **open;
+        path.reject(&Context::user(), AT, log).unwrap();
+        assert_eq!(
+            wb.chat_accept("Assistant", AT).err().map(|f| f.code),
+            Some("refused")
+        );
+        assert_eq!(wb.chat.waiting(), Some(Waiting::Review));
+        assert_eq!(wb.chat.plans()[0].state, PlanState::Review);
+
+        // Reject has nothing left to drop, and ends the review.
+        wb.chat_reject(AT).unwrap();
+        assert_eq!(wb.chat.waiting(), None);
+        assert_eq!(wb.chat.plans()[0].state, PlanState::Rejected);
     }
 
     fn staging(wb: &Workbench) -> bool {

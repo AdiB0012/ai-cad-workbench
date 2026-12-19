@@ -206,6 +206,174 @@ test('the proposals are one click away, also from the palette (F-203, NF-20)', a
   await expect(card).toHaveCount(0);
 });
 
+/** A tool call of a scripted reply, as the core has run it. */
+function call(tool: string, input: unknown) {
+  return { id: 'call-1', tool, input, state: 'ok' as const, code: null, detail: null };
+}
+
+/** A plan for a thicker base, and the build's replies after its approval. */
+const BASE_PLAN = {
+  summary: 'A thicker base plate',
+  steps: ['Make the base 5 mm thick', 'Check the plate height'],
+  assertions: [
+    { id: 'thick', kind: 'size', part: 'motor_mount', axis: 'Z', min_mm: 4.9, max_mm: 5.1 },
+    { id: 'fits', kind: 'fits_target', part: 'motor_mount' },
+  ],
+};
+const PROPOSING = { pieces: ['Here is the plan.'], calls: [call('submit_plan', BASE_PLAN)] };
+const BUILDING = { pieces: ['Building.'], calls: [call('set_parameter', { name: 'base_t', value: '6 mm' })] };
+
+function sent(page: Page, command: string) {
+  return page.evaluate(
+    (c) => window.__acwMockCore?.calls.filter((made) => made.command === c).map((made) => made.args) ?? [],
+    command,
+  );
+}
+
+test('a plan waits as a card, the user edits and approves it, and the app checks the build (F-204, AD-18)', async ({
+  page,
+}) => {
+  const { errors, outside } = await open(page);
+  await openGearbox(page);
+  await page.evaluate(
+    (replies) => {
+      for (const reply of replies) window.__acwMockCore?.scriptReply(reply);
+    },
+    [
+      PROPOSING,
+      BUILDING,
+      // The first check fails: the model fixes the build, and the core measures again.
+      {
+        pieces: ['Built.'],
+        verdict: {
+          checks: [
+            { id: 'thick', status: 'failed' as const, measured_mm: 6, detail: 'its extent along Z is 6 mm' },
+          ],
+        },
+      },
+      { pieces: ['Fixing.'], calls: [call('set_parameter', { name: 'base_t', value: '5 mm' })] },
+      { pieces: ['Fixed.'] },
+    ],
+  );
+  await box(page).fill('Make the base thicker.');
+  await box(page).press('Enter');
+  const card = messages(page).nth(1).getByRole('region', { name: 'Plan from the assistant' });
+  await expect(card).toContainText('Waits for your approval');
+  await expect(card.getByRole('list', { name: 'Steps' }).getByRole('listitem')).toHaveText([
+    'Make the base 5 mm thick',
+    'Check the plate height',
+  ]);
+  const checks = card.getByRole('list', { name: 'Done when' }).getByRole('listitem');
+  await expect(checks).toHaveText([
+    /Not measured yet\s*motor_mount: size along Z, 4.9 to 5.1 mm/,
+    /Not measured yet\s*motor_mount: fits its printer/,
+  ]);
+  // Plan and act are separate: nothing was built before the approval.
+  await expect(box(page)).toBeEnabled();
+
+  // The user edits the plan: a step, a limit, and one check less.
+  await card.getByRole('button', { name: 'Edit' }).click();
+  await card.getByRole('textbox', { name: 'Step 2' }).fill('Keep the plate height');
+  await card.getByRole('spinbutton', { name: 'Maximum in mm for thick' }).fill('5.2');
+  await card.getByRole('button', { name: 'Remove check fits' }).click();
+  await expect(card.getByRole('button', { name: 'Remove check thick' })).toBeDisabled();
+  await card.getByRole('button', { name: 'Approve and build' }).click();
+
+  await expect(messages(page).nth(2)).toContainText('Edited and approved the plan.');
+  const [approved] = await sent(page, 'chat_approve');
+  expect(approved).toEqual({
+    plan: 2,
+    edited: {
+      summary: 'A thicker base plate',
+      steps: ['Make the base 5 mm thick', 'Keep the plate height'],
+      assertions: [{ id: 'thick', kind: 'size', part: 'motor_mount', axis: 'Z', min_mm: 4.9, max_mm: 5.2 }],
+    },
+  });
+  // Verify sends the failed check back to the model; the second round holds.
+  await expect(messages(page).nth(4)).toContainText('The app checked the build: 0 of 1 hold.');
+  await expect(card).toContainText('Waits for your decision');
+  await expect(messages(page).nth(6)).toContainText('The app checked the build: 1 of 1 hold.');
+  await expect(card).toContainText('Verified by the app, not the assistant: 1 of 1 hold');
+  await expect(card).toContainText('The app checked the build 2 times.');
+  await expect(card).toContainText('You edited this plan before approving it.');
+  await expect(checks).toHaveText([/Holds\s*motor_mount: size along Z, 4.9 to 5.2 mm/]);
+  // The change waits: the composer is locked until the user decides.
+  await expect(box(page)).toBeDisabled();
+  await expect(assistant(page)).toContainText('Locked while the assistant\'s change waits.');
+
+  await card.getByRole('button', { name: 'Accept' }).click();
+  await expect(card).toContainText('Accepted');
+  await expect(box(page)).toBeEnabled();
+  expect(await sent(page, 'chat_accept')).toEqual([{ label: 'Assistant: A thicker base plate' }]);
+  await page.getByRole('tab', { name: 'History' }).click();
+  await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem').first()).toHaveText(
+    'Assistant: A thicker base plate',
+  );
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('a plan is approved from the palette, and a rejected build keeps nothing (F-204, F-205, NF-20)', async ({
+  page,
+}) => {
+  await open(page);
+  await openGearbox(page);
+  await page.evaluate(
+    (replies) => {
+      for (const reply of replies) window.__acwMockCore?.scriptReply(reply);
+    },
+    [PROPOSING, BUILDING, { pieces: ['Built.'] }],
+  );
+  await box(page).fill('Make the base thicker.');
+  await box(page).press('Enter');
+  const card = messages(page).nth(1).getByRole('region', { name: 'Plan from the assistant' });
+  await expect(card).toContainText('Waits for your approval');
+  await box(page).focus();
+  await page.keyboard.press('Control+K');
+  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('Approve and build');
+  await page.keyboard.press('Enter');
+  await expect(card).toContainText('Waits for your decision');
+  // Checks this version cannot make are not counted as held: the work is not done.
+  await expect(card).toContainText('Verified by the app, not the assistant: 1 of 2 hold');
+  await expect(card.getByRole('list', { name: 'Done when' }).getByRole('listitem').nth(1)).toContainText(
+    'Not checked in this version',
+  );
+  await expect(card).not.toContainText('You edited this plan');
+
+  // The composer offers the decision too, so it is in view after a long build.
+  const decision = assistant(page).getByRole('group', { name: "The assistant's change" });
+  await expect(decision).toContainText("Locked while the assistant's change waits.");
+  await decision.getByRole('button', { name: 'Reject' }).click();
+  await expect(card).toContainText('Rejected');
+  await expect(decision).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Accept' })).toHaveCount(0);
+  await page.getByRole('tab', { name: 'History' }).click();
+  await expect(page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem')).toHaveText([
+    'Set plate_h',
+    'Set base_t',
+  ]);
+  // A new message sets nothing aside: the rejected card keeps its state.
+  await box(page).fill('Why?');
+  await box(page).press('Enter');
+  await expect(messages(page)).toHaveCount(7);
+  await expect(card).toContainText('Rejected');
+});
+
+test('a message instead of the approval sets the plan aside', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  await page.evaluate((reply) => window.__acwMockCore?.scriptReply(reply), PROPOSING);
+  await box(page).fill('Make the base thicker.');
+  await box(page).press('Enter');
+  const card = messages(page).nth(1).getByRole('region', { name: 'Plan from the assistant' });
+  await expect(card.getByRole('button', { name: 'Approve and build' })).toBeVisible();
+  await box(page).fill('Make it 6 mm instead.');
+  await box(page).press('Enter');
+  await expect(card).toContainText('Set aside');
+  await expect(card.getByRole('button', { name: 'Approve and build' })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Edit' })).toHaveCount(0);
+});
+
 test('the selection and the attached images go with the message', async ({ page }) => {
   await open(page);
   await openGearbox(page);

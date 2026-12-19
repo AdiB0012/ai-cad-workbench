@@ -29,6 +29,7 @@ pub mod sketch;
 pub mod spec;
 pub mod tools;
 pub mod types;
+pub mod verify;
 
 pub use command::{CommandPath, Diverged, ReplayPolicy, Request, Sinks};
 pub use core_executor::CoreExecutor;

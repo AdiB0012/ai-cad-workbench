@@ -849,3 +849,104 @@ fn an_agent_turn_models_a_part_with_every_modeling_tool() {
     assert_eq!(graph["features"].as_array().unwrap().len(), 11);
     assert_eq!(graph["bodies"], json!(["main"]));
 }
+
+/// ACW-37: Verify measures a plan on the staged build with the real
+/// kernel: a plate's thickness, the diameter of holes cut from circles and
+/// a distance between two faces, all named before the plate existed
+/// (F-204, AD-18).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn verify_measures_a_plan_on_the_staged_build_with_the_kernel() {
+    use acw_agent::{Depth, PlanInput, Status};
+    use acw_tools::{Context, Phase};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("fifty", scratch.path());
+    let plan: PlanInput = serde_json::from_value(json!({
+        "steps": ["A plate 30 x 20 mm, 4 mm thick", "Two 3.4 mm holes through it"],
+        "assertions": [
+            { "id": "thick", "kind": "size", "part": "plate", "axis": "Z",
+              "min_mm": 3.99, "max_mm": 4.01 },
+            { "id": "holes", "kind": "hole", "part": "plate", "feature": "holes",
+              "hole_kind": "plain", "min_mm": 3.3, "max_mm": 3.5 },
+            { "id": "floor", "kind": "clearance", "part": "plate", "ref": "base.end",
+              "to": "base.start", "min_mm": 3.99, "max_mm": 4.01 },
+            { "id": "narrow", "kind": "hole", "part": "plate", "feature": "holes",
+              "point": "b", "max_mm": 3.0 }
+        ]
+    }))
+    .unwrap();
+
+    let agent = Context::agent(Phase::Act);
+    let mut log = MemoryLog::default();
+    let revision = path.transactions().revision();
+    path.begin(&agent, revision, "2026-12-19T10:00:00Z", &mut log)
+        .unwrap();
+    let line = |e: &str, a: [f64; 2], b: [f64; 2]| json!({ "id": e, "line": { "from_mm": a, "to_mm": b } });
+    let calls = [
+        ("create_part", json!({ "part": "plate" })),
+        (
+            "add_sketch",
+            json!({ "part": "plate", "id": "outline", "intent": "The outline", "on": { "plane": "XY" },
+                "entities": [
+                    line("e_front", [0.0, 0.0], [30.0, 0.0]),
+                    line("e_right", [30.0, 0.0], [30.0, 20.0]),
+                    line("e_back", [30.0, 20.0], [0.0, 20.0]),
+                    line("e_left", [0.0, 20.0], [0.0, 0.0]),
+                ] }),
+        ),
+        (
+            "add_extrude",
+            json!({ "part": "plate", "id": "base", "intent": "The plate", "profile": "outline",
+                "distance_mm": 4, "operation": "new" }),
+        ),
+        (
+            "add_sketch",
+            json!({ "part": "plate", "id": "circles", "intent": "The holes", "on": { "face": "base.end" },
+                "entities": [
+                    { "id": "a", "circle": { "centre_mm": [8, 10], "d_mm": 3.4 } },
+                    { "id": "b", "circle": { "centre_mm": [22, 10], "d_mm": 3.4 } },
+                ] }),
+        ),
+        (
+            "add_extrude",
+            json!({ "part": "plate", "id": "holes", "intent": "Two holes", "profile": "circles",
+                "distance_mm": 4, "operation": "cut", "direction": "reverse" }),
+        ),
+    ];
+    for (tool, input) in calls {
+        let request = Request {
+            tool,
+            input: &input,
+            confirmation: None,
+            at: "2026-12-19T10:00:00Z",
+        };
+        let done = path.call(&agent, request, &mut log);
+        assert!(done.ok, "{tool}: {done:?}");
+    }
+
+    let verdict = path.verify(&plan, Depth::Full, None);
+    let statuses: Vec<(&str, Status)> = verdict
+        .checks
+        .iter()
+        .map(|c| (c.id.as_str(), c.status))
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            ("thick", Status::Passed),
+            ("holes", Status::Passed),
+            ("floor", Status::Passed),
+            ("narrow", Status::Failed),
+        ],
+        "{verdict:?}"
+    );
+    let measured = |n: usize| verdict.checks[n].measured_mm.unwrap();
+    assert!((measured(0) - 4.0).abs() < 1e-6);
+    assert!((measured(1) - 3.4).abs() < 1e-6);
+    assert!((measured(2) - 4.0).abs() < 1e-6);
+    assert_eq!(
+        verdict.checks[3].detail.as_deref(),
+        Some("the diameter of holes.side[b] is 3.4 mm; the plan wants at most 3 mm")
+    );
+}

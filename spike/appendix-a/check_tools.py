@@ -83,6 +83,10 @@ FIT_FIELD = re.compile(r"(^|_)(d|diameter|depth|bore_d|hole_d)_mm$")
 # Sizes that must be greater than zero.
 SIZE_FIELD = re.compile(r"^(radius|thickness|distance|distance2|spacing|diameter|depth|d)_mm$")
 REFERENCE_DEFS = {"face_ref", "face_name", "edge_pair", "named_edge_ref"}
+# Tools whose names resolve later, not when they are called: a plan names
+# faces its steps will make, and Verify resolves them after the build
+# (section 2.8, F-204).
+LATER_REFERENCES = {"submit_plan"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
 FULL_COUNT = 26
@@ -183,6 +187,7 @@ def full(t: dict[str, Any], defs: dict[str, Any]) -> list[str]:
         p.append(f"{n}: unknown error codes {sorted(errors - ERRORS)}")
     if (
         reachable(t["input"], defs) & REFERENCE_DEFS
+        and n not in LATER_REFERENCES
         and not {"REF_NOT_FOUND", "REF_AMBIGUOUS"} <= errors
     ):
         p.append(f"{n}: takes face references but cannot fail with REF_NOT_FOUND/REF_AMBIGUOUS")

@@ -534,3 +534,169 @@ fn without_a_model_or_a_message_nothing_is_sent() {
         .unwrap_err();
     assert_eq!(err["code"], "no_image");
 }
+
+/// A step of the build that needs no geometry worker.
+fn base() -> Value {
+    json!({ "name": "base_t", "value": "3 mm", "intent": "The base plate" })
+}
+
+/// Sends a request whose reply submits the model's plan; answers the chat
+/// slice with the plan card waiting.
+fn planned(s: &Session) -> Value {
+    s.invoke("chat_send", json!({ "text": "Make a motor mount." }))
+        .unwrap();
+    s.next_chat();
+    let planned = s.next_chat();
+    assert_eq!(planned["waiting"], "approval");
+    planned
+}
+
+/// ACW-37, "Done when": the plan is a card the user approves or edits;
+/// the build is measured by the core, and its change waits for the user's
+/// Accept, which commits it as one undo step (F-204, F-205, AD-18).
+#[test]
+fn an_approved_plan_is_built_measured_and_accepted_as_one_step() {
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [
+            Script::reply(&["Here is the plan."]).calling("submit_plan", plan()),
+            Script::reply(&["Building."]).calling("set_parameter", base()),
+            Script::reply(&["Built."]),
+        ],
+    ));
+    let s = session(Some(Arc::clone(&model)));
+    let planned = planned(&s);
+    let card = &planned["plans"][0];
+    let reply = planned["messages"][1]["id"].clone();
+    assert_eq!(card["reply"], reply);
+    assert_eq!(card["state"], "proposed");
+    assert_eq!(card["proposed"]["summary"], "A motor mount");
+    assert!(card["approved"].is_null());
+
+    // An edit must pass submit_plan's rules, or nothing starts.
+    let mut edited = plan();
+    edited["assertions"] = json!([]);
+    let err = s
+        .invoke("chat_approve", json!({ "plan": reply, "edited": edited }))
+        .unwrap_err();
+    assert_eq!(err["code"], "plan_invalid");
+    let err = s
+        .invoke("chat_approve", json!({ "plan": 999, "edited": null }))
+        .unwrap_err();
+    assert_eq!(err["code"], "no_plan");
+
+    let mut edited = plan();
+    edited["summary"] = json!("A motor mount, 3 mm base");
+    s.invoke("chat_approve", json!({ "plan": reply, "edited": edited }))
+        .unwrap();
+    let started = s.next_chat();
+    assert_eq!(started["plans"][0]["state"], "building");
+    assert_eq!(
+        started["plans"][0]["approved"]["summary"],
+        "A motor mount, 3 mm base"
+    );
+    assert_eq!(started["messages"][2]["approval"]["edited"], true);
+    s.next_chat();
+    let built = s.next_chat();
+    assert!(built["turn"].is_null());
+    assert_eq!(built["waiting"], "review");
+    let card = &built["plans"][0];
+    assert_eq!(card["state"], "review");
+    assert_eq!(card["rounds"], 1);
+    assert_eq!(card["ended"], built["messages"][4]["id"]);
+    assert_eq!(card["verdict"]["checks"][0]["id"], "fits");
+    assert_eq!(card["verdict"]["checks"][0]["status"], "unchecked");
+    assert_eq!(built["messages"][4]["verdict"], card["verdict"]);
+
+    // Act offers the propose tools, and neither asks nor plans again.
+    let requests = model.requests();
+    for act in &requests[1..] {
+        assert!(tools(act).contains(&"set_parameter"));
+        assert!(!tools(act).contains(&"submit_plan"));
+        assert!(!tools(act).contains(&"ask_questions"));
+    }
+
+    // The change holds the workspace: no message and no hand edit until
+    // the user decides, and the viewport still shows the saved model.
+    let err = s
+        .invoke("chat_send", json!({ "text": "And now?" }))
+        .unwrap_err();
+    assert_eq!(err["code"], "review_waiting");
+    let snapshot = s.invoke("project_snapshot", json!({})).unwrap();
+    assert_eq!(snapshot["slices"]["parameters"], json!([]));
+    let based_on = snapshot["slices"]["project"]["revision"].clone();
+    let edit =
+        json!({ "tool": "set_parameter", "input": base(), "label": "Base", "based_on": based_on });
+    let waited = s.invoke("edit_call", edit).unwrap();
+    assert_eq!(waited["result"]["ok"], false, "{waited}");
+
+    s.invoke(
+        "chat_accept",
+        json!({ "label": "Assistant: A motor mount" }),
+    )
+    .unwrap();
+    let accepted = s.next_patch();
+    assert_eq!(accepted["set"]["chat"]["plans"][0]["state"], "accepted");
+    assert!(accepted["set"]["chat"]["waiting"].is_null());
+    let snapshot = s.invoke("project_snapshot", json!({})).unwrap();
+    assert_eq!(snapshot["slices"]["parameters"][0]["name"], "base_t");
+    assert_eq!(
+        snapshot["slices"]["history"]["undo"],
+        json!(["Assistant: A motor mount"])
+    );
+    let err = s.invoke("chat_reject", json!({})).unwrap_err();
+    assert_eq!(err["code"], "no_review");
+}
+
+/// ACW-37: a rejected build keeps nothing, and the next message starts
+/// afresh in Clarify (F-204, F-205).
+#[test]
+fn a_rejected_build_keeps_nothing() {
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [
+            Script::reply(&["Here is the plan."]).calling("submit_plan", plan()),
+            Script::reply(&[]).calling("set_parameter", base()),
+            Script::reply(&["Built."]),
+            Script::reply(&["Fine."]),
+        ],
+    ));
+    let s = session(Some(Arc::clone(&model)));
+    let planned = planned(&s);
+    let reply = planned["messages"][1]["id"].clone();
+    s.invoke("chat_approve", json!({ "plan": reply })).unwrap();
+    s.next_chat();
+    s.next_chat();
+    assert_eq!(s.next_chat()["waiting"], "review");
+
+    s.invoke("chat_reject", json!({})).unwrap();
+    let rejected = s.next_patch();
+    assert_eq!(rejected["set"]["chat"]["plans"][0]["state"], "rejected");
+    let snapshot = s.invoke("project_snapshot", json!({})).unwrap();
+    assert_eq!(snapshot["slices"]["parameters"], json!([]));
+    assert_eq!(snapshot["slices"]["history"]["undo"], json!([]));
+
+    s.invoke("chat_send", json!({ "text": "Why?" })).unwrap();
+    s.next_chat();
+    assert_eq!(s.next_chat()["messages"][6]["text"], "Fine.");
+    let asked = model.requests();
+    let last = asked.last().unwrap();
+    assert!(
+        tools(last).contains(&"submit_plan"),
+        "a new message plans anew"
+    );
+    let said: Vec<String> = last
+        .messages
+        .iter()
+        .flat_map(|m| &m.parts)
+        .filter_map(|p| match p {
+            acw_gateway::Part::Text(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        said.iter()
+            .any(|t| t.contains("The user rejected the change")),
+        "{said:?}"
+    );
+}
