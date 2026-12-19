@@ -226,9 +226,9 @@ fn one_conversation_goes_on_with_another_model() {
         first["models"],
         json!({
             "provider": null,
-            "anthropic": { "model": "claude-opus-5-5" },
+            "anthropic": { "model": "claude-sonnet-5-5" },
             "claude_code": {
-                "model": "claude-opus-5-5",
+                "model": "claude-sonnet-5-5",
                 "looked": true,
                 "found": false,
                 "version": null,
@@ -242,8 +242,8 @@ fn one_conversation_goes_on_with_another_model() {
                 "found": [],
             },
             "claude_models": [
-                { "id": "claude-opus-5-5", "label": "Opus 5.5" },
                 { "id": "claude-sonnet-5-5", "label": "Sonnet 5.5" },
+                { "id": "claude-opus-5-5", "label": "Opus 5.5" },
                 { "id": "claude-haiku-5-5", "label": "Haiku 5.5" },
                 { "id": "claude-fable-5-2", "label": "Fable 5.2" },
             ],
@@ -283,10 +283,10 @@ fn one_conversation_goes_on_with_another_model() {
         .unwrap();
     run.invoke(
         "model_set",
-        json!({ "provider": "anthropic", "model": "claude-sonnet-5-5", "base_url": null }),
+        json!({ "provider": "anthropic", "model": "claude-opus-5-5", "base_url": null }),
     )
     .unwrap();
-    assert_eq!(run.slices()["chat"]["model"], "claude-sonnet-5-5");
+    assert_eq!(run.slices()["chat"]["model"], "claude-opus-5-5");
     let failed = run.ask("And the bracket?");
     assert_eq!(failed["state"], "failed");
     assert_eq!(failed["error"]["code"], "model_unreachable");
@@ -334,7 +334,7 @@ fn one_conversation_goes_on_with_another_model() {
 
     let slices = run.slices();
     assert_eq!(slices["models"]["provider"], "openai_compatible");
-    assert_eq!(slices["models"]["anthropic"]["model"], "claude-sonnet-5-5");
+    assert_eq!(slices["models"]["anthropic"]["model"], "claude-opus-5-5");
     let log: Vec<(String, String, bool)> = slices["privacy"]["connections"]
         .as_array()
         .unwrap()
@@ -601,16 +601,13 @@ fn claude_on_the_plan_needs_claude_code_on_this_computer() {
     // settings say why.
     run.invoke(
         "model_set",
-        json!({ "provider": "claude_code", "model": "claude-sonnet-5-5", "base_url": null }),
+        json!({ "provider": "claude_code", "model": "claude-opus-5-5", "base_url": null }),
     )
     .unwrap();
     let slices = run.slices();
     assert_eq!(slices["chat"]["model"], Value::Null);
     assert_eq!(slices["models"]["provider"], "claude_code");
-    assert_eq!(
-        slices["models"]["claude_code"]["model"],
-        "claude-sonnet-5-5"
-    );
+    assert_eq!(slices["models"]["claude_code"]["model"], "claude-opus-5-5");
     assert_eq!(slices["models"]["error"]["code"], "model_setup");
     assert!(
         slices["models"]["error"]["detail"]
@@ -624,7 +621,7 @@ fn claude_on_the_plan_needs_claude_code_on_this_computer() {
     // Where it is found at the next start, the pick connects.
     let run = start_with(&settings, Some(dir.path().join("bin").join("claude")));
     let slices = run.slices();
-    assert_eq!(slices["chat"]["model"], "claude-sonnet-5-5");
+    assert_eq!(slices["chat"]["model"], "claude-opus-5-5");
     assert_eq!(slices["models"]["claude_code"]["found"], true);
     assert_eq!(slices["models"]["error"], Value::Null);
     let file = std::fs::read_to_string(settings.join("settings.json")).unwrap();
@@ -713,7 +710,7 @@ fn checking_again_finds_claude_code_once_it_is_installed() {
     let run = start(&dir.path().join("config"));
     run.invoke(
         "model_set",
-        json!({ "provider": "claude_code", "model": "claude-sonnet-5-5", "base_url": null }),
+        json!({ "provider": "claude_code", "model": "claude-opus-5-5", "base_url": null }),
     )
     .unwrap();
     assert_eq!(run.slices()["models"]["claude_code"]["looked"], true);
@@ -731,7 +728,7 @@ fn checking_again_finds_claude_code_once_it_is_installed() {
         claude_code["signed_in"], false,
         "a signed-out Claude Code ends with 1"
     );
-    assert_eq!(slices["chat"]["model"], "claude-sonnet-5-5", "it connects");
+    assert_eq!(slices["chat"]["model"], "claude-opus-5-5", "it connects");
     assert_eq!(slices["models"]["error"], Value::Null);
 }
 

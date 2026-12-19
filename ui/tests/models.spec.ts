@@ -78,24 +78,27 @@ test("the model menu switches to Claude on the plan, then to a local model, and 
   expect(menuBox!.y + menuBox!.height).toBeLessThanOrEqual(buttonBox!.y);
   expect(menuBox!.height).toBeLessThan(320);
   const plan = models(page, "Claude plan");
+  // Sonnet comes first: it is the default.
   await expect(plan.getByRole("menuitemradio")).toHaveText([
-    /Opus 5\.5\s*1/,
-    /Sonnet 5\.5\s*2/,
+    /Sonnet 5\.5\s*1/,
+    /Opus 5\.5\s*2/,
     /Haiku 5\.5\s*3/,
     /Fable 5\.2\s*4/,
   ]);
   await expect.poll(() => calls(page, "claude_code_check")).toHaveLength(1);
-  await expect(item(page, "Claude API")).toHaveText(/Claude API\s*Opus 5\.5/);
+  await expect(item(page, "Claude API")).toHaveText(
+    /Claude API\s*Sonnet 5\.5/,
+  );
   await expect(item(page, "Local")).toBeVisible();
-  await plan.getByRole("menuitemradio", { name: "Sonnet 5.5" }).click();
+  await plan.getByRole("menuitemradio", { name: "Opus 5.5" }).click();
   await expect(menu(page)).toBeHidden();
-  await expect(trigger(page)).toHaveText(/Sonnet 5\.5\s*Claude plan/);
+  await expect(trigger(page)).toHaveText(/Opus 5\.5\s*Claude plan/);
   await expect(trigger(page)).toBeFocused();
 
   // Another source's models are in its submenu, asked for when it opens.
   await trigger(page).click();
   await expect(
-    plan.getByRole("menuitemradio", { name: "Sonnet 5.5" }),
+    plan.getByRole("menuitemradio", { name: "Opus 5.5" }),
   ).toHaveAttribute("aria-checked", "true");
   await item(page, "Local").hover();
   const local = submenu(page, "Local");
@@ -113,7 +116,7 @@ test("the model menu switches to Claude on the plan, then to a local model, and 
   await expect(menu(page)).toBeHidden();
   await expect(trigger(page)).toHaveText(/qwen3-vl:8b\s*Local/);
   expect(await calls(page, "model_set")).toEqual([
-    { provider: "claude_code", model: "claude-sonnet-5-5", base_url: null },
+    { provider: "claude_code", model: "claude-opus-5-5", base_url: null },
     {
       provider: "openai_compatible",
       model: "qwen3-vl:8b",
@@ -130,7 +133,7 @@ test("the model menu switches to Claude on the plan, then to a local model, and 
     models(page, "Local").getByRole("menuitemradio", { name: "qwen3-vl:8b" }),
   ).toHaveAttribute("aria-checked", "true");
   await expect(item(page, "Claude plan")).toHaveText(
-    /Claude plan\s*Sonnet 5\.5/,
+    /Claude plan\s*Opus 5\.5/,
   );
   await page.keyboard.press("Escape");
 
@@ -173,7 +176,7 @@ test("the menu works from the keyboard and the palette", async ({ page }) => {
   await page.keyboard.press("ArrowRight");
   const api = submenu(page, "Claude API");
   await expect(
-    api.getByRole("menuitemradio", { name: "Opus 5.5" }),
+    api.getByRole("menuitemradio", { name: "Sonnet 5.5" }),
   ).toBeFocused();
   await page.keyboard.press("ArrowLeft");
   await expect(api).toBeHidden();
@@ -181,12 +184,12 @@ test("the menu works from the keyboard and the palette", async ({ page }) => {
   // A digit picks one of the plan's models.
   await page.keyboard.press("1");
   await expect(menu(page)).toBeHidden();
-  await expect(trigger(page)).toHaveText(/Opus 5\.5\s*Claude plan/);
+  await expect(trigger(page)).toHaveText(/Sonnet 5\.5\s*Claude plan/);
 
   // Up wraps around to the end of the menu.
   await trigger(page).click();
   await expect(
-    plan.getByRole("menuitemradio", { name: "Opus 5.5" }),
+    plan.getByRole("menuitemradio", { name: "Sonnet 5.5" }),
   ).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(item(page, "Model settings…")).toBeFocused();
@@ -373,19 +376,19 @@ test("each way to a model is set up in its own card", async ({ page }) => {
 
   const api = await card(page, "Claude with an API key");
   await expect(api.getByRole("combobox", { name: "Model" })).toHaveValue(
-    "claude-opus-5-5",
+    "claude-sonnet-5-5",
   );
-  await api.getByRole("combobox", { name: "Model" }).fill("claude-sonnet-5-5");
+  await api.getByRole("combobox", { name: "Model" }).fill("claude-opus-5-5");
   await api.getByRole("button", { name: "Use" }).click();
   await expect(settings(page).getByTestId("model-in-use")).toHaveText(
-    "In use: Sonnet 5.5 (Claude API)",
+    "In use: Opus 5.5 (Claude API)",
   );
 
   const plan = await card(page, "Claude with your plan");
   await expect(plan).toContainText("Claude Code 2.1.353 is signed in.");
   await plan.getByRole("button", { name: "Use" }).click();
   await expect(settings(page).getByTestId("model-in-use")).toHaveText(
-    "In use: Opus 5.5 (Claude plan)",
+    "In use: Sonnet 5.5 (Claude plan)",
   );
   expect(await calls(page, "model_set")).toEqual([
     {
@@ -393,11 +396,11 @@ test("each way to a model is set up in its own card", async ({ page }) => {
       model: "qwen3:8b",
       base_url: "http://localhost:11434/v1",
     },
-    { provider: "anthropic", model: "claude-sonnet-5-5", base_url: null },
-    { provider: "claude_code", model: "claude-opus-5-5", base_url: null },
+    { provider: "anthropic", model: "claude-opus-5-5", base_url: null },
+    { provider: "claude_code", model: "claude-sonnet-5-5", base_url: null },
   ]);
   await page.keyboard.press("Escape");
-  await expect(trigger(page)).toHaveText(/Opus 5\.5\s*Claude plan/);
+  await expect(trigger(page)).toHaveText(/Sonnet 5\.5\s*Claude plan/);
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
 });
