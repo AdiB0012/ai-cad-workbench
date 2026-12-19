@@ -508,6 +508,9 @@ test('a tool that needs the user waits in a card for Allow, and Stop still ends 
   await expect(messages(page).nth(1).locator('.call')).toContainText('done');
   await expect(messages(page).nth(2)).toContainText('Exported.');
   await expect(box(page)).toBeEnabled();
+  // The box takes text while a reply streams, but Enter sends only once
+  // the turn has ended.
+  await expect(messages(page).nth(2)).toHaveAttribute('data-state', 'done');
 
   // Stopped while it waits: the call does not run.
   await page.evaluate(
