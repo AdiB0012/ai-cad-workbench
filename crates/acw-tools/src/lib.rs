@@ -13,9 +13,11 @@
 //! contract"; the catalogue is Appendix A (`docs/appendix-a-tools.md`).
 
 pub mod add;
+pub mod alias;
 pub mod catalogue;
 pub mod command;
 pub mod core_executor;
+pub mod delete;
 pub mod edit;
 pub mod envelope;
 pub mod error;

@@ -265,8 +265,10 @@ fn plan_and_clarify_offer_only_read_tools() {
     ];
     assert_eq!(ids(&Context::agent(Phase::Plan)), read);
     assert_eq!(ids(&Context::agent(Phase::Clarify)), read);
-    // Act adds the propose and io tools: all 20.
-    assert_eq!(ids(&Context::agent(Phase::Act)).len(), 20);
+    // Act adds the propose and io tools: every tool of the catalogue.
+    let all = registry.entries().count();
+    assert_eq!(all, 26);
+    assert_eq!(ids(&Context::agent(Phase::Act)).len(), all);
     let err = error_of(registry.check(&Context::agent(Phase::Plan), "add_extrude", &extrude()));
     assert_eq!(err.code, ErrorCode::Denied);
     assert_eq!(err.tool.as_deref(), Some("add_extrude@1"));
@@ -279,7 +281,7 @@ fn plan_and_clarify_offer_only_read_tools() {
         read_outside_text: false,
     };
     assert_eq!(ids(&no_phase), read);
-    assert_eq!(ids(&Context::mcp_client()).len(), 20);
+    assert_eq!(ids(&Context::mcp_client()).len(), all);
 }
 
 /// A change from a tool that does not propose is dropped, and measurements
