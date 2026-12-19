@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use acw_gateway::claude_code::{self, ClaudeCode};
-use acw_gateway::{GatewayError, Part, Provider, Reply, Stop, Usage};
+use acw_gateway::{GatewayError, Part, Piece, Provider, Reply, Stop, Usage};
 use acw_net::Net;
 use serde_json::Value;
 
@@ -24,6 +24,8 @@ const FAKE: &str = env!("CARGO_BIN_EXE_acw-fake-claude-code");
 struct Outcome {
     text: String,
     pieces: usize,
+    /// The sink heard that the model thinks.
+    thought: bool,
     result: Result<Reply, GatewayError>,
 }
 
@@ -143,14 +145,19 @@ async fn ask(provider: &dyn Provider, max_tokens: u32) -> Outcome {
     let request = common::conversation(true, max_tokens);
     let mut text = String::new();
     let mut pieces = 0;
-    let mut sink = |piece: &str| {
-        text.push_str(piece);
-        pieces += 1;
+    let mut thought = false;
+    let mut sink = |piece: Piece| match piece {
+        Piece::Text(piece) => {
+            text.push_str(piece);
+            pieces += 1;
+        }
+        Piece::Thinking => thought = true,
     };
     let result = provider.chat(&request, &mut sink).await;
     Outcome {
         text,
         pieces,
+        thought,
         result,
     }
 }
@@ -170,8 +177,11 @@ async fn a_reply_streams_from_claude_code_on_the_user_s_plan() {
                 output_tokens: 7
             },
             content: vec![Part::Text("Hello from the fake".into())],
+            // The recording thinks before it answers.
+            thought: true,
         })
     );
+    assert!(outcome.thought, "the window heard that the model thinks");
     assert_eq!(
         outcome.text, "Hello from the fake",
         "thinking is not the reply"
@@ -328,7 +338,7 @@ async fn a_silent_program_times_out_and_a_dropped_reply_stops_it() {
     // The stop button drops the reply: the call ends at once (F-309).
     let adapter = setup.adapter(&net, Some(&half), Some("hang"));
     let request = common::conversation(false, 10);
-    let mut sink = |_: &str| {};
+    let mut sink = |_: Piece| {};
     let started = Instant::now();
     let dropped = tokio::time::timeout(
         Duration::from_millis(1500),
@@ -444,7 +454,7 @@ async fn a_line_that_comes_in_two_writes_is_read_whole() {
         .parts
         .push(Part::Text("x".repeat(1024 * 1024)));
     let mut text = String::new();
-    let mut sink = |piece: &str| text.push_str(piece);
+    let mut sink = |piece: Piece| text.push_str(piece.text());
     let reply = adapter.chat(&request, &mut sink).await;
     assert_eq!(reply.unwrap().stop, Stop::End);
     assert_eq!(text, "Hello from the fake");
@@ -518,7 +528,7 @@ async fn stopping_a_reply_stops_what_the_program_started() {
     let stop_pid = setup.dir.path().join("stop.pid");
     let stopped = adapter(&common::net(false), &stop_pid);
     let request = common::conversation(false, 10);
-    let mut sink = |_: &str| {};
+    let mut sink = |_: Piece| {};
     let dropped = tokio::time::timeout(
         Duration::from_millis(1500),
         stopped.chat(&request, &mut sink),

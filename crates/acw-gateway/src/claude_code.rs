@@ -23,6 +23,11 @@
 //! Claude Code reorders conversation lines it is given on standard input,
 //! so the conversation goes as one message: the earlier messages as a
 //! tagged transcript, with their images, then the new message.
+//!
+//! What the model can do comes from the app's list of Claude models; the
+//! adapter asks nothing, since asking would cost a reply. It calls no
+//! tools and keeps to no schema here, whatever the model could do, and it
+//! always streams (F-302).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -37,8 +42,11 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 
+use crate::capabilities::{Capabilities, Detection, Source};
 use crate::http::{self, clean};
-use crate::{Chat, ChatRequest, GatewayError, Part, Provider, Reply, Role, Sink, Stop, Usage};
+use crate::{
+    Chat, ChatRequest, Detect, GatewayError, Part, Piece, Provider, Reply, Role, Sink, Stop, Usage,
+};
 
 /// The provider's name, as the settings and the connection log name it.
 pub const PROVIDER: &str = "claude_code";
@@ -53,6 +61,35 @@ pub const PORT: u16 = 443;
 
 /// The program's name.
 pub const PROGRAM: &str = "claude";
+
+/// What this adapter decides, whatever the user sets: Claude Code's tools
+/// are off and the app's do not reach it (AD-22), so it calls no tools and
+/// keeps to no schema; it always streams.
+pub const FIXED: Capabilities = Capabilities {
+    tools: Some(false),
+    images: None,
+    structured_output: Some(false),
+    streaming: Some(true),
+    thinking: None,
+    context_tokens: None,
+    output_tokens: None,
+};
+
+/// What `model` can do through Claude Code (F-302): what the app's list of
+/// Claude models says of it, under what the adapter decides. Nothing is
+/// asked, so nothing can fail.
+pub fn detect(model: &str) -> Detection {
+    match crate::anthropic::known(model) {
+        Some(known) => Detection {
+            found: FIXED.or(known),
+            source: Some(Source::ClaudeList),
+        },
+        None => Detection {
+            found: FIXED,
+            source: None,
+        },
+    }
+}
 
 /// The most bytes one line of the program's output may have: the same
 /// limit as a line of a provider's event stream.
@@ -356,6 +393,11 @@ impl Provider for ClaudeCode {
 
     fn chat<'a>(&'a self, request: &'a ChatRequest, sink: &'a mut Sink<'_>) -> Chat<'a> {
         http::boxed(self.stream(request, sink))
+    }
+
+    fn capabilities(&self) -> Detect<'_> {
+        let detection = detect(&self.model);
+        Box::pin(async move { Ok(detection) })
     }
 }
 
@@ -701,6 +743,11 @@ struct Read {
     usage: Usage,
     /// The reply's text so far, as the sink got it.
     text: String,
+    /// The model reasoned: a thinking block came.
+    thought: bool,
+    /// The last piece was reasoning, so the window heard that the model
+    /// thinks.
+    thinking: bool,
     /// The kind of error an assistant frame named, such as
     /// `authentication_failed`.
     error: Option<String>,
@@ -718,6 +765,20 @@ impl Read {
             Some("stream_event") => {
                 let event = &frame["event"];
                 match event["type"].as_str() {
+                    Some("content_block_start")
+                        if matches!(
+                            event["content_block"]["type"].as_str(),
+                            Some("thinking" | "redacted_thinking")
+                        ) =>
+                    {
+                        // Its text, if any, is not the reply's; the window
+                        // hears that the model thinks.
+                        self.thought = true;
+                        if !self.thinking {
+                            self.thinking = true;
+                            sink(Piece::Thinking);
+                        }
+                    }
                     Some("content_block_delta") => {
                         let delta = &event["delta"];
                         // Thinking and anything added later are not the
@@ -726,7 +787,8 @@ impl Read {
                             && let Some(text) = delta["text"].as_str()
                             && !text.is_empty()
                         {
-                            sink(text);
+                            self.thinking = false;
+                            sink(Piece::Text(text));
                             self.text.push_str(text);
                         }
                     }
@@ -770,6 +832,7 @@ impl Read {
         Ok(Reply {
             stop,
             usage: self.usage,
+            thought: self.thought,
             content: if text.is_empty() {
                 Vec::new()
             } else {

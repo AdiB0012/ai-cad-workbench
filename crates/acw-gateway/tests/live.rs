@@ -34,8 +34,8 @@ use std::fs;
 use std::sync::Arc;
 
 use acw_gateway::{
-    Anthropic, ChatRequest, Keys, Message, OpenAiCompatible, Part, Provider, Role, Stop, ToolDef,
-    ToolResult, anthropic, openai,
+    Anthropic, ChatRequest, Keys, Message, OpenAiCompatible, Part, Piece, Provider, Role, Stop,
+    ToolDef, ToolResult, anthropic, openai,
 };
 use acw_net::{Header, Net};
 use common::{Ending, Replay};
@@ -52,7 +52,7 @@ fn needed(name: &str) -> String {
 /// Asks `provider`, and checks that it answered in words.
 async fn check(provider: &dyn Provider, request: &ChatRequest) -> acw_gateway::Reply {
     let mut text = String::new();
-    let mut sink = |piece: &str| text.push_str(piece);
+    let mut sink = |piece: Piece| text.push_str(piece.text());
     let reply = provider.chat(request, &mut sink).await;
     let reply = reply.unwrap_or_else(|err| panic!("{} failed: {err}", provider.model()));
     println!("{}: {text:?} {reply:?}", provider.model());
@@ -94,7 +94,7 @@ async fn record(
     let replay = Replay::start(200, recorded.into_bytes(), 7, Ending::Close).await;
     let provider = replayed(&replay.url());
     let mut said = String::new();
-    let mut sink = |piece: &str| said.push_str(piece);
+    let mut sink = |piece: Piece| said.push_str(piece.text());
     let reply = provider
         .chat(&common::conversation(true, 1024), &mut sink)
         .await
@@ -143,7 +143,7 @@ async fn tool_loop(provider: &dyn Provider) {
             }),
         }],
     };
-    let mut sink = |_: &str| {};
+    let mut sink = |_: Piece| {};
     let first = provider
         .chat(&request, &mut sink)
         .await

@@ -261,7 +261,11 @@ fn anthropic_takes_every_act_tool_live() {
         .build()
         .unwrap();
     let mut said = String::new();
-    let mut sink = |piece: &str| said.push_str(piece);
+    let mut sink = |piece: acw_gateway::Piece| {
+        if let acw_gateway::Piece::Text(text) = piece {
+            said.push_str(text);
+        }
+    };
     let reply = runtime.block_on(adapter.chat(&request, &mut sink));
     println!("{model}: {said:?} {reply:?}");
     reply.unwrap_or_else(|err| panic!("Act's tools were refused: {err}"));

@@ -1,5 +1,6 @@
 {
   "stop": "end",
+  "thought": true,
   "text": "pong",
   "usage": {
     "input_tokens": 88,

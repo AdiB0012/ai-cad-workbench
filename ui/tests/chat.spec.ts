@@ -476,6 +476,32 @@ test('a reply can be stopped, keeps what it said, and a failed one says why (F-3
   await expect(messages(page).nth(3)).toContainText('(429): rate limited');
 });
 
+test('a thinking model says so while it thinks, and a reply its thinking cut off says why (F-302)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await page.evaluate(() => window.__acwMockCore?.scriptReply({ pieces: [], thinking: true, end: 'hang' }));
+  await box(page).fill('How thick?');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'streaming');
+  await expect(messages(page).nth(1)).toContainText('Thinking…');
+  await assistant(page).getByRole('button', { name: 'Stop' }).click();
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'stopped');
+  await expect(messages(page).nth(1)).not.toContainText('Thinking…');
+
+  // The reasoning used the whole limit: no text, and the note says why.
+  // The model in use is not known to think, so it says what to set.
+  await page.evaluate(() => window.__acwMockCore?.scriptReply({ pieces: [], thinking: true, end: 'cut_off' }));
+  await box(page).fill('Why?');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(3)).toHaveAttribute('data-state', 'cut_off');
+  await expect(messages(page).nth(3)).toContainText(
+    "The model spent the reply's length limit on thinking and wrote no text.",
+  );
+  await expect(messages(page).nth(3)).toContainText('Set Thinking to Yes for this model');
+  await expect(messages(page).nth(3)).not.toContainText('The reply reached its length limit.');
+  expect(errors).toEqual([]);
+});
+
 test('without a model the box waits for one, and a new project starts a new conversation', async ({ page }) => {
   await open(page);
   await openGearbox(page);

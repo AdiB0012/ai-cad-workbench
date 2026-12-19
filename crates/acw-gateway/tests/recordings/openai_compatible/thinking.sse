@@ -1,0 +1,15 @@
+: Written from Ollama's OpenAI-compatible stream of a thinking model, such
+: as qwen3-vl:8b: the reasoning comes first, as `reasoning`, then the text.
+
+data: {"id":"chatcmpl-512","object":"chat.completion.chunk","created":1766088000,"model":"qwen3-vl:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning":"The user wants"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-512","object":"chat.completion.chunk","created":1766088000,"model":"qwen3-vl:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":"","reasoning":" one word."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-512","object":"chat.completion.chunk","created":1766088000,"model":"qwen3-vl:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":"pong"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-512","object":"chat.completion.chunk","created":1766088000,"model":"qwen3-vl:8b","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":"stop"}]}
+
+data: {"id":"chatcmpl-512","object":"chat.completion.chunk","created":1766088000,"model":"qwen3-vl:8b","system_fingerprint":"fp_ollama","choices":[],"usage":{"prompt_tokens":58,"completion_tokens":40,"total_tokens":98}}
+
+data: [DONE]
+

@@ -142,13 +142,17 @@ fn without_a_settings_folder_the_app_starts_in_local_only_mode() {
 fn switching_the_mode_keeps_the_rest_of_the_settings_file() {
     let dir = tempfile::TempDir::new().unwrap();
     let saved = json!({
-        "schema_version": 3,
+        "schema_version": 4,
         "local_only": true,
         "models": {
             "provider": "openai_compatible",
             "anthropic": { "model": "claude-haiku-5-5" },
             "claude_code": { "model": "claude-sonnet-5-5" },
-            "openai_compatible": { "base_url": "http://localhost:8000/v1", "model": "qwen3:8b" },
+            "openai_compatible": {
+                "base_url": "http://localhost:8000/v1",
+                "model": "qwen3:8b",
+                "capabilities": { "qwen3:8b": { "images": false } },
+            },
         },
     });
     std::fs::write(dir.path().join("settings.json"), saved.to_string()).unwrap();
