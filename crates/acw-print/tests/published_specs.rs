@@ -1,0 +1,133 @@
+//! The built-in profiles hold the values Bambu Lab publishes (F-801). Each
+//! expected value below was read from the source the profile cites, on
+//! the day the source records as checked. A change to a profile's numbers
+//! has to change this test too, which keeps the data and its sources in
+//! step.
+
+// Tests may unwrap (.claude/rules/rust.md); clippy's test exemption does not
+// reach the helper below, which is not itself a #[test] function.
+#![allow(clippy::unwrap_used)]
+
+use acw_print::{NozzleMaterial, PrinterProfile, builtin, builtin_profile};
+
+fn profile(id: &str) -> PrinterProfile {
+    builtin_profile(id).unwrap().unwrap()
+}
+
+#[test]
+fn both_p1_profiles_ship() {
+    let names: Vec<String> = builtin().unwrap().into_iter().map(|p| p.name).collect();
+    assert_eq!(names, ["Bambu Lab P1P", "Bambu Lab P1S"]);
+}
+
+#[test]
+fn the_build_volume_is_256_mm_on_each_axis() {
+    // Bambu Lab Wiki, "Print volume limitations": "the X1 series, P1
+    // series, and A1 all have a build volume of 256x256x256mm".
+    for id in ["bambu-lab-p1p", "bambu-lab-p1s"] {
+        let b = profile(id).build_volume;
+        assert_eq!((b.x_mm, b.y_mm, b.z_mm), (256.0, 256.0, 256.0), "{id}");
+    }
+}
+
+#[test]
+fn the_usable_volume_follows_bambu_studio_limits() {
+    // Same page: Bambu Studio's default printable height is 250 mm, and
+    // the filament cutter's stopper costs 18 x 28 mm in the front-left
+    // corner. Nothing else is held back from the plate.
+    for id in ["bambu-lab-p1p", "bambu-lab-p1s"] {
+        let u = profile(id).usable;
+        assert_eq!((u.x_mm, u.y_mm, u.height_mm), (256.0, 256.0, 250.0), "{id}");
+        assert_eq!(u.edge_margin_mm, 0.0, "{id}");
+        assert_eq!(u.exclusion_zones.len(), 1, "{id}");
+        let zone = &u.exclusion_zones[0];
+        assert_eq!(zone.name, "Filament cutter stopper");
+        assert_eq!(
+            (zone.x_min_mm, zone.y_min_mm, zone.x_max_mm, zone.y_max_mm),
+            (0.0, 0.0, 18.0, 28.0),
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn only_the_p1s_is_enclosed() {
+    // Bambu Lab Wiki, "Filament guide": the P1P is an open-frame printer,
+    // the P1S an enclosed one.
+    assert!(!profile("bambu-lab-p1p").enclosure.enclosed);
+    assert!(profile("bambu-lab-p1s").enclosure.enclosed);
+}
+
+#[test]
+fn nozzles_are_the_p1_series_hotends() {
+    // P1S Specifications: stainless steel, 0.4 mm included, 0.2 mm
+    // optional. P1P box: a stainless steel 0.4 mm hotend. Store, "Bambu
+    // Hotend - P1 Series": 0.2 mm stainless steel, and 0.4, 0.6 and 0.8 mm
+    // hardened steel.
+    use NozzleMaterial::{HardenedSteel, StainlessSteel};
+    for id in ["bambu-lab-p1p", "bambu-lab-p1s"] {
+        let p = profile(id);
+        let nozzles: Vec<(f64, NozzleMaterial, bool)> = p
+            .nozzles
+            .iter()
+            .map(|n| (n.diameter_mm, n.material, n.included))
+            .collect();
+        assert_eq!(
+            nozzles,
+            [
+                (0.4, StainlessSteel, true),
+                (0.2, StainlessSteel, false),
+                (0.4, HardenedSteel, false),
+                (0.6, HardenedSteel, false),
+                (0.8, HardenedSteel, false),
+            ],
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn plates_are_the_four_listed_and_supertack() {
+    // P1S Specifications, "Compatible Build Plate", with the Textured PEI
+    // Plate in the box of both printers; the SuperTack page lists the P1
+    // series as compatible.
+    for id in ["bambu-lab-p1p", "bambu-lab-p1s"] {
+        let p = profile(id);
+        let plates: Vec<(&str, bool)> = p
+            .plates
+            .iter()
+            .map(|plate| (plate.id.as_str(), plate.included))
+            .collect();
+        assert_eq!(
+            plates,
+            [
+                ("textured_pei", true),
+                ("cool", false),
+                ("engineering", false),
+                ("high_temperature", false),
+                ("cool_supertack", false),
+            ],
+            "{id}"
+        );
+    }
+}
+
+#[test]
+fn every_source_is_a_bambu_lab_page() {
+    // Owner decision on ACW-60: vendor data, each value with its source.
+    for p in builtin().unwrap() {
+        for (key, source) in &p.sources {
+            let host = source
+                .url
+                .trim_start_matches("https://")
+                .split('/')
+                .next()
+                .unwrap();
+            assert!(
+                host == "bambulab.com" || host.ends_with(".bambulab.com"),
+                "{}: source {key} is on {host}",
+                p.id
+            );
+        }
+    }
+}

@@ -1,0 +1,14 @@
+[package]
+name = "acw-print"
+description = "Manufacturing targets and printer profiles; the built-in Bambu Lab P1P and P1S profiles ship as data (docs/architecture.md, Rust core components)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"

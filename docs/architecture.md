@@ -4,7 +4,15 @@ Dec 19, 2026
 
 ## Document information
 
-**Version.** 0.33, draft. It implements Pflichtenheft version 0.8. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.34, draft. It implements Pflichtenheft version 0.8. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.34
+
+Version 0.34 adds the built-in printer profiles (ACW-60, F-801).
+
+| Area | Change |
+| --- | --- |
+| Checks and targets | The P1P and P1S profiles are TOML files in `acw-print`: build volume, usable area with its edge margin and exclusion zones, enclosure, nozzles and plates. Every group of values cites where the vendor published it, and a profile that cites nothing is refused. |
 
 ### Changes in version 0.33
 
@@ -811,6 +819,8 @@ The next step for a part is derived the same way, from its status, its open warn
 
 - Every part has a manufacturing target: printer, nozzle, plate, material and fit table, from the project default or a per-part override (F-800).
 - **Printer profiles:** the Bambu Lab P1P and P1S profiles ship as data. Profiles from OrcaSlicer and PrusaSlicer are imported from their profile files into the library database (F-500, F-801).
+  - The built-in profiles are TOML files in `crates/acw-print/data/printers/`, compiled into the app. Each holds the build volume, the usable area (printable area, edge margin, exclusion zones and printable height, as the vendor's slicer limits a stock printer), the enclosure, the nozzles and the plates, with the nozzle and plate that ship with the printer marked.
+  - Every group of values cites its sources: a title, an address and the day the values were last compared with it. A profile whose values cite nothing, or cite a source it does not list, is refused.
 - After each committed rebuild, `acw-checks` runs the live fit check against the usable volume (F-802) and the R1 printability checks: overhangs, minimum wall, smallest feature (F-504).
 - A failed rebuild blocks the commit; a check finding never does. It holds the part at Modeled and shows as a warning, so unfinished work can always be saved.
 - Check results are keyed by part hash and target, so an unchanged part is never checked twice. An AI turn runs the same checks on its staged revision before the preview, and the size check reads the bounding box that the rebuild returns, so an oversized part is flagged at once (F-802).
