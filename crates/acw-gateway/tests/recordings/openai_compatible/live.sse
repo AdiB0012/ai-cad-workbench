@@ -1,4 +1,5 @@
 : Recorded from qwen3-vl:8b-instruct by the live check (ACW_LIVE_RECORD=1).
+: Server: Ollama 0.40.24, the test conversation with its image.
 
 data: {"id":"chatcmpl-V6F6UAY7BLGEUL4ZJVLBMOZ54H","object":"chat.completion.chunk","created":1797685016,"model":"qwen3-vl:8b-instruct","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":"pong"},"finish_reason":null}]}
 

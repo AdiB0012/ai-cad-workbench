@@ -40,4 +40,7 @@ The repository is public (`.claude/rules/security.md`).
   `sk-`, `Bearer` and `x-api-key`.
 - No organisation or request IDs that tie it to an account. Replace them with
   made-up ones of the same shape.
+- No message ids and no thinking signatures. The recorder writes them as they
+  came: replace them with made-up ones, and say so in a comment line.
+- A comment line names the server, such as Ollama and its version.
 - No personal data in the conversation.
