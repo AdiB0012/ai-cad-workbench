@@ -200,11 +200,13 @@ test('settings show their six sections', async ({ page }) => {
 
   await sections.nth(1).click();
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText('AI providers');
-  // One card for each way to reach a model (F-300, F-313).
+  // One card for each way to reach a model (F-300, F-313), then the
+  // limits of each request (F-209).
   await expect(dialog.getByRole('heading', { level: 4 })).toHaveText([
     'Claude with your plan',
     'Claude with an API key',
     'Local model or other server',
+    'Limits per request',
   ]);
 
   await sections.nth(5).click();
