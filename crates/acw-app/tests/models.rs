@@ -79,6 +79,9 @@ fn start_with(settings: &Path, claude_code: Option<PathBuf>) -> Run {
 }
 
 impl Run {
+    /// The app's bench, for the tests that run a stand-in Claude Code,
+    /// which is a shell script and so needs Unix.
+    #[cfg(unix)]
     fn bench(&self) -> tauri::State<'_, Bench> {
         self._app.state::<Bench>()
     }
