@@ -131,8 +131,9 @@ pub fn load(folder: &Path) -> Loaded {
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
         // No file yet: the defaults. Windows also says "not found" when the
-        // folder is a file, so that case fails closed as on other systems.
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound && !folder.is_file() => {
+        // folder is inside a file, so that case fails closed as on other
+        // systems.
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound && !inside_a_file(folder) => {
             return Loaded {
                 settings: AppSettings::default(),
                 unreadable: None,
@@ -180,11 +181,11 @@ fn fail_closed(reason: String) -> Loaded {
 /// set aside before. Without a file there is nothing to move.
 pub fn set_aside(folder: &Path) -> Result<(), Failure> {
     let path = folder.join(FILE);
-    // Windows also says "not found" when the folder is a file. As in `load`,
-    // that case is not "no file": the move is tried and fails as on other
-    // systems.
+    // Windows also says "not found" when the folder is inside a file. As in
+    // `load`, that case is not "no file": the move is tried and fails as on
+    // other systems.
     if fs::symlink_metadata(&path).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
-        && !folder.is_file()
+        && !inside_a_file(folder)
     {
         return Ok(());
     }
@@ -194,6 +195,11 @@ pub fn set_aside(folder: &Path) -> Result<(), Failure> {
             format!("{} could not be set aside: {err}", path.display()),
         )
     })
+}
+
+/// Whether `folder` is a file, or lies below one.
+fn inside_a_file(folder: &Path) -> bool {
+    folder.ancestors().any(Path::is_file)
 }
 
 /// Writes `settings` to `folder`, through a temporary file.
@@ -231,6 +237,7 @@ mod tests {
         let blocked = dir.path().join("blocked");
         fs::write(&blocked, "not a folder").unwrap();
         assert_eq!(set_aside(&blocked).unwrap_err().code, "io");
+        assert_eq!(set_aside(&blocked.join("deeper")).unwrap_err().code, "io");
         assert_eq!(fs::read_to_string(&blocked).unwrap(), "not a folder");
         // A folder in the way of the set-aside name: the file stays put.
         let stuck = dir.path().join("stuck");
@@ -239,6 +246,7 @@ mod tests {
         fs::write(stuck.join(FILE), "not json").unwrap();
         assert_eq!(set_aside(&stuck).unwrap_err().code, "io");
         assert_eq!(fs::read_to_string(stuck.join(FILE)).unwrap(), "not json");
+        assert!(stuck.join(SET_ASIDE).join("kept").is_file());
     }
 
     #[test]
@@ -336,6 +344,15 @@ mod tests {
             let loaded = load(dir.path());
             assert!(loaded.settings.local_only, "{text}");
             assert!(loaded.unreadable.is_some(), "{text}");
+        }
+        // A file where the folder, or a folder above it, should be. Windows
+        // says "not found" here, and this must still fail closed.
+        let blocked = dir.path().join("blocked");
+        fs::write(&blocked, "not a folder").unwrap();
+        for folder in [blocked.clone(), blocked.join("deeper")] {
+            let loaded = load(&folder);
+            assert!(loaded.settings.local_only, "{}", folder.display());
+            assert!(loaded.unreadable.is_some(), "{}", folder.display());
         }
     }
 }
