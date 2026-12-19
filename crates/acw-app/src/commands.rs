@@ -409,9 +409,11 @@ impl Bench {
         }
         let waiting = bench.view_waiting();
         let revision = bench.revision();
-        let turn = bench.chat_turn();
+        // While the workbench is held: once it is let go, a reply that ends
+        // may start its turn's next reply, and a turn read before that
+        // would stop the new reply (F-309).
+        self.let_go_of_replies(bench.chat_turn());
         drop(bench);
-        self.let_go_of_replies(turn);
         if waiting {
             self.build_view(app);
         }
@@ -457,7 +459,7 @@ impl Bench {
     }
 
     /// Stops a streaming reply that is no longer the conversation's turn:
-    /// its project closed, or it ended.
+    /// its project closed, or it ended. Called while the workbench is held.
     fn let_go_of_replies(&self, turn: Option<u64>) {
         let mut reply = self.reply.lock().unwrap_or_else(PoisonError::into_inner);
         if reply.as_ref().is_some_and(|r| Some(r.turn) != turn)
