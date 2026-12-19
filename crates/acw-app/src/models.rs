@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use acw_gateway::claude_code::{self, Status};
+use acw_gateway::openai::ModelList;
 use acw_gateway::{Anthropic, ClaudeCode, GatewayError, Keys, OpenAiCompatible, Provider};
 use acw_net::{Keychain, Net};
 use serde::Serialize;
@@ -44,6 +45,9 @@ pub struct AnthropicView {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ClaudeCodeView {
     pub model: String,
+    /// Whether the app has looked for Claude Code yet. It looks off the
+    /// main thread at start (NF-05).
+    pub looked: bool,
     /// Whether Claude Code is on this computer.
     pub found: bool,
     /// The version it said when last asked.
@@ -62,15 +66,20 @@ pub struct OpenAiView {
     /// Whether the server is on this computer, so local-only mode lets
     /// the app reach it (F-304).
     pub local: bool,
-    /// The models a server offered when last asked.
-    pub found: Option<FoundView>,
+    /// The models the servers last asked offered, newest first, one entry
+    /// for each address.
+    pub found: Vec<FoundView>,
 }
 
 /// The models the server at `base_url` offered, or why it did not answer.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FoundView {
     pub base_url: String,
+    /// The first models by name, at most
+    /// [`MAX_MODELS`](acw_gateway::openai::MAX_MODELS).
     pub models: Vec<String>,
+    /// How many models the server offers in all.
+    pub total: usize,
     pub error: Option<Failure>,
 }
 
@@ -84,6 +93,8 @@ pub struct ModelChoice {
 /// What the app knows of the user's Claude Code (F-313).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClaudeCodeFound {
+    /// Whether the app looked for it yet.
+    pub looked: bool,
     /// Where it is, once found.
     pub program: Option<PathBuf>,
     /// What it said when last asked, or why asking failed.
@@ -95,8 +106,12 @@ pub struct ClaudeCodeFound {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Found {
     pub base_url: String,
-    pub models: Result<Vec<String>, Failure>,
+    pub models: Result<ModelList, Failure>,
 }
+
+/// Where the app looks for Claude Code: [`claude_code::find`], or a test's
+/// stand-in.
+pub type Finder = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
 impl Default for ModelsView {
     fn default() -> Self {
@@ -104,7 +119,7 @@ impl Default for ModelsView {
             &ModelSettings::default(),
             None,
             &ClaudeCodeFound::default(),
-            None,
+            &[],
         )
     }
 }
@@ -115,7 +130,7 @@ pub fn view(
     settings: &ModelSettings,
     error: Option<&Failure>,
     claude_code: &ClaudeCodeFound,
-    found: Option<&Found>,
+    found: &[Found],
 ) -> ModelsView {
     let (version, signed_in, check_error) = match &claude_code.status {
         Some(Ok(status)) => (Some(status.version.clone()), status.signed_in, None),
@@ -130,6 +145,7 @@ pub fn view(
         },
         claude_code: ClaudeCodeView {
             model: settings.claude_code.model.clone(),
+            looked: claude_code.looked,
             found: claude_code.program.is_some(),
             version,
             signed_in,
@@ -139,11 +155,23 @@ pub fn view(
             base_url: base_url.clone(),
             model: settings.openai_compatible.model.clone(),
             local: acw_net::endpoint(base_url).is_ok_and(|e| e.this_computer),
-            found: found.map(|found| FoundView {
-                base_url: found.base_url.clone(),
-                models: found.models.clone().unwrap_or_default(),
-                error: found.models.clone().err(),
-            }),
+            found: found
+                .iter()
+                .map(|found| match &found.models {
+                    Ok(list) => FoundView {
+                        base_url: found.base_url.clone(),
+                        models: list.names.clone(),
+                        total: list.total,
+                        error: None,
+                    },
+                    Err(err) => FoundView {
+                        base_url: found.base_url.clone(),
+                        models: Vec::new(),
+                        total: 0,
+                        error: Some(err.clone()),
+                    },
+                })
+                .collect(),
         },
         claude_models: acw_gateway::anthropic::MODELS
             .iter()
@@ -188,12 +216,20 @@ pub fn choose(
 }
 
 /// A model's name: 1 to 256 characters, without spaces or control
-/// characters, such as `claude-opus-5-5`, `qwen3:8b` or
-/// `anthropic/claude-opus-5-5`.
+/// characters, not starting with a dash, such as `claude-opus-5-5`,
+/// `qwen3:8b` or `anthropic/claude-opus-5-5`.
 fn checked_model(model: &str) -> Result<String, Failure> {
     let model = model.trim();
     if model.is_empty() {
         return Err(Failure::new("model_invalid", "name the model"));
+    }
+    // Claude Code takes the name on its command line, where it would read
+    // as an option.
+    if model.starts_with('-') {
+        return Err(Failure::new(
+            "model_invalid",
+            "a model's name does not start with a dash",
+        ));
     }
     if model.chars().count() > MAX_MODEL_CHARS {
         return Err(Failure::new(
@@ -226,6 +262,8 @@ pub fn checked_base_url(base_url: &str) -> Result<String, Failure> {
 /// the app's own folder it runs in (F-313).
 #[derive(Debug, Clone, Copy)]
 pub struct ClaudeCodePlace<'a> {
+    /// Whether the app looked for the program yet.
+    pub looked: bool,
     pub program: Option<&'a Path>,
     pub workdir: Option<&'a Path>,
 }
@@ -256,7 +294,16 @@ pub fn connect(
         }
         ProviderKind::ClaudeCode => {
             let model = checked_model(&settings.claude_code.model)?;
-            let program = place.program.ok_or_else(not_found)?;
+            let program = place.program.ok_or_else(|| {
+                if place.looked {
+                    not_found()
+                } else {
+                    Failure::new(
+                        "model_setup",
+                        "the app is still looking for Claude Code on this computer",
+                    )
+                }
+            })?;
             let workdir = place.workdir.ok_or_else(|| {
                 Failure::new(
                     "model_setup",
@@ -295,16 +342,29 @@ pub fn not_found() -> Failure {
     )
 }
 
-/// Looks for the user's Claude Code and asks it for its version and
-/// whether it is signed in, in `workdir` (F-313). Local-only mode leaves
-/// it unasked: the app runs no program that could go online then (F-304).
+/// Looks for the user's Claude Code with `find`, on a blocking thread: a
+/// search path entry on a network drive can keep it waiting (NF-05).
+pub async fn locate_claude_code(find: Finder) -> Result<ClaudeCodeFound, Failure> {
+    let program = tauri::async_runtime::spawn_blocking(move || find())
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?;
+    Ok(ClaudeCodeFound {
+        looked: true,
+        program,
+        status: None,
+    })
+}
+
+/// Looks for the user's Claude Code with `find` and asks it for its
+/// version and whether it is signed in, in `workdir` (F-313). Local-only
+/// mode leaves it unasked: the app runs no program that could go online
+/// then (F-304).
 pub async fn check_claude_code(
     local_only: bool,
     workdir: Option<PathBuf>,
+    find: Finder,
 ) -> Result<ClaudeCodeFound, Failure> {
-    let program = tauri::async_runtime::spawn_blocking(claude_code::find)
-        .await
-        .map_err(|err| Failure::new("io", err.to_string()))?;
+    let ClaudeCodeFound { program, .. } = locate_claude_code(find).await?;
     let status = match (&program, workdir) {
         (None, _) => None,
         (Some(_), _) if local_only => Some(Err(Failure::new(
@@ -321,16 +381,23 @@ pub async fn check_claude_code(
                 .map_err(|err| Failure::new(err.code(), err.to_string())),
         ),
     };
-    Ok(ClaudeCodeFound { program, status })
+    Ok(ClaudeCodeFound {
+        looked: true,
+        program,
+        status,
+    })
 }
 
 /// The models the OpenAI-compatible server at `base_url` offers, asked
-/// through `net` with its key from `keychain`, if it has one.
+/// through `net`. The key saved in `keychain` goes only to the address it
+/// was saved with, `saved_base_url`: an address typed but not picked yet,
+/// or mistyped, is asked without it (F-306, NF-13).
 pub async fn discover(
     base_url: &str,
+    saved_base_url: &str,
     net: Option<Arc<Net>>,
     keychain: Option<Keychain>,
-) -> Result<Vec<String>, Failure> {
+) -> Result<ModelList, Failure> {
     let base_url = checked_base_url(base_url)?;
     let net = net.ok_or_else(|| {
         Failure::new(
@@ -344,7 +411,13 @@ pub async fn discover(
             "the app has not set up the keychain yet",
         )
     })?;
-    let keys = Keys::new(keychain, ProviderKind::OpenaiCompatible.name());
+    let provider = ProviderKind::OpenaiCompatible.name();
+    let saved = checked_base_url(saved_base_url).ok();
+    let keys = if saved.as_deref() == Some(base_url.as_str()) {
+        Keys::new(keychain, provider)
+    } else {
+        Keys::none(provider)
+    };
     OpenAiCompatible::new(net, keys, &base_url, "")
         .models()
         .await
@@ -366,6 +439,7 @@ mod tests {
     }
 
     const NOWHERE: ClaudeCodePlace<'static> = ClaudeCodePlace {
+        looked: true,
         program: None,
         workdir: None,
     };
@@ -391,7 +465,7 @@ mod tests {
         assert_eq!(cloud.anthropic.model, "claude-sonnet-5-5");
         assert_eq!(cloud.openai_compatible, local.openai_compatible);
         assert_eq!(
-            view(&cloud, None, &ClaudeCodeFound::default(), None).provider,
+            view(&cloud, None, &ClaudeCodeFound::default(), &[]).provider,
             Some("anthropic"),
             "the slice names the adapter as the keychain does"
         );
@@ -408,6 +482,7 @@ mod tests {
             ("ollama", "qwen3:8b", None),
             ("anthropic", "", None),
             ("anthropic", "claude opus", None),
+            ("claude_code", "--help", None),
             ("openai_compatible", "qwen3:8b", None),
             ("openai_compatible", "qwen3:8b", Some("localhost:11434")),
             (
@@ -486,9 +561,19 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(missing, not_found());
+        let looking = ClaudeCodePlace {
+            looked: false,
+            ..NOWHERE
+        };
+        let unknown = connect(&settings, Some(&net()), &keychain, looking)
+            .err()
+            .unwrap();
+        assert_ne!(unknown, not_found(), "not missing before the app looked");
+        assert!(unknown.detail.contains("still looking"));
         let program = PathBuf::from("/opt/claude");
         let workdir = PathBuf::from("/settings/claude-code");
         let no_folder = ClaudeCodePlace {
+            looked: true,
             program: Some(&program),
             workdir: None,
         };
@@ -499,6 +584,7 @@ mod tests {
             Some("model_setup")
         );
         let place = ClaudeCodePlace {
+            looked: true,
             program: Some(&program),
             workdir: Some(&workdir),
         };
@@ -511,11 +597,12 @@ mod tests {
     #[test]
     fn the_slice_says_what_the_app_knows_of_claude_code_and_the_local_server() {
         let settings = ModelSettings::default();
-        let fresh = view(&settings, None, &ClaudeCodeFound::default(), None);
+        let fresh = view(&settings, None, &ClaudeCodeFound::default(), &[]);
+        assert!(!fresh.claude_code.looked);
         assert!(!fresh.claude_code.found);
         assert_eq!(fresh.claude_code.signed_in, None);
         assert!(fresh.openai_compatible.local);
-        assert_eq!(fresh.openai_compatible.found, None);
+        assert!(fresh.openai_compatible.found.is_empty());
         assert_eq!(
             fresh.claude_models[0].id,
             acw_gateway::anthropic::DEFAULT_MODEL
@@ -523,6 +610,7 @@ mod tests {
         assert_eq!(fresh.claude_models[0].label, "Opus 5.5");
 
         let signed_in = ClaudeCodeFound {
+            looked: true,
             program: Some(PathBuf::from("/opt/claude")),
             status: Some(Ok(Status {
                 version: "2.1.353 (Claude Code)".into(),
@@ -531,9 +619,13 @@ mod tests {
         };
         let found = Found {
             base_url: "http://localhost:11434/v1".into(),
-            models: Ok(vec!["qwen3-vl:8b".into()]),
+            models: Ok(ModelList {
+                names: vec!["qwen3-vl:8b".into()],
+                total: 140,
+            }),
         };
-        let known = view(&settings, None, &signed_in, Some(&found));
+        let known = view(&settings, None, &signed_in, std::slice::from_ref(&found));
+        assert!(known.claude_code.looked);
         assert!(known.claude_code.found);
         assert_eq!(
             known.claude_code.version.as_deref(),
@@ -541,11 +633,13 @@ mod tests {
         );
         assert_eq!(known.claude_code.signed_in, Some(true));
         assert_eq!(
-            known.openai_compatible.found.unwrap().models,
+            known.openai_compatible.found[0].models,
             vec!["qwen3-vl:8b".to_string()]
         );
+        assert_eq!(known.openai_compatible.found[0].total, 140);
 
         let failed = ClaudeCodeFound {
+            looked: true,
             program: Some(PathBuf::from("/opt/claude")),
             status: Some(Err(Failure::new("model_setup", "it broke"))),
         };
@@ -555,32 +649,42 @@ mod tests {
         };
         let mut remote = settings.clone();
         remote.openai_compatible.base_url = "https://openrouter.ai/api/v1".into();
-        let broken = view(&remote, None, &failed, Some(&unanswered));
+        let broken = view(&remote, None, &failed, &[unanswered, found]);
         assert_eq!(broken.claude_code.error.unwrap().detail, "it broke");
         assert!(!broken.openai_compatible.local);
-        let found = broken.openai_compatible.found.unwrap();
+        assert_eq!(broken.openai_compatible.found.len(), 2);
+        let found = broken.openai_compatible.found[0].clone();
         assert!(found.models.is_empty());
         assert_eq!(found.error.unwrap().code, "model_unreachable");
     }
 
     #[test]
     fn local_only_mode_asks_no_program() {
+        let program = PathBuf::from("/opt/claude");
+        let here = program.clone();
         let found = tauri::async_runtime::block_on(check_claude_code(
             true,
             Some(PathBuf::from("/nowhere")),
+            Arc::new(move || Some(here.clone())),
         ))
         .unwrap();
-        if found.program.is_some() {
-            assert_eq!(found.status.unwrap().unwrap_err().code, "local_only");
-        } else {
-            assert_eq!(found.status, None);
-        }
+        assert_eq!(found.program, Some(program));
+        assert_eq!(found.status.unwrap().unwrap_err().code, "local_only");
+        let nowhere = tauri::async_runtime::block_on(check_claude_code(
+            false,
+            Some(PathBuf::from("/nowhere")),
+            Arc::new(|| None),
+        ))
+        .unwrap();
+        assert!(nowhere.looked);
+        assert_eq!((nowhere.program, nowhere.status), (None, None));
     }
 
     #[test]
     fn a_server_that_cannot_be_asked_says_why() {
         let ask = |base_url: &'static str, net: Option<Arc<Net>>| {
-            tauri::async_runtime::block_on(discover(base_url, net, Some(keychain()))).unwrap_err()
+            tauri::async_runtime::block_on(discover(base_url, base_url, net, Some(keychain())))
+                .unwrap_err()
         };
         assert_eq!(ask("localhost:11434", Some(net())).code, "model_invalid");
         assert_eq!(

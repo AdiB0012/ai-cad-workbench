@@ -73,8 +73,8 @@ export class CoreState {
   models = $state<ModelsView>({
     provider: null,
     anthropic: { model: '' },
-    claude_code: { model: '', found: false, version: null, signed_in: null, error: null },
-    openai_compatible: { base_url: '', model: '', local: false, found: null },
+    claude_code: { model: '', looked: false, found: false, version: null, signed_in: null, error: null },
+    openai_compatible: { base_url: '', model: '', local: false, found: [] },
     claude_models: [],
     error: null,
   });

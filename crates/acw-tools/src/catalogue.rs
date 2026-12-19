@@ -87,6 +87,66 @@ pub fn input_document(catalogue: &Value, tool_id: &str) -> Option<Value> {
     Some(Value::Object(doc))
 }
 
+/// One tool's input schema with each definition it uses written in place
+/// of its `$ref`: what a model's tool list carries. A provider takes one
+/// schema per tool, and some do not follow `$ref`. The definitions hold no
+/// cycle (a test checks); should one appear, the tool's schema comes with
+/// every definition instead, as [`input_document`] gives it.
+pub fn inlined_input(catalogue: &Value, tool_id: &str) -> Option<Value> {
+    let tool = catalogue["tools"]
+        .as_array()?
+        .iter()
+        .find(|t| t["id"] == tool_id)?;
+    let defs = catalogue["$defs"].as_object()?;
+    match inline(&tool["input"], defs, &mut Vec::new()) {
+        Some(schema) => Some(schema),
+        None => input_document(catalogue, tool_id),
+    }
+}
+
+/// `schema` with every `#/$defs/` reference replaced by its definition.
+/// `None` on a cycle or a reference to nothing.
+fn inline(schema: &Value, defs: &Map<String, Value>, inside: &mut Vec<String>) -> Option<Value> {
+    match schema {
+        Value::Object(map) => {
+            if let Some(Value::String(target)) = map.get("$ref") {
+                let name = target.strip_prefix("#/$defs/")?;
+                if inside.iter().any(|n| n == name) {
+                    return None;
+                }
+                inside.push(name.to_string());
+                let mut found = match inline(defs.get(name)?, defs, inside)? {
+                    Value::Object(found) => found,
+                    other => {
+                        inside.pop();
+                        return Some(other);
+                    }
+                };
+                inside.pop();
+                // Keywords beside the reference, such as a description,
+                // stay and win.
+                for (k, v) in map {
+                    if k != "$ref" {
+                        found.insert(k.clone(), inline(v, defs, inside)?);
+                    }
+                }
+                return Some(Value::Object(found));
+            }
+            let mut out = Map::new();
+            for (k, v) in map {
+                out.insert(k.clone(), inline(v, defs, inside)?);
+            }
+            Some(Value::Object(out))
+        }
+        Value::Array(items) => items
+            .iter()
+            .map(|v| inline(v, defs, inside))
+            .collect::<Option<Vec<_>>>()
+            .map(Value::Array),
+        other => Some(other.clone()),
+    }
+}
+
 /// [`input_document`] for a tool's measurements.
 pub fn measure_document(catalogue: &Value, tool_id: &str) -> Option<Value> {
     let tool = catalogue["tools"]

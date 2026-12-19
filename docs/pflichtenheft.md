@@ -25,10 +25,10 @@ Version 0.8 records the owner's decision to use his own Claude plan in the app, 
 
 | Area | Change |
 | --- | --- |
-| AI gateway | F-313: Claude on the user's own Claude plan, through Claude Code installed and signed in on the user's computer, with no API key. For the owner's own use; the API key stays the default for anyone else. Should, R1. |
+| AI gateway | F-313: Claude on the user's own Claude plan, through Claude Code installed and signed in on the user's computer, with no API key. For the owner's own use; the API key stays the default for anyone else. Until the app's tools reach Claude Code, it only chats. Should, R1. |
 | Outside software and interfaces | Claude Code, detected on the machine and run as a separate program. |
-| User interface | Section 7: a model menu beside Send switches the model and where it runs (key interaction 10). The AI provider settings have one card for each way to reach a model. |
-| Open decisions | Whether release builds offer Claude on the user's plan. |
+| User interface | Section 7: a small model menu above the button beside Send switches the model and where it runs (key interaction 10). The AI provider settings have one card for each way to reach a model. |
+| Open decisions | Whether release builds offer Claude on the user's plan, and how the app's tools reach it. |
 | Effort | The app has 117 functional requirements, 47 of them in R1. The effort estimate stays as it is until it is redone at the R1 gate. |
 
 ### Changes in version 0.7
@@ -310,7 +310,7 @@ One gateway hides the differences between providers. Most local runtimes and man
 | F-310 | MCP server: exposes the app's tools so Claude Code, Claude Desktop and other MCP clients can drive it. | Should | R3 |
 | F-311 | MCP client: connects outside MCP servers, such as a supplier catalogue. | Could | R3 |
 | F-312 | Model benchmark: runs the evaluation suite (section 10) against any configured model and shows its score, to help pick a local model. | Should | R2 |
-| F-313 | Claude on the user's own Claude plan (Pro or Max), through Claude Code installed and signed in on the user's computer, with no API key. For the owner's own use; the API key stays the default for anyone else. Local-only mode turns it off. | Should | R1 |
+| F-313 | Claude on the user's own Claude plan (Pro or Max), through Claude Code installed and signed in on the user's computer, with no API key. For the owner's own use; the API key stays the default for anyone else. Local-only mode turns it off. Until the app's tools reach Claude Code, Claude on the plan only chats (section 11). | Should | R1 |
 
 ### 4.4 Component library and build-around design
 
@@ -618,7 +618,7 @@ In the left panel, a mode puts its own items above the project tree: the skeleto
 7. After a print, click a hole, seat or joint and report "fits", "too tight" or "too loose". The app proposes the correction (F-904).
 8. When a change fails, pick one of the offered fixes or return to the last good state (F-214).
 9. Right-click a face, an edge, a feature or a part to pick an action for it by hand, such as a fillet on the selected edges (F-120).
-10. Switch the model from the menu beside Send: Claude on the user's plan, Claude with an API key, or a local model. The conversation goes on with the new model (UC-08).
+10. Switch the model from the small menu above the button beside Send: Claude on the user's plan, Claude with an API key, or a local model. The conversation goes on with the new model (UC-08).
 
 ### Settings
 
@@ -817,7 +817,8 @@ All except the product name should be settled during the R0 spike.
 | Reference layout for the F1 car (F-413) | Rear-motor pan car with a direct-drive rear axle | Fewest drivetrain parts for a first build; common in RC Formula cars |
 | Release cut of version 0.2 | R1 is the single-part loop; the moved items are listed in section 0 | Keeps every gate reachable. The owner can move items back in the tables |
 | First UI language | English first, German translation files from day one | Most CAD terms and model training data are English |
-| Claude on the user's plan in release builds (F-313) | Only for the owner's own use; the API key stays the default for anyone else | Anthropic asks products for other people to use API keys |
+| Claude on the user's plan in release builds (F-313) | Only for the owner's own use; the API key stays the default for anyone else | AD-22 covers the owner's own use. Offering it to other people needs Anthropic's terms checked first |
+| How the app's tools reach Claude on the user's plan (F-313) | Open. The app's MCP server (F-310, R3) could offer them to Claude Code; until then Claude on the plan only chats | The adapter turns Claude Code's own tools off, so the agent's tool steps need the API key or a local model |
 | Product name | Open | Needed before the first public release |
 
 ## 12. Glossary

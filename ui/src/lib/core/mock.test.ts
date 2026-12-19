@@ -64,7 +64,7 @@ describe('mocked core', () => {
       ...defaultModels(),
       provider: 'anthropic',
       anthropic: { model: 'claude-sonnet-5-5' },
-      openai_compatible: { base_url: 'http://localhost:11434/v1', model: 'qwen3:8b', local: true, found: null },
+      openai_compatible: { base_url: 'http://localhost:11434/v1', model: 'qwen3:8b', local: true, found: [] },
     });
     expect(slices.chat.model).toBe('claude-sonnet-5-5');
     expect(slices.chat.messages[0]).toMatchObject({ role: 'user', text: 'Hello' });
@@ -97,19 +97,22 @@ describe('mocked core', () => {
     const core = createMockCore();
     await core.invoke('models_discover', { base_url: 'http://localhost:11434/v1/' });
     let { slices } = await core.invoke('project_snapshot');
-    expect(slices.models.openai_compatible.found).toEqual({
-      base_url: 'http://localhost:11434/v1',
-      models: ['llama3.2:3b', 'qwen3-vl:8b'],
-      error: null,
-    });
+    expect(slices.models.openai_compatible.found).toEqual([
+      { base_url: 'http://localhost:11434/v1', models: ['llama3.2:3b', 'qwen3-vl:8b'], total: 2, error: null },
+    ]);
     core.serveModels(null);
     await core.invoke('models_discover', { base_url: 'http://localhost:11434/v1' });
     ({ slices } = await core.invoke('project_snapshot'));
-    expect(slices.models.openai_compatible.found?.error?.code).toBe('model_unreachable');
+    expect(slices.models.openai_compatible.found[0]?.error?.code).toBe('model_unreachable');
     await core.invoke('privacy_set_local_only', { on: true });
     await core.invoke('models_discover', { base_url: 'https://openrouter.ai/api/v1' });
     ({ slices } = await core.invoke('project_snapshot'));
-    expect(slices.models.openai_compatible.found?.error?.detail).toContain('openrouter.ai is not this computer');
+    // Each address keeps its own answer, newest first.
+    expect(slices.models.openai_compatible.found.map((f) => f.base_url)).toEqual([
+      'https://openrouter.ai/api/v1',
+      'http://localhost:11434/v1',
+    ]);
+    expect(slices.models.openai_compatible.found[0]?.error?.detail).toContain('openrouter.ai is not this computer');
     // The settings did not change.
     expect(slices.models.openai_compatible.base_url).toBe('http://localhost:11434/v1');
   });
@@ -120,6 +123,7 @@ describe('mocked core', () => {
       { provider: 'ollama', model: 'qwen3:8b', base_url: null },
       { provider: 'anthropic', model: 'claude opus', base_url: null },
       { provider: 'anthropic', model: ' ', base_url: null },
+      { provider: 'claude_code', model: '--help', base_url: null },
       { provider: 'openai_compatible', model: 'qwen3:8b', base_url: null },
       { provider: 'openai_compatible', model: 'qwen3:8b', base_url: 'localhost:11434' },
       { provider: 'openai_compatible', model: 'qwen3:8b', base_url: 'http://localhost:11434/v1?x=1' },

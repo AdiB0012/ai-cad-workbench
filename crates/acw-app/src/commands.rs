@@ -86,12 +86,24 @@ pub struct Bench {
     shown: Arc<Mutex<Snapshot>>,
     /// Set while a thread builds the parts that wait for their meshes.
     viewing: Arc<AtomicBool>,
+    /// Set while the app asks Claude Code whether it is signed in.
+    asking_claude_code: Arc<AtomicBool>,
     /// The window's commands that wait for the workbench. The view's
     /// builder lets them go first.
     queued: Arc<AtomicUsize>,
     /// The reply that streams, kept apart from the workbench so a piece
     /// never waits for a rebuild.
     reply: Arc<Mutex<Option<Streaming>>>,
+}
+
+/// Clears the flag of an ask of Claude Code when the ask ends, even when
+/// it is dropped.
+struct Asking(Arc<AtomicBool>);
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 /// A reply under way (F-309).
@@ -133,6 +145,7 @@ impl Default for Bench {
             workbench: Arc::new(Mutex::new(workbench)),
             shown: Arc::new(Mutex::new(shown)),
             viewing: Arc::new(AtomicBool::new(false)),
+            asking_claude_code: Arc::new(AtomicBool::new(false)),
             queued: Arc::new(AtomicUsize::new(0)),
             reply: Arc::new(Mutex::new(None)),
         }
@@ -249,35 +262,56 @@ impl Bench {
     }
 
     /// Connects the model the settings pick, with keys from `keychain`
-    /// (F-300, F-306), or through the Claude Code at `claude_code`
-    /// (F-313). Call it after [`Bench::start_net`], which reads the
-    /// settings. As with the model a test gives, the window's first
-    /// snapshot names it.
-    pub fn start_models(&self, keychain: acw_net::Keychain, claude_code: Option<PathBuf>) {
+    /// (F-300, F-306). Call it after [`Bench::start_net`], which reads the
+    /// settings, then [`Bench::look_for_claude_code`]. As with the model a
+    /// test gives, the window's first snapshot names it.
+    pub fn start_models(&self, keychain: acw_net::Keychain) {
         let mut bench = self
             .workbench
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        bench.start_models(keychain, claude_code);
+        bench.start_models(keychain);
         if bench.publish().is_some() {
             *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
         }
     }
 
-    /// Looks for the user's Claude Code again and asks it whether it is
-    /// signed in, off the command queue, then sends the window what it
-    /// found (F-313).
-    pub async fn check_claude_code<R: Runtime>(
+    /// Looks for the user's Claude Code off the command queue and the main
+    /// thread, and with `ask` asks it whether it is signed in, then sends
+    /// the window what it found (F-313, NF-05). An ask while another runs
+    /// starts no second program; the window gets the first one's answer.
+    pub async fn look_for_claude_code<R: Runtime>(
         &self,
         app: &AppHandle<R>,
+        ask: bool,
     ) -> Result<Applied, Failure> {
         let asking = self.clone();
-        let (local_only, workdir) = tauri::async_runtime::spawn_blocking(move || {
-            asking.read(|wb| (wb.local_only(), wb.claude_code_dir()))
+        let (local_only, workdir, find) = tauri::async_runtime::spawn_blocking(move || {
+            asking.read(|wb| {
+                (
+                    wb.local_only(),
+                    wb.claude_code_dir(),
+                    wb.claude_code_finder(),
+                )
+            })
         })
         .await
         .map_err(|err| Failure::new("io", err.to_string()))?;
-        let found = crate::models::check_claude_code(local_only, workdir).await?;
+        let found = if ask {
+            if self.asking_claude_code.swap(true, Ordering::AcqRel) {
+                let bench = self.clone();
+                let app = app.clone();
+                return tauri::async_runtime::spawn_blocking(move || {
+                    bench.change(&app, |_, _| Ok(()))
+                })
+                .await
+                .map_err(|err| Failure::new("io", err.to_string()))?;
+            }
+            let _asking = Asking(Arc::clone(&self.asking_claude_code));
+            crate::models::check_claude_code(local_only, workdir, find).await?
+        } else {
+            crate::models::locate_claude_code(find).await?
+        };
         let bench = self.clone();
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
@@ -288,6 +322,15 @@ impl Bench {
         })
         .await
         .map_err(|err| Failure::new("io", err.to_string()))?
+    }
+
+    /// Where the app looks for Claude Code from now on, such as a test's
+    /// stand-in (F-313).
+    pub fn set_claude_code_finder(&self, find: crate::models::Finder) {
+        self.workbench
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_claude_code_finder(find);
     }
 
     /// The egress guard every request of the core goes through (AD-08),
@@ -459,9 +502,24 @@ impl Bench {
                     Err(err) => Outcome::Failed(err),
                 };
                 let text = said.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                let provider = turn.provider;
                 let ended = tauri::async_runtime::spawn_blocking(move || {
-                    bench.change(&app, move |wb, _| {
-                        wb.chat_finish(id, text, outcome);
+                    let streamer = bench.clone();
+                    let window = app.clone();
+                    bench.change(&app, move |wb, at| {
+                        // The reply's calls run while the workbench is held,
+                        // and the next reply starts before it is let go, so
+                        // no command comes between them (AD-16, F-309).
+                        if let Some(next) = wb.chat_finish(id, text, outcome, at) {
+                            streamer.stream(
+                                &window,
+                                ChatTurn {
+                                    id: next.id,
+                                    request: next.request,
+                                    provider,
+                                },
+                            );
+                        }
                         Ok(())
                     })
                 });
@@ -480,10 +538,30 @@ impl Bench {
                 task,
             });
         // A conversation has one reply at a time, so an older record is
-        // left over; its reply has ended.
+        // left over; its reply has ended. A turn's next reply replaces the
+        // record of the reply before it, whose task is ending: stopping it
+        // changes nothing.
         if let Some(before) = before {
             before.task.abort();
         }
+    }
+
+    /// Stops the reply `turn` if it streams, and answers what it said so
+    /// far. Called while the workbench is held.
+    fn take_reply(&self, turn: u64) -> String {
+        let mut reply = self.reply.lock().unwrap_or_else(PoisonError::into_inner);
+        if reply.as_ref().is_none_or(|r| r.turn != turn) {
+            return String::new();
+        }
+        let Some(streaming) = reply.take() else {
+            return String::new();
+        };
+        streaming.task.abort();
+        streaming
+            .said
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Stops the reply under way and keeps what it said (F-309).
@@ -500,9 +578,9 @@ impl Bench {
             // ends here, so the window is never left with a Stop that
             // does nothing.
             return tauri::async_runtime::spawn_blocking(move || {
-                bench.change(&app, |wb, _| {
+                bench.change(&app, |wb, at| {
                     if let Some(turn) = wb.chat_turn() {
-                        wb.chat_finish(turn, String::new(), Outcome::Stopped);
+                        wb.chat_finish(turn, String::new(), Outcome::Stopped, at);
                     }
                     Ok(())
                 })
@@ -520,8 +598,12 @@ impl Bench {
             .clone();
         let turn = streaming.turn;
         tauri::async_runtime::spawn_blocking(move || {
-            bench.change(&app, move |wb, _| {
-                wb.chat_finish(turn, text, Outcome::Stopped);
+            let streamer = bench.clone();
+            bench.change(&app, move |wb, at| {
+                // The reply may have ended as the stop came, and its turn
+                // gone on with its calls' results: the stop then ends the
+                // turn's reply that streams now.
+                wb.chat_stop(turn, text, |current| streamer.take_reply(current), at);
                 Ok(())
             })
         })
@@ -769,8 +851,8 @@ pub async fn chat_send<R: Runtime>(
 ) -> Result<Applied, Failure> {
     let bench = bench.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        bench.change(&app, |wb, _| {
-            let turn = wb.chat_send(&text)?;
+        bench.change(&app, |wb, at| {
+            let turn = wb.chat_send(&text, at)?;
             // The reply's task, and the record a stop or a close looks
             // for, start while the workbench is held: a command that
             // follows the message finds them (F-309).
@@ -898,7 +980,7 @@ pub async fn claude_code_check<R: Runtime>(
     app: AppHandle<R>,
     bench: State<'_, Bench>,
 ) -> Result<Applied, Failure> {
-    bench.inner().clone().check_claude_code(&app).await
+    bench.inner().clone().look_for_claude_code(&app, true).await
 }
 
 /// Asks the OpenAI-compatible server at `base_url` which models it offers,
@@ -912,12 +994,12 @@ pub async fn models_discover<R: Runtime>(
 ) -> Result<Applied, Failure> {
     let bench = bench.inner().clone();
     let asking = bench.clone();
-    let (net, keychain) = tauri::async_runtime::spawn_blocking(move || {
-        asking.read(|wb| (wb.net(), wb.model_keychain()))
+    let (net, keychain, saved) = tauri::async_runtime::spawn_blocking(move || {
+        asking.read(|wb| (wb.net(), wb.model_keychain(), wb.saved_base_url()))
     })
     .await
     .map_err(|err| Failure::new("io", err.to_string()))?;
-    let models = crate::models::discover(&base_url, net, keychain).await;
+    let models = crate::models::discover(&base_url, &saved, net, keychain).await;
     let base_url = crate::models::checked_base_url(&base_url).unwrap_or(base_url);
     tauri::async_runtime::spawn_blocking(move || {
         bench.change(&app, move |wb, _| {

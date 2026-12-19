@@ -1,0 +1,14 @@
+{
+  "text": "",
+  "stop": "tool_use",
+  "usage": { "input_tokens": 420, "output_tokens": 40 },
+  "content": [
+    {
+      "opaque": {
+        "provider": "anthropic",
+        "data": { "type": "redacted_thinking", "data": "EmwKAhgBEgyMadeUpRedactedData0001" }
+      }
+    },
+    { "tool_call": { "id": "toolu_01MadeUpCallId0000000005", "name": "get_model_summary", "input": {} } }
+  ]
+}

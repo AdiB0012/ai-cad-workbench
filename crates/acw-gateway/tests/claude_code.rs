@@ -168,7 +168,8 @@ async fn a_reply_streams_from_claude_code_on_the_user_s_plan() {
             usage: Usage {
                 input_tokens: 42,
                 output_tokens: 7
-            }
+            },
+            content: vec![Part::Text("Hello from the fake".into())],
         })
     );
     assert_eq!(

@@ -1,0 +1,9 @@
+: Written for a server that sends each call whole in one chunk, with no index
+: and no id on the second call, and ends with finish_reason stop.
+
+data: {"id":"chatcmpl-made-up-2","object":"chat.completion.chunk","created":1766170000,"model":"qwen2.5:0.5b","choices":[{"index":0,"delta":{"role":"assistant","content":"","tool_calls":[{"id":"call_madeup0003","type":"function","function":{"name":"measure","arguments":"{\"part\":\"plate\",\"of\":\"bbox\"}"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-made-up-2","object":"chat.completion.chunk","created":1766170000,"model":"qwen2.5:0.5b","choices":[{"index":0,"delta":{"tool_calls":[{"id":"call_madeup0004","type":"function","function":{"name":"measure","arguments":"{\"part\":\"lid\"}"}}]},"finish_reason":"stop"}]}
+
+data: [DONE]
+

@@ -1,13 +1,20 @@
 //! The Anthropic Messages API (F-300, AD-07): a streaming request to
 //! `/v1/messages`, read as server-sent events.
 //!
-//! The request carries the model, the token limit, the instructions and
-//! the conversation, and nothing the provider may reject on some models:
-//! no sampling settings and no thinking settings. A model that thinks by
-//! default streams its thinking blocks, which are read and dropped. The
-//! conversation goes back as text: the agent keeps no thinking blocks, so
-//! a later request carries none to check.
+//! The request carries the model, the token limit, the instructions, the
+//! tools and the conversation, and nothing the provider may reject on some
+//! models: no sampling settings and no thinking settings.
+//!
+//! A model that thinks by default streams thinking blocks. They come back
+//! in the reply as [`Opaque`] parts, exactly as the API gave them, with
+//! their signatures, and go back unchanged in later requests: the API
+//! needs them during a tool loop, and checks that nothing before a block
+//! changed since the model wrote it. They carry no text the window shows.
+//!
+//! A tool call is a `tool_use` block, its result a `tool_result` block at
+//! the start of the next user message, as the API asks.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,7 +23,10 @@ use base64::Engine;
 use serde_json::{Value, json};
 
 use crate::http::{self, Flow, Keys};
-use crate::{Chat, ChatRequest, GatewayError, Part, Provider, Reply, Role, Sink, Stop, Usage};
+use crate::{
+    Chat, ChatRequest, GatewayError, Opaque, Part, Provider, Reply, Role, Sink, Stop, ToolCall,
+    Usage,
+};
 
 /// The provider's name, as the keychain files its key and the connection
 /// log names its requests.
@@ -88,23 +98,14 @@ impl Anthropic {
             .messages
             .iter()
             .map(|message| {
-                let content: Vec<Value> = message
-                    .parts
-                    .iter()
-                    .filter_map(|part| match part {
-                        // The API refuses an empty text block.
-                        Part::Text(text) if text.is_empty() => None,
-                        Part::Text(text) => Some(json!({ "type": "text", "text": text })),
-                        Part::Image(image) => Some(json!({
-                            "type": "image",
-                            "source": {
-                                "type": "base64",
-                                "media_type": image.media_type.mime(),
-                                "data": base64::engine::general_purpose::STANDARD.encode(&image.bytes),
-                            },
-                        })),
-                    })
-                    .collect();
+                let mut content: Vec<Value> = message.parts.iter().filter_map(block).collect();
+                if message.role == Role::User {
+                    // The API takes a user message's tool results first.
+                    let (results, rest): (Vec<Value>, Vec<Value>) = content
+                        .into_iter()
+                        .partition(|b| b["type"] == "tool_result");
+                    content = results.into_iter().chain(rest).collect();
+                }
                 json!({ "role": role(message.role), "content": content })
             })
             .collect();
@@ -116,6 +117,20 @@ impl Anthropic {
         });
         if !request.system.is_empty() {
             body["system"] = json!(request.system);
+        }
+        if !request.tools.is_empty() {
+            let tools: Vec<Value> = request
+                .tools
+                .iter()
+                .map(|tool| {
+                    json!({
+                        "name": tool.name,
+                        "description": tool.description,
+                        "input_schema": tool.input_schema,
+                    })
+                })
+                .collect();
+            body["tools"] = json!(tools);
         }
         body
     }
@@ -163,6 +178,7 @@ impl Anthropic {
         Ok(Reply {
             stop: read.stop,
             usage: read.usage,
+            content: read.content()?,
         })
     }
 }
@@ -174,6 +190,43 @@ impl Provider for Anthropic {
 
     fn chat<'a>(&'a self, request: &'a ChatRequest, sink: &'a mut Sink<'_>) -> Chat<'a> {
         http::boxed(self.stream(request, sink))
+    }
+}
+
+/// A part as the API takes it, or `None` for a part it does not get: an
+/// empty text, or another provider's opaque piece.
+fn block(part: &Part) -> Option<Value> {
+    match part {
+        // The API refuses an empty text block.
+        Part::Text(text) if text.is_empty() => None,
+        Part::Text(text) => Some(json!({ "type": "text", "text": text })),
+        Part::Image(image) => Some(json!({
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": image.media_type.mime(),
+                "data": base64::engine::general_purpose::STANDARD.encode(&image.bytes),
+            },
+        })),
+        Part::ToolCall(call) => Some(json!({
+            "type": "tool_use",
+            "id": call.id,
+            "name": call.name,
+            "input": call.input,
+        })),
+        Part::ToolResult(result) => {
+            let mut block = json!({
+                "type": "tool_result",
+                "tool_use_id": result.call_id,
+                "content": result.content,
+            });
+            if result.is_error {
+                block["is_error"] = json!(true);
+            }
+            Some(block)
+        }
+        Part::Opaque(opaque) if opaque.provider == PROVIDER => Some(opaque.data.clone()),
+        Part::Opaque(_) => None,
     }
 }
 
@@ -207,11 +260,30 @@ fn error_status(kind: &str) -> u16 {
     }
 }
 
+/// A content block as the stream builds it.
+enum Block {
+    Text(String),
+    /// A tool call; its input arrives as pieces of JSON.
+    Tool {
+        id: String,
+        name: String,
+        json: String,
+    },
+    Thinking {
+        thinking: String,
+        signature: String,
+    },
+    /// A block that goes back whole, as it started: `redacted_thinking`.
+    Whole(Value),
+}
+
 /// What the stream said so far.
 #[derive(Default)]
 struct Read {
     stop: Stop,
     usage: Usage,
+    /// The content blocks by their index.
+    blocks: BTreeMap<u64, Block>,
 }
 
 impl Read {
@@ -226,16 +298,66 @@ impl Read {
                 let usage = &http::json(data)?["message"]["usage"];
                 self.take_usage(usage);
             }
+            "content_block_start" => {
+                let value = http::json(data)?;
+                let index = value["index"].as_u64().unwrap_or(0);
+                let start = &value["content_block"];
+                let text = |key: &str| start[key].as_str().unwrap_or("").to_string();
+                let block = match start["type"].as_str() {
+                    Some("text") => Block::Text(text("text")),
+                    Some("tool_use") => Block::Tool {
+                        id: text("id"),
+                        name: text("name"),
+                        json: String::new(),
+                    },
+                    Some("thinking") => Block::Thinking {
+                        thinking: text("thinking"),
+                        signature: text("signature"),
+                    },
+                    Some("redacted_thinking") => Block::Whole(start.clone()),
+                    // Blocks of features the request does not use.
+                    _ => return Ok(Flow::More),
+                };
+                self.blocks.insert(index, block);
+            }
             "content_block_delta" => {
                 let value = http::json(data)?;
+                let index = value["index"].as_u64().unwrap_or(0);
                 let delta = &value["delta"];
-                // Thinking, signatures and anything later added are not
-                // the reply's text.
-                if delta["type"] == "text_delta"
-                    && let Some(text) = delta["text"].as_str()
-                    && !text.is_empty()
-                {
-                    sink(text);
+                let piece = |key: &str| delta[key].as_str().unwrap_or("");
+                match delta["type"].as_str() {
+                    Some("text_delta") => {
+                        let text = piece("text");
+                        if !text.is_empty() {
+                            sink(text);
+                        }
+                        match self
+                            .blocks
+                            .entry(index)
+                            .or_insert(Block::Text(String::new()))
+                        {
+                            Block::Text(all) => all.push_str(text),
+                            _ => return Err(mixed(index)),
+                        }
+                    }
+                    Some("input_json_delta") => match self.blocks.get_mut(&index) {
+                        Some(Block::Tool { json, .. }) => json.push_str(piece("partial_json")),
+                        _ => return Err(mixed(index)),
+                    },
+                    Some("thinking_delta") => match self.blocks.get_mut(&index) {
+                        Some(Block::Thinking { thinking, .. }) => {
+                            thinking.push_str(piece("thinking"));
+                        }
+                        _ => return Err(mixed(index)),
+                    },
+                    Some("signature_delta") => match self.blocks.get_mut(&index) {
+                        Some(Block::Thinking { signature, .. }) => {
+                            signature.push_str(piece("signature"));
+                        }
+                        _ => return Err(mixed(index)),
+                    },
+                    // Deltas added later.
+                    _ => {}
                 }
             }
             "message_delta" => {
@@ -245,6 +367,7 @@ impl Read {
                     Some("max_tokens" | "model_context_window_exceeded") => {
                         self.stop = Stop::MaxTokens;
                     }
+                    Some("tool_use") => self.stop = Stop::ToolUse,
                     Some("refusal") => {
                         // The message is cleaned once the stream ends
                         // (`http::read_events`), like every provider message.
@@ -270,8 +393,7 @@ impl Read {
                     message: error["message"].as_str().unwrap_or("").to_string(),
                 });
             }
-            // ping, content_block_start, content_block_stop and events
-            // added later.
+            // ping, content_block_stop and events added later.
             _ => {}
         }
         Ok(Flow::More)
@@ -287,6 +409,61 @@ impl Read {
             self.usage.output_tokens = output;
         }
     }
+
+    /// The reply's parts, in the order of their blocks. A tool's input that
+    /// is not JSON makes the answer unreadable, unless the reply was cut
+    /// off at its limit: then the input was cut off too, and it stays as
+    /// text. The agent runs no call of a cut-off reply.
+    fn content(self) -> Result<Vec<Part>, GatewayError> {
+        let cut_off = self.stop == Stop::MaxTokens;
+        let mut parts = Vec::new();
+        for block in self.blocks.into_values() {
+            parts.push(match block {
+                Block::Text(text) if text.is_empty() => continue,
+                Block::Text(text) => Part::Text(text),
+                Block::Tool { id, name, json } => {
+                    // A call without input streams no JSON at all.
+                    let input = if json.trim().is_empty() {
+                        json!({})
+                    } else {
+                        match serde_json::from_str(&json) {
+                            Ok(input) => input,
+                            Err(_) if cut_off => Value::String(json),
+                            Err(err) => {
+                                return Err(GatewayError::Protocol(format!(
+                                    "the input of {name} is not JSON: {err}"
+                                )));
+                            }
+                        }
+                    };
+                    Part::ToolCall(ToolCall { id, name, input })
+                }
+                Block::Thinking {
+                    thinking,
+                    signature,
+                } => opaque(json!({
+                    "type": "thinking",
+                    "thinking": thinking,
+                    "signature": signature,
+                })),
+                Block::Whole(block) => opaque(block),
+            });
+        }
+        Ok(parts)
+    }
+}
+
+/// A block this provider reads back.
+fn opaque(data: Value) -> Part {
+    Part::Opaque(Opaque {
+        provider: PROVIDER.to_string(),
+        data,
+    })
+}
+
+/// A delta for a block of another kind, or for none.
+fn mixed(index: u64) -> GatewayError {
+    GatewayError::Protocol(format!("a delta does not fit content block {index}"))
 }
 
 #[cfg(test)]
@@ -313,13 +490,55 @@ mod tests {
                 parts: vec![Part::Text(String::new()), Part::Text("a".into())],
             }],
             max_tokens: 10,
+            tools: Vec::new(),
         });
         assert!(body.get("system").is_none());
+        assert!(body.get("tools").is_none());
         assert_eq!(
             body["messages"],
             json!([{ "role": "user", "content": [{ "type": "text", "text": "a" }] }])
         );
         assert_eq!(adapter.model(), "claude-opus-5-5");
+    }
+
+    #[test]
+    fn an_opaque_piece_of_another_provider_stays_behind() {
+        let net = Arc::new(Net::new(true, String::new).unwrap());
+        let keys = Keys::new(
+            Keychain::with_store(Arc::new(MemoryStore::default())),
+            PROVIDER,
+        );
+        let adapter = Anthropic::new(net, keys, "claude-opus-5-5");
+        let thinking = json!({ "type": "thinking", "thinking": "", "signature": "MadeUp" });
+        let body = adapter.body(&ChatRequest {
+            system: String::new(),
+            messages: vec![
+                Message {
+                    role: Role::User,
+                    parts: vec![Part::Text("a".into())],
+                },
+                Message {
+                    role: Role::Assistant,
+                    parts: vec![
+                        Part::Opaque(crate::Opaque {
+                            provider: "openai_compatible".into(),
+                            data: json!({ "reasoning": "elsewhere" }),
+                        }),
+                        Part::Opaque(crate::Opaque {
+                            provider: PROVIDER.into(),
+                            data: thinking.clone(),
+                        }),
+                        Part::Text("b".into()),
+                    ],
+                },
+            ],
+            max_tokens: 10,
+            tools: Vec::new(),
+        });
+        assert_eq!(
+            body["messages"][1]["content"],
+            json!([thinking, { "type": "text", "text": "b" }])
+        );
     }
 
     #[test]

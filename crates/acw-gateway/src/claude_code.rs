@@ -525,12 +525,26 @@ fn text(text: &str) -> Value {
 }
 
 /// A part as a content block; an empty text is left out, as the API asks.
-/// An `escaped` text has `&`, `<` and `>` written as entities.
+/// An `escaped` text has `&`, `<` and `>` written as entities. Claude Code
+/// gets no tools here, so the tool calls and results of a conversation that
+/// began on another model go as text, and another provider's opaque pieces
+/// stay behind.
 fn block(part: &Part, escaped: bool) -> Option<Value> {
+    let said = |t: &str| {
+        if escaped { text(&escape(t)) } else { text(t) }
+    };
     match part {
         Part::Text(t) if t.is_empty() => None,
-        Part::Text(t) if escaped => Some(text(&escape(t))),
-        Part::Text(t) => Some(text(t)),
+        Part::Text(t) => Some(said(t)),
+        Part::ToolCall(call) => Some(said(&format!(
+            "(Called the tool {} with {})",
+            call.name, call.input
+        ))),
+        Part::ToolResult(result) if result.is_error => {
+            Some(said(&format!("(The tool call failed: {})", result.content)))
+        }
+        Part::ToolResult(result) => Some(said(&format!("(The tool answered: {})", result.content))),
+        Part::Opaque(_) => None,
         Part::Image(image) => Some(json!({
             "type": "image",
             "source": {
@@ -685,6 +699,8 @@ async fn read_stderr(stderr: impl tokio::io::AsyncRead + Unpin) -> String {
 #[derive(Default)]
 struct Read {
     usage: Usage,
+    /// The reply's text so far, as the sink got it.
+    text: String,
     /// The kind of error an assistant frame named, such as
     /// `authentication_failed`.
     error: Option<String>,
@@ -711,6 +727,7 @@ impl Read {
                             && !text.is_empty()
                         {
                             sink(text);
+                            self.text.push_str(text);
                         }
                     }
                     Some("message_start") => self.take_usage(&event["message"]["usage"]),
@@ -749,9 +766,15 @@ impl Read {
             }
             _ => Stop::End,
         };
+        let text = std::mem::take(&mut self.text);
         Ok(Reply {
             stop,
             usage: self.usage,
+            content: if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![Part::Text(text)]
+            },
         })
     }
 
@@ -974,6 +997,7 @@ mod tests {
                 Part::Text("Hi".into()),
             ])],
             max_tokens: 100,
+            tools: Vec::new(),
         };
         assert_eq!(ClaudeCode::instructions(&first), "Be brief.");
         assert_eq!(
@@ -996,6 +1020,7 @@ mod tests {
                 user(vec![Part::Text("Thicker? <b>&</b>".into())]),
             ],
             max_tokens: 100,
+            tools: Vec::new(),
         };
         assert!(
             ClaudeCode::instructions(&later).starts_with(
@@ -1027,6 +1052,53 @@ mod tests {
                 "Thicker? <b>&</b>",
             ]
         );
+    }
+
+    #[test]
+    fn tool_calls_from_another_model_go_as_text_and_its_opaque_pieces_stay_behind() {
+        use crate::{Opaque, ToolCall, ToolResult};
+        let request = ChatRequest {
+            system: String::new(),
+            messages: vec![
+                user(vec![Part::Text("Make a plate".into())]),
+                Message {
+                    role: Role::Assistant,
+                    parts: vec![
+                        Part::Opaque(Opaque {
+                            provider: "anthropic".into(),
+                            data: json!({ "type": "thinking" }),
+                        }),
+                        Part::ToolCall(ToolCall {
+                            id: "c1".into(),
+                            name: "create_part".into(),
+                            input: json!({ "name": "plate" }),
+                        }),
+                    ],
+                },
+                user(vec![Part::ToolResult(ToolResult {
+                    call_id: "c1".into(),
+                    content: "{\"part\":\"plate\"}".into(),
+                    is_error: false,
+                })]),
+                Message {
+                    role: Role::Assistant,
+                    parts: vec![Part::Text("Done.".into())],
+                },
+                user(vec![Part::Text("Thanks".into())]),
+            ],
+            max_tokens: 100,
+            tools: Vec::new(),
+        };
+        let content = &ClaudeCode::input(&request)["message"]["content"];
+        let texts: Vec<&str> = content
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|b| b["text"].as_str().unwrap())
+            .collect();
+        assert!(texts.contains(&"(Called the tool create_part with {\"name\":\"plate\"})"));
+        assert!(texts.contains(&"(The tool answered: {\"part\":\"plate\"})"));
+        assert!(!content.to_string().contains("thinking"));
     }
 
     #[test]

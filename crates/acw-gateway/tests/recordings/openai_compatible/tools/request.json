@@ -1,0 +1,78 @@
+{
+  "max_tokens": 1024,
+  "messages": [
+    {
+      "content": "You are terse. Lengths are in millimetres.",
+      "role": "system"
+    },
+    {
+      "content": "How thick is the plate?",
+      "role": "user"
+    },
+    {
+      "content": "Let me look.",
+      "role": "assistant",
+      "tool_calls": [
+        {
+          "function": {
+            "arguments": "{\"of\":\"bbox\",\"part\":\"plate\"}",
+            "name": "measure"
+          },
+          "id": "toolu_01MadeUpCallId0000000001",
+          "type": "function"
+        },
+        {
+          "function": {
+            "arguments": "{\"part\":\"lid\"}",
+            "name": "measure"
+          },
+          "id": "toolu_01MadeUpCallId0000000002",
+          "type": "function"
+        }
+      ]
+    },
+    {
+      "content": "{\"ok\":true,\"measure\":{\"size_z_mm\":4.0}}",
+      "role": "tool",
+      "tool_call_id": "toolu_01MadeUpCallId0000000001"
+    },
+    {
+      "content": "{\"ok\":false,\"error\":{\"code\":\"INVALID_INPUT\"}}",
+      "role": "tool",
+      "tool_call_id": "toolu_01MadeUpCallId0000000002"
+    },
+    {
+      "content": "Answer briefly.",
+      "role": "user"
+    }
+  ],
+  "model": "qwen2.5:0.5b",
+  "stream": true,
+  "stream_options": {
+    "include_usage": true
+  },
+  "tools": [
+    {
+      "function": {
+        "description": "Measure a part.",
+        "name": "measure",
+        "parameters": {
+          "additionalProperties": false,
+          "properties": {
+            "of": {
+              "type": "string"
+            },
+            "part": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "part"
+          ],
+          "type": "object"
+        }
+      },
+      "type": "function"
+    }
+  ]
+}

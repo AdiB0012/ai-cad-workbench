@@ -1,0 +1,10 @@
+{
+  "text": "Let me check.",
+  "stop": "tool_use",
+  "usage": { "input_tokens": 310, "output_tokens": 41 },
+  "content": [
+    { "text": "Let me check." },
+    { "tool_call": { "id": "call_madeup0001", "name": "measure", "input": { "part": "plate" } } },
+    { "tool_call": { "id": "call_madeup0002", "name": "get_model_summary", "input": {} } }
+  ]
+}

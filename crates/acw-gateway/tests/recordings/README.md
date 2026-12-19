@@ -11,7 +11,12 @@ every commit (docs/architecture.md, "Tests"). One folder per adapter.
   status in the expectation's `http_status`.
 - `<case>.expect.json` says what the adapter must make of the answer: the
   `text` it streamed, then the `stop` and `usage` of a reply, or the `error`
-  with its `code` and whole `detail`.
+  with its `code` and whole `detail`. A `content` list, where given, is the
+  reply's parts in order: `text`, `tool_call` and `opaque` (a thinking block
+  the adapter sends back unchanged).
+- `tools/` holds the cases of a tool loop, with their own `request.json`:
+  the conversation of `common::tool_conversation`, with a tool offered, an
+  earlier reply that called it, and the results.
 
 ## Claude Code
 

@@ -42,6 +42,13 @@ jobs:
           ACW_LIVE_ANTHROPIC_KEY: ${{ secrets.ACW_LIVE_ANTHROPIC_KEY }}
           ACW_LIVE_ANTHROPIC_MODEL: ${{ vars.ACW_LIVE_ANTHROPIC_MODEL }}
         run: cargo test -p acw-gateway --test live --locked -- --ignored --exact anthropic_answers_live
+      # The small Ollama model below is not reliable with tools, so only
+      # Anthropic runs the tool loop: a call, its result, the answer (F-202).
+      - name: One tool call with Anthropic
+        env:
+          ACW_LIVE_ANTHROPIC_KEY: ${{ secrets.ACW_LIVE_ANTHROPIC_KEY }}
+          ACW_LIVE_ANTHROPIC_MODEL: ${{ vars.ACW_LIVE_ANTHROPIC_MODEL }}
+        run: cargo test -p acw-gateway --test live --locked -- --ignored --exact anthropic_calls_a_tool_live
 
   ollama:
     name: OpenAI-compatible (Ollama)

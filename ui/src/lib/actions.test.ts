@@ -205,7 +205,7 @@ describe('project actions', () => {
     actions.run('model.check');
     await expect.poll(() => state.models.claude_code.version).toBe('2.1.353 (Claude Code)');
     actions.run('model.discover');
-    await expect.poll(() => state.models.openai_compatible.found?.models).toEqual(['llama3.2:3b', 'qwen3-vl:8b']);
+    await expect.poll(() => state.models.openai_compatible.found[0]?.models).toEqual(['llama3.2:3b', 'qwen3-vl:8b']);
     await state.setLocalOnly(true);
     expect(actions.isEnabled('model.check')).toBe(false);
     // The local server stays in reach.

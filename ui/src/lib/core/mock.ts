@@ -1,6 +1,8 @@
 import type {
+  FoundModels,
   AppInfo,
   Applied,
+  ChatCall,
   ChatImage,
   ChatMessage,
   ConnectionView,
@@ -269,6 +271,12 @@ export interface MockReply {
   pieces: string[];
   /** Default `done`. `hang` waits until the reply is stopped. */
   end?: 'done' | 'cut_off' | 'hang' | { fail: Failure };
+  /**
+   * The tool calls the reply ends with, as the core has run them. A reply
+   * that ends `done` with calls goes on with the next scripted reply, as a
+   * turn goes on with its calls' results.
+   */
+  calls?: ChatCall[];
 }
 
 /** A file the mocked image picker returns. */
@@ -414,8 +422,8 @@ export function defaultModels(): ModelsView {
   return {
     provider: null,
     anthropic: { model: 'claude-opus-5-5' },
-    claude_code: { model: 'claude-opus-5-5', found: true, version: null, signed_in: null, error: null },
-    openai_compatible: { base_url: 'http://localhost:11434/v1', model: '', local: true, found: null },
+    claude_code: { model: 'claude-opus-5-5', looked: true, found: true, version: null, signed_in: null, error: null },
+    openai_compatible: { base_url: 'http://localhost:11434/v1', model: '', local: true, found: [] },
     claude_models: structuredClone(CLAUDE_MODELS),
     error: null,
   };
@@ -442,6 +450,7 @@ function checkedModel(model: string): string | Failure {
   if (/[\s\p{Cc}]/u.test(name)) {
     return { code: 'model_invalid', detail: "a model's name has no spaces or control characters" };
   }
+  if (name.startsWith('-')) return { code: 'model_invalid', detail: "a model's name does not start with a dash" };
   return name;
 }
 
@@ -583,17 +592,35 @@ export function createMockCore(
     replying = null;
   }
 
-  /** Ends the reply `turn` with what it said. */
-  function endReply(turn: number, state: ChatMessage['state'], error: Failure | null = null): void {
+  /** A reply that streams. */
+  function streaming(id: number): ChatMessage {
+    return { id, role: 'assistant', text: '', images: [], selection: [], state: 'streaming', error: null, calls: [] };
+  }
+
+  /**
+   * Ends the reply `turn` with what it said and its calls. A reply that
+   * ended with calls goes on with the next one, as the core's turn does.
+   */
+  function endReply(
+    turn: number,
+    state: ChatMessage['state'],
+    error: Failure | null = null,
+    calls: ChatCall[] = [],
+  ): void {
     if (replying?.turn !== turn) return;
     const said = replying.said;
     dropReply();
+    const next = state === 'done' && calls.length > 0 ? chatIds++ : null;
     changeChat((chat) => ({
       ...chat,
-      turn: null,
-      messages: chat.messages.map((m) => (m.id === turn ? { ...m, text: said, state, error } : m)),
+      turn: next,
+      messages: [
+        ...chat.messages.map((m) => (m.id === turn ? { ...m, text: said, state, error, calls } : m)),
+        ...(next === null ? [] : [streaming(next)]),
+      ],
     }));
     publish();
+    if (next !== null) streamReply(next, scripts.shift() ?? { pieces: ['Done.'] });
   }
 
   function changeChat(change: (chat: Slices['chat']) => Slices['chat']): void {
@@ -623,7 +650,7 @@ export function createMockCore(
           if (typeof end === 'object') {
             endReply(turn, 'failed', end.fail);
           } else {
-            endReply(turn, end);
+            endReply(turn, end, null, script.calls);
           }
         },
         PIECE_MS * (script.pieces.length + 1),
@@ -811,17 +838,9 @@ export function createMockCore(
         selection: structuredClone(state.selection),
         state: 'done',
         error: null,
+        calls: [],
       };
-      const reply: ChatMessage = {
-        id: turn,
-        role: 'assistant',
-        text: '',
-        images: [],
-        selection: [],
-        state: 'streaming',
-        error: null,
-      };
-      state.chat = { ...state.chat, messages: [...state.chat.messages, user, reply], draft: [], turn };
+      state.chat = { ...state.chat, messages: [...state.chat.messages, user, streaming(turn)], draft: [], turn };
       const result = applied();
       streamReply(turn, scripts.shift() ?? { pieces: ['You said: ', said] });
       return result;
@@ -909,21 +928,25 @@ export function createMockCore(
       return applied();
     },
     models_discover: ({ base_url }) => {
+      // Each address keeps its own answer, newest first, as the core keeps them.
+      const answered = (found: FoundModels) => {
+        const others = models.openai_compatible.found.filter((f) => f.base_url !== found.base_url);
+        models = { ...models, openai_compatible: { ...models.openai_compatible, found: [found, ...others].slice(0, 8) } };
+      };
       const address = checkedBaseUrl(base_url);
       if (typeof address !== 'string') {
-        models = {
-          ...models,
-          openai_compatible: { ...models.openai_compatible, found: { base_url, models: [], error: address } },
-        };
+        answered({ base_url, models: [], total: 0, error: address });
         return applied();
       }
       const reachable = onThisComputer(address) || !privacy.local_only;
       const offered = onThisComputer(address) && reachable ? localModels : null;
-      const found = offered
-        ? { base_url: address, models: [...offered].sort(), error: null }
+      const sorted = offered ? [...offered].sort() : [];
+      const found: FoundModels = offered
+        ? { base_url: address, models: sorted.slice(0, 100), total: sorted.length, error: null }
         : {
             base_url: address,
             models: [],
+            total: 0,
             error: {
               code: 'model_unreachable',
               detail: reachable
@@ -931,7 +954,7 @@ export function createMockCore(
                 : `the model could not be reached: ${new URL(address).hostname} is not this computer`,
             },
           };
-      models = { ...models, openai_compatible: { ...models.openai_compatible, found } };
+      answered(found);
       return applied();
     },
     chat_detach_image: ({ id }) => {
