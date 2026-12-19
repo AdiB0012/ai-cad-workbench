@@ -916,7 +916,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval.",
+      "summary": "Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). Assertions may name parts, features and faces the plan's steps will make: they resolve in Verify, after the build. The turn waits for the user's approval.",
       "requirements": [
         "F-204"
       ],
@@ -966,15 +966,28 @@
                 "part": {
                   "$ref": "#/$defs/id"
                 },
-                "ref": {
-                  "$ref": "#/$defs/face_name"
-                },
                 "axis": {
                   "enum": [
                     "X",
                     "Y",
                     "Z"
                   ]
+                },
+                "feature": {
+                  "$ref": "#/$defs/id",
+                  "description": "hole: the feature that makes the holes, an add_hole feature or an add_extrude that cuts circles"
+                },
+                "point": {
+                  "$ref": "#/$defs/id",
+                  "description": "hole: one hole of the feature, by its add_hole point or the circle it was cut from"
+                },
+                "ref": {
+                  "$ref": "#/$defs/face_name",
+                  "description": "clearance: the face the distance is measured from (Appendix B, 5.1)"
+                },
+                "to": {
+                  "$ref": "#/$defs/face_name",
+                  "description": "clearance: the face the distance is measured to"
                 },
                 "min_mm": {
                   "type": "number"
@@ -983,10 +996,19 @@
                   "type": "number"
                 },
                 "hole_kind": {
-                  "type": "string"
+                  "enum": [
+                    "plain",
+                    "clearance",
+                    "heat_insert",
+                    "tapped",
+                    "captive_nut",
+                    "bearing_seat"
+                  ]
                 },
                 "size": {
-                  "type": "string"
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$",
+                  "description": "A screw or bearing size, such as M3 or 623"
                 }
               }
             }
@@ -1007,16 +1029,15 @@
         }
       },
       "errors": [
-        "INVALID_INPUT",
-        "REF_NOT_FOUND",
-        "REF_AMBIGUOUS"
+        "INVALID_INPUT"
       ],
       "example": {
         "input": {
           "summary": "A chassis floor with servo rails",
           "steps": [
-            "Outline and floor",
-            "Rails and inserts"
+            "Outline 240 x 120 mm and a floor 3 mm thick",
+            "Two rails 8 mm high, 40 mm apart",
+            "Four M3 heat inserts in the rails"
           ],
           "assertions": [
             {
@@ -1028,9 +1049,21 @@
               "max_mm": 240.1
             },
             {
-              "id": "fits",
-              "kind": "fits_target",
-              "part": "chassis"
+              "id": "inserts",
+              "kind": "hole",
+              "part": "chassis",
+              "feature": "servo_inserts",
+              "hole_kind": "heat_insert",
+              "size": "M3"
+            },
+            {
+              "id": "rail_gap",
+              "kind": "clearance",
+              "part": "chassis",
+              "ref": "rail_left.side[e_in]",
+              "to": "rail_right.side[e_in]",
+              "min_mm": 39.9,
+              "max_mm": 40.1
             }
           ]
         },

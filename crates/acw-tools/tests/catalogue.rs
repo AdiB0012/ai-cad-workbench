@@ -420,8 +420,13 @@ fn the_schema_and_the_rust_checks_agree_on_every_tool() {
         ),
         (
             "submit_plan@1",
-            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "hole", "part": "c", "ref": "floor.end", "size": "M3"}]}),
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "hole", "part": "c", "feature": "inserts", "size": "M3"}]}),
             true,
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "hole", "part": "c", "feature": "inserts", "hole_kind": "press_fit"}]}),
+            false,
         ),
         (
             "submit_plan@1",
@@ -773,12 +778,37 @@ fn rules_only_rust_can_check() {
         (
             "submit_plan@1",
             json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "hole", "part": "c"}]}),
+            "assertions[0].feature",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "hole", "part": "c", "feature": "h"}]}),
+            "assertions[0]",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "hole", "part": "c", "feature": "h", "size": "M3", "ref": "h[a].wall"}]}),
             "assertions[0].ref",
         ),
         (
             "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "clearance", "part": "c", "ref": "a.end", "min_mm": 1}]}),
+            "assertions[0].to",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "clearance", "part": "c", "ref": "a.end", "to": "b.start"}]}),
+            "assertions[0].min_mm",
+        ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "size", "part": "c", "axis": "X", "max_mm": 3, "feature": "h"}]}),
+            "assertions[0].feature",
+        ),
+        (
+            "submit_plan@1",
             json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "checks_pass", "part": "c", "min_mm": 3}]}),
-            "assertions[0]",
+            "assertions[0].min_mm",
         ),
         (
             "submit_plan@1",

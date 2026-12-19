@@ -95,6 +95,9 @@ pub enum Confirm {
 /// The tool that asks the user the clarify phase's questions (F-203).
 const ASK_QUESTIONS: &str = "ask_questions";
 
+/// The tool that submits the plan card (F-204).
+const SUBMIT_PLAN: &str = "submit_plan";
+
 /// True when a model in this context may see the tool in its tool list.
 pub fn offered(spec: &ToolSpec, ctx: &Context) -> bool {
     if spec.risk == Risk::NeverAi && ctx.actor.is_model() {
@@ -105,7 +108,9 @@ pub fn offered(spec: &ToolSpec, ctx: &Context) -> bool {
         (_, Some(Phase::Clarify)) => spec.effect == Effect::Read,
         // Plan follows the user's answers, so it asks no more (F-203).
         (_, Some(Phase::Plan)) => spec.effect == Effect::Read && spec.name != ASK_QUESTIONS,
-        (_, Some(Phase::Act)) => true,
+        // Act builds the plan the user approved: it neither asks nor plans
+        // again (F-204).
+        (_, Some(Phase::Act)) => spec.name != ASK_QUESTIONS && spec.name != SUBMIT_PLAN,
         // The in-app agent always works in a phase; without one it gets
         // the narrowest list.
         (Actor::Agent, None) => spec.effect == Effect::Read,
@@ -129,6 +134,13 @@ pub fn gate(spec: &ToolSpec, ctx: &Context) -> Result<Option<Confirm>, ToolError
         return Err(ToolError::denied(format!(
             "{} belongs to the clarify phase: the user has answered its questions, \
              so the plan phase asks no more (F-203)",
+            spec.id()
+        )));
+    }
+    if !offered(spec, ctx) && ctx.phase == Some(Phase::Act) {
+        return Err(ToolError::denied(format!(
+            "{} belongs to the clarify and plan phases: the user approved the plan, \
+             so the act phase builds it and neither asks nor plans again (F-204)",
             spec.id()
         )));
     }
@@ -255,5 +267,21 @@ mod tests {
         assert_eq!(err.code, ErrorCode::Denied);
         assert!(err.message.contains("clarify phase"), "{}", err.message);
         assert_eq!(gate(&ASK, &Context::agent(Phase::Clarify)), Ok(None));
+    }
+
+    #[test]
+    fn act_builds_the_approved_plan_without_asking_or_planning() {
+        // F-204: the user approved the plan; Act builds it.
+        const PLAN: ToolSpec = spec("submit_plan", Effect::Read, Risk::Safe);
+        let act = Context::agent(Phase::Act);
+        assert!(offered(&SUMMARY, &act));
+        for tool in [&ASK, &PLAN] {
+            assert!(!offered(tool, &act), "{}", tool.name);
+            let err = gate(tool, &act).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Denied);
+            assert!(err.message.contains("approved the plan"), "{}", err.message);
+        }
+        // Plan still submits its plan.
+        assert!(offered(&PLAN, &Context::agent(Phase::Plan)));
     }
 }

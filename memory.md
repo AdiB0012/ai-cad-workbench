@@ -37,6 +37,7 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 - ACW-31: whether an edge reference takes `expect`. Appendix B and the tool type disagree; the question is in `docs/architecture.md`, "Open questions".
 - ACW-45: on Windows, a TLS call to a remote host lets the system's certificate check fetch revocation data outside `acw-net`, so the connection log misses it. Local-only mode is not affected. List it in the log, or turn the check off?
 - The bundle identifier in `crates/acw-app/tauri.conf.json` decides the app-data folder: confirm it before the first public release.
+- ACW-37: one request in the app with Claude and the geometry worker on Windows: approve or edit the plan card, watch the build and Verify, then Accept, and Undo once.
 - ACW-80: try Claude on the plan on Windows, with Claude Code signed in: `cargo test -p acw-gateway --test live_claude_code -- --ignored --nocapture`, then one chat in the app. Also whether release builds offer it; the question is in spec section 11.
 - Two proposals for the F1 body, not decided: a deviation check of a part against a reference mesh, and loft sections sliced from a mesh. Both would extend F-704; the second feeds the lofts of F-101. Priority and release are the owner's call.
 

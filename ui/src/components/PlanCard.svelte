@@ -1,0 +1,470 @@
+<script lang="ts">
+  // A plan card (F-204): the assistant's plan, its steps and the checks
+  // that say when it is done. While the newest plan waits, the user edits
+  // its steps and limits or removes a check, then approves it, and the
+  // assistant builds it. After the build the core measures each check, so
+  // the marks are the app's, never the assistant's (AD-18). A build that
+  // waits for the user's decision shows Accept and Reject, which the
+  // assistant panel registers, since the composer offers them too (F-205).
+  // The assistant wrote the plan: it shows as text, never as HTML (F-810).
+  import { getContext } from 'svelte';
+  import type { Actions } from '../lib/actions';
+  import type { ChatPlan, PlanAssertion, PlanCheck, PlanInput } from '../lib/core';
+  import type { CoreState } from '../lib/core-state.svelte';
+  import { t } from '../lib/i18n/index.svelte';
+  import ActionButton from './ActionButton.svelte';
+  import Icon from './Icon.svelte';
+
+  let { plan, onstart }: { plan: ChatPlan; onstart?: () => void } = $props();
+
+  const core = getContext<CoreState>('core');
+  const actions = getContext<Actions>('actions');
+
+  const chat = $derived(core.chat);
+  /** The newest plan, while it waits for approval: the only card the user can edit and approve. */
+  const approvable = $derived(
+    plan.state === 'proposed' && chat.waiting === 'approval' && chat.plans.at(-1)?.reply === plan.reply,
+  );
+  /** The build waits for the user's Accept or Reject. */
+  const reviewing = $derived(plan.state === 'review' && chat.waiting === 'review');
+
+  let editing = $state(false);
+  /** The user's version of the plan while they edit it. */
+  let draft = $state<PlanInput | null>(null);
+  let busy = $state(false);
+
+  const shown = $derived<PlanInput>(editing && draft ? draft : (plan.approved ?? plan.proposed));
+  const edited = $derived(plan.approved !== null && JSON.stringify(plan.approved) !== JSON.stringify(plan.proposed));
+  const checks = $derived(plan.verdict?.checks ?? []);
+  const held = $derived(checks.filter((c) => c.status === 'passed').length);
+
+  // A card that no longer waits leaves its edit.
+  $effect.pre(() => {
+    if (!approvable) {
+      editing = false;
+      draft = null;
+    }
+  });
+
+  /** The plan as the user edited it, with blank limits left out. */
+  function cleaned(input: PlanInput): PlanInput {
+    const plain = $state.snapshot(input) as PlanInput;
+    const summary = plain.summary?.trim();
+    return {
+      ...(summary ? { summary } : {}),
+      steps: plain.steps.map((step) => step.trim()),
+      assertions: plain.assertions.map((a) => {
+        const kept: PlanAssertion = { ...a };
+        for (const key of ['min_mm', 'max_mm'] as const) {
+          const value = kept[key];
+          if (typeof value !== 'number' || !Number.isFinite(value)) delete kept[key];
+        }
+        return kept;
+      }),
+    };
+  }
+
+  /** Whether the edit keeps `submit_plan`'s rules the card can break; the core checks them all. */
+  function keepsRules(input: PlanInput): boolean {
+    return input.steps.length > 0 && input.steps.every((s) => s.trim().length >= 3) && input.assertions.length > 0;
+  }
+
+  async function approve(): Promise<void> {
+    busy = true;
+    try {
+      const version = editing && draft ? cleaned(draft) : null;
+      if (await core.approvePlan(plan.reply, version)) {
+        editing = false;
+        draft = null;
+        onstart?.();
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  $effect.pre(() => {
+    if (!approvable) return;
+    const removes = [
+      actions.register({
+        id: 'chat.approve',
+        label: () => 'chat.approve',
+        title: () => 'chat.approveTitle',
+        enabled: () =>
+          approvable && !busy && chat.turn === null && chat.model !== null && (!editing || (draft !== null && keepsRules(draft))),
+        run: () => void approve(),
+      }),
+      actions.register({
+        id: 'chat.editPlan',
+        label: () => 'chat.editPlan',
+        title: () => 'chat.editPlanTitle',
+        enabled: () => approvable && !editing,
+        run: () => {
+          draft = structuredClone($state.snapshot(plan.proposed));
+          editing = true;
+        },
+      }),
+      actions.register({
+        id: 'chat.discardEdit',
+        label: () => 'chat.discardEdit',
+        title: () => 'chat.discardEditTitle',
+        enabled: () => editing,
+        run: () => {
+          editing = false;
+          draft = null;
+        },
+      }),
+      actions.register({
+        id: 'chat.addStep',
+        label: () => 'chat.addStep',
+        enabled: () => editing,
+        run: () => draft?.steps.push(''),
+      }),
+    ];
+    return () => removes.forEach((remove) => remove());
+  });
+
+  // Each step and check of the edit has its own action to take it out
+  // (NF-20). A plan keeps at least one of each.
+  $effect.pre(() => {
+    if (!editing || !draft) return;
+    const steps = draft.steps.length;
+    const asserted = draft.assertions;
+    const removes = [
+      ...Array.from({ length: steps }, (_, i) =>
+        actions.register({
+          id: `chat.removeStep.${i}`,
+          label: () => 'chat.removeStep',
+          params: () => ({ n: String(i + 1) }),
+          enabled: () => (draft?.steps.length ?? 0) > 1,
+          run: () => draft?.steps.splice(i, 1),
+        }),
+      ),
+      ...asserted.map((a, i) =>
+        actions.register({
+          id: `chat.removeCheck.${i}`,
+          label: () => 'chat.removeCheck',
+          params: () => ({ id: a.id }),
+          enabled: () => (draft?.assertions.length ?? 0) > 1,
+          run: () => draft?.assertions.splice(i, 1),
+        }),
+      ),
+    ];
+    return () => removes.forEach((remove) => remove());
+  });
+
+  function mm(value: number | undefined): string {
+    return value === undefined ? '' : String(value);
+  }
+
+  function range(a: PlanAssertion): string {
+    const min = typeof a.min_mm === 'number' ? a.min_mm : undefined;
+    const max = typeof a.max_mm === 'number' ? a.max_mm : undefined;
+    if (min !== undefined && max !== undefined) return t('plan.between', { min: mm(min), max: mm(max) });
+    if (min !== undefined) return t('plan.atLeast', { min: mm(min) });
+    if (max !== undefined) return t('plan.atMost', { max: mm(max) });
+    return '';
+  }
+
+  /** What an assertion asks for, in words. */
+  function describe(a: PlanAssertion): string {
+    const part = a.part ?? '';
+    switch (a.kind) {
+      case 'size':
+        return t('plan.size', { part, axis: a.axis ?? '', range: range(a) });
+      case 'hole': {
+        const head = a.point
+          ? t('plan.holeAt', { part, point: a.point, feature: a.feature ?? '' })
+          : t('plan.hole', { part, feature: a.feature ?? '' });
+        const more = [
+          a.hole_kind ? t('plan.holeKind', { kind: a.hole_kind }) : '',
+          a.size ? t('plan.holeSize', { size: a.size }) : '',
+          range(a) ? t('plan.diameter', { range: range(a) }) : '',
+        ].filter((s) => s !== '');
+        return [head, ...more].join(', ');
+      }
+      case 'clearance':
+        return t('plan.clearance', { part, ref: a.ref ?? '', to: a.to ?? '', range: range(a) });
+      case 'checks_pass':
+        return t('plan.checksPass', { part });
+      case 'fits_target':
+        return t('plan.fitsTarget', { part });
+    }
+  }
+
+  /** Whether the card can edit the assertion's limits. */
+  function bounded(a: PlanAssertion): boolean {
+    return a.kind === 'size' || a.kind === 'hole' || a.kind === 'clearance';
+  }
+
+  type Mark = PlanCheck['status'] | 'waiting';
+
+  /**
+   * The check of the assertion at `index`. A verdict of the whole plan has
+   * one check per assertion, in order, so it goes by place; any other goes
+   * by id, and an assertion it did not measure waits.
+   */
+  function markOf(a: PlanAssertion, index: number): { mark: Mark; check: PlanCheck | undefined } {
+    const whole = checks.length === shown.assertions.length;
+    const check = whole ? checks[index] : checks.find((c) => c.id === a.id);
+    return { mark: check?.status ?? 'waiting', check };
+  }
+
+  const GLYPHS: Record<Mark, string> = { passed: '✓', failed: '✗', pending: '…', unchecked: '–', waiting: '○' };
+</script>
+
+<section class="plan" data-state={plan.state} aria-label={t('plan.card')}>
+  <header>
+    <span class="title">{t('plan.title')}</span>
+    <span class="state">{t(`plan.state.${plan.state}`)}</span>
+    <span class="spacer"></span>
+    {#if approvable && !editing}<ActionButton id="chat.editPlan" variant="text" />{/if}
+  </header>
+  {#if editing && draft}
+    <label class="field">
+      <span>{t('plan.summary')}</span>
+      <input type="text" bind:value={draft.summary} maxlength="500" />
+    </label>
+    <fieldset>
+      <legend>{t('plan.steps')}</legend>
+      <ol class="edit-steps">
+        {#each draft.steps as _, i (i)}
+          <li>
+            <input type="text" bind:value={draft.steps[i]} aria-label={t('plan.step', { n: String(i + 1) })} />
+            <ActionButton id={`chat.removeStep.${i}`}><Icon name="close" size={12} /></ActionButton>
+          </li>
+        {/each}
+      </ol>
+      <div class="row"><ActionButton id="chat.addStep" variant="text" /></div>
+    </fieldset>
+    <fieldset>
+      <legend>{t('plan.doneWhen')}</legend>
+      <ul class="edit-checks">
+        {#each draft.assertions as a, i (i)}
+          <li>
+            <span class="what">{describe(a)}</span>
+            <ActionButton id={`chat.removeCheck.${i}`}><Icon name="close" size={12} /></ActionButton>
+            {#if bounded(a)}
+              <span class="limits">
+                <input
+                  type="number"
+                  step="any"
+                  bind:value={draft.assertions[i]!.min_mm}
+                  placeholder={t('plan.minShort')}
+                  aria-label={t('plan.min', { id: a.id })}
+                />
+                <input
+                  type="number"
+                  step="any"
+                  bind:value={draft.assertions[i]!.max_mm}
+                  placeholder={t('plan.maxShort')}
+                  aria-label={t('plan.max', { id: a.id })}
+                />
+              </span>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    </fieldset>
+  {:else}
+    {#if shown.summary}<p class="summary">{shown.summary}</p>{/if}
+    <ol class="steps" aria-label={t('plan.steps')}>
+      {#each shown.steps as step, i (i)}<li>{step}</li>{/each}
+    </ol>
+    <h4>{t('plan.doneWhen')}</h4>
+    <ul class="checks" aria-label={t('plan.doneWhen')}>
+      {#each shown.assertions as a, i (i)}
+        {@const { mark, check } = markOf(a, i)}
+        <li data-status={mark}>
+          <span class="mark" title={t(`plan.mark.${mark}`)}>
+            <span aria-hidden="true">{GLYPHS[mark]}</span><span class="sr">{t(`plan.mark.${mark}`)}</span>
+          </span>
+          <span class="what">{describe(a)}</span>
+          {#if check?.detail && mark !== 'passed' && mark !== 'pending'}<span class="detail">{check.detail}</span>{/if}
+        </li>
+      {/each}
+    </ul>
+    {#if plan.verdict}
+      <p class="verified">{t('plan.verified', { held: String(held), all: String(checks.length) })}</p>
+      {#if plan.rounds > 1}<p class="note">{t('plan.rounds', { rounds: String(plan.rounds) })}</p>{/if}
+    {/if}
+    {#if edited}<p class="note">{t('plan.edited')}</p>{/if}
+  {/if}
+  {#if approvable}
+    <div class="row">
+      <span class="spacer"></span>
+      {#if editing}<ActionButton id="chat.discardEdit" variant="text" />{/if}
+      <ActionButton id="chat.approve" variant="text" />
+    </div>
+  {/if}
+  {#if reviewing}
+    <p class="note">{t('plan.reviewHint')}</p>
+    <div class="row">
+      <span class="spacer"></span>
+      <ActionButton id="chat.reject" variant="text" />
+      <ActionButton id="chat.accept" variant="text" />
+    </div>
+  {/if}
+</section>
+
+<style>
+  .plan {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .plan[data-state='review'],
+  .plan[data-state='proposed'] {
+    border-color: var(--accent);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .title {
+    font-weight: 600;
+  }
+  .state {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .state::before {
+    content: '·';
+    margin-right: 6px;
+  }
+  .summary {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .steps,
+  .edit-steps {
+    margin: 0;
+    padding-left: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    overflow-wrap: anywhere;
+  }
+  h4 {
+    margin: 4px 0 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .checks,
+  .edit-checks {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .checks li {
+    display: grid;
+    grid-template-columns: 16px 1fr;
+    column-gap: 4px;
+  }
+  .checks .detail {
+    grid-column: 2;
+    font-size: 12px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .what {
+    overflow-wrap: anywhere;
+  }
+  .mark {
+    text-align: center;
+    color: var(--muted);
+  }
+  [data-status='passed'] .mark {
+    color: var(--good, var(--accent));
+  }
+  [data-status='failed'] .mark,
+  [data-status='failed'] .detail {
+    color: var(--bad);
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .verified {
+    margin: 2px 0 0;
+    font-size: 12px;
+  }
+  .note {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  fieldset {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  legend {
+    padding: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .edit-steps li {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .edit-checks li {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 4px;
+  }
+  .limits {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 4px;
+  }
+  input[type='text'],
+  input[type='number'] {
+    font: inherit;
+    color: var(--text);
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 2px 6px;
+    min-width: 0;
+  }
+  .edit-steps input[type='text'] {
+    flex: 1;
+  }
+  input[type='number'] {
+    width: 80px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .spacer {
+    flex: 1;
+  }
+</style>

@@ -7,9 +7,13 @@ use serde_json::json;
 use crate::error::ErrorCode;
 use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
+use crate::tools::add_hole::{HoleKind, Size};
 use crate::types::*;
 
-/// What an assertion checks.
+/// What an assertion checks. Verify measures `size`, `hole` and
+/// `clearance`; `checks_pass` and `fits_target` need the print checks and
+/// the part's manufacturing target, which this version does not have, so
+/// Verify reports them as not checked (Appendix A, 2.8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
@@ -21,81 +25,147 @@ pub enum AssertionKind {
     FitsTarget,
 }
 
+impl AssertionKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Size => "size",
+            Self::Hole => "hole",
+            Self::Clearance => "clearance",
+            Self::ChecksPass => "checks_pass",
+            Self::FitsTarget => "fits_target",
+        }
+    }
+}
+
 /// One thing the result must show, as data the core measures; the model
-/// never marks its own work as done (AD-18).
+/// never marks its own work as done (AD-18). Its names may be ones the
+/// plan's own steps will make: they resolve only in Verify, after the build.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub struct Assertion {
+    /// A short id of its own, unique in the plan, such as `length`.
     pub id: Id,
+    /// size: the part's extent along `axis`, within min_mm and max_mm.
+    /// hole: every hole of `feature`, or its hole at `point`, is built,
+    /// of `hole_kind` and `size` where given, with its diameter within
+    /// min_mm and max_mm. clearance: the shortest distance from the face
+    /// `ref` to the face `to` is at least min_mm, and at most max_mm where
+    /// given. checks_pass and fits_target: not checked in this version.
     pub kind: AssertionKind,
+    /// The part it is about, which may be one a step of the plan creates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Id>,
-    #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
-    pub reference: Option<FaceName>,
+    /// size: the axis of the part's bounding box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub axis: Option<BaseAxis>,
+    /// hole: the feature that makes the holes, by the id its call gives
+    /// it: an add_hole feature, or an add_extrude that cuts circles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feature: Option<Id>,
+    /// hole: one hole of the feature, by the id of its add_hole point or of
+    /// the circle it was cut from. Without it, every hole of the feature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<Id>,
+    /// clearance: the face the distance is measured from, named as its
+    /// feature names it, such as `base.end` or `holes[a].wall` (Appendix B,
+    /// 5.1), or an alias.
+    #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<FaceName>,
+    /// clearance: the face the distance is measured to, named as `ref` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<FaceName>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_mm: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_mm: Option<f64>,
+    /// hole: the kind of hole, as add_hole takes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hole_kind: Option<String>,
+    pub hole_kind: Option<HoleKind>,
+    /// hole: the screw or bearing size, as add_hole takes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub size: Option<String>,
+    pub size: Option<Size>,
 }
 
 impl Assertion {
+    /// The optional fields the assertion gives, by their input names.
+    fn given(&self) -> Vec<&'static str> {
+        let fields = [
+            ("axis", self.axis.is_some()),
+            ("feature", self.feature.is_some()),
+            ("point", self.point.is_some()),
+            ("ref", self.reference.is_some()),
+            ("to", self.to.is_some()),
+            ("min_mm", self.min_mm.is_some()),
+            ("max_mm", self.max_mm.is_some()),
+            ("hole_kind", self.hole_kind.is_some()),
+            ("size", self.size.is_some()),
+        ];
+        fields
+            .into_iter()
+            .filter_map(|(name, given)| given.then_some(name))
+            .collect()
+    }
+
     /// An assertion Verify can measure, so it can fail (AD-18): every kind
-    /// names its part, and each kind the fields it is checked by.
-    fn measurable(&self) -> Result<(), (&'static str, &'static str)> {
+    /// names its part, the fields it is checked by, and no others.
+    fn measurable(&self) -> Result<(), (&'static str, String)> {
         if self.part.is_none() {
-            return Err(("part", "an assertion names the part it is about"));
+            return Err(("part", "an assertion names the part it is about".into()));
         }
         let bound = self.min_mm.is_some() || self.max_mm.is_some();
-        let hole_fields = self.hole_kind.is_some() || self.size.is_some();
-        match self.kind {
+        let takes: &[&str] = match self.kind {
             AssertionKind::Size => {
                 if self.axis.is_none() {
-                    return Err(("axis", "a size assertion names the axis it measures"));
+                    return Err(("axis", "a size assertion names the axis it measures".into()));
                 }
                 if !bound {
-                    return Err(("", "a size assertion needs min_mm, max_mm or both"));
+                    return Err(("", "a size assertion needs min_mm, max_mm or both".into()));
                 }
-                if hole_fields {
-                    return Err(("", "hole_kind and size belong to a hole assertion"));
-                }
+                &["axis", "min_mm", "max_mm"]
             }
             AssertionKind::Hole => {
-                if self.reference.is_none() {
-                    return Err(("ref", "a hole assertion names the hole's face"));
-                }
-                if !hole_fields && !bound {
+                if self.feature.is_none() {
                     return Err((
-                        "",
-                        "a hole assertion needs hole_kind, size, min_mm or max_mm",
+                        "feature",
+                        "a hole assertion names the feature that makes the holes, by the id \
+                         its call gives it; the plan may name a feature its steps will make"
+                            .into(),
                     ));
                 }
+                if self.hole_kind.is_none() && self.size.is_none() && !bound {
+                    return Err((
+                        "",
+                        "a hole assertion needs hole_kind, size, min_mm or max_mm".into(),
+                    ));
+                }
+                &["feature", "point", "min_mm", "max_mm", "hole_kind", "size"]
             }
             AssertionKind::Clearance => {
                 if self.reference.is_none() {
-                    return Err(("ref", "a clearance assertion names the face it is from"));
-                }
-                if self.min_mm.is_none() {
-                    return Err(("min_mm", "a clearance assertion needs min_mm"));
-                }
-                if hole_fields {
-                    return Err(("", "hole_kind and size belong to a hole assertion"));
-                }
-            }
-            AssertionKind::ChecksPass | AssertionKind::FitsTarget => {
-                if bound || hole_fields || self.axis.is_some() || self.reference.is_some() {
                     return Err((
-                        "",
-                        "this assertion is about the whole part and takes no measurement fields",
+                        "ref",
+                        "a clearance assertion names the face it is from".into(),
                     ));
                 }
+                if self.to.is_none() {
+                    return Err(("to", "a clearance assertion names the face it is to".into()));
+                }
+                if self.min_mm.is_none() {
+                    return Err(("min_mm", "a clearance assertion needs min_mm".into()));
+                }
+                &["ref", "to", "min_mm", "max_mm"]
             }
+            AssertionKind::ChecksPass | AssertionKind::FitsTarget => &[],
+        };
+        if let Some(field) = self.given().into_iter().find(|f| !takes.contains(f)) {
+            return Err((
+                field,
+                format!(
+                    "{field} does not belong to a {} assertion",
+                    self.kind.name()
+                ),
+            ));
         }
         Ok(())
     }
@@ -160,13 +230,9 @@ impl Tool for SubmitPlan {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval.",
+        summary: "Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). Assertions may name parts, features and faces the plan's steps will make: they resolve in Verify, after the build. The turn waits for the user's approval.",
         requirements: &["F-204"],
-        errors: &[
-            ErrorCode::InvalidInput,
-            ErrorCode::RefNotFound,
-            ErrorCode::RefAmbiguous,
-        ],
+        errors: &[ErrorCode::InvalidInput],
     };
     type Input = SubmitPlanInput;
     type Measure = PlanSubmitted;
@@ -176,8 +242,9 @@ impl Tool for SubmitPlan {
             input: json!({
                 "summary": "A chassis floor with servo rails",
                 "steps": [
-                    "Outline and floor",
-                    "Rails and inserts"
+                    "Outline 240 x 120 mm and a floor 3 mm thick",
+                    "Two rails 8 mm high, 40 mm apart",
+                    "Four M3 heat inserts in the rails"
                 ],
                 "assertions": [
                     {
@@ -189,9 +256,21 @@ impl Tool for SubmitPlan {
                         "max_mm": 240.1
                     },
                     {
-                        "id": "fits",
-                        "kind": "fits_target",
-                        "part": "chassis"
+                        "id": "inserts",
+                        "kind": "hole",
+                        "part": "chassis",
+                        "feature": "servo_inserts",
+                        "hole_kind": "heat_insert",
+                        "size": "M3"
+                    },
+                    {
+                        "id": "rail_gap",
+                        "kind": "clearance",
+                        "part": "chassis",
+                        "ref": "rail_left.side[e_in]",
+                        "to": "rail_right.side[e_in]",
+                        "min_mm": 39.9,
+                        "max_mm": 40.1
                     }
                 ]
             }),

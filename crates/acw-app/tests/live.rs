@@ -212,4 +212,14 @@ fn anthropic_asks_first_and_plans_from_the_defaults_live() {
         !calls.iter().any(|(t, _, _)| t == "ask_questions"),
         "asked about a complete request: {calls:?}"
     );
+    // ACW-37: a plan may name what its steps will make, so the first plan
+    // holds, holes and all (F-204).
+    assert!(
+        !calls
+            .iter()
+            .any(|(t, state, _)| t == "submit_plan" && state != "ok"),
+        "a plan was refused: {calls:?}"
+    );
+    assert_eq!(planned["waiting"], "approval");
+    assert_eq!(planned["plans"].as_array().map(Vec::len), Some(1));
 }
