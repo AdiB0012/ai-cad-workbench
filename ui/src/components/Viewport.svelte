@@ -162,9 +162,12 @@
     section = span ? { ...section, at: snapped(section.at, span) } : null;
   }
 
-  const loader = new MeshLoader((handle) => core.loadMesh(handle));
-  /** The ghost's meshes have a loader of their own: each loader keeps one view and the one before. */
+  /**
+   * The ghost's meshes have a loader of their own, as each loader keeps one
+   * view and the one before. After Accept the model takes them from it.
+   */
   const ghostLoader = new MeshLoader((handle) => core.loadMesh(handle));
+  const loader = new MeshLoader((handle) => core.loadMesh(handle), ghostLoader);
   /** How many bodies the ghost of a waiting change draws (F-205), for the legend and for tests. */
   let ghosted = $state(0);
   /** Ghost meshes that did not load, as `[part, why]`. */
@@ -179,6 +182,8 @@
 
   /** Parts that wait for a rebuild, and parts or bodies the view cannot show, with why. */
   const waiting = $derived(core.meshes.filter((m) => m.state === 'building').length);
+  /** Parts of the ghost that wait for a rebuild: the ghost draws them fainter, as their mesh may be out of date. */
+  const ghostWaiting = $derived((core.pendingChange?.meshes ?? []).filter((m) => m.state === 'building').length);
   const notShown = $derived<[string, string][]>([
     ...core.meshes.filter((m) => m.error !== null).map((m): [string, string] => [m.part, m.error ?? '']),
     ...unloaded,
@@ -523,10 +528,13 @@
     {#if ghosted > 0}
       <p class="legend"><span class="dash" aria-hidden="true"></span>{t('viewport.legendPreview')}</p>
     {/if}
-    {#if waiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
+    {#if waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
       <ul class="status" role="status" aria-label={t('viewport.status')}>
         {#if waiting > 0}
           <li>{t('viewport.building', { count: waiting })}</li>
+        {/if}
+        {#if ghostWaiting > 0}
+          <li>{t('viewport.buildingPreview', { count: ghostWaiting })}</li>
         {/if}
         {#each notShown as [part, why], i (i)}
           <li class="not-shown">{t('viewport.notShown', { part, reason: why })}</li>

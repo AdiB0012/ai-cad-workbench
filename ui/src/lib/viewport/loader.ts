@@ -22,8 +22,15 @@ export class MeshLoader {
   /** Counts the views asked for, so an older one that ends late is dropped. */
   private asked = 0;
 
-  /** `read` gives the bytes of the mesh a handle names. */
-  constructor(private readonly read: (handle: string) => Promise<ArrayBuffer>) {}
+  /**
+   * `read` gives the bytes of the mesh a handle names. A mesh that `other`
+   * holds parsed is taken from it without a read: the model's loader takes
+   * the meshes of an accepted change from the ghost's (F-205).
+   */
+  constructor(
+    private readonly read: (handle: string) => Promise<ArrayBuffer>,
+    private readonly other?: MeshLoader,
+  ) {}
 
   /**
    * Reads every mesh `meshes` names. Resolves to what to draw, or to
@@ -74,8 +81,9 @@ export class MeshLoader {
   }
 
   private load(handle: string): Promise<ParsedMesh> {
-    const done = this.parsed.get(handle);
+    const done = this.parsed.get(handle) ?? this.other?.parsed.get(handle);
     if (done) {
+      this.parsed.set(handle, done);
       return Promise.resolve(done);
     }
     let pending = this.loading.get(handle);

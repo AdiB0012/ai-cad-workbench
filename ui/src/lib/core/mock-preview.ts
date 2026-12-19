@@ -1,6 +1,8 @@
 // The preview slice as the mocked core makes it (F-205), after
 // crates/acw-app/src/preview.rs: the staged model compared with the
-// committed one. It has no feature order to compare, so nothing is moved.
+// committed one. The mock keeps no part fields and has no tool that sets
+// an alias or moves a feature, so its preview has no field or moved rows;
+// src/lib/preview.test.ts covers their wording.
 import type { MockBox } from './mock-mesh';
 import { evaluated, volume } from './mock-model';
 import type {

@@ -12,7 +12,6 @@ import {
   Group,
   HemisphereLight,
   LineBasicMaterial,
-  LineDashedMaterial,
   LineSegments,
   type Material,
   Mesh,
@@ -28,6 +27,7 @@ import {
   WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GhostLayer } from './ghost';
 import { edgeSegments, segmentEdges, type ParsedMesh } from './mesh';
 
 /** Colours the scene takes from the theme's CSS variables. */
@@ -101,24 +101,11 @@ interface Drawn {
   waiting: boolean;
 }
 
-/** What the scene keeps of one body of the ghost. */
-interface Ghost {
-  group: Group;
-  mesh: Mesh;
-  edges: LineSegments;
-}
-
 /** How see-through a body is while its part waits for a rebuild. */
 const WAITING_OPACITY = 0.4;
 
 /** How see-through every body is in the transparent view. */
 const TRANSPARENT_OPACITY = 0.3;
-
-/** How see-through the ghost of a waiting change is (F-205). */
-const GHOST_OPACITY = 0.35;
-
-/** The ghost's dashed edges: a dash's length as a share of the ghost's size. */
-const GHOST_DASH = 1 / 60;
 
 /** "Fit view" leaves this share of the view around the model. */
 const FIT_MARGIN = 1.15;
@@ -205,19 +192,7 @@ export class ViewportScene {
    * staged meshes, see-through in the accent colour over the model, with
    * dashed edges. It cannot be picked.
    */
-  private readonly ghost = new Map<string, Ghost>();
-  private readonly ghostFaces = new MeshStandardMaterial({
-    roughness: 0.6,
-    metalness: 0.05,
-    transparent: true,
-    opacity: GHOST_OPACITY,
-    depthWrite: false,
-    // Where the ghost lies on a face of the model, the ghost shows.
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
-  });
-  private readonly ghostEdges = new LineDashedMaterial({ dashSize: 1, gapSize: 0.6 });
+  private readonly ghost = new GhostLayer();
   /** The bodies a waiting change replaces: drawn see-through, like a part that waits. */
   private replaced = new Set<string>();
 
@@ -240,6 +215,7 @@ export class ViewportScene {
     headlight.position.set(0.3, 0.5, 1);
     this.camera.add(headlight);
     this.scene.add(this.camera);
+    this.scene.add(this.ghost.group);
 
     // Cuts apply to the model only, not to the build plane.
     this.renderer.localClippingEnabled = true;
@@ -319,52 +295,11 @@ export class ViewportScene {
 
   /**
    * Draws `bodies` as the ghost of a waiting change, and nothing else
-   * there; an empty list takes the ghost away (F-205). A handle drawn
-   * before keeps its geometry.
+   * there; an empty list takes the ghost away (F-205). A body whose part
+   * waits for a rebuild draws fainter.
    */
   setGhost(bodies: SceneBody[]): void {
-    const listed = new Set(bodies.map((b) => b.handle));
-    for (const [handle, ghost] of this.ghost) {
-      if (!listed.has(handle)) {
-        this.scene.remove(ghost.group);
-        ghost.mesh.geometry.dispose();
-        ghost.edges.geometry.dispose();
-        this.ghost.delete(handle);
-      }
-    }
-    for (const body of bodies) {
-      if (this.ghost.has(body.handle)) {
-        continue;
-      }
-      const geometry = new BufferGeometry();
-      geometry.setAttribute('position', new BufferAttribute(body.mesh.positions, 3));
-      geometry.setAttribute('normal', new BufferAttribute(body.mesh.normals, 3));
-      geometry.setIndex(new BufferAttribute(body.mesh.triangles, 1));
-      geometry.computeBoundingSphere();
-      const lines = new BufferGeometry();
-      lines.setAttribute('position', new BufferAttribute(edgeSegments(body.mesh), 3));
-      const mesh = new Mesh(geometry, this.ghostFaces);
-      const edges = new LineSegments(lines, this.ghostEdges);
-      edges.computeLineDistances();
-      // After the model, so the ghost lies over it.
-      mesh.renderOrder = 1;
-      edges.renderOrder = 2;
-      const group = new Group();
-      group.name = `ghost:${body.handle}`;
-      group.add(mesh, edges);
-      this.ghost.set(body.handle, { group, mesh, edges });
-      this.scene.add(group);
-    }
-    // Dashes in proportion to the ghost, whatever its size in mm.
-    const box = new Box3();
-    for (const { group } of this.ghost.values()) {
-      box.expandByObject(group);
-    }
-    if (!box.isEmpty()) {
-      const dash = Math.max(box.getSize(new Vector3()).length() * GHOST_DASH, 0.05);
-      this.ghostEdges.dashSize = dash;
-      this.ghostEdges.gapSize = dash * 0.6;
-    }
+    this.ghost.set(bodies);
     this.requestRender();
   }
 
@@ -408,9 +343,10 @@ export class ViewportScene {
   /** Where the bodies drawn begin and end along `axis`, in mm, or `null` with none. */
   extent(axis: Axis): [number, number] | null {
     const box = new Box3();
-    for (const { mesh } of [...this.bodies.values(), ...this.ghost.values()]) {
+    for (const { mesh } of this.bodies.values()) {
       box.expandByObject(mesh);
     }
+    this.ghost.expand(box);
     return box.isEmpty() ? null : [box.min[axis], box.max[axis]];
   }
 
@@ -642,12 +578,11 @@ export class ViewportScene {
       this.pickedFaces,
       this.selectedFaces,
       this.selectedEdges,
-      this.ghostFaces,
-      this.ghostEdges,
     ]) {
       material.clippingPlanes = planes;
       material.needsUpdate = true;
     }
+    this.ghost.setClipping(planes);
     for (const drawn of this.bodies.values()) {
       drawn.cut.visible = this.showsCut();
     }
@@ -694,8 +629,7 @@ export class ViewportScene {
     this.selectedFaces.color.set(colors.picked);
     this.selectedEdges.color.set(colors.picked);
     this.waitingCut.color.set(colors.modelCut);
-    this.ghostFaces.color.set(colors.ghost);
-    this.ghostEdges.color.set(colors.ghost);
+    this.ghost.setColor(colors.ghost);
     this.requestRender();
   }
 
@@ -706,9 +640,10 @@ export class ViewportScene {
    */
   fitView(): void {
     const box = new Box3();
-    for (const { group } of [...this.bodies.values(), ...this.ghost.values()]) {
+    for (const { group } of this.bodies.values()) {
       box.expandByObject(group);
     }
+    this.ghost.expand(box);
     if (box.isEmpty()) {
       this.camera.position.copy(HOME_POSITION);
       this.controls.target.copy(HOME_TARGET);
@@ -760,12 +695,10 @@ export class ViewportScene {
       (this.grid.material as Material).dispose();
     }
     this.setBodies([]);
-    this.setGhost([]);
+    this.ghost.dispose();
     this.setPicked([]);
     this.setSelected([], []);
     for (const material of [
-      this.ghostFaces,
-      this.ghostEdges,
       this.faces,
       this.waitingFaces,
       this.edges,

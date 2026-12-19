@@ -59,9 +59,9 @@ describe('the preview list (F-205)', () => {
       t,
     );
     expect(rows).toEqual([
-      { label: 'preview.sizeAlong(plate,Z)', before: '4.00 mm', after: '7.00 mm', note: null },
-      { label: 'preview.volume(plate)', before: '9.60 cm³', after: '16.80 cm³', note: null },
-      { label: 'preview.volume(gear)', before: '10.00 cm³', after: '9.90 cm³', note: null },
+      { label: 'preview.sizeAlong(plate,Z)', before: 'preview.mm(4.00)', after: 'preview.mm(7.00)', note: null },
+      { label: 'preview.volume(plate)', before: 'preview.cm3(9.60)', after: 'preview.cm3(16.80)', note: null },
+      { label: 'preview.volume(gear)', before: 'preview.cm3(10.00)', after: 'preview.cm3(9.90)', note: null },
     ]);
   });
 
@@ -108,9 +108,9 @@ describe('the preview list (F-205)', () => {
     );
     expect(rows).toEqual([
       { label: 'plate: aliases.top', before: null, after: 'body.end', note: 'preview.new' },
-      { label: 'plate.body: distance_mm', before: '4.00 mm', after: 'base_t', note: null },
+      { label: 'plate.body: distance_mm', before: 'preview.mm(4.00)', after: 'base_t', note: null },
       { label: 'plate.body: linear.count', before: '3', after: '4', note: null },
-      { label: 'plate.body: angle_deg', before: '0.00 deg', after: '90.00 deg', note: null },
+      { label: 'plate.body: angle_deg', before: 'preview.deg(0.00)', after: 'preview.deg(90.00)', note: null },
       { label: 'plate.outline', before: null, after: null, note: 'preview.moved' },
       { label: 'plate.outline', before: 'preview.active', after: 'preview.suppressed', note: null },
       { label: 'plate.outline: entities', before: null, after: null, note: 'preview.changed' },
@@ -146,8 +146,8 @@ describe('the preview list (F-205)', () => {
     );
     expect(rows).toEqual([
       { label: 'cover', before: null, after: null, note: 'preview.newPart' },
-      { label: 'preview.size(cover)', before: null, after: '20.00 × 10.00 × 2.00 mm', note: null },
-      { label: 'preview.volume(cover)', before: null, after: '0.40 cm³', note: null },
+      { label: 'preview.size(cover)', before: null, after: 'preview.box(20.00,10.00,2.00)', note: null },
+      { label: 'preview.volume(cover)', before: null, after: 'preview.cm3(0.40)', note: null },
       { label: 'cover.lid', before: null, after: 'extrude', note: 'preview.new' },
       { label: 'old', before: null, after: null, note: 'preview.removedPart' },
     ]);

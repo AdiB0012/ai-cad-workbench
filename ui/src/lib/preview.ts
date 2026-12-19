@@ -1,7 +1,8 @@
 // The preview's list of changes (F-205): the rows the plan card shows from
 // the core's preview slice, each with its value before and after. The core
 // compares the two models; this only words and formats what it sent.
-// Lengths show to 0.01 mm (NF-21).
+// Lengths show to 0.01 mm (NF-21); units come from the message files
+// (NF-19).
 import type { FieldChange, InputValue, Measured, PreviewView, Valued } from './core';
 import type { MessageKey } from './i18n/index.svelte';
 
@@ -20,9 +21,9 @@ export interface PreviewRow {
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
 /** A length, an angle or a count as the app shows it. */
-function quantity(field: string, n: number): string {
-  if (field.endsWith('_mm')) return `${n.toFixed(2)} mm`;
-  if (field.endsWith('_deg')) return `${n.toFixed(2)} deg`;
+function quantity(field: string, n: number, t: Translate): string {
+  if (field.endsWith('_mm')) return t('preview.mm', { value: n.toFixed(2) });
+  if (field.endsWith('_deg')) return t('preview.deg', { value: n.toFixed(2) });
   return String(n);
 }
 
@@ -37,9 +38,9 @@ function isExpr(value: InputValue): value is { expr: string } {
 }
 
 /** A field's value as the list shows it, or `null` for a list or group, which shows as changed. */
-function fieldText(field: string, value: InputValue): string | null {
+function fieldText(field: string, value: InputValue, t: Translate): string | null {
   const name = field.split('.').at(-1) ?? field;
-  if (typeof value === 'number') return quantity(name, value);
+  if (typeof value === 'number') return quantity(name, value, t);
   if (typeof value === 'string') return value;
   if (isExpr(value)) return value.expr;
   return null;
@@ -52,16 +53,17 @@ function valued(v: Valued): string {
 
 const AXES = ['X', 'Y', 'Z'] as const;
 
-function length(mm: number): string {
-  return `${mm.toFixed(2)} mm`;
+function length(mm: number, t: Translate): string {
+  return t('preview.mm', { value: mm.toFixed(2) });
 }
 
-function size(m: Measured): string {
-  return `${m.size_mm.map((n) => n.toFixed(2)).join(' × ')} mm`;
+function size(m: Measured, t: Translate): string {
+  const [x, y, z] = m.size_mm.map((n) => n.toFixed(2));
+  return t('preview.box', { x: x!, y: y!, z: z! });
 }
 
-function volume(m: Measured): string {
-  return `${(m.volume_mm3 / 1000).toFixed(2)} cm³`;
+function volume(m: Measured, t: Translate): string {
+  return t('preview.cm3', { value: (m.volume_mm3 / 1000).toFixed(2) });
 }
 
 /** A field's row: before and after, or a word when the value is a list. */
@@ -71,8 +73,8 @@ function fieldRow(label: string, change: FieldChange, t: Translate): PreviewRow 
     const word = (off: InputValue) => t(off === true ? 'preview.suppressed' : 'preview.active');
     return { label, before: word(before), after: word(after), note: null };
   }
-  const was = before === null ? null : fieldText(field, before);
-  const now = after === null ? null : fieldText(field, after);
+  const was = before === null ? null : fieldText(field, before, t);
+  const now = after === null ? null : fieldText(field, after, t);
   const listed = (before !== null && was === null) || (after !== null && now === null);
   if (listed) {
     return { label: `${label}: ${field}`, before: null, after: null, note: t('preview.changed') };
@@ -113,17 +115,17 @@ export function previewRows(preview: PreviewView, t: Translate): PreviewRow[] {
     if (now && was) {
       // Only the sizes that change, axis by axis, as the plan's checks name them.
       AXES.forEach((axis, i) => {
-        const [a, b] = [length(was.size_mm[i]!), length(now.size_mm[i]!)];
+        const [a, b] = [length(was.size_mm[i]!, t), length(now.size_mm[i]!, t)];
         if (a !== b) rows.push({ label: t('preview.sizeAlong', { part: part.part, axis }), before: a, after: b, note: null });
       });
     } else if (now) {
-      rows.push({ label: t('preview.size', { part: part.part }), before: null, after: size(now), note: null });
+      rows.push({ label: t('preview.size', { part: part.part }), before: null, after: size(now, t), note: null });
     }
-    if (now && (!was || volume(was) !== volume(now))) {
+    if (now && (!was || volume(was, t) !== volume(now, t))) {
       rows.push({
         label: t('preview.volume', { part: part.part }),
-        before: was ? volume(was) : null,
-        after: volume(now),
+        before: was ? volume(was, t) : null,
+        after: volume(now, t),
         note: null,
       });
     }
