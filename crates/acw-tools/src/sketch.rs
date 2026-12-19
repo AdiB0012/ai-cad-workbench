@@ -1,0 +1,514 @@
+//! What `add_sketch@1` measures, in the core (Appendix A: executor
+//! `core`): how many closed loops and open chains a sketch's curves make,
+//! and the area its closed loops bound.
+//!
+//! The core reads the sketch as the rebuild request sends it, with every
+//! quantity resolved to millimetres, and follows the geometry worker's own
+//! rules (`workers/acw_geometry/sketch.py`):
+//!
+//! - Two points closer than [`JOIN_MM`] are one point.
+//! - A circle is a closed loop by itself.
+//! - Lines and arcs that meet form chains. A chain whose every point joins
+//!   exactly two curves is a closed loop; any other chain is open.
+//! - A loop inside an odd number of other loops is a hole, so the area is
+//!   that of the loops at an even depth less that of the loops at an odd
+//!   depth. Point entities take no part.
+//!
+//! The area comes only when the sketch has a closed loop and its curves can
+//! be measured: an arc whose three points lie on one line cannot. The
+//! rebuild refuses such a sketch anyway.
+
+use std::f64::consts::PI;
+
+use serde_json::Value;
+
+use crate::tools::add_sketch::SketchMeasure;
+
+/// Two sketch points closer than this are one point (mm), as in the worker.
+pub const JOIN_MM: f64 = 1e-6;
+
+/// How many straight pieces stand for a full turn when the core asks
+/// whether a point lies inside a loop. The answer is only wrong for loops
+/// that nearly touch, which the rebuild refuses.
+const TURN_PIECES: f64 = 256.0;
+
+type P = [f64; 2];
+
+/// One curve of a chain: a line, or an arc through three points.
+#[derive(Debug, Clone, Copy)]
+enum Curve {
+    Line(P, P),
+    Arc(P, P, P),
+}
+
+impl Curve {
+    fn ends(&self) -> (P, P) {
+        match *self {
+            Self::Line(a, b) | Self::Arc(a, _, b) => (a, b),
+        }
+    }
+
+    /// The same curve run the other way.
+    fn reversed(self) -> Self {
+        match self {
+            Self::Line(a, b) => Self::Line(b, a),
+            Self::Arc(a, m, b) => Self::Arc(b, m, a),
+        }
+    }
+
+    /// A point on the curve away from its ends.
+    fn middle(&self) -> P {
+        match *self {
+            Self::Line(a, b) => [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0],
+            Self::Arc(_, m, _) => m,
+        }
+    }
+}
+
+/// A closed loop: its signed area, counter-clockwise positive, and the
+/// polygon that stands for it in a test of what lies inside.
+#[derive(Debug, Clone)]
+struct Loop {
+    area: f64,
+    polygon: Vec<P>,
+    /// A point on the loop, for the test against the other loops.
+    on: P,
+}
+
+/// The measurements of a resolved sketch feature, as the rebuild request
+/// holds it: `entities` with `line`, `arc`, `circle` or `point` and their
+/// numbers under `<name>_mm`.
+pub fn measure(feature: &Value) -> SketchMeasure {
+    let entities = feature
+        .get("entities")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let mut curves = Vec::new();
+    let mut loops = Vec::new();
+    let mut measurable = true;
+    for entity in entities {
+        if let Some(line) = entity.get("line") {
+            match (point(line.get("from_mm")), point(line.get("to_mm"))) {
+                (Some(a), Some(b)) => curves.push(Curve::Line(a, b)),
+                _ => measurable = false,
+            }
+        } else if let Some(arc) = entity.get("arc") {
+            match (
+                point(arc.get("from_mm")),
+                point(arc.get("through_mm")),
+                point(arc.get("to_mm")),
+            ) {
+                (Some(a), Some(m), Some(b)) => curves.push(Curve::Arc(a, m, b)),
+                _ => measurable = false,
+            }
+        } else if let Some(circle) = entity.get("circle") {
+            let centre = point(circle.get("centre_mm"));
+            let d = circle.get("d_mm").and_then(Value::as_f64);
+            match (centre, d) {
+                (Some(c), Some(d)) => loops.push(Some(circle_loop(c, d / 2.0))),
+                _ => loops.push(None),
+            }
+        }
+    }
+    let (chains, open_chains) = chains(&curves);
+    for chain in chains {
+        loops.push(closed_loop(&chain));
+    }
+    let closed_loops = loops.len() as u32;
+    let loops: Option<Vec<Loop>> = loops.into_iter().collect();
+    let area_mm2 = match loops {
+        Some(loops) if measurable && !loops.is_empty() => Some(bounded_area(&loops)),
+        _ => None,
+    };
+    SketchMeasure {
+        closed_loops,
+        open_chains,
+        area_mm2,
+    }
+}
+
+fn point(value: Option<&Value>) -> Option<P> {
+    match value?.as_array()?.as_slice() {
+        [x, y] => {
+            let p = [x.as_f64()?, y.as_f64()?];
+            p.iter().all(|c| c.is_finite()).then_some(p)
+        }
+        _ => None,
+    }
+}
+
+fn distance(a: P, b: P) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// Each point of the curves, joined within [`JOIN_MM`], by the order the
+/// curves first meet it.
+fn vertex(known: &mut Vec<P>, p: P) -> usize {
+    if let Some(i) = known.iter().position(|q| distance(*q, p) < JOIN_MM) {
+        return i;
+    }
+    known.push(p);
+    known.len() - 1
+}
+
+/// The curves grouped by the points they share: the closed loops, each as
+/// its curves in order, and how many chains are open.
+fn chains(curves: &[Curve]) -> (Vec<Vec<Curve>>, u32) {
+    let mut vertices = Vec::new();
+    let ends: Vec<(usize, usize)> = curves
+        .iter()
+        .map(|c| {
+            let (a, b) = c.ends();
+            (vertex(&mut vertices, a), vertex(&mut vertices, b))
+        })
+        .collect();
+    let mut at: Vec<Vec<usize>> = vec![Vec::new(); vertices.len()];
+    for (i, (a, b)) in ends.iter().enumerate() {
+        at[*a].push(i);
+        at[*b].push(i);
+    }
+    let mut seen = vec![false; curves.len()];
+    let mut closed = Vec::new();
+    let mut open = 0;
+    for start in 0..curves.len() {
+        if seen[start] {
+            continue;
+        }
+        // Every curve that hangs together with this one.
+        let mut group = vec![start];
+        seen[start] = true;
+        let mut next = 0;
+        while next < group.len() {
+            let (a, b) = ends[group[next]];
+            for v in [a, b] {
+                for &other in &at[v] {
+                    if !seen[other] {
+                        seen[other] = true;
+                        group.push(other);
+                    }
+                }
+            }
+            next += 1;
+        }
+        let looped = group.iter().all(|&i| {
+            let (a, b) = ends[i];
+            a != b && at[a].len() == 2 && at[b].len() == 2
+        });
+        if looped {
+            closed.push(walk(curves, &ends, &at, start));
+        } else {
+            open += 1;
+        }
+    }
+    (closed, open)
+}
+
+/// A closed group's curves in the order they follow each other, each run
+/// the way the loop goes.
+fn walk(curves: &[Curve], ends: &[(usize, usize)], at: &[Vec<usize>], start: usize) -> Vec<Curve> {
+    let mut out = vec![curves[start]];
+    let (first, mut here) = ends[start];
+    let mut last = start;
+    while here != first {
+        let Some(&next) = at[here].iter().find(|&&c| c != last) else {
+            break;
+        };
+        let (a, b) = ends[next];
+        if a == here {
+            out.push(curves[next]);
+            here = b;
+        } else {
+            out.push(curves[next].reversed());
+            here = a;
+        }
+        last = next;
+    }
+    out
+}
+
+fn circle_loop(centre: P, r: f64) -> Loop {
+    let pieces = TURN_PIECES as usize;
+    let polygon = (0..pieces)
+        .map(|i| {
+            let t = 2.0 * PI * i as f64 / TURN_PIECES;
+            [centre[0] + r * t.cos(), centre[1] + r * t.sin()]
+        })
+        .collect();
+    Loop {
+        area: PI * r * r,
+        polygon,
+        on: [centre[0] + r, centre[1]],
+    }
+}
+
+/// The circle through three points: its centre and radius, or None when
+/// they lie on one line.
+fn circle_through(a: P, m: P, b: P) -> Option<(P, f64)> {
+    let d = 2.0 * (a[0] * (m[1] - b[1]) + m[0] * (b[1] - a[1]) + b[0] * (a[1] - m[1]));
+    if d.abs() < f64::EPSILON {
+        return None;
+    }
+    let sq = |p: P| p[0] * p[0] + p[1] * p[1];
+    let x = (sq(a) * (m[1] - b[1]) + sq(m) * (b[1] - a[1]) + sq(b) * (a[1] - m[1])) / d;
+    let y = (sq(a) * (b[0] - m[0]) + sq(m) * (a[0] - b[0]) + sq(b) * (m[0] - a[0])) / d;
+    let centre = [x, y];
+    Some((centre, distance(centre, a)))
+}
+
+/// The angle an arc from `a` through `m` to `b` turns about its centre, in
+/// radians: positive counter-clockwise.
+fn sweep(centre: P, a: P, m: P, b: P) -> f64 {
+    let angle = |p: P| (p[1] - centre[1]).atan2(p[0] - centre[0]);
+    let ccw = |from: f64, to: f64| (to - from).rem_euclid(2.0 * PI);
+    let (ta, tm, tb) = (angle(a), angle(m), angle(b));
+    let to_b = ccw(ta, tb);
+    if ccw(ta, tm) < to_b {
+        to_b
+    } else {
+        to_b - 2.0 * PI
+    }
+}
+
+/// A loop from its curves in order: its signed area by Green's theorem
+/// (each line's chord term, and each arc's chord term plus the circular
+/// segment between the arc and its chord), and its polygon. None when an
+/// arc's three points lie on one line.
+fn closed_loop(curves: &[Curve]) -> Option<Loop> {
+    let mut area = 0.0;
+    let mut polygon = Vec::new();
+    for curve in curves {
+        let (a, b) = curve.ends();
+        area += (a[0] * b[1] - b[0] * a[1]) / 2.0;
+        polygon.push(a);
+        if let Curve::Arc(a, m, b) = *curve {
+            let (centre, r) = circle_through(a, m, b)?;
+            let theta = sweep(centre, a, m, b);
+            // The segment lies to the left of the chord when the arc turns
+            // counter-clockwise, and adds to a counter-clockwise loop.
+            area += r * r / 2.0 * (theta - theta.sin());
+            let pieces = (theta.abs() / (2.0 * PI) * TURN_PIECES).ceil().max(1.0) as usize;
+            let start = (a[1] - centre[1]).atan2(a[0] - centre[0]);
+            for i in 1..pieces {
+                let t = start + theta * i as f64 / pieces as f64;
+                polygon.push([centre[0] + r * t.cos(), centre[1] + r * t.sin()]);
+            }
+        }
+    }
+    Some(Loop {
+        area,
+        polygon,
+        on: curves.first()?.middle(),
+    })
+}
+
+/// Whether `p` lies inside the polygon, by the even-odd rule.
+fn inside(polygon: &[P], p: P) -> bool {
+    let mut odd = false;
+    let n = polygon.len();
+    for i in 0..n {
+        let (a, b) = (polygon[i], polygon[(i + 1) % n]);
+        if (a[1] > p[1]) != (b[1] > p[1]) {
+            let x = a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+            if p[0] < x {
+                odd = !odd;
+            }
+        }
+    }
+    odd
+}
+
+/// The area the loops bound: a loop inside an odd number of others is a
+/// hole in the face around it.
+fn bounded_area(loops: &[Loop]) -> f64 {
+    let mut total = 0.0;
+    for (i, this) in loops.iter().enumerate() {
+        let depth = loops
+            .iter()
+            .enumerate()
+            .filter(|(j, other)| {
+                *j != i && other.area.abs() > this.area.abs() && inside(&other.polygon, this.on)
+            })
+            .count();
+        let sign = if depth % 2 == 0 { 1.0 } else { -1.0 };
+        total += sign * this.area.abs();
+    }
+    total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn line(id: &str, a: P, b: P) -> Value {
+        json!({ "id": id, "line": { "from_mm": a, "to_mm": b } })
+    }
+
+    fn arc(id: &str, a: P, m: P, b: P) -> Value {
+        json!({ "id": id, "arc": { "from_mm": a, "through_mm": m, "to_mm": b } })
+    }
+
+    fn circle(id: &str, c: P, d: f64) -> Value {
+        json!({ "id": id, "circle": { "centre_mm": c, "d_mm": d } })
+    }
+
+    fn sketch(entities: Vec<Value>) -> SketchMeasure {
+        measure(&json!({ "id": "s", "type": "sketch", "entities": entities }))
+    }
+
+    fn rect(prefix: &str, x0: f64, y0: f64, x1: f64, y1: f64) -> Vec<Value> {
+        vec![
+            line(&format!("{prefix}_a"), [x0, y0], [x1, y0]),
+            line(&format!("{prefix}_b"), [x1, y0], [x1, y1]),
+            line(&format!("{prefix}_c"), [x1, y1], [x0, y1]),
+            line(&format!("{prefix}_d"), [x0, y1], [x0, y0]),
+        ]
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9 * b.abs().max(1.0)
+    }
+
+    #[test]
+    fn the_catalogue_example_bounds_400_mm2() {
+        // Appendix A, add_sketch@1: the rail footprint, 50 × 8 mm.
+        let m = sketch(vec![
+            line("r_in", [20.0, -30.0], [70.0, -30.0]),
+            line("r_front", [70.0, -30.0], [70.0, -38.0]),
+            line("r_out", [70.0, -38.0], [20.0, -38.0]),
+            line("r_rear", [20.0, -38.0], [20.0, -30.0]),
+        ]);
+        assert_eq!((m.closed_loops, m.open_chains), (1, 0));
+        assert!(close(m.area_mm2.unwrap(), 400.0), "{m:?}");
+    }
+
+    #[test]
+    fn curves_in_any_order_and_direction_still_close() {
+        let m = sketch(vec![
+            line("c", [10.0, 10.0], [0.0, 10.0]),
+            line("a", [0.0, 0.0], [10.0, 0.0]),
+            line("d", [0.0, 0.0], [0.0, 10.0]),
+            line("b", [10.0, 10.0], [10.0, 0.0]),
+        ]);
+        assert_eq!((m.closed_loops, m.open_chains), (1, 0));
+        assert!(close(m.area_mm2.unwrap(), 100.0), "{m:?}");
+    }
+
+    #[test]
+    fn a_hole_is_taken_away_and_an_island_in_it_added_back() {
+        let mut entities = rect("o", -20.0, -20.0, 20.0, 20.0);
+        entities.push(circle("bore", [0.0, 0.0], 20.0));
+        let m = sketch(entities.clone());
+        assert_eq!((m.closed_loops, m.open_chains), (2, 0));
+        assert!(close(m.area_mm2.unwrap(), 1600.0 - PI * 100.0), "{m:?}");
+        entities.extend(rect("i", -2.0, -2.0, 2.0, 2.0));
+        let m = sketch(entities);
+        assert_eq!(m.closed_loops, 3);
+        assert!(
+            close(m.area_mm2.unwrap(), 1600.0 - PI * 100.0 + 16.0),
+            "{m:?}"
+        );
+    }
+
+    #[test]
+    fn loops_side_by_side_add_up() {
+        let mut entities = rect("a", 0.0, 0.0, 10.0, 10.0);
+        entities.extend(rect("b", 20.0, 0.0, 30.0, 5.0));
+        entities.push(circle("c", [50.0, 0.0], 2.0));
+        let m = sketch(entities);
+        assert_eq!((m.closed_loops, m.open_chains), (3, 0));
+        assert!(close(m.area_mm2.unwrap(), 100.0 + 50.0 + PI), "{m:?}");
+    }
+
+    #[test]
+    fn arcs_bulge_out_or_in_and_can_be_major() {
+        // A 20 × 10 mm slot: two lines and two half circles, r = 5.
+        let slot = vec![
+            line("bottom", [-5.0, -5.0], [5.0, -5.0]),
+            arc("right", [5.0, -5.0], [10.0, 0.0], [5.0, 5.0]),
+            line("top", [5.0, 5.0], [-5.0, 5.0]),
+            arc("left", [-5.0, 5.0], [-10.0, 0.0], [-5.0, -5.0]),
+        ];
+        let m = sketch(slot);
+        assert_eq!((m.closed_loops, m.open_chains), (1, 0));
+        assert!(close(m.area_mm2.unwrap(), 100.0 + PI * 25.0), "{m:?}");
+
+        // A 10 mm square with a half circle bitten out of its top.
+        let bitten = vec![
+            line("a", [-5.0, -5.0], [5.0, -5.0]),
+            line("b", [5.0, -5.0], [5.0, 5.0]),
+            line("c", [5.0, 5.0], [2.0, 5.0]),
+            arc("bite", [2.0, 5.0], [0.0, 3.0], [-2.0, 5.0]),
+            line("d", [-2.0, 5.0], [-5.0, 5.0]),
+            line("e", [-5.0, 5.0], [-5.0, -5.0]),
+        ];
+        let m = sketch(bitten);
+        assert!(close(m.area_mm2.unwrap(), 100.0 - PI * 2.0), "{m:?}");
+
+        // Three quarters of a circle, r = 10, closed by two radii: a major
+        // arc, listed clockwise.
+        let pac = vec![
+            line("r1", [0.0, 0.0], [0.0, 10.0]),
+            arc(
+                "rim",
+                [0.0, 10.0],
+                [10.0 * (PI / 4.0).cos(), -10.0 * (PI / 4.0).sin()],
+                [-10.0, 0.0],
+            ),
+            line("r2", [-10.0, 0.0], [0.0, 0.0]),
+        ];
+        let m = sketch(pac);
+        assert_eq!((m.closed_loops, m.open_chains), (1, 0));
+        assert!(close(m.area_mm2.unwrap(), 0.75 * PI * 100.0), "{m:?}");
+    }
+
+    #[test]
+    fn open_curves_are_chains_and_points_take_no_part() {
+        let m = sketch(vec![
+            line("a", [0.0, 0.0], [10.0, 0.0]),
+            line("b", [10.0, 0.0], [10.0, 10.0]),
+            line("far", [50.0, 0.0], [60.0, 0.0]),
+            json!({ "id": "p", "point": { "at_mm": [1.0, 2.0] } }),
+        ]);
+        assert_eq!((m.closed_loops, m.open_chains), (0, 2));
+        assert_eq!(m.area_mm2, None);
+
+        // A branch leaves the whole group open.
+        let mut entities = rect("r", 0.0, 0.0, 10.0, 10.0);
+        entities.push(line("spur", [10.0, 10.0], [20.0, 20.0]));
+        let m = sketch(entities);
+        assert_eq!((m.closed_loops, m.open_chains), (0, 1));
+
+        // Only points: nothing to count.
+        let m = sketch(vec![json!({ "id": "p", "point": { "at_mm": [0.0, 0.0] } })]);
+        assert_eq!((m.closed_loops, m.open_chains, m.area_mm2), (0, 0, None));
+    }
+
+    #[test]
+    fn points_closer_than_the_join_are_one() {
+        let m = sketch(vec![
+            line("a", [0.0, 0.0], [10.0, 0.0]),
+            line("b", [10.0 + 1e-7, 0.0], [10.0, 10.0]),
+            line("c", [10.0, 10.0], [0.0, 10.0]),
+            line("d", [0.0, 10.0], [0.0, 1e-7]),
+        ]);
+        assert_eq!((m.closed_loops, m.open_chains), (1, 0));
+        let m = sketch(vec![
+            line("a", [0.0, 0.0], [10.0, 0.0]),
+            line("b", [10.001, 0.0], [10.0, 10.0]),
+            line("c", [10.0, 10.0], [0.0, 10.0]),
+            line("d", [0.0, 10.0], [0.0, 0.0]),
+        ]);
+        assert_eq!((m.closed_loops, m.open_chains), (0, 1));
+    }
+
+    #[test]
+    fn a_straight_arc_has_no_area() {
+        let m = sketch(vec![
+            line("a", [0.0, 0.0], [10.0, 0.0]),
+            arc("flat", [10.0, 0.0], [5.0, 0.0], [0.0, 0.0]),
+        ]);
+        assert_eq!((m.closed_loops, m.open_chains, m.area_mm2), (1, 0, None));
+    }
+}

@@ -118,6 +118,7 @@ pub fn set_feature(
         measure_from: Some(FeatureAt {
             part: part.to_string(),
             feature: id.to_string(),
+            whole_part: false,
         }),
         ..Outcome::default()
     })
@@ -133,7 +134,7 @@ fn position(features: &[Value], id: &str) -> Option<usize> {
 /// `edit.<part>.<feature>.<n>`, numbered after the records the model holds,
 /// so the same edit of the same model gets the same id (NF-09). The
 /// feature keeps the record of why it exists; each edit adds its reason.
-fn edit_record(model: &ProjectState, part: &str, id: &str) -> String {
+pub(crate) fn edit_record(model: &ProjectState, part: &str, id: &str) -> String {
     let prefix = format!("edit.{part}.{id}.");
     let n = model
         .intents()
@@ -248,7 +249,7 @@ fn read_as(kind: &str, input: &Value) -> Result<Value, ToolError> {
 }
 
 /// An add-tool field's name in the graph: without its unit.
-fn plain_name(key: &str) -> &str {
+pub(crate) fn plain_name(key: &str) -> &str {
     key.strip_suffix("_mm")
         .or_else(|| key.strip_suffix("_deg"))
         .unwrap_or(key)

@@ -349,3 +349,277 @@ fn a_part_is_measured_on_the_worker_from_its_named_faces() {
     assert_eq!(err.reference.as_deref(), Some("plate.start"));
     assert_eq!(err.tool.as_deref(), Some("measure@1"));
 }
+
+/// The golden bracket project with an empty part `block` added, on the
+/// real worker.
+fn open_with_block(scratch: &Path) -> CommandPath {
+    let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
+    let root = scratch.join("bracket");
+    copy_dir(&golden("bracket"), &root);
+    let mut state = load_state(&Project::open(&root).unwrap()).unwrap();
+    state
+        .apply(&acw_core::ChangeSet::default().set_part(
+            "block",
+            json!({ "schema_version": 1, "part": "block", "bodies": [], "features": [] }),
+        ))
+        .unwrap();
+    let runtime = tauri::async_runtime::handle().inner().clone();
+    let supervisor = {
+        let _entered = runtime.enter();
+        let mut spec = worker_spec(PathBuf::from(python), None);
+        spec.call_limit = Duration::from_secs(180);
+        Supervisor::new([spec])
+    };
+    CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(WorkerGeometry::new(Arc::new(supervisor), runtime)),
+        Transactions::new(state, 1),
+    )
+}
+
+fn line(id: &str, from: [f64; 2], to: [f64; 2]) -> Value {
+    json!({ "id": id, "line": { "from_mm": from, "to_mm": to } })
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn an_agent_turn_models_a_part_with_every_modeling_tool() {
+    // F-202: each modeling tool of Appendix A, 3.3 with a full definition,
+    // and the query tools, in one AI turn on the real worker.
+    use acw_tools::{Context, Phase};
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open_with_block(scratch.path());
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, "2026-12-19T10:00:00Z", &mut log)
+        .unwrap();
+    let mut call = |tool: &str, input: Value| {
+        let envelope = path.call(
+            &agent,
+            Request {
+                tool,
+                input: &input,
+                confirmation: None,
+                at: "2026-12-19T10:00:00Z",
+            },
+            &mut log,
+        );
+        assert!(envelope.ok, "{tool}: {envelope:?}");
+        envelope.measure
+    };
+    let close = |got: &Value, want: f64| {
+        let got = got.as_f64().unwrap();
+        assert!(
+            (got - want).abs() <= want.abs().max(1.0) * 1e-4,
+            "{got} is not {want}"
+        );
+    };
+
+    let outline = call(
+        "add_sketch",
+        json!({
+            "part": "block", "id": "outline", "intent": "The block's footprint",
+            "on": { "plane": "XY" },
+            "entities": [
+                line("e_front", [-20.0, -10.0], [20.0, -10.0]),
+                line("e_right", [20.0, -10.0], [20.0, 10.0]),
+                line("e_back", [20.0, 10.0], [-20.0, 10.0]),
+                line("e_left", [-20.0, 10.0], [-20.0, -10.0]),
+            ]
+        }),
+    );
+    assert_eq!(outline["closed_loops"], json!(1));
+    close(&outline["area_mm2"], 800.0);
+    let block = call(
+        "add_extrude",
+        json!({
+            "part": "block", "id": "block", "intent": "The block", "profile": "outline",
+            "distance_mm": 10, "operation": "new"
+        }),
+    );
+    close(&block["volume_mm3"], 8000.0);
+    assert!(
+        block["faces_made"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("block.side[e_back]"))
+    );
+
+    // A pointed right end: e_right changes, e_tip is new.
+    let tip = call(
+        "edit_sketch",
+        json!({
+            "part": "block", "id": "outline",
+            "upsert": [line("e_right", [20.0, -10.0], [24.0, 0.0]), line("e_tip", [24.0, 0.0], [20.0, 10.0])]
+        }),
+    );
+    close(&tip["volume_change_mm3"], 400.0);
+    assert_eq!(tip["faces_made"], json!(["block.side[e_tip]"]));
+
+    let shell = call(
+        "add_shell",
+        json!({
+            "part": "block", "id": "hollow", "intent": "Hollow from below",
+            "open": [{ "face": "block.start" }], "thickness_mm": 1.5
+        }),
+    );
+    assert!(
+        shell["volume_change_mm3"].as_f64().unwrap() < -4000.0,
+        "{shell:?}"
+    );
+    assert!(
+        shell["faces_made"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("hollow.inner[block.end]"))
+    );
+
+    let bevel = call(
+        "add_chamfer",
+        json!({
+            "part": "block", "id": "bevel", "intent": "Bevel the front top edge",
+            "edges": [{ "id": "front", "edge": ["block.end", "block.side[e_front]"] }],
+            "distance_mm": 0.5
+        }),
+    );
+    // A 0.5 mm bevel along the 40 mm edge, mitred where it meets the tip.
+    let cut = bevel["volume_change_mm3"].as_f64().unwrap();
+    assert!((cut + 0.125 * 40.0).abs() < 0.05, "{cut}");
+    assert_eq!(
+        bevel["faces_made"],
+        json!(["bevel.face", "bevel.face[front]"])
+    );
+    let round = call(
+        "add_fillet",
+        json!({
+            "part": "block", "id": "round", "intent": "Round the back top edge",
+            "edges": [{ "id": "back", "edge": ["block.end", "block.side[e_back]"] }],
+            "radius_mm": 0.5
+        }),
+    );
+    assert!(
+        round["volume_change_mm3"].as_f64().unwrap() < 0.0,
+        "{round:?}"
+    );
+
+    let boss_sketch = call(
+        "add_sketch",
+        json!({
+            "part": "block", "id": "boss_s", "intent": "Where the first boss stands",
+            "on": { "face": "block.end" },
+            "entities": [{ "id": "c", "circle": { "centre_mm": [-12, 0], "d_mm": 4 } }]
+        }),
+    );
+    close(&boss_sketch["area_mm2"], std::f64::consts::PI * 4.0);
+    let boss = call(
+        "add_extrude",
+        json!({
+            "part": "block", "id": "boss", "intent": "A boss for a screw", "profile": "boss_s",
+            "distance_mm": 3, "operation": "add"
+        }),
+    );
+    close(&boss["volume_change_mm3"], std::f64::consts::PI * 4.0 * 3.0);
+    let bosses = call(
+        "add_pattern",
+        json!({
+            "part": "block", "id": "bosses", "intent": "A second boss beside the first",
+            "features": ["boss"],
+            "linear": { "direction": { "axis": "X" }, "count": 2, "spacing_mm": 8 }
+        }),
+    );
+    assert_eq!(bosses["copies"], json!(1));
+    assert!(
+        bosses["faces_made"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("bosses[1]/boss.side[c]"))
+    );
+    let flip = call(
+        "add_mirror",
+        json!({
+            "part": "block", "id": "flip", "intent": "The same bosses on the right",
+            "features": ["boss", "bosses"], "plane": { "plane": "YZ" }
+        }),
+    );
+    close(
+        &flip["volume_change_mm3"],
+        2.0 * std::f64::consts::PI * 4.0 * 3.0,
+    );
+
+    call(
+        "add_sketch",
+        json!({
+            "part": "block", "id": "ring_s", "intent": "The ring's cross-section",
+            "on": { "plane": "XZ" },
+            "entities": [
+                line("r_in", [0.5, 9.0], [0.5, 12.0]),
+                line("r_top", [0.5, 12.0], [1.5, 12.0]),
+                line("r_out", [1.5, 12.0], [1.5, 9.0]),
+                line("r_bottom", [1.5, 9.0], [0.5, 9.0]),
+            ]
+        }),
+    );
+    let ring = call(
+        "add_revolve",
+        json!({
+            "part": "block", "id": "ring", "intent": "A centring ring on top",
+            "profile": "ring_s", "axis": { "axis": "Z" }, "operation": "add"
+        }),
+    );
+    assert!(
+        ring["volume_change_mm3"].as_f64().unwrap() > 0.0,
+        "{ring:?}"
+    );
+    assert!(
+        ring["faces_made"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("ring.side[r_out]"))
+    );
+
+    // The query group reads the staged part.
+    let up = call(
+        "find_faces",
+        json!({ "part": "block", "surface": "plane", "normal": "+Z" }),
+    );
+    let names: Vec<&str> = up["faces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"block.end") && names.contains(&"boss.end"),
+        "{names:?}"
+    );
+    let walls = call(
+        "find_faces",
+        json!({ "part": "block", "feature": "boss", "role": "side" }),
+    );
+    assert_eq!(walls["faces"][0]["name"], json!("boss.side[c]"));
+    assert_eq!(walls["faces"][0]["surface"], json!("cylinder"));
+    // The ring splits the top in two, so the top is named with expect all.
+    let tall = call(
+        "measure",
+        json!({ "part": "block", "what": "distance",
+        "refs": [{ "face": "block.start" }, { "face": "block.end", "expect": "all" }] }),
+    );
+    close(&tall["distance_mm"], 10.0);
+
+    let revision = path
+        .accept(
+            &Context::user(),
+            "Block",
+            "2026-12-19T10:00:00Z",
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut log,
+            },
+        )
+        .unwrap();
+    assert_eq!(revision, Some(2));
+    let graph = path.transactions().state().part("block").unwrap();
+    assert_eq!(graph["features"].as_array().unwrap().len(), 11);
+    assert_eq!(graph["bodies"], json!(["main"]));
+}

@@ -12,6 +12,7 @@
 //! The architecture's contract is in `docs/architecture.md`, "Tool layer
 //! contract"; the catalogue is Appendix A (`docs/appendix-a-tools.md`).
 
+pub mod add;
 pub mod catalogue;
 pub mod command;
 pub mod core_executor;
@@ -22,6 +23,7 @@ pub mod geometry;
 pub mod log;
 pub mod policy;
 pub mod registry;
+pub mod sketch;
 pub mod spec;
 pub mod tools;
 pub mod types;

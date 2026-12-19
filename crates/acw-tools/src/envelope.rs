@@ -59,6 +59,10 @@ impl Warning {
 pub struct FeatureAt {
     pub part: String,
     pub feature: String,
+    /// `faces_made` lists every name new to the part, not only the
+    /// feature's: an edit of a sketch makes its names in the features that
+    /// use the sketch.
+    pub whole_part: bool,
 }
 
 /// What an executor returns when a call works.

@@ -4,7 +4,16 @@ Dec 19, 2026
 
 ## Document information
 
-**Version.** 0.24, draft. It implements Pflichtenheft version 0.7. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.25, draft. It implements Pflichtenheft version 0.7. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.25
+
+Version 0.25 says where the modeling and query tools run (ACW-35, F-202).
+
+| Area | Change |
+| --- | --- |
+| Tool layer contract | Executors: the core runs the feature tools and measures sketches; `measure` and `find_faces` go to the geometry worker for every caller; a tool without an executor is `DENIED`. |
+| Worker API | `query` lists the part's face names for `find_faces@1`. |
 
 ### Changes in version 0.24
 
@@ -404,6 +413,15 @@ Every error names where it happened (part, feature, reference) and carries up to
 5. Appendix A, written in R0, fills the catalogue; R1 starts with about the 20 most-used tools.
 6. Every call carries its actor: user, agent, script or MCP client. Risk policy, preview rules and the action log go by the actor and ignore the entry point, so an MCP client’s changes are staged and previewed like the in-app agent’s (F-902).
 
+### Executors
+
+`acw-tools` routes each call by its tool, never by its caller, so the agent, a hand edit and later an MCP client reach the same code (F-902).
+
+- **Feature tools** run in the core. The executor turns the input into the graph's form (Appendix A, 2.1), appends the feature to its part, declares the body a sketch or a `new` operation names, and writes the intent record. The rebuild gate then rebuilds the part, and the tool's measurements come from that rebuild, never from the executor.
+- **Sketches** have no solid, so the core measures them from the rebuild request: its loops, its open chains and the area they bound (Appendix A, 2.2).
+- **`measure` and `find_faces`** go to the geometry worker's `query`, on the part as the caller sees it: the committed model for a read, the staged one inside a turn.
+- **A tool without an executor** in this build is refused with `DENIED`, which names the tool. The registry still validates its input, so the catalogue and the schemas stay whole while executors arrive ticket by ticket.
+
 ## Geometry worker, feature graph and stable references
 
 Each part is a JSON feature graph that the Python worker replays through build123d. Faces and edges get semantic names when a feature creates them, so later features can find them again after upstream edits.
@@ -453,7 +471,7 @@ The core rebuilds before a hand edit commits, and before a call of a turn is sta
 | --- | --- |
 | `rebuild_part` | Replay the feature list sent with the call, from the first feature that is not in the cache |
 | `preview_change` | The same replay for a staged revision; returns meshes and measurements and commits nothing |
-| `query` | Measure named faces and edges for `measure@1` (F-109); mass properties follow (F-600) |
+| `query` | Measure named faces and edges for `measure@1` (F-109), and list face names for `find_faces@1` (F-106); mass properties follow (F-600) |
 | `check` | Printability checks against the target’s nozzle, material and volume (F-504, F-802) |
 | `export` | STEP, STL and 3MF geometry (F-702) |
 | `health`, `shutdown` | Heartbeat and clean stop for the supervisor |
@@ -534,6 +552,8 @@ The request is a `rebuild_part` request without `mesh_dir`, plus `measure`: the 
 | `angle` | two planar faces or straight edges | `angle_deg`: between two faces, the angle between their outward normals, 0 to 180 degrees; with an edge, the smaller angle between the lines or planes, 0 to 90 degrees |
 | `radius` | one cylindrical or spherical face, or circular edge | `radius_mm` |
 | `thickness` | one planar face, or none | `thickness_mm`: the distance from a point of the face straight into its body to the body's other side; with none, the smallest over the part's planar faces. The point is the middle of the face's largest triangle, on the face even when a hole lies at its centre |
+
+`what` may also be `faces`, which lists names instead of measuring them. It takes no `refs`, and may give `near_mm`, a point as three numbers in millimetres. The result is `faces`: one entry for each face name of the part, sorted by name, with `name`, `faces` (how many carry it), `kind` (`mixed` when they differ), `area_mm2`, `facing` when they are all planar and face one way, and `distance_mm` from the point when one was given. The core applies `find_faces@1`'s filters to that list (Appendix A, 2.6). A part without a body lists no faces.
 
 A request the worker cannot read is `-32602`. A measurement that cannot be made, such as the radius of a flat face, is `-32000` with `INVALID_INPUT` and the reference. A reference that does not resolve is `REF_NOT_FOUND` or `REF_AMBIGUOUS`, with the reference and no feature: the query is no feature of the part. An edge reference takes no `expect`, so two faces that share more than one edge are `REF_AMBIGUOUS`. `measure@1` lists no `KERNEL_FAILED`, so the core reports one as `INVALID_INPUT`: at a feature, the part does not rebuild; without one, the kernel could not make the measurement.
 

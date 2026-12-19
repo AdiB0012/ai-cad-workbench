@@ -1,0 +1,819 @@
+//! The modeling and query tools on the command path (F-101, F-106, F-107,
+//! F-202): each add tool writes its feature as Appendix B stores it, with
+//! its intent record, and is measured on the rebuild that checks it;
+//! `edit_sketch` changes entities by id; `measure` and `find_faces` reach
+//! the worker from an AI turn as from the user's window.
+
+// Test helpers sit outside #[test] functions, where clippy allows unwrap.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use acw_core::transaction::NoJournal;
+use acw_core::{Author, ChangeSet, ProjectState, Transactions};
+use acw_tools::edit::to_input;
+use acw_tools::spec::{Effect, Group};
+use acw_tools::{
+    CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Executor, Geometry, MemoryLog, Phase,
+    Registry, Request, Sinks, ToolError, Unchecked,
+};
+use serde_json::{Value, json};
+
+const AT: &str = "2026-12-19T10:00:00Z";
+
+/// A stand-in for the worker. A sketch makes no body. An extrude of a
+/// sketch makes `<id>.start`, `<id>.end` and `<id>.side[<entity>]` for
+/// each entity; its volume is 100 mm² times its distance for a new body,
+/// and 10 mm² times it for anything else, added or cut. Every other
+/// feature makes `<id>.face` and changes nothing. Its `query` answers the
+/// `faces` list below, or a measurement, and keeps what it was asked.
+#[derive(Clone, Default)]
+struct Kernel {
+    queries: Arc<Mutex<Vec<Value>>>,
+}
+
+impl Geometry for Kernel {
+    fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let mut sketches: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut volume: Option<f64> = None;
+        let mut made = Vec::new();
+        for feature in request["features"].as_array().unwrap() {
+            let id = feature["id"].as_str().unwrap();
+            let mut names = Vec::new();
+            match feature["type"].as_str().unwrap() {
+                "sketch" => {
+                    let entities = feature["entities"].as_array().unwrap();
+                    sketches.insert(
+                        id.to_string(),
+                        entities
+                            .iter()
+                            .map(|e| e["id"].as_str().unwrap().to_string())
+                            .collect(),
+                    );
+                }
+                "extrude" => {
+                    let d = feature["distance_mm"].as_f64().unwrap();
+                    let v = volume.get_or_insert(0.0);
+                    match feature["operation"].as_str().unwrap() {
+                        "new" => *v += 100.0 * d,
+                        "cut" => *v -= 10.0 * d,
+                        _ => *v += 10.0 * d,
+                    }
+                    names.push(format!("{id}.start"));
+                    names.push(format!("{id}.end"));
+                    let profile = feature["profile"].as_str().unwrap();
+                    for entity in &sketches[profile] {
+                        names.push(format!("{id}.side[{entity}]"));
+                    }
+                }
+                _ => names.push(format!("{id}.face")),
+            }
+            made.push(json!({ "id": id, "faces_made": names }));
+        }
+        let bodies = match volume {
+            Some(v) => json!({ "main": { "volume_mm3": v, "bbox_mm": {
+                "min": [0.0, 0.0, 0.0], "max": [10.0, 10.0, 4.0], "size": [10.0, 10.0, 4.0] } } }),
+            None => json!({}),
+        };
+        Ok(json!({ "part": request["part"], "bodies": bodies, "features": made, "references": [] }))
+    }
+
+    fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
+        self.queries.lock().unwrap().push(request.clone());
+        let near = request["measure"].get("near_mm").is_some();
+        let distance = |d: f64| if near { json!(d) } else { Value::Null };
+        let mut faces = json!([
+            { "name": "boss.side[c]", "faces": 1, "kind": "cylinder", "area_mm2": 62.8,
+              "distance_mm": distance(5.0) },
+            { "name": "hollow.inner[plate.end]", "faces": 1, "kind": "plane", "area_mm2": 80.0,
+              "facing": [0.0, 0.0, -1.0], "distance_mm": distance(2.0) },
+            { "name": "plate.end", "faces": 2, "kind": "plane", "area_mm2": 96.0,
+              "facing": [0.0, 0.0, 1.0], "distance_mm": distance(0.0) },
+            { "name": "plate.side[e_front]", "faces": 1, "kind": "plane", "area_mm2": 40.0,
+              "facing": [0.0, -1.0, 0.0], "distance_mm": distance(0.005) },
+            { "name": "plate.start", "faces": 1, "kind": "plane", "area_mm2": 100.0,
+              "facing": [0.0, 0.0, -1.0], "distance_mm": distance(4.0) },
+            { "name": "round.face[rim]", "faces": 3, "kind": "mixed", "area_mm2": 12.0,
+              "distance_mm": distance(1.0) },
+            { "name": "vents[2]/vent.side[a]", "faces": 1, "kind": "bspline", "area_mm2": 3.0,
+              "distance_mm": distance(9.0) },
+        ]);
+        if !near {
+            for face in faces.as_array_mut().unwrap() {
+                face.as_object_mut().unwrap().remove("distance_mm");
+            }
+        }
+        match request["measure"]["what"].as_str().unwrap() {
+            "faces" => Ok(json!({ "faces": faces })),
+            _ => Ok(json!({ "distance_mm": 6.0 })),
+        }
+    }
+}
+
+/// An empty part.
+fn state() -> ProjectState {
+    let mut state = ProjectState::new();
+    let empty = |id: &str| json!({ "schema_version": 1, "part": id, "bodies": [], "features": [] });
+    state
+        .apply(
+            &ChangeSet::default()
+                .set_parameter("t", "4 mm")
+                .set_parameter("rail_h", "8 mm")
+                .set_part("plate", empty("plate")),
+        )
+        .unwrap();
+    state
+}
+
+fn project(geometry: Box<dyn Geometry + Send>) -> CommandPath {
+    CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        geometry,
+        Transactions::new(state(), 1),
+    )
+}
+
+fn request<'a>(tool: &'a str, input: &'a Value) -> Request<'a> {
+    Request {
+        tool,
+        input,
+        confirmation: None,
+        at: AT,
+    }
+}
+
+fn hand(path: &mut CommandPath, tool: &str, input: Value) -> Envelope {
+    let based_on = path.transactions().revision();
+    path.hand(
+        request(tool, &input),
+        tool,
+        based_on,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    )
+}
+
+fn features(path: &CommandPath, part: &str) -> Vec<Value> {
+    path.transactions().view().part(part).unwrap()["features"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn square(id: &str, intent: &str) -> Value {
+    let line = |e: &str, a: [f64; 2], b: [f64; 2]| json!({ "id": e, "line": { "from_mm": a, "to_mm": b } });
+    json!({
+        "part": "plate", "id": id, "intent": intent, "on": { "plane": "XY" },
+        "entities": [
+            line("e_front", [0.0, 0.0], [10.0, 0.0]),
+            line("e_right", [10.0, 0.0], [10.0, 10.0]),
+            line("e_back", [10.0, 10.0], [0.0, 10.0]),
+            line("e_left", [0.0, 10.0], [0.0, 0.0]),
+        ]
+    })
+}
+
+fn extrude(id: &str, profile: &str, distance: Value, operation: &str) -> Value {
+    json!({ "part": "plate", "id": id, "intent": format!("The {id}"), "profile": profile,
+            "distance_mm": distance, "operation": operation })
+}
+
+#[test]
+fn an_agent_turn_builds_a_plate_from_a_sketch() {
+    let mut path = project(Box::new(Kernel::default()));
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+
+    let sketched = path.call(
+        &agent,
+        request("add_sketch", &square("outline", "The plate's outline")),
+        &mut log,
+    );
+    assert!(sketched.ok, "{sketched:?}");
+    assert_eq!(
+        Value::Object(sketched.measure.clone()),
+        json!({ "closed_loops": 1, "open_chains": 0, "area_mm2": 100.0 })
+    );
+    let plate = extrude("plate", "outline", json!({ "expr": "t" }), "new");
+    let extruded = path.call(&agent, request("add_extrude", &plate), &mut log);
+    assert!(extruded.ok, "{extruded:?}");
+    assert_eq!(extruded.measure["volume_mm3"], json!(400.0));
+    assert_eq!(extruded.measure["volume_change_mm3"], json!(400.0));
+    assert_eq!(
+        extruded.measure["faces_made"],
+        json!([
+            "plate.start",
+            "plate.end",
+            "plate.side[e_front]",
+            "plate.side[e_right]",
+            "plate.side[e_back]",
+            "plate.side[e_left]"
+        ])
+    );
+    assert_eq!(extruded.affected, vec!["plate".to_string()]);
+
+    // The features as Appendix B stores them, with their intent records.
+    let graph = path.transactions().view().part("plate").unwrap().clone();
+    assert_eq!(graph["bodies"], json!(["main"]));
+    let written = graph["features"].as_array().unwrap();
+    assert_eq!(
+        written[0],
+        json!({ "type": "sketch", "id": "outline", "intent": "feature.plate.outline",
+            "on": { "plane": "XY" },
+            "entities": [
+                { "id": "e_front", "line": { "from": ["0 mm", "0 mm"], "to": ["10 mm", "0 mm"] } },
+                { "id": "e_right", "line": { "from": ["10 mm", "0 mm"], "to": ["10 mm", "10 mm"] } },
+                { "id": "e_back", "line": { "from": ["10 mm", "10 mm"], "to": ["0 mm", "10 mm"] } },
+                { "id": "e_left", "line": { "from": ["0 mm", "10 mm"], "to": ["0 mm", "0 mm"] } }
+            ] })
+    );
+    assert_eq!(
+        written[1],
+        json!({ "type": "extrude", "id": "plate", "intent": "feature.plate.plate",
+            "profile": "outline", "distance": "t", "operation": "new" })
+    );
+    let record = path
+        .transactions()
+        .view()
+        .intent("feature.plate.plate")
+        .unwrap();
+    assert_eq!(record.text, "The plate");
+    assert_eq!(record.author, Author::Ai);
+    assert_eq!(record.feature.as_deref(), Some("plate"));
+    assert_eq!(record.at, AT);
+
+    // A second feature with the same id is refused before anything runs.
+    let again = path.call(&agent, request("add_extrude", &plate), &mut log);
+    let err = again.error.unwrap();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(err.field.as_deref(), Some("id"));
+    assert!(err.message.contains("already"), "{}", err.message);
+
+    // A pocket cut into the top: measured against the plate as it was.
+    let pocket = extrude("pocket", "outline", json!(2), "cut");
+    let cut = path.call(&agent, request("add_extrude", &pocket), &mut log);
+    assert!(cut.ok, "{cut:?}");
+    assert_eq!(cut.measure["volume_mm3"], json!(380.0));
+    assert_eq!(cut.measure["volume_change_mm3"], json!(-20.0));
+
+    // Nothing reaches the saved model until the user accepts (F-205).
+    assert!(
+        path.transactions().state().part("plate").unwrap()["features"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let revision = path
+        .accept(
+            &Context::user(),
+            "Plate",
+            AT,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut log,
+            },
+        )
+        .unwrap();
+    assert_eq!(revision, Some(2));
+    assert_eq!(features(&path, "plate").len(), 3);
+}
+
+#[test]
+fn a_feature_that_makes_a_body_declares_it() {
+    let mut path = project(Box::new(Kernel::default()));
+    assert!(hand(&mut path, "add_sketch", square("outline", "The outline")).ok);
+    let mut cutter = extrude("cutter", "outline", json!(3), "new");
+    cutter["body"] = json!("cutter");
+    let made = hand(&mut path, "add_extrude", cutter);
+    assert!(made.ok, "{made:?}");
+    let graph = path.transactions().state().part("plate").unwrap();
+    assert_eq!(graph["bodies"], json!(["main", "cutter"]));
+    assert_eq!(graph["features"][1]["body"], json!("cutter"));
+    // A hand edit's record is the user's.
+    let record = path
+        .transactions()
+        .state()
+        .intent("feature.plate.cutter")
+        .unwrap();
+    assert_eq!(record.author, Author::User);
+}
+
+#[test]
+fn a_feature_is_refused_on_a_part_that_does_not_exist() {
+    let mut path = project(Box::new(Kernel::default()));
+    let mut input = square("outline", "The outline");
+    input["part"] = json!("nowhere");
+    let err = hand(&mut path, "add_sketch", input).error.unwrap();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(err.field.as_deref(), Some("part"));
+}
+
+#[test]
+fn a_feature_the_core_refuses_never_reaches_the_model() {
+    // The extrude names a sketch that does not exist: Appendix B, section
+    // 6, rule 3, checked before any rebuild.
+    let mut path = project(Box::new(Kernel::default()));
+    let err = hand(
+        &mut path,
+        "add_extrude",
+        extrude("plate", "nowhere", json!(4), "new"),
+    )
+    .error
+    .unwrap();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(err.feature.as_deref(), Some("plate"));
+    assert!(features(&path, "plate").is_empty());
+    assert!(
+        path.transactions()
+            .state()
+            .intent("feature.plate.plate")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_new_feature_with_the_id_of_a_deleted_one_gets_its_own_record() {
+    let mut state = state();
+    state
+        .apply(&ChangeSet::default().add_intent(
+            "feature.plate.outline",
+            acw_core::Intent {
+                part: Some("plate".into()),
+                feature: Some("outline".into()),
+                text: "An outline since deleted".into(),
+                author: Author::User,
+                at: AT.into(),
+            },
+        ))
+        .unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(Kernel::default()),
+        Transactions::new(state, 1),
+    );
+    assert!(
+        hand(
+            &mut path,
+            "add_sketch",
+            square("outline", "The new outline")
+        )
+        .ok
+    );
+    assert_eq!(
+        features(&path, "plate")[0]["intent"],
+        json!("feature.plate.outline.2")
+    );
+    assert_eq!(
+        path.transactions()
+            .state()
+            .intent("feature.plate.outline.2")
+            .unwrap()
+            .text,
+        "The new outline"
+    );
+}
+
+#[test]
+fn every_modeling_tool_writes_what_set_feature_reads_back() {
+    // Each full modeling tool's catalogue example, run by the core: the
+    // feature it writes reads back, through `set_feature`'s own reading,
+    // as the input that made it (Appendix A, 2.1, "Edits keep the rules").
+    let registry = Registry::new();
+    let ctx = Context::agent(Phase::Act);
+    let adds: Vec<_> = registry
+        .entries()
+        .filter(|e| e.spec.group == Group::Modeling && e.spec.name.starts_with("add_"))
+        .collect();
+    assert_eq!(
+        adds.len(),
+        8,
+        "{:?}",
+        adds.iter().map(|e| e.spec.name).collect::<Vec<_>>()
+    );
+    for entry in adds {
+        let name = entry.spec.name;
+        let input = entry.example().input;
+        let part = input["part"].as_str().unwrap();
+        let mut model = state();
+        model
+            .apply(&ChangeSet::default().set_part(
+                part,
+                json!({ "schema_version": 1, "part": part, "bodies": [], "features": [] }),
+            ))
+            .unwrap();
+        let checked = registry.check(&ctx, name, &input).unwrap();
+        let outcome = CoreExecutor.run(checked.call(), &ctx, &model).unwrap();
+        let change: ChangeSet = serde_json::from_value(outcome.change.unwrap()).unwrap();
+        let graph = change.parts[part].as_ref().unwrap();
+        let feature = graph["features"].as_array().unwrap().last().unwrap();
+        assert_eq!(
+            feature["type"],
+            json!(name.trim_start_matches("add_")),
+            "{name}"
+        );
+        let record = feature["intent"].as_str().unwrap();
+        let text = change.intents[record].as_ref().unwrap().text.clone();
+        assert_eq!(json!(text), input["intent"], "{name}");
+        let mut read = to_input(feature);
+        read["part"] = input["part"].clone();
+        read["intent"] = input["intent"].clone();
+        assert_eq!(
+            &registry.read(name, &read).unwrap(),
+            checked.call(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_pattern_reports_its_copies() {
+    let mut path = project(Box::new(Kernel::default()));
+    assert!(hand(&mut path, "add_sketch", square("outline", "The outline")).ok);
+    assert!(
+        hand(
+            &mut path,
+            "add_extrude",
+            extrude("plate", "outline", json!(4), "new")
+        )
+        .ok
+    );
+    assert!(
+        hand(
+            &mut path,
+            "add_extrude",
+            extrude("boss", "outline", json!(2), "add")
+        )
+        .ok
+    );
+    let pattern = json!({
+        "part": "plate", "id": "bosses", "intent": "Three bosses in a row",
+        "features": ["boss"],
+        "linear": { "direction": { "axis": "X" }, "count": { "expr": "t / 1 mm - 1" },
+                    "spacing_mm": 12 }
+    });
+    let made = hand(&mut path, "add_pattern", pattern);
+    assert!(made.ok, "{made:?}");
+    assert_eq!(made.measure["copies"], json!(2));
+    assert_eq!(made.measure["faces_made"], json!(["bosses.face"]));
+    assert_eq!(
+        features(&path, "plate")[3]["linear"],
+        json!({ "direction": { "axis": "X" }, "count": "t / 1 mm - 1", "spacing": "12 mm" })
+    );
+}
+
+fn sketched_plate() -> CommandPath {
+    sketched_plate_on(Box::new(Kernel::default()))
+}
+
+fn sketched_plate_on(geometry: Box<dyn Geometry + Send>) -> CommandPath {
+    let mut path = project(geometry);
+    assert!(hand(&mut path, "add_sketch", square("outline", "The outline")).ok);
+    assert!(
+        hand(
+            &mut path,
+            "add_extrude",
+            extrude("plate", "outline", json!(4), "new")
+        )
+        .ok
+    );
+    path
+}
+
+fn entity_ids(path: &CommandPath) -> Vec<String> {
+    features(path, "plate")[0]["entities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn edit_sketch_changes_entities_by_id() {
+    let mut path = sketched_plate();
+    // A changed entity keeps its place; a new one goes at the end; the
+    // faces the edit made are those of the extrude that uses the sketch.
+    let edit = json!({
+        "part": "plate", "id": "outline",
+        "upsert": [
+            { "id": "e_right", "line": { "from_mm": [10, 0], "to_mm": [12, 5] } },
+            { "id": "e_notch", "line": { "from_mm": [12, 5], "to_mm": [10, 10] } }
+        ],
+        "intent": "A notch on the right"
+    });
+    let edited = hand(&mut path, "edit_sketch", edit);
+    assert!(edited.ok, "{edited:?}");
+    assert_eq!(
+        entity_ids(&path),
+        ["e_front", "e_right", "e_back", "e_left", "e_notch"]
+    );
+    assert_eq!(
+        features(&path, "plate")[0]["entities"][1],
+        json!({ "id": "e_right", "line": { "from": ["10 mm", "0 mm"], "to": ["12 mm", "5 mm"] } })
+    );
+    assert_eq!(edited.measure["faces_made"], json!(["plate.side[e_notch]"]));
+    assert_eq!(edited.measure["volume_change_mm3"], json!(0.0));
+    let record = path
+        .transactions()
+        .state()
+        .intent("edit.plate.outline.1")
+        .unwrap();
+    assert_eq!(record.text, "A notch on the right");
+
+    let delete = json!({ "part": "plate", "id": "outline", "delete": ["e_notch"] });
+    assert!(hand(&mut path, "edit_sketch", delete).ok);
+    assert_eq!(
+        entity_ids(&path),
+        ["e_front", "e_right", "e_back", "e_left"]
+    );
+}
+
+#[test]
+fn edit_sketch_refuses_what_it_cannot_do() {
+    let mut path = sketched_plate();
+    let cases = [
+        (
+            json!({ "part": "plate", "id": "outline", "delete": ["e_gone"] }),
+            "delete[0]",
+            "no entity",
+        ),
+        (
+            json!({ "part": "plate", "id": "outline",
+                    "delete": ["e_front", "e_right", "e_back", "e_left"] }),
+            "delete",
+            "no entity left",
+        ),
+        (
+            json!({ "part": "plate", "id": "plate", "delete": ["e_front"] }),
+            "id",
+            "not a sketch",
+        ),
+        (
+            json!({ "part": "plate", "id": "nothing", "delete": ["e_front"] }),
+            "id",
+            "no feature",
+        ),
+    ];
+    for (input, field, says) in cases {
+        let err = hand(&mut path, "edit_sketch", input.clone()).error.unwrap();
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{input}");
+        assert_eq!(err.field.as_deref(), Some(field), "{input}");
+        assert!(err.message.contains(says), "{input}: {}", err.message);
+    }
+    assert_eq!(entity_ids(&path).len(), 4);
+}
+
+#[test]
+fn a_sketch_on_a_part_without_a_body_has_no_feature_measurements() {
+    // A sketch edited before any feature uses it: the part has no body yet.
+    let mut path = project(Box::new(Kernel::default()));
+    assert!(hand(&mut path, "add_sketch", square("outline", "The outline")).ok);
+    let edit = json!({ "part": "plate", "id": "outline", "delete": ["e_left"] });
+    let edited = hand(&mut path, "edit_sketch", edit);
+    assert!(edited.ok, "{edited:?}");
+    assert!(edited.measure.is_empty());
+    assert_eq!(edited.warnings[0].code, "MEASURE_MISSING");
+}
+
+fn find(path: &mut CommandPath, ctx: &Context, input: Value, log: &mut MemoryLog) -> Envelope {
+    path.call(ctx, request("find_faces", &input), log)
+}
+
+fn names(envelope: &Envelope) -> Vec<String> {
+    envelope
+        .measure
+        .get("faces")
+        .and_then(Value::as_array)
+        .unwrap_or_else(|| panic!("{envelope:?}"))
+        .iter()
+        .map(|f| f["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn find_faces_filters_the_worker_s_list_in_an_agent_turn() {
+    let kernel = Kernel::default();
+    let path = sketched_plate_on(Box::new(kernel.clone()));
+    let mut graph = path.transactions().state().part("plate").unwrap().clone();
+    graph["aliases"] = json!({ "top": "plate.end", "lid_seat": "plate.end" });
+    let mut state = path.transactions().state().clone();
+    state
+        .apply(&ChangeSet::default().set_part("plate", graph))
+        .unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(kernel.clone()),
+        Transactions::new(state, 1),
+    );
+    let mut log = MemoryLog::default();
+    // Clarify offers read tools: find_faces among them (F-203).
+    let agent = Context::agent(Phase::Clarify);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+
+    let all = find(&mut path, &agent, json!({ "part": "plate" }), &mut log);
+    assert!(all.ok, "{all:?}");
+    assert_eq!(names(&all).len(), 7);
+    let top = &all.measure["faces"][2];
+    assert_eq!(
+        top,
+        &json!({ "name": "plate.end", "aliases": ["lid_seat", "top"], "surface": "plane",
+                 "area_mm2": 96.0, "normal_unit": [0.0, 0.0, 1.0] })
+    );
+    assert_eq!(all.measure["faces"][0]["aliases"], json!([]));
+    assert_eq!(all.measure["faces"][0]["surface"], json!("cylinder"));
+    // Mixed kinds and kinds outside the five are `other`.
+    assert_eq!(all.measure["faces"][5]["surface"], json!("other"));
+    assert_eq!(all.measure["faces"][6]["surface"], json!("other"));
+
+    let up = find(
+        &mut path,
+        &agent,
+        json!({ "part": "plate", "surface": "plane", "normal": "+Z" }),
+        &mut log,
+    );
+    assert_eq!(names(&up), ["plate.end"]);
+    let down = find(
+        &mut path,
+        &agent,
+        json!({ "part": "plate", "normal": "-Z" }),
+        &mut log,
+    );
+    assert_eq!(names(&down), ["hollow.inner[plate.end]", "plate.start"]);
+    let of_plate = find(
+        &mut path,
+        &agent,
+        json!({ "part": "plate", "feature": "plate" }),
+        &mut log,
+    );
+    assert_eq!(
+        names(&of_plate),
+        ["plate.end", "plate.side[e_front]", "plate.start"]
+    );
+    let sides = find(
+        &mut path,
+        &agent,
+        json!({ "part": "plate", "role": "side" }),
+        &mut log,
+    );
+    assert_eq!(
+        names(&sides),
+        [
+            "boss.side[c]",
+            "plate.side[e_front]",
+            "vents[2]/vent.side[a]"
+        ]
+    );
+    // An inner face's role is inner, though its key holds a dot.
+    let inner = find(
+        &mut path,
+        &agent,
+        json!({ "part": "plate", "role": "inner" }),
+        &mut log,
+    );
+    assert_eq!(names(&inner), ["hollow.inner[plate.end]"]);
+    let others = find(
+        &mut path,
+        &agent,
+        json!({ "part": "plate", "surface": "other" }),
+        &mut log,
+    );
+    assert_eq!(names(&others), ["round.face[rim]", "vents[2]/vent.side[a]"]);
+
+    // Near a point: the nearest names, and those within 0.01 mm of it.
+    let near = find(
+        &mut path,
+        &agent,
+        json!({ "part": "plate", "near_mm": [0, { "expr": "t" }, 4] }),
+        &mut log,
+    );
+    assert_eq!(names(&near), ["plate.end", "plate.side[e_front]"]);
+    let asked = kernel.queries.lock().unwrap().last().unwrap().clone();
+    assert_eq!(
+        asked["measure"],
+        json!({ "what": "faces", "near_mm": [0.0, 4.0, 4.0] })
+    );
+    assert_eq!(asked["part"], json!("plate"));
+    let near_plane = find(
+        &mut path,
+        &agent,
+        json!({ "part": "plate", "near_mm": [0, 0, 0], "normal": "-Z" }),
+        &mut log,
+    );
+    assert_eq!(names(&near_plane), ["hollow.inner[plate.end]"]);
+
+    // A feature the part does not have, and a point that does not resolve.
+    let err = find(
+        &mut path,
+        &agent,
+        json!({ "part": "plate", "feature": "lid" }),
+        &mut log,
+    )
+    .error
+    .unwrap();
+    assert_eq!(
+        (err.code, err.field.as_deref()),
+        (ErrorCode::InvalidInput, Some("feature"))
+    );
+    let err = find(
+        &mut path,
+        &agent,
+        json!({ "part": "plate", "near_mm": [0, { "expr": "t * t" }, 0] }),
+        &mut log,
+    )
+    .error
+    .unwrap();
+    assert_eq!(
+        (err.code, err.field.as_deref()),
+        (ErrorCode::InvalidInput, Some("near_mm[1]"))
+    );
+    // Reading changes nothing in the turn.
+    path.reject(&agent, AT, &mut log).unwrap();
+}
+
+#[test]
+fn measure_reaches_the_worker_from_an_agent_turn() {
+    let kernel = Kernel::default();
+    let mut path = project(Box::new(kernel.clone()));
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Plan);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    let input = json!({ "part": "plate", "what": "distance",
+        "refs": [{ "face": "plate.start" }, { "face": "plate.end" }] });
+    let measured = path.call(&agent, request("measure", &input), &mut log);
+    assert!(measured.ok, "{measured:?}");
+    assert_eq!(measured.measure["distance_mm"], json!(6.0));
+    assert_eq!(kernel.queries.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_part_that_does_not_rebuild_has_no_faces_to_list() {
+    struct Broken;
+    impl Geometry for Broken {
+        fn rebuild_part(&mut self, _request: &Value) -> Result<Value, ToolError> {
+            Ok(Value::Null)
+        }
+        fn query(&mut self, _request: &Value) -> Result<Value, ToolError> {
+            Err(ToolError::new(
+                ErrorCode::RefNotFound,
+                "no feature made a face with this name",
+            )
+            .at_feature("hole")
+            .at_reference("plate.top"))
+        }
+    }
+    let mut path = project(Box::new(Broken));
+    let mut log = MemoryLog::default();
+    let envelope = path.read(request("find_faces", &json!({ "part": "plate" })), &mut log);
+    let err = envelope.error.unwrap();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(err.feature.as_deref(), Some("hole"));
+    assert!(err.message.contains("does not rebuild"), "{}", err.message);
+}
+
+#[test]
+fn the_query_group_is_read_only_and_offered_in_every_phase() {
+    let registry = Registry::new();
+    for phase in [Phase::Clarify, Phase::Plan, Phase::Act] {
+        let offered: Vec<&str> = registry
+            .offered(&Context::agent(phase))
+            .iter()
+            .filter(|s| s.group == Group::Query)
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(
+            offered,
+            ["find_faces", "get_model_summary", "measure"],
+            "{phase:?}"
+        );
+    }
+    assert!(
+        registry
+            .entries()
+            .filter(|e| e.spec.group == Group::Query)
+            .all(|e| e.spec.effect == Effect::Read)
+    );
+}
+
+#[test]
+fn modeling_tools_wait_for_the_act_phase() {
+    let mut path = project(Box::new(Unchecked));
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Plan);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    let err = path
+        .call(
+            &agent,
+            request("add_sketch", &square("outline", "The outline")),
+            &mut log,
+        )
+        .error
+        .unwrap();
+    assert_eq!(err.code, ErrorCode::Denied);
+}
