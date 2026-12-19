@@ -1,0 +1,68 @@
+//! The main window's WebView2 arguments (F-304, AC-06). On Windows the
+//! webview's own network service contacts Microsoft's services in the
+//! background, even in local-only mode. These arguments turn that off. The
+//! window needs none of it: it loads no remote resource (F-810).
+
+// Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
+#![allow(clippy::unwrap_used)]
+
+use serde_json::Value;
+
+/// The arguments the main window must start WebView2 with. The first three
+/// are wry's defaults, which an explicit value replaces. They are copied
+/// from wry 0.58.2 (`src/webview2/mod.rs`): compare them again when wry is
+/// upgraded.
+const REQUIRED: [&str; 7] = [
+    "msWebOOUI",
+    "msPdfOOUI",
+    "msSmartScreenProtection",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-domain-reliability",
+    "--no-pings",
+];
+
+fn config() -> Value {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tauri.conf.json");
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn the_main_window_turns_off_the_webviews_background_traffic() {
+    let config = config();
+    let windows = config["app"]["windows"].as_array().unwrap();
+    let main = windows.iter().find(|w| w["label"] == "main").unwrap();
+    let args = main["additionalBrowserArgs"].as_str().unwrap();
+    let words: Vec<&str> = args.split_whitespace().collect();
+    // Chromium reads only the last `--disable-features`, so there must be one.
+    let lists: Vec<&str> = words
+        .iter()
+        .filter_map(|w| w.strip_prefix("--disable-features="))
+        .collect();
+    assert_eq!(lists.len(), 1, "one --disable-features in {args:?}");
+    let features: Vec<&str> = lists[0].split(',').collect();
+    for wanted in REQUIRED {
+        let found = if wanted.starts_with("--") {
+            words.contains(&wanted)
+        } else {
+            features.contains(&wanted)
+        };
+        assert!(found, "{wanted} is missing from {args:?}");
+    }
+}
+
+#[test]
+fn every_window_starts_webview2_with_the_same_arguments() {
+    // WebView2 refuses two windows with different arguments on one data
+    // folder, and each window must keep the background traffic off.
+    let config = config();
+    let windows = config["app"]["windows"].as_array().unwrap();
+    let first = &windows[0]["additionalBrowserArgs"];
+    for window in windows {
+        assert_eq!(
+            &window["additionalBrowserArgs"], first,
+            "{}",
+            window["label"]
+        );
+    }
+}
