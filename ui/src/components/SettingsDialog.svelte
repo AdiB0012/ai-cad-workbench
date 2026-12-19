@@ -65,8 +65,8 @@
 
   /** An example of each adapter's model names, as the field's placeholder. */
   const MODEL_EXAMPLES: Record<ModelProvider, string> = {
-    claude_code: 'claude-opus-5-5',
-    anthropic: 'claude-opus-5-5',
+    claude_code: 'claude-sonnet-5-5',
+    anthropic: 'claude-sonnet-5-5',
     openai_compatible: 'qwen3:8b',
   };
   const CARD_TITLES: Record<ModelProvider, MessageKey> = {

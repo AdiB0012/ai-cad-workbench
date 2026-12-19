@@ -43,8 +43,8 @@ use crate::{Chat, ChatRequest, GatewayError, Part, Provider, Reply, Role, Sink, 
 /// The provider's name, as the settings and the connection log name it.
 pub const PROVIDER: &str = "claude_code";
 
-/// The model the settings start with.
-pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
+/// The model the settings start with: the same as the API key's.
+pub const DEFAULT_MODEL: &str = crate::anthropic::DEFAULT_MODEL;
 
 /// Where Claude Code sends its requests, as the connection log names
 /// them. The program decides this, not the app.

@@ -38,15 +38,17 @@ pub const BASE_URL: &str = "https://api.anthropic.com";
 /// The API version every request names.
 pub const API_VERSION: &str = "2026-10-21";
 
-/// The model the settings start with.
-pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
+/// The model the settings start with. Sonnet, not Opus: it costs half as
+/// much and is enough for the agent's steps; Opus is one pick away in the
+/// model menu (the owner's choice, ACW-81).
+pub const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 
 /// The Claude models the model picker offers, by id and name, the default
 /// first. Both Claude adapters take these ids (F-300, F-313); the settings
 /// take any other the user names.
 pub const MODELS: &[(&str, &str)] = &[
-    ("claude-opus-5-5", "Opus 5.5"),
     ("claude-sonnet-5-5", "Sonnet 5.5"),
+    ("claude-opus-5-5", "Opus 5.5"),
     ("claude-haiku-5-5", "Haiku 5.5"),
     ("claude-fable-5-2", "Fable 5.2"),
 ];
