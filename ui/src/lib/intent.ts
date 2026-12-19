@@ -17,8 +17,15 @@ export function writtenAt(at: string, lang: string = locale(), timeZone?: string
   return new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(date);
 }
 
-/** Who wrote a record and when, as one line, such as "Written by the AI · Dec 18, 2026, 10:00 AM". */
+/**
+ * Who wrote a record and when, as one line, such as "Written by the AI ·
+ * Dec 18, 2026, 10:00 AM". A record without a time names only who wrote it.
+ */
 export function byline(intent: IntentView, timeZone?: string): string {
-  const when = writtenAt(intent.at, locale(), timeZone);
-  return t(intent.author === 'ai' ? 'intent.byAi' : 'intent.byUser', { when });
+  const when = writtenAt(intent.at, locale(), timeZone).trim();
+  const ai = intent.author === 'ai';
+  if (when === '') {
+    return t(ai ? 'intent.byAiUndated' : 'intent.byUserUndated');
+  }
+  return t(ai ? 'intent.byAi' : 'intent.byUser', { when });
 }

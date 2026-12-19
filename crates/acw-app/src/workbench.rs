@@ -2718,6 +2718,76 @@ mod tests {
         );
     }
 
+    /// The review of PR 56: a feature the AI adds names the AI as the
+    /// author of its reason, once the user accepts the build (F-207).
+    #[test]
+    fn a_feature_the_ai_adds_names_the_ai_as_the_author() {
+        let dir = TempDir::new().unwrap();
+        let boss = serde_json::json!({ "part": "plate", "id": "boss", "profile": "outline",
+            "intent": "A boss for the cover screw", "distance_mm": 2, "operation": "add" });
+        let mut wb = reviewing_with(&dir, Meshes::default(), &[("add_extrude", boss)]);
+        wb.chat_accept("Assistant", AT).unwrap();
+        wb.publish();
+        let boss = wb.snapshot().slices.parts[0].features[2].clone();
+        assert_eq!(boss.id, "boss");
+        assert_eq!(
+            boss.intent,
+            Some(IntentView {
+                text: "A boss for the cover screw".into(),
+                author: Author::Ai,
+                at: AT.into(),
+            })
+        );
+    }
+
+    /// The review of PR 56: a feature deleted and added again under the
+    /// same id shows its new reason, and undo brings back the old feature
+    /// with the old one (Appendix A, 2.1 and 2.7).
+    #[test]
+    fn a_feature_added_again_shows_its_new_reason_and_undo_the_old() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let boss = |why: &str| {
+            serde_json::json!({ "part": "plate", "id": "boss", "profile": "outline",
+                "intent": why, "distance_mm": 2, "operation": "add" })
+        };
+        let edit = |wb: &mut Workbench, tool: &str, input: serde_json::Value| {
+            let based_on = shown_revision(wb);
+            let done = wb.edit(tool, &input, tool, based_on, AT).unwrap();
+            assert!(done.ok, "{:?}", done.error);
+            wb.publish();
+        };
+        let why = |wb: &Workbench| {
+            wb.snapshot().slices.parts[0]
+                .features
+                .iter()
+                .find(|f| f.id == "boss")
+                .map(|f| f.intent.clone().unwrap().text)
+        };
+        edit(&mut wb, "add_extrude", boss("A boss for the cover screw"));
+        edit(
+            &mut wb,
+            "delete_feature",
+            serde_json::json!({ "part": "plate", "id": "boss" }),
+        );
+        assert_eq!(why(&wb), None);
+        edit(
+            &mut wb,
+            "add_extrude",
+            boss("A taller boss for a longer screw"),
+        );
+        assert_eq!(
+            why(&wb).as_deref(),
+            Some("A taller boss for a longer screw")
+        );
+
+        for _ in 0..2 {
+            wb.undo(shown_revision(&wb), AT).unwrap();
+            wb.publish();
+        }
+        assert_eq!(why(&wb).as_deref(), Some("A boss for the cover screw"));
+    }
+
     #[test]
     fn a_feature_whose_record_is_gone_stops_its_part_and_says_why() {
         let dir = TempDir::new().unwrap();

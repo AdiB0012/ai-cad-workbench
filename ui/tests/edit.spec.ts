@@ -138,6 +138,9 @@ test('each feature shows why it exists, and its properties say who wrote that an
   const holes = features.getByRole('option', { name: /^bolt_holes/ });
   await expect(holes).toContainText('M3 clearance for the motor flange screws');
   await expect(holes.getByTitle('M3 clearance for the motor flange screws')).toBeVisible();
+  // A screen reader hears the id and the type as the name, and the reason as the description.
+  await expect(holes).toHaveAccessibleName('bolt_holes hole');
+  await expect(holes).toHaveAccessibleDescription('M3 clearance for the motor flange screws');
 
   await holes.click();
   const props = properties(page);
@@ -156,8 +159,9 @@ test('a feature whose reason is lost says so', async ({ page }) => {
   const features = panel(page).getByRole('listbox', { name: 'Features of motor_mount' });
   const corners = features.getByRole('option', { name: /^corners/ });
   await expect(corners).toContainText('No reason recorded');
+  await expect(corners).toHaveAccessibleDescription('No reason recorded');
   await corners.click();
-  await expect(properties(page)).toContainText('intent.jsonl has no record of why this feature exists.');
+  await expect(properties(page)).toContainText('intent.jsonl has no record of why this feature exists');
   await expect(properties(page)).not.toContainText('Written by');
 });
 

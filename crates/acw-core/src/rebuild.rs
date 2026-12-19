@@ -126,6 +126,8 @@ pub fn part_request(
         message: format!("the feature graph does not read: {e}"),
     })?;
     let request = request(&graph, values)?;
+    // Rule 6, after rules 1 to 5: a broken reference is reported before a
+    // missing record.
     for feature in &graph.features {
         let common = feature.common();
         if state.intent(common.intent).is_none() {

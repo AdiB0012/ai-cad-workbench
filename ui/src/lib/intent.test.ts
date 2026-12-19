@@ -28,4 +28,9 @@ describe('intent records', () => {
     setLocale('de');
     expect(by('ai')).toBe('Von der KI · 18.12.2026, 09:00');
   });
+
+  it('names only the author of a record without a time', () => {
+    expect(byline({ text: 'M3 insert', author: 'ai', at: '' })).toBe('Written by the AI');
+    expect(byline({ text: 'M3 insert', author: 'user', at: ' ' })).toBe('Written by you');
+  });
 });

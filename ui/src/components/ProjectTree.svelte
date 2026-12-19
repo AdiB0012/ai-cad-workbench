@@ -2,9 +2,10 @@
   // The project panel: parts with their features, the picked feature's
   // properties, and the parameters (spec section 7). It shows the core's
   // slices as they are; each part's lifecycle status joins once the core
-  // derives it (AD-14). Each feature shows why it exists, cut to one line
-  // (F-207). Click a feature to pick it, double-click to edit it; the arrow
-  // keys move the pick within a part.
+  // derives it (AD-14). Each feature shows why it exists, cut to one line,
+  // and a screen reader reads that as the option's description (F-207).
+  // Click a feature to pick it, double-click to edit it; the arrow keys move
+  // the pick within a part.
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -92,8 +93,13 @@
                 {@const ids = part.features.map((f) => f.id)}
                 <ul class="features" role="listbox" aria-label={t('project.featuresOf', { part: part.id })}>
                   {#each part.features as feature, index (feature.id)}
+                    {@const why = `why-${part.id}-${feature.id}`}
                     <li
                       role="option"
+                      aria-label={feature.suppressed
+                        ? `${feature.id} ${feature.kind} · ${t('feature.suppressedMark')}`
+                        : `${feature.id} ${feature.kind}`}
+                      aria-describedby={why}
                       aria-selected={isPicked(part.id, feature.id)}
                       tabindex={reachable(part.id, feature.id, index) ? 0 : -1}
                       data-feature={`${part.id}.${feature.id}`}
@@ -106,9 +112,9 @@
                       <span class="kind">{feature.kind}</span>
                       {#if feature.suppressed}<span class="kind">· {t('feature.suppressedMark')}</span>{/if}
                       {#if feature.intent}
-                        <span class="why" title={feature.intent.text}>{feature.intent.text}</span>
+                        <span class="why" id={why} title={feature.intent.text}>{feature.intent.text}</span>
                       {:else}
-                        <span class="why missing">{t('intent.missing')}</span>
+                        <span class="why missing" id={why}>{t('intent.missing')}</span>
                       {/if}
                     </li>
                   {/each}
