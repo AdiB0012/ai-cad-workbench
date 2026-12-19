@@ -1,0 +1,15 @@
+{
+  "text": "Here is the plan.",
+  "stop": "max_tokens",
+  "usage": { "input_tokens": 412, "output_tokens": 1024 },
+  "content": [
+    { "text": "Here is the plan." },
+    {
+      "tool_call": {
+        "id": "toolu_01MadeUpCallId0000000007",
+        "name": "submit_plan",
+        "input": "{\"steps\": [\"Base pla"
+      }
+    }
+  ]
+}

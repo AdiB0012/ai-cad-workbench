@@ -24,13 +24,13 @@ use crate::models::ModelsView;
 use crate::privacy::PrivacyView;
 use crate::selection::{Selected, Target};
 use crate::settings::AppSettings;
-use acw_agent::{Conversation, Outcome};
-use acw_gateway::{ChatRequest, Provider};
+use acw_agent::{AgentError, Conversation, Finished, Outcome};
+use acw_gateway::{ChatRequest, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_tools::spec::Effect;
 use acw_tools::{
-    Actor, CommandPath, CoreExecutor, Envelope, FileActionLog, Geometry, NoWorker, Registry,
-    Request, Shown, Sinks, ToolError, Warning,
+    Actor, CommandPath, Context, CoreExecutor, Envelope, FileActionLog, Geometry, NoWorker,
+    Registry, Request, Shown, Sinks, ToolError, Warning,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -454,6 +454,15 @@ pub struct ChatTurn {
     pub id: u64,
     pub request: ChatRequest,
     pub provider: Arc<dyn Provider>,
+}
+
+/// The next reply of a turn whose calls ran: what [`Workbench::chat_finish`]
+/// answers. It streams on the provider the turn started on.
+#[derive(Debug)]
+pub struct NextReply {
+    /// The reply's message id.
+    pub id: u64,
+    pub request: ChatRequest,
 }
 
 impl Default for Workbench {
@@ -911,27 +920,118 @@ impl Workbench {
     }
 
     /// Sends the user's message, with the attached images and the current
-    /// selection, to the connected model (F-200, F-110). Answers the reply
-    /// to stream; [`Workbench::chat_finish`] ends it.
-    pub fn chat_send(&mut self, text: &str) -> Result<ChatTurn, Failure> {
+    /// selection, to the connected model (F-200, F-110). The turn opens the
+    /// staged workspace: its calls run there, and hand edits wait until it
+    /// ends (AD-16). Answers the reply to stream; [`Workbench::chat_finish`]
+    /// ends it.
+    pub fn chat_send(&mut self, text: &str, at: &str) -> Result<ChatTurn, Failure> {
         self.open_mut()?;
         let provider = self
             .provider
             .clone()
             .ok_or_else(|| Failure::new("no_model", "no model is connected"))?;
+        if self.chat.turn().is_some() {
+            return Err(agent_failure(AgentError::TurnRunning));
+        }
         let selection = self.selection.iter().map(to_agent).collect();
-        let (id, request) = self.chat.send(text, selection).map_err(agent_failure)?;
-        Ok(ChatTurn {
-            id,
-            request,
-            provider,
-        })
+        let Phase::Open(open) = &mut self.phase else {
+            return Err(Failure::new("no_project", "no project is open"));
+        };
+        let Open { path, log, .. } = &mut **open;
+        // The message's own images count as outside text from its turn on
+        // (NF-12).
+        let mut ctx = self.chat.context();
+        ctx.read_outside_text |= !self.chat.draft().is_empty();
+        let revision = path.transactions().revision();
+        path.begin(&ctx, revision, at, log)
+            .map_err(|err| Failure::new("refused", err.to_string()))?;
+        match self.chat.send(text, selection) {
+            Ok((id, request)) => Ok(ChatTurn {
+                id,
+                request,
+                provider,
+            }),
+            Err(err) => {
+                // Nothing was staged; the workspace closes again.
+                let _ = path.reject(&ctx, at, log);
+                Err(agent_failure(err))
+            }
+        }
     }
 
-    /// Ends the reply `turn` with what it said. Answers whether it was the
-    /// reply under way.
-    pub fn chat_finish(&mut self, turn: u64, text: String, outcome: Outcome) -> bool {
-        self.chat.finish(turn, text, outcome)
+    /// Ends the reply `turn` with what it said. The tool calls it made run
+    /// here, one after another, in the turn's workspace and under the
+    /// agent's context, so the phase gate and the action log hold for them
+    /// as for every call (F-202, F-902). Answers the next reply to stream,
+    /// while the turn goes on. A turn that ends closes its workspace:
+    /// Clarify and Plan stage nothing (F-203, F-204).
+    pub fn chat_finish(
+        &mut self,
+        turn: u64,
+        text: String,
+        outcome: Outcome,
+        at: &str,
+    ) -> Option<NextReply> {
+        let ctx = self.chat.context();
+        let Phase::Open(open) = &mut self.phase else {
+            // A turn ends with its project.
+            return None;
+        };
+        let Open { path, log, .. } = &mut **open;
+        let run = |ctx: &Context, call: &ToolCall| {
+            let request = Request {
+                tool: &call.name,
+                input: &call.input,
+                confirmation: None,
+                at,
+            };
+            let envelope = path.call(ctx, request, log);
+            // An envelope is plain data; should it ever not serialise, the
+            // model and the window still hear that the call failed.
+            serde_json::to_value(&envelope).unwrap_or_else(|err| {
+                serde_json::json!({
+                    "ok": false,
+                    "error": {
+                        "code": "DENIED",
+                        "message": format!("the result of {} could not be read: {err}", call.name),
+                    },
+                })
+            })
+        };
+        match self.chat.finish(turn, text, outcome, run) {
+            Finished::Next { id, request } => Some(NextReply { id, request }),
+            Finished::Idle => {
+                if path.transactions().is_staging() {
+                    let _ = path.reject(&ctx, at, log);
+                }
+                None
+            }
+            Finished::Stale => None,
+        }
+    }
+
+    /// Stops the turn whose reply `reply` the user saw streaming, with what
+    /// it said (F-309). The turn may have gone on to a later reply while
+    /// the stop came: that reply then ends, with what `take` answers it
+    /// said. A turn that has ended, and a new turn the user started since,
+    /// are left alone.
+    pub fn chat_stop(
+        &mut self,
+        reply: u64,
+        said: String,
+        take: impl FnOnce(u64) -> String,
+        at: &str,
+    ) {
+        match self.chat.turn() {
+            Some(current) if current == reply => {
+                self.chat_finish(reply, said, Outcome::Stopped, at);
+            }
+            Some(current) if self.chat.went_on_from(reply) => {
+                let said = take(current);
+                self.chat_finish(current, said, Outcome::Stopped, at);
+            }
+            Some(_) | None => {}
+        }
     }
 
     /// The reply under way, if any.
@@ -1519,7 +1619,10 @@ mod tests {
         let mut wb = meshed(&dir, Meshes::default());
         assert!(wb.build_view());
         wb.publish();
-        assert_eq!(wb.chat_send("Hi").err().map(|f| f.code), Some("no_model"));
+        assert_eq!(
+            wb.chat_send("Hi", AT).err().map(|f| f.code),
+            Some("no_model")
+        );
         let model = Arc::new(Scripted::new("scripted", [Script::reply(&["Ok"])]));
         wb.set_provider(Some(model));
         let handle = mesh_of(&wb).bodies[0].handle.clone();
@@ -1533,7 +1636,7 @@ mod tests {
             serde_json::json!([{ "id": 1, "name": "sketch.png", "media_type": "image/png", "bytes": 15 }])
         );
 
-        let turn = wb.chat_send("Make this face 2 mm thicker.").unwrap();
+        let turn = wb.chat_send("Make this face 2 mm thicker.", AT).unwrap();
         let sent = &turn.request.messages[0].parts;
         assert_eq!(sent.len(), 3);
         assert_eq!(
@@ -1561,8 +1664,9 @@ mod tests {
         let ended = Outcome::Ended(Reply {
             stop: Stop::End,
             usage: Usage::default(),
+            content: vec![Part::Text("Ok".into())],
         });
-        assert!(wb.chat_finish(turn.id, "Ok".into(), ended));
+        assert!(wb.chat_finish(turn.id, "Ok".into(), ended, AT).is_none());
         assert_eq!(wb.chat_turn(), None);
         // A new project starts a new conversation.
         wb.close().unwrap();
@@ -1572,6 +1676,153 @@ mod tests {
             wb.chat_attach("x.png", Vec::new()).unwrap_err().code,
             "no_project"
         );
+    }
+
+    /// A reply that said `text` and called `tools`, as an adapter gives it.
+    fn replied(text: &str, tools: &[&str]) -> Outcome {
+        use acw_gateway::{Part, Reply, Stop, ToolCall, Usage};
+        let mut content = vec![Part::Text(text.into())];
+        for (n, tool) in tools.iter().enumerate() {
+            content.push(Part::ToolCall(ToolCall {
+                id: format!("call-{n}"),
+                name: (*tool).into(),
+                input: serde_json::json!({}),
+            }));
+        }
+        Outcome::Ended(Reply {
+            stop: if tools.is_empty() {
+                Stop::End
+            } else {
+                Stop::ToolUse
+            },
+            usage: Usage::default(),
+            content,
+        })
+    }
+
+    fn staging(wb: &Workbench) -> bool {
+        match &wb.phase {
+            Phase::Open(open) => open.path.transactions().is_staging(),
+            _ => false,
+        }
+    }
+
+    /// A turn holds the staged workspace while it runs, and its calls run
+    /// in it; the turn closes it when it ends (AD-16, F-202).
+    #[test]
+    fn a_turn_holds_the_workspace_and_its_calls_run_in_it() {
+        use acw_gateway::testing::Scripted;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
+        let turn = wb.chat_send("What is in it?", AT).unwrap();
+        assert!(staging(&wb));
+        let next = wb
+            .chat_finish(
+                turn.id,
+                "Look.".into(),
+                replied("Look.", &["get_model_summary"]),
+                AT,
+            )
+            .unwrap();
+        assert!(staging(&wb), "the turn goes on");
+        let calls = &wb.chat.entries()[1].calls;
+        assert!(calls[0].ok(), "{calls:?}");
+        assert!(
+            wb.chat_finish(next.id, "A plate.".into(), replied("A plate.", &[]), AT)
+                .is_none()
+        );
+        assert!(!staging(&wb), "the turn ended and closed its workspace");
+
+        // A message the conversation refuses leaves no workspace open.
+        assert_eq!(
+            wb.chat_send("  ", AT).err().map(|f| f.code),
+            Some("empty_message")
+        );
+        assert!(!staging(&wb));
+
+        // While another caller's workspace is open, no turn starts.
+        let Phase::Open(open) = &mut wb.phase else {
+            panic!("open");
+        };
+        let revision = open.path.transactions().revision();
+        let Open { path, log, .. } = &mut **open;
+        path.begin(&Context::mcp_client(), revision, AT, log)
+            .unwrap();
+        let before = wb.chat.entries().len();
+        assert_eq!(
+            wb.chat_send("Hi", AT).err().map(|f| f.code),
+            Some("refused")
+        );
+        assert_eq!(wb.chat.entries().len(), before);
+        assert_eq!(wb.chat_turn(), None);
+        if let Phase::Open(open) = &mut wb.phase {
+            let Open { path, log, .. } = &mut **open;
+            path.reject(&Context::mcp_client(), AT, log).unwrap();
+        }
+
+        // A project that closes mid-turn takes the workspace with it, and
+        // the reply that ends late changes nothing.
+        let turn = wb.chat_send("Again?", AT).unwrap();
+        wb.close().unwrap();
+        let late = replied("", &["get_model_summary"]);
+        assert!(wb.chat_finish(turn.id, String::new(), late, AT).is_none());
+        assert!(wb.chat.entries().is_empty());
+    }
+
+    /// A stop ends the turn the user saw, whichever of its replies streams
+    /// by then, and never a turn started since (F-309).
+    #[test]
+    fn a_stop_ends_the_turn_it_was_meant_for() {
+        use acw_gateway::testing::Scripted;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
+        let never = |_: u64| -> String { panic!("no later reply") };
+
+        // The stop for the reply under way.
+        let turn = wb.chat_send("One", AT).unwrap();
+        wb.chat_stop(turn.id, "Par".into(), never, AT);
+        assert_eq!(wb.chat_turn(), None);
+        assert_eq!(wb.chat.entries()[1].text, "Par");
+        assert!(!staging(&wb));
+
+        // The reply ended with calls just before the stop came: the stop
+        // ends the turn's next reply, with what it said.
+        let turn = wb.chat_send("Two", AT).unwrap();
+        let next = wb
+            .chat_finish(
+                turn.id,
+                String::new(),
+                replied("", &["get_model_summary"]),
+                AT,
+            )
+            .unwrap();
+        wb.chat_stop(
+            turn.id,
+            String::new(),
+            |id| {
+                assert_eq!(id, next.id);
+                "Half".into()
+            },
+            AT,
+        );
+        assert_eq!(wb.chat_turn(), None);
+        let last = wb.chat.entries().last().unwrap();
+        assert_eq!((last.id, last.text.as_str()), (next.id, "Half"));
+        assert_eq!(last.state, acw_agent::State::Stopped);
+        assert!(!staging(&wb));
+
+        // The turn ended before the stop came, and the user started a new
+        // one: the stop leaves it alone.
+        let turn = wb.chat_send("Three", AT).unwrap();
+        wb.chat_finish(turn.id, "Done.".into(), replied("Done.", &[]), AT);
+        let new = wb.chat_send("Four", AT).unwrap();
+        wb.chat_stop(turn.id, String::new(), never, AT);
+        assert_eq!(wb.chat_turn(), Some(new.id));
+        assert!(staging(&wb));
     }
 
     #[test]

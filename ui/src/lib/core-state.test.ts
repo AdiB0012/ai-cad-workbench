@@ -266,6 +266,7 @@ describe('core state', () => {
       selection: [],
       state: 'streaming' as const,
       error: null,
+      calls: [],
     };
     state.apply({ base: 0, revision: 1, set: { chat: { model: 'm', messages: [reply], draft: [], turn: 7 } } });
     state.piece({ turn: 7, seq: 0, text: 'plate ' });

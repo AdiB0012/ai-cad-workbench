@@ -1,0 +1,7 @@
+: Written for a small local model that writes arguments that are not JSON, on a
+: server that names no call id. The call keeps the text it wrote.
+
+data: {"id":"chatcmpl-made-up-3","object":"chat.completion.chunk","created":1766170000,"model":"qwen2.5:0.5b","choices":[{"index":0,"delta":{"role":"assistant","content":null,"tool_calls":[{"index":0,"type":"function","function":{"name":"measure","arguments":"{part: plate"}}]},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+

@@ -156,6 +156,125 @@ fn a_reply_streams_in_pieces_and_ends_in_the_conversation() {
     assert_eq!(asked[1].messages.len(), 3);
 }
 
+/// The model reads the project through the tools of its phase, the calls
+/// land in the action log, and the reply that follows gets their results
+/// (F-202, F-203, F-213).
+#[test]
+fn a_reply_calls_a_tool_and_the_turn_goes_on_with_its_result() {
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [
+            Script::reply(&["Let me look."])
+                .calling("get_model_summary", json!({ "detail": "outline" }))
+                .calling("set_parameter", json!({ "name": "x", "value": "1 mm" })),
+            Script::reply(&["The project has no parts yet."]),
+        ],
+    ));
+    let s = session(Some(Arc::clone(&model)));
+    s.invoke("chat_send", json!({ "text": "What is in the project?" }))
+        .unwrap();
+    let started = s.next_chat();
+    let first = started["turn"].as_u64().unwrap();
+    // The first reply ends, its calls run, and the next one streams.
+    let next = s.next_chat();
+    let second = next["turn"].as_u64().unwrap();
+    assert!(second > first);
+    assert_eq!(next["messages"][1]["state"], "done");
+    let calls = &next["messages"][1]["calls"];
+    assert_eq!(calls[0]["tool"], "get_model_summary");
+    assert_eq!(calls[0]["state"], "ok");
+    // Clarify offers read tools only: the change is refused by the gate.
+    assert_eq!(calls[1]["tool"], "set_parameter");
+    assert_eq!(calls[1]["state"], "failed");
+    assert_eq!(calls[1]["code"], "DENIED");
+    assert_eq!(next["messages"][2]["state"], "streaming");
+    let ended = s.next_chat();
+    assert!(ended["turn"].is_null());
+    assert_eq!(
+        ended["messages"][2]["text"],
+        "The project has no parts yet."
+    );
+
+    let asked = model.requests();
+    assert_eq!(asked.len(), 2);
+    let offered: Vec<&str> = asked[0].tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(offered.contains(&"get_model_summary"), "{offered:?}");
+    assert!(!offered.contains(&"set_parameter"), "{offered:?}");
+    let last = asked[1].messages.last().unwrap();
+    let results: Vec<(&str, bool)> = last
+        .parts
+        .iter()
+        .filter_map(|p| match p {
+            acw_gateway::Part::ToolResult(r) => Some((r.call_id.as_str(), r.is_error)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(results, [("call-1", false), ("call-2", true)]);
+
+    // Both calls are in the session's action log, with the agent's phase.
+    let logs = s._dir.path().join("gearbox/logs/agent");
+    let log: String = std::fs::read_dir(&logs)
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect();
+    assert!(log.contains("\"get_model_summary@1\""), "{log}");
+    assert!(log.contains("\"set_parameter@1\""), "{log}");
+    assert!(log.contains("\"clarify\""), "{log}");
+    // The turn opened the staged workspace and, staging nothing, closed it.
+    let kinds: Vec<String> = log
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|event| event["event"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(kinds, ["begin", "call", "call", "reject"], "{log}");
+}
+
+/// A stop during a later reply of the turn ends the turn (F-309).
+#[test]
+fn a_stop_ends_the_turn_while_it_goes_on_after_its_calls() {
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [
+            Script::reply(&["Looking."]).calling("get_model_summary", json!({})),
+            Script::hang(&["Still"]),
+        ],
+    ));
+    let s = session(Some(Arc::clone(&model)));
+    s.invoke("chat_send", json!({ "text": "Look." })).unwrap();
+    s.next_chat();
+    let next = s.next_chat();
+    let second = next["turn"].as_u64().unwrap();
+    // The second reply's piece comes once its task streams.
+    loop {
+        if s.next_piece()["turn"] == second {
+            break;
+        }
+    }
+    // The turn holds the staged workspace, so a hand edit waits (AD-16).
+    let input = json!({ "name": "base_t", "value": "4 mm", "intent": "A base" });
+    let snapshot = s.invoke("project_snapshot", json!({})).unwrap();
+    let based_on = snapshot["slices"]["project"]["revision"].clone();
+    let edit =
+        json!({ "tool": "set_parameter", "input": input, "label": "Base", "based_on": based_on });
+    let waited = s.invoke("edit_call", edit.clone()).unwrap();
+    assert_eq!(waited["result"]["ok"], false, "{waited}");
+
+    s.invoke("chat_stop", json!({})).unwrap();
+    let stopped = s.next_chat();
+    assert!(stopped["turn"].is_null());
+    assert_eq!(stopped["messages"][2]["state"], "stopped");
+    assert_eq!(stopped["messages"][2]["text"], "Still");
+    assert_eq!(model.live(), 0, "the second reply's call was dropped");
+    // Once the turn has ended, its workspace is closed and the edit goes.
+    let done = s.invoke("edit_call", edit).unwrap();
+    assert_eq!(done["result"]["ok"], true, "{done}");
+    // The next message goes out with the whole turn behind it.
+    model.push(Script::reply(&["Ok."]));
+    s.invoke("chat_send", json!({ "text": "Go on." })).unwrap();
+    s.next_chat();
+    assert_eq!(s.next_chat()["messages"][4]["text"], "Ok.");
+}
+
 #[test]
 fn a_stopped_reply_keeps_what_it_said_and_its_call_is_dropped() {
     let model = Arc::new(Scripted::new(

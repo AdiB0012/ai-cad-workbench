@@ -8,13 +8,21 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 
-use crate::{Chat, ChatRequest, GatewayError, Provider, Reply, Sink, Stop, Usage};
+use serde_json::Value;
+
+use crate::{
+    Chat, ChatRequest, GatewayError, Opaque, Part, Provider, Reply, Sink, Stop, ToolCall, Usage,
+};
 
 /// One scripted reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Script {
     /// The pieces of text, sent in order.
     pub pieces: Vec<String>,
+    /// Opaque pieces, before the text in the reply's content.
+    pub opaque: Vec<Opaque>,
+    /// Tool calls, after the text in the reply's content.
+    pub calls: Vec<ToolCall>,
     /// How the reply ends after its pieces.
     pub end: End,
 }
@@ -33,14 +41,61 @@ impl Script {
     pub fn reply(pieces: &[&str]) -> Self {
         Self {
             pieces: pieces.iter().map(|p| (*p).to_string()).collect(),
+            opaque: Vec::new(),
+            calls: Vec::new(),
             end: End::Reply(Reply {
                 stop: Stop::End,
                 usage: Usage {
                     input_tokens: 10,
                     output_tokens: pieces.len() as u64,
                 },
+                content: Vec::new(),
             }),
         }
+    }
+
+    /// The same reply, calling `name` with `input` after its text; it ends
+    /// waiting for the results. The call's id is `call-<n>`, counted in
+    /// the reply from 1.
+    pub fn calling(mut self, name: &str, input: Value) -> Self {
+        self.calls.push(ToolCall {
+            id: format!("call-{}", self.calls.len() + 1),
+            name: name.to_string(),
+            input,
+        });
+        if let End::Reply(reply) = &mut self.end {
+            reply.stop = Stop::ToolUse;
+        }
+        self
+    }
+
+    /// The same reply, with an opaque piece of `provider` before its text.
+    pub fn with_opaque(mut self, provider: &str, data: Value) -> Self {
+        self.opaque.push(Opaque {
+            provider: provider.to_string(),
+            data,
+        });
+        self
+    }
+
+    /// The same reply, ending as cut off at its token limit.
+    pub fn cut_off(mut self) -> Self {
+        if let End::Reply(reply) = &mut self.end {
+            reply.stop = Stop::MaxTokens;
+        }
+        self
+    }
+
+    /// The reply's content, as a provider gives it.
+    fn content(&self) -> Vec<Part> {
+        let text: String = self.pieces.concat();
+        self.opaque
+            .iter()
+            .cloned()
+            .map(Part::Opaque)
+            .chain((!text.is_empty()).then_some(Part::Text(text)))
+            .chain(self.calls.iter().cloned().map(Part::ToolCall))
+            .collect()
     }
 
     /// `pieces`, then the failure.
@@ -141,8 +196,9 @@ impl Provider for Scripted {
                 // Each piece arrives on its own, as from a stream.
                 Yield(false).await;
             }
+            let content = script.content();
             match script.end {
-                End::Reply(reply) => Ok(reply),
+                End::Reply(reply) => Ok(Reply { content, ..reply }),
                 End::Fail(error) => Err(error),
                 End::Hang => std::future::pending().await,
             }
@@ -181,6 +237,7 @@ mod tests {
                 parts: vec![Part::Text(text.into())],
             }],
             max_tokens: 100,
+            tools: Vec::new(),
         }
     }
 
@@ -198,6 +255,7 @@ mod tests {
         let reply = model.chat(&request("one"), &mut sink).await.unwrap();
         assert_eq!(reply.stop, Stop::End);
         assert_eq!(text, "Hello");
+        assert_eq!(reply.content, vec![Part::Text("Hello".into())]);
 
         let mut text = String::new();
         let mut sink = |piece: &str| text.push_str(piece);
@@ -212,6 +270,24 @@ mod tests {
         assert_eq!(asked.len(), 3);
         assert_eq!(asked[1], request("two").messages);
         assert_eq!(model.model(), "scripted");
+    }
+
+    #[tokio::test]
+    async fn a_scripted_reply_can_call_tools_and_carry_opaque_pieces() {
+        let model = Scripted::new(
+            "scripted",
+            [Script::reply(&["Let me look."])
+                .with_opaque("anthropic", serde_json::json!({ "type": "thinking" }))
+                .calling("get_model_summary", serde_json::json!({}))
+                .calling("measure", serde_json::json!({ "part": "plate" }))],
+        );
+        let mut sink = |_: &str| {};
+        let reply = model.chat(&request("q"), &mut sink).await.unwrap();
+        assert_eq!(reply.stop, Stop::ToolUse);
+        let ids: Vec<&str> = reply.calls().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["call-1", "call-2"]);
+        assert!(matches!(reply.content[0], Part::Opaque(_)));
+        assert_eq!(reply.content[1], Part::Text("Let me look.".into()));
     }
 
     #[tokio::test]

@@ -5,7 +5,7 @@
   // text, never as HTML (F-810).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { ChatImage, ChatMessage } from '../lib/core';
+  import type { ChatCall, ChatImage, ChatMessage } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { failureMessage, t } from '../lib/i18n/index.svelte';
   import { selectionLabel } from '../lib/selection-label';
@@ -121,7 +121,14 @@
   function ending(message: ChatMessage): string | null {
     if (message.state === 'stopped') return t('chat.stopped');
     if (message.state === 'cut_off') return t('chat.cutOff');
+    if (message.state === 'step_limit') return t('chat.stepLimit');
     return null;
+  }
+
+  function outcome(call: ChatCall): string {
+    if (call.state === 'ok') return t('chat.callOk');
+    if (call.state === 'not_run') return t('chat.callNotRun');
+    return t('chat.callFailed');
   }
 </script>
 
@@ -147,6 +154,19 @@
           <p class="text" aria-busy="true">{core.textOf(message)}<span class="caret" aria-hidden="true"></span></p>
         {:else if message.text !== ''}
           <p class="text">{message.text}</p>
+        {/if}
+        {#if message.calls.length > 0}
+          <!-- F-202: the tools the reply called, and what came of each. -->
+          <ul class="calls" aria-label={t('chat.calls')}>
+            <!-- The model names the ids, so they may repeat: the list is keyed by place. -->
+            {#each message.calls as call, i (i)}
+              <li class="call" data-state={call.state} title={call.detail ?? ''}>
+                <Icon name="tool" size={12} /><span class="tool">{call.tool}</span>
+                <span class="outcome">{outcome(call)}</span>
+                {#if call.detail}<span class="detail">{call.detail}</span>{/if}
+              </li>
+            {/each}
+          </ul>
         {/if}
         {#if ending(message)}<p class="note">{ending(message)}</p>{/if}
         {#if message.state === 'failed' && message.error}
@@ -290,6 +310,35 @@
   }
   .detail {
     color: var(--muted);
+  }
+  .calls {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+  }
+  .call {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+  }
+  .call .tool {
+    font-family: var(--mono, monospace);
+    color: var(--text);
+  }
+  .call[data-state='failed'] .outcome,
+  .call[data-state='not_run'] .outcome {
+    color: var(--bad);
+  }
+  .call .detail {
+    flex-basis: 100%;
+    padding-left: 18px;
+    overflow-wrap: anywhere;
   }
   .start {
     color: var(--muted);

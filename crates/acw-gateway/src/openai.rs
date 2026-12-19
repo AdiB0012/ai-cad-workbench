@@ -4,14 +4,21 @@
 //!
 //! The request is the part of the API all of them take: the model, the
 //! messages, a token limit and `stream`, with `stream_options` asking for
-//! the token counts. A server that does not report them gives zero counts.
-//! A user message with images goes as a list of parts; one without goes as
-//! plain text, which older local servers need.
+//! the token counts, and the tools as functions. A server that does not
+//! report the counts gives zero counts. A user message with images goes as
+//! a list of parts; one without goes as plain text, which older local
+//! servers need.
+//!
+//! A tool call goes back in the assistant message's `tool_calls`, its
+//! input as the JSON text the model wrote. Each result is a message of its
+//! own, with role `tool`, before the rest of the user's message. Another
+//! provider's opaque pieces are left out.
 //!
 //! The API key is optional, since local servers take none. It goes only
 //! over HTTPS, or to this computer: never in clear text across the
 //! network (F-306).
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,7 +28,10 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use crate::http::{self, Flow, Keys};
-use crate::{Chat, ChatRequest, GatewayError, Part, Provider, Reply, Role, Sink, Stop, Usage};
+use crate::{
+    Chat, ChatRequest, GatewayError, Message, Part, Provider, Reply, Role, Sink, Stop, ToolCall,
+    Usage,
+};
 
 /// The provider's name, as the keychain files its key and the connection
 /// log names its requests.
@@ -91,43 +101,10 @@ impl OpenAiCompatible {
             messages.push(json!({ "role": "system", "content": request.system }));
         }
         for message in &request.messages {
-            let role = match message.role {
-                Role::User => "user",
-                Role::Assistant => "assistant",
-            };
-            let texts: Vec<&str> = message
-                .parts
-                .iter()
-                .filter_map(|part| match part {
-                    Part::Text(text) if !text.is_empty() => Some(text.as_str()),
-                    _ => None,
-                })
-                .collect();
-            let has_image = message.parts.iter().any(|p| matches!(p, Part::Image(_)));
-            let content = if has_image {
-                let parts: Vec<Value> = message
-                    .parts
-                    .iter()
-                    .filter_map(|part| match part {
-                        Part::Text(text) if text.is_empty() => None,
-                        Part::Text(text) => Some(json!({ "type": "text", "text": text })),
-                        Part::Image(image) => Some(json!({
-                            "type": "image_url",
-                            "image_url": {
-                                "url": format!(
-                                    "data:{};base64,{}",
-                                    image.media_type.mime(),
-                                    base64::engine::general_purpose::STANDARD.encode(&image.bytes)
-                                ),
-                            },
-                        })),
-                    })
-                    .collect();
-                json!(parts)
-            } else {
-                json!(texts.join("\n\n"))
-            };
-            messages.push(json!({ "role": role, "content": content }));
+            match message.role {
+                Role::User => user_messages(message, &mut messages),
+                Role::Assistant => messages.push(assistant_message(message)),
+            }
         }
         let limit = if self.is_openai() {
             "max_completion_tokens"
@@ -141,6 +118,23 @@ impl OpenAiCompatible {
             "stream_options": { "include_usage": true },
         });
         body[limit] = json!(request.max_tokens);
+        if !request.tools.is_empty() {
+            let tools: Vec<Value> = request
+                .tools
+                .iter()
+                .map(|tool| {
+                    json!({
+                        "type": "function",
+                        "function": {
+                            "name": tool.name,
+                            "description": tool.description,
+                            "parameters": tool.input_schema,
+                        },
+                    })
+                })
+                .collect();
+            body["tools"] = json!(tools);
+        }
         body
     }
 
@@ -213,6 +207,7 @@ impl OpenAiCompatible {
         Ok(Reply {
             stop,
             usage: read.usage,
+            content: read.content(),
         })
     }
 }
@@ -225,6 +220,101 @@ impl Provider for OpenAiCompatible {
     fn chat<'a>(&'a self, request: &'a ChatRequest, sink: &'a mut Sink<'_>) -> Chat<'a> {
         http::boxed(self.stream(request, sink))
     }
+}
+
+/// A user message as the API takes it: a `tool` message for each result,
+/// then the text and images, if any.
+fn user_messages(message: &Message, out: &mut Vec<Value>) {
+    for part in &message.parts {
+        if let Part::ToolResult(result) = part {
+            out.push(json!({
+                "role": "tool",
+                "tool_call_id": result.call_id,
+                "content": result.content,
+            }));
+        }
+    }
+    let shown: Vec<&Part> = message
+        .parts
+        .iter()
+        .filter(|part| match part {
+            Part::Text(text) => !text.is_empty(),
+            Part::Image(_) => true,
+            _ => false,
+        })
+        .collect();
+    if shown.is_empty() {
+        return;
+    }
+    let content = if shown.iter().any(|p| matches!(p, Part::Image(_))) {
+        let parts: Vec<Value> = shown
+            .iter()
+            .filter_map(|part| match part {
+                Part::Text(text) => Some(json!({ "type": "text", "text": text })),
+                Part::Image(image) => Some(json!({
+                    "type": "image_url",
+                    "image_url": {
+                        "url": format!(
+                            "data:{};base64,{}",
+                            image.media_type.mime(),
+                            base64::engine::general_purpose::STANDARD.encode(&image.bytes)
+                        ),
+                    },
+                })),
+                _ => None,
+            })
+            .collect();
+        json!(parts)
+    } else {
+        json!(texts(message))
+    };
+    out.push(json!({ "role": "user", "content": content }));
+}
+
+/// An assistant message as the API takes it: its text, and its calls with
+/// their input as JSON text. A message of calls alone has no text.
+fn assistant_message(message: &Message) -> Value {
+    let calls: Vec<Value> = message
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            Part::ToolCall(call) => Some(json!({
+                "id": call.id,
+                "type": "function",
+                "function": {
+                    "name": call.name,
+                    "arguments": match &call.input {
+                        // Text that was no JSON goes back as it came.
+                        Value::String(text) => text.clone(),
+                        input => input.to_string(),
+                    },
+                },
+            })),
+            _ => None,
+        })
+        .collect();
+    let text = texts(message);
+    let mut out = json!({ "role": "assistant", "content": text });
+    if !calls.is_empty() {
+        if text.is_empty() {
+            out["content"] = Value::Null;
+        }
+        out["tool_calls"] = json!(calls);
+    }
+    out
+}
+
+/// A message's texts, joined; empty ones drop out.
+fn texts(message: &Message) -> String {
+    let texts: Vec<&str> = message
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            Part::Text(text) if !text.is_empty() => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    texts.join("\n\n")
 }
 
 /// Whether a request to `endpoint` may carry the key: over HTTPS, or to
@@ -247,12 +337,23 @@ fn error_message(answer: &Value) -> Option<String> {
     .find_map(|v| v.as_str().map(str::to_string))
 }
 
+/// A tool call as the stream builds it.
+#[derive(Default)]
+struct Pending {
+    id: String,
+    name: String,
+    arguments: String,
+}
+
 /// What the stream said so far.
 #[derive(Default)]
 struct Read {
     /// Why the reply ended, once a choice says so.
     stop: Option<Stop>,
     usage: Usage,
+    text: String,
+    /// The tool calls by their index.
+    calls: BTreeMap<u64, Pending>,
 }
 
 impl Read {
@@ -277,9 +378,16 @@ impl Read {
                 && !text.is_empty()
             {
                 sink(text);
+                self.text.push_str(text);
+            }
+            if let Some(calls) = choice["delta"]["tool_calls"].as_array() {
+                for call in calls {
+                    self.take_call(call);
+                }
             }
             match choice["finish_reason"].as_str() {
                 Some("length") => self.stop = Some(Stop::MaxTokens),
+                Some("tool_calls" | "function_call") => self.stop = Some(Stop::ToolUse),
                 Some("content_filter") => {
                     return Err(GatewayError::Provider {
                         status: 200,
@@ -298,6 +406,64 @@ impl Read {
             self.usage.output_tokens = output;
         }
         Ok(Flow::More)
+    }
+
+    /// Takes a piece of a tool call. OpenAI sends the id and the name once
+    /// and the arguments in pieces; some local servers send each call
+    /// whole, and some without an index.
+    fn take_call(&mut self, piece: &Value) {
+        let id = piece["id"].as_str().filter(|id| !id.is_empty());
+        let index = piece["index"].as_u64().unwrap_or_else(|| {
+            let last = self.calls.last_key_value();
+            match (last, id) {
+                (Some((&index, _)), None) => index,
+                (Some((&index, call)), Some(id)) if call.id == id => index,
+                (Some((&index, _)), Some(_)) => index + 1,
+                (None, _) => 0,
+            }
+        });
+        let call = self.calls.entry(index).or_default();
+        if call.id.is_empty()
+            && let Some(id) = id
+        {
+            call.id = id.to_string();
+        }
+        let function = &piece["function"];
+        if call.name.is_empty()
+            && let Some(name) = function["name"].as_str()
+        {
+            call.name = name.to_string();
+        }
+        if let Some(arguments) = function["arguments"].as_str() {
+            call.arguments.push_str(arguments);
+        }
+    }
+
+    /// The reply's parts: the text, then the calls.
+    fn content(self) -> Vec<Part> {
+        let mut parts = Vec::new();
+        if !self.text.is_empty() {
+            parts.push(Part::Text(self.text));
+        }
+        for (index, call) in self.calls {
+            let input = if call.arguments.trim().is_empty() {
+                json!({})
+            } else {
+                serde_json::from_str(&call.arguments).unwrap_or(Value::String(call.arguments))
+            };
+            parts.push(Part::ToolCall(ToolCall {
+                // A server that names no id gets one, so the result can
+                // name the call.
+                id: if call.id.is_empty() {
+                    format!("call_{index}")
+                } else {
+                    call.id
+                },
+                name: call.name,
+                input,
+            }));
+        }
+        parts
     }
 }
 
@@ -330,6 +496,7 @@ mod tests {
                 ],
             }],
             max_tokens: 100,
+            tools: Vec::new(),
         }
     }
 
