@@ -30,7 +30,7 @@ export function sourceName(models: ModelsView, provider: ModelProvider): Message
   return provider === 'anthropic' ? 'model.source.anthropic' : 'model.source.claude_code';
 }
 
-/** A model's name as the window shows it: a Claude model's short name, such as Opus 5.5, or its id. */
+/** A model's name as the window shows it: a Claude model's short name, such as Sonnet 5.5, or its id. */
 export function modelLabel(models: ModelsView, id: string): string {
   return models.claude_models.find((m) => m.id === id)?.label ?? id;
 }

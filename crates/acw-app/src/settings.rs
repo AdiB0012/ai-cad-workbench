@@ -108,7 +108,7 @@ impl Default for ModelSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AnthropicSettings {
-    /// The model's id, such as `claude-opus-5-5`.
+    /// The model's id, such as `claude-sonnet-5-5`.
     pub model: String,
 }
 
@@ -116,7 +116,7 @@ pub struct AnthropicSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClaudeCodeSettings {
-    /// The model's id, as Claude Code takes it, such as `claude-opus-5-5`.
+    /// The model's id, as Claude Code takes it, such as `claude-sonnet-5-5`.
     pub model: String,
 }
 
@@ -303,10 +303,10 @@ mod tests {
   "models": {
     "provider": null,
     "anthropic": {
-      "model": "claude-opus-5-5"
+      "model": "claude-sonnet-5-5"
     },
     "claude_code": {
-      "model": "claude-opus-5-5"
+      "model": "claude-sonnet-5-5"
     },
     "openai_compatible": {
       "base_url": "http://localhost:11434/v1",
@@ -372,14 +372,14 @@ mod tests {
             dir.path().join(FILE),
             r#"{"schema_version": 2, "local_only": false, "models": {
                 "provider": "anthropic",
-                "anthropic": {"model": "claude-sonnet-5-5"},
+                "anthropic": {"model": "claude-opus-5-5"},
                 "openai_compatible": {"base_url": "http://localhost:11434/v1", "model": "qwen3:8b"}}}"#,
         )
         .unwrap();
         let loaded = load(dir.path());
         assert_eq!(loaded.unreadable, None);
         assert_eq!(loaded.settings.schema_version, 3);
-        assert_eq!(loaded.settings.models.anthropic.model, "claude-sonnet-5-5");
+        assert_eq!(loaded.settings.models.anthropic.model, "claude-opus-5-5");
         assert_eq!(
             loaded.settings.models.claude_code,
             ClaudeCodeSettings::default()
