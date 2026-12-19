@@ -33,10 +33,8 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 - ACW-19: the questions asked on the ticket. The planegcs licence question is in `docs/architecture.md`, "Decisions and open questions".
 - ACW-22: logged hours.
 - Installer signing (NF-14): a Windows code-signing certificate and a key for the Linux packages.
-- ACW-30: the viewport and NF-01 (60 fps with 1 million triangles) on the owner's Linux machine with a real GPU.
+- ACW-30 and ACW-45: the Linux checks (the viewport and NF-01, and AC-06) wait until the owner has a Linux machine. The owner accepted the Windows results.
 - ACW-31: whether an edge reference takes `expect`. Appendix B and the tool type disagree; the question is in `docs/architecture.md`, "Open questions".
-- ACW-43: whether the ticket can close without real recordings (`ACW_LIVE_RECORD=1`).
-- ACW-45: the AC-06 packet capture on Windows. It needs one admin prompt.
 - ACW-45: on Windows, a TLS call to a remote host lets the system's certificate check fetch revocation data outside `acw-net`, so the connection log misses it. Local-only mode is not affected. List it in the log, or turn the check off?
 - The bundle identifier in `crates/acw-app/tauri.conf.json` decides the app-data folder: confirm it before the first public release.
 - Two proposals for the F1 body, not decided: a deviation check of a part against a reference mesh, and loft sections sliced from a mesh. Both would extend F-704; the second feeds the lofts of F-101. Priority and release are the owner's call.

@@ -15,7 +15,11 @@ every commit (docs/architecture.md, "Tests"). One folder per adapter.
 
 ## Where the answers come from
 
-The cases checked in so far are written by hand from each provider's
+`live.sse` in each folder is a real answer, recorded by the live check. Its
+first line names the model. In the Anthropic recording, the message id and
+the thinking signature are replaced with made-up values.
+
+The other cases are written by hand from each provider's
 documented format, not recorded from a live server. The first lines of each
 stream say so in an SSE comment, which every client skips. They name the
 server whose shape they follow, such as Ollama, OpenRouter or vLLM.

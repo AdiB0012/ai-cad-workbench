@@ -1,0 +1,8 @@
+{
+  "stop": "end",
+  "text": "pong",
+  "usage": {
+    "input_tokens": 1112,
+    "output_tokens": 2
+  }
+}
