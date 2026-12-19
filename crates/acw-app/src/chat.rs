@@ -3,7 +3,7 @@
 //! conversation (AD-01): the window sends a message, and gets the
 //! conversation back in a patch and each piece of the reply as an event.
 
-use acw_agent::{Attached, Conversation, Entry, State};
+use acw_agent::{Attached, Called, Conversation, Entry, Ran, State};
 use acw_gateway::Role;
 use serde::Serialize;
 use serde_json::Value;
@@ -38,10 +38,29 @@ pub struct MessageView {
     pub images: Vec<ImageView>,
     /// What the user had selected when sending it, as the model got it.
     pub selection: Vec<SelectedView>,
-    /// `done`, `streaming`, `cut_off`, `stopped` or `failed`.
+    /// `done`, `streaming`, `cut_off`, `stopped`, `failed` or
+    /// `step_limit`.
     pub state: &'static str,
     /// Why a reply failed.
     pub error: Option<Failure>,
+    /// The reply's tool calls, in order (F-202).
+    pub calls: Vec<CallView>,
+}
+
+/// A tool call of a reply, and what came of it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CallView {
+    /// The call's id, as the model named it.
+    pub id: String,
+    /// The tool, as the model called it.
+    pub tool: String,
+    pub input: Value,
+    /// `ok`, `failed` or `not_run`.
+    pub state: &'static str,
+    /// The tool's error code, such as `DENIED`, for a call that failed.
+    pub code: Option<String>,
+    /// Why the call failed or did not run.
+    pub detail: Option<String>,
 }
 
 /// An attached image: the window shows its name, not its pixels.
@@ -118,11 +137,33 @@ fn message(entry: &Entry) -> MessageView {
             State::CutOff => "cut_off",
             State::Stopped => "stopped",
             State::Failed => "failed",
+            State::StepLimit => "step_limit",
         },
         error: entry
             .error
             .as_ref()
             .map(|e| Failure::new(e.code(), e.to_string())),
+        calls: entry.calls.iter().map(call).collect(),
+    }
+}
+
+fn call(called: &Called) -> CallView {
+    let (state, code, detail) = match &called.ran {
+        Ran::Answered(_) if called.ok() => ("ok", None, None),
+        Ran::Answered(envelope) => (
+            "failed",
+            envelope["error"]["code"].as_str().map(str::to_string),
+            envelope["error"]["message"].as_str().map(str::to_string),
+        ),
+        Ran::NotRun(why) => ("not_run", None, Some(why.clone())),
+    };
+    CallView {
+        id: called.call.id.clone(),
+        tool: called.call.name.clone(),
+        input: called.call.input.clone(),
+        state,
+        code,
+        detail,
     }
 }
 

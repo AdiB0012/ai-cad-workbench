@@ -1,0 +1,9 @@
+{
+  "text": "",
+  "stop": "end",
+  "usage": { "input_tokens": 0, "output_tokens": 0 },
+  "content": [
+    { "tool_call": { "id": "call_madeup0003", "name": "measure", "input": { "part": "plate", "of": "bbox" } } },
+    { "tool_call": { "id": "call_madeup0004", "name": "measure", "input": { "part": "lid" } } }
+  ]
+}

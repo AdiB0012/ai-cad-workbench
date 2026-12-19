@@ -24,13 +24,13 @@ use crate::models::ModelsView;
 use crate::privacy::PrivacyView;
 use crate::selection::{Selected, Target};
 use crate::settings::AppSettings;
-use acw_agent::{Conversation, Outcome};
-use acw_gateway::{ChatRequest, Provider};
+use acw_agent::{AgentError, Conversation, Finished, Outcome};
+use acw_gateway::{ChatRequest, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_tools::spec::Effect;
 use acw_tools::{
-    Actor, CommandPath, CoreExecutor, Envelope, FileActionLog, Geometry, NoWorker, Registry,
-    Request, Shown, Sinks, ToolError, Warning,
+    Actor, CommandPath, Context, CoreExecutor, Envelope, FileActionLog, Geometry, NoWorker,
+    Registry, Request, Shown, Sinks, ToolError, Warning,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -454,6 +454,15 @@ pub struct ChatTurn {
     pub id: u64,
     pub request: ChatRequest,
     pub provider: Arc<dyn Provider>,
+}
+
+/// The next reply of a turn whose calls ran: what [`Workbench::chat_finish`]
+/// answers. It streams on the provider the turn started on.
+#[derive(Debug)]
+pub struct NextReply {
+    /// The reply's message id.
+    pub id: u64,
+    pub request: ChatRequest,
 }
 
 impl Default for Workbench {
@@ -911,27 +920,83 @@ impl Workbench {
     }
 
     /// Sends the user's message, with the attached images and the current
-    /// selection, to the connected model (F-200, F-110). Answers the reply
-    /// to stream; [`Workbench::chat_finish`] ends it.
-    pub fn chat_send(&mut self, text: &str) -> Result<ChatTurn, Failure> {
+    /// selection, to the connected model (F-200, F-110). The turn opens the
+    /// staged workspace: its calls run there, and hand edits wait until it
+    /// ends (AD-16). Answers the reply to stream; [`Workbench::chat_finish`]
+    /// ends it.
+    pub fn chat_send(&mut self, text: &str, at: &str) -> Result<ChatTurn, Failure> {
         self.open_mut()?;
         let provider = self
             .provider
             .clone()
             .ok_or_else(|| Failure::new("no_model", "no model is connected"))?;
+        if self.chat.turn().is_some() {
+            return Err(agent_failure(AgentError::TurnRunning));
+        }
         let selection = self.selection.iter().map(to_agent).collect();
-        let (id, request) = self.chat.send(text, selection).map_err(agent_failure)?;
-        Ok(ChatTurn {
-            id,
-            request,
-            provider,
-        })
+        let Phase::Open(open) = &mut self.phase else {
+            return Err(Failure::new("no_project", "no project is open"));
+        };
+        let Open { path, log, .. } = &mut **open;
+        // The message's own images count as outside text from its turn on
+        // (NF-12).
+        let mut ctx = self.chat.context();
+        ctx.read_outside_text |= !self.chat.draft().is_empty();
+        let revision = path.transactions().revision();
+        path.begin(&ctx, revision, at, log)
+            .map_err(|err| Failure::new("refused", err.to_string()))?;
+        match self.chat.send(text, selection) {
+            Ok((id, request)) => Ok(ChatTurn {
+                id,
+                request,
+                provider,
+            }),
+            Err(err) => {
+                // Nothing was staged; the workspace closes again.
+                let _ = path.reject(&ctx, at, log);
+                Err(agent_failure(err))
+            }
+        }
     }
 
-    /// Ends the reply `turn` with what it said. Answers whether it was the
-    /// reply under way.
-    pub fn chat_finish(&mut self, turn: u64, text: String, outcome: Outcome) -> bool {
-        self.chat.finish(turn, text, outcome)
+    /// Ends the reply `turn` with what it said. The tool calls it made run
+    /// here, one after another, in the turn's workspace and under the
+    /// agent's context, so the phase gate and the action log hold for them
+    /// as for every call (F-202, F-902). Answers the next reply to stream,
+    /// while the turn goes on. A turn that ends closes its workspace:
+    /// Clarify and Plan stage nothing (F-203, F-204).
+    pub fn chat_finish(
+        &mut self,
+        turn: u64,
+        text: String,
+        outcome: Outcome,
+        at: &str,
+    ) -> Option<NextReply> {
+        let ctx = self.chat.context();
+        let Phase::Open(open) = &mut self.phase else {
+            // A turn ends with its project.
+            return None;
+        };
+        let Open { path, log, .. } = &mut **open;
+        let run = |ctx: &Context, call: &ToolCall| {
+            let request = Request {
+                tool: &call.name,
+                input: &call.input,
+                confirmation: None,
+                at,
+            };
+            serde_json::to_value(path.call(ctx, request, log)).unwrap_or_default()
+        };
+        match self.chat.finish(turn, text, outcome, run) {
+            Finished::Next { id, request } => Some(NextReply { id, request }),
+            Finished::Idle => {
+                if path.transactions().is_staging() {
+                    let _ = path.reject(&ctx, at, log);
+                }
+                None
+            }
+            Finished::Stale => None,
+        }
     }
 
     /// The reply under way, if any.
@@ -1519,7 +1584,10 @@ mod tests {
         let mut wb = meshed(&dir, Meshes::default());
         assert!(wb.build_view());
         wb.publish();
-        assert_eq!(wb.chat_send("Hi").err().map(|f| f.code), Some("no_model"));
+        assert_eq!(
+            wb.chat_send("Hi", AT).err().map(|f| f.code),
+            Some("no_model")
+        );
         let model = Arc::new(Scripted::new("scripted", [Script::reply(&["Ok"])]));
         wb.set_provider(Some(model));
         let handle = mesh_of(&wb).bodies[0].handle.clone();
@@ -1533,7 +1601,7 @@ mod tests {
             serde_json::json!([{ "id": 1, "name": "sketch.png", "media_type": "image/png", "bytes": 15 }])
         );
 
-        let turn = wb.chat_send("Make this face 2 mm thicker.").unwrap();
+        let turn = wb.chat_send("Make this face 2 mm thicker.", AT).unwrap();
         let sent = &turn.request.messages[0].parts;
         assert_eq!(sent.len(), 3);
         assert_eq!(
@@ -1561,8 +1629,9 @@ mod tests {
         let ended = Outcome::Ended(Reply {
             stop: Stop::End,
             usage: Usage::default(),
+            content: vec![Part::Text("Ok".into())],
         });
-        assert!(wb.chat_finish(turn.id, "Ok".into(), ended));
+        assert!(wb.chat_finish(turn.id, "Ok".into(), ended, AT).is_none());
         assert_eq!(wb.chat_turn(), None);
         // A new project starts a new conversation.
         wb.close().unwrap();

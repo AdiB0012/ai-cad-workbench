@@ -1,0 +1,89 @@
+{
+  "max_tokens": 1024,
+  "messages": [
+    {
+      "content": [
+        {
+          "text": "How thick is the plate?",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    },
+    {
+      "content": [
+        {
+          "signature": "EqQBCgIYAhIMMadeUpSignature0001",
+          "thinking": "",
+          "type": "thinking"
+        },
+        {
+          "text": "Let me look.",
+          "type": "text"
+        },
+        {
+          "id": "toolu_01MadeUpCallId0000000001",
+          "input": {
+            "of": "bbox",
+            "part": "plate"
+          },
+          "name": "measure",
+          "type": "tool_use"
+        },
+        {
+          "id": "toolu_01MadeUpCallId0000000002",
+          "input": {
+            "part": "lid"
+          },
+          "name": "measure",
+          "type": "tool_use"
+        }
+      ],
+      "role": "assistant"
+    },
+    {
+      "content": [
+        {
+          "content": "{\"ok\":true,\"measure\":{\"size_z_mm\":4.0}}",
+          "tool_use_id": "toolu_01MadeUpCallId0000000001",
+          "type": "tool_result"
+        },
+        {
+          "content": "{\"ok\":false,\"error\":{\"code\":\"INVALID_INPUT\"}}",
+          "is_error": true,
+          "tool_use_id": "toolu_01MadeUpCallId0000000002",
+          "type": "tool_result"
+        },
+        {
+          "text": "Answer briefly.",
+          "type": "text"
+        }
+      ],
+      "role": "user"
+    }
+  ],
+  "model": "claude-opus-5-5",
+  "stream": true,
+  "system": "You are terse. Lengths are in millimetres.",
+  "tools": [
+    {
+      "description": "Measure a part.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "of": {
+            "type": "string"
+          },
+          "part": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "part"
+        ],
+        "type": "object"
+      },
+      "name": "measure"
+    }
+  ]
+}

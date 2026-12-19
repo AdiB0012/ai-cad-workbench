@@ -1,0 +1,8 @@
+{
+  "text": "",
+  "stop": "tool_use",
+  "usage": { "input_tokens": 0, "output_tokens": 0 },
+  "content": [
+    { "tool_call": { "id": "call_0", "name": "measure", "input": "{part: plate" } }
+  ]
+}

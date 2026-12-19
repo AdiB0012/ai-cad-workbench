@@ -6,7 +6,9 @@
 //! stream sent with status 200, or `<name>.json`, an error answer sent with
 //! the expectation's `http_status`. Every case also checks the request the
 //! adapter sent against `request.json`, the conversation of
-//! `common::conversation` as the provider gets it.
+//! `common::conversation` as the provider gets it. The cases in `tools/`
+//! ask `common::tool_conversation`, a tool loop, and check its request
+//! against their own `request.json`.
 
 // Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
 #![allow(clippy::unwrap_used)]
@@ -18,8 +20,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use acw_gateway::{
-    Anthropic, ChatRequest, GatewayError, Keys, OpenAiCompatible, Provider, Reply, Stop, anthropic,
-    openai,
+    Anthropic, ChatRequest, GatewayError, Keys, OpenAiCompatible, Part, Provider, Reply, Stop,
+    anthropic, openai,
 };
 use acw_net::NetError;
 use common::{Ending, Got, Replay};
@@ -142,33 +144,93 @@ impl Adapter {
     }
 }
 
-/// Runs every recorded case of `adapter`.
-async fn replay_all(adapter: Adapter) {
-    let folder = common::recordings(adapter.provider());
+/// Which recorded cases run, and what they ask.
+#[derive(Clone, Copy)]
+enum Cases {
+    /// The cases of the plain conversation.
+    Chat,
+    /// The cases in `tools/`, of a tool loop.
+    Tools,
+}
+
+impl Cases {
+    fn folder(self, adapter: Adapter) -> std::path::PathBuf {
+        let folder = common::recordings(adapter.provider());
+        match self {
+            Self::Chat => folder,
+            Self::Tools => folder.join("tools"),
+        }
+    }
+
+    fn request(self) -> ChatRequest {
+        match self {
+            Self::Chat => common::conversation(true, 1024),
+            Self::Tools => common::tool_conversation(),
+        }
+    }
+
+    /// The fewest cases the folder holds, so a lost file shows.
+    fn at_least(self) -> usize {
+        match self {
+            Self::Chat => 5,
+            Self::Tools => 3,
+        }
+    }
+}
+
+/// The reply's content as an expectation writes it.
+fn content_json(content: &[Part]) -> Value {
+    content
+        .iter()
+        .map(|part| match part {
+            Part::Text(text) => json!({ "text": text }),
+            Part::ToolCall(call) => {
+                json!({ "tool_call": { "id": call.id, "name": call.name, "input": call.input } })
+            }
+            Part::Opaque(opaque) => {
+                json!({ "opaque": { "provider": opaque.provider, "data": opaque.data } })
+            }
+            other => json!({ "unexpected": format!("{other:?}") }),
+        })
+        .collect()
+}
+
+/// Runs every recorded case of `adapter` in `cases`.
+async fn replay_all(adapter: Adapter, cases: Cases) {
+    let folder = cases.folder(adapter);
     let request_file = folder.join("request.json");
     if std::env::var_os("ACW_BLESS").is_some() {
         // Writes the request the adapter sends now, for review in the diff.
         let replay = Replay::start(200, Vec::new(), 7, Ending::Close).await;
         let provider = adapter.make(&common::net(true), &replay.url(), Some(KEY));
-        let _ = ask(provider.as_ref(), &common::conversation(true, 1024)).await;
+        let _ = ask(provider.as_ref(), &cases.request()).await;
         let body = serde_json::to_string_pretty(&replay.got().unwrap().json()).unwrap();
         fs::write(&request_file, format!("{body}\n")).unwrap();
     }
     let expected_request: Value =
         serde_json::from_str(&fs::read_to_string(request_file).unwrap()).unwrap();
-    let mut cases: Vec<_> = fs::read_dir(&folder)
+    let mut found: Vec<_> = fs::read_dir(&folder)
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.to_string_lossy().ends_with(".expect.json"))
         .collect();
-    cases.sort();
-    assert!(cases.len() >= 5, "too few cases in {}", folder.display());
-    for case in cases {
-        replay_one(adapter, &case, &expected_request).await;
+    found.sort();
+    assert!(
+        found.len() >= cases.at_least(),
+        "too few cases in {}",
+        folder.display()
+    );
+    for case in found {
+        replay_one(adapter, &case, &cases.request(), &expected_request).await;
     }
 }
 
-async fn replay_one(adapter: Adapter, case: &Path, expected_request: &Value) {
+async fn replay_one(
+    adapter: Adapter,
+    case: &Path,
+    request: &ChatRequest,
+    expected_request: &Value,
+) {
     let name = case.to_string_lossy().replace(".expect.json", "");
     let expect: Value = serde_json::from_str(&fs::read_to_string(case).unwrap()).unwrap();
     let status = expect["http_status"].as_u64().unwrap_or(200) as u16;
@@ -181,7 +243,7 @@ async fn replay_one(adapter: Adapter, case: &Path, expected_request: &Value) {
     let replay = Replay::start(status, answer, 7, Ending::Close).await;
     let net = common::net(true);
     let provider = adapter.make(&net, &replay.url(), Some(KEY));
-    let outcome = ask(provider.as_ref(), &common::conversation(true, 1024)).await;
+    let outcome = ask(provider.as_ref(), request).await;
 
     let got = replay.got().unwrap();
     adapter.check_head(&got);
@@ -197,8 +259,22 @@ async fn replay_one(adapter: Adapter, case: &Path, expected_request: &Value) {
             let stop = match reply.stop {
                 Stop::End => "end",
                 Stop::MaxTokens => "max_tokens",
+                Stop::ToolUse => "tool_use",
             };
             assert_eq!(stop, expect["stop"], "{name}: stop");
+            // The text the sink got is the text of the reply's content.
+            let said: String = reply
+                .content
+                .iter()
+                .filter_map(|p| match p {
+                    Part::Text(text) => Some(text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(said, outcome.text, "{name}: content text");
+            if let Some(content) = expect.get("content") {
+                assert_eq!(&content_json(&reply.content), content, "{name}: content");
+            }
             assert_eq!(
                 json!({
                     "input_tokens": reply.usage.input_tokens,
@@ -227,12 +303,22 @@ async fn replay_one(adapter: Adapter, case: &Path, expected_request: &Value) {
 
 #[tokio::test]
 async fn the_anthropic_adapter_reads_every_recorded_answer() {
-    replay_all(Adapter::Anthropic).await;
+    replay_all(Adapter::Anthropic, Cases::Chat).await;
 }
 
 #[tokio::test]
 async fn the_openai_compatible_adapter_reads_every_recorded_answer() {
-    replay_all(Adapter::OpenAi).await;
+    replay_all(Adapter::OpenAi, Cases::Chat).await;
+}
+
+#[tokio::test]
+async fn the_anthropic_adapter_reads_every_recorded_tool_call() {
+    replay_all(Adapter::Anthropic, Cases::Tools).await;
+}
+
+#[tokio::test]
+async fn the_openai_compatible_adapter_reads_every_recorded_tool_call() {
+    replay_all(Adapter::OpenAi, Cases::Tools).await;
 }
 
 #[tokio::test]

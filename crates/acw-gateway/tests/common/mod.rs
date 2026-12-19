@@ -9,9 +9,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use acw_gateway::{ChatRequest, Image, MediaType, Message, Part, Role};
+use acw_gateway::{
+    ChatRequest, Image, MediaType, Message, Opaque, Part, Role, ToolCall, ToolDef, ToolResult,
+};
 use acw_net::keychain::testing::MemoryStore;
 use acw_net::{Keychain, Net, Secret};
+use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -55,6 +58,73 @@ pub fn conversation(image: bool, max_tokens: u32) -> ChatRequest {
             },
         ],
         max_tokens,
+        tools: Vec::new(),
+    }
+}
+
+/// The conversation of a tool loop: a tool offered, an earlier reply that
+/// thought and called it twice, the results (one failed) with a line of
+/// text, as every adapter is asked it.
+pub fn tool_conversation() -> ChatRequest {
+    ChatRequest {
+        system: "You are terse. Lengths are in millimetres.".into(),
+        messages: vec![
+            Message {
+                role: Role::User,
+                parts: vec![Part::Text("How thick is the plate?".into())],
+            },
+            Message {
+                role: Role::Assistant,
+                parts: vec![
+                    Part::Opaque(Opaque {
+                        provider: "anthropic".into(),
+                        data: json!({
+                            "type": "thinking",
+                            "thinking": "",
+                            "signature": "EqQBCgIYAhIMMadeUpSignature0001"
+                        }),
+                    }),
+                    Part::Text("Let me look.".into()),
+                    Part::ToolCall(ToolCall {
+                        id: "toolu_01MadeUpCallId0000000001".into(),
+                        name: "measure".into(),
+                        input: json!({ "part": "plate", "of": "bbox" }),
+                    }),
+                    Part::ToolCall(ToolCall {
+                        id: "toolu_01MadeUpCallId0000000002".into(),
+                        name: "measure".into(),
+                        input: json!({ "part": "lid" }),
+                    }),
+                ],
+            },
+            Message {
+                role: Role::User,
+                parts: vec![
+                    Part::Text("Answer briefly.".into()),
+                    Part::ToolResult(ToolResult {
+                        call_id: "toolu_01MadeUpCallId0000000001".into(),
+                        content: r#"{"ok":true,"measure":{"size_z_mm":4.0}}"#.into(),
+                        is_error: false,
+                    }),
+                    Part::ToolResult(ToolResult {
+                        call_id: "toolu_01MadeUpCallId0000000002".into(),
+                        content: r#"{"ok":false,"error":{"code":"INVALID_INPUT"}}"#.into(),
+                        is_error: true,
+                    }),
+                ],
+            },
+        ],
+        max_tokens: 1024,
+        tools: vec![ToolDef {
+            name: "measure".into(),
+            description: "Measure a part.".into(),
+            input_schema: json!({
+                "type": "object",
+                "required": ["part"],
+                "properties": { "part": { "type": "string" }, "of": { "type": "string" } },
+                "additionalProperties": false
+            }),
+        }],
     }
 }
 

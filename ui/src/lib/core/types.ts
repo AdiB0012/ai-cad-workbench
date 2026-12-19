@@ -198,8 +198,27 @@ export interface ChatImage {
   bytes: number;
 }
 
-/** Where a message stands: a reply streams, then ends done, cut off, stopped or failed. */
-export type ChatState = 'done' | 'streaming' | 'cut_off' | 'stopped' | 'failed';
+/**
+ * Where a message stands: a reply streams, then ends done, cut off, stopped
+ * or failed. `step_limit`: its calls ran, but the turn had had its most
+ * replies and stopped there.
+ */
+export type ChatState = 'done' | 'streaming' | 'cut_off' | 'stopped' | 'failed' | 'step_limit';
+
+/** A tool call of a reply, and what came of it (F-202). */
+export interface ChatCall {
+  /** The call's id, as the model named it. */
+  id: string;
+  /** The tool, as the model called it. */
+  tool: string;
+  input: unknown;
+  /** `not_run`: the reply was cut off, so the call did not run. */
+  state: 'ok' | 'failed' | 'not_run';
+  /** The tool's error code, such as `DENIED`, for a call that failed. */
+  code: string | null;
+  /** Why the call failed or did not run. */
+  detail: string | null;
+}
 
 /** One message of the conversation. */
 export interface ChatMessage {
@@ -213,6 +232,8 @@ export interface ChatMessage {
   state: ChatState;
   /** Why a reply failed. */
   error: Failure | null;
+  /** A reply's tool calls, in order. */
+  calls: ChatCall[];
 }
 
 /** The conversation slice. */

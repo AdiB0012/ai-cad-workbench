@@ -5,6 +5,12 @@
 //! arrives, and the call ends with the [`Reply`]. A reply is cancelled by
 //! dropping its future, which stops the provider's stream at once (F-309).
 //!
+//! A request can offer the model tools ([`ToolDef`]). The model calls them
+//! in its reply ([`ToolCall`]), and the agent answers each call in the
+//! next message ([`ToolResult`]). What a provider needs back unchanged,
+//! such as Claude's thinking blocks, rides along as an [`Opaque`] part that
+//! only that provider reads (F-202).
+//!
 //! The R1 adapters reach real models through `acw-net`, so local-only
 //! mode and the connection log cover every request (AD-07, AD-08):
 //! [`Anthropic`] for the Messages API, and [`OpenAiCompatible`] for OpenAI,
@@ -16,6 +22,8 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+
+use serde_json::Value;
 
 pub mod anthropic;
 mod http;
@@ -57,6 +65,58 @@ pub enum Role {
 pub enum Part {
     Text(String),
     Image(Image),
+    /// A call the model made: in an assistant message.
+    ToolCall(ToolCall),
+    /// The answer to a call: in the user message after the call's.
+    ToolResult(ToolResult),
+    /// A piece the provider that wrote it needs back unchanged, such as a
+    /// thinking block. Every other provider leaves it out.
+    Opaque(Opaque),
+}
+
+/// A tool the request offers the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolDef {
+    /// The name the model calls it by.
+    pub name: String,
+    /// What it does, for the model.
+    pub description: String,
+    /// The JSON Schema of its input: an object.
+    pub input_schema: Value,
+}
+
+/// A call the model made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCall {
+    /// The provider's id for the call; its result names it.
+    pub id: String,
+    /// The tool's name.
+    pub name: String,
+    /// The input the model gave. A model that wrote no valid JSON gives
+    /// the text it wrote, as a string, so the tool can refuse it and the
+    /// model can try again.
+    pub input: Value,
+}
+
+/// The answer to a call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolResult {
+    /// The id of the call it answers.
+    pub call_id: String,
+    /// What the model reads: the tool's result, as JSON text.
+    pub content: String,
+    /// The call failed: the content says why.
+    pub is_error: bool,
+}
+
+/// A piece of a reply that only its provider reads, kept as that provider
+/// gave it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opaque {
+    /// The provider that wrote it, as its adapter names itself, such as
+    /// `anthropic`.
+    pub provider: String,
+    pub data: Value,
 }
 
 /// An image as providers take it.
@@ -122,6 +182,8 @@ pub struct ChatRequest {
     pub messages: Vec<Message>,
     /// The most tokens the reply may take.
     pub max_tokens: u32,
+    /// The tools the model may call; none for a plain chat.
+    pub tools: Vec<ToolDef>,
 }
 
 /// Why a reply ended.
@@ -130,8 +192,11 @@ pub enum Stop {
     /// The model ended its reply.
     #[default]
     End,
-    /// The reply reached `max_tokens`.
+    /// The reply reached `max_tokens`. A tool call it holds may be cut
+    /// off, so none of its calls is run.
     MaxTokens,
+    /// The model called tools and waits for their results.
+    ToolUse,
 }
 
 /// Tokens a call used, as the provider reports them (F-305).
@@ -141,11 +206,24 @@ pub struct Usage {
     pub output_tokens: u64,
 }
 
-/// How a reply ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How a reply ended, and what it said.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Reply {
     pub stop: Stop,
     pub usage: Usage,
+    /// The reply's text, tool calls and opaque pieces, in the order the
+    /// model gave them. Its text parts together are the text the sink got.
+    pub content: Vec<Part>,
+}
+
+impl Reply {
+    /// The calls the reply holds, in order.
+    pub fn calls(&self) -> impl Iterator<Item = &ToolCall> {
+        self.content.iter().filter_map(|part| match part {
+            Part::ToolCall(call) => Some(call),
+            _ => None,
+        })
+    }
 }
 
 /// Why a `chat` call failed.

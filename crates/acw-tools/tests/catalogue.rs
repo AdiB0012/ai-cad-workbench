@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use acw_tools::catalogue::{self, input_document, measure_document};
+use acw_tools::catalogue::{self, inlined_input, input_document, measure_document};
 use acw_tools::{Context, Registry};
 use serde_json::Value;
 
@@ -139,6 +139,35 @@ fn appendix_a_examples_pass_the_schema_and_the_registry() {
             "{id}"
         );
     }
+}
+
+/// A model's tool list carries each input with its definitions in place:
+/// no `$ref` is left, so the definitions hold no cycle, and the schema
+/// takes the same examples as the full document.
+#[test]
+fn a_model_gets_each_input_with_its_definitions_in_place() {
+    let appendix = appendix_a();
+    let generated = catalogue::generate(&Registry::new());
+    for tool in generated["tools"].as_array().unwrap() {
+        let id = tool["id"].as_str().unwrap();
+        let inlined = inlined_input(&generated, id).unwrap();
+        let text = inlined.to_string();
+        assert!(!text.contains("$ref"), "{id}: {text}");
+        assert!(inlined.get("$defs").is_none(), "{id}");
+        let spec = appendix["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == tool["name"])
+            .unwrap();
+        let inputs = validator(&inlined);
+        let errors: Vec<String> = inputs
+            .iter_errors(&spec["example"]["input"])
+            .map(|e| e.to_string())
+            .collect();
+        assert!(errors.is_empty(), "{id} inlined schema: {errors:?}");
+    }
+    assert_eq!(inlined_input(&generated, "no_such_tool@1"), None);
 }
 
 /// The generated schema and the Rust checks say the same about inputs at

@@ -1,5 +1,14 @@
 {
   "text": "Pong ✓",
   "stop": "end",
-  "usage": { "input_tokens": 72, "output_tokens": 31 }
+  "usage": { "input_tokens": 72, "output_tokens": 31 },
+  "content": [
+    {
+      "opaque": {
+        "provider": "anthropic",
+        "data": { "type": "thinking", "thinking": "", "signature": "EqQBCgIYAhIM1gbcDa9GJwZA2b3hGgxBdjrkzLoky3dl1pkiMOYds" }
+      }
+    },
+    { "text": "Pong ✓" }
+  ]
 }

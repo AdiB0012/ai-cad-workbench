@@ -62,6 +62,45 @@ test('a message gets a reply that streams in and stays in the conversation', asy
   expect(outside).toEqual([]);
 });
 
+test('a reply shows the tools it called, and the turn goes on with their results', async ({ page }) => {
+  const { errors, outside } = await open(page);
+  await openGearbox(page);
+  await page.evaluate(() => {
+    const core = window.__acwMockCore;
+    core?.scriptReply({
+      pieces: ['Let me look.'],
+      calls: [
+        { id: 'call-1', tool: 'get_model_summary', input: { detail: 'outline' }, state: 'ok', code: null, detail: null },
+        {
+          id: 'call-2',
+          tool: 'set_parameter',
+          input: { name: 'base_t', value: '5 mm' },
+          state: 'failed',
+          code: 'DENIED',
+          detail: 'set_parameter@1 is not a read tool; the clarify phase offers only read tools',
+        },
+      ],
+    });
+    core?.scriptReply({ pieces: ['The base is 4 mm thick.'] });
+  });
+  await box(page).fill('How thick is the base?');
+  await box(page).press('Enter');
+  await expect(messages(page)).toHaveCount(3);
+  const first = messages(page).nth(1);
+  const calls = first.getByRole('list', { name: 'Tools the assistant used' }).getByRole('listitem');
+  await expect(calls).toHaveCount(2);
+  await expect(calls.nth(0)).toHaveText(/get_model_summary\s*done/);
+  await expect(calls.nth(1)).toHaveAttribute('data-state', 'failed');
+  await expect(calls.nth(1)).toContainText('set_parameter');
+  await expect(calls.nth(1)).toContainText('failed');
+  await expect(calls.nth(1)).toContainText('the clarify phase offers only read tools');
+  await expect(messages(page).nth(2)).toHaveAttribute('data-state', 'done');
+  await expect(messages(page).nth(2)).toContainText('The base is 4 mm thick.');
+  await expect(assistant(page).getByRole('button', { name: 'Send' })).toBeVisible();
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
 test('the selection and the attached images go with the message', async ({ page }) => {
   await open(page);
   await openGearbox(page);

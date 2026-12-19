@@ -1,6 +1,7 @@
 import type {
   AppInfo,
   Applied,
+  ChatCall,
   ChatImage,
   ChatMessage,
   ConnectionView,
@@ -265,6 +266,12 @@ export interface MockReply {
   pieces: string[];
   /** Default `done`. `hang` waits until the reply is stopped. */
   end?: 'done' | 'cut_off' | 'hang' | { fail: Failure };
+  /**
+   * The tool calls the reply ends with, as the core has run them. A reply
+   * that ends `done` with calls goes on with the next scripted reply, as a
+   * turn goes on with its calls' results.
+   */
+  calls?: ChatCall[];
 }
 
 /** A file the mocked image picker returns. */
@@ -535,17 +542,35 @@ export function createMockCore(
     replying = null;
   }
 
-  /** Ends the reply `turn` with what it said. */
-  function endReply(turn: number, state: ChatMessage['state'], error: Failure | null = null): void {
+  /** A reply that streams. */
+  function streaming(id: number): ChatMessage {
+    return { id, role: 'assistant', text: '', images: [], selection: [], state: 'streaming', error: null, calls: [] };
+  }
+
+  /**
+   * Ends the reply `turn` with what it said and its calls. A reply that
+   * ended with calls goes on with the next one, as the core's turn does.
+   */
+  function endReply(
+    turn: number,
+    state: ChatMessage['state'],
+    error: Failure | null = null,
+    calls: ChatCall[] = [],
+  ): void {
     if (replying?.turn !== turn) return;
     const said = replying.said;
     dropReply();
+    const next = state === 'done' && calls.length > 0 ? chatIds++ : null;
     changeChat((chat) => ({
       ...chat,
-      turn: null,
-      messages: chat.messages.map((m) => (m.id === turn ? { ...m, text: said, state, error } : m)),
+      turn: next,
+      messages: [
+        ...chat.messages.map((m) => (m.id === turn ? { ...m, text: said, state, error, calls } : m)),
+        ...(next === null ? [] : [streaming(next)]),
+      ],
     }));
     publish();
+    if (next !== null) streamReply(next, scripts.shift() ?? { pieces: ['Done.'] });
   }
 
   function changeChat(change: (chat: Slices['chat']) => Slices['chat']): void {
@@ -575,7 +600,7 @@ export function createMockCore(
           if (typeof end === 'object') {
             endReply(turn, 'failed', end.fail);
           } else {
-            endReply(turn, end);
+            endReply(turn, end, null, script.calls);
           }
         },
         PIECE_MS * (script.pieces.length + 1),
@@ -763,17 +788,9 @@ export function createMockCore(
         selection: structuredClone(state.selection),
         state: 'done',
         error: null,
+        calls: [],
       };
-      const reply: ChatMessage = {
-        id: turn,
-        role: 'assistant',
-        text: '',
-        images: [],
-        selection: [],
-        state: 'streaming',
-        error: null,
-      };
-      state.chat = { ...state.chat, messages: [...state.chat.messages, user, reply], draft: [], turn };
+      state.chat = { ...state.chat, messages: [...state.chat.messages, user, streaming(turn)], draft: [], turn };
       const result = applied();
       streamReply(turn, scripts.shift() ?? { pieces: ['You said: ', said] });
       return result;

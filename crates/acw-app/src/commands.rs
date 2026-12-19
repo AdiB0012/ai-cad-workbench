@@ -432,9 +432,24 @@ impl Bench {
                     Err(err) => Outcome::Failed(err),
                 };
                 let text = said.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                let provider = turn.provider;
                 let ended = tauri::async_runtime::spawn_blocking(move || {
-                    bench.change(&app, move |wb, _| {
-                        wb.chat_finish(id, text, outcome);
+                    let streamer = bench.clone();
+                    let window = app.clone();
+                    bench.change(&app, move |wb, at| {
+                        // The reply's calls run while the workbench is held,
+                        // and the next reply starts before it is let go, so
+                        // no command comes between them (AD-16, F-309).
+                        if let Some(next) = wb.chat_finish(id, text, outcome, at) {
+                            streamer.stream(
+                                &window,
+                                ChatTurn {
+                                    id: next.id,
+                                    request: next.request,
+                                    provider,
+                                },
+                            );
+                        }
                         Ok(())
                     })
                 });
@@ -453,10 +468,30 @@ impl Bench {
                 task,
             });
         // A conversation has one reply at a time, so an older record is
-        // left over; its reply has ended.
+        // left over; its reply has ended. A turn's next reply replaces the
+        // record of the reply before it, whose task is ending: stopping it
+        // changes nothing.
         if let Some(before) = before {
             before.task.abort();
         }
+    }
+
+    /// Stops the reply `turn` if it streams, and answers what it said so
+    /// far. Called while the workbench is held.
+    fn take_reply(&self, turn: u64) -> String {
+        let mut reply = self.reply.lock().unwrap_or_else(PoisonError::into_inner);
+        if reply.as_ref().is_none_or(|r| r.turn != turn) {
+            return String::new();
+        }
+        let Some(streaming) = reply.take() else {
+            return String::new();
+        };
+        streaming.task.abort();
+        streaming
+            .said
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Stops the reply under way and keeps what it said (F-309).
@@ -473,9 +508,9 @@ impl Bench {
             // ends here, so the window is never left with a Stop that
             // does nothing.
             return tauri::async_runtime::spawn_blocking(move || {
-                bench.change(&app, |wb, _| {
+                bench.change(&app, |wb, at| {
                     if let Some(turn) = wb.chat_turn() {
-                        wb.chat_finish(turn, String::new(), Outcome::Stopped);
+                        wb.chat_finish(turn, String::new(), Outcome::Stopped, at);
                     }
                     Ok(())
                 })
@@ -493,8 +528,21 @@ impl Bench {
             .clone();
         let turn = streaming.turn;
         tauri::async_runtime::spawn_blocking(move || {
-            bench.change(&app, move |wb, _| {
-                wb.chat_finish(turn, text, Outcome::Stopped);
+            let streamer = bench.clone();
+            bench.change(&app, move |wb, at| {
+                match wb.chat_turn() {
+                    Some(current) if current == turn => {
+                        wb.chat_finish(turn, text, Outcome::Stopped, at);
+                    }
+                    // The reply had ended as the stop came, and the turn
+                    // went on with its calls' results: the stop ends the
+                    // turn's reply that streams now (F-309).
+                    Some(current) => {
+                        let said = streamer.take_reply(current);
+                        wb.chat_finish(current, said, Outcome::Stopped, at);
+                    }
+                    None => {}
+                }
                 Ok(())
             })
         })
@@ -742,8 +790,8 @@ pub async fn chat_send<R: Runtime>(
 ) -> Result<Applied, Failure> {
     let bench = bench.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        bench.change(&app, |wb, _| {
-            let turn = wb.chat_send(&text)?;
+        bench.change(&app, |wb, at| {
+            let turn = wb.chat_send(&text, at)?;
             // The reply's task, and the record a stop or a close looks
             // for, start while the workbench is held: a command that
             // follows the message finds them (F-309).

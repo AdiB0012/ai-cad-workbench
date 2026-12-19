@@ -4,7 +4,16 @@ Dec 19, 2026
 
 ## Document information
 
-**Version.** 0.26, draft. It implements Pflichtenheft version 0.7. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.27, draft. It implements Pflichtenheft version 0.7. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.27
+
+Version 0.27 adds tool calling to the gateway and the agent's turn loop with its first two phases (ACW-36, F-202, F-203).
+
+| Area | Change |
+| --- | --- |
+| AI agent and model gateway | Gateway: both adapters offer tools and read the model's tool calls. The Anthropic adapter keeps thinking blocks and sends them back unchanged. |
+| AI agent and model gateway | Conversation: a turn opens the staged workspace, runs each tool call through the command path in it, and goes on until the model ends, asks questions or submits a plan. A new message starts in Clarify; the answer to the questions goes to Plan. |
 
 ### Changes in version 0.26
 
@@ -663,10 +672,18 @@ The assistant panel's conversation lives in `acw-agent`, and the core owns it (F
 - Images are PNG, JPEG, GIF or WebP, which every R1 provider takes. The file's bytes decide the format, not its name. An image has 5 MB at most, the smallest limit among the R1 providers, and a message takes 4. A request carries 20 MB of images at most, newest first. An older message's images beyond that are replaced by a note that they were left out.
 - The core opens the file picker and reads the file itself, so the window never names a file for the model to get (F-810). The window sees an image's name and size, never its pixels.
 - A reply ends `done`, `cut_off` at its token limit, `stopped` by the user with what it said so far, or `failed` with the reason. A reply that failed before it said anything is left out of later requests, and the user's messages around it go as one, so the roles take turns as providers ask.
-- One reply runs at a time. A new message waits until the reply ends or is stopped.
-- The conversation belongs to the open project and lasts while it is open. A project that opens or closes starts a new one and stops a reply under way. The conversation is not saved yet; the session file in `logs/agent/` comes with the agent loop.
-- Until the agent loop brings tools (F-202, F-204), the assistant can explain and advise but cannot read or change the project, and its instructions say so.
-- An attached image is outside content for the tool gate under "Guardrails". Once tools arrive, a turn whose messages carry an image counts as one that has read outside text (NF-12).
+- One turn runs at a time. A new message waits until the turn ends or is stopped. Stop ends the turn, whichever of its replies streams.
+- The conversation belongs to the open project and lasts while it is open. A project that opens or closes starts a new one and stops a turn under way. The conversation is not saved yet; the session file in `logs/agent/` will keep it.
+- An attached image is outside content for the tool gate under "Guardrails". A turn of a conversation that carries an image counts as one that has read outside text (NF-12).
+
+The turn loop:
+
+- A turn starts with the user's message and opens the staged workspace, so hand edits wait until it ends (AD-16). Each request offers the tool list of the turn's phase.
+- The tool calls of a reply run one after another through the command path, in the workspace and under the agent's context, so the phase gate holds and each call lands in the action log (F-213). Their results go back to the model as the user's, and the next reply follows.
+- A turn ends with a reply that makes no call, with a successful `ask_questions`, which waits for the answers, or `submit_plan`, which waits for approval. It also ends when a reply is stopped, fails or is cut off, and after 20 replies (`step_limit`), until the guardrails set the limits (F-209). A turn that ends closes its workspace: Clarify and Plan stage nothing.
+- A message that follows the model's questions answers them, so its turn is in Plan; any other message starts in Clarify (F-203). Approval moves to Act with F-204.
+- A reply cut off at its token limit runs none of its calls, since their input may be cut off too. The model gets a note for each instead of a result.
+- The instructions are the same for every request. Opaque pieces, such as thinking blocks, go back only for the replies of the turn under way: within a turn the request only grows at its end, as a provider that checks a block against what came before it asks. At the next message they all stay behind.
 
 ### Context builder
 
@@ -674,10 +691,11 @@ The model never sees raw geometry (F-307). Each call carries the tool rules, a c
 
 ### Gateway
 
-- One trait for all providers: a streaming `chat` call with messages, tools, images and usage, plus a `capabilities` call. The call sends each piece of the reply's text to a sink as it arrives, and ends with why the reply stopped and the tokens it used. Dropping its future cancels the reply and stops the provider's stream at once (F-309). A failure is `model_setup` (the adapter cannot send, such as without a key), `model_unreachable` (no connection, or nothing from the provider for 5 minutes), `model_refused` (the provider's error, with its status) or `model_garbled` (an answer that cannot be read). Tools join the call with the agent loop (F-202), and `capabilities` with capability detection (F-302).
+- One trait for all providers: a streaming `chat` call with messages, tools, images and usage, plus a `capabilities` call. The call sends each piece of the reply's text to a sink as it arrives, and ends with why the reply stopped and the tokens it used. Dropping its future cancels the reply and stops the provider's stream at once (F-309). A failure is `model_setup` (the adapter cannot send, such as without a key), `model_unreachable` (no connection, or nothing from the provider for 5 minutes), `model_refused` (the provider's error, with its status) or `model_garbled` (an answer that cannot be read). `capabilities` comes with capability detection (F-302).
+- Tools (F-202): a request offers each tool by its name, without the version, its summary and its input schema with the definitions written in place, since some providers do not follow `$ref`. A reply keeps its text, tool calls and opaque pieces in order, and stops with `tool_use` when it waits for its calls' results. A tool result goes back with the id of its call, marked when it failed. An opaque piece is the provider's own, such as a thinking block: it goes back unchanged to the provider that made it, and stays behind for any other.
 - R1 adapters: Anthropic Messages API, and one OpenAI-compatible adapter for OpenAI, OpenRouter, Ollama, LM Studio, llama.cpp server and vLLM (F-300). Both are thin code over `acw-net`, with no provider SDK (AD-07, AD-08).
-- The Anthropic adapter sends `POST /v1/messages` with `anthropic-version: 2026-10-21` and reads the stream of server-sent events. It sends no sampling or thinking settings: that version refuses the first, and the model chooses the second. It keeps no thinking blocks, so the conversation it sends back is text and images. A `refusal` stop is `model_refused` with the category the API gives.
-- The OpenAI-compatible adapter sends `POST {base_url}/chat/completions` with `stream: true` and asks for the usage at the end. It sends `max_completion_tokens` to api.openai.com and `max_tokens` to other servers, which may not know the newer name. Text goes as a plain string, images as data URLs. A stream that ends after its finish reason without `[DONE]` still counts, since some servers end it so. A `content_filter` finish is `model_refused`. A provider's error message is read from where OpenAI, OpenRouter, Ollama, LM Studio and vLLM put it.
+- The Anthropic adapter sends `POST /v1/messages` with `anthropic-version: 2026-10-21` and reads the stream of server-sent events. It sends no sampling or thinking settings: that version refuses the first, and the model chooses the second. Thinking blocks, redacted ones included, come back as opaque pieces with their signatures, and go back unchanged. Tool results go first in their user message, and a tool's input that is not JSON is `model_garbled`. A `refusal` stop is `model_refused` with the category the API gives.
+- The OpenAI-compatible adapter sends `POST {base_url}/chat/completions` with `stream: true` and asks for the usage at the end. It sends `max_completion_tokens` to api.openai.com and `max_tokens` to other servers, which may not know the newer name. Text goes as a plain string, images as data URLs. Tool calls go as `tool_calls` with their arguments as a string, and results as `tool` messages. Arguments that are not JSON reach the core as text, and the registry refuses them. A stream that ends after its finish reason without `[DONE]` still counts, since some servers end it so. A `content_filter` finish is `model_refused`. A provider's error message is read from where OpenAI, OpenRouter, Ollama, LM Studio and vLLM put it.
 - Both adapters read the key from the keychain at the moment of use (F-306). A failure before anything is sent, such as no key for Anthropic or an address that is not http or https, is `model_setup`. A provider's message is cut to 500 characters, and a key it quotes is replaced, before it reaches the window, whether it comes as an error answer or inside the stream (NF-13). A line or an event of a stream over 4 MiB is `model_garbled`. An adapter waits 5 minutes at most for the answer and for each new piece of it: long enough for a local server to load a large model, or a cloud model to think; the stop button ends the wait at once (F-309).
 - The user picks the adapter and the model in Settings, AI providers. `claude-opus-5-5` is the default for Anthropic, and `http://localhost:11434/v1`, Ollama on this computer, for the OpenAI-compatible adapter. The choice is kept in `settings.json`. Switching keeps the conversation, so it goes on with the new model (UC-08); a reply under way ends on the model it started on.
 - Capability detection probes each model and caches the result in the library database; every value can be overridden by hand (F-302).

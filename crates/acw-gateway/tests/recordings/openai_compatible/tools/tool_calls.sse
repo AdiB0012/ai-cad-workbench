@@ -1,0 +1,19 @@
+: Written from OpenAI's documented chat completions stream with tool calls: the
+: id and name come once, the arguments in pieces. The ids are made up.
+
+data: {"id":"chatcmpl-made-up-1","object":"chat.completion.chunk","created":1766170000,"model":"qwen2.5:0.5b","choices":[{"index":0,"delta":{"role":"assistant","content":"Let me check."},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-made-up-1","object":"chat.completion.chunk","created":1766170000,"model":"qwen2.5:0.5b","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_madeup0001","type":"function","function":{"name":"measure","arguments":""}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-made-up-1","object":"chat.completion.chunk","created":1766170000,"model":"qwen2.5:0.5b","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"part\":"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-made-up-1","object":"chat.completion.chunk","created":1766170000,"model":"qwen2.5:0.5b","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":" \"plate\"}"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-made-up-1","object":"chat.completion.chunk","created":1766170000,"model":"qwen2.5:0.5b","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_madeup0002","type":"function","function":{"name":"get_model_summary","arguments":""}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-made-up-1","object":"chat.completion.chunk","created":1766170000,"model":"qwen2.5:0.5b","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: {"id":"chatcmpl-made-up-1","object":"chat.completion.chunk","created":1766170000,"model":"qwen2.5:0.5b","choices":[],"usage":{"prompt_tokens":310,"completion_tokens":41,"total_tokens":351}}
+
+data: [DONE]
+
