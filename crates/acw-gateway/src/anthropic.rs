@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use crate::http::{self, Flow, Keys};
 use crate::{
     Chat, ChatRequest, GatewayError, Opaque, Part, Provider, Reply, Role, Sink, Stop, ToolCall,
-    Usage,
+    ToolDef, Usage,
 };
 
 /// The provider's name, as the keychain files its key and the connection
@@ -37,6 +37,41 @@ pub const BASE_URL: &str = "https://api.anthropic.com";
 
 /// The API version every request names.
 pub const API_VERSION: &str = "2026-10-21";
+
+/// The keywords the API refuses at the top of a tool's `input_schema`.
+const TOP_LEVEL_REFUSED: [&str; 3] = ["allOf", "anyOf", "oneOf"];
+
+/// A tool as the API takes it. The API refuses `allOf`, `anyOf` and
+/// `oneOf` at the top of an input schema, so they move out of the schema
+/// and into the description, as JSON, where the model still reads the
+/// rule. Every other part of the schema goes as it is. The core checks
+/// each input against the full schema before it runs a tool, so nothing
+/// the schema forbids gets through.
+pub fn tool_json(tool: &ToolDef) -> Value {
+    let mut schema = tool.input_schema.clone();
+    let mut moved = serde_json::Map::new();
+    if let Some(top) = schema.as_object_mut() {
+        for keyword in TOP_LEVEL_REFUSED {
+            if let Some(rule) = top.remove(keyword) {
+                moved.insert(keyword.to_string(), rule);
+            }
+        }
+    }
+    let description = if moved.is_empty() {
+        tool.description.clone()
+    } else {
+        format!(
+            "{}\n\nThe input must also follow these JSON Schema rules: {}",
+            tool.description,
+            Value::Object(moved)
+        )
+    };
+    json!({
+        "name": tool.name,
+        "description": description,
+        "input_schema": schema,
+    })
+}
 
 /// The model the settings start with.
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
@@ -119,17 +154,7 @@ impl Anthropic {
             body["system"] = json!(request.system);
         }
         if !request.tools.is_empty() {
-            let tools: Vec<Value> = request
-                .tools
-                .iter()
-                .map(|tool| {
-                    json!({
-                        "name": tool.name,
-                        "description": tool.description,
-                        "input_schema": tool.input_schema,
-                    })
-                })
-                .collect();
+            let tools: Vec<Value> = request.tools.iter().map(tool_json).collect();
             body["tools"] = json!(tools);
         }
         body
@@ -473,6 +498,51 @@ mod tests {
 
     use super::*;
     use crate::Message;
+
+    #[test]
+    fn a_top_level_schema_rule_moves_into_the_description() {
+        let rule = json!([{ "required": ["linear"] }, { "required": ["polar"] }]);
+        let tool = ToolDef {
+            name: "add_pattern".into(),
+            description: "Patterns features.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": { "linear": { "type": "object" }, "polar": { "type": "object" } },
+                "required": ["features"],
+                "oneOf": rule,
+                "allOf": [{ "if": {}, "then": {} }],
+            }),
+        };
+        let sent = tool_json(&tool);
+        for keyword in TOP_LEVEL_REFUSED {
+            assert!(
+                sent["input_schema"].get(keyword).is_none(),
+                "{keyword} stayed"
+            );
+        }
+        assert_eq!(sent["input_schema"]["required"], json!(["features"]));
+        assert_eq!(
+            sent["input_schema"]["properties"],
+            tool.input_schema["properties"]
+        );
+        let description = sent["description"].as_str().unwrap();
+        assert!(description.starts_with("Patterns features.\n\n"));
+        assert!(description.contains(&json!({ "oneOf": rule }).to_string()[1..30]));
+        assert!(description.contains("\"allOf\""));
+    }
+
+    #[test]
+    fn a_tool_without_such_a_rule_goes_as_it_is() {
+        let tool = ToolDef {
+            name: "measure".into(),
+            description: "Measures.".into(),
+            input_schema: json!({ "type": "object", "properties": { "a": { "oneOf": [] } } }),
+        };
+        assert_eq!(
+            tool_json(&tool),
+            json!({ "name": "measure", "description": "Measures.", "input_schema": tool.input_schema })
+        );
+    }
 
     #[test]
     fn a_request_without_instructions_or_text_leaves_them_out() {

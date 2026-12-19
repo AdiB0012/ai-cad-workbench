@@ -90,6 +90,36 @@ mod tests {
         }
     }
 
+    /// The Anthropic API refuses a request whose tool has `allOf`, `anyOf`
+    /// or `oneOf` at the top of its input schema. `add_hole` and
+    /// `add_pattern` have one, so every phase's tools are checked in the
+    /// form the adapter sends.
+    #[test]
+    fn every_tool_goes_to_anthropic_in_a_form_it_takes() {
+        let mut moved = Vec::new();
+        for phase in [Phase::Clarify, Phase::Plan, Phase::Act] {
+            for tool in offered(phase) {
+                let sent = acw_gateway::anthropic::tool_json(&tool);
+                let schema = &sent["input_schema"];
+                assert_eq!(schema["type"], "object", "{}", tool.name);
+                for keyword in ["allOf", "anyOf", "oneOf"] {
+                    assert!(
+                        schema.get(keyword).is_none(),
+                        "{} keeps {keyword}",
+                        tool.name
+                    );
+                    if tool.input_schema.get(keyword).is_some() {
+                        moved.push(tool.name.clone());
+                        assert!(sent["description"].as_str().unwrap().contains(keyword));
+                    }
+                }
+            }
+        }
+        // The two tools the owner's run on 2026-12-19 tripped over.
+        assert!(moved.contains(&"add_hole".to_string()), "{moved:?}");
+        assert!(moved.contains(&"add_pattern".to_string()), "{moved:?}");
+    }
+
     #[test]
     fn each_tool_comes_with_its_summary_and_a_schema_of_its_own() {
         for tool in offered(Phase::Clarify) {

@@ -223,3 +223,45 @@ fn anthropic_asks_first_and_plans_from_the_defaults_live() {
     assert_eq!(planned["waiting"], "approval");
     assert_eq!(planned["plans"].as_array().map(Vec::len), Some(1));
 }
+
+/// ACW-37: the Anthropic API refuses a request whose tool has `allOf`,
+/// `anyOf` or `oneOf` at the top of its input schema. Act offers such tools
+/// (`add_hole`, `add_pattern`), and the check above stops at the plan, so
+/// this one sends Act's whole tool list once.
+#[test]
+#[ignore = "talks to the real model: needs ACW_LIVE_ANTHROPIC_KEY and spends money"]
+fn anthropic_takes_every_act_tool_live() {
+    use acw_gateway::{Anthropic, ChatRequest, Keys, Message, Part, Provider, Role};
+    use acw_net::{Net, Secret};
+
+    let key = var("ACW_LIVE_ANTHROPIC_KEY").expect("set ACW_LIVE_ANTHROPIC_KEY for the live check");
+    let model = var("ACW_LIVE_ANTHROPIC_MODEL").unwrap_or_else(|| anthropic::DEFAULT_MODEL.into());
+    let keychain = Keychain::with_store(Arc::new(MemoryStore::default()));
+    keychain
+        .save(anthropic::PROVIDER, &Secret::new(&key).unwrap())
+        .unwrap();
+    let net = Arc::new(Net::new(false, || "2026-12-19T00:00:00Z".to_string()).unwrap());
+    let adapter = Anthropic::new(net, Keys::new(keychain, anthropic::PROVIDER), &model);
+    let tools = acw_agent::offered(acw_agent::Phase::Act);
+    assert!(tools.iter().any(|t| t.name == "add_hole"));
+    let request = ChatRequest {
+        system: String::new(),
+        messages: vec![Message {
+            role: Role::User,
+            parts: vec![Part::Text(
+                "Reply with the single word ok. Call no tool.".into(),
+            )],
+        }],
+        max_tokens: 1024,
+        tools,
+    };
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut said = String::new();
+    let mut sink = |piece: &str| said.push_str(piece);
+    let reply = runtime.block_on(adapter.chat(&request, &mut sink));
+    println!("{model}: {said:?} {reply:?}");
+    reply.unwrap_or_else(|err| panic!("Act's tools were refused: {err}"));
+}
