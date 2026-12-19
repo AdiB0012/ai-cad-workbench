@@ -11,7 +11,7 @@ const EMPTY: Slices = {
   recovery: null,
   meshes: [],
   selection: [],
-  chat: { model: null, messages: [], draft: [], turn: null },
+  chat: { model: null, messages: [], draft: [], turn: null, questions: null },
   privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
   keys: { providers: [], error: null },
   models: defaultModels(),
@@ -267,8 +267,9 @@ describe('core state', () => {
       state: 'streaming' as const,
       error: null,
       calls: [],
+      answers: [],
     };
-    state.apply({ base: 0, revision: 1, set: { chat: { model: 'm', messages: [reply], draft: [], turn: 7 } } });
+    state.apply({ base: 0, revision: 1, set: { chat: { model: 'm', messages: [reply], draft: [], turn: 7, questions: null } } });
     state.piece({ turn: 7, seq: 0, text: 'plate ' });
     state.piece({ turn: 7, seq: 1, text: 'is 4 mm.' });
     expect(state.textOf(state.chat.messages[0]!)).toBe('The plate is 4 mm.');
@@ -279,7 +280,7 @@ describe('core state', () => {
     state.piece({ turn: 7, seq: 3, text: ' Later.' });
     expect(state.textOf(state.chat.messages[0]!)).toBe('The ');
     const ended = { ...reply, text: 'The plate is 4 mm. Done. Later.', state: 'done' as const };
-    state.apply({ base: 1, revision: 2, set: { chat: { model: 'm', messages: [ended], draft: [], turn: null } } });
+    state.apply({ base: 1, revision: 2, set: { chat: { model: 'm', messages: [ended], draft: [], turn: null, questions: null } } });
     expect(state.textOf(state.chat.messages[0]!)).toBe('The plate is 4 mm. Done. Later.');
     // The next reply starts afresh with its first piece; one that starts
     // late waits for its end.

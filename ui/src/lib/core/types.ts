@@ -277,6 +277,31 @@ export interface ChatMessage {
   error: Failure | null;
   /** A reply's tool calls, in order. */
   calls: ChatCall[];
+  /** The user's answers to the assistant's questions (F-203). */
+  answers: ChatAnswer[];
+}
+
+/** A question the assistant asked, with the answer it proposes (F-203). */
+export interface ChatQuestion {
+  question: string;
+  default: string;
+  /** Answers to pick from; empty when the assistant named none. */
+  options: string[];
+}
+
+/** The questions a reply asked, while they wait for the user's answers. */
+export interface ChatQuestions {
+  /** The reply that asked them. */
+  reply: number;
+  items: ChatQuestion[];
+}
+
+/** The user's answer to one question. */
+export interface ChatAnswer {
+  question: string;
+  answer: string;
+  /** The user took the assistant's default. */
+  default: boolean;
 }
 
 /** The conversation slice. */
@@ -288,6 +313,8 @@ export interface ChatView {
   draft: ChatImage[];
   /** The reply under way: its message's id. */
   turn: number | null;
+  /** The assistant's questions, while they wait for answers (F-203). */
+  questions: ChatQuestions | null;
 }
 
 /** `agent:stream`: one piece of a reply. `seq` counts the turn's pieces from 0. */
@@ -387,6 +414,8 @@ export interface Commands {
   read_call: { args: { tool: string; input: unknown }; result: EditResult };
   /** Sends a message with the attached images and the selection (F-200); the reply streams as `agent:stream`. */
   chat_send: { args: { text: string }; result: Applied };
+  /** Answers the assistant's questions, one each in order; `null` takes the default. The turn plans from them (F-203). */
+  chat_answer: { args: { answers: (string | null)[] }; result: Applied };
   /** Stops the reply under way; what it said stays (F-309). */
   chat_stop: { args: NoArgs; result: Applied };
   /** The core's own file picker for an image; `images` names its file filter. Nothing changes when the user cancels. */
@@ -417,6 +446,7 @@ export type ChangeCommand =
   | 'selection_set'
   | 'selection_clear'
   | 'chat_send'
+  | 'chat_answer'
   | 'chat_stop'
   | 'chat_attach_image'
   | 'chat_detach_image'

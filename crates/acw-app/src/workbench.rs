@@ -1016,6 +1016,34 @@ impl Workbench {
     /// ends (AD-16). Answers the reply to stream; [`Workbench::chat_finish`]
     /// ends it.
     pub fn chat_send(&mut self, text: &str, at: &str) -> Result<ChatTurn, Failure> {
+        // The message's own images count as outside text from its turn on
+        // (NF-12).
+        let images = !self.chat.draft().is_empty();
+        self.chat_start(at, images, |chat, selection| chat.send(text, selection))
+    }
+
+    /// Answers the model's questions, one answer each, with the current
+    /// selection; an answer left out takes the question's default. The
+    /// turn plans from them (F-203) and runs like a message's.
+    pub fn chat_answer(
+        &mut self,
+        answers: &[Option<String>],
+        at: &str,
+    ) -> Result<ChatTurn, Failure> {
+        self.chat_start(at, false, |chat, selection| chat.answer(answers, selection))
+    }
+
+    /// Starts a turn with the user's message that `start` adds, in the
+    /// staged workspace. `images` says whether the message carries images.
+    fn chat_start(
+        &mut self,
+        at: &str,
+        images: bool,
+        start: impl FnOnce(
+            &mut Conversation,
+            Vec<acw_agent::Selected>,
+        ) -> Result<(u64, ChatRequest), AgentError>,
+    ) -> Result<ChatTurn, Failure> {
         self.open_mut()?;
         let provider = self
             .provider
@@ -1029,14 +1057,12 @@ impl Workbench {
             return Err(Failure::new("no_project", "no project is open"));
         };
         let Open { path, log, .. } = &mut **open;
-        // The message's own images count as outside text from its turn on
-        // (NF-12).
         let mut ctx = self.chat.context();
-        ctx.read_outside_text |= !self.chat.draft().is_empty();
+        ctx.read_outside_text |= images;
         let revision = path.transactions().revision();
         path.begin(&ctx, revision, at, log)
             .map_err(|err| Failure::new("refused", err.to_string()))?;
-        match self.chat.send(text, selection) {
+        match start(&mut self.chat, selection) {
             Ok((id, request)) => Ok(ChatTurn {
                 id,
                 request,

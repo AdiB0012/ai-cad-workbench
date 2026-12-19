@@ -140,6 +140,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::selection_set,
             commands::selection_clear,
             commands::chat_send,
+            commands::chat_answer,
             commands::chat_stop,
             commands::chat_attach_image,
             commands::chat_detach_image,
