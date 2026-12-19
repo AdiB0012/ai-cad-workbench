@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use acw_core::transaction::NoJournal;
-use acw_core::{Author, ChangeSet, ProjectState, Transactions};
+use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
 use acw_tools::{
     Actor, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Event, Geometry, MemoryLog,
     Phase, Registry, ReplayPolicy, Request, Sinks, ToolError, Unchecked,
@@ -95,6 +95,24 @@ impl Geometry for Kernel {
     }
 }
 
+/// `change` with a record for each intent id in `ids`: every feature keeps
+/// the record of why it exists (F-207; Appendix B, section 6, rule 6).
+fn with_records(mut change: ChangeSet, ids: &[&str]) -> ChangeSet {
+    for id in ids {
+        change = change.add_intent(
+            id,
+            Intent {
+                part: Some("plate".into()),
+                feature: None,
+                text: format!("Why {id}"),
+                author: Author::User,
+                at: "2026-12-19T00:00:00Z".into(),
+            },
+        );
+    }
+    change
+}
+
 /// A plate of thickness `t`, and a lid on its top face.
 fn plate() -> Value {
     json!({
@@ -121,11 +139,12 @@ fn project(geometry: Box<dyn Geometry + Send>) -> CommandPath {
 fn with(graph: Value, geometry: Box<dyn Geometry + Send>) -> CommandPath {
     let mut state = ProjectState::new();
     state
-        .apply(
-            &ChangeSet::default()
+        .apply(&with_records(
+            ChangeSet::default()
                 .set_parameter("t", "4 mm")
                 .set_part("plate", graph),
-        )
+            &["i-1", "i-2", "i-3"],
+        ))
         .unwrap();
     CommandPath::new(
         Registry::new(),
