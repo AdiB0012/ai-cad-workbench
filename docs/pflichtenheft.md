@@ -25,10 +25,10 @@ Version 0.7 records the owner's decision to add a right-click menu, usable by ha
 
 | Area | Change |
 | --- | --- |
-| Objectives | Editing by hand next to the chat includes adding features from the right-click menu. |
-| Modeling | F-120: a right-click on a face, an edge, a feature or a part opens a menu of the actions that apply to it. Features can be added by hand from it. Each entry that changes the model is a registry tool the AI can call too (F-902). Must, R1. |
+| Objectives | Editing by hand next to the chat includes the right-click menu: adding, editing, suppressing and deleting features. |
+| Modeling | F-120: a right-click on a face, an edge, a feature or a part opens a menu of the actions that apply to it. Features can be added, edited, suppressed and deleted by hand from it. Each entry that changes the model is a registry tool the AI can call too (F-902). Must, R1. |
 | User interface | Section 7 gains the right-click menu as key interaction 9. |
-| Acceptance | AC-23: features made from the menu match the same tool called by the AI. |
+| Acceptance | AC-23: features made from the menu match the same tool called by the AI, and the menu offers no tool a model may not call. |
 | Effort | The app has 116 functional requirements, 46 of them in R1. The effort estimate stays as it is until it is redone at the R1 gate. |
 
 ### Changes in version 0.6
@@ -91,7 +91,7 @@ The product's core rule: **the AI decides what to build, and deterministic tools
 
 - Design single parts and assemblies from natural language through typed, validated tools.
 - Keep every result parametric and editable: feature history, named parameters, undo.
-- Edit by hand next to the chat: change parameters, add features from a right-click menu, select a face and say "this face", accept or reject each AI change.
+- Edit by hand next to the chat: change parameters, add, edit, suppress and delete features from a right-click menu, select a face and say "this face", accept or reject each AI change.
 - Design around real components: pick motors, wheels, electronics and fasteners, then build the parts around them.
 - Join parts through a shared skeleton and named interfaces, so mating faces stay aligned when a parameter changes.
 - Take drivetrain and layout numbers from tools: gear mesh distance, wheelbase, track width, ride height.
@@ -253,7 +253,7 @@ The app has 116 functional requirements in nine areas. Each table gives every re
 | F-117 | Project skeleton: one shared layout of named planes, axes and points, such as the axle lines, the centre plane and the ride height, driven by project parameters. Parts and components are placed against the skeleton. | Must | R2 |
 | F-118 | Interfaces between parts: a mating interface (outline, hole pattern, joint kind, fit) is defined once and applied to both parts, so the two sides cannot drift apart. | Must | R2 |
 | F-119 | Cross-part references: a feature may point at a skeleton element, an interface or a component's mounting interface by name, never at another part's raw faces. Before a change is applied, the app lists the parts it affects. | Must | R2 |
-| F-120 | Right-click menu: a right-click on a face, an edge, a feature or a part lists the actions that apply to it, such as fillet, chamfer, hole, shell, edit, suppress, delete, measure, and "Ask the AI" with the selection attached (F-110). A tool that adds a feature asks for its values in a short form, with the selection filled in. Each entry that changes the model is a registry tool the AI can call too, so a change made from the menu can also be asked for in chat (F-201, F-902). | Must | R1 |
+| F-120 | Right-click menu: a right-click on a face, an edge, a feature or a part lists the actions that apply to it. Examples are fillet, chamfer, hole, shell, edit, suppress, delete and measure, and "Ask the AI" with the selection attached (F-110). A tool that adds a feature asks for its values in a short form, with the selection filled in. Each entry that changes the model is a registry tool the AI can call too. A change made from the menu can also be asked for in chat (F-201, F-902). | Must | R1 |
 
 ### 4.2 AI agent and tools
 
@@ -748,7 +748,7 @@ A release is accepted when all its criteria below pass. The agent evaluation sui
 | AC-20 | R2 | A new session on the reference project opens with the project plan. Every part shows its true status, and the reprint list is correct after an edit. |
 | AC-21 | R2 | A pinion and a spur gear placed with the gear mesh tool run freely on the first print. |
 | AC-22 | R3 | A sliced job reaches the P1 directly in Developer Mode. No print starts without the user's click. |
-| AC-23 | R1 | A fillet, a chamfer and a hole made from the right-click menu give the same feature and the same measurements as the same tool called by the AI. Each lands in the action log and is one undo step. |
+| AC-23 | R1 | A fillet and a chamfer on edges whose two faces have names of their own, and an M3 heat-insert hole at a typed position, are made once from the right-click menu and once by the AI. Each pair calls the same tool with the same input, apart from the feature's id and reason. The rebuilt features and their measurements are equal. AC-05 covers the action log and the undo step. The menu offers no tool that a model may not call. |
 
 ## 11. Assumptions, risks and open decisions
 
