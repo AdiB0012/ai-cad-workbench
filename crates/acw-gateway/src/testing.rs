@@ -11,12 +11,15 @@ use std::task::{Context, Poll};
 use serde_json::Value;
 
 use crate::{
-    Chat, ChatRequest, GatewayError, Opaque, Part, Provider, Reply, Sink, Stop, ToolCall, Usage,
+    Chat, ChatRequest, Detect, Detection, GatewayError, Opaque, Part, Piece, Provider, Reply, Sink,
+    Stop, ToolCall, Usage,
 };
 
 /// One scripted reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Script {
+    /// The model thinks first: the sink hears so before the text.
+    pub thinks: bool,
     /// The pieces of text, sent in order.
     pub pieces: Vec<String>,
     /// Opaque pieces, before the text in the reply's content.
@@ -40,6 +43,7 @@ impl Script {
     /// A reply of `pieces` that ends normally.
     pub fn reply(pieces: &[&str]) -> Self {
         Self {
+            thinks: false,
             pieces: pieces.iter().map(|p| (*p).to_string()).collect(),
             opaque: Vec::new(),
             calls: Vec::new(),
@@ -50,8 +54,18 @@ impl Script {
                     output_tokens: pieces.len() as u64,
                 },
                 content: Vec::new(),
+                thought: false,
             }),
         }
+    }
+
+    /// The same reply, from a model that thinks before its text.
+    pub fn thinking(mut self) -> Self {
+        self.thinks = true;
+        if let End::Reply(reply) = &mut self.end {
+            reply.thought = true;
+        }
+        self
     }
 
     /// The same reply, calling `name` with `input` after its text; it ends
@@ -119,6 +133,8 @@ impl Script {
 #[derive(Debug)]
 pub struct Scripted {
     model: String,
+    /// What its `capabilities` call answers.
+    detection: Result<Detection, GatewayError>,
     scripts: Mutex<VecDeque<Script>>,
     requests: Mutex<Vec<ChatRequest>>,
     /// The calls whose future has not been dropped yet.
@@ -138,10 +154,18 @@ impl Scripted {
     pub fn new(model: &str, scripts: impl IntoIterator<Item = Script>) -> Self {
         Self {
             model: model.to_string(),
+            detection: Ok(Detection::default()),
             scripts: Mutex::new(scripts.into_iter().collect()),
             requests: Mutex::new(Vec::new()),
             live: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// The same provider, answering `detection` when asked what its model
+    /// can do.
+    pub fn detecting(mut self, detection: Result<Detection, GatewayError>) -> Self {
+        self.detection = detection;
+        self
     }
 
     /// How many calls are still running: a cancelled call stops counting
@@ -191,8 +215,12 @@ impl Provider for Scripted {
                     "the script has no reply left".into(),
                 ));
             };
+            if script.thinks {
+                sink(Piece::Thinking);
+                Yield(false).await;
+            }
             for piece in &script.pieces {
-                sink(piece);
+                sink(Piece::Text(piece));
                 // Each piece arrives on its own, as from a stream.
                 Yield(false).await;
             }
@@ -203,6 +231,11 @@ impl Provider for Scripted {
                 End::Hang => std::future::pending().await,
             }
         })
+    }
+
+    fn capabilities(&self) -> Detect<'_> {
+        let detection = self.detection.clone();
+        Box::pin(async move { detection })
     }
 }
 
@@ -251,20 +284,20 @@ mod tests {
             ],
         );
         let mut text = String::new();
-        let mut sink = |piece: &str| text.push_str(piece);
+        let mut sink = |piece: Piece| text.push_str(piece.text());
         let reply = model.chat(&request("one"), &mut sink).await.unwrap();
         assert_eq!(reply.stop, Stop::End);
         assert_eq!(text, "Hello");
         assert_eq!(reply.content, vec![Part::Text("Hello".into())]);
 
         let mut text = String::new();
-        let mut sink = |piece: &str| text.push_str(piece);
+        let mut sink = |piece: Piece| text.push_str(piece.text());
         let failed = model.chat(&request("two"), &mut sink).await;
         assert_eq!(failed, Err(GatewayError::Network("cut".into())));
         assert_eq!(text, "Par");
 
         // With no script left, the call fails instead of waiting.
-        let mut sink = |_: &str| {};
+        let mut sink = |_: Piece| {};
         assert!(model.chat(&request("three"), &mut sink).await.is_err());
         let asked: Vec<_> = model.requests().into_iter().map(|r| r.messages).collect();
         assert_eq!(asked.len(), 3);
@@ -281,7 +314,7 @@ mod tests {
                 .calling("get_model_summary", serde_json::json!({}))
                 .calling("measure", serde_json::json!({ "part": "plate" }))],
         );
-        let mut sink = |_: &str| {};
+        let mut sink = |_: Piece| {};
         let reply = model.chat(&request("q"), &mut sink).await.unwrap();
         assert_eq!(reply.stop, Stop::ToolUse);
         let ids: Vec<&str> = reply.calls().map(|c| c.id.as_str()).collect();
@@ -294,7 +327,7 @@ mod tests {
     async fn a_hanging_reply_ends_only_when_it_is_dropped() {
         let model = Scripted::new("scripted", [Script::hang(&["Thinking"])]);
         let mut text = String::new();
-        let mut sink = |piece: &str| text.push_str(piece);
+        let mut sink = |piece: Piece| text.push_str(piece.text());
         let waited = tokio::time::timeout(
             Duration::from_millis(50),
             model.chat(&request("q"), &mut sink),
@@ -304,5 +337,25 @@ mod tests {
         assert_eq!(text, "Thinking");
         // The timeout dropped the call.
         assert_eq!(model.live(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_thinking_script_says_so_first_and_answers_its_detection() {
+        let model = Scripted::new("scripted", [Script::reply(&["Hi"]).thinking()]).detecting(Ok(
+            Detection {
+                found: crate::Capabilities {
+                    images: Some(false),
+                    ..crate::Capabilities::default()
+                },
+                source: None,
+            },
+        ));
+        let mut pieces = Vec::new();
+        let mut sink = |piece: Piece| pieces.push(piece.text().to_string());
+        let reply = model.chat(&request("q"), &mut sink).await.unwrap();
+        assert!(reply.thought);
+        assert_eq!(pieces, ["", "Hi"]);
+        let detected = model.capabilities().await.unwrap();
+        assert_eq!(detected.found.images, Some(false));
     }
 }

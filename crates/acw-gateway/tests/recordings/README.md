@@ -13,7 +13,9 @@ every commit (docs/architecture.md, "Tests"). One folder per adapter.
   `text` it streamed, then the `stop` and `usage` of a reply, or the `error`
   with its `code` and whole `detail`. A `content` list, where given, is the
   reply's parts in order: `text`, `tool_call` and `opaque` (a thinking block
-  the adapter sends back unchanged).
+  the adapter sends back unchanged). `thought`, where given, says whether
+  the model reasoned before or between its text (F-302); the adapter must
+  also have told the sink so.
 - `tools/` holds the cases of a tool loop, with their own `request.json`:
   the conversation of `common::tool_conversation`, with a tool offered, an
   earlier reply that called it, and the results.

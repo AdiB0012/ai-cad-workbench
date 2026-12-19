@@ -17,6 +17,17 @@
 //! The API key is optional, since local servers take none. It goes only
 //! over HTTPS, or to this computer: never in clear text across the
 //! network (F-306).
+//!
+//! A thinking model streams its reasoning apart from the text, as
+//! `reasoning` (Ollama, OpenRouter) or `reasoning_content` (llama.cpp
+//! server, vLLM). The reasoning is not the reply's text: the window only
+//! hears that the model thinks.
+//!
+//! What a model can do is asked of the server (F-302): first its entry in
+//! the server's list of models, which OpenRouter, vLLM and llama.cpp
+//! server fill in, then what Ollama, LM Studio or llama.cpp server say of
+//! it on their own endpoints. A server that does not stream can be told
+//! so: the request then asks for the whole answer at once.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -27,10 +38,11 @@ use base64::Engine;
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
+use crate::capabilities::{self, Capabilities, Detection, Source};
 use crate::http::{self, Flow, Keys};
 use crate::{
-    Chat, ChatRequest, GatewayError, Message, Part, Provider, Reply, Role, Sink, Stop, ToolCall,
-    Usage,
+    Chat, ChatRequest, Detect, GatewayError, Message, Part, Piece, Provider, Reply, Role, Sink,
+    Stop, ToolCall, Usage,
 };
 
 /// The provider's name, as the keychain files its key and the connection
@@ -54,7 +66,8 @@ pub struct ModelList {
     pub total: usize,
 }
 
-/// How long a server may take to list its models.
+/// How long a server may take to list its models, or to say what one can
+/// do.
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// OpenAI's own API, which names the token limit `max_completion_tokens`
@@ -70,6 +83,8 @@ pub struct OpenAiCompatible {
     base_url: String,
     model: String,
     wait: Duration,
+    /// Whether the request asks for a stream, or for the whole answer.
+    streaming: bool,
 }
 
 impl OpenAiCompatible {
@@ -82,7 +97,15 @@ impl OpenAiCompatible {
             base_url: base_url.trim_end_matches('/').to_string(),
             model: model.to_string(),
             wait: http::IDLE_TIMEOUT,
+            streaming: true,
         }
+    }
+
+    /// Asks for the reply as a stream, or, for a server that cannot
+    /// stream, as one answer (F-302).
+    pub fn streaming(mut self, streaming: bool) -> Self {
+        self.streaming = streaming;
+        self
     }
 
     /// Waits at most `wait` for the answer and for each new piece of it,
@@ -131,9 +154,11 @@ impl OpenAiCompatible {
         let mut body = json!({
             "model": self.model,
             "messages": messages,
-            "stream": true,
-            "stream_options": { "include_usage": true },
+            "stream": self.streaming,
         });
+        if self.streaming {
+            body["stream_options"] = json!({ "include_usage": true });
+        }
         body[limit] = json!(request.max_tokens);
         if !request.tools.is_empty() {
             let tools: Vec<Value> = request
@@ -207,6 +232,116 @@ impl OpenAiCompatible {
         Ok(ModelList { names, total })
     }
 
+    /// What the model can do, as the server says (F-302). The server's
+    /// list of models goes first; while it leaves image input, tool
+    /// calling or the context window open, Ollama's, LM Studio's and
+    /// llama.cpp server's own endpoints are asked in turn, under the
+    /// address without its `/v1`, until one answers. A server that cannot
+    /// be reached is a failure; one that says nothing has nothing
+    /// detected.
+    pub async fn detect(&self) -> Result<Detection, GatewayError> {
+        let endpoint = acw_net::endpoint(&self.base_url).map_err(http::net_failure)?;
+        let key = match self.keys.read().await {
+            Ok(Some(key)) if may_carry_key(&endpoint) => Some(key),
+            _ => None,
+        };
+        let bearer = key
+            .as_ref()
+            .map(|k| Zeroizing::new(format!("Bearer {}", k.expose())));
+        let mut headers = Vec::new();
+        if let Some(bearer) = &bearer {
+            headers.push(Header::Secret("authorization", bearer.as_str()));
+        }
+        let ask = |url: &str, body: Option<Value>| {
+            let url = url.to_string();
+            let key = key.as_ref().map(|k| k.expose());
+            let headers = &headers;
+            async move {
+                let call = http::Call {
+                    net: &self.net,
+                    purpose: PROVIDER,
+                    url: &url,
+                    key,
+                    wait: self.wait.min(LIST_TIMEOUT),
+                    message_of: error_message,
+                };
+                match body {
+                    Some(body) => {
+                        let body = serde_json::to_vec(&body)
+                            .map_err(|err| GatewayError::Setup(err.to_string()))?;
+                        http::post_json(&call, headers, body).await
+                    }
+                    None => http::get_json(&call, headers).await,
+                }
+            }
+        };
+        let mut detection = Detection::default();
+        match ask(&format!("{}/models", self.base_url), None).await {
+            Ok(list) => {
+                let entry = list["data"]
+                    .as_array()
+                    .and_then(|data| data.iter().find(|m| m["id"].as_str() == Some(&self.model)));
+                if let Some(entry) = entry {
+                    let found = from_listed(entry);
+                    if found != Capabilities::default() {
+                        detection = Detection {
+                            found,
+                            source: Some(Source::ModelList),
+                        };
+                    }
+                }
+            }
+            // A server without the list may still answer on its own
+            // endpoints.
+            Err(GatewayError::Provider { .. }) => {}
+            Err(err) => return Err(err),
+        }
+        let open = |found: &Capabilities| {
+            found.images.is_none() || found.tools.is_none() || found.context_tokens.is_none()
+        };
+        // OpenAI's own API has none of the local servers' endpoints.
+        let root = self
+            .base_url
+            .strip_suffix("/v1")
+            .filter(|_| !self.is_openai());
+        let Some(root) = root.filter(|_| open(&detection.found)) else {
+            return Ok(detection);
+        };
+        let probes: [(Source, String, Option<Value>); 3] = [
+            (
+                Source::Ollama,
+                format!("{root}/api/show"),
+                Some(json!({ "model": self.model })),
+            ),
+            (Source::LmStudio, format!("{root}/api/v1/models"), None),
+            (Source::LlamaCpp, format!("{root}/props"), None),
+        ];
+        for (source, url, body) in probes {
+            let answer = match ask(&url, body).await {
+                Ok(answer) => answer,
+                // Not this kind of server.
+                Err(GatewayError::Provider { .. } | GatewayError::Protocol(_)) => continue,
+                // The server went away: what it said so far stands.
+                Err(_) => break,
+            };
+            let found = match source {
+                Source::Ollama => from_ollama(&answer),
+                Source::LmStudio => from_lm_studio(&answer, &self.model),
+                _ => from_llama_cpp(&answer),
+            };
+            let Some(found) = found else { continue };
+            // The server's own word goes over its list's: llama.cpp
+            // server lists the context its model was trained for, and says
+            // here the one it runs it with.
+            detection = Detection {
+                found: found.or(detection.found),
+                source: Some(source),
+            };
+            break;
+        }
+        Ok(detection)
+    }
+
     fn is_openai(&self) -> bool {
         acw_net::endpoint(&self.base_url).is_ok_and(|e| e.host.eq_ignore_ascii_case(OPENAI_HOST))
     }
@@ -247,23 +382,19 @@ impl OpenAiCompatible {
             wait: self.wait,
             message_of: error_message,
         };
+        if !self.streaming {
+            let answered = http::post_json(&call, &headers, body).await;
+            drop(headers);
+            drop(bearer);
+            let answer = answered.map_err(|err| with_unsent(err, unsent))?;
+            return whole(&answer, sink);
+        }
         let opened = http::open(&call, &headers, body).await;
         drop(headers);
         drop(bearer);
         let mut reply = match opened {
             Ok(reply) => reply,
-            // A server that wants a key says why none came with the request.
-            Err(GatewayError::Provider {
-                status: status @ (401 | 403),
-                message,
-            }) => {
-                let message = match unsent {
-                    Some(why) => format!("{message} (no key was sent: {why})"),
-                    None => message,
-                };
-                return Err(GatewayError::Provider { status, message });
-            }
-            Err(err) => return Err(err),
+            Err(err) => return Err(with_unsent(err, unsent)),
         };
         let mut read = Read::default();
         let done =
@@ -276,9 +407,166 @@ impl OpenAiCompatible {
         Ok(Reply {
             stop,
             usage: read.usage,
+            thought: read.thought,
             content: read.content(),
         })
     }
+}
+
+/// `err`, and for a server that wants a key, why none came with the
+/// request.
+fn with_unsent(err: GatewayError, unsent: Option<String>) -> GatewayError {
+    match (err, unsent) {
+        (
+            GatewayError::Provider {
+                status: status @ (401 | 403),
+                message,
+            },
+            Some(why),
+        ) => GatewayError::Provider {
+            status,
+            message: format!("{message} (no key was sent: {why})"),
+        },
+        (err, _) => err,
+    }
+}
+
+/// The reply a server gave in one answer, for a request that asked for no
+/// stream: read as one piece of a stream, so it ends as a streamed reply
+/// does. Its text goes to `sink` at once.
+fn whole(answer: &Value, sink: &mut Sink<'_>) -> Result<Reply, GatewayError> {
+    let Some(choice) = answer["choices"].get(0) else {
+        return Err(GatewayError::Protocol("the answer has no choice".into()));
+    };
+    let mut message = choice["message"].clone();
+    // Each call of a whole message is whole: its place is its index.
+    if let Some(calls) = message["tool_calls"].as_array_mut() {
+        for (index, call) in calls.iter_mut().enumerate() {
+            call["index"] = json!(index);
+        }
+    }
+    let chunk = json!({
+        "choices": [{ "delta": message, "finish_reason": choice["finish_reason"] }],
+        "usage": answer["usage"],
+    });
+    let mut read = Read::default();
+    read.event(&chunk.to_string(), sink)?;
+    Ok(Reply {
+        stop: read.stop.unwrap_or(Stop::End),
+        usage: read.usage,
+        thought: read.thought,
+        content: read.content(),
+    })
+}
+
+/// What a server's list says of the model in `entry`: OpenRouter names its
+/// context window, reply limit, input kinds and the request settings it
+/// takes; vLLM its context window; llama.cpp server its input kinds and
+/// the context it was trained for.
+pub fn from_listed(entry: &Value) -> Capabilities {
+    let parameters = &entry["supported_parameters"];
+    let reasoning = capabilities::lists(parameters, "reasoning")
+        .zip(capabilities::lists(parameters, "include_reasoning"))
+        .map(|(a, b)| a || b);
+    Capabilities {
+        tools: capabilities::lists(parameters, "tools"),
+        images: capabilities::lists(&entry["architecture"]["input_modalities"], "image"),
+        structured_output: capabilities::lists(parameters, "structured_outputs"),
+        streaming: None,
+        thinking: reasoning,
+        context_tokens: capabilities::tokens(&entry["context_length"])
+            .or_else(|| capabilities::tokens(&entry["max_model_len"]))
+            .or_else(|| capabilities::tokens(&entry["meta"]["n_ctx_train"])),
+        output_tokens: capabilities::tokens(&entry["top_provider"]["max_completion_tokens"]),
+    }
+}
+
+/// What Ollama says of a model (`POST /api/show`): its capabilities, such
+/// as `vision`, `tools` and `thinking`, and its context window, from its
+/// parameters when they set `num_ctx`, else from the model's own
+/// metadata. Every Ollama model that completes text takes a schema and
+/// streams. `None` for an answer that is not Ollama's.
+pub fn from_ollama(show: &Value) -> Option<Capabilities> {
+    let listed = &show["capabilities"];
+    listed.as_array()?;
+    let has = |name: &str| capabilities::lists(listed, name);
+    let architecture = show["model_info"]["general.architecture"].as_str();
+    let trained = architecture
+        .and_then(|a| capabilities::tokens(&show["model_info"][format!("{a}.context_length")]));
+    let set = show["parameters"].as_str().and_then(|text| {
+        text.lines().find_map(|line| {
+            let mut words = line.split_whitespace();
+            (words.next() == Some("num_ctx"))
+                .then(|| words.next()?.parse::<u32>().ok())
+                .flatten()
+                .filter(|n| *n > 0)
+        })
+    });
+    let completes = has("completion") == Some(true);
+    Some(Capabilities {
+        tools: has("tools"),
+        images: has("vision"),
+        structured_output: Some(completes),
+        streaming: Some(true),
+        thinking: has("thinking"),
+        context_tokens: set.or(trained),
+        output_tokens: None,
+    })
+}
+
+/// What LM Studio says of `model` (`GET /api/v1/models`): whether it reads
+/// images, was trained for tools and reasons, and its context window: as
+/// loaded, else the most it takes. LM Studio holds every language model to
+/// a schema on request, and streams. `None` when the answer does not name
+/// the model.
+pub fn from_lm_studio(list: &Value, model: &str) -> Option<Capabilities> {
+    let entry = list["models"].as_array()?.iter().find(|m| {
+        m["key"].as_str() == Some(model)
+            || m["loaded_instances"]
+                .as_array()
+                .is_some_and(|loaded| loaded.iter().any(|i| i["id"].as_str() == Some(model)))
+    })?;
+    let caps = &entry["capabilities"];
+    let loaded = entry["loaded_instances"].as_array().and_then(|loaded| {
+        loaded
+            .iter()
+            .find(|i| i["id"].as_str() == Some(model))
+            .or_else(|| loaded.first())
+            .and_then(|i| capabilities::tokens(&i["config"]["context_length"]))
+    });
+    let language = entry["type"].as_str() == Some("llm");
+    Some(Capabilities {
+        tools: caps["trained_for_tool_use"].as_bool(),
+        images: caps["vision"].as_bool(),
+        structured_output: Some(language),
+        streaming: Some(true),
+        thinking: caps.is_object().then(|| caps["reasoning"].is_object()),
+        context_tokens: loaded.or_else(|| capabilities::tokens(&entry["max_context_length"])),
+        output_tokens: None,
+    })
+}
+
+/// What llama.cpp server says of its model (`GET /props`): whether it reads
+/// images, its context window, and from its chat template whether it calls
+/// tools. It holds the reply to a schema on request, and streams. `None`
+/// for an answer that is not llama.cpp server's.
+pub fn from_llama_cpp(props: &Value) -> Option<Capabilities> {
+    let settings = &props["default_generation_settings"];
+    if !settings.is_object() && !props["modalities"].is_object() {
+        return None;
+    }
+    let template = &props["chat_template_caps"];
+    Some(Capabilities {
+        tools: template["supports_tool_calls"]
+            .as_bool()
+            .or_else(|| template["supports_tools"].as_bool()),
+        images: props["modalities"]["vision"].as_bool(),
+        structured_output: Some(true),
+        streaming: Some(true),
+        thinking: None,
+        context_tokens: capabilities::tokens(&settings["n_ctx"]),
+        output_tokens: None,
+    })
 }
 
 impl Provider for OpenAiCompatible {
@@ -288,6 +576,10 @@ impl Provider for OpenAiCompatible {
 
     fn chat<'a>(&'a self, request: &'a ChatRequest, sink: &'a mut Sink<'_>) -> Chat<'a> {
         http::boxed(self.stream(request, sink))
+    }
+
+    fn capabilities(&self) -> Detect<'_> {
+        Box::pin(self.detect())
     }
 }
 
@@ -423,6 +715,11 @@ struct Read {
     text: String,
     /// The tool calls by their index.
     calls: BTreeMap<u64, Pending>,
+    /// Reasoning came: the model thought.
+    thought: bool,
+    /// The last piece was reasoning, so the window heard that the model
+    /// thinks.
+    thinking: bool,
 }
 
 impl Read {
@@ -443,10 +740,22 @@ impl Read {
             return Err(GatewayError::Provider { status, message });
         }
         if let Some(choice) = chunk["choices"].get(0) {
-            if let Some(text) = choice["delta"]["content"].as_str()
+            let delta = &choice["delta"];
+            let reasoning = [&delta["reasoning"], &delta["reasoning_content"]]
+                .into_iter()
+                .any(|r| r.as_str().is_some_and(|r| !r.is_empty()));
+            if reasoning {
+                self.thought = true;
+                if !self.thinking {
+                    self.thinking = true;
+                    sink(Piece::Thinking);
+                }
+            }
+            if let Some(text) = delta["content"].as_str()
                 && !text.is_empty()
             {
-                sink(text);
+                self.thinking = false;
+                sink(Piece::Text(text));
                 self.text.push_str(text);
             }
             if let Some(calls) = choice["delta"]["tool_calls"].as_array() {

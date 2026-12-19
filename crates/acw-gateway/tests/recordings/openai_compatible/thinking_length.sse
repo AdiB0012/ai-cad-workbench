@@ -1,0 +1,12 @@
+: Written from the stream of a thinking model whose reasoning used the
+: whole token limit, as qwen3-vl:8b's did on Ollama: no text came. This
+: one names it `reasoning_content`, as llama.cpp server and vLLM do.
+
+data: {"id":"chatcmpl-513","object":"chat.completion.chunk","created":1766088000,"model":"qwen3-vl:8b","choices":[{"index":0,"delta":{"role":"assistant","reasoning_content":"Let me think about the bracket"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-513","object":"chat.completion.chunk","created":1766088000,"model":"qwen3-vl:8b","choices":[{"index":0,"delta":{"reasoning_content":" and its holes"},"finish_reason":"length"}]}
+
+data: {"id":"chatcmpl-513","object":"chat.completion.chunk","created":1766088000,"model":"qwen3-vl:8b","choices":[],"usage":{"prompt_tokens":61,"completion_tokens":1024,"total_tokens":1085}}
+
+data: [DONE]
+

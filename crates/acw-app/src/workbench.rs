@@ -511,10 +511,16 @@ pub struct Workbench {
     /// The models the servers last asked offered, newest first, one entry
     /// for each address.
     found_models: Vec<crate::models::Found>,
+    /// What detection found for each model it asked about this session,
+    /// newest first (F-302).
+    detected: Vec<crate::models::Detected>,
 }
 
 /// How many servers' answers the models slice keeps.
 const MAX_FOUND: usize = 8;
+
+/// How many models' detected capabilities the app keeps.
+const MAX_DETECTED: usize = 16;
 
 /// A reply to stream: what [`Workbench::chat_send`] answers.
 pub struct ChatTurn {
@@ -567,6 +573,7 @@ impl Workbench {
             claude_code: crate::models::ClaudeCodeFound::default(),
             find_claude_code: Arc::new(acw_gateway::claude_code::find),
             found_models: Vec::new(),
+            detected: Vec::new(),
         }
     }
 
@@ -737,6 +744,102 @@ impl Workbench {
         self.model_keychain.clone()
     }
 
+    /// What detection of `provider`'s model, or of the model in use
+    /// without one, needs: the settings, the adapter, the guard and the
+    /// keychain. `None` when no model is picked, and with `again` unset,
+    /// when detection already answered for that model this session; a
+    /// detection that failed is tried again (F-302).
+    #[allow(clippy::type_complexity)]
+    pub fn detection_wanted(
+        &self,
+        provider: Option<&str>,
+        again: bool,
+    ) -> Result<
+        Option<(
+            crate::settings::ModelSettings,
+            ProviderKind,
+            Option<Arc<Net>>,
+            Option<Keychain>,
+        )>,
+        Failure,
+    > {
+        let kind = match provider {
+            Some(name) => Some(ProviderKind::named(name).ok_or_else(|| {
+                Failure::new(
+                    "model_invalid",
+                    format!("\"{name}\" is not a provider the app has an adapter for"),
+                )
+            })?),
+            None => self.settings.models.provider,
+        };
+        let Some(kind) = kind else {
+            return Ok(None);
+        };
+        let key = crate::models::ModelKey::of(&self.settings.models, kind);
+        let answered = self
+            .detected
+            .iter()
+            .any(|d| d.key == key && d.result.is_ok());
+        if key.model.is_empty() || (answered && !again) {
+            return Ok(None);
+        }
+        Ok(Some((
+            self.settings.models.clone(),
+            kind,
+            self.net.clone(),
+            self.model_keychain.clone(),
+        )))
+    }
+
+    /// Takes in what detection found for the model `kind`'s adapter had in
+    /// `settings` when asked, or why it could not (F-302). The model in
+    /// use connects again, so a server that does not stream is asked
+    /// without streaming.
+    pub fn capabilities_detected(
+        &mut self,
+        settings: &crate::settings::ModelSettings,
+        kind: ProviderKind,
+        result: Result<acw_gateway::Detection, Failure>,
+    ) {
+        let key = crate::models::ModelKey::of(settings, kind);
+        self.detected.retain(|d| d.key != key);
+        self.detected
+            .insert(0, crate::models::Detected { key, result });
+        self.detected.truncate(MAX_DETECTED);
+        if self.settings.models.provider == Some(kind) {
+            self.connect_model();
+        }
+    }
+
+    /// Sets the capability `name` of `provider`'s model by hand to
+    /// `value`, or back to detection with `None`, and keeps it in the
+    /// settings file (F-302). As with the model, it takes effect even when
+    /// the file cannot be written.
+    pub fn set_capability(
+        &mut self,
+        provider: &str,
+        name: &str,
+        value: Option<crate::models::CapabilityValue>,
+    ) -> Result<(), Failure> {
+        let models = crate::models::set_capability(&self.settings.models, provider, name, value)?;
+        let settings = AppSettings {
+            models,
+            ..self.settings.clone()
+        };
+        let saved = self.save_settings(&settings);
+        self.settings = settings;
+        self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
+        if self.settings.models.provider.map(ProviderKind::name) == Some(provider) {
+            self.connect_model();
+        }
+        saved
+    }
+
+    /// What the model in use can do, as the agent goes by it (F-302).
+    pub fn abilities(&self) -> acw_gateway::Abilities {
+        crate::models::abilities(&self.settings.models, &self.detected)
+    }
+
     /// Picks `provider`'s adapter with `model`, and `base_url` for the
     /// OpenAI-compatible one, and keeps the choice in the settings file
     /// (F-300, UC-08). A reply under way ends on the model it started on.
@@ -771,7 +874,13 @@ impl Workbench {
             program: self.claude_code.program.as_deref(),
             workdir: workdir.as_deref(),
         };
-        match crate::models::connect(&self.settings.models, self.net.as_ref(), keychain, place) {
+        match crate::models::connect(
+            &self.settings.models,
+            &self.detected,
+            self.net.as_ref(),
+            keychain,
+            place,
+        ) {
             Ok(provider) => {
                 self.provider = provider;
                 self.model_error = None;
@@ -1192,6 +1301,9 @@ impl Workbench {
             return Err(agent_failure(AgentError::ReviewWaiting));
         }
         let selection = self.selection.iter().map(to_agent).collect();
+        // F-302: the turn goes by what the model in use can do.
+        let abilities = self.abilities();
+        self.chat.set_abilities(abilities);
         let Phase::Open(open) = &mut self.phase else {
             return Err(Failure::new("no_project", "no project is open"));
         };
@@ -1284,6 +1396,9 @@ impl Workbench {
     /// Attaches an image to the next message (F-200).
     pub fn chat_attach(&mut self, name: &str, bytes: Vec<u8>) -> Result<(), Failure> {
         self.open_mut()?;
+        // F-302: a model that reads no images takes none.
+        let abilities = self.abilities();
+        self.chat.set_abilities(abilities);
         self.chat
             .attach(name, bytes)
             .map(|_| ())
@@ -1333,7 +1448,11 @@ impl Workbench {
     /// The slices as the state is now.
     fn slices(&self) -> Slices {
         let mut slices = self.model_slices();
-        slices.chat = crate::chat::view(&self.chat, self.provider.as_ref().map(|p| p.model()));
+        slices.chat = crate::chat::view(
+            &self.chat,
+            self.provider.as_ref().map(|p| p.model()),
+            self.abilities(),
+        );
         slices.privacy = crate::privacy::view(
             self.net.as_deref(),
             self.settings.local_only,
@@ -1345,6 +1464,7 @@ impl Workbench {
             self.model_error.as_ref(),
             &self.claude_code,
             &self.found_models,
+            &self.detected,
         );
         slices
     }
@@ -2033,6 +2153,7 @@ mod tests {
             stop: Stop::End,
             usage: Usage::default(),
             content: vec![Part::Text("Ok".into())],
+            thought: false,
         });
         assert!(wb.chat_finish(turn.id, "Ok".into(), ended, AT).is_none());
         assert_eq!(wb.chat_turn(), None);
@@ -2044,6 +2165,130 @@ mod tests {
             wb.chat_attach("x.png", Vec::new()).unwrap_err().code,
             "no_project"
         );
+    }
+
+    /// The bug of ACW-44: after a switch to a model that reads no images,
+    /// the image of an earlier message stays behind with a note, the
+    /// paperclip refuses a new one, and the conversation goes on (UC-08,
+    /// F-302).
+    #[test]
+    fn after_a_switch_to_a_model_without_images_the_conversation_goes_on() {
+        use acw_gateway::testing::{Script, Scripted};
+        use acw_gateway::{Capabilities, Detection, Part, Source};
+
+        use crate::models::CapabilityValue;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        wb.set_net(
+            None,
+            Some(dir.path().join("config")),
+            AppSettings::default(),
+            None,
+        );
+        let model = Arc::new(Scripted::new(
+            "scripted",
+            [Script::reply(&["A plate."]), Script::reply(&["Thicker."])],
+        ));
+        wb.set_provider(Some(model));
+        // Nothing picked yet: the app goes by what it assumed before
+        // detection, and asks nothing.
+        assert!(wb.abilities().images);
+        assert!(wb.detection_wanted(None, false).unwrap().is_none());
+        wb.chat_attach("sketch.png", b"\x89PNG\r\n\x1a\n-sketch".to_vec())
+            .unwrap();
+        let turn = wb.chat_send("Like this.", AT).unwrap();
+        assert!(matches!(&turn.request.messages[0].parts[0], Part::Image(_)));
+        wb.chat_finish(turn.id, "A plate.".into(), replied("A plate.", &[]), AT);
+
+        // The user picks a local model; detection finds no image input.
+        wb.set_model(
+            "openai_compatible",
+            "qwen2.5:7b",
+            Some("http://localhost:11434/v1"),
+        )
+        .unwrap();
+        let (settings, kind, _, _) = wb.detection_wanted(None, false).unwrap().unwrap();
+        assert_eq!(kind, ProviderKind::OpenaiCompatible);
+        let found = Detection {
+            found: Capabilities {
+                tools: Some(true),
+                images: Some(false),
+                context_tokens: Some(32_768),
+                ..Capabilities::default()
+            },
+            source: Some(Source::Ollama),
+        };
+        wb.capabilities_detected(&settings, kind, Ok(found));
+        // Detection answered for this model: it is asked again only on
+        // the user's word.
+        assert!(wb.detection_wanted(None, false).unwrap().is_none());
+        assert!(wb.detection_wanted(None, true).unwrap().is_some());
+        assert_eq!(
+            wb.detection_wanted(Some("ollama"), true).unwrap_err().code,
+            "model_invalid"
+        );
+
+        assert_eq!(
+            wb.chat_attach("more.png", b"\x89PNG\r\n\x1a\n-more".to_vec())
+                .unwrap_err()
+                .code,
+            "no_image_input"
+        );
+        wb.publish();
+        let slices = wb.snapshot().slices;
+        let abilities = serde_json::to_value(slices.chat.abilities).unwrap();
+        assert_eq!(
+            abilities,
+            serde_json::json!({ "images": false, "tools": true, "thinking": false })
+        );
+        let local = slices.models.openai_compatible.capabilities.unwrap();
+        assert_eq!(local.model, "qwen2.5:7b");
+        assert_eq!(local.source, Some("ollama"));
+        let images = &local.values[1];
+        assert_eq!(
+            (images.name, images.value, images.origin),
+            ("images", Some(CapabilityValue::Flag(false)), "detected")
+        );
+
+        let turn = wb.chat_send("Thicker, please.", AT).unwrap();
+        let first = &turn.request.messages[0].parts;
+        assert_eq!(
+            first[0],
+            Part::Text(
+                "[1 image(s) the user attached here are not sent: this model reads no images.]"
+                    .into()
+            )
+        );
+        assert!(
+            turn.request
+                .messages
+                .iter()
+                .flat_map(|m| &m.parts)
+                .all(|p| !matches!(p, Part::Image(_)))
+        );
+        wb.chat_finish(turn.id, "Thicker.".into(), replied("Thicker.", &[]), AT);
+
+        // The user knows better: set by hand, it wins over detection, and
+        // the file keeps it.
+        wb.set_capability(
+            "openai_compatible",
+            "images",
+            Some(CapabilityValue::Flag(true)),
+        )
+        .unwrap();
+        assert!(wb.abilities().images);
+        let kept = crate::settings::load(&dir.path().join("config")).settings;
+        assert_eq!(
+            kept.models
+                .capabilities(ProviderKind::OpenaiCompatible)
+                .get("qwen2.5:7b")
+                .and_then(|set| set.images),
+            Some(true)
+        );
+        wb.set_capability("openai_compatible", "images", None)
+            .unwrap();
+        assert!(!wb.abilities().images);
     }
 
     /// A reply that said `text` and called `tools`, as an adapter gives it.
@@ -2065,6 +2310,7 @@ mod tests {
             },
             usage: Usage::default(),
             content,
+            thought: false,
         })
     }
 
@@ -2084,6 +2330,7 @@ mod tests {
             stop: Stop::ToolUse,
             usage: Usage::default(),
             content,
+            thought: false,
         })
     }
 

@@ -144,13 +144,44 @@ impl Run {
     }
 }
 
-/// A server on this computer that answers one request with an
+/// A server on this computer that answers one chat request with an
 /// OpenAI-compatible stream that says `words`, and gives back the request's
-/// body.
+/// body. Before it, it answers detection as Ollama does: a model that
+/// calls tools and reads no images (F-302).
 fn local_server(words: &'static str) -> (String, mpsc::Receiver<Value>) {
     let (url, asked, release) = gated_server("", words);
     release.send(()).unwrap();
     (url, asked)
+}
+
+/// What Ollama's own endpoint says of a text model.
+const OLLAMA_SHOW: &str = r#"{"capabilities": ["completion", "tools"],
+    "model_info": {"general.architecture": "qwen3", "qwen3.context_length": 40960}}"#;
+
+/// Reads one request from `socket`: its first line and its body.
+fn read_request(socket: &mut std::net::TcpStream) -> (String, Vec<u8>) {
+    let mut got = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let n = socket.read(&mut buf).unwrap();
+        got.extend_from_slice(&buf[..n]);
+        let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") else {
+            continue;
+        };
+        let head = String::from_utf8_lossy(&got[..end]).to_string();
+        let length: usize = head
+            .to_lowercase()
+            .lines()
+            .find_map(|l| {
+                l.strip_prefix("content-length:")
+                    .map(|n| n.trim().to_string())
+            })
+            .map_or(0, |n| n.parse().unwrap());
+        if got.len() >= end + 4 + length {
+            let line = head.lines().next().unwrap_or_default().to_string();
+            return (line, got[end + 4..end + 4 + length].to_vec());
+        }
+    }
 }
 
 /// As [`local_server`], but it says `first`, then waits for the sender it
@@ -167,26 +198,24 @@ fn gated_server(
     let (tx, rx) = mpsc::channel();
     let (release, released) = mpsc::channel::<()>();
     std::thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
-        let mut got = Vec::new();
-        let mut buf = [0u8; 8192];
-        let body = loop {
-            let n = socket.read(&mut buf).unwrap();
-            got.extend_from_slice(&buf[..n]);
-            let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") else {
-                continue;
-            };
-            let head = String::from_utf8_lossy(&got[..end]).to_lowercase();
-            let length: usize = head
-                .lines()
-                .find_map(|l| l.strip_prefix("content-length:"))
-                .unwrap()
-                .trim()
-                .parse()
-                .unwrap();
-            if got.len() >= end + 4 + length {
-                break got[end + 4..end + 4 + length].to_vec();
+        // Detection's requests come first, one connection each.
+        let (mut socket, body) = loop {
+            let (mut socket, _) = listener.accept().unwrap();
+            let (line, body) = read_request(&mut socket);
+            if line.starts_with("POST /v1/chat/completions ") {
+                break (socket, body);
             }
+            let (status, answer) = match line.split(' ').take(2).collect::<Vec<_>>()[..] {
+                ["GET", "/v1/models"] => ("200 OK", r#"{"object": "list", "data": []}"#),
+                ["POST", "/api/show"] => ("200 OK", OLLAMA_SHOW),
+                _ => ("404 Not Found", r#"{"error": "not found"}"#),
+            };
+            let reply = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n\
+                 content-length: {}\r\nconnection: close\r\n\r\n{answer}",
+                answer.len()
+            );
+            socket.write_all(reply.as_bytes()).unwrap();
         };
         tx.send(serde_json::from_slice(&body).unwrap()).unwrap();
         let framed = |text: String| format!("{:x}\r\n{text}\r\n", text.len());
@@ -222,8 +251,27 @@ fn one_conversation_goes_on_with_another_model() {
     let run = start(&settings);
     let first = run.slices();
     assert_eq!(first["chat"]["model"], Value::Null);
+    // F-302: before detection, each named model has what the app assumed
+    // and what its adapter decides; a model not named has no table.
+    let mut models = first["models"].clone();
+    let mut capabilities = |adapter: &str| {
+        models[adapter]
+            .as_object_mut()
+            .unwrap()
+            .remove("capabilities")
+            .unwrap()
+    };
+    let plan = capabilities("claude_code");
+    assert_eq!(plan["model"], "claude-sonnet-5-5");
+    assert_eq!(plan["detected"], false);
     assert_eq!(
-        first["models"],
+        plan["values"][0],
+        json!({ "name": "tools", "value": false, "origin": "fixed", "detected": null })
+    );
+    assert_eq!(capabilities("anthropic")["values"][1]["origin"], "assumed");
+    assert_eq!(capabilities("openai_compatible"), Value::Null);
+    assert_eq!(
+        models,
         json!({
             "provider": null,
             "anthropic": { "model": "claude-sonnet-5-5" },
@@ -274,6 +322,26 @@ fn one_conversation_goes_on_with_another_model() {
         asked.recv_timeout(Duration::from_secs(5)).unwrap()["model"],
         "qwen3:8b"
     );
+    // F-302: before the first reply, the app asked the server what the
+    // model can do. It reads no images, so the paperclip refuses one.
+    let slices = run.slices();
+    assert_eq!(
+        slices["chat"]["abilities"],
+        json!({ "images": false, "tools": true, "thinking": false })
+    );
+    let local = &slices["models"]["openai_compatible"]["capabilities"];
+    assert_eq!(local["source"], "ollama");
+    assert_eq!(
+        local["values"][5],
+        json!({ "name": "context_tokens", "value": 40960, "origin": "detected", "detected": 40960 })
+    );
+    let refused = run
+        .invoke(
+            "chat_attach_image",
+            json!({ "title": "Attach an image", "images": "Images" }),
+        )
+        .unwrap_err();
+    assert_eq!(refused["code"], "no_image_input");
 
     // The cloud model, offline: the guard keeps the request on this
     // computer, and the reply says why it failed.
@@ -347,13 +415,26 @@ fn one_conversation_goes_on_with_another_model() {
             )
         })
         .collect();
+    // Before each model's first reply, detection asks: the local server
+    // its list and Ollama's own endpoint, the cloud its Models API.
+    let local = |n| {
+        vec![
+            (
+                "openai_compatible".to_string(),
+                "127.0.0.1".to_string(),
+                true
+            );
+            n
+        ]
+    };
+    let cloud = (
+        "anthropic".to_string(),
+        "api.anthropic.com".to_string(),
+        false,
+    );
     assert_eq!(
         log,
-        [
-            ("openai_compatible".into(), "127.0.0.1".into(), true),
-            ("anthropic".into(), "api.anthropic.com".into(), false),
-            ("openai_compatible".into(), "127.0.0.1".into(), true),
-        ]
+        [local(3), vec![cloud.clone(), cloud], local(3)].concat()
     );
 
     // NF-13: the key reached neither the window nor the settings file.
@@ -460,7 +541,7 @@ fn a_settings_file_the_app_could_not_read_is_set_aside_before_a_pick_is_saved() 
     let settings = dir.path().join("config");
     std::fs::create_dir_all(&settings).unwrap();
     // The settings of a newer version of the app.
-    let newer = r#"{ "schema_version": 4, "local_only": false, "printers": ["P1S"] }"#;
+    let newer = r#"{ "schema_version": 5, "local_only": false, "printers": ["P1S"] }"#;
     std::fs::write(settings.join("settings.json"), newer).unwrap();
     let run = start(&settings);
     // It could not be read, so the app starts in local-only mode.
@@ -483,7 +564,7 @@ fn a_settings_file_the_app_could_not_read_is_set_aside_before_a_pick_is_saved() 
             &saved["local_only"],
             &saved["models"]["provider"]
         ),
-        (&json!(3), &json!(true), &json!("anthropic"))
+        (&json!(4), &json!(true), &json!("anthropic"))
     );
     // Later saves keep what was set aside.
     run.invoke(

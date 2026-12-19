@@ -269,9 +269,50 @@ export interface ModelChoice {
   label: string;
 }
 
+/** A capability of a model, in the order the settings show them (F-302). */
+export type CapabilityName =
+  | 'tools'
+  | 'images'
+  | 'structured_output'
+  | 'streaming'
+  | 'thinking'
+  | 'context_tokens'
+  | 'output_tokens';
+
+/**
+ * Where a capability's value comes from: the adapter decides it (`fixed`),
+ * the user set it by hand (`set`), detection found it (`detected`), or the
+ * app goes by what it did before detection (`assumed`).
+ */
+export type CapabilityOrigin = 'fixed' | 'set' | 'detected' | 'assumed';
+
+/** One capability of a model: yes or no, or a number of tokens. */
+export interface CapabilityView {
+  name: CapabilityName;
+  /** What the app goes by; `null` for a token count nobody knows. */
+  value: boolean | number | null;
+  origin: CapabilityOrigin;
+  /** What detection found, also when a value set by hand covers it. */
+  detected: boolean | number | null;
+}
+
+/** What an adapter's model can do, value by value (F-302). */
+export interface CapabilitiesView {
+  /** The model the values are for. */
+  model: string;
+  values: CapabilityView[];
+  /** Whether detection answered for this model in this session. */
+  detected: boolean;
+  /** Who detection asked, such as `ollama`; `null` until it answered, or when nobody knew the model. */
+  source: 'anthropic_api' | 'claude_list' | 'model_list' | 'ollama' | 'lm_studio' | 'llama_cpp' | null;
+  /** Why detection failed. */
+  error: Failure | null;
+}
+
 /** What the app knows of the user's Claude Code (F-313). */
 export interface ClaudeCodeView {
   model: string;
+  capabilities: CapabilitiesView | null;
   /** Whether the core has looked for Claude Code yet; it looks off the main thread at start. */
   looked: boolean;
   /** Whether Claude Code is on this computer. */
@@ -298,15 +339,22 @@ export interface FoundModels {
 export interface ModelsView {
   /** The adapter in use; `null` until the user picks one. */
   provider: ModelProvider | null;
-  anthropic: { model: string };
+  anthropic: { model: string; capabilities: CapabilitiesView | null };
   claude_code: ClaudeCodeView;
   /**
    * `base_url` is the server's address up to `/chat/completions`, such as
    * `http://localhost:11434/v1`. `local` says it is on this computer, so
    * local-only mode lets the app reach it (F-304). `found` holds what the
    * servers last asked offered, newest first, one entry for each address.
+   * `capabilities` is `null` until a model is named.
    */
-  openai_compatible: { base_url: string; model: string; local: boolean; found: FoundModels[] };
+  openai_compatible: {
+    base_url: string;
+    model: string;
+    capabilities: CapabilitiesView | null;
+    local: boolean;
+    found: FoundModels[];
+  };
   /** The Claude models the menu offers, for both Claude adapters. */
   claude_models: ModelChoice[];
   /** Why the picked model is not connected, until it is. */
@@ -363,6 +411,8 @@ export interface ChatMessage {
   approval: ChatApproval | null;
   /** What Verify measured after this reply ended the build (AD-18). */
   verdict: Verdict | null;
+  /** The model reasoned for this reply; a reply cut off with no text spent its tokens on that. */
+  thought: boolean;
 }
 
 /** The user's approval of a plan card. */
@@ -480,13 +530,29 @@ export interface ChatView {
   plans: ChatPlan[];
   /** What the conversation waits for from the user. */
   waiting: 'answers' | 'approval' | 'review' | null;
+  /** What the model in use can do, as the panel needs it (F-302). */
+  abilities: ChatAbilities;
 }
 
-/** `agent:stream`: one piece of a reply. `seq` counts the turn's pieces from 0. */
+/** What the model in use can do (F-302). */
+export interface ChatAbilities {
+  /** It reads images: the paperclip takes them, and earlier messages' images go with the conversation. */
+  images: boolean;
+  /** It calls tools: without, it only talks and changes nothing. */
+  tools: boolean;
+  /** It reasons before it answers. */
+  thinking: boolean;
+}
+
+/**
+ * `agent:stream`: one piece of a reply, or word that the model has started
+ * to reason (`thinking`, with no text). `seq` counts the turn's pieces from 0.
+ */
 export interface Piece {
   turn: number;
   seq: number;
   text: string;
+  thinking: boolean;
 }
 
 export type SliceName = keyof Slices;
@@ -600,6 +666,13 @@ export interface Commands {
   claude_code_check: { args: NoArgs; result: Applied };
   /** Asks the OpenAI-compatible server at `base_url` which models it offers, for the model menu; the settings do not change. */
   models_discover: { args: { base_url: string }; result: Applied };
+  /** Detects what `provider`'s model can do, or the model in use's with `null` (F-302). With `again`, a model detection answered for is asked again. */
+  models_detect: { args: { provider: ModelProvider | null; again: boolean }; result: Applied };
+  /** Sets a capability of `provider`'s model by hand, or back to detection with `null`; the core keeps it in the app's settings (F-302). */
+  model_set_capability: {
+    args: { provider: ModelProvider; name: CapabilityName; value: boolean | number | null };
+    result: Applied;
+  };
   /** Saves a provider's API key in the OS keychain; the window learns only that it is there (F-306). */
   keys_save: { args: { provider: string; key: string }; result: Applied };
   /** Removes a provider's API key from the OS keychain (F-306). */
@@ -628,6 +701,8 @@ export type ChangeCommand =
   | 'model_set'
   | 'claude_code_check'
   | 'models_discover'
+  | 'models_detect'
+  | 'model_set_capability'
   | 'keys_save'
   | 'keys_remove';
 

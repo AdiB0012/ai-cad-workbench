@@ -405,6 +405,96 @@ test("each way to a model is set up in its own card", async ({ page }) => {
   expect(outside).toEqual([]);
 });
 
+test("a model that reads no images gets none, and the settings show what each model can do (F-302)", async ({
+  page,
+}) => {
+  const { errors, outside } = await open(page);
+  await openGearbox(page);
+  const composer = assistant(page);
+  const attach = composer.getByRole("button", { name: "Attach" });
+  // An image goes to the model the conversation starts with.
+  await page.evaluate(() =>
+    window.__acwMockCore?.pickImage({
+      name: "sketch.png",
+      media_type: "image/png",
+      bytes: 2048,
+    }),
+  );
+  await attach.click();
+  await composer.getByRole("button", { name: "Send" }).click();
+  await expect(messages(page).nth(1)).toHaveAttribute("data-state", "done");
+  await expect(composer.getByTestId("no-images")).toHaveCount(0);
+
+  // UC-08: the user switches to a local model that reads no images.
+  await page.evaluate(() =>
+    window.__acwMockCore?.detectAs("openai_compatible", "qwen2.5:7b", {
+      found: { images: false, tools: true, context_tokens: 32768 },
+      source: "ollama",
+    }),
+  );
+  const local = await card(page, "Local model or other server");
+  const name = local.getByRole("combobox", { name: "Model" });
+  await name.fill("qwen2.5:7b");
+  await name.press("Enter");
+  const table = local.getByRole("group", { name: "What qwen2.5:7b can do" });
+  await expect(table).toContainText("Detected from Ollama.");
+  const images = table.getByRole("combobox", { name: "Image input" });
+  await expect(images).toHaveValue("auto");
+  await expect(images.locator("option:checked")).toHaveText("Auto (No)");
+  await expect(table.locator('tr[data-capability="images"]')).toContainText(
+    "detected",
+  );
+  await expect(
+    table.getByRole("spinbutton", { name: "Context size" }),
+  ).toHaveAttribute("placeholder", "Auto (32,768 tokens)");
+  // What the adapter decides is not a choice: Claude on the plan only talks.
+  const plan = (await card(page, "Claude with your plan")).getByRole("group", {
+    name: "What claude-sonnet-5-5 can do",
+  });
+  await expect(plan.locator('tr[data-capability="tools"]')).toHaveText(
+    /Tool calling\s*No\s*set by the app/,
+  );
+  await expect(plan.getByRole("combobox", { name: "Tool calling" })).toHaveCount(
+    0,
+  );
+  await page.keyboard.press("Escape");
+
+  // The paperclip is off, and a note says the images stay behind.
+  await expect(attach).toBeDisabled();
+  await expect(attach).toHaveAttribute(
+    "title",
+    /The model in use reads no images/,
+  );
+  await expect(composer.getByTestId("no-images")).toHaveText(
+    "The model in use reads no images, so the images in this conversation are not sent to it.",
+  );
+  // The conversation goes on.
+  const box = composer.getByRole("textbox", { name: "Message to the assistant" });
+  await box.fill("Thicker, please.");
+  await box.press("Enter");
+  await expect(messages(page).nth(3)).toHaveAttribute("data-state", "done");
+
+  // The user knows better: set by hand, the value wins.
+  await card(page, "Local model or other server");
+  await images.selectOption("yes");
+  await expect(table.locator('tr[data-capability="images"]')).toContainText(
+    "set by you",
+  );
+  await table.getByRole("button", { name: "Detect again" }).click();
+  expect(await calls(page, "model_set_capability")).toEqual([
+    { provider: "openai_compatible", name: "images", value: true },
+  ]);
+  expect(await calls(page, "models_detect")).toContainEqual({
+    provider: "openai_compatible",
+    again: true,
+  });
+  await page.keyboard.press("Escape");
+  await expect(attach).toBeEnabled();
+  await expect(composer.getByTestId("no-images")).toHaveCount(0);
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
 test("a pick the core refuses says why and keeps what was typed", async ({
   page,
 }) => {

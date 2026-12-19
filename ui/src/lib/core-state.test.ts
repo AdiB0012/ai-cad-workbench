@@ -11,7 +11,16 @@ const EMPTY: Slices = {
   recovery: null,
   meshes: [],
   selection: [],
-  chat: { model: null, messages: [], draft: [], turn: null, questions: null, plans: [], waiting: null },
+  chat: {
+    model: null,
+    messages: [],
+    draft: [],
+    turn: null,
+    questions: null,
+    plans: [],
+    waiting: null,
+    abilities: { images: true, tools: true, thinking: false },
+  },
   privacy: { local_only: false, connections: [], dropped: 0, settings_error: null },
   keys: { providers: [], error: null },
   models: defaultModels(),
@@ -271,24 +280,43 @@ describe('core state', () => {
       answers: [],
       approval: null,
       verdict: null,
+      thought: false,
     };
-    state.apply({ base: 0, revision: 1, set: { chat: { model: 'm', messages: [reply], draft: [], turn: 7, questions: null, plans: [], waiting: null } } });
-    state.piece({ turn: 7, seq: 0, text: 'plate ' });
-    state.piece({ turn: 7, seq: 1, text: 'is 4 mm.' });
+    const abilities = { images: true, tools: true, thinking: true };
+    state.apply({
+      base: 0,
+      revision: 1,
+      set: { chat: { model: 'm', messages: [reply], draft: [], turn: 7, questions: null, plans: [], waiting: null, abilities } },
+    });
+    // F-302: a thinking piece says the model reasons; text ends it.
+    expect(state.thinkingOf(state.chat.messages[0]!)).toBe(false);
+    state.piece({ turn: 7, seq: 0, text: '', thinking: true });
+    expect(state.thinkingOf(state.chat.messages[0]!)).toBe(true);
+    state.piece({ turn: 7, seq: 1, text: 'plate ', thinking: false });
+    expect(state.thinkingOf(state.chat.messages[0]!)).toBe(false);
+    state.piece({ turn: 7, seq: 2, text: 'is 4 mm.', thinking: false });
     expect(state.textOf(state.chat.messages[0]!)).toBe('The plate is 4 mm.');
     // A piece that comes twice changes nothing.
-    state.piece({ turn: 7, seq: 1, text: 'again' });
+    state.piece({ turn: 7, seq: 2, text: 'again', thinking: false });
     expect(state.textOf(state.chat.messages[0]!)).toBe('The plate is 4 mm.');
-    // A missed piece: the reply shows what the slice holds until it ends.
-    state.piece({ turn: 7, seq: 3, text: ' Later.' });
+    // A missed piece: the reply shows what the slice holds until it ends,
+    // and still says when the model reasons again.
+    state.piece({ turn: 7, seq: 4, text: ' Later.', thinking: false });
     expect(state.textOf(state.chat.messages[0]!)).toBe('The ');
+    state.piece({ turn: 7, seq: 5, text: '', thinking: true });
+    expect(state.thinkingOf(state.chat.messages[0]!)).toBe(true);
     const ended = { ...reply, text: 'The plate is 4 mm. Done. Later.', state: 'done' as const };
-    state.apply({ base: 1, revision: 2, set: { chat: { model: 'm', messages: [ended], draft: [], turn: null, questions: null, plans: [], waiting: null } } });
+    state.apply({
+      base: 1,
+      revision: 2,
+      set: { chat: { model: 'm', messages: [ended], draft: [], turn: null, questions: null, plans: [], waiting: null, abilities } },
+    });
+    expect(state.thinkingOf(state.chat.messages[0]!)).toBe(false);
     expect(state.textOf(state.chat.messages[0]!)).toBe('The plate is 4 mm. Done. Later.');
     // The next reply starts afresh with its first piece; one that starts
     // late waits for its end.
-    state.piece({ turn: 9, seq: 2, text: 'x' });
-    expect(state.streamed).toEqual({ turn: 9, seq: 0, text: '', gap: true });
+    state.piece({ turn: 9, seq: 2, text: 'x', thinking: false });
+    expect(state.streamed).toEqual({ turn: 9, seq: 0, text: '', gap: true, thinking: false });
   });
 });
 

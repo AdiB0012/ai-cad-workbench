@@ -1,0 +1,7 @@
+{
+  "text": "",
+  "stop": "max_tokens",
+  "thought": true,
+  "content": [],
+  "usage": { "input_tokens": 61, "output_tokens": 1024 }
+}

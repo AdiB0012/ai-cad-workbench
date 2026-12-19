@@ -1,8 +1,10 @@
 //! The app's own settings, apart from any project: `settings.json` in the
 //! app's config folder (docs/architecture.md, "Files"). Local-only mode
-//! (F-304) and the model the assistant uses (F-300, F-313) live here. No
-//! secret does: keys stay in the OS keychain (F-306).
+//! (F-304), the model the assistant uses (F-300, F-313) and what the user
+//! set by hand of what each model can do (F-302) live here. No secret
+//! does: keys stay in the OS keychain (F-306).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -18,10 +20,10 @@ pub const FILE: &str = "settings.json";
 /// a newer version of the app.
 pub const SET_ASIDE: &str = "settings.unreadable.json";
 
-/// The version of the file's layout. Version 1 had no models, and version
-/// 2 no Claude subscription; each reads as version 3 with the defaults of
-/// what it lacked.
-const SCHEMA_VERSION: u32 = 3;
+/// The version of the file's layout. Version 1 had no models, version 2
+/// no Claude subscription, and version 3 no capabilities set by hand; each
+/// reads as version 4 with the defaults of what it lacked.
+const SCHEMA_VERSION: u32 = 4;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,12 +96,99 @@ impl Default for ModelSettings {
             provider: None,
             anthropic: AnthropicSettings {
                 model: acw_gateway::anthropic::DEFAULT_MODEL.into(),
+                capabilities: BTreeMap::new(),
             },
             claude_code: ClaudeCodeSettings::default(),
             openai_compatible: OpenAiSettings {
                 base_url: acw_gateway::openai::DEFAULT_BASE_URL.into(),
                 model: String::new(),
+                capabilities: BTreeMap::new(),
             },
+        }
+    }
+}
+
+impl ModelSettings {
+    /// What the user set by hand for `kind`'s models, by model id.
+    pub fn capabilities(&self, kind: ProviderKind) -> &BTreeMap<String, CapabilitySettings> {
+        match kind {
+            ProviderKind::Anthropic => &self.anthropic.capabilities,
+            ProviderKind::ClaudeCode => &self.claude_code.capabilities,
+            ProviderKind::OpenaiCompatible => &self.openai_compatible.capabilities,
+        }
+    }
+
+    /// The same, to change.
+    pub fn capabilities_mut(
+        &mut self,
+        kind: ProviderKind,
+    ) -> &mut BTreeMap<String, CapabilitySettings> {
+        match kind {
+            ProviderKind::Anthropic => &mut self.anthropic.capabilities,
+            ProviderKind::ClaudeCode => &mut self.claude_code.capabilities,
+            ProviderKind::OpenaiCompatible => &mut self.openai_compatible.capabilities,
+        }
+    }
+
+    /// The model `kind`'s adapter reaches.
+    pub fn model(&self, kind: ProviderKind) -> &str {
+        match kind {
+            ProviderKind::Anthropic => &self.anthropic.model,
+            ProviderKind::ClaudeCode => &self.claude_code.model,
+            ProviderKind::OpenaiCompatible => &self.openai_compatible.model,
+        }
+    }
+
+    /// Whether the user set nothing by hand for any model.
+    fn sets_no_capabilities(&self) -> bool {
+        [
+            ProviderKind::Anthropic,
+            ProviderKind::ClaudeCode,
+            ProviderKind::OpenaiCompatible,
+        ]
+        .into_iter()
+        .all(|kind| self.capabilities(kind).is_empty())
+    }
+}
+
+/// What the user set by hand of what one model can do (F-302). A value
+/// left out goes by detection.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CapabilitySettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structured_output: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streaming: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u32>,
+}
+
+impl CapabilitySettings {
+    /// Whether it sets nothing.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl From<CapabilitySettings> for acw_gateway::Capabilities {
+    fn from(set: CapabilitySettings) -> Self {
+        Self {
+            tools: set.tools,
+            images: set.images,
+            structured_output: set.structured_output,
+            streaming: set.streaming,
+            thinking: set.thinking,
+            context_tokens: set.context_tokens,
+            output_tokens: set.output_tokens,
         }
     }
 }
@@ -110,6 +199,10 @@ impl Default for ModelSettings {
 pub struct AnthropicSettings {
     /// The model's id, such as `claude-sonnet-5-5`.
     pub model: String,
+    /// What the user set by hand, by model id (F-302). Missing from
+    /// version 3 files.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub capabilities: BTreeMap<String, CapabilitySettings>,
 }
 
 /// The Claude subscription's settings (F-313).
@@ -118,12 +211,16 @@ pub struct AnthropicSettings {
 pub struct ClaudeCodeSettings {
     /// The model's id, as Claude Code takes it, such as `claude-sonnet-5-5`.
     pub model: String,
+    /// What the user set by hand, by model id (F-302).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub capabilities: BTreeMap<String, CapabilitySettings>,
 }
 
 impl Default for ClaudeCodeSettings {
     fn default() -> Self {
         Self {
             model: acw_gateway::claude_code::DEFAULT_MODEL.into(),
+            capabilities: BTreeMap::new(),
         }
     }
 }
@@ -138,6 +235,10 @@ pub struct OpenAiSettings {
     /// The model's name on that server, such as `qwen3:8b`; empty until
     /// the user names one.
     pub model: String,
+    /// What the user set by hand, by model name (F-302). A name means the
+    /// same on every server the adapter reaches.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub capabilities: BTreeMap<String, CapabilitySettings>,
 }
 
 /// The settings as read at start, and why they could not be read.
@@ -167,12 +268,15 @@ pub fn load(folder: &Path) -> Loaded {
         Err(err) => return fail_closed(format!("{}: {err}", path.display())),
     };
     match serde_json::from_str::<AppSettings>(&text) {
-        // Version 1 had no models, and version 2 no Claude subscription:
-        // they read as the defaults.
+        // Version 1 had no models, version 2 no Claude subscription, and
+        // version 3 no capabilities set by hand: they read as the
+        // defaults. An older file cannot name what only a newer one knows.
         Ok(settings)
             if (settings.schema_version == 1 && settings.models == ModelSettings::default())
                 || (settings.schema_version == 2
-                    && settings.models.claude_code == ClaudeCodeSettings::default()) =>
+                    && settings.models.claude_code == ClaudeCodeSettings::default()
+                    && settings.models.sets_no_capabilities())
+                || (settings.schema_version == 3 && settings.models.sets_no_capabilities()) =>
         {
             Loaded {
                 settings: AppSettings {
@@ -298,7 +402,7 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "schema_version": 3,
+  "schema_version": 4,
   "local_only": true,
   "models": {
     "provider": null,
@@ -322,6 +426,7 @@ mod tests {
                 openai_compatible: OpenAiSettings {
                     base_url: "http://localhost:1234/v1".into(),
                     model: "qwen3:8b".into(),
+                    capabilities: BTreeMap::new(),
                 },
                 ..ModelSettings::default()
             },
@@ -378,7 +483,7 @@ mod tests {
         .unwrap();
         let loaded = load(dir.path());
         assert_eq!(loaded.unreadable, None);
-        assert_eq!(loaded.settings.schema_version, 3);
+        assert_eq!(loaded.settings.schema_version, 4);
         assert_eq!(loaded.settings.models.anthropic.model, "claude-opus-5-5");
         assert_eq!(
             loaded.settings.models.claude_code,
@@ -398,12 +503,82 @@ mod tests {
     }
 
     #[test]
+    fn a_version_3_file_reads_with_nothing_set_by_hand_and_overrides_round_trip() {
+        let dir = TempDir::new().unwrap();
+        let v3 = r#"{"schema_version": 3, "local_only": false, "models": {
+            "provider": "openai_compatible",
+            "anthropic": {"model": "claude-sonnet-5-5"},
+            "claude_code": {"model": "claude-sonnet-5-5"},
+            "openai_compatible": {"base_url": "http://localhost:11434/v1", "model": "qwen2.5:7b"}}}"#;
+        fs::write(dir.path().join(FILE), v3).unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(loaded.unreadable, None);
+        assert_eq!(loaded.settings.schema_version, 4);
+        assert!(loaded.settings.models.sets_no_capabilities());
+
+        // F-302: what the user sets by hand is kept by model, and only
+        // what they set is written.
+        let mut settings = loaded.settings;
+        settings
+            .models
+            .capabilities_mut(ProviderKind::OpenaiCompatible)
+            .insert(
+                "qwen2.5:7b".into(),
+                CapabilitySettings {
+                    images: Some(false),
+                    context_tokens: Some(32_768),
+                    ..CapabilitySettings::default()
+                },
+            );
+        save(dir.path(), &settings).unwrap();
+        let text = fs::read_to_string(dir.path().join(FILE)).unwrap();
+        assert!(
+            text.contains(
+                r#""capabilities": {
+        "qwen2.5:7b": {
+          "images": false,
+          "context_tokens": 32768
+        }
+      }"#
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("\"tools\""));
+        assert_eq!(load(dir.path()).settings, settings);
+        assert_eq!(
+            acw_gateway::Capabilities::from(
+                settings.models.capabilities(ProviderKind::OpenaiCompatible)["qwen2.5:7b"]
+            ),
+            acw_gateway::Capabilities {
+                images: Some(false),
+                context_tokens: Some(32_768),
+                ..acw_gateway::Capabilities::default()
+            }
+        );
+
+        // A version 3 file cannot name what only version 4 knows.
+        fs::write(
+            dir.path().join(FILE),
+            text.replace("\"schema_version\": 4", "\"schema_version\": 3"),
+        )
+        .unwrap();
+        assert!(load(dir.path()).unreadable.is_some());
+        // Nor can a value have a name the app does not know.
+        fs::write(
+            dir.path().join(FILE),
+            text.replace("\"images\"", "\"vision\""),
+        )
+        .unwrap();
+        assert!(load(dir.path()).unreadable.is_some());
+    }
+
+    #[test]
     fn a_file_that_cannot_be_read_starts_the_app_in_local_only_mode() {
         let dir = TempDir::new().unwrap();
         for text in [
             "{ not json",
             "{\"schema_version\": 1}",
-            "{\"schema_version\": 4, \"local_only\": false}",
+            "{\"schema_version\": 5, \"local_only\": false}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
             "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",
         ] {

@@ -6,7 +6,7 @@
 use acw_agent::{
     Attached, Called, Conversation, Entry, Plan, PlanState, Question, Ran, State, Verdict, Waiting,
 };
-use acw_gateway::Role;
+use acw_gateway::{Abilities, Role};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -36,6 +36,36 @@ pub struct ChatView {
     /// What the conversation waits for from the user: `answers`,
     /// `approval` or `review`.
     pub waiting: Option<&'static str>,
+    /// What the model in use can do, as the panel needs it (F-302).
+    pub abilities: AbilitiesView,
+}
+
+/// What the model in use can do, as the panel shows it (F-302).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct AbilitiesView {
+    /// It reads images: the paperclip takes them, and the images of
+    /// earlier messages go with the conversation.
+    pub images: bool,
+    /// It calls tools: without, it only talks and changes nothing.
+    pub tools: bool,
+    /// It reasons before it answers.
+    pub thinking: bool,
+}
+
+impl Default for AbilitiesView {
+    fn default() -> Self {
+        Self::from(Abilities::default())
+    }
+}
+
+impl From<Abilities> for AbilitiesView {
+    fn from(abilities: Abilities) -> Self {
+        Self {
+            images: abilities.images,
+            tools: abilities.tools,
+            thinking: abilities.thinking,
+        }
+    }
 }
 
 /// A plan card: the model's plan, the user's edit of it, and what came of
@@ -112,6 +142,9 @@ pub struct MessageView {
     pub approval: Option<ApprovalView>,
     /// What Verify measured after this reply ended the build (AD-18).
     pub verdict: Option<Verdict>,
+    /// The model reasoned for this reply. A reply cut off with no text
+    /// spent its tokens on that.
+    pub thought: bool,
 }
 
 /// The user's approval of a plan card.
@@ -155,13 +188,16 @@ pub struct SelectedView {
     pub reference: Option<Value>,
 }
 
-/// One piece of a reply's text. `seq` counts the turn's pieces from 0, so
-/// the window can tell whether it missed one.
+/// One piece of a reply's text, or word that the model has started to
+/// reason, with no text. `seq` counts the turn's pieces from 0, so the
+/// window can tell whether it missed one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Piece {
     pub turn: u64,
     pub seq: u64,
     pub text: String,
+    /// The model reasons now; text that follows ends it.
+    pub thinking: bool,
 }
 
 /// The selection as the conversation takes it.
@@ -178,8 +214,9 @@ pub fn to_agent(selected: &Selected) -> acw_agent::Selected {
     }
 }
 
-/// The slice for `chat`, with the connected model's name.
-pub fn view(chat: &Conversation, model: Option<&str>) -> ChatView {
+/// The slice for `chat`, with the connected model's name and what it can
+/// do.
+pub fn view(chat: &Conversation, model: Option<&str>, abilities: Abilities) -> ChatView {
     ChatView {
         model: model.map(str::to_string),
         messages: chat.entries().iter().map(message).collect(),
@@ -195,6 +232,7 @@ pub fn view(chat: &Conversation, model: Option<&str>) -> ChatView {
             Waiting::Approval => "approval",
             Waiting::Review => "review",
         }),
+        abilities: abilities.into(),
     }
 }
 
@@ -273,6 +311,7 @@ fn message(entry: &Entry) -> MessageView {
             edited: a.edited,
         }),
         verdict: entry.verdict.clone(),
+        thought: entry.thought,
     }
 }
 

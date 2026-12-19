@@ -39,6 +39,7 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 - The bundle identifier in `crates/acw-app/tauri.conf.json` decides the app-data folder: confirm it before the first public release.
 - ACW-37 and ACW-38: one request in the app with Claude and the geometry worker on Windows: approve or edit the plan card, watch the build and Verify, check the ghost in the viewport and the Preview list in the card, then Accept, and Undo once.
 - ACW-80: whether release builds offer Claude on the plan, and how the app's tools reach it. Both questions are in spec section 11.
+- ACW-44: where detected capabilities live across sessions, and whether the values an adapter decides itself may be set by hand, as F-302 says. Both questions are in `docs/architecture.md`, "Open questions".
 - Two proposals for the F1 body, not decided: a deviation check of a part against a reference mesh, and loft sections sliced from a mesh. Both would extend F-704; the second feeds the lofts of F-101. Priority and release are the owner's call.
 
 ## Session notes
