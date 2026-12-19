@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use crate::http::{self, Flow, Keys};
 use crate::{
     Chat, ChatRequest, GatewayError, Opaque, Part, Provider, Reply, Role, Sink, Stop, ToolCall,
-    Usage,
+    ToolDef, Usage,
 };
 
 /// The provider's name, as the keychain files its key and the connection
@@ -37,6 +37,42 @@ pub const BASE_URL: &str = "https://api.anthropic.com";
 
 /// The API version every request names.
 pub const API_VERSION: &str = "2026-10-21";
+
+/// The keywords the API refuses at the top of a tool's `input_schema`.
+const TOP_LEVEL_REFUSED: [&str; 3] = ["allOf", "anyOf", "oneOf"];
+
+/// A tool as the API takes it. The API refuses `allOf`, `anyOf` and
+/// `oneOf` at the top of an input schema, so they move out of the schema
+/// and into the description, as JSON, where the model still reads the
+/// rule. Every other part of the schema goes as it is. The rules still
+/// hold: before a tool runs, the core reads the input into the tool's
+/// typed input and the tool's own validation checks the same rules
+/// (`add_hole` and `add_pattern` among them).
+pub fn tool_json(tool: &ToolDef) -> Value {
+    let mut schema = tool.input_schema.clone();
+    let mut moved = serde_json::Map::new();
+    if let Some(top) = schema.as_object_mut() {
+        for keyword in TOP_LEVEL_REFUSED {
+            if let Some(rule) = top.remove(keyword) {
+                moved.insert(keyword.to_string(), rule);
+            }
+        }
+    }
+    let description = if moved.is_empty() {
+        tool.description.clone()
+    } else {
+        format!(
+            "{}\n\nThe input must also follow these JSON Schema rules: {}",
+            tool.description,
+            Value::Object(moved)
+        )
+    };
+    json!({
+        "name": tool.name,
+        "description": description,
+        "input_schema": schema,
+    })
+}
 
 /// The model the settings start with. Sonnet, not Opus: it costs half as
 /// much and is enough for the agent's steps; Opus is one pick away in the
@@ -121,17 +157,7 @@ impl Anthropic {
             body["system"] = json!(request.system);
         }
         if !request.tools.is_empty() {
-            let tools: Vec<Value> = request
-                .tools
-                .iter()
-                .map(|tool| {
-                    json!({
-                        "name": tool.name,
-                        "description": tool.description,
-                        "input_schema": tool.input_schema,
-                    })
-                })
-                .collect();
+            let tools: Vec<Value> = request.tools.iter().map(tool_json).collect();
             body["tools"] = json!(tools);
         }
         body
@@ -475,6 +501,89 @@ mod tests {
 
     use super::*;
     use crate::Message;
+
+    #[test]
+    fn a_top_level_schema_rule_moves_into_the_description() {
+        let rule = json!([{ "required": ["linear"] }, { "required": ["polar"] }]);
+        let tool = ToolDef {
+            name: "add_pattern".into(),
+            description: "Patterns features.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": { "linear": { "type": "object" }, "polar": { "type": "object" } },
+                "required": ["features"],
+                "oneOf": rule,
+                "allOf": [{ "if": {}, "then": {} }],
+            }),
+        };
+        let sent = tool_json(&tool);
+        for keyword in TOP_LEVEL_REFUSED {
+            assert!(
+                sent["input_schema"].get(keyword).is_none(),
+                "{keyword} stayed"
+            );
+        }
+        assert_eq!(sent["input_schema"]["required"], json!(["features"]));
+        assert_eq!(
+            sent["input_schema"]["properties"],
+            tool.input_schema["properties"]
+        );
+        let description = sent["description"].as_str().unwrap();
+        assert!(description.starts_with("Patterns features.\n\n"));
+        let moved = json!({ "allOf": [{ "if": {}, "then": {} }], "oneOf": rule });
+        assert!(description.ends_with(&moved.to_string()), "{description}");
+    }
+
+    /// The request body itself, so inlining the raw schema again in
+    /// `body()` would fail a test that runs on every commit.
+    #[test]
+    fn the_request_body_carries_each_tool_in_the_form_the_api_takes() {
+        let net = Arc::new(Net::new(true, String::new).unwrap());
+        let keys = Keys::new(
+            Keychain::with_store(Arc::new(MemoryStore::default())),
+            PROVIDER,
+        );
+        let adapter = Anthropic::new(net, keys, "claude-opus-5-5");
+        let body = adapter.body(&ChatRequest {
+            system: String::new(),
+            messages: vec![Message {
+                role: Role::User,
+                parts: vec![Part::Text("a".into())],
+            }],
+            max_tokens: 10,
+            tools: vec![ToolDef {
+                name: "add_pattern".into(),
+                description: "Patterns features.".into(),
+                input_schema: json!({
+                    "type": "object",
+                    "properties": {},
+                    "oneOf": [{ "required": ["linear"] }, { "required": ["polar"] }],
+                }),
+            }],
+        });
+        let schema = &body["tools"][0]["input_schema"];
+        assert_eq!(schema["type"], "object");
+        assert!(schema.get("oneOf").is_none(), "{schema}");
+        assert!(
+            body["tools"][0]["description"]
+                .as_str()
+                .unwrap()
+                .contains("oneOf")
+        );
+    }
+
+    #[test]
+    fn a_tool_without_such_a_rule_goes_as_it_is() {
+        let tool = ToolDef {
+            name: "measure".into(),
+            description: "Measures.".into(),
+            input_schema: json!({ "type": "object", "properties": { "a": { "oneOf": [] } } }),
+        };
+        assert_eq!(
+            tool_json(&tool),
+            json!({ "name": "measure", "description": "Measures.", "input_schema": tool.input_schema })
+        );
+    }
 
     #[test]
     fn a_request_without_instructions_or_text_leaves_them_out() {
