@@ -176,16 +176,53 @@ export interface KeysView {
   error: Failure | null;
 }
 
-/** The adapters the app has (F-300): Anthropic, and any server that speaks the OpenAI chat API, such as Ollama. */
-export type ModelProvider = 'anthropic' | 'openai_compatible';
+/**
+ * The adapters the app has (F-300, F-313): Claude with an API key, Claude
+ * on the user's own plan through their Claude Code (AD-22), and any server
+ * that speaks the OpenAI chat API, such as Ollama.
+ */
+export type ModelProvider = 'anthropic' | 'claude_code' | 'openai_compatible';
 
-/** The models slice (F-300). The chat slice names the connected model. */
+/** A model the model menu offers: its id and the name it shows. */
+export interface ModelChoice {
+  id: string;
+  label: string;
+}
+
+/** What the app knows of the user's Claude Code (F-313). */
+export interface ClaudeCodeView {
+  model: string;
+  /** Whether Claude Code is on this computer. */
+  found: boolean;
+  /** The version it said when last asked. */
+  version: string | null;
+  /** Whether it said it is signed in; `null` until asked, or when it did not say. */
+  signed_in: boolean | null;
+  /** Why the last question to it failed. */
+  error: Failure | null;
+}
+
+/** The models the server at `base_url` offered when last asked, or why it did not answer. */
+export interface FoundModels {
+  base_url: string;
+  models: string[];
+  error: Failure | null;
+}
+
+/** The models slice (F-300, F-313). The chat slice names the connected model. */
 export interface ModelsView {
   /** The adapter in use; `null` until the user picks one. */
   provider: ModelProvider | null;
   anthropic: { model: string };
-  /** `base_url` is the server's address up to `/chat/completions`, such as `http://localhost:11434/v1`. */
-  openai_compatible: { base_url: string; model: string };
+  claude_code: ClaudeCodeView;
+  /**
+   * `base_url` is the server's address up to `/chat/completions`, such as
+   * `http://localhost:11434/v1`. `local` says it is on this computer, so
+   * local-only mode lets the app reach it (F-304).
+   */
+  openai_compatible: { base_url: string; model: string; local: boolean; found: FoundModels | null };
+  /** The Claude models the menu offers, for both Claude adapters. */
+  claude_models: ModelChoice[];
   /** Why the picked model is not connected, until it is. */
   error: Failure | null;
 }
@@ -332,6 +369,10 @@ export interface Commands {
   privacy_set_local_only: { args: { on: boolean }; result: Applied };
   /** Picks the model the assistant talks to; the core keeps it in the app's settings and the conversation goes on with it (F-300, UC-08). `base_url` is for the OpenAI-compatible adapter. */
   model_set: { args: { provider: ModelProvider; model: string; base_url: string | null }; result: Applied };
+  /** Looks for the user's Claude Code and asks it whether it is signed in (F-313). Local-only mode leaves it unasked. */
+  claude_code_check: { args: NoArgs; result: Applied };
+  /** Asks the OpenAI-compatible server at `base_url` which models it offers, for the model menu; the settings do not change. */
+  models_discover: { args: { base_url: string }; result: Applied };
   /** Saves a provider's API key in the OS keychain; the window learns only that it is there (F-306). */
   keys_save: { args: { provider: string; key: string }; result: Applied };
   /** Removes a provider's API key from the OS keychain (F-306). */
@@ -354,6 +395,8 @@ export type ChangeCommand =
   | 'chat_detach_image'
   | 'privacy_set_local_only'
   | 'model_set'
+  | 'claude_code_check'
+  | 'models_discover'
   | 'keys_save'
   | 'keys_remove';
 

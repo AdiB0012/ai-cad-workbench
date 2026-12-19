@@ -1,8 +1,9 @@
 <script lang="ts">
   // The assistant panel (spec section 7; F-200, F-309): the conversation the
   // core keeps, the reply as it streams, and the box to write the next
-  // message with its images and the current selection. Messages show as
-  // text, never as HTML (F-810).
+  // message with its images and the current selection. The model menu
+  // beside the send button switches the model and where it runs (F-300,
+  // F-313). Messages show as text, never as HTML (F-810).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { ChatImage, ChatMessage } from '../lib/core';
@@ -11,6 +12,7 @@
   import { selectionLabel } from '../lib/selection-label';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
+  import ModelMenu from './ModelMenu.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
@@ -126,9 +128,6 @@
 </script>
 
 <div class="chat">
-  <p class="model" data-testid="chat-model">
-    {#if chat.model}{t('chat.model', { model: chat.model })}{:else}{t('assistant.empty')}{/if}
-  </p>
   <ol class="messages" bind:this={list} {onscroll} aria-label={t('chat.conversation')}>
     {#each chat.messages as message (message.id)}
       <li class="message {message.role}" data-state={message.state}>
@@ -160,7 +159,7 @@
       <li class="start">
         {t(open ? (chat.model ? 'chat.start' : 'chat.connect') : 'chat.noProject')}
         {#if !chat.model}
-          <!-- F-300: the model is picked in Settings, AI providers. -->
+          <!-- F-300: the model menu below picks the model; Settings, AI providers sets up each way to one. -->
           <span class="connect"><ActionButton id="settings.section.providers" variant="text" /></span>
         {/if}
       </li>
@@ -195,6 +194,7 @@
     ></textarea>
     <div class="row">
       <ActionButton id="chat.attach"><Icon name="attach" /></ActionButton>
+      <ModelMenu />
       <span class="spacer"></span>
       {#if replying}
         <ActionButton id="chat.stop"><Icon name="stop" /></ActionButton>
@@ -211,13 +211,6 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-  }
-  .model {
-    margin: 0;
-    padding: 8px 14px;
-    font-size: 12px;
-    color: var(--muted);
-    border-bottom: 1px solid var(--divider);
   }
   .messages {
     flex: 1;
@@ -326,6 +319,7 @@
     white-space: nowrap;
   }
   .composer {
+    position: relative;
     border-top: 1px solid var(--divider);
     padding: 8px 10px 10px;
     display: flex;
@@ -357,6 +351,7 @@
   .row {
     display: flex;
     align-items: center;
+    gap: 4px;
   }
   .spacer {
     flex: 1;

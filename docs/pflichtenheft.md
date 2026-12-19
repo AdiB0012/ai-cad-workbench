@@ -1,6 +1,6 @@
 # Pflichtenheft – AI CAD Workbench
 
-Dec 18, 2026
+Dec 19, 2026
 
 The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD models from plain language. The agent works only through real, validated modeling tools, so every result can be manufactured. Release 1 targets FDM 3D printing. The reference project is a 1:7 RC Formula 1 car built around off-the-shelf motors, wheels and electronics.
 
@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.7, draft |
+| Document | Pflichtenheft, version 0.8, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,18 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.8
+
+Version 0.8 records the owner's decision to use his own Claude plan in the app, through Claude Code, and his request for a simpler way to switch models (ACW-80).
+
+| Area | Change |
+| --- | --- |
+| AI gateway | F-313: Claude on the user's own Claude plan, through Claude Code installed and signed in on the user's computer, with no API key. For the owner's own use; the API key stays the default for anyone else. Should, R1. |
+| Outside software and interfaces | Claude Code, detected on the machine and run as a separate program. |
+| User interface | Section 7: a model menu beside Send switches the model and where it runs (key interaction 10). The AI provider settings have one card for each way to reach a model. |
+| Open decisions | Whether release builds offer Claude on the user's plan. |
+| Effort | The app has 117 functional requirements, 47 of them in R1. The effort estimate stays as it is until it is redone at the R1 gate. |
 
 ### Changes in version 0.7
 
@@ -208,6 +220,7 @@ Release order: Windows and Linux in R1, macOS in R2. This assumes the owner work
 | Python runtime with build123d and OCP (OpenCascade) | Geometry worker | Bundled and managed by the app | R1 |
 | OrcaSlicer or PrusaSlicer | Slicing, print time, filament use | Detected if installed | R1 open file, R2 metrics |
 | Ollama, LM Studio, llama.cpp server, vLLM | Local models | Installed by the user, reached on localhost | R1 |
+| Claude Code | Claude on the user's own plan (F-313) | Installed and signed in by the user, detected on the machine | R1 |
 | Gmsh and CalculiX | Meshing and strength analysis | Downloaded on demand | R3 |
 | OS keychain | Stores API keys | Part of the OS | R1 |
 
@@ -217,6 +230,7 @@ Release order: Windows and Linux in R1, macOS in R2. This assumes the owner work
 | --- | --- | --- |
 | Cloud AI providers | Outgoing | HTTPS, each provider's API |
 | Local AI runtimes | Outgoing, localhost only | OpenAI-compatible HTTP |
+| Claude Code | Outgoing, a separate program | Command line, stream-json over stdin and stdout |
 | MCP server | Incoming | Model Context Protocol over stdio and local HTTP |
 | MCP client | Outgoing | Model Context Protocol |
 | Workers | Internal | JSON-RPC over stdio, one process per worker |
@@ -227,7 +241,7 @@ The Bambu Lab printer connection, through Bambu Connect or through MQTT and FTP 
 
 ## 4. Functional requirements
 
-The app has 116 functional requirements in nine areas. Each table gives every requirement a priority and a release.
+The app has 117 functional requirements in nine areas. Each table gives every requirement a priority and a release.
 
 ### 4.1 Project and modeling core
 
@@ -296,6 +310,7 @@ One gateway hides the differences between providers. Most local runtimes and man
 | F-310 | MCP server: exposes the app's tools so Claude Code, Claude Desktop and other MCP clients can drive it. | Should | R3 |
 | F-311 | MCP client: connects outside MCP servers, such as a supplier catalogue. | Could | R3 |
 | F-312 | Model benchmark: runs the evaluation suite (section 10) against any configured model and shows its score, to help pick a local model. | Should | R2 |
+| F-313 | Claude on the user's own Claude plan (Pro or Max), through Claude Code installed and signed in on the user's computer, with no API key. For the owner's own use; the API key stays the default for anyone else. Local-only mode turns it off. | Should | R1 |
 
 ### 4.4 Component library and build-around design
 
@@ -579,7 +594,7 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 
 - **Left, project tree:** parts, components, features, parameters. Each part shows its lifecycle status (F-900). Click to select, double-click to edit.
 - **Centre, 3D viewport:** the model, the selection, section view, measuring, and a ghost preview of pending AI changes.
-- **Right, AI panel:** chat, the current plan as an editable card, the tool-call trace (collapsed by default) and the session cost.
+- **Right, AI panel:** chat, the current plan as an editable card, the tool-call trace (collapsed by default) and the session cost. A model menu beside Send names the model in use and where it runs, and switches both (F-300, F-313).
 - **Bottom, issues and history:** check results with green, yellow and red badges, and a timeline of features, versions and print records.
 - **Start page, from R2:** the project plan with all parts by lifecycle status, open questions and the proposed next step (F-901).
 
@@ -603,10 +618,11 @@ In the left panel, a mode puts its own items above the project tree: the skeleto
 7. After a print, click a hole, seat or joint and report "fits", "too tight" or "too loose". The app proposes the correction (F-904).
 8. When a change fails, pick one of the offered fixes or return to the last good state (F-214).
 9. Right-click a face, an edge, a feature or a part to pick an action for it by hand, such as a fillet on the selected edges (F-120).
+10. Switch the model from the menu beside Send: Claude on the user's plan, Claude with an API key, or a local model. The conversation goes on with the new model (UC-08).
 
 ### Settings
 
-General, with the theme and the language (NF-19); AI providers and routing; printers and calibration; materials; component library; privacy, with the local-only switch and the connection log.
+General, with the theme and the language (NF-19); AI providers, with one card for each way to reach a model, and routing; printers and calibration; materials; component library; privacy, with the local-only switch and the connection log.
 
 ### First run
 
@@ -801,6 +817,7 @@ All except the product name should be settled during the R0 spike.
 | Reference layout for the F1 car (F-413) | Rear-motor pan car with a direct-drive rear axle | Fewest drivetrain parts for a first build; common in RC Formula cars |
 | Release cut of version 0.2 | R1 is the single-part loop; the moved items are listed in section 0 | Keeps every gate reachable. The owner can move items back in the tables |
 | First UI language | English first, German translation files from day one | Most CAD terms and model training data are English |
+| Claude on the user's plan in release builds (F-313) | Only for the owner's own use; the API key stays the default for anyone else | Anthropic asks products for other people to use API keys |
 | Product name | Open | Needed before the first public release |
 
 ## 12. Glossary

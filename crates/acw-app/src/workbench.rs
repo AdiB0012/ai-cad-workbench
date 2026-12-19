@@ -23,7 +23,7 @@ use crate::keys::{KeyStatus, KeysView};
 use crate::models::ModelsView;
 use crate::privacy::PrivacyView;
 use crate::selection::{Selected, Target};
-use crate::settings::AppSettings;
+use crate::settings::{AppSettings, ProviderKind};
 use acw_agent::{Conversation, Outcome};
 use acw_gateway::{ChatRequest, Provider};
 use acw_net::{Keychain, Net};
@@ -446,6 +446,10 @@ pub struct Workbench {
     model_keychain: Option<Keychain>,
     /// Why the model the settings pick is not connected.
     model_error: Option<Failure>,
+    /// What the app knows of the user's Claude Code (F-313).
+    claude_code: crate::models::ClaudeCodeFound,
+    /// The models the local server offered when last asked.
+    found_models: Option<crate::models::Found>,
 }
 
 /// A reply to stream: what [`Workbench::chat_send`] answers.
@@ -486,6 +490,8 @@ impl Workbench {
             keys: KeyStatus::default(),
             model_keychain: None,
             model_error: None,
+            claude_code: crate::models::ClaudeCodeFound::default(),
+            found_models: None,
         }
     }
 
@@ -575,13 +581,60 @@ impl Workbench {
     }
 
     /// Connects the model the settings pick, with its key read from
-    /// `keychain` at the moment of use (F-300, F-306). A model given
-    /// before, such as a test's scripted one, stays.
-    pub fn start_models(&mut self, keychain: Keychain) {
+    /// `keychain` at the moment of use (F-300, F-306), or through the
+    /// Claude Code at `claude_code` (F-313). A model given before, such as
+    /// a test's scripted one, stays.
+    pub fn start_models(&mut self, keychain: Keychain, claude_code: Option<PathBuf>) {
         self.model_keychain = Some(keychain);
+        self.claude_code.program = claude_code;
         if self.provider.is_none() {
             self.connect_model();
         }
+    }
+
+    /// Whether local-only mode is on (F-304).
+    pub fn local_only(&self) -> bool {
+        self.settings.local_only
+    }
+
+    /// The app's own folder Claude Code runs in: under the settings
+    /// folder, which only this user can write, so nothing else can leave
+    /// files there for it (F-313, AD-22).
+    pub fn claude_code_dir(&self) -> Option<PathBuf> {
+        self.settings_folder
+            .as_ref()
+            .map(|folder| folder.join("claude-code"))
+    }
+
+    /// Takes in what a look for Claude Code found (F-313). While it is the
+    /// model in use, it connects again with what was found.
+    pub fn claude_code_checked(&mut self, found: crate::models::ClaudeCodeFound) {
+        let moved = found.program != self.claude_code.program;
+        self.claude_code = found;
+        if moved && self.claude_code_in_use() {
+            self.connect_model();
+        }
+    }
+
+    /// Whether the settings pick Claude on the user's plan (F-313).
+    pub fn claude_code_in_use(&self) -> bool {
+        self.settings.models.provider == Some(ProviderKind::ClaudeCode)
+    }
+
+    /// Where Claude Code is, once found.
+    pub fn claude_code_program(&self) -> Option<PathBuf> {
+        self.claude_code.program.clone()
+    }
+
+    /// Takes in the models the server at `base_url` offered, or why it did
+    /// not answer.
+    pub fn models_found(&mut self, base_url: String, models: Result<Vec<String>, Failure>) {
+        self.found_models = Some(crate::models::Found { base_url, models });
+    }
+
+    /// The keychain the adapters read their keys from, once set up.
+    pub fn model_keychain(&self) -> Option<Keychain> {
+        self.model_keychain.clone()
     }
 
     /// Picks `provider`'s adapter with `model`, and `base_url` for the
@@ -612,7 +665,12 @@ impl Workbench {
         let Some(keychain) = &self.model_keychain else {
             return;
         };
-        match crate::models::connect(&self.settings.models, self.net.as_ref(), keychain) {
+        let workdir = self.claude_code_dir();
+        let place = crate::models::ClaudeCodePlace {
+            program: self.claude_code.program.as_deref(),
+            workdir: workdir.as_deref(),
+        };
+        match crate::models::connect(&self.settings.models, self.net.as_ref(), keychain, place) {
             Ok(provider) => {
                 self.provider = provider;
                 self.model_error = None;
@@ -998,7 +1056,12 @@ impl Workbench {
             self.settings_error.as_deref(),
         );
         slices.keys = crate::keys::view(&self.keys);
-        slices.models = crate::models::view(&self.settings.models, self.model_error.as_ref());
+        slices.models = crate::models::view(
+            &self.settings.models,
+            self.model_error.as_ref(),
+            &self.claude_code,
+            self.found_models.as_ref(),
+        );
         slices
     }
 

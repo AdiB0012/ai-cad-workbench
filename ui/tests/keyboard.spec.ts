@@ -200,7 +200,12 @@ test('settings show their six sections', async ({ page }) => {
 
   await sections.nth(1).click();
   await expect(dialog.getByRole('heading', { level: 3 })).toHaveText('AI providers');
-  await expect(dialog.getByRole('list', { name: 'API keys' }).getByRole('listitem')).toHaveCount(2);
+  // One card for each way to reach a model (F-300, F-313).
+  await expect(dialog.getByRole('heading', { level: 4 })).toHaveText([
+    'Claude with your plan',
+    'Claude with an API key',
+    'Local model or other server',
+  ]);
 
   await sections.nth(5).click();
   await expect(sections.nth(5)).toHaveAttribute('aria-pressed', 'true');

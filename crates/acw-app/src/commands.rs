@@ -249,18 +249,45 @@ impl Bench {
     }
 
     /// Connects the model the settings pick, with keys from `keychain`
-    /// (F-300, F-306). Call it after [`Bench::start_net`], which reads the
+    /// (F-300, F-306), or through the Claude Code at `claude_code`
+    /// (F-313). Call it after [`Bench::start_net`], which reads the
     /// settings. As with the model a test gives, the window's first
     /// snapshot names it.
-    pub fn start_models(&self, keychain: acw_net::Keychain) {
+    pub fn start_models(&self, keychain: acw_net::Keychain, claude_code: Option<PathBuf>) {
         let mut bench = self
             .workbench
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        bench.start_models(keychain);
+        bench.start_models(keychain, claude_code);
         if bench.publish().is_some() {
             *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
         }
+    }
+
+    /// Looks for the user's Claude Code again and asks it whether it is
+    /// signed in, off the command queue, then sends the window what it
+    /// found (F-313).
+    pub async fn check_claude_code<R: Runtime>(
+        &self,
+        app: &AppHandle<R>,
+    ) -> Result<Applied, Failure> {
+        let asking = self.clone();
+        let (local_only, workdir) = tauri::async_runtime::spawn_blocking(move || {
+            asking.read(|wb| (wb.local_only(), wb.claude_code_dir()))
+        })
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?;
+        let found = crate::models::check_claude_code(local_only, workdir).await?;
+        let bench = self.clone();
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            bench.change(&app, move |wb, _| {
+                wb.claude_code_checked(found);
+                Ok(())
+            })
+        })
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?
     }
 
     /// The egress guard every request of the core goes through (AD-08),
@@ -861,6 +888,45 @@ pub async fn model_set<R: Runtime>(
         wb.set_model(&provider, &model, base_url.as_deref())
     })
     .await
+}
+
+/// Looks for the user's Claude Code and asks it whether it is signed in
+/// (F-313). Neither question goes online; local-only mode leaves both
+/// unasked (F-304).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn claude_code_check<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    bench.inner().clone().check_claude_code(&app).await
+}
+
+/// Asks the OpenAI-compatible server at `base_url` which models it offers,
+/// for the model menu (F-300). The answer, or why there was none, goes to
+/// the window; the settings do not change.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn models_discover<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    base_url: String,
+) -> Result<Applied, Failure> {
+    let bench = bench.inner().clone();
+    let asking = bench.clone();
+    let (net, keychain) = tauri::async_runtime::spawn_blocking(move || {
+        asking.read(|wb| (wb.net(), wb.model_keychain()))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?;
+    let models = crate::models::discover(&base_url, net, keychain).await;
+    let base_url = crate::models::checked_base_url(&base_url).unwrap_or(base_url);
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change(&app, move |wb, _| {
+            wb.models_found(base_url, models);
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
 }
 
 /// Saves `key` as `provider`'s API key in the OS keychain, in place of any

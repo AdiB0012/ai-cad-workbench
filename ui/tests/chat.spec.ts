@@ -24,7 +24,7 @@ test('a message gets a reply that streams in and stays in the conversation', asy
   await expect(conversation(page)).toContainText('Open a project to talk about it');
   await expect(box(page)).toBeDisabled();
   await openGearbox(page);
-  await expect(assistant(page).getByTestId('chat-model')).toHaveText('Model: Mock model');
+  await expect(assistant(page).getByTestId('model-menu')).toHaveText('Mock model');
 
   await page.evaluate(() =>
     window.__acwMockCore?.scriptReply({ pieces: ['The base ', 'is 4 mm ', 'thick.'] }),
@@ -51,7 +51,9 @@ test('a message gets a reply that streams in and stays in the conversation', asy
     window.__acwMockCore?.calls.filter((c) => c.command === 'chat_send').map((c) => c.args),
   );
   expect(sent).toEqual([{ text: 'How thick is the base?' }, { text: 'Why\nso thin?' }]);
-  // Model output shows as text, never as HTML (F-810).
+  // Model output shows as text, never as HTML (F-810). The reply before it
+  // must finish first: Enter does nothing while a reply streams.
+  await expect(messages(page).nth(3)).toHaveAttribute('data-state', 'done');
   await page.evaluate(() => window.__acwMockCore?.scriptReply({ pieces: ['<b>bold</b>'] }));
   await box(page).fill('Markup?');
   await box(page).press('Enter');
@@ -138,7 +140,7 @@ test('without a model the box waits for one, and a new project starts a new conv
   await box(page).press('Enter');
   await expect(messages(page)).toHaveCount(2);
   await page.evaluate(() => window.__acwMockCore?.connectModel(null));
-  await expect(assistant(page).getByTestId('chat-model')).toHaveText('No model is connected yet.');
+  await expect(assistant(page).getByTestId('model-menu')).toHaveText('Choose a model');
   await expect(box(page)).toBeDisabled();
   await expect(assistant(page).getByRole('button', { name: 'Attach' })).toBeDisabled();
   await page.evaluate(() => window.__acwMockCore?.connectModel('Mock model'));

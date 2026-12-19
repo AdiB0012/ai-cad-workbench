@@ -3,19 +3,44 @@
 // a command to the core and waits for its patch; none changes the window's
 // state itself (F-107).
 import type { Actions } from './actions';
-import type { ModelProvider } from './core';
+import type { ModelProvider, ModelsView } from './core';
 import type { CoreState } from './core-state.svelte';
 import { t, type MessageKey } from './i18n/index.svelte';
 
 /** The providers that take an API key, as the core's keys slice lists them (F-300, F-306). */
 export const KEY_PROVIDERS = ['anthropic', 'openai_compatible'] as const;
 
-/** The adapters the assistant can talk through (F-300), in the order the settings show them. */
-export const MODEL_PROVIDERS: readonly ModelProvider[] = ['anthropic', 'openai_compatible'];
+/**
+ * The adapters the assistant can talk through (F-300, F-313), in the order
+ * the model menu and the settings show them: Claude on the user's plan,
+ * Claude with an API key, then a local model or another server.
+ */
+export const MODEL_PROVIDERS: readonly ModelProvider[] = ['claude_code', 'anthropic', 'openai_compatible'];
 
-/** A provider's name as the window shows it. */
+/** The name of a provider that takes a key, as the keys show it. */
 export function providerName(provider: string): MessageKey {
   return provider === 'anthropic' ? 'keys.provider.anthropic' : 'keys.provider.openai_compatible';
+}
+
+/** Where a provider's model runs, as the model menu names it: the OpenAI-compatible one is local or a server. */
+export function sourceName(models: ModelsView, provider: ModelProvider): MessageKey {
+  if (provider === 'openai_compatible') {
+    return models.openai_compatible.local ? 'model.source.local' : 'model.source.server';
+  }
+  return provider === 'anthropic' ? 'model.source.anthropic' : 'model.source.claude_code';
+}
+
+/** A model's name as the window shows it: a Claude model's short name, such as Opus 5.5, or its id. */
+export function modelLabel(models: ModelsView, id: string): string {
+  return models.claude_models.find((m) => m.id === id)?.label ?? id;
+}
+
+/**
+ * Whether local-only mode keeps `provider` from its model (F-304): Claude
+ * runs in the cloud, and a server that is not this computer is out of reach.
+ */
+export function cutOff(models: ModelsView, provider: ModelProvider, localOnly: boolean): boolean {
+  return localOnly && (provider !== 'openai_compatible' || !models.openai_compatible.local);
 }
 
 /** Registers the project actions on `actions`. */
@@ -29,6 +54,25 @@ export function registerProjectActions(actions: Actions, state: CoreState): void
     title: () => 'privacy.localOnlyTitle',
     pressed: () => state.privacy.local_only,
     run: () => void state.setLocalOnly(!state.privacy.local_only),
+  });
+  // F-313: whether Claude Code is on this computer and signed in. It runs
+  // no program in local-only mode, so it cannot run then (F-304).
+  actions.register({
+    id: 'model.check',
+    label: () => 'model.check',
+    title: () => 'model.checkTitle',
+    enabled: () => !state.privacy.local_only,
+    run: () => void state.checkClaudeCode(),
+  });
+  // F-300: the models the OpenAI-compatible server in use offers, for the
+  // model menu. A server that is not this computer is out of reach in
+  // local-only mode.
+  actions.register({
+    id: 'model.discover',
+    label: () => 'model.discover',
+    title: () => 'model.discoverTitle',
+    enabled: () => !cutOff(state.models, 'openai_compatible', state.privacy.local_only),
+    run: () => void state.discoverModels(state.models.openai_compatible.base_url),
   });
   // F-306: removing a provider's key from the keychain. Saving one needs
   // its field, so that action lives with the field in Settings, AI providers.

@@ -30,6 +30,14 @@ pub const PROVIDER: &str = "openai_compatible";
 /// The address the settings start with: Ollama on this computer.
 pub const DEFAULT_BASE_URL: &str = "http://localhost:11434/v1";
 
+/// The most model names [`OpenAiCompatible::models`] answers. A local
+/// server has a handful; a cloud service such as OpenRouter has hundreds,
+/// more than a menu can show.
+pub const MAX_MODELS: usize = 100;
+
+/// How long a server may take to list its models.
+const LIST_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// OpenAI's own API, which names the token limit `max_completion_tokens`
 /// and refuses `max_tokens` for its reasoning models. Every other server
 /// takes `max_tokens`.
@@ -142,6 +150,56 @@ impl OpenAiCompatible {
         });
         body[limit] = json!(request.max_tokens);
         body
+    }
+
+    /// The names of the models the server offers (`GET {base_url}/models`,
+    /// which Ollama, LM Studio, llama.cpp server, vLLM, OpenAI and
+    /// OpenRouter all answer), sorted, at most [`MAX_MODELS`], for the
+    /// model picker. The key goes as for a chat. A name with spaces or
+    /// control characters is left out.
+    pub async fn models(&self) -> Result<Vec<String>, GatewayError> {
+        let endpoint = acw_net::endpoint(&self.base_url).map_err(http::net_failure)?;
+        let key = match self.keys.read().await {
+            Ok(Some(key)) if may_carry_key(&endpoint) => Some(key),
+            // A local server takes no key; one that wants it says so.
+            _ => None,
+        };
+        let bearer = key
+            .as_ref()
+            .map(|k| Zeroizing::new(format!("Bearer {}", k.expose())));
+        let mut headers = Vec::new();
+        if let Some(bearer) = &bearer {
+            headers.push(Header::Secret("authorization", bearer.as_str()));
+        }
+        let url = format!("{}/models", self.base_url);
+        let call = http::Call {
+            net: &self.net,
+            purpose: PROVIDER,
+            url: &url,
+            key: key.as_ref().map(|k| k.expose()),
+            wait: self.wait.min(LIST_TIMEOUT),
+            message_of: error_message,
+        };
+        let answer = http::get_json(&call, &headers).await?;
+        let Some(data) = answer["data"].as_array() else {
+            return Err(GatewayError::Protocol(
+                "the server's list of models has no data".into(),
+            ));
+        };
+        let mut names: Vec<String> = data
+            .iter()
+            .filter_map(|m| m["id"].as_str())
+            .filter(|id| {
+                !id.is_empty()
+                    && id.chars().count() <= 256
+                    && !id.chars().any(|c| c.is_whitespace() || c.is_control())
+            })
+            .map(str::to_string)
+            .collect();
+        names.sort();
+        names.dedup();
+        names.truncate(MAX_MODELS);
+        Ok(names)
     }
 
     fn is_openai(&self) -> bool {

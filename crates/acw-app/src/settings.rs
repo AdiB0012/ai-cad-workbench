@@ -1,7 +1,7 @@
 //! The app's own settings, apart from any project: `settings.json` in the
 //! app's config folder (docs/architecture.md, "Files"). Local-only mode
-//! (F-304) and the model the assistant uses (F-300) live here. No secret
-//! does: keys stay in the OS keychain (F-306).
+//! (F-304) and the model the assistant uses (F-300, F-313) live here. No
+//! secret does: keys stay in the OS keychain (F-306).
 
 use std::fs;
 use std::path::Path;
@@ -18,9 +18,10 @@ pub const FILE: &str = "settings.json";
 /// a newer version of the app.
 pub const SET_ASIDE: &str = "settings.unreadable.json";
 
-/// The version of the file's layout. Version 1 had no models; it reads as
-/// version 2 with the default models.
-const SCHEMA_VERSION: u32 = 2;
+/// The version of the file's layout. Version 1 had no models, and version
+/// 2 no Claude subscription; each reads as version 3 with the defaults of
+/// what it lacked.
+const SCHEMA_VERSION: u32 = 3;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,11 +45,14 @@ impl Default for AppSettings {
     }
 }
 
-/// An R1 adapter (F-300), named as the keychain files its key.
+/// An R1 adapter (F-300, F-313), named as the keychain files its key and
+/// the connection log its requests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderKind {
     Anthropic,
+    /// Claude on the user's own plan, through their Claude Code (AD-22).
+    ClaudeCode,
     OpenaiCompatible,
 }
 
@@ -57,13 +61,14 @@ impl ProviderKind {
     pub fn name(self) -> &'static str {
         match self {
             Self::Anthropic => acw_gateway::anthropic::PROVIDER,
+            Self::ClaudeCode => acw_gateway::claude_code::PROVIDER,
             Self::OpenaiCompatible => acw_gateway::openai::PROVIDER,
         }
     }
 
     /// The adapter named `name`, if it is one.
     pub fn named(name: &str) -> Option<Self> {
-        [Self::Anthropic, Self::OpenaiCompatible]
+        [Self::Anthropic, Self::ClaudeCode, Self::OpenaiCompatible]
             .into_iter()
             .find(|kind| kind.name() == name)
     }
@@ -77,6 +82,9 @@ pub struct ModelSettings {
     /// The adapter in use; none until the user picks one.
     pub provider: Option<ProviderKind>,
     pub anthropic: AnthropicSettings,
+    /// Missing from version 2 files, which read with the default.
+    #[serde(default)]
+    pub claude_code: ClaudeCodeSettings,
     pub openai_compatible: OpenAiSettings,
 }
 
@@ -87,6 +95,7 @@ impl Default for ModelSettings {
             anthropic: AnthropicSettings {
                 model: acw_gateway::anthropic::DEFAULT_MODEL.into(),
             },
+            claude_code: ClaudeCodeSettings::default(),
             openai_compatible: OpenAiSettings {
                 base_url: acw_gateway::openai::DEFAULT_BASE_URL.into(),
                 model: String::new(),
@@ -101,6 +110,22 @@ impl Default for ModelSettings {
 pub struct AnthropicSettings {
     /// The model's id, such as `claude-opus-5-5`.
     pub model: String,
+}
+
+/// The Claude subscription's settings (F-313).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClaudeCodeSettings {
+    /// The model's id, as Claude Code takes it, such as `claude-opus-5-5`.
+    pub model: String,
+}
+
+impl Default for ClaudeCodeSettings {
+    fn default() -> Self {
+        Self {
+            model: acw_gateway::claude_code::DEFAULT_MODEL.into(),
+        }
+    }
 }
 
 /// The OpenAI-compatible adapter's settings.
@@ -142,9 +167,12 @@ pub fn load(folder: &Path) -> Loaded {
         Err(err) => return fail_closed(format!("{}: {err}", path.display())),
     };
     match serde_json::from_str::<AppSettings>(&text) {
-        // Version 1 had no models: they read as the defaults.
+        // Version 1 had no models, and version 2 no Claude subscription:
+        // they read as the defaults.
         Ok(settings)
-            if settings.schema_version == 1 && settings.models == ModelSettings::default() =>
+            if (settings.schema_version == 1 && settings.models == ModelSettings::default())
+                || (settings.schema_version == 2
+                    && settings.models.claude_code == ClaudeCodeSettings::default()) =>
         {
             Loaded {
                 settings: AppSettings {
@@ -270,11 +298,14 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "schema_version": 2,
+  "schema_version": 3,
   "local_only": true,
   "models": {
     "provider": null,
     "anthropic": {
+      "model": "claude-opus-5-5"
+    },
+    "claude_code": {
       "model": "claude-opus-5-5"
     },
     "openai_compatible": {
@@ -327,7 +358,43 @@ mod tests {
             ProviderKind::named("anthropic"),
             Some(ProviderKind::Anthropic)
         );
+        assert_eq!(
+            ProviderKind::named("claude_code"),
+            Some(ProviderKind::ClaudeCode)
+        );
         assert_eq!(ProviderKind::named("ollama"), None);
+    }
+
+    #[test]
+    fn a_version_2_file_reads_with_the_default_claude_subscription() {
+        let dir = TempDir::new().unwrap();
+        fs::write(
+            dir.path().join(FILE),
+            r#"{"schema_version": 2, "local_only": false, "models": {
+                "provider": "anthropic",
+                "anthropic": {"model": "claude-sonnet-5-5"},
+                "openai_compatible": {"base_url": "http://localhost:11434/v1", "model": "qwen3:8b"}}}"#,
+        )
+        .unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(loaded.unreadable, None);
+        assert_eq!(loaded.settings.schema_version, 3);
+        assert_eq!(loaded.settings.models.anthropic.model, "claude-sonnet-5-5");
+        assert_eq!(
+            loaded.settings.models.claude_code,
+            ClaudeCodeSettings::default()
+        );
+        // A version 2 file cannot name what only version 3 knows.
+        fs::write(
+            dir.path().join(FILE),
+            r#"{"schema_version": 2, "local_only": false, "models": {
+                "provider": "claude_code",
+                "anthropic": {"model": "claude-opus-5-5"},
+                "claude_code": {"model": "claude-haiku-5-5"},
+                "openai_compatible": {"base_url": "http://localhost:11434/v1", "model": ""}}}"#,
+        )
+        .unwrap();
+        assert!(load(dir.path()).unreadable.is_some());
     }
 
     #[test]
@@ -336,7 +403,7 @@ mod tests {
         for text in [
             "{ not json",
             "{\"schema_version\": 1}",
-            "{\"schema_version\": 3, \"local_only\": false}",
+            "{\"schema_version\": 4, \"local_only\": false}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
             "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",
         ] {

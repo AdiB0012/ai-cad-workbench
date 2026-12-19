@@ -11,6 +11,11 @@
 //! mode on cuts every request still under way to another computer, its
 //! reply included.
 //!
+//! An outside program that connects on its own, such as the user's Claude
+//! Code (AD-22), asks [`Net::outside`] before it starts: the connection is
+//! logged, refused in local-only mode, and [`Outside::cut`] tells the caller
+//! to stop the program when the mode turns on.
+//!
 //! HTTPS uses rustls with the aws-lc-rs provider (AD-20), and the system's
 //! trust store checks certificates.
 //!
@@ -314,20 +319,19 @@ impl Net {
         body: Vec<u8>,
     ) -> Result<Request, NetError> {
         let mut request = self.request(reqwest::Method::POST, url)?;
-        let map = request.headers_mut();
-        map.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        for header in headers {
-            let (name, value, secret) = match header {
-                Header::Plain(name, value) => (name, value, false),
-                Header::Secret(name, value) => (name, value, true),
-            };
-            let invalid = || NetError::BadRequest(format!("the {name} header is not valid"));
-            let key = HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid())?;
-            let mut value = HeaderValue::from_str(value).map_err(|_| invalid())?;
-            value.set_sensitive(secret);
-            map.insert(key, value);
-        }
+        request
+            .headers_mut()
+            .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        insert_headers(request.headers_mut(), headers)?;
         *request.body_mut() = Some(body.into());
+        Ok(request)
+    }
+
+    /// A GET of `url` with `headers`, for [`Net::send`]. A secret header's
+    /// value is marked sensitive (NF-13).
+    pub fn get(&self, url: &str, headers: &[Header<'_>]) -> Result<Request, NetError> {
+        let mut request = self.request(reqwest::Method::GET, url)?;
+        insert_headers(request.headers_mut(), headers)?;
         Ok(request)
     }
 
@@ -379,6 +383,39 @@ impl Net {
         })
     }
 
+    /// Records a connection that an outside program makes for the core,
+    /// which the guard cannot see: Claude Code, which the subscription
+    /// provider starts, connects to its provider by itself (AD-22). The log
+    /// names `host` and `port` as the program's maker gives them, for
+    /// `purpose`. Local-only mode refuses it unless the host is this
+    /// computer, so the caller must not start the program then. The answer
+    /// watches the mode: turning it on later ends the program's work
+    /// (F-304, NF-17).
+    pub fn outside(&self, purpose: &str, host: &str, port: u16) -> Result<Outside, NetError> {
+        let parsed =
+            url::Host::parse(host).map_err(|_| NetError::BadUrl(format!("{host}:{port}")))?;
+        let local_only = self.local_only();
+        let this_computer = is_this_computer(&parsed);
+        let allowed = !local_only || this_computer;
+        self.record(Connection {
+            at: (self.clock)(),
+            purpose: purpose.to_string(),
+            host: parsed.to_string(),
+            port,
+            allowed,
+            local_only,
+        });
+        if !allowed {
+            return Err(NetError::LocalOnly {
+                host: parsed.to_string(),
+            });
+        }
+        Ok(Outside {
+            mode: (!this_computer).then(|| self.mode.subscribe()),
+            host: parsed.to_string(),
+        })
+    }
+
     fn record(&self, connection: Connection) {
         {
             let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
@@ -392,6 +429,23 @@ impl Net {
             on_log();
         }
     }
+}
+
+/// Puts `headers` on a request; a secret header's value is marked
+/// sensitive, so it never shows in debug output (NF-13).
+fn insert_headers(map: &mut HeaderMap, headers: &[Header<'_>]) -> Result<(), NetError> {
+    for header in headers {
+        let (name, value, secret) = match header {
+            Header::Plain(name, value) => (name, value, false),
+            Header::Secret(name, value) => (name, value, true),
+        };
+        let invalid = || NetError::BadRequest(format!("the {name} header is not valid"));
+        let key = HeaderName::from_bytes(name.as_bytes()).map_err(|_| invalid())?;
+        let mut value = HeaderValue::from_str(value).map_err(|_| invalid())?;
+        value.set_sensitive(secret);
+        map.insert(key, value);
+    }
+    Ok(())
 }
 
 /// A reply from [`Net::send`]. Its body is read through it, so turning
@@ -433,6 +487,30 @@ impl Reply {
             body.extend_from_slice(&piece);
         }
         String::from_utf8(body).map_err(|e| NetError::Failed(e.to_string()))
+    }
+}
+
+/// A connection an outside program makes for the core, as
+/// [`Net::outside`] logged it.
+#[derive(Debug)]
+pub struct Outside {
+    /// The mode to watch, for a host that is not this computer.
+    mode: Option<watch::Receiver<bool>>,
+    host: String,
+}
+
+impl Outside {
+    /// Returns once local-only mode is on, with the error that says so;
+    /// never for a host on this computer, or once the guard is gone. The
+    /// caller then stops the program.
+    pub async fn cut(&mut self) -> NetError {
+        match &mut self.mode {
+            Some(mode) => switched_on(mode).await,
+            None => std::future::pending::<()>().await,
+        }
+        NetError::LocalOnly {
+            host: self.host.clone(),
+        }
     }
 }
 
@@ -719,6 +797,62 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(cut.unwrap_err().code(), "local_only");
+    }
+
+    #[tokio::test]
+    async fn an_outside_program_s_connection_is_logged_and_refused_in_local_only_mode() {
+        let net = net(false);
+        let mut outside = net
+            .outside("claude_code", "api.anthropic.com", 443)
+            .unwrap();
+        // Local-only mode is refused before the program starts, and logged.
+        net.set_local_only(true);
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), outside.cut())
+                .await
+                .unwrap()
+                .code(),
+            "local_only",
+            "turning the mode on ends the program's work"
+        );
+        let refused = net
+            .outside("claude_code", "api.anthropic.com", 443)
+            .unwrap_err();
+        assert_eq!(refused.code(), "local_only");
+        // A program that talks to this computer only is never cut.
+        let mut here = net.outside("test", "localhost", 8080).unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), here.cut())
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            net.log()
+                .connections
+                .iter()
+                .map(|c| (
+                    c.purpose.as_str(),
+                    c.host.as_str(),
+                    c.port,
+                    c.allowed,
+                    c.local_only
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("claude_code", "api.anthropic.com", 443, true, false),
+                ("claude_code", "api.anthropic.com", 443, false, true),
+                ("test", "localhost", 8080, true, true),
+            ]
+        );
+        assert_eq!(
+            net.outside("test", "not a host", 1).unwrap_err().code(),
+            "bad_url"
+        );
+        assert_eq!(
+            net.log().connections.len(),
+            3,
+            "a bad host is not a connection"
+        );
     }
 
     #[tokio::test]

@@ -13,6 +13,23 @@ every commit (docs/architecture.md, "Tests"). One folder per adapter.
   `text` it streamed, then the `stop` and `usage` of a reply, or the `error`
   with its `code` and whole `detail`.
 
+## Claude Code
+
+`claude_code/` holds what Claude Code prints on stdout with
+`--output-format stream-json`, one JSON frame per line, for the contract
+tests in `../claude_code.rs`. A stand-in program, `acw-fake-claude-code`,
+replays a file and logs the arguments, environment and input it was given.
+Lines that start with `//` are comments the stand-in skips.
+
+`text.jsonl` was recorded from Claude Code 2.1.353 against a fake Messages
+API on this computer, so no account was involved. The session id and the
+message uuids are replaced with made-up ones, the working folder is `/work`,
+and the timing fields and Claude Code's own summary frame are left out.
+`not_signed_in.jsonl` keeps the frames Claude Code printed without a
+sign-in, with Claude Code's usual message. `max_tokens.jsonl` and
+`rate_limited.jsonl` are edited by hand from those, in the shape the Agent
+SDK's types give. The first line of each file says which it is.
+
 ## Where the answers come from
 
 `live.sse` in each folder is a real answer, recorded by the live check. Its

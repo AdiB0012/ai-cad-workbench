@@ -500,3 +500,52 @@ async fn a_key_goes_over_plain_http_only_to_this_computer() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_server_lists_its_models_for_the_picker() {
+    // Ollama's answer to GET /v1/models, with a name the settings refuse
+    // and a repeat.
+    let body = br#"{"object":"list","data":[{"id":"qwen3:8b","object":"model","created":1,"owned_by":"library"},{"id":"llama3.2:3b","object":"model"},{"id":"bad name","object":"model"},{"id":"qwen3:8b","object":"model"}]}"#;
+    let replay = Replay::start_as(200, "application/json", body.to_vec(), 7, Ending::Close).await;
+    let net = common::net(true);
+    let (keychain, _) = common::keychain(openai::PROVIDER, Some(KEY));
+    let adapter = OpenAiCompatible::new(
+        Arc::clone(&net),
+        Keys::new(keychain, openai::PROVIDER),
+        &format!("{}/v1", replay.url()),
+        "",
+    );
+    assert_eq!(adapter.models().await.unwrap(), ["llama3.2:3b", "qwen3:8b"]);
+    let got = replay.got().unwrap();
+    assert!(got.head.starts_with("GET /v1/models "), "{}", got.head);
+    assert_eq!(
+        got.header("authorization"),
+        Some(format!("Bearer {KEY}")),
+        "the key goes to this computer as for a chat"
+    );
+    assert_eq!(net.log().connections[0].purpose, openai::PROVIDER);
+
+    // An error answer names the server's message, without the key.
+    let refused = Replay::start_as(
+        401,
+        "application/json",
+        format!(r#"{{"error":{{"message":"bad key {KEY}"}}}}"#).into_bytes(),
+        64,
+        Ending::Close,
+    )
+    .await;
+    let (keychain, _) = common::keychain(openai::PROVIDER, Some(KEY));
+    let adapter = OpenAiCompatible::new(
+        net,
+        Keys::new(keychain, openai::PROVIDER),
+        &format!("{}/v1", refused.url()),
+        "",
+    );
+    assert_eq!(
+        adapter.models().await,
+        Err(GatewayError::Provider {
+            status: 401,
+            message: "bad key [redacted]".into()
+        })
+    );
+}

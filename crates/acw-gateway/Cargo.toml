@@ -24,8 +24,9 @@ serde_json = "1.0.157"
 # providers as base64.
 base64 = "0.23.1"
 # Already in the tree through acw-net; the keychain is read on a blocking
-# thread, and a provider that sends nothing times out.
-tokio = { version = "1.54.2", features = ["rt", "time"] }
+# thread, a provider that sends nothing times out, and the subscription
+# provider runs Claude Code as a child process (AD-22).
+tokio = { version = "1.54.2", features = ["io-util", "macros", "process", "rt", "time"] }
 # Already in the tree through acw-net; wipes the adapter's own copy of the
 # authorization header. The copy reqwest keeps for the request is not
 # wiped (docs/architecture.md, "Security and privacy").
@@ -36,3 +37,14 @@ acw-net = { path = "../acw-net", features = ["testing"] }
 # Already in the tree through acw-workers; the tests poll the scripted
 # provider's futures, and the contract tests run a replay server.
 tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }
+# Already in the tree through acw-app; the subscription provider's tests
+# give Claude Code a folder of its own.
+tempfile = "3.27.0"
+
+[[bin]]
+# A stand-in for Claude Code: it answers like `claude -p` from a recording,
+# so the subscription provider can be tested without the real program.
+name = "acw-fake-claude-code"
+path = "src/bin/fake_claude_code.rs"
+test = false
+doc = false

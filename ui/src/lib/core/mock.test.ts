@@ -61,13 +61,57 @@ describe('mocked core', () => {
     await core.invoke('model_set', { provider: 'anthropic', model: 'claude-sonnet-5-5', base_url: null });
     const { slices } = await core.invoke('project_snapshot');
     expect(slices.models).toEqual({
+      ...defaultModels(),
       provider: 'anthropic',
       anthropic: { model: 'claude-sonnet-5-5' },
-      openai_compatible: { base_url: 'http://localhost:11434/v1', model: 'qwen3:8b' },
-      error: null,
+      openai_compatible: { base_url: 'http://localhost:11434/v1', model: 'qwen3:8b', local: true, found: null },
     });
     expect(slices.chat.model).toBe('claude-sonnet-5-5');
     expect(slices.chat.messages[0]).toMatchObject({ role: 'user', text: 'Hello' });
+  });
+
+  it('uses Claude on the plan once Claude Code is found, and says whether it is signed in (F-313)', async () => {
+    const core = createMockCore();
+    core.setClaudeCode(false, null);
+    await core.invoke('claude_code_check');
+    await core.invoke('model_set', { provider: 'claude_code', model: 'claude-haiku-5-5', base_url: null });
+    let { slices } = await core.invoke('project_snapshot');
+    expect(slices.chat.model).toBeNull();
+    expect(slices.models.error?.code).toBe('model_setup');
+    expect(slices.models.claude_code).toMatchObject({ found: false, model: 'claude-haiku-5-5' });
+
+    core.setClaudeCode(true, false);
+    await core.invoke('claude_code_check');
+    ({ slices } = await core.invoke('project_snapshot'));
+    expect(slices.chat.model).toBe('claude-haiku-5-5');
+    expect(slices.models.claude_code).toMatchObject({ found: true, version: '2.1.353 (Claude Code)', signed_in: false });
+
+    // Local-only mode asks no program.
+    await core.invoke('privacy_set_local_only', { on: true });
+    await core.invoke('claude_code_check');
+    ({ slices } = await core.invoke('project_snapshot'));
+    expect(slices.models.claude_code).toMatchObject({ version: null, signed_in: null, error: { code: 'local_only' } });
+  });
+
+  it('lists the models a local server offers, and says why a server did not answer', async () => {
+    const core = createMockCore();
+    await core.invoke('models_discover', { base_url: 'http://localhost:11434/v1/' });
+    let { slices } = await core.invoke('project_snapshot');
+    expect(slices.models.openai_compatible.found).toEqual({
+      base_url: 'http://localhost:11434/v1',
+      models: ['llama3.2:3b', 'qwen3-vl:8b'],
+      error: null,
+    });
+    core.serveModels(null);
+    await core.invoke('models_discover', { base_url: 'http://localhost:11434/v1' });
+    ({ slices } = await core.invoke('project_snapshot'));
+    expect(slices.models.openai_compatible.found?.error?.code).toBe('model_unreachable');
+    await core.invoke('privacy_set_local_only', { on: true });
+    await core.invoke('models_discover', { base_url: 'https://openrouter.ai/api/v1' });
+    ({ slices } = await core.invoke('project_snapshot'));
+    expect(slices.models.openai_compatible.found?.error?.detail).toContain('openrouter.ai is not this computer');
+    // The settings did not change.
+    expect(slices.models.openai_compatible.base_url).toBe('http://localhost:11434/v1');
   });
 
   it('refuses a model pick that cannot work, and changes nothing', async () => {

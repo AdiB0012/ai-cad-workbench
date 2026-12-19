@@ -3,16 +3,20 @@
   // providers; printers and calibration; materials; the component library;
   // privacy with the local-only switch and the connection log. Each section
   // fills in with its own feature; until then it says what is missing.
-  // F-300: the AI providers section picks the model the assistant talks to,
-  // through one of the core's adapters; the conversation goes on with it
-  // (UC-08). F-306: it also saves each provider's API key in the OS
-  // keychain. A key goes to the core once and is not kept here; the window
-  // only learns whether the keychain holds one.
+  // F-300, F-313: the AI providers section sets up each way to reach a
+  // model, one card each: Claude on the user's plan through Claude Code,
+  // Claude with an API key, and a local model or another server. Each card
+  // can also pick its model, as the chat's model menu does; the
+  // conversation goes on with it (UC-08). F-306: a card saves its
+  // provider's API key in the OS keychain. A key goes to the core once and
+  // is not kept here; the window only learns whether the keychain holds
+  // one.
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { Failure, ModelProvider } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { KEY_PROVIDERS, MODEL_PROVIDERS, providerName } from '../lib/project-actions';
+  import { foundAt, planStatus, serverStatus, type StatusLine } from '../lib/model-status';
+  import { cutOff, KEY_PROVIDERS, MODEL_PROVIDERS, modelLabel, providerName, sourceName } from '../lib/project-actions';
   import { failureMessage, LOCALES, t, type MessageKey } from '../lib/i18n/index.svelte';
   import { SETTINGS_SECTIONS, THEMES, type View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -61,29 +65,42 @@
 
   /** An example of each adapter's model names, as the field's placeholder. */
   const MODEL_EXAMPLES: Record<ModelProvider, string> = {
+    claude_code: 'claude-opus-5-5',
     anthropic: 'claude-opus-5-5',
     openai_compatible: 'qwen3:8b',
   };
+  const CARD_TITLES: Record<ModelProvider, MessageKey> = {
+    claude_code: 'model.plan.title',
+    anthropic: 'model.api.title',
+    openai_compatible: 'model.local.title',
+  };
+  const CARD_ABOUT: Record<ModelProvider, MessageKey> = {
+    claude_code: 'model.plan.about',
+    anthropic: 'model.api.about',
+    openai_compatible: 'model.local.about',
+  };
 
-  /** The adapter whose settings the form shows, once the user picked one there. */
-  let shown = $state<ModelProvider | null>(null);
-  const form = $derived<ModelProvider>(shown ?? core.models.provider ?? 'anthropic');
   /** What the user typed for each adapter's model and the server's address, until it is used. */
   let typedModel = $state<Partial<Record<ModelProvider, string>>>({});
   let typedBaseUrl = $state<string | null>(null);
-  const modelName = $derived(typedModel[form] ?? core.models[form].model);
+  const modelName = (provider: ModelProvider) => typedModel[provider] ?? core.models[provider].model;
   const baseUrl = $derived(typedBaseUrl ?? core.models.openai_compatible.base_url);
   let using = $state(false);
-  /** Why the core refused the last pick, until the next one works. */
-  let refused = $state<Failure | null>(null);
+  /** Why the core refused the last pick, and for which adapter, until the next one works. */
+  let refused = $state<{ provider: ModelProvider; failure: Failure } | null>(null);
   /** Why the settings file did not keep the last pick, which the core uses all the same. */
   let notKept = $state<Failure | null>(null);
 
-  async function useModel(): Promise<void> {
-    const provider = form;
+  /** The models the field offers: the Claude models, or what the server at the typed address offered. */
+  function offered(provider: ModelProvider): { id: string; label: string }[] {
+    if (provider !== 'openai_compatible') return core.models.claude_models;
+    return foundAt(core.models, baseUrl).map((id) => ({ id, label: id }));
+  }
+
+  async function useModel(provider: ModelProvider): Promise<void> {
     using = true;
     try {
-      const ok = await core.setModel(provider, modelName, provider === 'openai_compatible' ? baseUrl : null);
+      const ok = await core.setModel(provider, modelName(provider), provider === 'openai_compatible' ? baseUrl : null);
       // `io` says only that the settings file did not keep the pick: the
       // core uses it until the app closes.
       const failure = ok ? null : core.failure;
@@ -91,11 +108,13 @@
         // The fields show what the core holds.
         typedModel[provider] = undefined;
         if (provider === 'openai_compatible') typedBaseUrl = null;
-        shown = null;
         refused = null;
         notKept = failure;
-      } else {
-        refused = failure;
+        if (provider === 'claude_code' && core.models.claude_code.version === null && !core.privacy.local_only) {
+          void core.checkClaudeCode();
+        }
+      } else if (failure) {
+        refused = { provider, failure };
         notKept = null;
       }
     } finally {
@@ -107,35 +126,63 @@
   $effect.pre(() => {
     const removes = MODEL_PROVIDERS.map((provider) =>
       actions.register({
-        id: `model.provider.${provider}`,
-        label: () => providerName(provider),
-        title: () => 'model.providerTitle',
-        params: () => ({ provider: t(providerName(provider)) }),
+        id: `model.use.${provider}`,
+        label: () => 'model.use',
+        title: () => 'model.useTitle',
+        params: () => ({ provider: t(CARD_TITLES[provider]) }),
         palette: false,
-        pressed: () => form === provider,
-        run: () => (shown = provider),
+        enabled: () =>
+          !using && modelName(provider).trim() !== '' && (provider !== 'openai_compatible' || baseUrl.trim() !== ''),
+        run: () => void useModel(provider),
       }),
     );
     removes.push(
       actions.register({
-        id: 'model.use',
-        label: () => 'model.use',
-        title: () => 'model.useTitle',
-        params: () => ({ provider: t(providerName(form)) }),
+        id: 'settings.model.discover',
+        label: () => 'model.discover',
+        title: () => 'model.discoverTitle',
         palette: false,
-        enabled: () =>
-          !using && modelName.trim() !== '' && (form !== 'openai_compatible' || baseUrl.trim() !== ''),
-        run: () => void useModel(),
+        enabled: () => baseUrl.trim() !== '',
+        run: () => void core.discoverModels(baseUrl),
       }),
     );
     return () => removes.forEach((remove) => remove());
   });
 
-  function onModelKeydown(event: KeyboardEvent): void {
+  // Opening the section asks Claude Code once whether it is signed in.
+  $effect(() => {
+    if (section !== 'providers' || core.privacy.local_only) return;
+    const plan = core.models.claude_code;
+    if (plan.found && plan.version === null && plan.error === null) void core.checkClaudeCode();
+  });
+
+  function onModelKeydown(event: KeyboardEvent, provider: ModelProvider): void {
     if (event.key === 'Enter' && !event.isComposing) {
       event.preventDefault();
-      actions.run('model.use');
+      actions.run(`model.use.${provider}`);
     }
+  }
+
+  function onAddressKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      actions.run('settings.model.discover');
+    }
+  }
+
+  /** The line under a card's title: whether the provider can be used now. */
+  function cardStatus(provider: ModelProvider): StatusLine | null {
+    if (cutOff(core.models, provider, core.privacy.local_only)) {
+      return provider === 'openai_compatible' ? null : { key: 'model.cloudOff' };
+    }
+    if (provider === 'claude_code') return planStatus(core.models);
+    if (provider === 'openai_compatible') return serverStatus(core.models, baseUrl);
+    return null;
+  }
+
+  /** The key a provider takes, if it takes one. */
+  function keyOf(provider: ModelProvider) {
+    return core.keys.providers.find((k) => k.provider === provider) ?? null;
   }
 
   function status(saved: boolean | null): MessageKey {
@@ -183,15 +230,17 @@
             </div>
           </div>
         {:else if section === 'providers'}
-          <h4 id="settings-model">{t('model.title')}</h4>
           <p class="note">{t('model.where')}</p>
           <p class="in-use" data-testid="model-in-use" aria-live="polite">
             {#if core.models.provider && core.chat.model}
-              {t('model.inUse', { model: core.chat.model, provider: t(providerName(core.models.provider)) })}
+              {t('model.inUse', {
+                model: modelLabel(core.models, core.chat.model),
+                provider: t(sourceName(core.models, core.models.provider)),
+              })}
             {:else if core.chat.model}
               {t('model.inUseAlone', { model: core.chat.model })}
             {:else if core.models.provider}
-              {t('model.notConnected', { provider: t(providerName(core.models.provider)) })}
+              {t('model.notConnected', { provider: t(sourceName(core.models, core.models.provider)) })}
             {:else}
               {t('model.none')}
             {/if}
@@ -199,73 +248,86 @@
           {#if core.models.error}
             <p class="bad" role="alert">{failureMessage(core.models.error.code)} {core.models.error.detail}</p>
           {/if}
-          <div class="model" role="group" aria-labelledby="settings-model">
-            <div class="choice" role="group" aria-labelledby="settings-model-provider">
-              <span id="settings-model-provider">{t('model.provider')}</span>
-              <div class="options">
-                {#each MODEL_PROVIDERS as provider (provider)}
-                  <ActionButton id={`model.provider.${provider}`} variant="text" />
-                {/each}
-              </div>
-            </div>
-            <label class="field">
-              <span>{t('model.name')}</span>
-              <input
-                type="text"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder={MODEL_EXAMPLES[form]}
-                bind:value={() => modelName, (value) => (typedModel[form] = value)}
-                onkeydown={onModelKeydown}
-              />
-            </label>
-            {#if form === 'openai_compatible'}
-              <label class="field">
-                <span>{t('model.baseUrl')}</span>
-                <input
-                  type="url"
-                  autocomplete="off"
-                  spellcheck="false"
-                  placeholder="http://localhost:11434/v1"
-                  bind:value={() => baseUrl, (value) => (typedBaseUrl = value)}
-                  onkeydown={onModelKeydown}
-                />
-              </label>
-              <p class="note">{t('model.baseUrlNote')}</p>
-            {/if}
-            {#if refused}
-              <p class="bad" role="alert">{failureMessage(refused.code)} {refused.detail}</p>
-            {:else if notKept}
-              <p class="bad" role="alert">{t('model.notKept')} {notKept.detail}</p>
-            {/if}
-            <div class="use">
-              <ActionButton id="model.use" variant="text" />
-            </div>
-          </div>
-          <h4 id="settings-keys">{t('keys.title')}</h4>
-          <p class="note">{t('keys.where')}</p>
+          {#if notKept}
+            <p class="bad" role="alert">{t('model.notKept')} {notKept.detail}</p>
+          {/if}
           {#if core.keys.error}
             <p class="bad" role="alert">{failureMessage(core.keys.error.code)} {t('keys.notSaved')}</p>
           {/if}
-          <ul class="keys" aria-labelledby="settings-keys">
-            {#each core.keys.providers.filter((k) => KEY_PROVIDERS.some((p) => p === k.provider)) as k (k.provider)}
-              <li>
-                <span class="name">{t(providerName(k.provider))}</span>
-                <span class={k.saved === null ? 'state bad' : 'state'} aria-live="polite">{t(status(k.saved))}</span>
+          {#each MODEL_PROVIDERS as provider (provider)}
+            {@const line = cardStatus(provider)}
+            {@const key = keyOf(provider)}
+            <div class="card" role="group" aria-labelledby={`settings-model-${provider}`}>
+              <div class="card-head">
+                <h4 id={`settings-model-${provider}`}>{t(CARD_TITLES[provider])}</h4>
+                {#if core.models.provider === provider}<span class="badge">{t('model.inUseBadge')}</span>{/if}
+              </div>
+              <p class="note">{t(CARD_ABOUT[provider])}</p>
+              {#if provider === 'openai_compatible'}
+                <div class="field">
+                  <label for="settings-base-url">{t('model.baseUrl')}</label>
+                  <input
+                    id="settings-base-url"
+                    type="url"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="http://localhost:11434/v1"
+                    bind:value={() => baseUrl, (value) => (typedBaseUrl = value)}
+                    onkeydown={onAddressKeydown}
+                  />
+                  <ActionButton id="settings.model.discover" variant="text" />
+                </div>
+                <p class="note">{t('model.baseUrlNote')}</p>
+              {/if}
+              {#if line}
+                <div class="status-row">
+                  <p class={line.bad ? 'status bad' : 'status'} aria-live="polite">
+                    {t(line.key, line.params)}
+                    {#if line.detail}<span class="detail">{line.detail}</span>{/if}
+                  </p>
+                  {#if provider === 'claude_code'}<ActionButton id="model.check" variant="text" />{/if}
+                </div>
+              {/if}
+              <div class="field">
+                <label for={`settings-model-name-${provider}`}>{t('model.name')}</label>
                 <input
-                  type="password"
+                  id={`settings-model-name-${provider}`}
+                  type="text"
+                  list={`settings-models-${provider}`}
                   autocomplete="off"
                   spellcheck="false"
-                  aria-label={t('keys.field', { provider: t(providerName(k.provider)) })}
-                  placeholder={t('keys.placeholder')}
-                  bind:value={typed[k.provider]}
-                  onkeydown={(event) => onkeydown(event, k.provider)}
+                  placeholder={MODEL_EXAMPLES[provider]}
+                  bind:value={() => modelName(provider), (value) => (typedModel[provider] = value)}
+                  onkeydown={(event) => onModelKeydown(event, provider)}
                 />
-                <ActionButton id={`keys.save.${k.provider}`} variant="text" />
-                <ActionButton id={`keys.remove.${k.provider}`} variant="text" />
-              </li>
-            {/each}
-          </ul>
+                <datalist id={`settings-models-${provider}`}>
+                  {#each offered(provider) as choice (choice.id)}<option value={choice.id}>{choice.label}</option>{/each}
+                </datalist>
+                <ActionButton id={`model.use.${provider}`} variant="text" />
+              </div>
+              {#if refused?.provider === provider}
+                <p class="bad" role="alert">{failureMessage(refused.failure.code)} {refused.failure.detail}</p>
+              {/if}
+              {#if key}
+                <div class="field key">
+                  <span class="label">{t('keys.label')}</span>
+                  <span class={key.saved === null ? 'state bad' : 'state'} aria-live="polite">{t(status(key.saved))}</span>
+                  <input
+                    type="password"
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-label={t('keys.field', { provider: t(providerName(key.provider)) })}
+                    placeholder={provider === 'openai_compatible' ? t('model.local.key') : t('keys.placeholder')}
+                    bind:value={typed[key.provider]}
+                    onkeydown={(event) => onkeydown(event, key.provider)}
+                  />
+                  <ActionButton id={`keys.save.${key.provider}`} variant="text" />
+                  <ActionButton id={`keys.remove.${key.provider}`} variant="text" />
+                </div>
+              {/if}
+            </div>
+          {/each}
+          <p class="note">{t('keys.where')}</p>
         {:else if section === 'privacy'}
           <div class="choice" role="group" aria-labelledby="settings-local-only">
             <span id="settings-local-only">{t('privacy.localOnlyTitle')}</span>
@@ -421,56 +483,65 @@
   .bad {
     color: var(--bad);
   }
-  .keys {
-    list-style: none;
-    margin: 8px 0;
-    padding: 0;
-  }
-  .keys li {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 6px 0;
-    border-bottom: 1px solid var(--divider);
-  }
-  .keys .name {
-    width: 150px;
-    flex: none;
-  }
-  .keys .state {
-    width: 130px;
-    flex: none;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .keys .state.bad {
-    color: var(--bad);
-  }
-  .keys input {
-    flex: 1;
-    min-width: 0;
-  }
   .note {
     margin: 0;
     font-size: 12px;
     color: var(--muted);
   }
   .in-use {
-    margin: 8px 0 0;
+    margin: 8px 0 12px;
   }
-  .model {
+  .card {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    margin: 4px 0 18px;
+    gap: 8px;
+    padding: 12px 14px;
+    margin-bottom: 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .card-head h4 {
+    margin: 0;
+  }
+  .badge {
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .status-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .status {
+    flex: 1;
+    margin: 0;
+    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+  }
+  .status.bad {
+    color: var(--warn);
+  }
+  .detail {
+    color: var(--muted);
+    overflow-wrap: anywhere;
   }
   .field {
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 10px;
   }
-  .field > span {
-    width: 120px;
+  .field > label,
+  .field > .label {
+    width: 110px;
     flex: none;
     color: var(--muted);
   }
@@ -478,8 +549,14 @@
     flex: 1;
     min-width: 0;
   }
-  .use {
-    display: flex;
-    justify-content: flex-end;
+  .key .state {
+    width: 110px;
+    flex: none;
+    font-size: 12px;
+    color: var(--muted);
   }
+  .key .state.bad {
+    color: var(--bad);
+  }
+
 </style>

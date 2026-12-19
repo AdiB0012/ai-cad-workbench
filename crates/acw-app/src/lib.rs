@@ -145,6 +145,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::chat_detach_image,
             commands::privacy_set_local_only,
             commands::model_set,
+            commands::claude_code_check,
+            commands::models_discover,
             commands::keys_save,
             commands::keys_remove,
         ])
@@ -160,8 +162,18 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             // one is asked off the main thread: the keychain may wait.
             let keychain = acw_net::Keychain::system();
             // F-300: the model the settings pick, which reads its key at
-            // the moment of use.
-            networker.start_models(keychain.clone());
+            // the moment of use. F-313: Claude on the user's plan runs
+            // through their Claude Code, wherever it is; while it is the
+            // model in use, the app asks it at once whether it is signed in.
+            networker.start_models(keychain.clone(), acw_gateway::claude_code::find());
+            if networker.read(Workbench::claude_code_in_use) {
+                let (bench, handle) = (networker.clone(), app.handle().clone());
+                tauri::async_runtime::spawn(async move {
+                    if let Err(err) = bench.check_claude_code(&handle).await {
+                        eprintln!("Claude Code could not be asked: {}", err.detail);
+                    }
+                });
+            }
             networker.start_keys(app.handle(), keychain);
             // Without the worker, parameters still change; parts do not
             // (F-104).
