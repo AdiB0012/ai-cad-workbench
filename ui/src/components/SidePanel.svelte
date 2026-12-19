@@ -1,10 +1,14 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { getContext } from 'svelte';
+  import { innerHeight, innerWidth } from 'svelte/reactivity/window';
   import type { MessageKey } from '../lib/i18n/index.svelte';
   import { t } from '../lib/i18n/index.svelte';
-  import type { PanelState } from '../lib/view.svelte';
+  import type { PanelState, View } from '../lib/view.svelte';
+  import { panelRoom } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
+  import ResizeGrip from './ResizeGrip.svelte';
 
   let {
     panel,
@@ -30,15 +34,20 @@
 
   const toward = $derived(side === 'left' ? 'chevronLeft' : 'chevronRight');
   const away = $derived(side === 'left' ? 'chevronRight' : 'chevronLeft');
+
+  const view = getContext<View>('view');
+  // Never more than the window leaves the panel (see panelRoom).
+  const width = $derived(view.shown(panel, panelRoom(panel, innerWidth.current ?? Infinity, innerHeight.current ?? Infinity)));
 </script>
 
 {#if state === 'open'}
-  <aside class="panel {side}" aria-label={t(title)}>
+  <aside class="panel {side}" aria-label={t(title)} style:width={`${width}px`}>
     <div class="head">
       <h2>{t(title)}</h2>
       <ActionButton id={`panel.${panel}.minimize`}><Icon name={toward} /></ActionButton>
     </div>
     <div class="content" class:flush>{@render children()}</div>
+    <ResizeGrip {panel} edge={side === 'left' ? 'right' : 'left'} label={`panel.${panel}.resize`} />
   </aside>
 {:else if state === 'minimized'}
   <aside class="rail {side}" aria-label={t(minimizedLabel)}>
@@ -50,19 +59,19 @@
 
 <style>
   .panel {
+    position: relative;
     box-sizing: border-box;
     background: var(--panel);
     display: flex;
     flex-direction: column;
+    flex: 0 0 auto;
     min-width: 0;
     min-height: 0;
   }
   .panel.left {
-    flex: 0 1 260px;
     border-right: 1px solid var(--border);
   }
   .panel.right {
-    flex: 0 1 340px;
     border-left: 1px solid var(--border);
   }
   .head {

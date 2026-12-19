@@ -290,11 +290,13 @@
           </ul>
         {/if}
         {#if message.verdict}
-          <p class="note verdict">
-            {t('chat.verdict', {
-              held: String(message.verdict.checks.filter((c) => c.status === 'passed').length),
-              all: String(message.verdict.checks.length),
-            })}
+          {@const held = message.verdict.checks.filter((c) => c.status === 'passed').length}
+          {@const all = message.verdict.checks.length}
+          <!-- AD-18: the app's own word on the build, set apart from the
+               assistant's text so it never reads as part of it. -->
+          <p class="verdict" data-all-hold={held === all}>
+            {#if held === all}<Icon name="check" size={12} />{/if}
+            <span>{t('chat.verdict', { held: String(held), all: String(all) })}</span>
           </p>
         {/if}
         {#each chat.plans.filter((p) => p.reply === message.id) as plan (plan.reply)}
@@ -497,6 +499,29 @@
     color: var(--bad);
     display: flex;
     flex-direction: column;
+  }
+  .verdict {
+    align-self: flex-start;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 8px 0 0;
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--warn);
+  }
+  /* All checks hold: a green check, the words in the text colour. Not all
+     hold: the words in the warning colour, so the box stands out. */
+  .verdict[data-all-hold='true'] {
+    color: var(--ok);
+  }
+  .verdict[data-all-hold='true'] span {
+    color: var(--text);
+  }
+  .verdict[data-all-hold='false'] {
+    border-color: var(--warn);
   }
   .detail {
     color: var(--muted);

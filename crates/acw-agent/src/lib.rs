@@ -104,7 +104,9 @@ assertion; you cannot mark your work as done yourself. If one fails, you get the
 fix it and end again. The user then accepts or rejects the change.
 
 A question about the model needs no plan: answer it, reading the model with tools where \
-that helps. Answer in the user's language, in plain text without markup.";
+that helps. Answer in plain text without markup, in the language the user writes their own \
+messages in. The app's notes, such as the approval of a plan, and the tool results are in \
+English whatever the user writes, so they never change that language.";
 
 /// The instructions for a model that calls no tools here (F-302), such as
 /// Claude on the user's plan (AD-22): it can only talk.
@@ -1477,6 +1479,14 @@ mod tests {
                 Part::Opaque(opaque) => format!("opaque {}", opaque.provider),
             })
             .collect()
+    }
+
+    /// The owner's run on 2026-12-19: after the app's English approval
+    /// note, a model answered in German though the user wrote English.
+    #[test]
+    fn the_reply_language_follows_the_users_own_messages() {
+        assert!(SYSTEM.contains("in the language the user writes their own messages in"));
+        assert!(SYSTEM.contains("never change that language"));
     }
 
     #[test]
