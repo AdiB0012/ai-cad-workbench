@@ -4,7 +4,7 @@ Dec 19, 2026
 
 ## Document information
 
-**Version.** 0.33, draft. It implements Pflichtenheft version 0.8. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.33, draft. It implements Pflichtenheft version 0.9. A change to this document bumps the version and adds a row to the change table.
 
 ### Changes in version 0.33
 

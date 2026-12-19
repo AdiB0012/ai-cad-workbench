@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.8, draft |
+| Document | Pflichtenheft, version 0.9, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.9
+
+Version 0.9 records the owner's request for panels the user can resize (ACW-37).
+
+| Area | Change |
+| --- | --- |
+| User interface | Section 7: the user resizes the side panels and the bottom panel by dragging their edge. |
 
 ### Changes in version 0.8
 
@@ -596,6 +604,7 @@ One window with four areas. The chat sits beside the model, never on top of it, 
 - **Centre, 3D viewport:** the model, the selection, section view, measuring, and a ghost preview of pending AI changes.
 - **Right, AI panel:** chat, the current plan as an editable card, the tool-call trace (collapsed by default) and the session cost. A model menu beside Send names the model in use and where it runs, and switches both (F-300, F-313).
 - **Bottom, issues and history:** check results with green, yellow and red badges, and a timeline of features, versions and print records.
+- The user resizes the side panels and the bottom panel by dragging their edge toward the viewport. The viewport keeps the rest.
 - **Start page, from R2:** the project plan with all parts by lifecycle status, open questions and the proposed next step (F-901).
 
 ### Modes

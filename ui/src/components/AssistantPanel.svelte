@@ -485,6 +485,9 @@
   .verdict[data-all-hold='true'] span {
     color: var(--text);
   }
+  .verdict[data-all-hold='false'] {
+    border-color: var(--warn);
+  }
   .detail {
     color: var(--muted);
   }

@@ -300,6 +300,8 @@ test('a plan waits as a card, the user edits and approves it, and the app checks
   expect(said).not.toBeNull();
   expect(note).not.toBeNull();
   expect(note!.y).toBeGreaterThanOrEqual(said!.y + said!.height);
+  // It is a box of its own, not a line of the reply.
+  await expect(reply.locator('.verdict')).toHaveCSS('border-top-style', 'solid');
   await expect(card).toContainText('Verified by the app, not the assistant: 1 of 1 hold');
   await expect(card).toContainText('The app checked the build 2 times.');
   await expect(card).toContainText('You edited this plan before approving it.');
