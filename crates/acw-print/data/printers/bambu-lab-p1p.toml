@@ -18,7 +18,8 @@ z_mm = 256.0
 cite = ["print-volume"]
 
 # What a stock printer prints on: Bambu Studio keeps the tool head out of
-# the cutter corner and leaves room for Z hop below the top.
+# the cutter corner and leaves room for Z hop below the top. Bambu Lab
+# names no edge margin: apart from that corner, the whole plate prints.
 [usable]
 x_mm = 256.0
 y_mm = 256.0

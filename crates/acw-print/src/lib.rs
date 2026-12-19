@@ -10,9 +10,11 @@
 //! - [`profile`]: the profile, how it is read and the rules it keeps.
 //! - [`builtin`]: the profiles that ship with the app.
 //!
-//! The default fit tables each built-in profile ships per material come
-//! from `acw-rules` (F-501). Profiles imported from OrcaSlicer or
-//! PrusaSlicer follow with F-500.
+//! The default fit table each built-in profile ships per material (F-501,
+//! D-07) lives in `acw-rules`, keyed by the profile's id and the
+//! material, since fit math is the rules engine's (AD-04). A project pins
+//! the table it builds with in `targets.lock`, values included (AD-13).
+//! Profiles imported from OrcaSlicer or PrusaSlicer follow with F-500.
 
 pub mod error;
 pub mod profile;

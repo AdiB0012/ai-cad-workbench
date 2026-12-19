@@ -50,6 +50,10 @@ pub struct BuildVolume {
 /// The volume a stock printer prints in: the printable area from the
 /// plate's front-left corner, less the edge margin and the exclusion
 /// zones, up to the printable height.
+///
+/// Exclusion zones are in plate coordinates, like the printable area, and
+/// may reach into the edge margin: both are kept free, so an overlap only
+/// means the same strip is named twice.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Usable {
@@ -64,7 +68,8 @@ pub struct Usable {
     pub exclusion_zones: Vec<ExclusionZone>,
 }
 
-/// A rectangle of the plate the tool head must not print on.
+/// A rectangle of the plate the tool head must not print on, in plate
+/// coordinates from the printable area's front-left corner.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExclusionZone {
@@ -384,8 +389,9 @@ fn is_word_list(s: &str, sep: char) -> bool {
         })
 }
 
-/// A day written as `YYYY-MM-DD`, with a month of 1 to 12 and a day of 1
-/// to 31.
+/// A day of the Gregorian calendar written as `YYYY-MM-DD`. Whether the
+/// day lies in the past is not checked: profile code reads no clock
+/// (.claude/rules/rust.md).
 fn is_date(s: &str) -> bool {
     let parts: Vec<&str> = s.split('-').collect();
     let [year, month, day] = parts.as_slice() else {
@@ -395,7 +401,22 @@ fn is_date(s: &str) -> bool {
     if !(digits(year, 4) && digits(month, 2) && digits(day, 2)) {
         return false;
     }
-    matches!(month.parse::<u32>(), Ok(1..=12)) && matches!(day.parse::<u32>(), Ok(1..=31))
+    let (Ok(year), Ok(month), Ok(day)) = (
+        year.parse::<u32>(),
+        month.parse::<u32>(),
+        day.parse::<u32>(),
+    ) else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&day)
 }
 
 #[cfg(test)]
@@ -655,6 +676,16 @@ mod tests {
     fn dates_and_word_lists() {
         assert!(is_date("2026-12-19"));
         assert!(is_date("2026-01-31"));
+        assert!(is_date("2028-02-29"), "a leap year");
+        assert!(is_date("2000-02-29"), "a leap year by the 400-year rule");
+        assert!(!is_date("2026-02-29"));
+        assert!(
+            !is_date("2100-02-29"),
+            "not a leap year by the 100-year rule"
+        );
+        assert!(!is_date("2026-02-31"));
+        assert!(!is_date("2026-04-31"));
+        assert!(!is_date("2026-12-32"));
         assert!(!is_date("2026-12"));
         assert!(!is_date("2026-12-19-1"));
         assert!(is_word_list("bambu-lab-p1s", '-'));
