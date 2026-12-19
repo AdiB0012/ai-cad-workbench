@@ -427,8 +427,8 @@ function emptySlices(): Slices {
 
 /** The Claude models the core's menu offers (F-300, F-313). */
 export const CLAUDE_MODELS = [
-  { id: 'claude-opus-5-5', label: 'Opus 5.5' },
   { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5' },
   { id: 'claude-haiku-5-5', label: 'Haiku 5.5' },
   { id: 'claude-fable-5-2', label: 'Fable 5.2' },
 ];
@@ -437,8 +437,8 @@ export const CLAUDE_MODELS = [
 export function defaultModels(): ModelsView {
   return {
     provider: null,
-    anthropic: { model: 'claude-opus-5-5' },
-    claude_code: { model: 'claude-opus-5-5', looked: true, found: true, version: null, signed_in: null, error: null },
+    anthropic: { model: 'claude-sonnet-5-5' },
+    claude_code: { model: 'claude-sonnet-5-5', looked: true, found: true, version: null, signed_in: null, error: null },
     openai_compatible: { base_url: 'http://localhost:11434/v1', model: '', local: true, found: [] },
     claude_models: structuredClone(CLAUDE_MODELS),
     error: null,

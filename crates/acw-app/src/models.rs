@@ -460,9 +460,9 @@ mod tests {
             local.openai_compatible.base_url,
             "http://localhost:11434/v1"
         );
-        let cloud = choose(&local, "anthropic", "claude-sonnet-5-5", None).unwrap();
+        let cloud = choose(&local, "anthropic", "claude-opus-5-5", None).unwrap();
         assert_eq!(cloud.provider, Some(ProviderKind::Anthropic));
-        assert_eq!(cloud.anthropic.model, "claude-sonnet-5-5");
+        assert_eq!(cloud.anthropic.model, "claude-opus-5-5");
         assert_eq!(cloud.openai_compatible, local.openai_compatible);
         assert_eq!(
             view(&cloud, None, &ClaudeCodeFound::default(), &[]).provider,
@@ -524,7 +524,7 @@ mod tests {
         let model = connect(&settings, Some(&net()), &keychain, NOWHERE)
             .unwrap()
             .unwrap();
-        assert_eq!(model.model(), "claude-opus-5-5");
+        assert_eq!(model.model(), "claude-sonnet-5-5");
         // Without the guard nothing can go online.
         assert_eq!(
             connect(&settings, None, &keychain, NOWHERE)
@@ -553,7 +553,7 @@ mod tests {
         let settings = choose(
             &ModelSettings::default(),
             "claude_code",
-            "claude-sonnet-5-5",
+            "claude-opus-5-5",
             None,
         )
         .unwrap();
@@ -591,7 +591,7 @@ mod tests {
         let model = connect(&settings, Some(&net()), &keychain, place)
             .unwrap()
             .unwrap();
-        assert_eq!(model.model(), "claude-sonnet-5-5");
+        assert_eq!(model.model(), "claude-opus-5-5");
     }
 
     #[test]
@@ -607,7 +607,7 @@ mod tests {
             fresh.claude_models[0].id,
             acw_gateway::anthropic::DEFAULT_MODEL
         );
-        assert_eq!(fresh.claude_models[0].label, "Opus 5.5");
+        assert_eq!(fresh.claude_models[0].label, "Sonnet 5.5");
 
         let signed_in = ClaudeCodeFound {
             looked: true,
