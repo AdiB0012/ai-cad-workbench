@@ -1,0 +1,49 @@
+# PA-CF: a built-in material (F-502, D-08).
+#
+# Every group of values cites its sources, keys in [sources]. Density,
+# strength and heat limit are the ones the maker of the filament in
+# based_on publishes for printed test bars (owner decision, ACW-55). The
+# minimum wall cites Prusa's guide.
+#
+# PA takes up water, and a part that has is weaker than these dry test
+# bars. No maker publishes a shrinkage for PA-CF, so it has none.
+
+schema_version = 1
+id = "pa-cf"
+name = "PA-CF"
+based_on = "Bambu PAHT-CF"
+
+[density]
+g_per_cm3 = 1.06
+cite = ["tds"]
+
+# Tensile strength along the layers (X-Y) and across them (Z).
+[strength]
+tensile_xy_mpa = 92.0
+tensile_z_mpa = 47.0
+condition = "Test bars annealed and dried at 80 °C for 12 h"
+cite = ["tds"]
+
+# Heat deflection temperature under a 0.45 MPa load (ISO 75).
+[heat_limit]
+hdt_c = 194.0
+load_mpa = 0.45
+condition = "Test bars annealed and dried at 80 °C for 12 h"
+cite = ["tds"]
+
+# Two perimeters for every material (owner decision, ACW-55). Prusa's
+# guide marks one perimeter as the thinnest wall that prints, and a wall
+# between one and two perimeters as one that does not.
+[min_wall]
+perimeters = 2
+cite = ["prusa-modeling"]
+
+[sources.tds]
+title = "Bambu PAHT-CF Technical Data Sheet V3.0 (Bambu Lab Wiki, ASA CF / PAHT CF Usage Guide)"
+url = "https://wiki.bambulab.com/filament-acc/asacf-pahtcf/65f1b18a6d6142d794a1a6a00f1496ef.pdf"
+checked = "2026-12-21"
+
+[sources.prusa-modeling]
+title = "Modeling with 3D printing in mind, section Thin walls and minimum feature size (Prusa Knowledge Base)"
+url = "https://help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135"
+checked = "2026-12-21"

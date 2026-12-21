@@ -72,6 +72,15 @@ dependencies = [
 name = "acw-print"
 version = "0.1.0"
 dependencies = [
+ "acw-rules",
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "acw-rules"
+version = "0.1.0"
+dependencies = [
  "serde",
  "toml",
 ]
