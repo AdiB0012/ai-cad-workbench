@@ -864,6 +864,64 @@ pub async fn project_pick_folder<R: Runtime>(
         .map_err(|err| Failure::new("io", err.to_string()))
 }
 
+/// Saves the fit-test coupon as a 3MF where the user picks, in the
+/// system's save dialog (F-501). `title` and `filter` come from the UI,
+/// in its language (NF-19). `None` when the user cancels.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn calibration_save_coupon<R: Runtime>(
+    window: WebviewWindow<R>,
+    coupons: State<'_, crate::calibration::Coupons>,
+    title: String,
+    filter: String,
+) -> Result<Option<crate::calibration::SavedCoupon>, Failure> {
+    let picker = window
+        .dialog()
+        .file()
+        .set_title(title)
+        .set_parent(&window)
+        .set_file_name(crate::calibration::COUPON_FILE)
+        .add_filter(filter, &[crate::calibration::COUPON_FORMAT]);
+    let picked = tauri::async_runtime::spawn_blocking(move || picker.blocking_save_file())
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?;
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let target = picked
+        .into_path()
+        .map_err(|err| Failure::new("io", err.to_string()))?;
+    coupons.save(target).await.map(Some)
+}
+
+/// The fit table a coupon report gives for a built-in printer and
+/// material, as the rules engine works it out (F-501, AD-04). It changes
+/// nothing; `calibration_invalid` says why a report is refused.
+#[tauri::command(rename_all = "snake_case")]
+pub fn calibration_preview(
+    printer: String,
+    material: String,
+    report: acw_rules::fit::CouponReport,
+) -> Result<crate::calibration::TableView, Failure> {
+    crate::calibration::preview(&printer, &material, &report)
+        .map(|table| crate::calibration::preview_view(&table))
+}
+
+/// Calibrates a built-in printer and material from the user's coupon
+/// report: the fits slice shows the calibrated table (F-501).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn calibration_save<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    printer: String,
+    material: String,
+    report: acw_rules::fit::CouponReport,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| {
+        wb.calibrate(&printer, &material, &report)
+    })
+    .await
+}
+
 /// Makes a project in an empty or new folder and opens it.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn project_create<R: Runtime>(

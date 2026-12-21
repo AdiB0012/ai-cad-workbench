@@ -1,5 +1,6 @@
-"""Where the worker may write: the project's `.cache/` (architecture,
-"Runtime processes").
+"""Where the worker may write: a project's `.cache/`, or the `.cache/` in the
+app's own cache folder for work outside a project (architecture, "Runtime
+processes").
 
 This module needs no kernel, so the message loop checks a request's folder
 before the kernel has loaded.
@@ -9,10 +10,33 @@ from __future__ import annotations
 
 from pathlib import Path
 
-# The folder meshes go to, under the project (architecture, "Files").
-MESH_FOLDER = (".cache", "mesh")
+# The cache folder of each kind of file, under the project (architecture,
+# "Files"): display meshes and exported files.
+MESH = "mesh"
+EXPORT = "export"
+CACHE = ".cache"
+# The formats `export` writes, by their file extension.
+EXPORT_FORMATS = ("3mf", "stl")
 # The file every project folder holds (spec section 5).
 PROJECT_FILE = "project.toml"
+
+# The app's own cache folder, which the core names when it starts the
+# worker. Work outside a project, such as the calibration coupon (F-501),
+# writes to the `.cache/` inside it, as a project's work does to its own.
+_app_cache: Path | None = None
+
+
+def set_app_cache(value: str | None) -> None:
+    """Name the app's own cache folder: an absolute path without `..`, or
+    None for none. Raises `ValueError` otherwise."""
+    global _app_cache  # noqa: PLW0603 - set once, from the command line
+    if value is None:
+        _app_cache = None
+        return
+    folder = Path(value)
+    if not value or not folder.is_absolute() or ".." in folder.parts:
+        raise ValueError("the app's cache folder must be an absolute path without '..'")
+    _app_cache = folder
 
 
 def _linked(path: Path) -> bool:
@@ -20,21 +44,33 @@ def _linked(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
 
 
-def mesh_folder(value: object) -> Path:
-    """The folder named by a request's `mesh_dir`: an absolute path without
-    `..` that ends in `.cache/mesh`, in a folder that holds `project.toml`.
-    Neither `.cache` nor `mesh` may be a link, which could lead the writes
-    out of the project. Raises `ValueError` with the reason otherwise."""
+def cache_folder(value: object, kind: str, field: str) -> Path:
+    """The folder of `kind` named by a request's `field`: an absolute path
+    without `..` that ends in `.cache/<kind>`, in a project folder, which
+    holds `project.toml`, or in the app's own cache folder. Neither
+    `.cache` nor the folder itself may be a link, which could lead the
+    writes elsewhere. Raises `ValueError` with the reason otherwise."""
+    ending = (CACHE, kind)
     if not isinstance(value, str) or not value:
-        raise ValueError("mesh_dir is the path of a project's .cache/mesh folder")
+        raise ValueError(f"{field} is the path of a project's {'/'.join(ending)} folder")
     folder = Path(value)
-    if not folder.is_absolute() or folder.parts[-2:] != MESH_FOLDER:
-        raise ValueError(f"mesh_dir must be an absolute path ending in {'/'.join(MESH_FOLDER)}")
+    if not folder.is_absolute() or folder.parts[-2:] != ending:
+        raise ValueError(f"{field} must be an absolute path ending in {'/'.join(ending)}")
     if ".." in folder.parts:
-        raise ValueError("mesh_dir must not climb out of a folder with '..'")
-    project = folder.parent.parent
-    if not (project / PROJECT_FILE).is_file():
-        raise ValueError(f"mesh_dir must lie in a project folder, which holds {PROJECT_FILE}")
+        raise ValueError(f"{field} must not climb out of a folder with '..'")
+    root = folder.parent.parent
+    if root != _app_cache and not (root / PROJECT_FILE).is_file():
+        raise ValueError(f"{field} must lie in a project folder, which holds {PROJECT_FILE}")
     if _linked(folder.parent) or _linked(folder):
-        raise ValueError("mesh_dir must not pass through a link")
+        raise ValueError(f"{field} must not pass through a link")
     return folder
+
+
+def mesh_folder(value: object) -> Path:
+    """The folder a request's `mesh_dir` names (see `cache_folder`)."""
+    return cache_folder(value, MESH, "mesh_dir")
+
+
+def export_folder(value: object) -> Path:
+    """The folder a request's `out_dir` names (see `cache_folder`)."""
+    return cache_folder(value, EXPORT, "out_dir")

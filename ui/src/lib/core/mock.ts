@@ -12,6 +12,7 @@ import type {
   ChatImage,
   ChatMessage,
   ConnectionView,
+  CouponReport,
   CommandName,
   Commands,
   Core,
@@ -20,6 +21,7 @@ import type {
   Events,
   Failure,
   FeatureView,
+  FitTableView,
   IntentView,
   History,
   InputValue,
@@ -32,6 +34,7 @@ import type {
   Piece,
   PlanInput,
   RecoveryView,
+  SavedCoupon,
   SliceName,
   Slices,
   Snapshot,
@@ -39,6 +42,7 @@ import type {
 } from './types';
 import { mockMeasure, mockSelect, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
+import { mockCalibrate, mockFits } from './mock-fits';
 import { mockPreview } from './mock-preview';
 import {
   CAPABILITY_NAMES,
@@ -289,6 +293,8 @@ export interface MockCore extends Core {
    * asked, or why it fails (F-302). Without, it finds nothing.
    */
   detectAs(provider: ModelProvider, model: string, found: MockDetection | Failure): void;
+  /** What the next save of the coupon answers: its size, `null` for a cancelled dialog, or a failure (F-501). */
+  saveCouponAs(answer: SavedCoupon | null | Failure): void;
 }
 
 /** A scripted reply of the mocked model. */
@@ -535,6 +541,7 @@ function emptySlices(): Slices {
     keys: { providers: KEY_PROVIDERS.map((provider) => ({ provider, saved: false })), error: null },
     models: defaultModels(),
     preview: null,
+    fits: mockFits(new Map()),
   };
 }
 
@@ -680,6 +687,14 @@ export function createMockCore(
   const detections = new Map<string, MockDetection | Failure>();
   /** What detection answered this session, by the model's key. */
   const detected = new Map<string, MockDetection | Failure>();
+  /** The calibrated fit tables, by `printer material`; they belong to the app (F-501). */
+  const calibrated = new Map<string, FitTableView>();
+  /** What the next coupon save answers. */
+  let couponAnswer: SavedCoupon | null | Failure = { bytes: 93482 };
+  /** The calibration of `report`, as the rules engine gives it, or the refusal. */
+  function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
+    return mockCalibrate(printer, material, report);
+  }
   /** What the user set by hand, by adapter and model, as the settings keep it. */
   const setByHand: Record<ModelProvider, Record<string, CapabilityValues>> = {
     anthropic: {},
@@ -1011,6 +1026,7 @@ export function createMockCore(
     state.keys = structuredClone(keys);
     models = withCapabilities(models);
     state.models = structuredClone(models);
+    state.fits = mockFits(calibrated);
     state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
@@ -1056,6 +1072,7 @@ export function createMockCore(
       keys: structuredClone(keys),
       models: structuredClone(models),
       preview: null,
+      fits: mockFits(calibrated),
     };
   }
 
@@ -1413,6 +1430,21 @@ export function createMockCore(
       return keychain(provider, true);
     },
     keys_remove: ({ provider }) => keychain(provider, false),
+    calibration_save_coupon: () => {
+      const answer = structuredClone(couponAnswer);
+      couponAnswer = { bytes: 93482 };
+      return answer !== null && 'code' in answer ? Promise.reject(answer) : Promise.resolve(answer);
+    },
+    calibration_preview: ({ printer, material, report }) => {
+      const table = calibrate(printer, material, report);
+      return 'code' in table ? Promise.reject(table) : Promise.resolve(table);
+    },
+    calibration_save: ({ printer, material, report }) => {
+      const table = calibrate(printer, material, report);
+      if ('code' in table) return Promise.reject(table);
+      calibrated.set(`${printer} ${material}`, table);
+      return applied();
+    },
     model_set: ({ provider, model: name, base_url }) => {
       if (provider !== 'anthropic' && provider !== 'claude_code' && provider !== 'openai_compatible') {
         return fail('model_invalid', `"${String(provider)}" is not a provider the app has an adapter for`);
@@ -1655,6 +1687,9 @@ export function createMockCore(
     },
     detectAs(provider, name, found) {
       detections.set(`${provider} ${name}`, found);
+    },
+    saveCouponAs(answer) {
+      couponAnswer = answer;
     },
     dropConnections(count) {
       privacy = { ...privacy, dropped: privacy.dropped + count };

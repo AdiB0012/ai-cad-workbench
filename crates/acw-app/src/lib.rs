@@ -5,9 +5,11 @@
 //! the UI to the core and pushes the core's changes back as events.
 
 pub mod args;
+pub mod calibration;
 pub mod chat;
 pub mod clock;
 pub mod commands;
+pub mod coupon;
 mod error;
 pub mod geometry;
 pub mod keys;
@@ -125,6 +127,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
         })
         .manage(shell)
         .manage(bench)
+        .manage(calibration::Coupons::default())
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::ui_ready,
@@ -159,6 +162,9 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::model_set_capability,
             commands::keys_save,
             commands::keys_remove,
+            commands::calibration_save_coupon,
+            commands::calibration_preview,
+            commands::calibration_save,
         ])
         .setup(move |app| {
             if let Some((clock, timeout)) = watchdog {
@@ -190,7 +196,10 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             // Without the worker, parameters still change; parts do not
             // (F-104).
             match geometry::start(app.handle(), rebuilder.worker_halt()) {
-                Ok(make) => rebuilder.set_geometry(make),
+                Ok(started) => {
+                    rebuilder.set_geometry(started.make);
+                    app.state::<calibration::Coupons>().set(started.exporter);
+                }
                 Err(err) => eprintln!("parts cannot be rebuilt in this session: {err}"),
             }
             Ok(())

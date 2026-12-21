@@ -68,6 +68,9 @@ pub struct Slices {
     /// alters, and the ghost the viewport draws of it (F-205). `None`
     /// while no change waits.
     pub preview: Option<PreviewView>,
+    /// The fit table of each printer and material, default or calibrated,
+    /// and the coupon the calibration wizard prints (F-501).
+    pub fits: crate::calibration::FitsView,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -522,6 +525,11 @@ pub struct Workbench {
     /// What detection found for each model it asked about this session,
     /// newest first (F-302).
     detected: Vec<crate::models::Detected>,
+    /// The calibrated fit tables, by printer and material (F-501).
+    calibrated: crate::calibration::Calibrated,
+    /// The fits slice, made again only when a calibration changes: it
+    /// reads the built-in data.
+    fits: crate::calibration::FitsView,
 }
 
 /// How many servers' answers the models slice keeps.
@@ -595,6 +603,8 @@ impl Workbench {
             find_claude_code: Arc::new(acw_gateway::claude_code::find),
             found_models: Vec::new(),
             detected: Vec::new(),
+            calibrated: crate::calibration::Calibrated::new(),
+            fits: crate::calibration::view(&crate::calibration::Calibrated::new()),
         }
     }
 
@@ -692,6 +702,23 @@ impl Workbench {
         }
         self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
         saved
+    }
+
+    /// Calibrates a built-in printer and material from the user's coupon
+    /// report (F-501): the table the rules engine gives replaces the
+    /// default in the fits slice. `calibration_invalid` says why a report
+    /// is refused.
+    pub fn calibrate(
+        &mut self,
+        printer: &str,
+        material: &str,
+        report: &acw_rules::fit::CouponReport,
+    ) -> Result<(), Failure> {
+        let table = crate::calibration::preview(printer, material, report)?;
+        self.calibrated
+            .insert((printer.to_owned(), material.to_owned()), table);
+        self.fits = crate::calibration::view(&self.calibrated);
+        Ok(())
     }
 
     /// The keychain the providers' keys live in, and which providers have
@@ -1635,6 +1662,7 @@ impl Workbench {
             &self.found_models,
             &self.detected,
         );
+        slices.fits = self.fits.clone();
         slices
     }
 
@@ -1693,6 +1721,7 @@ impl Workbench {
                     keys: KeysView::default(),
                     models: ModelsView::default(),
                     preview: self.pending(open),
+                    fits: crate::calibration::FitsView::default(),
                 }
             }
         }

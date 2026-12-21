@@ -206,26 +206,33 @@ def sweep(folder: Path, now: float | None = None) -> None:
 
 
 def write(mesh: Mesh, folder: Path) -> str:
-    """Write `mesh` under its handle in `folder`, unless a file of its size
-    is there already, and return the handle. The bytes go to a temporary
-    file in the same folder, reach the disk, and then take the name, so a
-    crash cannot leave a short file under a handle. The first write to a
-    folder in a worker's life sweeps what killed workers left there."""
+    """Write `mesh` under its handle in `folder` (see `write_file`) and
+    return the handle."""
+    return write_file(mesh.data, folder, ".bin")
+
+
+def write_file(data: bytes, folder: Path, suffix: str) -> str:
+    """Write `data` in `folder` as `<handle><suffix>`, where the handle is
+    the SHA-256 of the bytes, unless a file of its size is there already,
+    and return the handle. The bytes go to a temporary file in the same
+    folder, reach the disk, and then take the name, so a crash cannot leave
+    a short file under a handle. The first write to a folder in a worker's
+    life sweeps what killed workers left there."""
     folder.mkdir(parents=True, exist_ok=True)
     if folder not in _swept:
         sweep(folder)
         _swept.add(folder)
-    handle = mesh.handle
-    target = folder / f"{handle}.bin"
+    handle = hashlib.sha256(data).hexdigest()
+    target = folder / f"{handle}{suffix}"
     try:
-        if target.stat().st_size == len(mesh.data):
+        if target.stat().st_size == len(data):
             return handle
     except FileNotFoundError:
         pass
     fd, temporary = tempfile.mkstemp(dir=folder, prefix=".", suffix=".part")
     try:
         with os.fdopen(fd, "wb") as out:
-            out.write(mesh.data)
+            out.write(data)
             out.flush()
             os.fsync(out.fileno())
         os.chmod(temporary, FILE_MODE)

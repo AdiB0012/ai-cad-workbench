@@ -68,11 +68,13 @@ from OCP.GProp import GProp_GProps
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.Standard import Standard_Failure
 from OCP.TopAbs import (
+    TopAbs_EDGE,
     TopAbs_FACE,
     TopAbs_IN,
     TopAbs_SOLID,
     TopAbs_WIRE,
 )
+from OCP.TopExp import TopExp_Explorer
 from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
 from acw_geometry.errors import RebuildError
@@ -395,6 +397,7 @@ def do_extrude(replay: Replay, f: dict[str, Any]) -> None:
     names = Names()
     solids = []
     vector = direction(sketch.frame, sense * distance)
+    hashes = {eid: hash(edge) for eid, edge in prof.edges.items()}
     for face in prof.faces:
         prism = BRepPrimAPI_MakePrism(face, vector)
         prism.Build()
@@ -403,12 +406,29 @@ def do_extrude(replay: Replay, f: dict[str, Any]) -> None:
         solids.append(prism.Shape())
         names.add(f"{fid}.start", [prism.FirstShape()])
         names.add(f"{fid}.end", [prism.LastShape()])
+        # Only the face's own curves made a side of this prism. Asking for
+        # each of them alone keeps a sketch of many loops from asking every
+        # prism about every curve.
+        bounds = _edges(face)
+        keys = {hash(edge) for edge in bounds}
         for eid, edge in prof.edges.items():
+            if hashes[eid] not in keys or not any(edge.IsSame(b) for b in bounds):
+                continue
             made = list(prism.Generated(edge))
             if made:
                 names.add(f"{fid}.side[{eid}]", made)
     tool = _compound(solids)
     combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
+
+
+def _edges(shape: TopoDS_Shape) -> list[TopoDS_Edge]:
+    """The edges of `shape`, as the explorer meets them."""
+    out = []
+    explorer = TopExp_Explorer(shape, TopAbs_EDGE)
+    while explorer.More():
+        out.append(TopoDS.Edge(explorer.Current()))
+        explorer.Next()
+    return out
 
 
 def _name_sides(names: Names, fid: str, builder: Any, prof: Profile) -> None:
