@@ -608,15 +608,18 @@
     text-align: left;
     cursor: pointer;
   }
+  /* The model in use sits a step down, as the mockups mark it. It comes
+     first, so the pointer and the focus still show over it. */
+  .item[aria-checked='true'] {
+    background: var(--sunken);
+  }
+  /* On the menu's card, --hover is too close to the card in the dark theme:
+     the row under the pointer or the focus takes the accent tint. */
   .item:hover:not([disabled]),
   .item:focus-visible,
   .item[aria-expanded='true'] {
-    background: var(--hover);
+    background: var(--accent-soft);
     outline: none;
-  }
-  /* The model in use sits a step down, as the mockups mark it. */
-  .item[aria-checked='true'] {
-    background: var(--sunken);
   }
   .item[disabled] {
     color: var(--muted);

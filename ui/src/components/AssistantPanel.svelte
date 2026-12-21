@@ -785,7 +785,7 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 8px 8px 6px 10px;
+    padding: 0 0 6px;
     background: var(--card);
     border: 1px solid var(--input-border);
     border-radius: 10px;
@@ -815,13 +815,26 @@
     width: 20px;
     height: 20px;
   }
+  /* The text area and the attachments take the box's inner space up to its
+     edge, so a click anywhere above the buttons reaches the text. */
+  .box > .attached {
+    padding: 8px 8px 0 10px;
+  }
+  .box > .row {
+    padding: 0 8px 0 10px;
+  }
   textarea {
     resize: none;
     font: inherit;
     color: inherit;
     background: none;
     border: 0;
-    padding: 0;
+    border-radius: 10px 10px 0 0;
+    padding: 8px 8px 0 10px;
+  }
+  .box > .attached + textarea {
+    padding-top: 0;
+    border-radius: 0;
   }
   textarea:focus-visible {
     outline: none;
@@ -837,6 +850,9 @@
     border-radius: 7px;
     background: var(--primary-bg);
     color: var(--primary-fg);
+  }
+  .go :global(.ib:hover:not(:disabled)) {
+    opacity: 0.88;
   }
   .row {
     display: flex;

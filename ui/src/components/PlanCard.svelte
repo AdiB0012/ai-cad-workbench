@@ -294,7 +294,8 @@
   {#if plan.verdict && !editing}
     <!-- AD-18: the app's word on the build, a band of its own below the plan. -->
     <p class="verified" data-all-hold={held === checks.length}>
-      <span class="dot" aria-hidden="true"></span>{t('plan.verified', { held: String(held), all: String(checks.length) })}
+      {#if held === checks.length}<Icon name="check" size={12} />{:else}<span class="dot" aria-hidden="true"></span>{/if}
+      <span>{t('plan.verified', { held: String(held), all: String(checks.length) })}</span>
     </p>
   {/if}
   {#if approvable}
@@ -436,8 +437,17 @@
     color: var(--muted);
     background: var(--warn-soft);
   }
+  /* All checks hold: a green check on a soft green band. Not all hold: a
+     warning dot on a soft warning band, with a warning line above it. */
   .verified[data-all-hold='true'] {
+    color: var(--ok);
     background: var(--ok-soft);
+  }
+  .verified[data-all-hold='false'] {
+    border-top-color: var(--warn);
+  }
+  .verified span:not(.dot) {
+    color: var(--muted);
   }
   .dot {
     width: 7px;
