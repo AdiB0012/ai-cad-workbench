@@ -561,4 +561,38 @@ mod tests {
         m.remove("user-gone").unwrap();
         assert!(m.view().materials.iter().all(|v| v.error.is_none()));
     }
+
+    #[test]
+    fn an_added_material_kept_without_its_fit_material_shows_why_and_can_go() {
+        // A row an earlier build kept, before added materials named the
+        // built-in material whose fit tables they use.
+        let mut m = open();
+        let mut old = acw_rules::builtin_material("pla").unwrap().unwrap();
+        old.id = "user-old-pla".into();
+        let toml = old.to_toml().unwrap();
+        assert!(!toml.contains("fit_material"));
+        let library = m.library.as_ref().unwrap();
+        library
+            .save_material(&MaterialRow {
+                id: old.id.clone(),
+                toml,
+            })
+            .unwrap();
+        m.reload();
+        let kept = view_of(&m, "user-old-pla");
+        assert_eq!(kept.origin, Origin::Added);
+        assert_eq!((kept.values, kept.fit_material), (None, None));
+        assert!(
+            kept.error
+                .as_deref()
+                .unwrap()
+                .contains("fit_material must name"),
+            "{:?}",
+            kept.error
+        );
+        // The others stay editable, and the row can go.
+        assert!(m.view().editable);
+        m.remove("user-old-pla").unwrap();
+        assert!(m.view().materials.iter().all(|v| v.error.is_none()));
+    }
 }

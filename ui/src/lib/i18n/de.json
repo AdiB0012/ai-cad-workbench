@@ -315,7 +315,7 @@
   "materials.name": "Name",
   "materials.basedOn": "Basiert auf",
   "materials.basedOnNote": "Das Filament, dessen Werte das sind. Nennen Sie ein anderes Filament, werden alle Werte zu Ihren eigenen.",
-  "materials.fitMaterial": "Bohrungen und Passungen nutzen die Passungstabellen von {name}, dem eingebauten Material, von dem dieses kopiert wurde.",
+  "materials.fitMaterial": "Passungstabellen: die von {name}, dem eingebauten Material, von dem dieses kopiert wurde.",
   "materials.density": "Dichte",
   "materials.value": "Wert",
   "materials.strength": "Zugfestigkeit",

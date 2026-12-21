@@ -98,7 +98,7 @@ test('a copy becomes the user’s material, and only the user’s can be deleted
   await materials(page);
   await list(page).getByRole('button', { name: 'ASA' }).click();
   await expect(form(page).getByRole('button', { name: 'Delete' })).toHaveCount(0);
-  await expect(form(page)).not.toContainText('Holes and fits use');
+  await expect(form(page)).not.toContainText('Fit tables:');
   await form(page).getByRole('button', { name: 'Add a copy' }).click();
 
   await expect(list(page).getByRole('button')).toHaveText([
@@ -116,7 +116,7 @@ test('a copy becomes the user’s material, and only the user’s can be deleted
   // The copied values keep their sources.
   await expect(form(page)).not.toContainText('Entered by you');
   // It builds with the fit tables of the material it was copied from.
-  const fits = 'Holes and fits use the fit tables of ASA, the built-in material this one was copied from.';
+  const fits = 'Fit tables: those of ASA, the built-in material this one was copied from.';
   await expect(form(page).getByText(fits)).toBeVisible();
 
   // Naming another filament makes every value the user's own.
@@ -188,9 +188,9 @@ test('the materials speak German', async ({ page }) => {
   await expect(dialog).toContainText('Quelle: Bambu PLA Basic Technical Data Sheet V3.0');
   await expect(dialog.getByRole('button', { name: 'Kopie hinzufügen' })).toBeEnabled();
   // A built-in material builds with its own fit tables, so no line names another.
-  await expect(dialog).not.toContainText('Passungstabellen von');
+  await expect(dialog).not.toContainText('Passungstabellen:');
   await dialog.getByRole('button', { name: 'Kopie hinzufügen' }).click();
   await expect(dialog).toContainText(
-    'Bohrungen und Passungen nutzen die Passungstabellen von PLA, dem eingebauten Material, von dem dieses kopiert wurde.',
+    'Passungstabellen: die von PLA, dem eingebauten Material, von dem dieses kopiert wurde.',
   );
 });

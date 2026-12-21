@@ -230,6 +230,17 @@ function invalid(m: Material): string | null {
   const positive = (field: string, value: number) =>
     Number.isFinite(value) && value > 0 ? null : `${field} must be a number above zero, not ${value}`;
   if (m.name.trim() === '' || m.based_on.trim() === '') return 'name and based_on must not be empty';
+  // Only a material the user added names the built-in material whose fit tables it uses.
+  const added = m.id.startsWith(USER_ID_PREFIX);
+  if (added && m.fit_material === undefined) {
+    return 'fit_material must name the built-in material whose fit tables a material the user added builds with';
+  }
+  if (added && !BUILT_IN.some((b) => b.id === m.fit_material)) {
+    return `fit_material "${m.fit_material}" is not a built-in material`;
+  }
+  if (!added && m.fit_material !== undefined) {
+    return 'only a material the user added has a fit_material; a built-in material builds with its own fit tables';
+  }
   const bad =
     positive('density.g_per_cm3', m.density.g_per_cm3) ??
     positive('strength.tensile_xy_mpa', m.strength.tensile_xy_mpa) ??

@@ -301,7 +301,12 @@ impl Material {
     }
 
     /// The id the fit tables know this material by (F-501): its own, or
-    /// for a material the user added, its `fit_material`.
+    /// for a material the user added, its `fit_material`. It holds for a
+    /// material that passed [`Material::validate`] or
+    /// [`Material::validate_edited`], as every material [`Material::parse`],
+    /// [`Material::parse_edited`] and [`crate::edit`] give does. An
+    /// unchecked material the user added without a `fit_material` would
+    /// answer its own id, which no fit table has.
     pub fn fit_key(&self) -> &str {
         self.fit_material.as_deref().unwrap_or(&self.id)
     }
