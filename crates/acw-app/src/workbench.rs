@@ -613,7 +613,7 @@ impl Workbench {
             found_models: Vec::new(),
             detected: Vec::new(),
             calibrated: crate::calibration::Calibrated::new(),
-            fits: crate::calibration::view(&crate::calibration::Calibrated::new()),
+            fits: crate::calibration::view(&crate::calibration::Calibrated::new(), None),
             materials: Materials::new(),
         }
     }
@@ -655,6 +655,19 @@ impl Workbench {
     /// could not (F-502).
     pub fn set_library(&mut self, opened: Result<Library, Failure>) {
         self.materials.set_library(opened);
+        // F-501: the same file keeps the calibrated fit tables.
+        let loaded = self
+            .materials
+            .library_for("fit calibrations")
+            .and_then(crate::calibration::load);
+        let library_error = match loaded {
+            Ok(calibrated) => {
+                self.calibrated = calibrated;
+                None
+            }
+            Err(failure) => Some(failure),
+        };
+        self.fits = crate::calibration::view(&self.calibrated, library_error);
     }
 
     /// Saves the user's values for the material `id` in the library
@@ -739,9 +752,10 @@ impl Workbench {
     }
 
     /// Calibrates a built-in printer and material from the user's coupon
-    /// report (F-501): the table the rules engine gives replaces the
-    /// default in the fits slice. `calibration_invalid` says why a report
-    /// is refused.
+    /// report (F-501): the library keeps the table the rules engine gives,
+    /// and it replaces the default in the fits slice. `calibration_invalid`
+    /// says why a report is refused; `library_unavailable` that the table
+    /// cannot be kept, and then nothing changes.
     pub fn calibrate(
         &mut self,
         printer: &str,
@@ -749,9 +763,10 @@ impl Workbench {
         report: &acw_rules::fit::CouponReport,
     ) -> Result<(), Failure> {
         let table = crate::calibration::preview(printer, material, report)?;
+        crate::calibration::keep(self.materials.library_for("fit calibrations")?, &table)?;
         self.calibrated
-            .insert((printer.to_owned(), material.to_owned()), table);
-        self.fits = crate::calibration::view(&self.calibrated);
+            .insert((printer.to_owned(), material.to_owned()), Ok(table));
+        self.fits = crate::calibration::view(&self.calibrated, self.fits.library_error.clone());
         Ok(())
     }
 

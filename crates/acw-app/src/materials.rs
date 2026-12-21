@@ -211,6 +211,13 @@ impl Materials {
     }
 
     fn library(&self) -> Result<&Library, Failure> {
+        self.library_for("materials")
+    }
+
+    /// The library database, to keep `what` in, or why it is not open.
+    /// It also keeps the fit calibrations (F-501), so the app holds one
+    /// connection to it.
+    pub fn library_for(&self, what: &str) -> Result<&Library, Failure> {
         self.library.as_ref().ok_or_else(|| {
             let why = self
                 .error
@@ -218,7 +225,7 @@ impl Materials {
                 .map_or("the app has not opened it yet", |f| f.detail.as_str());
             Failure::new(
                 "library_unavailable",
-                format!("the library database cannot keep materials: {why}"),
+                format!("the library database cannot keep {what}: {why}"),
             )
         })
     }

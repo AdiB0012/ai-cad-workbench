@@ -241,10 +241,7 @@ pub struct Started {
 /// rebuild and is kept warm (architecture, "Runtime processes"); its own
 /// output goes to `geometry.log` in the app's log folder. `halt` stops the
 /// worker's running call when the user stops an AI turn (F-209).
-pub fn start<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    halt: Halt,
-) -> Result<Started, Error> {
+pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, halt: Halt) -> Result<Started, Error> {
     use tauri::Manager as _;
     let resource_dir = app
         .path()

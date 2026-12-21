@@ -6,12 +6,15 @@
 //! user's report of how the printed peg and a 6 mm steel pin fit each hole,
 //! and shows the table the report gives. Every number comes from the rules
 //! engine (AD-04): the window only shows them, and sends the report back.
+//! The library database keeps each calibrated table, so it outlasts the
+//! session; a pair without one uses its default.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use acw_rules::fit::{self, COUPON, CouponReport, FitTable};
+use acw_store::{CalibrationRow, Library};
 use serde::Serialize;
 
 use crate::geometry::Exporter;
@@ -67,8 +70,37 @@ impl Coupons {
     }
 }
 
-/// The calibrated tables, by printer and material.
-pub type Calibrated = BTreeMap<(String, String), FitTable>;
+/// The calibrated tables the library keeps, by printer and material: the
+/// table, or why its row cannot be read.
+pub type Calibrated = BTreeMap<(String, String), Result<FitTable, String>>;
+
+/// Reads every calibration the library keeps. The rules engine checks
+/// each row; a row it refuses is listed with why, and its pair uses the
+/// default table.
+pub fn load(library: &Library) -> Result<Calibrated, Failure> {
+    Ok(library
+        .calibrations()?
+        .into_iter()
+        .map(|row| {
+            let table = FitTable::calibrated_from_toml(&row.printer, &row.material, &row.toml)
+                .map_err(|err| err.to_string());
+            ((row.printer, row.material), table)
+        })
+        .collect())
+}
+
+/// Keeps a calibrated table in the library, in place of the pair's last.
+pub fn keep(library: &Library, table: &FitTable) -> Result<(), Failure> {
+    let row = CalibrationRow {
+        printer: table.printer.clone(),
+        material: table.material.clone(),
+        toml: table
+            .to_toml()
+            .map_err(|err| Failure::new("calibration_invalid", err.to_string()))?,
+    };
+    library.save_calibration(&row)?;
+    Ok(())
+}
 
 /// The section's slice: what the window lists, and each pair's table.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -81,6 +113,9 @@ pub struct FitsView {
     pub coupon: CouponView,
     /// Why the built-in data could not be read; a broken build.
     pub error: Option<Failure>,
+    /// Why the library's calibrations could not be read. The default
+    /// tables show all the same.
+    pub library_error: Option<Failure>,
 }
 
 /// A built-in printer or material: its id and the name the window shows.
@@ -102,6 +137,9 @@ pub struct TableView {
     pub hole_shrink_mm: f64,
     /// Where a default table's values come from; empty once calibrated.
     pub sources: Vec<SourceView>,
+    /// Why the library's calibration of this pair cannot be read, while
+    /// the default stands in for it.
+    pub unreadable: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -128,12 +166,13 @@ impl TableView {
             loose_mm: table.loose_mm,
             hole_shrink_mm: table.hole_shrink_mm,
             sources,
+            unreadable: None,
         }
     }
 }
 
 /// The slice, from the built-in data and the calibrated tables.
-pub fn view(calibrated: &Calibrated) -> FitsView {
+pub fn view(calibrated: &Calibrated, library_error: Option<Failure>) -> FitsView {
     let coupon = CouponView {
         steps_mm: COUPON.steps_mm.to_vec(),
         peg_mm: COUPON.peg_mm,
@@ -145,10 +184,12 @@ pub fn view(calibrated: &Calibrated) -> FitsView {
             tables,
             coupon,
             error: None,
+            library_error,
         },
         Err(err) => FitsView {
             coupon,
             error: Some(Failure::new("fits", err.to_string())),
+            library_error,
             ..FitsView::default()
         },
     }
@@ -177,10 +218,14 @@ fn built_in(calibrated: &Calibrated) -> Result<Lists, Box<dyn std::error::Error>
             .ok_or_else(|| format!("no default fit table for {}", printer.id))?;
         for material in &materials {
             let key = (printer.id.clone(), material.id.clone());
-            if let Some(table) = calibrated.get(&key) {
-                tables.push(TableView::of(table, Vec::new()));
-                continue;
-            }
+            let unreadable = match calibrated.get(&key) {
+                Some(Ok(table)) => {
+                    tables.push(TableView::of(table, Vec::new()));
+                    continue;
+                }
+                Some(Err(why)) => Some(why.clone()),
+                None => None,
+            };
             let table = defaults.table(&material.id).ok_or_else(|| {
                 format!("no default fit table for {} {}", printer.id, material.id)
             })?;
@@ -205,7 +250,10 @@ fn built_in(calibrated: &Calibrated) -> Result<Lists, Box<dyn std::error::Error>
                     url: s.url.clone(),
                 })
                 .collect();
-            tables.push(TableView::of(&table, sources));
+            tables.push(TableView {
+                unreadable,
+                ..TableView::of(&table, sources)
+            });
         }
     }
     Ok((printers, materials, tables))
@@ -260,7 +308,7 @@ mod tests {
 
     #[test]
     fn every_printer_and_material_has_a_default_table_with_its_sources() {
-        let view = view(&Calibrated::new());
+        let view = view(&Calibrated::new(), None);
         assert_eq!(view.error, None);
         assert_eq!(view.printers.len(), acw_print::builtin_ids().count());
         assert_eq!(view.materials.len(), acw_rules::builtin_ids().count());
@@ -281,8 +329,8 @@ mod tests {
     fn a_calibrated_pair_shows_its_table_without_sources() {
         let table = preview("bambu-lab-p1s", "petg", &report()).unwrap();
         let mut calibrated = Calibrated::new();
-        calibrated.insert(("bambu-lab-p1s".into(), "petg".into()), table.clone());
-        let view = view(&calibrated);
+        calibrated.insert(("bambu-lab-p1s".into(), "petg".into()), Ok(table.clone()));
+        let view = view(&calibrated, None);
         let shown: Vec<_> = view.tables.iter().filter(|t| t.calibrated).collect();
         assert_eq!(shown, [&preview_view(&table)]);
         assert!(shown[0].sources.is_empty());
@@ -291,6 +339,60 @@ mod tests {
             view.tables
                 .iter()
                 .any(|t| t.printer == "bambu-lab-p1p" && t.material == "petg" && !t.calibrated)
+        );
+    }
+
+    #[test]
+    fn the_library_keeps_a_calibration_and_refuses_a_broken_row() {
+        let library = Library::in_memory().unwrap();
+        let table = preview("bambu-lab-p1s", "petg", &report()).unwrap();
+        keep(&library, &table).unwrap();
+        library
+            .save_calibration(&CalibrationRow {
+                printer: "bambu-lab-p1p".into(),
+                material: "pla".into(),
+                toml: "press_mm = 1".into(),
+            })
+            .unwrap();
+        let calibrated = load(&library).unwrap();
+        assert_eq!(
+            calibrated.get(&("bambu-lab-p1s".into(), "petg".into())),
+            Some(&Ok(table.clone()))
+        );
+        let broken = calibrated
+            .get(&("bambu-lab-p1p".into(), "pla".into()))
+            .unwrap()
+            .as_ref()
+            .unwrap_err();
+        assert!(broken.contains("is not a fit table"), "{broken}");
+
+        // The broken pair shows its default, and says why.
+        let view = view(&calibrated, None);
+        let pla = view
+            .tables
+            .iter()
+            .find(|t| t.printer == "bambu-lab-p1p" && t.material == "pla")
+            .unwrap();
+        assert!(!pla.calibrated);
+        assert!(!pla.sources.is_empty());
+        assert_eq!(pla.unreadable.as_deref(), Some(broken.as_str()));
+        let petg = view
+            .tables
+            .iter()
+            .find(|t| t.printer == "bambu-lab-p1s" && t.material == "petg")
+            .unwrap();
+        assert_eq!(petg, &preview_view(&table));
+
+        // A second calibration of a pair replaces the first.
+        let mut looser = report();
+        looser.peg = vec![NoFit, Press, Sliding, Sliding, Loose, Loose, Loose, Loose];
+        let again = preview("bambu-lab-p1s", "petg", &looser).unwrap();
+        keep(&library, &again).unwrap();
+        assert_eq!(
+            load(&library)
+                .unwrap()
+                .get(&("bambu-lab-p1s".into(), "petg".into())),
+            Some(&Ok(again))
         );
     }
 
