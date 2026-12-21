@@ -16,6 +16,8 @@ interface Material {
   heat_limit: { hdt_c: number; load_mpa: number; condition: string; cite: string[] } | null;
   shrinkage: { min_pct: number; max_pct: number; cite: string[] } | null;
   min_wall: { perimeters: number; cite: string[] };
+  /** For a material the user added: the built-in material whose fit tables it builds with. */
+  fit_material?: string;
   sources: Record<string, Source>;
 }
 
@@ -228,6 +230,17 @@ function invalid(m: Material): string | null {
   const positive = (field: string, value: number) =>
     Number.isFinite(value) && value > 0 ? null : `${field} must be a number above zero, not ${value}`;
   if (m.name.trim() === '' || m.based_on.trim() === '') return 'name and based_on must not be empty';
+  // Only a material the user added names the built-in material whose fit tables it uses.
+  const added = m.id.startsWith(USER_ID_PREFIX);
+  if (added && m.fit_material === undefined) {
+    return 'fit_material must name the built-in material whose fit tables a material the user added builds with';
+  }
+  if (added && !BUILT_IN.some((b) => b.id === m.fit_material)) {
+    return `fit_material "${m.fit_material}" is not a built-in material`;
+  }
+  if (!added && m.fit_material !== undefined) {
+    return 'only a material the user added has a fit_material; a built-in material builds with its own fit tables';
+  }
   const bad =
     positive('density.g_per_cm3', m.density.g_per_cm3) ??
     positive('strength.tensile_xy_mpa', m.strength.tensile_xy_mpa) ??
@@ -339,6 +352,7 @@ function edited(current: Material, builtin: Material | undefined, values: Materi
       perimeters: values.min_wall_perimeters,
       cite: cite((m) => (m.min_wall.perimeters === values.min_wall_perimeters ? m.min_wall.cite : null)),
     },
+    ...(current.fit_material === undefined ? {} : { fit_material: current.fit_material }),
     sources: {},
   };
   const keys = [
@@ -420,6 +434,7 @@ export class MockMaterials {
         origin,
         values: valuesOf(material),
         sources: sourcesOf(material),
+        fit_material: material.fit_material ?? null,
         error: null,
       })),
       editable: this.closed === null,
@@ -451,7 +466,13 @@ export class MockMaterials {
     if (!source) return { code: 'material_unknown', detail: `no material has the id "${from}"` };
     const ids = new Set(this.entries().map((e) => e.id));
     const id = newId(name, (candidate) => ids.has(candidate));
-    const material = { ...structuredClone(source.material), id, name: name.trim() };
+    // It builds with the fit tables of the built-in material it comes from.
+    const material = {
+      ...structuredClone(source.material),
+      id,
+      name: name.trim(),
+      fit_material: source.material.fit_material ?? source.material.id,
+    };
     const bad = invalid(material);
     if (bad) return { code: 'material_invalid', detail: `material ${id}: ${bad}` };
     const closed = this.unavailable();

@@ -47,6 +47,10 @@ pub struct MaterialView {
     pub values: Option<Values>,
     /// Where each group of values comes from; `None` with `values`.
     pub sources: Option<GroupSources>,
+    /// For a material the user added: the id of the built-in material
+    /// whose fit tables it builds with, the one it was copied from (owner
+    /// decision on ACW-54). `None` for the others, and with `values`.
+    pub fit_material: Option<String>,
     /// Why the library's row cannot be read.
     pub error: Option<String>,
 }
@@ -140,6 +144,11 @@ impl Materials {
                     origin: e.origin,
                     values: e.material.as_ref().ok().map(Material::values),
                     sources: e.material.as_ref().ok().map(GroupSources::of),
+                    fit_material: e
+                        .material
+                        .as_ref()
+                        .ok()
+                        .and_then(|m| m.fit_material.clone()),
                     error: e.material.as_ref().err().map(ToString::to_string),
                 })
                 .collect(),
@@ -428,6 +437,12 @@ mod tests {
             values(&m, "pa-cf").tensile_xy_mpa
         );
         assert_eq!(added.sources, view_of(&m, "pa-cf").sources);
+        assert_eq!(added.fit_material.as_deref(), Some("pa-cf"));
+        assert_eq!(view_of(&m, "pa-cf").fit_material, None);
+        // A copy of it builds with the same fit tables.
+        let again = m.add(&id, "PA-CF (shelf)").unwrap();
+        assert_eq!(view_of(&m, &again).fit_material.as_deref(), Some("pa-cf"));
+        m.remove(&again).unwrap();
         // The same name again gets an id of its own.
         assert_eq!(
             m.add("pa-cf", "PA-CF (dry box)").unwrap(),
@@ -544,6 +559,40 @@ mod tests {
             "material_unreadable"
         );
         m.remove("user-gone").unwrap();
+        assert!(m.view().materials.iter().all(|v| v.error.is_none()));
+    }
+
+    #[test]
+    fn an_added_material_kept_without_its_fit_material_shows_why_and_can_go() {
+        // A row an earlier build kept, before added materials named the
+        // built-in material whose fit tables they use.
+        let mut m = open();
+        let mut old = acw_rules::builtin_material("pla").unwrap().unwrap();
+        old.id = "user-old-pla".into();
+        let toml = old.to_toml().unwrap();
+        assert!(!toml.contains("fit_material"));
+        let library = m.library.as_ref().unwrap();
+        library
+            .save_material(&MaterialRow {
+                id: old.id.clone(),
+                toml,
+            })
+            .unwrap();
+        m.reload();
+        let kept = view_of(&m, "user-old-pla");
+        assert_eq!(kept.origin, Origin::Added);
+        assert_eq!((kept.values, kept.fit_material), (None, None));
+        assert!(
+            kept.error
+                .as_deref()
+                .unwrap()
+                .contains("fit_material must name"),
+            "{:?}",
+            kept.error
+        );
+        // The others stay editable, and the row can go.
+        assert!(m.view().editable);
+        m.remove("user-old-pla").unwrap();
         assert!(m.view().materials.iter().all(|v| v.error.is_none()));
     }
 }

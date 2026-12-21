@@ -14,7 +14,10 @@
 //! A material the user adds starts as a copy of another, under a new name
 //! and an id of its own ([`new_id`]). Its ids start with [`USER_ID_PREFIX`],
 //! which no built-in material's id does, so a material a later version
-//! ships never takes the place of one the user added.
+//! ships never takes the place of one the user added. It builds with the
+//! fit tables of the material it was copied from, and keeps that
+//! material's id; a copy of a copy keeps the built-in one (owner decision
+//! on ACW-54). An edit never changes it.
 
 use serde::{Deserialize, Serialize};
 
@@ -174,6 +177,7 @@ pub fn edited(
             }),
         },
         based_on,
+        fit_material: current.fit_material.clone(),
         sources: Default::default(),
     };
     material.sources = cited_sources(&material, &cited);
@@ -207,10 +211,12 @@ fn cited_sources(
 
 /// A copy of `source` with a new id and name, for a material the user
 /// adds. Its values keep their sources, since they are the same values.
+/// It builds with the fit tables `source` builds with.
 pub fn copied(source: &Material, id: String, name: &str) -> Result<Material, Error> {
     let material = Material {
         id,
         name: name.trim().to_string(),
+        fit_material: Some(source.fit_key().to_string()),
         ..source.clone()
     };
     material.validate_edited()?;
@@ -437,6 +443,28 @@ mod tests {
         assert_eq!(copy.validate(), Ok(()));
         assert!(copied(&m, "user-x".into(), "  ").is_err());
         assert!(copied(&m, "User X".into(), "X").is_err());
+    }
+
+    #[test]
+    fn a_copy_builds_with_the_fit_tables_of_the_built_in_material_it_comes_from() {
+        // A copy of a built-in material, or of the user's edit of one,
+        // names that material.
+        let copy = copied(&pla(), "user-sunlu-pla".into(), "Sunlu PLA").unwrap();
+        assert_eq!(copy.fit_material.as_deref(), Some("pla"));
+        let mut v = pla().values();
+        v.density_g_per_cm3 = 1.3;
+        let edit = edited(&pla(), Some(&pla()), v).unwrap();
+        assert_eq!(edit.fit_material, None);
+        let from_edit = copied(&edit, "user-dense-pla".into(), "Dense PLA").unwrap();
+        assert_eq!(from_edit.fit_key(), "pla");
+
+        // A copy of a copy keeps the built-in one, and an edit keeps it.
+        let again = copied(&copy, "user-sunlu-pla-2".into(), "Sunlu PLA 2").unwrap();
+        assert_eq!(again.fit_material.as_deref(), Some("pla"));
+        let mut v = again.values();
+        v.based_on = "Sunlu PLA+".into();
+        let edited_copy = edited(&again, None, v).unwrap();
+        assert_eq!(edited_copy.fit_key(), "pla");
     }
 
     #[test]

@@ -268,15 +268,17 @@
 
   // One action per material, to show it.
   $effect.pre(() => {
-    const removes = core.materials.materials.map((m) =>
+    const removes = core.materials.materials.map(({ id }) =>
       actions.register({
-        id: `materials.pick.${m.id}`,
+        id: `materials.pick.${id}`,
         label: () => 'materials.pick',
         title: () => 'materials.pickTitle',
-        params: () => ({ name: m.values?.name ?? m.id }),
+        // The name as the slice has it now: a button keeps the action it
+        // got first, so the label must not hold on to an older slice.
+        params: () => ({ name: nameOf(id) }),
         palette: false,
-        pressed: () => shown?.id === m.id,
-        run: () => pick(m.id),
+        pressed: () => shown?.id === id,
+        run: () => pick(id),
       }),
     );
     return () => removes.forEach((r) => r());
@@ -291,6 +293,11 @@
 
   function setField(field: Field, value: unknown): void {
     typed[field] = String(value ?? '');
+  }
+
+  /** The name of the material `id` as the slice has it now, or its id. */
+  function nameOf(id: string): string {
+    return core.materials.materials.find((m) => m.id === id)?.values?.name ?? id;
   }
 
   /** The line under a group: where its values come from. */
@@ -371,6 +378,9 @@
         {@render textField('name', 'materials.name')}
         {@render textField('based_on', 'materials.basedOn')}
         <p class="note">{t('materials.basedOnNote')}</p>
+        {#if shown.fit_material}
+          <p class="note">{t('materials.fitMaterial', { name: nameOf(shown.fit_material) })}</p>
+        {/if}
 
         <h5>{t('materials.density')}</h5>
         {@render numberField('density', 'materials.value', 'materials.unit.density')}

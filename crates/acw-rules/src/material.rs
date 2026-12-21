@@ -32,6 +32,12 @@
 //! database keeps them ([`crate::edit`]). A group of values the user
 //! entered cites no source: [`Material::parse_edited`] and
 //! [`Material::validate_edited`] allow that, and keep every other rule.
+//!
+//! Fit tables ship and are calibrated for the built-in materials only
+//! (F-501). A material the user adds builds with the fit tables of the
+//! material it was copied from, and names it in `fit_material` (owner
+//! decisions on ACW-54). [`Material::fit_key`] is the material id its fit
+//! tables are found by.
 
 use std::collections::BTreeMap;
 
@@ -64,6 +70,12 @@ pub struct Material {
     /// The filament whose published values the material carries, such as
     /// `Bambu PLA Basic`.
     pub based_on: String,
+    /// For a material the user added: the built-in material whose fit
+    /// tables it builds with, the one it was copied from (owner decision
+    /// on ACW-54). None for a built-in material and the user's edit of
+    /// one, which build with their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_material: Option<String>,
     pub density: Density,
     pub strength: Strength,
     /// None where the datasheet gives no heat deflection temperature.
@@ -166,6 +178,9 @@ impl Material {
     ///
     /// - the id is lowercase words joined by hyphens, and the name and the
     ///   filament it is based on are not empty;
+    /// - a material the user added, whose id starts with
+    ///   [`crate::edit::USER_ID_PREFIX`], names a built-in material in
+    ///   `fit_material`, and no other material names one;
     /// - density, both tensile strengths and the heat deflection
     ///   temperature are finite numbers above zero, the heat deflection
     ///   temperature names a load of ISO 75, and both say how their test
@@ -207,6 +222,29 @@ impl Material {
         }
         if self.name.trim().is_empty() || self.based_on.trim().is_empty() {
             return Err(invalid("name and based_on must not be empty".into()));
+        }
+        let added = self.id.starts_with(crate::edit::USER_ID_PREFIX);
+        match (&self.fit_material, added) {
+            (None, true) => {
+                return Err(invalid(
+                    "fit_material must name the built-in material whose fit tables a material \
+                     the user added builds with"
+                        .into(),
+                ));
+            }
+            (Some(fit), true) if !crate::builtin_ids().any(|id| id == fit) => {
+                return Err(invalid(format!(
+                    "fit_material {fit:?} is not a built-in material"
+                )));
+            }
+            (Some(_), false) => {
+                return Err(invalid(
+                    "only a material the user added has a fit_material; a built-in material \
+                     builds with its own fit tables"
+                        .into(),
+                ));
+            }
+            _ => {}
         }
 
         positive("density.g_per_cm3", self.density.g_per_cm3).map_err(invalid)?;
@@ -260,6 +298,17 @@ impl Material {
             citations.retain(|(_, cite)| !cite.is_empty());
         }
         check_citations(&self.sources, &citations).map_err(invalid)
+    }
+
+    /// The id the fit tables know this material by (F-501): its own, or
+    /// for a material the user added, its `fit_material`. It holds for a
+    /// material that passed [`Material::validate`] or
+    /// [`Material::validate_edited`], as every material [`Material::parse`],
+    /// [`Material::parse_edited`] and [`crate::edit`] give does. An
+    /// unchecked material the user added without a `fit_material` would
+    /// answer its own id, which no fit table has.
+    pub fn fit_key(&self) -> &str {
+        self.fit_material.as_deref().unwrap_or(&self.id)
     }
 
     /// The minimum wall in millimetres for a line width, such as 0.45 mm
@@ -340,6 +389,25 @@ mod tests {
         assert!(
             matches!(err, Error::MaterialParse { ref material, .. } if material == "broken.toml")
         );
+    }
+
+    #[test]
+    fn only_a_material_the_user_added_names_a_built_in_fit_material() {
+        // A built-in material builds with its own fit tables.
+        let mut m = abs();
+        assert_eq!(m.fit_key(), "abs");
+        m.fit_material = Some("pla".into());
+        assert!(message(&m).contains("only a material the user added"));
+
+        // A material the user added names the one whose tables it uses.
+        m.id = "user-my-abs".into();
+        assert_eq!(m.validate(), Ok(()));
+        assert_eq!(m.fit_key(), "pla");
+        m.fit_material = Some("user-other".into());
+        assert!(message(&m).contains("fit_material \"user-other\" is not a built-in"));
+        m.fit_material = None;
+        assert!(message(&m).contains("fit_material must name the built-in material"));
+        assert!(m.validate_edited().is_err());
     }
 
     #[test]

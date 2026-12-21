@@ -137,12 +137,15 @@ fn edits_and_added_materials_are_kept_in_the_library() {
     let copy = run.material("user-petg-spool-2");
     assert_eq!(copy["origin"], "added");
     assert_eq!(copy["values"]["name"], "PETG (spool 2)");
+    assert_eq!(copy["fit_material"], "petg");
+    assert_eq!(pla["fit_material"], Value::Null);
     drop(run.app);
 
     // The library keeps both across a restart.
     let run = app(Some(&data));
     assert_eq!(run.material("pla")["values"]["density_g_per_cm3"], 1.25);
     assert_eq!(run.material("user-petg-spool-2")["origin"], "added");
+    assert_eq!(run.material("user-petg-spool-2")["fit_material"], "petg");
     assert!(data.join("library.sqlite3").is_file());
 
     // Removing restores the built-in values, or drops the added material.
