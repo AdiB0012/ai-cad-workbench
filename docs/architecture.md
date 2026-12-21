@@ -20,7 +20,7 @@ Version 0.38 follows Pflichtenheft version 0.10 and adds the built-in materials 
 
 | Area | Change |
 | --- | --- |
-| Rules engine | The seven materials of F-502 are TOML files in `acw-rules`: density, tensile strength along and across the layers, heat limit, shrinkage and minimum wall, each from one filament's datasheet. Shrinkage and the heat limit ship only where a maker publishes them. The minimum wall is two perimeters for every material (owner decisions). |
+| Rules engine | The seven materials of F-502 are TOML files in `acw-rules`: density, tensile strength along and across the layers, heat limit, shrinkage and minimum wall, each from one filament's datasheet. Strength and heat limit say how the test bars were treated. Shrinkage and the heat limit ship only where a maker publishes them, and a check never guesses a missing value. The minimum wall is two perimeters for every material (owner decisions). |
 | Checks and targets | The checks on cited sources move to `acw-rules`, so printer profiles, materials and fit tables keep the same ones. |
 
 ### Changes in version 0.37
@@ -879,8 +879,9 @@ The next step for a part is derived the same way, from its status, its open warn
 - **Materials:** density, strength, heat limit, shrinkage and minimum wall, user-editable (F-502).
   - The built-in materials are TOML files in `crates/acw-rules/data/materials/`, compiled into the app, one for each material of F-502. Fit tables are keyed by a material's id and a printer profile's id.
   - Each material carries the values one filament's maker publishes, and names that filament. Strength is the tensile strength of printed test bars, along the layers and across them. The heat limit is the heat deflection temperature under a load of ISO 75.
-  - Shrinkage ships only where a maker publishes a number, and the heat limit only where the datasheet gives one. A material without them carries none until the user edits it (owner decision, ACW-55).
-  - The minimum wall is a count of perimeters: two for every material, after Prusa's design guide (owner decision, ACW-55). A check turns it into millimetres with the line width of the target's nozzle.
+  - Strength and heat limit hold for the maker's test bars, and each says how the bars were treated, such as dried and annealed. A part that took up water, nylon above all, is weaker.
+  - Shrinkage ships only where a maker publishes a number, and the heat limit only where the datasheet gives one. A material without them carries none until the user edits it (owner decision, ACW-55). A check or a measurement that needs a missing value says the value is not known; it never takes zero or a default in its place.
+  - The minimum wall is a count of perimeters: two for every material (owner decision, ACW-55). It cites Prusa's design guide, which marks one perimeter as the thinnest wall that prints and a wall between one and two perimeters as one that does not. A check turns it into millimetres with the line width of the target's nozzle.
   - Every group of values cites its sources, as the printer profiles do. The checks on cited sources live in `acw-rules`, and every shipped data file keeps them.
 - **Mechanisms, from R2:** gear centre distance from module and tooth counts plus backlash; layout checks for wheelbase, track width and ride height (F-410, F-411). Steering geometry follows in R3 (F-412).
 - **Standard parts:** ISO metric screws and nuts, heat inserts, common ball bearings and shafts are dimension tables in `acw-rules`. The geometry worker builds them from those finished numbers like any other feature (F-401).

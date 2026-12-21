@@ -79,10 +79,39 @@ fn only_abs_has_a_published_shrinkage() {
 }
 
 #[test]
+fn the_test_bars_are_described_as_the_datasheets_describe_them() {
+    // Each datasheet's note under "Specimen Test" (Bambu) or under its
+    // mechanical properties (Polymaker). PETG Basic's names no annealing.
+    for (id, condition) in [
+        ("pla", "Test bars annealed and dried at 55 °C for 8 h"),
+        (
+            "petg",
+            "Test bars as printed; the datasheet names no annealing",
+        ),
+        ("asa", "Test bars annealed and dried at 80 °C for 12 h"),
+        ("abs", "Test bars annealed and dried at 80 °C for 12 h"),
+        (
+            "pa",
+            "Dry test bars, annealed at 80 °C for 6 h and dried for 48 h",
+        ),
+        ("pa-cf", "Test bars annealed and dried at 80 °C for 12 h"),
+        ("tpu", "Test bars annealed and dried at 70 °C for 12 h"),
+    ] {
+        let m = material(id);
+        assert_eq!(m.strength.condition, condition, "{id}");
+        if let Some(heat) = m.heat_limit {
+            assert_eq!(heat.condition, condition, "{id}");
+        }
+    }
+}
+
+#[test]
 fn the_minimum_wall_is_two_perimeters_everywhere() {
-    // Prusa Knowledge Base, "Modeling with 3D printing in mind", section
-    // "Thin walls and minimum feature size"; two perimeters for every
-    // material (owner decision, ACW-55).
+    // Two perimeters for every material (owner decision, ACW-55). The
+    // cited Prusa Knowledge Base article, "Modeling with 3D printing in
+    // mind", section "Thin walls and minimum feature size", marks one
+    // perimeter as the thinnest wall that prints, and a wall between one
+    // and two perimeters as one that does not.
     for m in builtin().unwrap() {
         assert_eq!(m.min_wall.perimeters, 2, "{}", m.id);
         assert_eq!(m.min_wall.cite, ["prusa-modeling"], "{}", m.id);
