@@ -856,7 +856,7 @@ All except the product name should be settled during the R0 spike.
 | Fit | The planned gap or overlap between two parts: press, sliding or loose |
 | Fit table | Press, sliding and loose clearances and the hole shrink per printer and material, in mm per side; default values until the printer is calibrated |
 | Heat-set insert | A brass thread pressed into plastic with a soldering iron |
-| Hole shrink | How much smaller a printed hole comes out than designed, in mm per side. Measured with a steel pin on the fit-test coupon |
+| Hole shrink | How much smaller a printed hole comes out than designed, in mm per side. Calibration measures it with a steel pin on the fit-test coupon |
 | Interface | A mating definition shared by two parts: outline, hole pattern, joint kind and fit |
 | Keep-out zone | Space around a component that other parts must leave free |
 | Lastenheft, Pflichtenheft | The customer's requirements, and the contractor's answer on what is built and how |

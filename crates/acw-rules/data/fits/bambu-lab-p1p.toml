@@ -29,6 +29,10 @@
 # printers such as the H2D carry values per filament. Per side it is
 # 0.23415 - 0.008 x d mm, held between 0.088 and 0.22 mm: 0.18615 mm at
 # d = 6 mm, kept to the micrometre as 0.186 mm.
+#
+# The hole shrink assumes the slicer adds no hole compensation of its own.
+# Bambu Studio adds none by default: its circle compensation is off and
+# its XY hole compensation is 0. With either on, a hole would grow twice.
 
 schema_version = 1
 printer = "bambu-lab-p1p"
@@ -38,49 +42,49 @@ printer = "bambu-lab-p1p"
 press = { mm = 0.10, cite = ["sovol-fits"] }
 sliding = { mm = 0.20, cite = ["sovol-fits"] }
 loose = { mm = 0.40, cite = ["snapmaker-fits"] }
-hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage"] }
+hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage", "bambu-studio-process"] }
 
 # Sovol: PETG slides at 0.2 to 0.3 mm.
 [materials.petg]
 press = { mm = 0.10, cite = ["sovol-fits"] }
 sliding = { mm = 0.25, cite = ["sovol-fits"] }
 loose = { mm = 0.40, cite = ["snapmaker-fits"] }
-hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage"] }
+hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage", "bambu-studio-process"] }
 
 # Sovol: ASA slides at 0.25 to 0.35 mm.
 [materials.asa]
 press = { mm = 0.10, cite = ["sovol-fits"] }
 sliding = { mm = 0.30, cite = ["sovol-fits"] }
 loose = { mm = 0.40, cite = ["snapmaker-fits"] }
-hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage"] }
+hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage", "bambu-studio-process"] }
 
 # Sovol names no ABS range: its general 0.2 to 0.3 mm.
 [materials.abs]
 press = { mm = 0.10, cite = ["sovol-fits"] }
 sliding = { mm = 0.25, cite = ["sovol-fits"] }
 loose = { mm = 0.40, cite = ["snapmaker-fits"] }
-hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage"] }
+hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage", "bambu-studio-process"] }
 
 # Sovol names no PA range: its general 0.2 to 0.3 mm.
 [materials.pa]
 press = { mm = 0.10, cite = ["sovol-fits"] }
 sliding = { mm = 0.25, cite = ["sovol-fits"] }
 loose = { mm = 0.40, cite = ["snapmaker-fits"] }
-hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage"] }
+hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage", "bambu-studio-process"] }
 
 # Sovol names no PA-CF range: its general 0.2 to 0.3 mm.
 [materials.pa-cf]
 press = { mm = 0.10, cite = ["sovol-fits"] }
 sliding = { mm = 0.25, cite = ["sovol-fits"] }
 loose = { mm = 0.40, cite = ["snapmaker-fits"] }
-hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage"] }
+hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage", "bambu-studio-process"] }
 
 # Sovol names no TPU range: its general 0.2 to 0.3 mm.
 [materials.tpu]
 press = { mm = 0.10, cite = ["sovol-fits"] }
 sliding = { mm = 0.25, cite = ["sovol-fits"] }
 loose = { mm = 0.40, cite = ["snapmaker-fits"] }
-hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage"] }
+hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage", "bambu-studio-process"] }
 
 [sources.sovol-fits]
 title = "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)"
@@ -100,6 +104,11 @@ checked = "2026-12-21"
 [sources.bambu-studio-compensation]
 title = "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values"
 url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+checked = "2026-12-21"
+
+[sources.bambu-studio-process]
+title = "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0"
+url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
 checked = "2026-12-21"
 
 [sources.bambu-shrinkage]

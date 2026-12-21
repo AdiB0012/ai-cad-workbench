@@ -11,8 +11,13 @@
 //! The peg row gives press, sliding and loose: the smallest step where
 //! the peg gives that fit. The steel row gives the hole shrink: the
 //! smallest step where the steel pin slides with no play, which is how
-//! much the hole's design must grow for a true 6 mm part to fit, as Bambu
-//! Lab's hole-compensation calibration reads it.
+//! much the hole's design must grow for a true 6 mm part to fit. Bambu
+//! Lab calibrates its hole compensation the same way: print holes in
+//! steps, find the one a metal screw fits snugly with no wobble, and take
+//! its step (Bambu Lab Wiki, "XY Hole / Contour compensation",
+//! <https://wiki.bambulab.com/en/software/bambu-studio/xy-hole-contour-compensation>).
+//! Like every value here, it is read to the coupon's step: the true value
+//! lies at most one step below.
 
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +67,11 @@ pub enum StepFit {
 
 /// What the user reports after testing the coupon: one fit per hole, in
 /// step order, for each row.
+///
+/// The coupon's slots are not part of the report. A table holds one
+/// clearance per fit, and the round holes give it, since pins, bearings
+/// and inserts are round. The wizard may show the slots as a check on
+/// straight walls.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CouponReport {
