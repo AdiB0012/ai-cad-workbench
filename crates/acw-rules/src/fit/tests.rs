@@ -169,14 +169,17 @@ fn a_library_row_that_is_not_its_pair_s_calibration_is_refused() {
     let err = FitTable::calibrated_from_toml("bambu-lab-p1s", "petg", &text).unwrap_err();
     assert!(message(err).contains("must grow from press to sliding to loose"));
 
-    let err = FitTable::calibrated_from_toml("bambu-lab-p1s", "petg", "press_mm = 0.1")
-        .unwrap_err();
+    let err =
+        FitTable::calibrated_from_toml("bambu-lab-p1s", "petg", "press_mm = 0.1").unwrap_err();
     let text = message(err);
     assert!(
         text.starts_with("fit table bambu-lab-p1s petg: is not a fit table:"),
         "{text}"
     );
-    let unknown = format!("{}\nnote = \"hand edit\"\n", calibrated().to_toml().unwrap());
+    let unknown = format!(
+        "{}\nnote = \"hand edit\"\n",
+        calibrated().to_toml().unwrap()
+    );
     let err = FitTable::calibrated_from_toml("bambu-lab-p1s", "petg", &unknown).unwrap_err();
     let text = message(err);
     assert!(text.contains("unknown field"), "{text}");

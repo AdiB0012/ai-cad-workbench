@@ -24,6 +24,7 @@ dependencies = [
  "acw-store",
  "acw-tools",
  "acw-workers",
+ "rusqlite",
  "serde",
  "serde_json",
  "tauri",

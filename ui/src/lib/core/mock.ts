@@ -698,6 +698,8 @@ export function createMockCore(
   const calibrated = new Map<string, FitTableView>();
   /** What the next coupon save answers. */
   let couponAnswer: SavedCoupon | null | Failure = { bytes: 93482 };
+  /** Why the library cannot keep calibrations; `null` while it is open. */
+  let calibrationLibrary: Failure | null = null;
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
     return mockCalibrate(printer, material, report);
@@ -1034,7 +1036,7 @@ export function createMockCore(
     state.materials = materials.view();
     models = withCapabilities(models);
     state.models = structuredClone(models);
-    state.fits = mockFits(calibrated);
+    state.fits = mockFits(calibrated, calibrationLibrary);
     state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
@@ -1080,7 +1082,7 @@ export function createMockCore(
       keys: structuredClone(keys),
       models: structuredClone(models),
       preview: null,
-      fits: mockFits(calibrated),
+      fits: mockFits(calibrated, calibrationLibrary),
       materials: materials.view(),
     };
   }
@@ -1451,6 +1453,7 @@ export function createMockCore(
     calibration_save: ({ printer, material, report }) => {
       const table = calibrate(printer, material, report);
       if ('code' in table) return Promise.reject(table);
+      if (calibrationLibrary) return Promise.reject(structuredClone(calibrationLibrary));
       calibrated.set(`${printer} ${material}`, table);
       return applied();
     },
@@ -1704,6 +1707,11 @@ export function createMockCore(
     },
     closeLibrary(failure) {
       materials.close(failure);
+      // As in the core: the same file keeps the fit calibrations.
+      calibrationLibrary = failure && {
+        code: 'library_unavailable',
+        detail: `the library database cannot keep fit calibrations: ${failure.detail}`,
+      };
       publish();
     },
     setClaudeCode(found, signedIn) {

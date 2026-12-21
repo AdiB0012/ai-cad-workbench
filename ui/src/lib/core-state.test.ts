@@ -349,4 +349,20 @@ describe('core state', () => {
     expect(await state.saveMaterial('pla', pla.values!)).toBe(true);
     expect(state.materials.materials[0]).toEqual(pla);
   });
+
+  it('restores a built-in material whose own values are saved again, whatever their sources (F-502)', async () => {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    await state.start();
+    core.closeLibrary(null);
+    await expect.poll(() => state.materials.editable).toBe(true);
+    // ABS cites three sources, Prusa's shrinkage among them.
+    for (const id of ['pla', 'petg', 'asa', 'abs', 'pa', 'pa-cf', 'tpu']) {
+      const before = state.materials.materials.find((m) => m.id === id)!;
+      expect(await state.saveMaterial(id, { ...before.values!, min_wall_perimeters: 3 })).toBe(true);
+      expect(state.materials.materials.find((m) => m.id === id)?.origin).toBe('edited');
+      expect(await state.saveMaterial(id, before.values!)).toBe(true);
+      expect(state.materials.materials.find((m) => m.id === id)).toEqual(before);
+    }
+  });
 });

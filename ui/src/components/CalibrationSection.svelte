@@ -174,6 +174,9 @@
 {:else if core.fits.printers.length === 0}
   <p class="empty">{t('settings.printers.empty')}</p>
 {:else}
+  {#if core.fits.library_error}
+    <p class="bad" role="alert">{failureMessage(core.fits.library_error.code)} {core.fits.library_error.detail}</p>
+  {/if}
   <div class="pick">
     <div class="field">
       <label for="calibration-printer">{t('calibration.printer')}</label>
@@ -227,6 +230,9 @@
           {/each}
         </tbody>
       </table>
+      {#if table.unreadable}
+        <p class="bad">{t('calibration.unreadable', { detail: table.unreadable })}</p>
+      {/if}
       {#if !table.calibrated}
         <p class="note">{t('calibration.defaultNote')}</p>
         <h5>{t('calibration.sources')}</h5>

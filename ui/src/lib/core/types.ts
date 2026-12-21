@@ -258,6 +258,8 @@ export interface FitTableView {
   hole_shrink_mm: number;
   /** Where a default table's values come from; empty once calibrated. */
   sources: SourceView[];
+  /** Why the library's calibration of this pair cannot be read, while the default stands in. */
+  unreadable: string | null;
 }
 
 /** The fits slice: what the calibration settings list, and each pair's table (F-501). */
@@ -270,6 +272,8 @@ export interface FitsView {
   coupon: { steps_mm: number[]; peg_mm: number };
   /** Why the built-in data could not be read. */
   error: Failure | null;
+  /** Why the library's calibrations could not be read; the defaults show all the same. */
+  library_error: Failure | null;
 }
 
 /** How the printed peg or the steel pin fit one hole of the coupon. */

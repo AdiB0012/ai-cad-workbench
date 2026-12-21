@@ -109,7 +109,7 @@ export class CoreState {
    */
   pendingChange = $state<PreviewView | null>(null);
   /** Each printer and material's fit table, and the calibration coupon (F-501): the core's fits slice. */
-  fits = $state<FitsView>({ printers: [], materials: [], tables: [], coupon: { steps_mm: [], peg_mm: 0 }, error: null });
+  fits = $state<FitsView>({ printers: [], materials: [], tables: [], coupon: { steps_mm: [], peg_mm: 0 }, error: null, library_error: null });
   /**
    * The pieces of the reply under way that came after the chat slice, as
    * `agent:stream` events (F-309). A piece that skips one stops it: the

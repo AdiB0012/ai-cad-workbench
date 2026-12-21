@@ -42,5 +42,7 @@ tokio = { version = "1.54.2", features = ["macros", "rt", "sync", "time"] }
 [dev-dependencies]
 acw-gateway = { path = "../acw-gateway", features = ["testing"] }
 acw-net = { path = "../acw-net", features = ["testing"] }
+# A second connection to the library file, as another program would hold.
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 tauri = { version = "2.13.1", features = ["test"] }
 tempfile = "3.27.0"

@@ -140,3 +140,24 @@ test('saving the coupon reports a missing worker, and a closed dialog says nothi
     'The geometry worker is not running, so the coupon cannot be built.',
   );
 });
+
+test('without the library a calibration is not kept, and the section says why', async ({ page }) => {
+  const { errors } = await open(page);
+  await page.evaluate(() =>
+    window.__acwMockCore?.closeLibrary({ code: 'library', detail: 'the file is locked' }),
+  );
+  await openCalibration(page);
+  await expect(settings(page).getByRole('alert').first()).toContainText(
+    'The library database is not open, so the change cannot be kept. ' +
+      'the library database cannot keep fit calibrations: the file is locked',
+  );
+  // The default tables show all the same.
+  await expect(settings(page).getByRole('region', { name: 'Fit table' })).toContainText('Default, not calibrated');
+  await settings(page).getByRole('button', { name: 'Calibrate…' }).click();
+  await report(page, PEG, STEEL);
+  await wizard(page).getByRole('button', { name: 'Save calibration' }).click();
+  await expect(wizard(page).getByRole('alert')).toContainText('cannot keep fit calibrations: the file is locked');
+  await expect(wizard(page)).toBeVisible();
+  await expect(settings(page).getByRole('region', { name: 'Fit table' })).toContainText('Default, not calibrated');
+  expect(errors).toEqual([]);
+});

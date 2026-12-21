@@ -21,7 +21,8 @@ pub struct MaterialsView {
     /// The built-in materials in the order of F-502, then the user's, by
     /// name.
     pub materials: Vec<MaterialView>,
-    /// Whether the library database is open, so edits can be kept.
+    /// Whether the library database is open and its rows can be read, so
+    /// edits can be kept.
     pub editable: bool,
     /// Why the library database could not be opened or read, until it
     /// can. The built-in materials show all the same.
@@ -142,7 +143,8 @@ impl Materials {
                     error: e.material.as_ref().err().map(ToString::to_string),
                 })
                 .collect(),
-            editable: self.library.is_some(),
+            // A list without the rows it could not read takes no edit.
+            editable: self.library.is_some() && self.error.is_none(),
             error: self.error.clone(),
         }
     }
@@ -150,6 +152,7 @@ impl Materials {
     /// Saves the user's `values` for the material `id`. An edit that gives
     /// a built-in material back its own values removes the edit.
     pub fn save(&mut self, id: &str, values: Values) -> Result<(), Failure> {
+        self.ready_to_write()?;
         let builtin = acw_rules::builtin_material(id).map_err(invalid)?;
         let entry = self.entry(id)?;
         // An edit that cannot be read starts again from the built-in
@@ -178,6 +181,7 @@ impl Materials {
     /// Adds a copy of the material `from` named `name`, and answers the new
     /// material's id.
     pub fn add(&mut self, from: &str, name: &str) -> Result<String, Failure> {
+        self.ready_to_write()?;
         let source = match &self.entry(from)?.material {
             Ok(material) => material.clone(),
             Err(err) => return Err(Failure::new("material_unreadable", err.to_string())),
@@ -193,6 +197,7 @@ impl Materials {
     /// which then has its built-in values again, or a material the user
     /// added.
     pub fn remove(&mut self, id: &str) -> Result<(), Failure> {
+        self.ready_to_write()?;
         if self.entry(id)?.origin == Origin::BuiltIn {
             return Err(Failure::new(
                 "material_builtin",
@@ -210,24 +215,48 @@ impl Materials {
         })
     }
 
+    /// Makes sure the list shows every row before a change: a change made
+    /// while the rows could not be read could overwrite one the user does
+    /// not see. After a failed read it reads again once.
+    fn ready_to_write(&mut self) -> Result<(), Failure> {
+        if self.library.is_some() && self.error.is_some() {
+            self.reload();
+        }
+        if self.library.is_none() || self.error.is_some() {
+            return Err(self.unavailable());
+        }
+        Ok(())
+    }
+
     fn library(&self) -> Result<&Library, Failure> {
-        self.library_for("materials")
+        self.library.as_ref().ok_or_else(|| self.unavailable())
     }
 
     /// The library database, to keep `what` in, or why it is not open.
     /// It also keeps the fit calibrations (F-501), so the app holds one
-    /// connection to it.
+    /// connection to it. Whether the materials' rows can be read does not
+    /// matter here: `what` has its own table.
     pub fn library_for(&self, what: &str) -> Result<&Library, Failure> {
-        self.library.as_ref().ok_or_else(|| {
-            let why = self
-                .error
-                .as_ref()
-                .map_or("the app has not opened it yet", |f| f.detail.as_str());
-            Failure::new(
-                "library_unavailable",
-                format!("the library database cannot keep {what}: {why}"),
-            )
-        })
+        self.library
+            .as_ref()
+            .ok_or_else(|| self.unavailable_for(what))
+    }
+
+    /// Why a change cannot be kept: the library is not open, or its rows
+    /// cannot be read.
+    fn unavailable(&self) -> Failure {
+        self.unavailable_for("materials")
+    }
+
+    fn unavailable_for(&self, what: &str) -> Failure {
+        let why = self
+            .error
+            .as_ref()
+            .map_or("the app has not opened it yet", |f| f.detail.as_str());
+        Failure::new(
+            "library_unavailable",
+            format!("the library database cannot keep {what}: {why}"),
+        )
     }
 
     /// Reads the list again from the built-in materials and the library's
@@ -428,6 +457,54 @@ mod tests {
         assert!(err.detail.contains("density"), "{}", err.detail);
         assert_eq!(m.remove("user-none").unwrap_err().code, "material_unknown");
         assert_eq!(view_of(&m, "pla").origin, Origin::BuiltIn);
+    }
+
+    #[test]
+    fn rows_that_cannot_be_read_stop_edits_until_they_can() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(acw_store::library::FILE_NAME);
+        let mut m = Materials::new();
+        m.set_library(Ok(Library::open(&file).unwrap()));
+        let mut v = values(&m, "pla");
+        v.density_g_per_cm3 = 1.3;
+        m.save("pla", v).unwrap();
+
+        // Another program takes the table away: the user's rows cannot be
+        // read, so the list shows the built-in values without them.
+        let other = rusqlite::Connection::open(&file).unwrap();
+        other
+            .execute_batch("ALTER TABLE materials RENAME TO kept")
+            .unwrap();
+        m.reload();
+        let view = m.view();
+        assert!(!view.editable);
+        assert_eq!(view.error.as_ref().unwrap().code, "library");
+        assert_eq!(view_of(&m, "pla").origin, Origin::BuiltIn);
+        // A save would overwrite the edit the list does not show.
+        let err = m.save("pla", values(&m, "pla")).unwrap_err();
+        assert_eq!(err.code, "library_unavailable");
+        assert!(err.detail.contains("no such table"), "{}", err.detail);
+        assert_eq!(
+            m.add("pla", "Mine").unwrap_err().code,
+            "library_unavailable"
+        );
+
+        // Once the rows read again, the next change reads them first: the
+        // edit is back, and edits go on.
+        other
+            .execute_batch("ALTER TABLE kept RENAME TO materials")
+            .unwrap();
+        let id = m.add("pla", "Mine").unwrap();
+        assert_eq!(view_of(&m, &id).origin, Origin::Added);
+        let pla = view_of(&m, "pla");
+        assert_eq!(pla.origin, Origin::Edited);
+        assert_eq!(
+            pla.values.unwrap().density_g_per_cm3,
+            1.3,
+            "the hidden edit was kept"
+        );
+        assert!(m.view().editable);
+        assert_eq!(m.view().error, None);
     }
 
     #[test]

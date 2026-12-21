@@ -37,11 +37,12 @@ function defaultTable(printer: string, material: string, sliding: number): FitTa
     loose_mm: 0.4,
     hole_shrink_mm: 0.186,
     sources: structuredClone(SOURCES),
+    unreadable: null,
   };
 }
 
 /** The fits slice, with the calibrated tables in place of their defaults. */
-export function mockFits(calibrated: Map<string, FitTableView>): FitsView {
+export function mockFits(calibrated: Map<string, FitTableView>, libraryError: Failure | null = null): FitsView {
   return {
     printers: structuredClone(PRINTERS),
     materials: MATERIALS.map(({ id, name }) => ({ id, name })),
@@ -52,6 +53,7 @@ export function mockFits(calibrated: Map<string, FitTableView>): FitsView {
     ),
     coupon: structuredClone(MOCK_COUPON),
     error: null,
+    library_error: structuredClone(libraryError),
   };
 }
 
@@ -116,5 +118,6 @@ export function mockCalibrate(printer: string, material: string, report: CouponR
     loose_mm: loose,
     hole_shrink_mm: shrink,
     sources: [],
+    unreadable: null,
   };
 }
