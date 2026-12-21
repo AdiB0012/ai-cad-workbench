@@ -280,7 +280,7 @@
   "calibration.building": "Der Prüfkörper wird erzeugt…",
   "calibration.couponSaved": "Gespeichert ({size} kB). Öffnen Sie ihn in Ihrem Slicer.",
   "calibration.step2": "2. Jedes Loch prüfen",
-  "calibration.step2About": "Stecken Sie den gedruckten Stift von oben in jedes Loch, danach einen Stahlstift mit {peg} mm, etwa einen Bohrerschaft oder einen Passstift. Die Zahl neben jedem Loch ist sein Spiel in Hundertstel Millimeter je Seite.",
+  "calibration.step2About": "Stecken Sie den gedruckten Stift von oben in jedes Loch, danach einen Stahlstift mit {peg} mm, etwa einen Bohrerschaft oder einen Passstift. Die Zahl neben jedem Loch ist sein Spiel in Hundertstel Millimeter je Seite. Die Feder und die Nuten zeigen dieselben Passungen an ebenen Flächen; die Tabelle nutzt sie nicht.",
   "calibration.hole": "Loch",
   "calibration.clearance": "Spiel",
   "calibration.peg": "Gedruckter Stift",

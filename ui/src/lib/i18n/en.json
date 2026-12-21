@@ -280,7 +280,7 @@
   "calibration.building": "Building the coupon…",
   "calibration.couponSaved": "Saved ({size} kB). Open it in your slicer.",
   "calibration.step2": "2. Test each hole",
-  "calibration.step2About": "Push the printed peg into each hole from the top, then a {peg} mm steel pin, such as a drill shank or a dowel. The number beside each hole is its clearance in hundredths of a millimetre per side.",
+  "calibration.step2About": "Push the printed peg into each hole from the top, then a {peg} mm steel pin, such as a drill shank or a dowel. The number beside each hole is its clearance in hundredths of a millimetre per side. The key and the slots show the same fits on flat faces; the table does not use them.",
   "calibration.hole": "Hole",
   "calibration.clearance": "Clearance",
   "calibration.peg": "Printed peg",

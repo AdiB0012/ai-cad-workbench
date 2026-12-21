@@ -103,7 +103,7 @@ pub fn keep(library: &Library, table: &FitTable) -> Result<(), Failure> {
 }
 
 /// The section's slice: what the window lists, and each pair's table.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FitsView {
     pub printers: Vec<Named>,
     pub materials: Vec<Named>,
@@ -116,6 +116,17 @@ pub struct FitsView {
     /// Why the library's calibrations could not be read. The default
     /// tables show all the same.
     pub library_error: Option<Failure>,
+}
+
+impl Default for FitsView {
+    /// The default tables before the library opens: what a new workbench
+    /// shows. The built-in data is read once.
+    fn default() -> Self {
+        static BUILT_IN: OnceLock<FitsView> = OnceLock::new();
+        BUILT_IN
+            .get_or_init(|| view(&Calibrated::new(), None))
+            .clone()
+    }
 }
 
 /// A built-in printer or material: its id and the name the window shows.
@@ -187,10 +198,12 @@ pub fn view(calibrated: &Calibrated, library_error: Option<Failure>) -> FitsView
             library_error,
         },
         Err(err) => FitsView {
+            printers: Vec::new(),
+            materials: Vec::new(),
+            tables: Vec::new(),
             coupon,
             error: Some(Failure::new("fits", err.to_string())),
             library_error,
-            ..FitsView::default()
         },
     }
 }

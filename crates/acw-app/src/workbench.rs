@@ -613,7 +613,7 @@ impl Workbench {
             found_models: Vec::new(),
             detected: Vec::new(),
             calibrated: crate::calibration::Calibrated::new(),
-            fits: crate::calibration::view(&crate::calibration::Calibrated::new(), None),
+            fits: crate::calibration::FitsView::default(),
             materials: Materials::new(),
         }
     }

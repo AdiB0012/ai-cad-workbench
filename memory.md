@@ -38,6 +38,7 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 - The bundle identifier in `crates/acw-app/tauri.conf.json` decides the app-data folder: confirm it before the first public release.
 - ACW-37 and ACW-38: one request in the app with Claude and the geometry worker on Windows: approve or edit the plan card, watch the build and Verify, check the ghost in the viewport and the Preview list in the card, then Accept, and Undo once.
 - ACW-40: in the app on Windows with the geometry worker, stop a build while a part rebuilds (the turn ends at once and keeps nothing), and allow or decline an `export` after attaching an image.
+- ACW-54: in the app on Windows with the geometry worker, Settings > Printers and calibration: save the coupon and open it in Bambu Studio, enter a report and save it, then start the app again and see the table kept.
 - ACW-55: in the app on Windows, Settings > Materials: edit a value of PLA, add a copy of ASA, close and start the app again and see both kept, then restore PLA and delete the copy.
 - ACW-80: whether release builds offer Claude on the plan, and how the app's tools reach it. Both questions are in spec section 11.
 - ACW-44: where detected capabilities live across sessions, and whether the values an adapter decides itself may be set by hand, as F-302 says. Both questions are in `docs/architecture.md`, "Open questions".

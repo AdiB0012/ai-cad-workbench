@@ -4,7 +4,18 @@ Dec 21, 2026
 
 ## Document information
 
-**Version.** 0.40, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.41, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.41
+
+Version 0.41 adds the calibration wizard: the worker's `export`, the fit-test coupon built in the app, and calibrated fit tables kept in the library (ACW-54, F-501, F-702).
+
+| Area | Change |
+| --- | --- |
+| Geometry worker | `export` writes a part as 3MF or STL into a `.cache/export` folder and returns the file's handle, with fixed tolerances of its own. Outside a project the folder lies in the app's cache folder, which the core names when it starts the worker. |
+| Rules engine | The wizard builds the coupon from the rules engine's steps as a feature graph, and the worker exports it as one 3MF. A calibrated table is kept as TOML, and `acw-rules` checks a kept row before it is used. |
+| Data and storage | The library's second table holds the calibrated fit tables, one per printer and material. |
+| UI | Settings, Printers and calibration shows each table with its sources and runs the wizard through `calibration_save_coupon`, `calibration_preview` and `calibration_save`. A new fits slice carries the tables. |
 
 ### Changes in version 0.40
 
@@ -459,7 +470,7 @@ The UI and every worker can be restarted at any time, because the core holds the
 | Analysis worker | Python with Gmsh and CalculiX | On demand | Analysis fails and can be rerun | R3 |
 | Script sandbox | Python, no network, temp folder only | One script run | Killed at its CPU, memory or time limit; the script feature fails | R3 |
 
-The supervisor in the core sends a heartbeat to each worker, puts a time limit on every call and restarts a dead worker with back-off. A worker never writes project files; it writes only to `.cache/` and returns handles.
+The supervisor in the core sends a heartbeat to each worker, puts a time limit on every call and restarts a dead worker with back-off. A worker never writes project files; it writes only to `.cache/` and returns handles. Work that belongs to no project, such as the fit-test coupon, uses the `.cache/` folder in the app's own cache folder, which the core names with `--app-cache` when it starts the worker.
 
 A running kernel call cannot be stopped reliably from outside, so the stop button and a newer edit cancel it by killing the worker; the disk cache keeps the restart cheap. Rebuilds are deterministic, so a call that crashed or ran out of time is retried once. A second crash is found at its feature: the core rebuilds ever shorter prefixes of the feature list, about log2(n) rebuilds for n features, and reports `KERNEL_FAILED` at the feature that kills the worker. Guided recovery takes over from there (F-214). A call that runs out of time twice is `LIMIT_EXCEEDED` at the part, as the error codes say: finding its feature would cost a full time limit for each try.
 
@@ -627,7 +638,7 @@ The core rebuilds before a hand edit commits, and before a call of a turn is sta
 | `preview_change` | The same replay for a staged revision; returns meshes and measurements and commits nothing |
 | `query` | Measure named faces and edges for `measure@1` (F-109), and list face names for `find_faces@1` (F-106); mass properties follow (F-600) |
 | `check` | Printability checks against the target’s nozzle, material and volume (F-504, F-802) |
-| `export` | STEP, STL and 3MF geometry (F-702) |
+| `export` | STEP, STL and 3MF geometry (F-702); 3MF and STL so far |
 | `health`, `shutdown` | Heartbeat and clean stop for the supervisor |
 
 The worker keeps no model between calls. Every call carries the full feature list with its hashes, so a restarted worker needs nothing restored, a preview needs no code path of its own, and any worker in the R2 pool can take any part. Cache keys add the worker build and the OCP version, so an app update never reuses solids from another kernel.
@@ -711,6 +722,20 @@ The request is a `rebuild_part` request without `mesh_dir`, plus `measure`: the 
 
 A request the worker cannot read is `-32602`. A measurement that cannot be made, such as the radius of a flat face, is `-32000` with `INVALID_INPUT` and the reference. A reference that does not resolve is `REF_NOT_FOUND` or `REF_AMBIGUOUS`, with the reference and no feature: the query is no feature of the part. An edge reference takes no `expect`, so two faces that share more than one edge are `REF_AMBIGUOUS`. `measure@1` lists no `KERNEL_FAILED`, so the core reports one as `INVALID_INPUT`: at a feature, the part does not rebuild; without one, the kernel could not make the measurement.
 
+#### `export`
+
+The request is a `rebuild_part` request without `mesh_dir`, plus `format` (`3mf` or `stl`) and `out_dir`, the absolute path of a `.cache/export` folder ("Caches and meshes"). The worker replays the part and writes it:
+
+```json
+{"part": "fit_coupon", "format": "3mf", "file": "<64 hex digits>.3mf", "bytes": 93482, "triangles": 7284,
+ "bodies": {"pegs": {"triangles": 1192, "volume_mm3": 1912.39}, "plate": {"triangles": 6092, "volume_mm3": 13492.22}}}
+```
+
+- The file is named by the SHA-256 of its bytes and the format, and the core reads it from the folder it named. It never takes a path from the worker.
+- The tolerances are fixed and finer than the viewport's (NF-09): a facet strays from the surface by at most 0.01 mm, and neighbouring facets differ by at most 5°. Points that round to the same millionth of a millimetre are one vertex, so the mesh is closed.
+- A 3MF holds one object per body, named after the body, in millimetres, with fixed UUIDs, so the same part gives the same bytes. A body whose mesh is not closed and oriented stops the export with `KERNEL_FAILED`. An STL is binary and holds every body.
+- A part without a body is `INVALID_INPUT`. A file that cannot be written is `KERNEL_FAILED` with the system's reason and no path. A malformed request, or a folder the worker refuses, is `-32602`.
+
 ### Caches and meshes
 
 - Solids are cached in worker memory (bounded, least-recently-used) and in `.cache/brep/`, keyed by hash.
@@ -718,6 +743,7 @@ A request the worker cannot read is `-32602`. A measurement that cannot be made,
 - The worker writes meshes only to the folder the request names ("Runtime processes"). It refuses the folder unless the path is absolute, holds no `..`, and ends in `.cache/mesh` inside a folder that holds `project.toml`. Neither `.cache` nor `mesh` may be a link.
 - A mesh file is written under a temporary name, flushed to disk and then renamed, so a crash cannot leave a short file under a handle. A file of the wrong size is written again. The first write to a folder in a worker's life deletes temporary files older than ten minutes, which a killed worker left behind.
 - A mesh is a view. One that cannot be made or written does not fail the rebuild: the body carries `mesh_error` in place of `mesh`.
+- Exports go to `.cache/export/<hash>.<format>`, written the same way as meshes. The worker refuses the folder unless it passes the same checks, ends in `.cache/export`, and lies in a project folder or in the app cache folder the core named at start.
 - A mesh is for the viewport only, and its tolerances are fixed (NF-09): a facet strays from the surface by at most 0.1% of the body's diagonal, but the limit is never below 0.01 mm, and neighbouring facets differ by at most 20°. The worker drops any mesh a shape already carries before it meshes it, so the bytes depend on the body alone. Export uses its own, finer tolerances (F-702).
 - A mesh file holds these sections, little-endian, each 4-byte aligned:
 
@@ -750,6 +776,7 @@ The project folder on disk is the durable truth. The core holds one in-memory co
   - The file is `library.sqlite3` in the app-data folder, opened by `acw-store` through rusqlite, with SQLite built in. The app opens it at start on a blocking thread. Until it is open, or when it cannot be opened, the built-in materials show and edits are refused with the reason. When its rows cannot be read, the list shows the built-in materials alone and takes no edit, so a change cannot overwrite a row the user does not see; the next change reads the rows again first. A write holds the command queue, so a call waits at most half a second for another app instance's write, then fails with the reason and changes nothing (NF-05).
   - Its schema version is SQLite's `user_version`. Each step of an ordered list takes the file one version up; a new table is a new step at the end, and a step that shipped never changes. Opening runs the steps the file lacks in one transaction that holds the write lock, so a failed step leaves the file as it was. A file from a newer app is refused and never written (NF-22).
   - Tables are `STRICT`. A row holds the same TOML a built-in data file holds, and `acw-rules` checks what it means. The first table is `materials`: a row whose id is a built-in material's is the user's edit of it; any other row is a material the user added. A row that cannot be read stays in the list with its error, so the user can restore or delete it.
+  - The second table is `fit_calibrations`: one calibrated fit table per printer and material, keyed by both ids (F-501). A pair without a row uses its default table. A row `acw-rules` refuses leaves its pair on the default and says why; calibrating again replaces it. Both tables share the app's one connection to the file.
 
 ### Staging and concurrency
 
@@ -888,6 +915,7 @@ The next step for a part is derived the same way, from its status, its open warn
   - A table holds four values, each in mm per side, as the fit-test coupon steps them. Press, sliding and loose are the clearances between a printed peg and a printed hole. The hole shrink is how much smaller a printed hole comes out than designed; fits against a metal part, such as a heat insert, add it to the part's own size. The values assume the slicer adds no hole compensation of its own, as Bambu Studio does not by default; otherwise a hole would grow twice.
   - The default tables are TOML files in `crates/acw-rules/data/fits/`, one per built-in printer with a table for each built-in material, compiled into the app. Every value cites its sources the way printer profiles and materials do. A file that leaves out a built-in material, cites nothing, or breaks the order press < sliding < loose is refused.
   - Calibration reads the coupon report: the fit class of the printed peg in each hole step, and of a 6 mm steel pin in the same holes. Press, sliding and loose are the smallest step where the peg gives that fit. The hole shrink is the smallest step where the steel pin slides with no play. A report whose classes go back down from one step to the next, or that leaves a class out, is refused, since the table would then guess.
+  - The wizard in Settings, Printers and calibration takes a built-in printer and material. `acw-app` builds the coupon as a feature graph from the rules engine's steps, as the spike's coupon is laid out: a plate with a row of holes, a row of slots and engraved labels, and a piece with the peg and the key. The worker exports both as one 3MF, which the user saves where they pick and opens in a slicer. The user then classes the peg and the steel pin in each hole. The core answers each full report with the table it gives, or why it is refused, and keeps the table only when the user saves it. The slots show the same fits on flat faces; the report does not ask about them.
 - **Intent to numbers:** hole kinds, insert specs, bearing seats and pins turn into exact diameters and depths from the active fit table (F-503).
 - **Materials:** density, strength, heat limit, shrinkage and minimum wall, user-editable (F-502).
   - The built-in materials are TOML files in `crates/acw-rules/data/materials/`, compiled into the app, one for each material of F-502. Fit tables are keyed by a material's id and a printer profile's id.
@@ -957,6 +985,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - **Keys.** The keys slice lists the providers that take an API key, Anthropic and the OpenAI-compatible adapter (F-300), with whether the keychain holds a key for each, and why the keychain did not answer, until it does. Whether a key is saved is unknown until the keychain answers at start. The slice never holds a key (F-306).
 - **Models.** The models slice names the adapter in use, or none until the user picks one, each adapter's model, the OpenAI-compatible server's address, and why the picked model is not connected, until it is. It says whether the app has looked for Claude Code yet, whether it is on this computer, its version and whether it is signed in once asked, and why asking failed. It says whether the server is on this computer, and for each of the last 8 addresses asked which models it offered and how many there were in all. It lists the Claude models the menu offers. The chat slice names the connected model (F-300, F-313). For each adapter with a model named, it lists that model's capabilities: each value, where it comes from (`fixed`, `set`, `detected` or `assumed`) and what detection found. It says whether detection answered, whom it asked, and why it failed (F-302).
 - **Materials.** The materials slice lists the built-in materials in the order of F-502, each with the user's edit where there is one, then the materials the user added, by name (F-502). Each gives its id, its origin (`built_in`, `edited` or `added`), its values, and the sources of each group, where an empty list means the user entered the values. A row that cannot be read gives its error in place of values. The slice says whether the library database is open and its rows can be read, so edits can be kept, and why not.
+- **Fits.** The fits slice lists the built-in printers and materials, and a fit table for each pair: its four values, whether it is calibrated, and the sources of a default table's values. A pair whose kept calibration cannot be read shows its default and says why. The slice holds the coupon's steps and peg size for the report, and why the library's calibrations could not be read (F-501).
 - **Meshes.** The meshes slice lists each part in the model's order with its state: `ready`, `building` while it waits for its rebuild (still with the meshes it had), or `failed`. Each body with a mesh gives its handle, its triangle count and the names of each face in the mesh's order. `error` says why a part failed or a body has no mesh.
 - **Preview.** While a build's change waits for Accept or Reject, the preview slice says what it alters; otherwise it is empty (F-205). The core compares the staged workspace with the committed model. It lists each named parameter whose expression or value changes, with both before and after, so a parameter that follows a changed one is listed too. It lists each part the change adds, removes or alters: its own fields, such as an alias, and its features added, removed, moved or changed, each changed input before and after, as the feature's add tool takes it. A part that uses a changed parameter counts as altered, though its graph is the same. An altered part gives its size along X, Y and Z and its volume from each rebuild. The slice holds the ghost: the staged meshes of each part whose rebuild request the change alters, as the meshes slice holds them. The gate rebuilt those parts when each call was staged, so the ghost needs no rebuild of its own. A ghost whose result is gone waits as `building` and is rebuilt after the model's waiting parts. No value in the slice comes from the model.
 - **Sliders.** A parameter written as a plain number with a unit gets a slider. Its range is a view choice, not model data: from zero to twice the value, so it moves back to the middle after each commit.
@@ -1155,5 +1184,6 @@ Each decision has one status. **From spec:** taken from the Pflichtenheft. **Acc
 - Where do detected capabilities live across sessions (F-302)? This document puts them in the library database, which has no table for them yet; until it has, the core keeps them for the session and detects again after a restart. Values set by hand are kept in `settings.json`.
 - May the user set every capability by hand, as F-302 says? The adapters decide some themselves: Claude on the plan calls no tools while its tools are off (AD-22), and both Claude adapters only stream. Setting those would change nothing the adapter sends, so the settings show them as set by the app.
 - Does an edge reference take `expect`? Appendix B, 5.2 says it does, as for faces; the tool type `EdgeRef` takes only `edge`. Until the owner decides, the selection names an edge only by faces with names of their own.
+- Does a material the user adds get a fit table (F-501, F-502)? None ships for it, so the wizard takes only the built-in materials. It could start from the table of the material it was copied from, or take only a calibration.
 - Which kinds of assertion does the plan card need beyond size, hole diameter, clearance and passed checks? The R1 evaluation tasks will show.
 - Which OS mechanism isolates the R3 script sandbox? A separate process does not block the network by itself (NF-11). Candidates are an AppContainer with a job object on Windows, Landlock with seccomp on Linux and a sandbox profile on macOS; the geometry workers could reuse the same one.
