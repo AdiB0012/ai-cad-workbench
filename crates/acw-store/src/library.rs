@@ -37,8 +37,10 @@ pub const MIGRATIONS: &[&str] = &[
     ) STRICT;",
 ];
 
-/// How long a call waits while another app instance writes the file.
-const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a call waits while another app instance writes the file. A
+/// write holds the core's command queue, so the wait is short; after it,
+/// the call fails with the reason and changes nothing (NF-05).
+const BUSY_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// One row of the materials table.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -318,6 +320,27 @@ mod tests {
         }
         let library = Library::open(&path).unwrap();
         assert_eq!(library.materials().unwrap(), vec![row("pla", "kept")]);
+    }
+
+    #[test]
+    fn a_write_waits_briefly_for_another_writer_then_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let library = Library::open(&path).unwrap();
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let started = std::time::Instant::now();
+        let err = library.save_material(&row("pla", "x")).unwrap_err();
+        assert!(matches!(err, Error::Database { .. }), "{err}");
+        assert!(err.to_string().contains("locked"), "{err}");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        other.execute_batch("ROLLBACK").unwrap();
+        library.save_material(&row("pla", "x")).unwrap();
+        assert_eq!(library.materials().unwrap(), vec![row("pla", "x")]);
     }
 
     #[test]

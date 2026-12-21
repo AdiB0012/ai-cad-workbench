@@ -355,6 +355,18 @@ function edited(current: Material, builtin: Material | undefined, values: Materi
   return material;
 }
 
+/** Whether two values are equal, whatever the order of their keys, as the core compares materials. */
+function same(a: unknown, b: unknown): boolean {
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return a === b;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  const other = b as Record<string, unknown>;
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => key in other && same((a as Record<string, unknown>)[key], other[key]))
+  );
+}
+
 /** A new id for a material the user adds, made from its name, as the rules engine makes it. */
 function newId(name: string, taken: (id: string) => boolean): string {
   const spelled = name
@@ -425,7 +437,7 @@ export class MockMaterials {
     if (bad) return { code: 'material_invalid', detail: `material ${id}: ${bad}` };
     const closed = this.unavailable();
     if (closed) return closed;
-    if (builtin && JSON.stringify(builtin) === JSON.stringify(material)) {
+    if (builtin && same(builtin, material)) {
       this.rows.delete(id);
     } else {
       this.rows.set(id, material);
