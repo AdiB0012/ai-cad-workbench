@@ -1,0 +1,53 @@
+# ABS: a built-in material (F-502, D-08).
+#
+# Every group of values cites its sources, keys in [sources]. The values
+# are the ones the maker of the filament in based_on publishes (owner
+# decision, ACW-55). Strength and heat limit come from printed test bars.
+
+schema_version = 1
+id = "abs"
+name = "ABS"
+based_on = "Bambu ABS"
+
+[density]
+g_per_cm3 = 1.05
+cite = ["tds"]
+
+# Tensile strength along the layers (X-Y) and across them (Z).
+[strength]
+tensile_xy_mpa = 33.0
+tensile_z_mpa = 28.0
+cite = ["tds"]
+
+# Heat deflection temperature under a 0.45 MPa load (ISO 75).
+[heat_limit]
+hdt_c = 87.0
+load_mpa = 0.45
+cite = ["tds"]
+
+# Prusa gives the shrinkage as "usually somewhere around 1-2%".
+[shrinkage]
+min_pct = 1.0
+max_pct = 2.0
+cite = ["prusa-abs"]
+
+# Two perimeters for every material, after Prusa's guide on thin walls
+# (owner decision, ACW-55).
+[min_wall]
+perimeters = 2
+cite = ["prusa-modeling"]
+
+[sources.tds]
+title = "Bambu ABS Technical Data Sheet V3.0 (Bambu Lab Wiki, ABS / ASA / PC Usage Guide)"
+url = "https://wiki.bambulab.com/filament-acc/abs-asa-pc/bambu_abs_technical_data_sheet_v3.pdf"
+checked = "2026-12-21"
+
+[sources.prusa-modeling]
+title = "Modeling with 3D printing in mind, section Thin walls and minimum feature size (Prusa Knowledge Base)"
+url = "https://help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135"
+checked = "2026-12-21"
+
+[sources.prusa-abs]
+title = "ABS, section Shrinkage (Prusa Knowledge Base)"
+url = "https://help.prusa3d.com/article/abs_2058"
+checked = "2026-12-21"

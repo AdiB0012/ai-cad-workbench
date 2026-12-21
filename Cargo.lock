@@ -77,6 +77,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "acw-rules"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "acw-store"
 version = "0.1.0"
 dependencies = [
