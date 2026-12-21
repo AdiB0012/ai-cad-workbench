@@ -11,12 +11,16 @@
 //! - [`material`]: a material, how it is read and the rules it keeps.
 //! - [`builtin`]: the materials that ship with the app, one TOML file
 //!   each in `data/materials/`.
+//! - [`fit`]: fit tables (F-501), with the default table every built-in
+//!   printer ships per built-in material, and the calibration that turns
+//!   a fit-test coupon report into a measured table.
 //!
 //! A project pins the material it builds with in `targets.lock`, values
 //! included (AD-13). Editing and adding materials in Settings, kept in the
 //! library database, follows as the second part of ACW-55.
 
 pub mod error;
+pub mod fit;
 pub mod material;
 pub mod source;
 

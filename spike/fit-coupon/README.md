@@ -2,7 +2,7 @@
 
 Ticket ACW-16. Spike code only: never shipped. In R1 the calibration wizard prints its own coupon (F-501); this one gives it real numbers to start from.
 
-The coupon measures which clearance gives a press, a sliding and a loose fit on your printer, per material. The steps are the test's design, not fit data.
+The coupon measures which clearance gives a press, a sliding and a loose fit on your printer, per material, and how much its holes shrink. The steps are the test's design, not fit data.
 
 ## What it is
 
@@ -43,7 +43,7 @@ uv run --frozen --project spike/fit-coupon pytest spike/fit-coupon
    - **press:** it goes in with force and holds;
    - **sliding:** it moves by hand with no play;
    - **loose:** it drops in and rattles.
-4. To test against a metal part, as a bearing seat or a steel pin would be, also try a 6 mm drill shank or dowel pin in the holes.
+4. Push a 6 mm steel pin, such as a drill shank or a dowel pin, into every hole too, and class each step the same way. The smallest step where it slides with no play is the hole shrink: how much a printed hole comes out smaller than designed. Heat-insert holes use it (F-501).
 
 ## Record the result
 
@@ -57,14 +57,15 @@ Slicer and profile, layer height:
 Step (mm per side)   | 00 | 05 | 10 | 15 | 20 | 25 | 30 | 40
 Hole + printed peg   |    |    |    |    |    |    |    |
 Slot + printed key   |    |    |    |    |    |    |    |
-Hole + 6 mm steel    |    |    |    |    |    |    |    |   (optional)
+Hole + 6 mm steel    |    |    |    |    |    |    |    |
 
 Press: smallest step that goes in with force and holds:
 Sliding: smallest step that moves by hand with no play:
 Loose: smallest step that rattles:
+Hole shrink: smallest step where the steel pin slides with no play:
 ```
 
-The three steps per material become the first real fit table, and a check on the default tables (F-501).
+The four steps per material become the first real fit table, and a check on the default tables (F-501).
 
 ## Versions
 

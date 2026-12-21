@@ -1,0 +1,117 @@
+# Default fit tables for the Bambu Lab P1P (F-501, D-07): one table for each
+# built-in material, marked uncalibrated until the fit-test coupon is
+# printed on the user's own printer.
+#
+# Every value is in mm per side, as the coupon steps it:
+#
+# - press, sliding and loose are the clearances between a printed peg and
+#   a printed hole that give a peg held by force, a peg that moves by hand
+#   with no play, and a peg that drops in and rattles;
+# - hole_shrink is how much smaller a printed hole comes out than
+#   designed. A fit against a metal part, such as a heat insert, adds it
+#   to the part's own size (owner decision on ACW-54).
+#
+# Bambu Lab publishes no clearances for fits, so press, sliding and loose
+# take the middle of the ranges two other printer makers publish (owner
+# decision on ACW-55 and ACW-54: values may come from vendor sites, each
+# with its source).
+#
+# - Press: Sovol's 0.05 to 0.15 mm per side, for every material.
+# - Sliding: Sovol's range per side for PLA, PETG and ASA. A material it
+#   does not name takes its general 0.2 to 0.3 mm.
+# - Loose: Snapmaker's 0.3 to 0.5 mm for a clearance fit. The page does
+#   not say per side or per diameter; read per side, it is the looser of
+#   the two, which is the safe side for a loose fit.
+#
+# The hole shrink is the hole compensation Bambu Studio applies to a
+# 6 mm circular hole, the size of the coupon's peg, for every filament
+# that has no values of its own. On a P1 that is every filament: only
+# printers such as the H2D carry values per filament. Per side it is
+# 0.23415 - 0.008 x d mm, held between 0.088 and 0.22 mm: 0.18615 mm at
+# d = 6 mm, kept to the micrometre as 0.186 mm.
+#
+# The hole shrink assumes the slicer adds no hole compensation of its own.
+# Bambu Studio adds none by default: its circle compensation is off and
+# its XY hole compensation is 0. With either on, a hole would grow twice.
+
+schema_version = 1
+printer = "bambu-lab-p1p"
+
+# Sovol: PLA slides at 0.15 to 0.25 mm.
+[materials.pla]
+press = { mm = 0.10, cite = ["sovol-fits"] }
+sliding = { mm = 0.20, cite = ["sovol-fits"] }
+loose = { mm = 0.40, cite = ["snapmaker-fits"] }
+hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage", "bambu-studio-process"] }
+
+# Sovol: PETG slides at 0.2 to 0.3 mm.
+[materials.petg]
+press = { mm = 0.10, cite = ["sovol-fits"] }
+sliding = { mm = 0.25, cite = ["sovol-fits"] }
+loose = { mm = 0.40, cite = ["snapmaker-fits"] }
+hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage", "bambu-studio-process"] }
+
+# Sovol: ASA slides at 0.25 to 0.35 mm.
+[materials.asa]
+press = { mm = 0.10, cite = ["sovol-fits"] }
+sliding = { mm = 0.30, cite = ["sovol-fits"] }
+loose = { mm = 0.40, cite = ["snapmaker-fits"] }
+hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage", "bambu-studio-process"] }
+
+# Sovol names no ABS range: its general 0.2 to 0.3 mm.
+[materials.abs]
+press = { mm = 0.10, cite = ["sovol-fits"] }
+sliding = { mm = 0.25, cite = ["sovol-fits"] }
+loose = { mm = 0.40, cite = ["snapmaker-fits"] }
+hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage", "bambu-studio-process"] }
+
+# Sovol names no PA range: its general 0.2 to 0.3 mm.
+[materials.pa]
+press = { mm = 0.10, cite = ["sovol-fits"] }
+sliding = { mm = 0.25, cite = ["sovol-fits"] }
+loose = { mm = 0.40, cite = ["snapmaker-fits"] }
+hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage", "bambu-studio-process"] }
+
+# Sovol names no PA-CF range: its general 0.2 to 0.3 mm.
+[materials.pa-cf]
+press = { mm = 0.10, cite = ["sovol-fits"] }
+sliding = { mm = 0.25, cite = ["sovol-fits"] }
+loose = { mm = 0.40, cite = ["snapmaker-fits"] }
+hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage", "bambu-studio-process"] }
+
+# Sovol names no TPU range: its general 0.2 to 0.3 mm.
+[materials.tpu]
+press = { mm = 0.10, cite = ["sovol-fits"] }
+sliding = { mm = 0.25, cite = ["sovol-fits"] }
+loose = { mm = 0.40, cite = ["snapmaker-fits"] }
+hole_shrink = { mm = 0.186, cite = ["bambu-studio-filament", "bambu-studio-compensation", "bambu-shrinkage", "bambu-studio-process"] }
+
+[sources.sovol-fits]
+title = "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)"
+url = "https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit"
+checked = "2026-12-21"
+
+[sources.snapmaker-fits]
+title = "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)"
+url = "https://www.snapmaker.com/blog/3d-printing-tolerances"
+checked = "2026-12-21"
+
+[sources.bambu-studio-filament]
+title = "Bambu Studio, filament defaults (fdm_filament_common.json): hole_coef_2, hole_coef_3, hole_limit_min, hole_limit_max"
+url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/filament/fdm_filament_common.json"
+checked = "2026-12-21"
+
+[sources.bambu-studio-compensation]
+title = "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values"
+url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+checked = "2026-12-21"
+
+[sources.bambu-studio-process]
+title = "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0"
+url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+checked = "2026-12-21"
+
+[sources.bambu-shrinkage]
+title = "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings"
+url = "https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage"
+checked = "2026-12-21"

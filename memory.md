@@ -23,14 +23,13 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 
 | Decision | Ticket | Goes into |
 | --- | --- | --- |
-| Data for fits, materials and printers may come from vendor sites (Bambu Lab, filament datasheets). Every value cites its source | ACW-55, ACW-54 | The data files' source fields |
 | Windows is checked first. The Linux checks of ACW-30 (the viewport and NF-01) and ACW-45 (AC-06) wait until the owner has a Linux machine | ACW-30, ACW-45 | Spec section 9, the release gates for Windows and Linux |
 
 ## Waiting on the owner
 
 - ACW-14: which motor, servo and wheel the three spike parts are designed for.
 - ACW-15: print the three spike parts and log every wrong dimension and missing tool (after ACW-14).
-- ACW-16: print the fit coupon, which is ready, and record the working clearances.
+- ACW-16: print the fit coupon, which is ready, and record the working clearances and the hole shrink (the steel-pin row).
 - ACW-19: the questions asked on the ticket. The planegcs licence question is in `docs/architecture.md`, "Decisions and open questions".
 - ACW-22: logged hours.
 - Installer signing (NF-14): a Windows code-signing certificate and a key for the Linux packages.
@@ -54,4 +53,5 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 - The real keychain test on Linux needs a Secret Service: install `gnome-keyring` and `dbus`, then under `dbus-run-session` run `printf 'pw\n' | gnome-keyring-daemon --unlock --components=secrets` before `cargo test -p acw-net --test system_keychain -- --ignored`.
 - Driving the real app under Xvfb: without a window manager, keys sent with `xdotool` do not reach the window, so click instead. The folder picker starts at Home: start the app with `HOME` set to a scratch folder and pick by clicking.
 - Vendor data from a cloud container: the environment allows bambulab.com, polymaker.com and prusa3d.com with their subdomains; another vendor's host needs the owner to allow it. bambulab.com's product pages answer with a JavaScript challenge, but Bambu Lab's wiki (`wiki.bambulab.com`), store (`us.store.bambulab.com`) and PDFs (`cdn1.bambulab.com`) answer plain requests.
+- Bambu Studio's slicer data (filament defaults, compensation code) is in its GitHub repository, which `gh` cannot reach from here; `raw.githubusercontent.com` and `git ls-remote` can. Cite it with a commit in the address, so the values stay checkable.
 - Driving the real app on Windows: start it with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222 --remote-debugging-address=127.0.0.1` and connect Playwright with `connectOverCDP`. WebView2 appends this variable to the app's own arguments, so the privacy switches stay on. The port lets any local program drive the window and read what is typed, so start the app again without it before a key is typed.

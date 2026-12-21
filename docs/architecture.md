@@ -4,7 +4,15 @@ Dec 21, 2026
 
 ## Document information
 
-**Version.** 0.38, draft. It implements Pflichtenheft version 0.10. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.39, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.39
+
+Version 0.39 adds the default fit tables and the calibration math (ACW-54, F-501).
+
+| Area | Change |
+| --- | --- |
+| Rules engine | A fit table holds press, sliding and loose and the hole shrink, in mm per side (owner decision on ACW-54). The default tables are cited TOML data per built-in printer, with a table for each built-in material. Calibration turns a coupon report into a calibrated table. |
 
 ### Changes in version 0.38
 
@@ -863,7 +871,10 @@ The next step for a part is derived the same way, from its status, its open warn
 
 ### Rules engine (`acw-rules`)
 
-- **Fit tables:** each built-in printer profile ships a default table per material, marked uncalibrated. Calibration stores press, sliding and loose clearances per printer and material (F-501).
+- **Fit tables:** each built-in printer profile ships a default table per material, marked uncalibrated. Calibration stores press, sliding and loose clearances and the hole shrink per printer and material (F-501).
+  - A table holds four values, each in mm per side, as the fit-test coupon steps them. Press, sliding and loose are the clearances between a printed peg and a printed hole. The hole shrink is how much smaller a printed hole comes out than designed; fits against a metal part, such as a heat insert, add it to the part's own size. The values assume the slicer adds no hole compensation of its own, as Bambu Studio does not by default; otherwise a hole would grow twice.
+  - The default tables are TOML files in `crates/acw-rules/data/fits/`, one per built-in printer with a table for each built-in material, compiled into the app. Every value cites its sources the way printer profiles and materials do. A file that leaves out a built-in material, cites nothing, or breaks the order press < sliding < loose is refused.
+  - Calibration reads the coupon report: the fit class of the printed peg in each hole step, and of a 6 mm steel pin in the same holes. Press, sliding and loose are the smallest step where the peg gives that fit. The hole shrink is the smallest step where the steel pin slides with no play. A report whose classes go back down from one step to the next, or that leaves a class out, is refused, since the table would then guess.
 - **Intent to numbers:** hole kinds, insert specs, bearing seats and pins turn into exact diameters and depths from the active fit table (F-503).
 - **Materials:** density, strength, heat limit, shrinkage and minimum wall, user-editable (F-502).
   - The built-in materials are TOML files in `crates/acw-rules/data/materials/`, compiled into the app, one for each material of F-502. Fit tables are keyed by a material's id and a printer profile's id.
