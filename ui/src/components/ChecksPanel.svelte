@@ -47,7 +47,7 @@
   .checks {
     position: relative;
     background: var(--panel);
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--input-border);
   }
   .bar {
     display: flex;
@@ -55,18 +55,24 @@
     align-items: center;
     gap: 6px 12px;
     padding: 5px 6px 5px 8px;
+    background: var(--card-head);
   }
+  /* A sunken track with the chosen tab raised out of it, as the modes are. */
   .tabs {
     display: flex;
     gap: 2px;
+    padding: 2px;
+    background: var(--sunken);
+    border-radius: 8px;
   }
   .tabs :global(.tb) {
-    padding: 5px 10px;
+    padding: 4px 10px;
     font-weight: 500;
     color: var(--muted);
   }
   .tabs :global(.tb[aria-selected='true']) {
-    background: var(--sunken);
+    background: var(--raised);
+    box-shadow: var(--elev-1);
     color: var(--text);
   }
   .fill {
@@ -74,7 +80,7 @@
   }
   .list {
     box-sizing: border-box;
-    border-top: 1px solid var(--divider);
+    border-top: 1px solid var(--input-border);
     padding: 2px 16px 8px;
     overflow: auto;
   }

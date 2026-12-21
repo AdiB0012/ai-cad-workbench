@@ -215,118 +215,130 @@
   const GLYPHS: Record<Mark, string> = { passed: '✓', failed: '✗', pending: '…', unchecked: '–', waiting: '○' };
 </script>
 
-<section class="plan" data-state={plan.state} aria-label={t('plan.card')}>
+<section class="plan card" data-state={plan.state} aria-label={t('plan.card')}>
   <header>
     <span class="title">{t('plan.title')}</span>
     <span class="state">{t(`plan.state.${plan.state}`)}</span>
     <span class="spacer"></span>
-    {#if approvable && !editing}<ActionButton id="chat.editPlan" variant="text" />{/if}
+    {#if approvable && !editing}<span class="edit"><ActionButton id="chat.editPlan" variant="text" /></span>{/if}
   </header>
-  {#if editing && draft}
-    <label class="field">
-      <span>{t('plan.summary')}</span>
-      <input type="text" bind:value={draft.summary} maxlength="500" />
-    </label>
-    <fieldset>
-      <legend>{t('plan.steps')}</legend>
-      <ol class="edit-steps">
-        {#each draft.steps as _, i (i)}
-          <li>
-            <input type="text" bind:value={draft.steps[i]} aria-label={t('plan.step', { n: String(i + 1) })} />
-            <ActionButton id={`chat.removeStep.${i}`}><Icon name="close" size={12} /></ActionButton>
-          </li>
-        {/each}
+  <div class="body">
+    {#if editing && draft}
+      <label class="field">
+        <span>{t('plan.summary')}</span>
+        <input type="text" bind:value={draft.summary} maxlength="500" />
+      </label>
+      <fieldset>
+        <legend>{t('plan.steps')}</legend>
+        <ol class="edit-steps">
+          {#each draft.steps as _, i (i)}
+            <li>
+              <input type="text" bind:value={draft.steps[i]} aria-label={t('plan.step', { n: String(i + 1) })} />
+              <ActionButton id={`chat.removeStep.${i}`}><Icon name="close" size={12} /></ActionButton>
+            </li>
+          {/each}
+        </ol>
+        <div class="row"><ActionButton id="chat.addStep" variant="text" /></div>
+      </fieldset>
+      <fieldset>
+        <legend>{t('plan.doneWhen')}</legend>
+        <ul class="edit-checks">
+          {#each draft.assertions as a, i (i)}
+            <li>
+              <span class="what">{describe(a)}</span>
+              <ActionButton id={`chat.removeCheck.${i}`}><Icon name="close" size={12} /></ActionButton>
+              {#if bounded(a)}
+                <span class="limits">
+                  <input
+                    type="number"
+                    step="any"
+                    bind:value={draft.assertions[i]!.min_mm}
+                    placeholder={t('plan.minShort')}
+                    aria-label={t('plan.min', { id: a.id })}
+                  />
+                  <input
+                    type="number"
+                    step="any"
+                    bind:value={draft.assertions[i]!.max_mm}
+                    placeholder={t('plan.maxShort')}
+                    aria-label={t('plan.max', { id: a.id })}
+                  />
+                </span>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      </fieldset>
+    {:else}
+      {#if shown.summary}<p class="summary">{shown.summary}</p>{/if}
+      <ol class="steps" aria-label={t('plan.steps')}>
+        {#each shown.steps as step, i (i)}<li>{step}</li>{/each}
       </ol>
-      <div class="row"><ActionButton id="chat.addStep" variant="text" /></div>
-    </fieldset>
-    <fieldset>
-      <legend>{t('plan.doneWhen')}</legend>
-      <ul class="edit-checks">
-        {#each draft.assertions as a, i (i)}
-          <li>
+      <h4>{t('plan.doneWhen')}</h4>
+      <ul class="checks" aria-label={t('plan.doneWhen')}>
+        {#each shown.assertions as a, i (i)}
+          {@const { mark, check } = markOf(a, i)}
+          <li data-status={mark}>
+            <span class="mark" title={t(`plan.mark.${mark}`)}>
+              <span aria-hidden="true">{GLYPHS[mark]}</span><span class="sr">{t(`plan.mark.${mark}`)}</span>
+            </span>
             <span class="what">{describe(a)}</span>
-            <ActionButton id={`chat.removeCheck.${i}`}><Icon name="close" size={12} /></ActionButton>
-            {#if bounded(a)}
-              <span class="limits">
-                <input
-                  type="number"
-                  step="any"
-                  bind:value={draft.assertions[i]!.min_mm}
-                  placeholder={t('plan.minShort')}
-                  aria-label={t('plan.min', { id: a.id })}
-                />
-                <input
-                  type="number"
-                  step="any"
-                  bind:value={draft.assertions[i]!.max_mm}
-                  placeholder={t('plan.maxShort')}
-                  aria-label={t('plan.max', { id: a.id })}
-                />
-              </span>
-            {/if}
+            {#if check?.detail && mark !== 'passed' && mark !== 'pending'}<span class="detail">{check.detail}</span>{/if}
           </li>
         {/each}
       </ul>
-    </fieldset>
-  {:else}
-    {#if shown.summary}<p class="summary">{shown.summary}</p>{/if}
-    <ol class="steps" aria-label={t('plan.steps')}>
-      {#each shown.steps as step, i (i)}<li>{step}</li>{/each}
-    </ol>
-    <h4>{t('plan.doneWhen')}</h4>
-    <ul class="checks" aria-label={t('plan.doneWhen')}>
-      {#each shown.assertions as a, i (i)}
-        {@const { mark, check } = markOf(a, i)}
-        <li data-status={mark}>
-          <span class="mark" title={t(`plan.mark.${mark}`)}>
-            <span aria-hidden="true">{GLYPHS[mark]}</span><span class="sr">{t(`plan.mark.${mark}`)}</span>
-          </span>
-          <span class="what">{describe(a)}</span>
-          {#if check?.detail && mark !== 'passed' && mark !== 'pending'}<span class="detail">{check.detail}</span>{/if}
-        </li>
-      {/each}
-    </ul>
-    {#if plan.verdict}
-      <p class="verified">{t('plan.verified', { held: String(held), all: String(checks.length) })}</p>
-      {#if plan.rounds > 1}<p class="note">{t('plan.rounds', { rounds: String(plan.rounds) })}</p>{/if}
+      {#if plan.verdict && plan.rounds > 1}<p class="note">{t('plan.rounds', { rounds: String(plan.rounds) })}</p>{/if}
+      {#if edited}<p class="note">{t('plan.edited')}</p>{/if}
     {/if}
-    {#if edited}<p class="note">{t('plan.edited')}</p>{/if}
+  </div>
+  {#if plan.verdict && !editing}
+    <!-- AD-18: the app's word on the build, a band of its own below the plan. -->
+    <p class="verified" data-all-hold={held === checks.length}>
+      <span class="dot" aria-hidden="true"></span>{t('plan.verified', { held: String(held), all: String(checks.length) })}
+    </p>
   {/if}
   {#if approvable}
-    <div class="row">
-      <span class="spacer"></span>
-      {#if editing}<ActionButton id="chat.discardEdit" variant="text" />{/if}
-      <ActionButton id="chat.approve" variant="text" />
+    <div class="foot">
+      {#if editing}<ActionButton id="chat.discardEdit" variant="text" tone="secondary" />{/if}
+      <ActionButton id="chat.approve" variant="text" tone="primary" />
     </div>
   {/if}
   {#if reviewing}
     <PreviewList />
-    <p class="note">{t('plan.reviewHint')}</p>
-    <div class="row">
-      <span class="spacer"></span>
-      <ActionButton id="chat.reject" variant="text" />
-      <ActionButton id="chat.accept" variant="text" />
+    <p class="hint">{t('plan.reviewHint')}</p>
+    <div class="foot">
+      <ActionButton id="chat.reject" variant="text" tone="secondary" />
+      <ActionButton id="chat.accept" variant="text" tone="primary" />
     </div>
   {/if}
 </section>
 
 <style>
+  /* A card on the assistant's well: a header band, the plan, the app's
+     verdict as a band, and a footer band with the decision (mockups). */
   .plan {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: 10px;
+    overflow: hidden;
   }
-  .plan[data-state='review'],
   .plan[data-state='proposed'] {
     border-color: var(--accent);
+  }
+  /* The change waits for the user: the card stands out with a soft ring. */
+  .plan[data-state='review'] {
+    border-color: var(--accent);
+    box-shadow:
+      var(--elev-1),
+      0 0 0 3px var(--accent-soft);
   }
   header {
     display: flex;
     align-items: center;
     gap: 6px;
+    min-height: 22px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--divider);
+    background: var(--card-head);
   }
   .title {
     font-weight: 600;
@@ -338,6 +350,19 @@
   .state::before {
     content: '·';
     margin-right: 6px;
+  }
+  .edit :global(.tb) {
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--accent);
+  }
+  .body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 12px;
   }
   .summary {
     margin: 0;
@@ -386,7 +411,7 @@
     color: var(--muted);
   }
   [data-status='passed'] .mark {
-    color: var(--good, var(--accent));
+    color: var(--ok);
   }
   [data-status='failed'] .mark,
   [data-status='failed'] .detail {
@@ -401,11 +426,37 @@
     white-space: nowrap;
   }
   .verified {
-    margin: 2px 0 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    padding: 8px 12px;
+    border-top: 1px solid var(--divider);
     font-size: 12px;
+    color: var(--muted);
+    background: var(--warn-soft);
+  }
+  .verified[data-all-hold='true'] {
+    background: var(--ok-soft);
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--warn);
+  }
+  [data-all-hold='true'] .dot {
+    background: var(--ok);
   }
   .note {
     margin: 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .hint {
+    margin: 0;
+    padding: 0 12px 8px;
     font-size: 12px;
     color: var(--muted);
   }
@@ -450,8 +501,8 @@
   input[type='number'] {
     font: inherit;
     color: var(--text);
-    background: var(--bg);
-    border: 1px solid var(--border);
+    background: var(--card);
+    border: 1px solid var(--input-border);
     border-radius: 6px;
     padding: 2px 6px;
     min-width: 0;
@@ -466,6 +517,17 @@
     display: flex;
     align-items: center;
     gap: 6px;
+  }
+  .foot {
+    display: flex;
+    gap: 8px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--divider);
+    background: var(--card-head);
+  }
+  .foot :global(.btn) {
+    flex: 1;
+    min-height: 34px;
   }
   .spacer {
     flex: 1;

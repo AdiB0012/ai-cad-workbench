@@ -41,17 +41,19 @@
 {/if}
 
 <style>
+  /* Inside the plan card: an accent band names the change, then its values. */
   .preview {
     border-top: 1px solid var(--divider);
-    padding-top: 6px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
   }
   header {
     display: flex;
     align-items: baseline;
     gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--divider);
+    background: var(--accent-soft);
   }
   h4 {
     margin: 0;
@@ -66,12 +68,14 @@
   }
   .empty {
     margin: 0;
+    padding: 8px 12px;
   }
   dl {
     margin: 0;
+    padding: 8px 12px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
     font-variant-numeric: tabular-nums;
   }
   .row {

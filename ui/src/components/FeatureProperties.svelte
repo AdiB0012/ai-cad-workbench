@@ -103,10 +103,8 @@
 <style>
   h3 {
     margin: 0 0 6px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--muted);
   }
   .which {
@@ -149,7 +147,9 @@
   .actions :global(.tb) {
     padding: 3px 8px;
     font-size: 12px;
-    border: 1px solid var(--divider);
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    box-shadow: var(--elev-1);
   }
   .actions :global(.tb[aria-pressed='true']) {
     background: var(--accent-soft);
@@ -185,10 +185,10 @@
     width: 100%;
     box-sizing: border-box;
     font: inherit;
-    padding: 2px 4px;
-    border: 1px solid var(--divider);
-    border-radius: 4px;
-    background: transparent;
+    padding: 2px 6px;
+    border: 1px solid var(--card-line);
+    border-radius: 6px;
+    background: var(--card);
     color: inherit;
   }
   .fixed {

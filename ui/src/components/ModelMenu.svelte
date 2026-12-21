@@ -563,10 +563,12 @@
     min-width: 220px;
     max-width: 300px;
     padding: 4px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-line);
     border-radius: 10px;
-    background: var(--panel);
-    box-shadow: 0 8px 24px var(--shadow);
+    background: var(--card);
+    box-shadow:
+      var(--elev-2),
+      0 10px 30px var(--shadow);
     display: flex;
     flex-direction: column;
   }
@@ -611,6 +613,10 @@
   .item[aria-expanded='true'] {
     background: var(--hover);
     outline: none;
+  }
+  /* The model in use sits a step down, as the mockups mark it. */
+  .item[aria-checked='true'] {
+    background: var(--sunken);
   }
   .item[disabled] {
     color: var(--muted);

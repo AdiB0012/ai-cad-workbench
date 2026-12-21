@@ -187,7 +187,14 @@
   .value select,
   .value input {
     width: 160px;
+    box-sizing: border-box;
+    font: inherit;
     font-size: 12px;
+    color: var(--text);
+    padding: 2px 6px;
+    background: var(--card);
+    border: 1px solid var(--input-border);
+    border-radius: 6px;
   }
   .origin {
     color: var(--muted);

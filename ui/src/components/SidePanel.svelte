@@ -69,10 +69,10 @@
     min-height: 0;
   }
   .panel.left {
-    border-right: 1px solid var(--border);
+    border-right: 1px solid var(--input-border);
   }
   .panel.right {
-    border-left: 1px solid var(--border);
+    border-left: 1px solid var(--input-border);
   }
   .head {
     display: flex;
@@ -87,10 +87,12 @@
     font-size: 13px;
     font-weight: 600;
   }
+  /* Panel content sits in a well, a step behind the panel's own chrome. */
   .content {
     flex: 1;
     overflow: auto;
     padding: 12px 14px;
+    background: var(--well);
   }
   .content.flush {
     min-height: 0;
@@ -110,10 +112,10 @@
     padding: 4px 0;
   }
   .rail.left {
-    border-right: 1px solid var(--border);
+    border-right: 1px solid var(--input-border);
   }
   .rail.right {
-    border-left: 1px solid var(--border);
+    border-left: 1px solid var(--input-border);
   }
   .rule {
     width: 20px;

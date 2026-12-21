@@ -342,7 +342,7 @@
           <!-- AD-18: the app's own word on the build, set apart from the
                assistant's text so it never reads as part of it. -->
           <p class="verdict" data-all-hold={held === all}>
-            {#if held === all}<Icon name="check" size={12} />{/if}
+            {#if held === all}<Icon name="check" size={12} />{:else}<span class="dot" aria-hidden="true"></span>{/if}
             <span>{t('chat.verdict', { held: String(held), all: String(all) })}</span>
           </p>
         {/if}
@@ -350,20 +350,20 @@
           <PlanCard {plan} onstart={() => (following = true)} />
         {/each}
         {#if confirming && confirming.reply === message.id}
-          <div class="confirm" role="group" aria-label={t('chat.confirm')}>
+          <div class="confirm card" role="group" aria-label={t('chat.confirm')}>
             <p class="ask">
               {t(confirming.why === 'risky' ? 'chat.confirmRisky' : 'chat.confirmOutside', { tool: confirming.tool })}
             </p>
             <pre class="input" aria-label={t('chat.confirmInput')}>{inputText(confirming.input)}</pre>
             <div class="row">
               <span class="spacer"></span>
-              <ActionButton id="chat.decline" variant="text" />
-              <ActionButton id="chat.allow" variant="text" />
+              <ActionButton id="chat.decline" variant="text" tone="secondary" />
+              <ActionButton id="chat.allow" variant="text" tone="primary" />
             </div>
           </div>
         {/if}
         {#if questions && questions.reply === message.id}
-          <div class="questions" role="group" aria-label={t('chat.questions')}>
+          <div class="questions card" role="group" aria-label={t('chat.questions')}>
             <p class="note">{t('chat.questionsHint')}</p>
             <!-- The model wrote the questions and options: they show as text. -->
             {#each questions.items as item, i (i)}
@@ -397,8 +397,8 @@
             {/each}
             <div class="row">
               <span class="spacer"></span>
-              <ActionButton id="chat.answerDefaults" variant="text" />
-              <ActionButton id="chat.answer" variant="text" />
+              <ActionButton id="chat.answerDefaults" variant="text" tone="secondary" />
+              <ActionButton id="chat.answer" variant="text" tone="primary" />
             </div>
           </div>
         {/if}
@@ -415,29 +415,12 @@
         {t(open ? (chat.model ? 'chat.start' : 'chat.connect') : 'chat.noProject')}
         {#if !chat.model}
           <!-- F-300: the model menu below picks the model; Settings, AI providers sets up each way to one. -->
-          <span class="connect"><ActionButton id="settings.section.providers" variant="text" /></span>
+          <span class="connect"><ActionButton id="settings.section.providers" variant="text" tone="secondary" /></span>
         {/if}
       </li>
     {/each}
   </ol>
   <div class="composer">
-    {#if core.selectedRefs.length > 0 || chat.draft.length > 0}
-      <div class="attached">
-        {#if core.selectedRefs.length > 0}
-          <div class="chip selection" title={t('chat.withSelectionTitle')}>
-            <span class="label">{t('chat.withSelection')}: {core.selectedRefs.map(selectionLabel).join(', ')}</span>
-            <ActionButton id="selection.clear"><Icon name="close" size={12} /></ActionButton>
-          </div>
-        {/if}
-        {#each chat.draft as image (image.id)}
-          <div class="chip">
-            <Icon name="image" size={12} />
-            <span class="label">{image.name}, {size(image)}</span>
-            <ActionButton id={`chat.detach.${image.id}`}><Icon name="close" size={12} /></ActionButton>
-          </div>
-        {/each}
-      </div>
-    {/if}
     {#if confirming}
       <!-- F-209: a tool call waits for the user's click in the card above. -->
       <p class="note waits">{t('chat.confirmLocked')}</p>
@@ -452,28 +435,50 @@
       <!-- F-205: the change waits for the user; the card above offers the same. -->
       <div class="locked" role="group" aria-label={t('plan.decision')}>
         <p class="note">{t('plan.locked')}</p>
-        <ActionButton id="chat.reject" variant="text" />
-        <ActionButton id="chat.accept" variant="text" />
+        <ActionButton id="chat.reject" variant="text" tone="secondary" />
+        <ActionButton id="chat.accept" variant="text" tone="primary" />
       </div>
     {/if}
-    <textarea
-      bind:this={box}
-      bind:value={text}
-      rows="3"
-      placeholder={t('chat.placeholder')}
-      aria-label={t('chat.message')}
-      disabled={!open || chat.model === null || locked || confirming !== null}
-      {onkeydown}
-    ></textarea>
-    <div class="row">
-      <ActionButton id="chat.attach"><Icon name="attach" /></ActionButton>
-      <ModelMenu />
-      <span class="spacer"></span>
-      {#if stoppable}
-        <ActionButton id="chat.stop"><Icon name="stop" /></ActionButton>
-      {:else}
-        <ActionButton id="chat.send"><Icon name="send" /></ActionButton>
+    <!-- The message box is a raised card: what goes with the message, the text, and its buttons. -->
+    <div class="box">
+      {#if core.selectedRefs.length > 0 || chat.draft.length > 0}
+        <div class="attached">
+          {#if core.selectedRefs.length > 0}
+            <div class="chip selection" title={t('chat.withSelectionTitle')}>
+              <span class="label">{t('chat.withSelection')}: {core.selectedRefs.map(selectionLabel).join(', ')}</span>
+              <ActionButton id="selection.clear"><Icon name="close" size={12} /></ActionButton>
+            </div>
+          {/if}
+          {#each chat.draft as image (image.id)}
+            <div class="chip">
+              <Icon name="image" size={12} />
+              <span class="label">{image.name}, {size(image)}</span>
+              <ActionButton id={`chat.detach.${image.id}`}><Icon name="close" size={12} /></ActionButton>
+            </div>
+          {/each}
+        </div>
       {/if}
+      <textarea
+        bind:this={box}
+        bind:value={text}
+        rows="3"
+        placeholder={t('chat.placeholder')}
+        aria-label={t('chat.message')}
+        disabled={!open || chat.model === null || locked || confirming !== null}
+        {onkeydown}
+      ></textarea>
+      <div class="row">
+        <ActionButton id="chat.attach"><Icon name="attach" /></ActionButton>
+        <ModelMenu />
+        <span class="spacer"></span>
+        <span class="go">
+          {#if stoppable}
+            <ActionButton id="chat.stop"><Icon name="stop" /></ActionButton>
+          {:else}
+            <ActionButton id="chat.send"><Icon name="send" /></ActionButton>
+          {/if}
+        </span>
+      </div>
     </div>
   </div>
 </div>
@@ -491,25 +496,37 @@
     overflow: auto;
     list-style: none;
     margin: 0;
-    padding: 12px 14px;
+    padding: 14px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 14px;
   }
   .message {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    max-width: 92%;
+    gap: 6px;
   }
+  /* The user's message is a tinted bubble on the right; the assistant's text
+     is a raised card on the left, with its plan and checks below it. */
   .message.user {
     align-self: flex-end;
     align-items: flex-end;
+    max-width: 88%;
+    box-sizing: border-box;
+    padding: 8px 12px;
+    background: var(--bubble);
+    border: 1px solid var(--bubble-line);
+    border-radius: 12px 12px 4px 12px;
   }
-  .message.user .text {
-    background: var(--accent-soft);
-    border-radius: 10px;
-    padding: 8px 10px;
+  .message.assistant > .text {
+    align-self: flex-start;
+    max-width: 94%;
+    box-sizing: border-box;
+    padding: 8px 12px;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-radius: 4px 12px 12px 12px;
+    box-shadow: var(--elev-1);
   }
   .who {
     position: absolute;
@@ -569,35 +586,46 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    margin: 8px 0 0;
-    padding: 4px 8px;
-    border: 1px solid var(--border);
-    border-radius: 6px;
+    margin: 2px 0 0;
+    padding: 5px 10px;
+    border: 1px solid var(--card-line);
+    border-radius: 8px;
     font-size: 12px;
-    color: var(--warn);
+    background: var(--ok-soft);
   }
-  /* All checks hold: a green check, the words in the text colour. Not all
-     hold: the words in the warning colour, so the box stands out. */
+  /* All checks hold: a green check on a soft green band. Not all hold: a
+     warning dot on a soft warning band with a warning line, so it stands out. */
   .verdict[data-all-hold='true'] {
     color: var(--ok);
   }
-  .verdict[data-all-hold='true'] span {
+  .verdict span:not(.dot) {
     color: var(--text);
   }
   .verdict[data-all-hold='false'] {
     border-color: var(--warn);
+    background: var(--warn-soft);
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--warn);
   }
   .detail {
     color: var(--muted);
   }
+  /* The tools the reply called, as a trace sunk into the well. */
   .calls {
     list-style: none;
     margin: 0;
-    padding: 0;
+    padding: 6px 10px;
     display: flex;
     flex-direction: column;
     gap: 2px;
     font-size: 12px;
+    background: var(--sunken);
+    border-radius: 6px;
   }
   .call {
     display: flex;
@@ -619,11 +647,9 @@
     padding-left: 18px;
     overflow-wrap: anywhere;
   }
+  /* In the user's bubble, which gives it its tint. */
   .answers {
     margin: 0;
-    background: var(--accent-soft);
-    border-radius: 10px;
-    padding: 8px 10px;
     display: grid;
     gap: 2px;
   }
@@ -644,9 +670,7 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: 10px;
+    padding: 10px 12px;
   }
   .question {
     display: flex;
@@ -659,8 +683,8 @@
   .question input[type='text'] {
     font: inherit;
     color: inherit;
-    background: var(--bg);
-    border: 1px solid var(--border);
+    background: var(--card);
+    border: 1px solid var(--input-border);
     border-radius: 6px;
     padding: 4px 8px;
   }
@@ -674,7 +698,7 @@
     align-items: center;
     gap: 4px;
     padding: 2px 8px 2px 4px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-line);
     border-radius: 6px;
     font-size: 12px;
   }
@@ -689,9 +713,8 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 8px 10px;
-    border: 1px solid var(--warn);
-    border-radius: 10px;
+    padding: 10px 12px;
+    border-color: var(--warn);
   }
   .confirm .ask {
     margin: 0;
@@ -735,8 +758,9 @@
     gap: 4px;
     max-width: 100%;
     padding: 2px 4px 2px 8px;
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-line);
     border-radius: 6px;
+    background: var(--card);
     font-size: 12px;
     color: var(--muted);
   }
@@ -751,10 +775,28 @@
   .composer {
     position: relative;
     border-top: 1px solid var(--divider);
-    padding: 8px 10px 10px;
+    padding: 10px 12px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--panel);
+  }
+  .box {
     display: flex;
     flex-direction: column;
     gap: 6px;
+    padding: 8px 8px 6px 10px;
+    background: var(--card);
+    border: 1px solid var(--input-border);
+    border-radius: 10px;
+    box-shadow: var(--elev-1);
+  }
+  /* The box shows the focus of what is inside it, as a 2 px accent line. */
+  .box:focus-within {
+    border-color: var(--accent);
+    box-shadow:
+      var(--elev-1),
+      0 0 0 1px var(--accent);
   }
   .locked {
     display: flex;
@@ -777,14 +819,24 @@
     resize: none;
     font: inherit;
     color: inherit;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 8px 10px;
+    background: none;
+    border: 0;
+    padding: 0;
   }
   textarea:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -1px;
+    outline: none;
+  }
+  textarea:disabled {
+    cursor: not-allowed;
+  }
+  /* Send and Stop are the box's filled button. */
+  .go :global(.ib),
+  .go :global(.ib:hover:not(:disabled)) {
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    background: var(--primary-bg);
+    color: var(--primary-fg);
   }
   .row {
     display: flex;

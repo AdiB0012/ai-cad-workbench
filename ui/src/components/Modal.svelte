@@ -74,13 +74,16 @@
 </dialog>
 
 <style>
+  /* The top layer: above everything, with the deepest shadow. */
   .modal {
     padding: 0;
-    border: 1px solid var(--border);
+    border: 1px solid var(--card-line);
     border-radius: 12px;
     background: var(--panel);
     color: var(--text);
-    box-shadow: 0 12px 40px var(--shadow);
+    box-shadow:
+      var(--elev-2),
+      0 12px 40px var(--shadow);
   }
   .modal::backdrop {
     background: rgb(0 0 0 / 0.25);

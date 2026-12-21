@@ -48,6 +48,10 @@
     box-sizing: border-box;
     background: var(--panel);
     border-bottom: 1px solid var(--border);
+    /* The header casts its shadow over the panels below it. */
+    position: relative;
+    z-index: 2;
+    box-shadow: var(--elev-1);
   }
   .start {
     display: flex;
@@ -98,8 +102,8 @@
   }
   .modes :global(.tb[aria-pressed='true']) {
     color: var(--text);
-    background: var(--panel);
-    box-shadow: 0 1px 2px var(--shadow);
+    background: var(--raised);
+    box-shadow: var(--elev-1);
   }
   .end {
     display: flex;
