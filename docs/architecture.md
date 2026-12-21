@@ -4,7 +4,15 @@ Dec 21, 2026
 
 ## Document information
 
-**Version.** 0.41, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.42, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.42
+
+Version 0.42 answers the open question on fit tables for materials the user adds (ACW-54, F-501, F-502).
+
+| Area | Change |
+| --- | --- |
+| Rules engine | A material the user adds gets no fit table of its own, and the wizard takes only the built-in materials (owner decision on ACW-54). Which table a part on such a material builds with is a new open question. |
 
 ### Changes in version 0.41
 
@@ -916,6 +924,7 @@ The next step for a part is derived the same way, from its status, its open warn
   - The default tables are TOML files in `crates/acw-rules/data/fits/`, one per built-in printer with a table for each built-in material, compiled into the app. Every value cites its sources the way printer profiles and materials do. A file that leaves out a built-in material, cites nothing, or breaks the order press < sliding < loose is refused.
   - Calibration reads the coupon report: the fit class of the printed peg in each hole step, and of a 6 mm steel pin in the same holes. Press, sliding and loose are the smallest step where the peg gives that fit. The hole shrink is the smallest step where the steel pin slides with no play. A report whose classes go back down from one step to the next, or that leaves a class out, is refused, since the table would then guess.
   - The wizard in Settings, Printers and calibration takes a built-in printer and material. `acw-app` builds the coupon as a feature graph from the rules engine's steps, as the spike's coupon is laid out: a plate with a row of holes, a row of slots and engraved labels, and a piece with the peg and the key. The worker exports both as one 3MF, which the user saves where they pick and opens in a slicer. The user then classes the peg and the steel pin in each hole. The core answers each full report with the table it gives, or why it is refused, and keeps the table only when the user saves it. The slots show the same fits on flat faces; the report does not ask about them.
+  - A material the user adds gets no fit table of its own, so the wizard does not offer it (owner decision on ACW-54). Which table a part on such a material builds with is open ("Open questions").
 - **Intent to numbers:** hole kinds, insert specs, bearing seats and pins turn into exact diameters and depths from the active fit table (F-503).
 - **Materials:** density, strength, heat limit, shrinkage and minimum wall, user-editable (F-502).
   - The built-in materials are TOML files in `crates/acw-rules/data/materials/`, compiled into the app, one for each material of F-502. Fit tables are keyed by a material's id and a printer profile's id.
@@ -1184,6 +1193,6 @@ Each decision has one status. **From spec:** taken from the Pflichtenheft. **Acc
 - Where do detected capabilities live across sessions (F-302)? This document puts them in the library database, which has no table for them yet; until it has, the core keeps them for the session and detects again after a restart. Values set by hand are kept in `settings.json`.
 - May the user set every capability by hand, as F-302 says? The adapters decide some themselves: Claude on the plan calls no tools while its tools are off (AD-22), and both Claude adapters only stream. Setting those would change nothing the adapter sends, so the settings show them as set by the app.
 - Does an edge reference take `expect`? Appendix B, 5.2 says it does, as for faces; the tool type `EdgeRef` takes only `edge`. Until the owner decides, the selection names an edge only by faces with names of their own.
-- Does a material the user adds get a fit table (F-501, F-502)? None ships for it, so the wizard takes only the built-in materials. It could start from the table of the material it was copied from, or take only a calibration.
+- Which fit table does a part build with when its target is a material the user added (F-501, F-503)? No table ships for it, and the wizard does not calibrate it. It could take the table of the material it was copied from, which the library does not record yet.
 - Which kinds of assertion does the plan card need beyond size, hole diameter, clearance and passed checks? The R1 evaluation tasks will show.
 - Which OS mechanism isolates the R3 script sandbox? A separate process does not block the network by itself (NF-11). Candidates are an AppContainer with a job object on Windows, Landlock with seccomp on Linux and a sandbox profile on macOS; the geometry workers could reuse the same one.
