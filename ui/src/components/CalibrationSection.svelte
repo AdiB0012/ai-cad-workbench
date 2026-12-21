@@ -159,6 +159,11 @@
     return three.endsWith('0') ? value.toFixed(2) : three;
   }
 
+  /** A hole's label as the coupon prints it: its clearance in hundredths of a mm. */
+  function label(step: number): string {
+    return String(Math.round(step * 100)).padStart(2, '0');
+  }
+
   function kB(bytes: number): string {
     return String(Math.max(1, Math.round(bytes / 1000)));
   }
@@ -236,7 +241,7 @@
       {/if}
       {#if !wizard}
         <div class="actions">
-          <ActionButton id="calibration.start" variant="text" />
+          <ActionButton id="calibration.start" variant="text" tone="secondary" />
         </div>
       {/if}
     </section>
@@ -247,7 +252,7 @@
       <h4>{t('calibration.step1')}</h4>
       <p class="note">{t('calibration.step1About', { printer: printerName, material: materialName })}</p>
       <div class="actions">
-        <ActionButton id="calibration.saveCoupon" variant="text" />
+        <ActionButton id="calibration.saveCoupon" variant="text" tone="secondary" />
         {#if coupon.saving}
           <span class="note" role="status">{t('calibration.building')}</span>
         {:else if coupon.saved}
@@ -263,16 +268,18 @@
         <thead>
           <tr>
             <th scope="col">{t('calibration.hole')}</th>
-            {#each steps as step, i (i)}
-              <th scope="col" class="num">{step.toFixed(2)}</th>
+            <th scope="col">{t('calibration.clearance')}</th>
+            {#each ROWS as row (row.key)}
+              <th scope="col">{t(row.label, { peg })}</th>
             {/each}
           </tr>
         </thead>
         <tbody>
-          {#each ROWS as row (row.key)}
+          {#each steps as step, i (i)}
             <tr>
-              <th scope="row">{t(row.label, { peg })}</th>
-              {#each steps as step, i (i)}
+              <th scope="row" class="num">{label(step)}</th>
+              <td class="num muted">{t('calibration.perSide', { value: step.toFixed(2) })}</td>
+              {#each ROWS as row (row.key)}
                 <td>
                   <select
                     aria-label={t('calibration.cell', { thing: t(row.label, { peg }), step: step.toFixed(2) })}
@@ -324,8 +331,8 @@
         <p class="bad" role="alert">{failureMessage(saveFailure.code)} {saveFailure.detail}</p>
       {/if}
       <div class="actions">
-        <ActionButton id="calibration.save" variant="text" />
-        <ActionButton id="calibration.cancel" variant="text" />
+        <ActionButton id="calibration.save" variant="text" tone="primary" />
+        <ActionButton id="calibration.cancel" variant="text" tone="secondary" />
       </div>
     </section>
   {/if}
@@ -351,8 +358,6 @@
     gap: 8px;
     padding: 12px 14px;
     margin-bottom: 12px;
-    border: 1px solid var(--border);
-    border-radius: 10px;
   }
   .card-head {
     display: flex;
@@ -400,7 +405,7 @@
   }
   .report th,
   .report td {
-    padding: 2px 4px 2px 0;
+    padding: 2px 12px 2px 0;
     text-align: left;
     font-weight: normal;
   }
@@ -409,9 +414,21 @@
     white-space: nowrap;
     padding-right: 8px;
   }
-  .report select {
+  select {
+    box-sizing: border-box;
+    font: inherit;
     font-size: 12px;
-    max-width: 82px;
+    color: var(--text);
+    padding: 2px 6px;
+    background: var(--card);
+    border: 1px solid var(--input-border);
+    border-radius: 6px;
+  }
+  .report select {
+    width: 100px;
+  }
+  .report thead th {
+    color: var(--muted);
   }
   .num {
     font-variant-numeric: tabular-nums;
