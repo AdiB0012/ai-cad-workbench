@@ -45,7 +45,10 @@ test('the default table shows its values and sources until the pair is calibrate
   await expect(card.getByRole('row', { name: 'Sliding' })).toContainText('0.20 mm per side');
   await expect(card.getByRole('row', { name: 'Hole shrink' })).toContainText('0.186 mm per side');
   // Sources are text, not links: the window opens no page.
-  await expect(card).toContainText('https://www.sovol3d.com/blogs/news/fits');
+  await expect(card).toContainText(
+    'https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit',
+  );
+  await expect(card.getByRole('listitem')).toHaveCount(6);
   await expect(card.getByRole('link')).toHaveCount(0);
 
   await settings(page).getByLabel('Material', { exact: true }).selectOption('petg');
@@ -107,7 +110,8 @@ test('a report the rules refuse says why and cannot be saved', async ({ page }) 
   await report(page, peg, STEEL);
   await expect(wizard(page).getByRole('alert')).toContainText('The report does not give a fit table.');
   await expect(wizard(page).getByRole('alert')).toContainText(
-    'the peg row is tighter at 0.20 mm (press) than at 0.15 mm (sliding): test those holes again',
+    'calibration of bambu-lab-p1p pla: the peg row is tighter at 0.2 mm (press) than at 0.15 mm (sliding): ' +
+      'test those holes again',
   );
   await expect(wizard(page).getByRole('button', { name: 'Save calibration' })).toBeDisabled();
 
@@ -148,16 +152,51 @@ test('without the library a calibration is not kept, and the section says why', 
   );
   await openCalibration(page);
   await expect(settings(page).getByRole('alert').first()).toContainText(
-    'The library database is not open, so the change cannot be kept. ' +
-      'the library database cannot keep fit calibrations: the file is locked',
+    'The library database reported an error. the saved fit calibrations cannot be read: the file is locked',
   );
   // The default tables show all the same.
   await expect(settings(page).getByRole('region', { name: 'Fit table' })).toContainText('Default, not calibrated');
   await settings(page).getByRole('button', { name: 'Calibrate…' }).click();
   await report(page, PEG, STEEL);
   await wizard(page).getByRole('button', { name: 'Save calibration' }).click();
-  await expect(wizard(page).getByRole('alert')).toContainText('cannot keep fit calibrations: the file is locked');
+  await expect(wizard(page).getByRole('alert')).toContainText(
+    'The library database is not open, so the change cannot be kept. ' +
+      'the library database cannot keep fit calibrations: the file is locked',
+  );
   await expect(wizard(page)).toBeVisible();
   await expect(settings(page).getByRole('region', { name: 'Fit table' })).toContainText('Default, not calibrated');
+  expect(errors).toEqual([]);
+});
+
+test.describe('in German', () => {
+  test.use({ locale: 'de-DE' });
+
+  test('fits show in the UI language', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Einstellungen', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Einstellungen' });
+    await dialog.getByRole('button', { name: 'Drucker und Kalibrierung' }).click();
+    const card = dialog.getByRole('region', { name: 'Passungstabelle' });
+    await expect(card.getByRole('row', { name: 'Lochschwund' })).toContainText('0,186 mm je Seite');
+    await expect(card.getByRole('row', { name: 'Presspassung' })).toContainText('0,10 mm je Seite');
+    await dialog.getByRole('button', { name: 'Kalibrieren…' }).click();
+    const wizard = dialog.getByRole('region', { name: 'Kalibrierung', exact: true });
+    await expect(wizard.getByLabel('Gedruckter Stift im Loch mit 0,05 mm')).toBeVisible();
+    await expect(wizard.getByRole('row', { name: /^05/ })).toContainText('0,05 mm je Seite');
+  });
+});
+
+test('a coupon saved after the wizard was closed and opened again is not shown', async ({ page }) => {
+  const { errors } = await open(page);
+  await openCalibration(page);
+  await settings(page).getByRole('button', { name: 'Calibrate…' }).click();
+  await page.evaluate(() => window.__acwMockCore?.slow('calibration_save_coupon', 400));
+  await wizard(page).getByRole('button', { name: 'Save coupon…' }).click();
+  await wizard(page).getByRole('button', { name: 'Cancel' }).click();
+  await settings(page).getByRole('button', { name: 'Calibrate…' }).click();
+  await page.waitForTimeout(600);
+  await expect(wizard(page).getByRole('status')).toHaveCount(0);
+  await expect(wizard(page).getByRole('button', { name: 'Save coupon…' })).toBeEnabled();
+  expect(await calls(page, 'calibration_save_coupon')).toHaveLength(1);
   expect(errors).toEqual([]);
 });

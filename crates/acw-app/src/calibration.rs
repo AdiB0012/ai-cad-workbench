@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 
 use acw_rules::fit::{self, COUPON, CouponReport, FitTable};
 use acw_store::{CalibrationRow, Library};
+use acw_tools::ErrorCode;
 use serde::Serialize;
 
 use crate::geometry::Exporter;
@@ -58,10 +59,23 @@ impl Coupons {
         })?;
         let request = crate::coupon::request(&COUPON)
             .map_err(|err| Failure::new("coupon_failed", err.to_string()))?;
+        // The export has the rebuild's time limit, and a stopped AI turn
+        // kills the worker's running call, this one too.
         let file = exporter
             .export(&request, COUPON_FORMAT)
             .await
-            .map_err(|err| Failure::new("coupon_failed", err.message.clone()))?;
+            .map_err(|err| {
+                let detail = if err.code == ErrorCode::LimitExceeded {
+                    format!(
+                        "the geometry worker stopped before the coupon was written, at its time \
+                         limit or because a turn was stopped; save it again ({})",
+                        err.message
+                    )
+                } else {
+                    err.message.clone()
+                };
+                Failure::new("coupon_failed", detail)
+            })?;
         let bytes = tauri::async_runtime::spawn_blocking(move || std::fs::copy(&file, &target))
             .await
             .map_err(|err| Failure::new("io", err.to_string()))?

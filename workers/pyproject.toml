@@ -7,6 +7,10 @@ dependencies = [
     "build123d==0.13.0",
     # Packs display meshes (mesh.py). Already in the runtime through build123d.
     "numpy==2.5.5",
+    # Writes 3MF files (export.py), BSD 2-Clause. Already in the runtime
+    # through build123d, with the same marker: Linux on ARM gets py-lib3mf,
+    # which no installer of this app targets.
+    "lib3mf==2.5.0; platform_machine != 'aarch64' or sys_platform != 'linux'",
 ]
 
 [dependency-groups]

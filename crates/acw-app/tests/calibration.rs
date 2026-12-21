@@ -1,6 +1,8 @@
 //! Calibration through Tauri IPC, on Tauri's mock runtime (F-501): the
 //! window sends a coupon report, the core's rules engine gives the table,
-//! and the library database in the app-data folder keeps it.
+//! and the library database in the app-data folder keeps it. The UI's
+//! mocked core reads the same default fits slice from a checked-in file;
+//! run with `ACW_UPDATE_GOLDEN=1` to write it, then check the diff.
 
 // Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
 #![allow(clippy::unwrap_used)]
@@ -103,6 +105,24 @@ fn values(table: &Value) -> [f64; 4] {
 }
 
 #[test]
+fn the_ui_mock_shows_the_core_s_default_fits() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/src/lib/core/mock-fits.json");
+    let mut text =
+        serde_json::to_string_pretty(&acw_app::calibration::FitsView::default()).unwrap();
+    text.push('\n');
+    if std::env::var("ACW_UPDATE_GOLDEN").is_ok_and(|v| v == "1") {
+        std::fs::write(&path, &text).unwrap();
+        return;
+    }
+    let stored = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        stored == text,
+        "{} is out of date: run with ACW_UPDATE_GOLDEN=1 and check the diff",
+        path.display()
+    );
+}
+
+#[test]
 fn a_calibration_is_kept_in_the_library_and_replaces_the_default() {
     let dir = tempfile::TempDir::new().unwrap();
     let data = dir.path().join("data");
@@ -160,18 +180,25 @@ fn a_report_the_rules_refuse_keeps_nothing() {
 fn without_a_library_the_defaults_show_and_a_calibration_says_why() {
     let run = app(None);
     let fits = run.fits();
-    assert_eq!(fits["library_error"]["code"], "library_unavailable");
+    assert_eq!(fits["library_error"]["code"], "library");
     assert!(
         fits["library_error"]["detail"]
             .as_str()
             .unwrap()
-            .contains("cannot keep fit calibrations"),
+            .starts_with("the saved fit calibrations cannot be read: "),
         "{fits}"
     );
     assert_eq!(run.table("bambu-lab-p1s", "pla")["calibrated"], false);
     let args = json!({ "printer": "bambu-lab-p1s", "material": "pla", "report": report() });
     let err = run.invoke("calibration_save", args).unwrap_err();
     assert_eq!(err["code"], "library_unavailable");
+    assert!(
+        err["detail"]
+            .as_str()
+            .unwrap()
+            .contains("cannot keep fit calibrations"),
+        "{err}"
+    );
     assert_eq!(run.table("bambu-lab-p1s", "pla")["calibrated"], false);
 }
 

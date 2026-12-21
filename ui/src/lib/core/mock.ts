@@ -698,8 +698,8 @@ export function createMockCore(
   const calibrated = new Map<string, FitTableView>();
   /** What the next coupon save answers. */
   let couponAnswer: SavedCoupon | null | Failure = { bytes: 93482 };
-  /** Why the library cannot keep calibrations; `null` while it is open. */
-  let calibrationLibrary: Failure | null = null;
+  /** Why the library is closed, which the calibrations share; `null` while it is open. */
+  let calibrationLibrary: string | null = null;
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
     return mockCalibrate(printer, material, report);
@@ -1019,6 +1019,13 @@ export function createMockCore(
   }
 
   /** Sends the slices that changed since the last patch, as the core does. */
+  /** Why the fits slice cannot show kept calibrations, as the core words it. */
+  function fitsLibraryError(): Failure | null {
+    return calibrationLibrary === null
+      ? null
+      : { code: 'library', detail: `the saved fit calibrations cannot be read: ${calibrationLibrary}` };
+  }
+
   function publish(): void {
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
@@ -1036,7 +1043,7 @@ export function createMockCore(
     state.materials = materials.view();
     models = withCapabilities(models);
     state.models = structuredClone(models);
-    state.fits = mockFits(calibrated, calibrationLibrary);
+    state.fits = mockFits(calibrated, fitsLibraryError());
     state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
@@ -1082,7 +1089,7 @@ export function createMockCore(
       keys: structuredClone(keys),
       models: structuredClone(models),
       preview: null,
-      fits: mockFits(calibrated, calibrationLibrary),
+      fits: mockFits(calibrated, fitsLibraryError()),
       materials: materials.view(),
     };
   }
@@ -1453,7 +1460,9 @@ export function createMockCore(
     calibration_save: ({ printer, material, report }) => {
       const table = calibrate(printer, material, report);
       if ('code' in table) return Promise.reject(table);
-      if (calibrationLibrary) return Promise.reject(structuredClone(calibrationLibrary));
+      if (calibrationLibrary !== null) {
+        return fail('library_unavailable', `the library database cannot keep fit calibrations: ${calibrationLibrary}`);
+      }
       calibrated.set(`${printer} ${material}`, table);
       return applied();
     },
@@ -1708,10 +1717,7 @@ export function createMockCore(
     closeLibrary(failure) {
       materials.close(failure);
       // As in the core: the same file keeps the fit calibrations.
-      calibrationLibrary = failure && {
-        code: 'library_unavailable',
-        detail: `the library database cannot keep fit calibrations: ${failure.detail}`,
-      };
+      calibrationLibrary = failure && failure.detail;
       publish();
     },
     setClaudeCode(found, signedIn) {

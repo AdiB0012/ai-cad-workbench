@@ -1,0 +1,563 @@
+{
+  "printers": [
+    {
+      "id": "bambu-lab-p1p",
+      "name": "Bambu Lab P1P"
+    },
+    {
+      "id": "bambu-lab-p1s",
+      "name": "Bambu Lab P1S"
+    }
+  ],
+  "materials": [
+    {
+      "id": "pla",
+      "name": "PLA"
+    },
+    {
+      "id": "petg",
+      "name": "PETG"
+    },
+    {
+      "id": "asa",
+      "name": "ASA"
+    },
+    {
+      "id": "abs",
+      "name": "ABS"
+    },
+    {
+      "id": "pa",
+      "name": "PA"
+    },
+    {
+      "id": "pa-cf",
+      "name": "PA-CF"
+    },
+    {
+      "id": "tpu",
+      "name": "TPU"
+    }
+  ],
+  "tables": [
+    {
+      "printer": "bambu-lab-p1p",
+      "material": "pla",
+      "calibrated": false,
+      "press_mm": 0.1,
+      "sliding_mm": 0.2,
+      "loose_mm": 0.4,
+      "hole_shrink_mm": 0.186,
+      "sources": [
+        {
+          "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
+          "url": "https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage"
+        },
+        {
+          "title": "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+        },
+        {
+          "title": "Bambu Studio, filament defaults (fdm_filament_common.json): hole_coef_2, hole_coef_3, hole_limit_min, hole_limit_max",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/filament/fdm_filament_common.json"
+        },
+        {
+          "title": "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+        },
+        {
+          "title": "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)",
+          "url": "https://www.snapmaker.com/blog/3d-printing-tolerances"
+        },
+        {
+          "title": "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)",
+          "url": "https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit"
+        }
+      ],
+      "unreadable": null
+    },
+    {
+      "printer": "bambu-lab-p1p",
+      "material": "petg",
+      "calibrated": false,
+      "press_mm": 0.1,
+      "sliding_mm": 0.25,
+      "loose_mm": 0.4,
+      "hole_shrink_mm": 0.186,
+      "sources": [
+        {
+          "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
+          "url": "https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage"
+        },
+        {
+          "title": "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+        },
+        {
+          "title": "Bambu Studio, filament defaults (fdm_filament_common.json): hole_coef_2, hole_coef_3, hole_limit_min, hole_limit_max",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/filament/fdm_filament_common.json"
+        },
+        {
+          "title": "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+        },
+        {
+          "title": "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)",
+          "url": "https://www.snapmaker.com/blog/3d-printing-tolerances"
+        },
+        {
+          "title": "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)",
+          "url": "https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit"
+        }
+      ],
+      "unreadable": null
+    },
+    {
+      "printer": "bambu-lab-p1p",
+      "material": "asa",
+      "calibrated": false,
+      "press_mm": 0.1,
+      "sliding_mm": 0.3,
+      "loose_mm": 0.4,
+      "hole_shrink_mm": 0.186,
+      "sources": [
+        {
+          "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
+          "url": "https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage"
+        },
+        {
+          "title": "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+        },
+        {
+          "title": "Bambu Studio, filament defaults (fdm_filament_common.json): hole_coef_2, hole_coef_3, hole_limit_min, hole_limit_max",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/filament/fdm_filament_common.json"
+        },
+        {
+          "title": "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+        },
+        {
+          "title": "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)",
+          "url": "https://www.snapmaker.com/blog/3d-printing-tolerances"
+        },
+        {
+          "title": "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)",
+          "url": "https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit"
+        }
+      ],
+      "unreadable": null
+    },
+    {
+      "printer": "bambu-lab-p1p",
+      "material": "abs",
+      "calibrated": false,
+      "press_mm": 0.1,
+      "sliding_mm": 0.25,
+      "loose_mm": 0.4,
+      "hole_shrink_mm": 0.186,
+      "sources": [
+        {
+          "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
+          "url": "https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage"
+        },
+        {
+          "title": "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+        },
+        {
+          "title": "Bambu Studio, filament defaults (fdm_filament_common.json): hole_coef_2, hole_coef_3, hole_limit_min, hole_limit_max",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/filament/fdm_filament_common.json"
+        },
+        {
+          "title": "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+        },
+        {
+          "title": "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)",
+          "url": "https://www.snapmaker.com/blog/3d-printing-tolerances"
+        },
+        {
+          "title": "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)",
+          "url": "https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit"
+        }
+      ],
+      "unreadable": null
+    },
+    {
+      "printer": "bambu-lab-p1p",
+      "material": "pa",
+      "calibrated": false,
+      "press_mm": 0.1,
+      "sliding_mm": 0.25,
+      "loose_mm": 0.4,
+      "hole_shrink_mm": 0.186,
+      "sources": [
+        {
+          "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
+          "url": "https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage"
+        },
+        {
+          "title": "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+        },
+        {
+          "title": "Bambu Studio, filament defaults (fdm_filament_common.json): hole_coef_2, hole_coef_3, hole_limit_min, hole_limit_max",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/filament/fdm_filament_common.json"
+        },
+        {
+          "title": "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+        },
+        {
+          "title": "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)",
+          "url": "https://www.snapmaker.com/blog/3d-printing-tolerances"
+        },
+        {
+          "title": "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)",
+          "url": "https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit"
+        }
+      ],
+      "unreadable": null
+    },
+    {
+      "printer": "bambu-lab-p1p",
+      "material": "pa-cf",
+      "calibrated": false,
+      "press_mm": 0.1,
+      "sliding_mm": 0.25,
+      "loose_mm": 0.4,
+      "hole_shrink_mm": 0.186,
+      "sources": [
+        {
+          "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
+          "url": "https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage"
+        },
+        {
+          "title": "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+        },
+        {
+          "title": "Bambu Studio, filament defaults (fdm_filament_common.json): hole_coef_2, hole_coef_3, hole_limit_min, hole_limit_max",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/filament/fdm_filament_common.json"
+        },
+        {
+          "title": "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+        },
+        {
+          "title": "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)",
+          "url": "https://www.snapmaker.com/blog/3d-printing-tolerances"
+        },
+        {
+          "title": "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)",
+          "url": "https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit"
+        }
+      ],
+      "unreadable": null
+    },
+    {
+      "printer": "bambu-lab-p1p",
+      "material": "tpu",
+      "calibrated": false,
+      "press_mm": 0.1,
+      "sliding_mm": 0.25,
+      "loose_mm": 0.4,
+      "hole_shrink_mm": 0.186,
+      "sources": [
+        {
+          "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
+          "url": "https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage"
+        },
+        {
+          "title": "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+        },
+        {
+          "title": "Bambu Studio, filament defaults (fdm_filament_common.json): hole_coef_2, hole_coef_3, hole_limit_min, hole_limit_max",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/filament/fdm_filament_common.json"
+        },
+        {
+          "title": "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+        },
+        {
+          "title": "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)",
+          "url": "https://www.snapmaker.com/blog/3d-printing-tolerances"
+        },
+        {
+          "title": "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)",
+          "url": "https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit"
+        }
+      ],
+      "unreadable": null
+    },
+    {
+      "printer": "bambu-lab-p1s",
+      "material": "pla",
+      "calibrated": false,
+      "press_mm": 0.1,
+      "sliding_mm": 0.2,
+      "loose_mm": 0.4,
+      "hole_shrink_mm": 0.186,
+      "sources": [
+        {
+          "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
+          "url": "https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage"
+        },
+        {
+          "title": "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+        },
+        {
+          "title": "Bambu Studio, filament defaults (fdm_filament_common.json): hole_coef_2, hole_coef_3, hole_limit_min, hole_limit_max",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/filament/fdm_filament_common.json"
+        },
+        {
+          "title": "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+        },
+        {
+          "title": "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)",
+          "url": "https://www.snapmaker.com/blog/3d-printing-tolerances"
+        },
+        {
+          "title": "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)",
+          "url": "https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit"
+        }
+      ],
+      "unreadable": null
+    },
+    {
+      "printer": "bambu-lab-p1s",
+      "material": "petg",
+      "calibrated": false,
+      "press_mm": 0.1,
+      "sliding_mm": 0.25,
+      "loose_mm": 0.4,
+      "hole_shrink_mm": 0.186,
+      "sources": [
+        {
+          "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
+          "url": "https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage"
+        },
+        {
+          "title": "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+        },
+        {
+          "title": "Bambu Studio, filament defaults (fdm_filament_common.json): hole_coef_2, hole_coef_3, hole_limit_min, hole_limit_max",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/filament/fdm_filament_common.json"
+        },
+        {
+          "title": "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+        },
+        {
+          "title": "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)",
+          "url": "https://www.snapmaker.com/blog/3d-printing-tolerances"
+        },
+        {
+          "title": "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)",
+          "url": "https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit"
+        }
+      ],
+      "unreadable": null
+    },
+    {
+      "printer": "bambu-lab-p1s",
+      "material": "asa",
+      "calibrated": false,
+      "press_mm": 0.1,
+      "sliding_mm": 0.3,
+      "loose_mm": 0.4,
+      "hole_shrink_mm": 0.186,
+      "sources": [
+        {
+          "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
+          "url": "https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage"
+        },
+        {
+          "title": "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+        },
+        {
+          "title": "Bambu Studio, filament defaults (fdm_filament_common.json): hole_coef_2, hole_coef_3, hole_limit_min, hole_limit_max",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/filament/fdm_filament_common.json"
+        },
+        {
+          "title": "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+        },
+        {
+          "title": "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)",
+          "url": "https://www.snapmaker.com/blog/3d-printing-tolerances"
+        },
+        {
+          "title": "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)",
+          "url": "https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit"
+        }
+      ],
+      "unreadable": null
+    },
+    {
+      "printer": "bambu-lab-p1s",
+      "material": "abs",
+      "calibrated": false,
+      "press_mm": 0.1,
+      "sliding_mm": 0.25,
+      "loose_mm": 0.4,
+      "hole_shrink_mm": 0.186,
+      "sources": [
+        {
+          "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
+          "url": "https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage"
+        },
+        {
+          "title": "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+        },
+        {
+          "title": "Bambu Studio, filament defaults (fdm_filament_common.json): hole_coef_2, hole_coef_3, hole_limit_min, hole_limit_max",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/filament/fdm_filament_common.json"
+        },
+        {
+          "title": "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+        },
+        {
+          "title": "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)",
+          "url": "https://www.snapmaker.com/blog/3d-printing-tolerances"
+        },
+        {
+          "title": "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)",
+          "url": "https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit"
+        }
+      ],
+      "unreadable": null
+    },
+    {
+      "printer": "bambu-lab-p1s",
+      "material": "pa",
+      "calibrated": false,
+      "press_mm": 0.1,
+      "sliding_mm": 0.25,
+      "loose_mm": 0.4,
+      "hole_shrink_mm": 0.186,
+      "sources": [
+        {
+          "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
+          "url": "https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage"
+        },
+        {
+          "title": "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+        },
+        {
+          "title": "Bambu Studio, filament defaults (fdm_filament_common.json): hole_coef_2, hole_coef_3, hole_limit_min, hole_limit_max",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/filament/fdm_filament_common.json"
+        },
+        {
+          "title": "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+        },
+        {
+          "title": "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)",
+          "url": "https://www.snapmaker.com/blog/3d-printing-tolerances"
+        },
+        {
+          "title": "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)",
+          "url": "https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit"
+        }
+      ],
+      "unreadable": null
+    },
+    {
+      "printer": "bambu-lab-p1s",
+      "material": "pa-cf",
+      "calibrated": false,
+      "press_mm": 0.1,
+      "sliding_mm": 0.25,
+      "loose_mm": 0.4,
+      "hole_shrink_mm": 0.186,
+      "sources": [
+        {
+          "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
+          "url": "https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage"
+        },
+        {
+          "title": "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+        },
+        {
+          "title": "Bambu Studio, filament defaults (fdm_filament_common.json): hole_coef_2, hole_coef_3, hole_limit_min, hole_limit_max",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/filament/fdm_filament_common.json"
+        },
+        {
+          "title": "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+        },
+        {
+          "title": "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)",
+          "url": "https://www.snapmaker.com/blog/3d-printing-tolerances"
+        },
+        {
+          "title": "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)",
+          "url": "https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit"
+        }
+      ],
+      "unreadable": null
+    },
+    {
+      "printer": "bambu-lab-p1s",
+      "material": "tpu",
+      "calibrated": false,
+      "press_mm": 0.1,
+      "sliding_mm": 0.25,
+      "loose_mm": 0.4,
+      "hole_shrink_mm": 0.186,
+      "sources": [
+        {
+          "title": "3D Prints Shrinkage (Bambu Lab Wiki): printers other than the H2D use the general compensation settings",
+          "url": "https://wiki.bambulab.com/en/knowledge-sharing/3d-prints-shrinkage"
+        },
+        {
+          "title": "Bambu Studio, auto circle compensation (LayerRegion.cpp): the hole offset per side from those values",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp"
+        },
+        {
+          "title": "Bambu Studio, filament defaults (fdm_filament_common.json): hole_coef_2, hole_coef_3, hole_limit_min, hole_limit_max",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/filament/fdm_filament_common.json"
+        },
+        {
+          "title": "Bambu Studio, process defaults (fdm_process_common.json): enable_circle_compensation 0, xy_hole_compensation 0",
+          "url": "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+        },
+        {
+          "title": "3D Printing Tolerances Explained: How to Design Parts That Actually Fit (Snapmaker)",
+          "url": "https://www.snapmaker.com/blog/3d-printing-tolerances"
+        },
+        {
+          "title": "FDM 3D Printing Tolerances & Clearances: How to Design Parts That Fit (Sovol)",
+          "url": "https://www.sovol3d.com/blogs/news/fdm-3d-printing-tolerances-clearances-how-to-design-parts-that-fit"
+        }
+      ],
+      "unreadable": null
+    }
+  ],
+  "coupon": {
+    "steps_mm": [
+      0.0,
+      0.05,
+      0.1,
+      0.15,
+      0.2,
+      0.25,
+      0.3,
+      0.4
+    ],
+    "peg_mm": 6.0
+  },
+  "error": null,
+  "library_error": null
+}

@@ -11,7 +11,7 @@
   import type { Actions } from '../lib/actions';
   import type { CouponReport, Failure, FitTableView, SavedCoupon, StepFit } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { failureMessage, t, type MessageKey } from '../lib/i18n/index.svelte';
+  import { failureMessage, locale, t, type MessageKey } from '../lib/i18n/index.svelte';
   import ActionButton from './ActionButton.svelte';
 
   const core = getContext<CoreState>('core');
@@ -61,7 +61,11 @@
   const resultTable = $derived(result !== null && !('code' in result) ? result : null);
   const refusal = $derived(result !== null && 'code' in result ? result : null);
 
+  /** Counts coupon saves, so a save from a wizard that was closed or started again is dropped. */
+  let couponAsk = 0;
+
   function start(): void {
+    couponAsk += 1;
     report = { peg: steps.map(() => null), steel: steps.map(() => null) };
     coupon = { saving: false, saved: null, failure: null };
     result = null;
@@ -71,8 +75,10 @@
   }
 
   async function saveCoupon(): Promise<void> {
+    const ask = ++couponAsk;
     coupon = { saving: true, saved: null, failure: null };
     const saved = await core.saveCoupon(t('calibration.dialogTitle'), t('calibration.dialogFilter'));
+    if (ask !== couponAsk || !wizard) return;
     coupon = {
       saving: false,
       saved: saved === false ? null : saved,
@@ -85,6 +91,8 @@
   let asked = 0;
   $effect(() => {
     if (!wizard || !complete) {
+      // An answer still on its way is for a report that no longer holds.
+      asked += 1;
       result = null;
       return;
     }
@@ -137,7 +145,7 @@
         title: () => 'calibration.saveTitle',
         params: () => ({ printer: printerName, material: materialName }),
         palette: false,
-        enabled: () => wizard && resultTable !== null && !saving,
+        enabled: () => wizard && complete && resultTable !== null && !saving,
         run: () => void save(),
       }),
       actions.register({
@@ -146,6 +154,7 @@
         palette: false,
         enabled: () => wizard && !saving,
         run: () => {
+          couponAsk += 1;
           wizard = false;
         },
       }),
@@ -153,10 +162,9 @@
     return () => removes.forEach((remove) => remove());
   });
 
-  /** A length in mm per side, as the table shows it: 0.10, 0.25, 0.186. */
-  function mm(value: number): string {
-    const three = value.toFixed(3);
-    return three.endsWith('0') ? value.toFixed(2) : three;
+  /** A length in mm per side, in the UI language: 0.10, 0.25, 0.186 (0,10 in German). */
+  function mm(value: number, digits = 3): string {
+    return new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: digits }).format(value);
   }
 
   /** A hole's label as the coupon prints it: its clearance in hundredths of a mm. */
@@ -284,11 +292,11 @@
           {#each steps as step, i (i)}
             <tr>
               <th scope="row" class="num">{label(step)}</th>
-              <td class="num muted">{t('calibration.perSide', { value: step.toFixed(2) })}</td>
+              <td class="num muted">{t('calibration.perSide', { value: mm(step, 2) })}</td>
               {#each ROWS as row (row.key)}
                 <td>
                   <select
-                    aria-label={t('calibration.cell', { thing: t(row.label, { peg }), step: step.toFixed(2) })}
+                    aria-label={t('calibration.cell', { thing: t(row.label, { peg }), step: mm(step, 2) })}
                     value={report[row.key][i] ?? ''}
                     onchange={(e) => {
                       const value = e.currentTarget.value;

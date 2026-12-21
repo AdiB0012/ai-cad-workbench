@@ -656,10 +656,13 @@ impl Workbench {
     pub fn set_library(&mut self, opened: Result<Library, Failure>) {
         self.materials.set_library(opened);
         // F-501: the same file keeps the calibrated fit tables.
-        let loaded = self
-            .materials
-            .library_for("fit calibrations")
-            .and_then(crate::calibration::load);
+        let loaded = match self.materials.shared_library() {
+            Ok(library) => crate::calibration::load(library),
+            Err(why) => Err(Failure::new(
+                "library",
+                format!("the saved fit calibrations cannot be read: {why}"),
+            )),
+        };
         let library_error = match loaded {
             Ok(calibrated) => {
                 self.calibrated = calibrated;
@@ -763,7 +766,13 @@ impl Workbench {
         report: &acw_rules::fit::CouponReport,
     ) -> Result<(), Failure> {
         let table = crate::calibration::preview(printer, material, report)?;
-        crate::calibration::keep(self.materials.library_for("fit calibrations")?, &table)?;
+        let library = self.materials.shared_library().map_err(|why| {
+            Failure::new(
+                "library_unavailable",
+                format!("the library database cannot keep fit calibrations: {why}"),
+            )
+        })?;
+        crate::calibration::keep(library, &table)?;
         self.calibrated
             .insert((printer.to_owned(), material.to_owned()), Ok(table));
         self.fits = crate::calibration::view(&self.calibrated, self.fits.library_error.clone());
