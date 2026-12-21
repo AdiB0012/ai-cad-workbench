@@ -26,8 +26,8 @@ pub struct Source {
 
 /// Check a file's sources against the groups that cite them:
 ///
-/// - every source has a title, an `https://` address and the day it was
-///   checked;
+/// - every source's key is lowercase words joined by hyphens, and every
+///   source has a title, an `https://` address and the day it was checked;
 /// - every group cites at least one source, each once, and every source
 ///   it cites is listed;
 /// - every listed source is cited by some group.
@@ -40,6 +40,11 @@ pub fn check_citations(
     citations: &[(String, &[String])],
 ) -> Result<(), String> {
     for (key, s) in sources {
+        if !is_word_list(key, '-') {
+            return Err(format!(
+                "source key {key:?} must be lowercase words joined by hyphens"
+            ));
+        }
         if s.title.trim().is_empty() {
             return Err(format!("source {key:?} has no title"));
         }
@@ -207,6 +212,16 @@ mod tests {
             s.get_mut("tds").unwrap().url = url.into();
             let err = check_citations(&s, &citations).unwrap_err();
             assert!(err.contains("https://"), "{url:?}: {err}");
+        }
+
+        for bad in ["", "TDS", "tds sheet", "tds_v3"] {
+            let mut s = sources();
+            let tds = s.remove("tds").unwrap();
+            s.insert(bad.into(), tds);
+            let cited = keys(&[bad, "guide"]);
+            let citations = [("density".to_string(), &cited[..])];
+            let err = check_citations(&s, &citations).unwrap_err();
+            assert!(err.contains("lowercase words"), "{bad:?}: {err}");
         }
 
         let mut s = sources();
