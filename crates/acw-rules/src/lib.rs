@@ -11,19 +11,28 @@
 //! - [`material`]: a material, how it is read and the rules it keeps.
 //! - [`builtin`]: the materials that ship with the app, one TOML file
 //!   each in `data/materials/`.
+//! - [`edit`]: what the user can change in a material, which values keep
+//!   their sources, and the ids of the materials the user adds.
+//! - [`catalog`]: the materials the user sees, built-in, edited and
+//!   added, from the rows of the library database.
 //! - [`fit`]: fit tables (F-501), with the default table every built-in
 //!   printer ships per built-in material, and the calibration that turns
 //!   a fit-test coupon report into a measured table.
 //!
 //! A project pins the material it builds with in `targets.lock`, values
-//! included (AD-13). Editing and adding materials in Settings, kept in the
-//! library database, follows as the second part of ACW-55.
+//! included (AD-13). The materials the user edits and adds live in the
+//! library database (`acw-store`), which keeps their TOML; this crate
+//! checks what it means.
 
+pub mod catalog;
+pub mod edit;
 pub mod error;
 pub mod fit;
 pub mod material;
 pub mod source;
 
+pub use catalog::{Entry, Origin, catalog};
+pub use edit::{HeatValues, ShrinkageValues, Values};
 pub use error::Error;
 pub use material::{Density, HeatLimit, Material, MinWall, Shrinkage, Strength};
 pub use source::Source;

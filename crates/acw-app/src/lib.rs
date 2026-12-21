@@ -13,6 +13,7 @@ pub mod coupon;
 mod error;
 pub mod geometry;
 pub mod keys;
+pub mod materials;
 pub mod mesh;
 pub mod models;
 pub mod preview;
@@ -165,6 +166,9 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::calibration_save_coupon,
             commands::calibration_preview,
             commands::calibration_save,
+            commands::materials_save,
+            commands::materials_add,
+            commands::materials_remove,
         ])
         .setup(move |app| {
             if let Some((clock, timeout)) = watchdog {
@@ -193,6 +197,9 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
                 }
             });
             networker.start_keys(app.handle(), keychain);
+            // F-502: the materials the user edited and added live in the
+            // library database, in the app-data folder.
+            networker.start_library(app.handle(), app.path().app_data_dir().ok());
             // Without the worker, parameters still change; parts do not
             // (F-104).
             match geometry::start(app.handle(), rebuilder.worker_halt()) {

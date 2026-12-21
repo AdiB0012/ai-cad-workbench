@@ -1,0 +1,606 @@
+<script lang="ts">
+  // Settings > Materials (F-502): the built-in materials, the user's edits
+  // of them and the materials the user added. Each group of values says
+  // where it comes from: the maker's datasheet, or the user. The window
+  // sends the values; the core decides which still cite a source and keeps
+  // the user's materials in the library database. A material the user adds
+  // starts as a copy of the one shown. Restoring the built-in values and
+  // deleting an added material ask first.
+  import { getContext } from 'svelte';
+  import type { Actions } from '../lib/actions';
+  import type { Failure, MaterialValues, MaterialView, Source } from '../lib/core';
+  import type { CoreState } from '../lib/core-state.svelte';
+  import { failureMessage, t, type MessageKey } from '../lib/i18n/index.svelte';
+  import ActionButton from './ActionButton.svelte';
+
+  const core = getContext<CoreState>('core');
+  const actions = getContext<Actions>('actions');
+
+  /** The fields of the form, one per value the user can set. */
+  type Field =
+    | 'name'
+    | 'based_on'
+    | 'density'
+    | 'tensile_xy'
+    | 'tensile_z'
+    | 'strength_condition'
+    | 'hdt'
+    | 'load'
+    | 'heat_condition'
+    | 'shrink_min'
+    | 'shrink_max'
+    | 'perimeters';
+
+  /** The loads of ISO 75 a heat limit is measured under, in MPa. */
+  const LOADS = ['0.45', '1.8'] as const;
+  const LOAD_LABELS: Record<(typeof LOADS)[number], MessageKey> = {
+    '0.45': 'materials.load.b',
+    '1.8': 'materials.load.a',
+  };
+  const ORIGINS: Record<MaterialView['origin'], MessageKey> = {
+    built_in: 'materials.origin.builtIn',
+    edited: 'materials.origin.edited',
+    added: 'materials.origin.added',
+  };
+
+  /** The material the user picked; the first one until then. */
+  let picked = $state<string | null>(null);
+  const shown = $derived(
+    core.materials.materials.find((m) => m.id === picked) ?? core.materials.materials[0] ?? null,
+  );
+  /** What the user typed into each field, until it is saved. */
+  let typed = $state<Partial<Record<Field, string>>>({});
+  /** Whether the user marked the heat limit and the shrinkage as known, until it is saved. */
+  let heatKnown = $state<boolean | undefined>(undefined);
+  let shrinkKnown = $state<boolean | undefined>(undefined);
+  let busy = $state(false);
+  /** Why the core refused the last command, until the next one works. */
+  let refused = $state<Failure | null>(null);
+  /** The step that waits for the user's OK: restoring the built-in values, or deleting. */
+  let asking = $state<'restore' | 'delete' | null>(null);
+
+  function pick(id: string): void {
+    if (id === shown?.id) return;
+    picked = id;
+    typed = {};
+    heatKnown = undefined;
+    shrinkKnown = undefined;
+    refused = null;
+    asking = null;
+  }
+
+  /** The text a field holds: what the user typed, else the core's value. */
+  function text(field: Field): string {
+    const typedText = typed[field];
+    if (typedText !== undefined) return typedText;
+    const v = shown?.values;
+    if (!v) return '';
+    switch (field) {
+      case 'name':
+        return v.name;
+      case 'based_on':
+        return v.based_on;
+      case 'density':
+        return String(v.density_g_per_cm3);
+      case 'tensile_xy':
+        return String(v.tensile_xy_mpa);
+      case 'tensile_z':
+        return String(v.tensile_z_mpa);
+      case 'strength_condition':
+        return v.strength_condition;
+      case 'hdt':
+        return v.heat_limit ? String(v.heat_limit.hdt_c) : '';
+      case 'load':
+        return v.heat_limit ? String(v.heat_limit.load_mpa) : LOADS[0];
+      case 'heat_condition':
+        return v.heat_limit?.condition ?? '';
+      case 'shrink_min':
+        return v.shrinkage ? String(v.shrinkage.min_pct) : '';
+      case 'shrink_max':
+        return v.shrinkage ? String(v.shrinkage.max_pct) : '';
+      case 'perimeters':
+        return String(v.min_wall_perimeters);
+    }
+  }
+
+  const hasHeat = $derived(heatKnown ?? shown?.values?.heat_limit != null);
+  const hasShrink = $derived(shrinkKnown ?? shown?.values?.shrinkage != null);
+
+  /** The number a field holds, or `null` while it holds none. A comma counts as the decimal point. */
+  function numberIn(field: Field): number | null {
+    const raw = text(field).trim().replace(',', '.');
+    const value = Number(raw);
+    return raw === '' || !Number.isFinite(value) ? null : value;
+  }
+
+  /** The fields that hold no number the core can read, as they show now. */
+  const unreadable = $derived.by(() => {
+    const fields: Field[] = ['density', 'tensile_xy', 'tensile_z', 'perimeters'];
+    if (hasHeat) fields.push('hdt');
+    if (hasShrink) fields.push('shrink_min', 'shrink_max');
+    return fields.filter((f) => numberIn(f) === null);
+  });
+  const notWhole = $derived.by(() => {
+    const value = numberIn('perimeters');
+    return value !== null && !Number.isInteger(value);
+  });
+
+  /** The values the form holds, or `null` while a field holds no number. The core checks the rules. */
+  function draft(): MaterialValues | null {
+    if (unreadable.length > 0 || notWhole) return null;
+    const n = (field: Field) => numberIn(field) ?? 0;
+    return {
+      name: text('name'),
+      based_on: text('based_on'),
+      density_g_per_cm3: n('density'),
+      tensile_xy_mpa: n('tensile_xy'),
+      tensile_z_mpa: n('tensile_z'),
+      strength_condition: text('strength_condition'),
+      heat_limit: hasHeat ? { hdt_c: n('hdt'), load_mpa: Number(text('load')), condition: text('heat_condition') } : null,
+      shrinkage: hasShrink ? { min_pct: n('shrink_min'), max_pct: n('shrink_max') } : null,
+      min_wall_perimeters: n('perimeters'),
+    };
+  }
+
+  const changed = $derived.by(() => {
+    const next = draft();
+    return next !== null && shown?.values != null && JSON.stringify(next) !== JSON.stringify(shown.values);
+  });
+  const editable = $derived(core.materials.editable && !busy);
+
+  async function save(): Promise<void> {
+    const values = draft();
+    if (!shown || !values) return;
+    busy = true;
+    try {
+      if (await core.saveMaterial(shown.id, values)) {
+        typed = {};
+        heatKnown = undefined;
+        shrinkKnown = undefined;
+        refused = null;
+      } else {
+        refused = core.failure;
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function addCopy(): Promise<void> {
+    const from = shown;
+    if (!from?.values) return;
+    busy = true;
+    try {
+      const id = await core.addMaterial(from.id, t('materials.copyName', { name: from.values.name }));
+      if (id) {
+        pick(id);
+      } else {
+        refused = core.failure;
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function remove(): Promise<void> {
+    const id = shown?.id;
+    if (!id) return;
+    busy = true;
+    try {
+      const wasAdded = shown?.origin === 'added';
+      if (await core.removeMaterial(id)) {
+        asking = null;
+        typed = {};
+        heatKnown = undefined;
+        shrinkKnown = undefined;
+        refused = null;
+        if (wasAdded) picked = null;
+      } else {
+        refused = core.failure;
+        asking = null;
+      }
+    } finally {
+      busy = false;
+    }
+  }
+
+  const named = () => ({ name: shown?.values?.name ?? shown?.id ?? '' });
+
+  // Every button is a registered action (NF-20). They need the form, so
+  // they live here, as the other settings' do.
+  $effect.pre(() => {
+    const removes = [
+      actions.register({
+        id: 'materials.save',
+        label: () => 'materials.save',
+        title: () => 'materials.saveTitle',
+        params: named,
+        palette: false,
+        enabled: () => editable && changed,
+        run: () => void save(),
+      }),
+      actions.register({
+        id: 'materials.copy',
+        label: () => 'materials.copy',
+        title: () => 'materials.copyTitle',
+        params: named,
+        palette: false,
+        enabled: () => editable && shown?.values != null,
+        run: () => void addCopy(),
+      }),
+      actions.register({
+        id: 'materials.restore',
+        label: () => 'materials.restore',
+        title: () => 'materials.restoreTitle',
+        params: named,
+        palette: false,
+        enabled: () => editable && shown?.origin === 'edited' && asking === null,
+        run: () => (asking = 'restore'),
+      }),
+      actions.register({
+        id: 'materials.delete',
+        label: () => 'materials.delete',
+        title: () => 'materials.deleteTitle',
+        params: named,
+        palette: false,
+        enabled: () => editable && shown?.origin === 'added' && asking === null,
+        run: () => (asking = 'delete'),
+      }),
+      actions.register({
+        id: 'materials.confirm',
+        label: () => (asking === 'delete' ? 'materials.delete' : 'materials.restore'),
+        title: () => (asking === 'delete' ? 'materials.deleteTitle' : 'materials.restoreTitle'),
+        params: named,
+        palette: false,
+        enabled: () => editable && asking !== null,
+        run: () => void remove(),
+      }),
+      actions.register({
+        id: 'materials.cancel',
+        label: () => 'materials.cancel',
+        palette: false,
+        enabled: () => asking !== null,
+        run: () => (asking = null),
+      }),
+    ];
+    return () => removes.forEach((r) => r());
+  });
+
+  // One action per material, to show it.
+  $effect.pre(() => {
+    const removes = core.materials.materials.map((m) =>
+      actions.register({
+        id: `materials.pick.${m.id}`,
+        label: () => 'materials.pick',
+        title: () => 'materials.pickTitle',
+        params: () => ({ name: m.values?.name ?? m.id }),
+        palette: false,
+        pressed: () => shown?.id === m.id,
+        run: () => pick(m.id),
+      }),
+    );
+    return () => removes.forEach((r) => r());
+  });
+
+  function onKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      actions.run('materials.save');
+    }
+  }
+
+  function setField(field: Field, value: unknown): void {
+    typed[field] = String(value ?? '');
+  }
+
+  /** The line under a group: where its values come from. */
+  function sourceLines(sources: Source[]): string[] {
+    return sources.map((s) => t('materials.source', { title: s.title, url: s.url, checked: s.checked }));
+  }
+</script>
+
+{#snippet origin(group: Source[])}
+  {#if group.length === 0}
+    <p class="source user">{t('materials.entered')}</p>
+  {:else}
+    {#each sourceLines(group) as line, i (i)}
+      <p class="source">{line}</p>
+    {/each}
+  {/if}
+{/snippet}
+
+{#snippet numberField(field: Field, label: MessageKey, unit: MessageKey)}
+  <div class="field">
+    <label for={`material-${field}`}>{t(label)}</label>
+    <input
+      id={`material-${field}`}
+      type="text"
+      inputmode="decimal"
+      autocomplete="off"
+      spellcheck="false"
+      class:bad={unreadable.includes(field)}
+      disabled={!core.materials.editable}
+      bind:value={() => text(field), (value) => setField(field, value)}
+      onkeydown={onKeydown}
+    />
+    <span class="unit">{t(unit)}</span>
+  </div>
+{/snippet}
+
+{#snippet textField(field: Field, label: MessageKey)}
+  <div class="field">
+    <label for={`material-${field}`}>{t(label)}</label>
+    <input
+      id={`material-${field}`}
+      type="text"
+      autocomplete="off"
+      disabled={!core.materials.editable}
+      bind:value={() => text(field), (value) => setField(field, value)}
+      onkeydown={onKeydown}
+    />
+  </div>
+{/snippet}
+
+<p class="note">{t('materials.about')}</p>
+{#if core.materials.error}
+  <p class="bad" role="alert">
+    {failureMessage(core.materials.error.code)}
+    {t('materials.libraryError', { detail: core.materials.error.detail })}
+  </p>
+{:else if !core.materials.editable}
+  <p class="note">{t('materials.opening')}</p>
+{/if}
+<div class="materials">
+  <ul class="list" aria-label={t('materials.list')}>
+    {#each core.materials.materials as m (m.id)}
+      <li>
+        <ActionButton id={`materials.pick.${m.id}`} variant="text" />
+        {#if m.origin !== 'built_in'}<span class="badge">{t(ORIGINS[m.origin])}</span>{/if}
+      </li>
+    {/each}
+  </ul>
+  {#if shown}
+    <div class="form" role="group" aria-labelledby="material-title">
+      <div class="head">
+        <h4 id="material-title">{shown.values?.name ?? shown.id}</h4>
+        <span class="badge">{t(ORIGINS[shown.origin])}</span>
+      </div>
+      {#if shown.error || !shown.values || !shown.sources}
+        <p class="bad" role="alert">{t('materials.unreadable', { detail: shown.error ?? '' })}</p>
+      {:else}
+        {@render textField('name', 'materials.name')}
+        {@render textField('based_on', 'materials.basedOn')}
+        <p class="note">{t('materials.basedOnNote')}</p>
+
+        <h5>{t('materials.density')}</h5>
+        {@render numberField('density', 'materials.value', 'materials.unit.density')}
+        {@render origin(shown.sources.density)}
+
+        <h5>{t('materials.strength')}</h5>
+        {@render numberField('tensile_xy', 'materials.tensileXy', 'materials.unit.mpa')}
+        {@render numberField('tensile_z', 'materials.tensileZ', 'materials.unit.mpa')}
+        {@render textField('strength_condition', 'materials.condition')}
+        {@render origin(shown.sources.strength)}
+
+        <h5>{t('materials.heatLimit')}</h5>
+        <label class="known">
+          <input
+            type="checkbox"
+            checked={hasHeat}
+            disabled={!core.materials.editable}
+            onchange={(event) => (heatKnown = event.currentTarget.checked)}
+          />
+          {t('materials.heatKnown')}
+        </label>
+        {#if hasHeat}
+          {@render numberField('hdt', 'materials.hdt', 'materials.unit.celsius')}
+          <div class="field">
+            <label for="material-load">{t('materials.load')}</label>
+            <select
+              id="material-load"
+              disabled={!core.materials.editable}
+              bind:value={() => text('load'), (value) => setField('load', value)}
+            >
+              {#each LOADS as load (load)}<option value={load}>{t(LOAD_LABELS[load])}</option>{/each}
+            </select>
+          </div>
+          {@render textField('heat_condition', 'materials.condition')}
+          {@render origin(shown.sources.heat_limit)}
+        {:else}
+          <p class="note">{t('materials.notKnown')}</p>
+        {/if}
+
+        <h5>{t('materials.shrinkage')}</h5>
+        <label class="known">
+          <input
+            type="checkbox"
+            checked={hasShrink}
+            disabled={!core.materials.editable}
+            onchange={(event) => (shrinkKnown = event.currentTarget.checked)}
+          />
+          {t('materials.shrinkKnown')}
+        </label>
+        {#if hasShrink}
+          {@render numberField('shrink_min', 'materials.shrinkMin', 'materials.unit.percent')}
+          {@render numberField('shrink_max', 'materials.shrinkMax', 'materials.unit.percent')}
+          {@render origin(shown.sources.shrinkage)}
+        {:else}
+          <p class="note">{t('materials.notKnown')}</p>
+        {/if}
+
+        <h5>{t('materials.minWall')}</h5>
+        {@render numberField('perimeters', 'materials.perimeters', 'materials.unit.perimeters')}
+        {@render origin(shown.sources.min_wall)}
+
+        {#if unreadable.length > 0}
+          <p class="bad" role="alert">{t('materials.notANumber')}</p>
+        {:else if notWhole}
+          <p class="bad" role="alert">{t('materials.whole')}</p>
+        {/if}
+      {/if}
+      {#if refused}
+        <p class="bad" role="alert">{failureMessage(refused.code)} {refused.detail}</p>
+      {/if}
+      {#if asking}
+        <div class="ask" role="group" aria-labelledby="material-ask">
+          <p id="material-ask">
+            {t(asking === 'delete' ? 'materials.askDelete' : 'materials.askRestore', named())}
+          </p>
+          <ActionButton id="materials.confirm" variant="text" />
+          <ActionButton id="materials.cancel" variant="text" />
+        </div>
+      {/if}
+      <div class="buttons">
+        {#if shown.origin === 'edited'}<ActionButton id="materials.restore" variant="text" />{/if}
+        {#if shown.origin === 'added'}<ActionButton id="materials.delete" variant="text" />{/if}
+        <span class="spacer"></span>
+        <ActionButton id="materials.copy" variant="text" />
+        <ActionButton id="materials.save" variant="text" />
+      </div>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .note {
+    margin: 0 0 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .bad {
+    color: var(--bad);
+  }
+  p.bad {
+    margin: 0 0 8px;
+  }
+  .materials {
+    display: flex;
+    gap: 16px;
+    align-items: flex-start;
+  }
+  .list {
+    width: 120px;
+    flex: none;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .list li {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .list :global(.tb) {
+    flex: 1;
+    justify-content: flex-start;
+    text-align: left;
+    color: var(--muted);
+  }
+  .list :global(.tb[aria-pressed='true']) {
+    color: var(--text);
+    background: var(--sunken);
+  }
+  .form {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  h4 {
+    margin: 0;
+    font-size: 13px;
+  }
+  h5 {
+    margin: 8px 0 0;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .badge {
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    color: var(--accent);
+    background: var(--accent-soft);
+    white-space: nowrap;
+  }
+  .field {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .field > label {
+    width: 120px;
+    flex: none;
+    color: var(--muted);
+  }
+  .field input,
+  .field select {
+    flex: 1;
+    min-width: 0;
+  }
+  .field input[inputmode='decimal'] {
+    flex: 0 1 120px;
+    font-variant-numeric: tabular-nums;
+  }
+  .field input.bad {
+    outline: 1px solid var(--bad);
+  }
+  .unit {
+    color: var(--muted);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+  .known {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .source {
+    margin: 0;
+    font-size: 11px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .source.user {
+    color: var(--warn);
+  }
+  .ask {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--sunken);
+  }
+  .ask p {
+    flex: 1;
+    margin: 0;
+  }
+  .buttons {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .buttons :global(.tb),
+  .ask :global(.tb) {
+    white-space: nowrap;
+  }
+  .spacer {
+    flex: 1;
+  }
+</style>

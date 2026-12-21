@@ -150,6 +150,8 @@ export interface Slices {
   preview: PreviewView | null;
   /** Each printer and material's fit table, and the calibration coupon (F-501). */
   fits: FitsView;
+  /** The built-in materials, the user's edits and the materials the user added (F-502). */
+  materials: MaterialsView;
 }
 
 /** What a change does to an item (F-205). */
@@ -308,6 +310,71 @@ export interface KeysView {
   providers: KeyView[];
   /** Why the keychain did not answer the last time it was asked, until it does. */
   error: Failure | null;
+}
+
+/** Where a material comes from (F-502): built in, a built-in material the user edited, or one the user added. */
+export type MaterialOrigin = 'built_in' | 'edited' | 'added';
+
+/** Every value of a material the user can set, without its sources (F-502). Units are in the names. */
+export interface MaterialValues {
+  name: string;
+  /** The filament whose values the material carries. */
+  based_on: string;
+  density_g_per_cm3: number;
+  /** Tensile strength of printed test bars along the layers. */
+  tensile_xy_mpa: number;
+  /** Tensile strength across the layers, where printed parts are weakest. */
+  tensile_z_mpa: number;
+  /** How the strength's test bars were treated. */
+  strength_condition: string;
+  /** The heat deflection temperature under a load of ISO 75; `null` while not known. */
+  heat_limit: { hdt_c: number; load_mpa: number; condition: string } | null;
+  /** How much a part shrinks, in percent of its length; `null` while not known. */
+  shrinkage: { min_pct: number; max_pct: number } | null;
+  min_wall_perimeters: number;
+}
+
+/** Where values were published. */
+export interface Source {
+  title: string;
+  url: string;
+  /** The day the values were last compared with it, `YYYY-MM-DD`. */
+  checked: string;
+}
+
+/** The sources of each group of a material's values; an empty list means the user entered them. */
+export interface GroupSources {
+  density: Source[];
+  strength: Source[];
+  heat_limit: Source[];
+  shrinkage: Source[];
+  min_wall: Source[];
+}
+
+/** One material (F-502). */
+export interface MaterialView {
+  id: string;
+  origin: MaterialOrigin;
+  /** `null` when the library's row cannot be read. */
+  values: MaterialValues | null;
+  sources: GroupSources | null;
+  /** Why the library's row cannot be read. */
+  error: string | null;
+}
+
+/** The materials slice (F-502). */
+export interface MaterialsView {
+  /** The built-in materials in the order of F-502, then the user's, by name. */
+  materials: MaterialView[];
+  /** Whether the library database is open, so edits can be kept. */
+  editable: boolean;
+  /** Why the library database could not be opened or read, until it can. */
+  error: Failure | null;
+}
+
+/** What `materials_add` answers: the new material's id and the revision that shows it. */
+export interface MaterialAdded extends Applied {
+  id: string;
 }
 
 /**
@@ -780,6 +847,12 @@ export interface Commands {
   calibration_preview: { args: { printer: string; material: string; report: CouponReport }; result: FitTableView };
   /** Calibrates a printer and material from a coupon report; the fits slice shows the table (F-501). */
   calibration_save: { args: { printer: string; material: string; report: CouponReport }; result: Applied };
+  /** Saves the user's values for a material; the core decides which values still cite a source (F-502). */
+  materials_save: { args: { id: string; values: MaterialValues }; result: Applied };
+  /** Adds a copy of the material `from` under `name` (F-502). */
+  materials_add: { args: { from: string; name: string }; result: MaterialAdded };
+  /** Removes the user's edit of a built-in material, or a material the user added (F-502). */
+  materials_remove: { args: { id: string }; result: Applied };
 }
 
 /** The commands that change what the window shows; each answers with {@link Applied}. */
@@ -810,7 +883,10 @@ export type ChangeCommand =
   | 'model_set_capability'
   | 'keys_save'
   | 'keys_remove'
-  | 'calibration_save';
+  | 'calibration_save'
+  | 'materials_save'
+  | 'materials_add'
+  | 'materials_remove';
 
 export type CommandName = keyof Commands;
 

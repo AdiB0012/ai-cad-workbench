@@ -21,6 +21,8 @@ import type {
   PrivacyView,
   KeysView,
   Limits,
+  MaterialsView,
+  MaterialValues,
   ModelProvider,
   ModelsView,
   PartView,
@@ -90,6 +92,8 @@ export class CoreState {
   privacy = $state<PrivacyView>({ local_only: false, connections: [], dropped: 0, settings_error: null });
   /** Which providers have an API key in the OS keychain (F-306): the core's keys slice. */
   keys = $state<KeysView>({ providers: [], error: null });
+  /** The built-in materials, the user's edits and added materials (F-502): the core's materials slice. */
+  materials = $state<MaterialsView>({ materials: [], editable: false, error: null });
   /** The adapter the assistant uses and what each one reaches (F-300, F-313): the core's models slice. */
   models = $state<ModelsView>({
     provider: null,
@@ -254,6 +258,7 @@ export class CoreState {
     if (set.chat !== undefined) this.chat = set.chat;
     if (set.privacy !== undefined) this.privacy = set.privacy;
     if (set.keys !== undefined) this.keys = set.keys;
+    if (set.materials !== undefined) this.materials = set.materials;
     if (set.models !== undefined) this.models = set.models;
     if (set.preview !== undefined) this.pendingChange = set.preview;
     if (set.fits !== undefined) this.fits = set.fits;
@@ -296,16 +301,24 @@ export class CoreState {
     command: C,
     args?: Commands[C]['args'] | (() => Commands[C]['args']),
   ): Promise<boolean> {
+    return this.change(command, args).then((answer) => answer !== null);
+  }
+
+  /** As {@link run}, and resolves to the core's answer, or `null` when the command failed. */
+  change<C extends ChangeCommand>(
+    command: C,
+    args?: Commands[C]['args'] | (() => Commands[C]['args']),
+  ): Promise<Commands[C]['result'] | null> {
     this.pending += 1;
     const sent = this.queue.then(async () => {
       try {
-        const applied = await this.core.invoke(command, typeof args === 'function' ? args() : args);
+        const answer = await this.core.invoke(command, typeof args === 'function' ? args() : args);
         this.failure = null;
-        await this.caughtUp(applied.revision);
-        return true;
+        await this.caughtUp(answer.revision);
+        return answer;
       } catch (err) {
         this.failed(err);
-        return false;
+        return null;
       } finally {
         this.pending -= 1;
       }
@@ -544,6 +557,21 @@ export class CoreState {
   /** Removes a provider's API key from the OS keychain (F-306). */
   removeKey(provider: string): Promise<boolean> {
     return this.run('keys_remove', { provider });
+  }
+
+  /** Saves the user's values for a material in the library (F-502). The core decides which values cite a source. */
+  saveMaterial(id: string, values: MaterialValues): Promise<boolean> {
+    return this.run('materials_save', { id, values });
+  }
+
+  /** Adds a copy of the material `from` under `name` (F-502). Resolves to the new material's id, or `null`. */
+  async addMaterial(from: string, name: string): Promise<string | null> {
+    return (await this.change('materials_add', { from, name }))?.id ?? null;
+  }
+
+  /** Removes the user's edit of a built-in material, or a material the user added (F-502). */
+  removeMaterial(id: string): Promise<boolean> {
+    return this.run('materials_remove', { id });
   }
 
   /**

@@ -16,10 +16,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use acw_store::{Opened, Opening, Project, Recovery, Session};
+use acw_rules::Values;
+use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 
 use crate::chat::{ChatView, to_agent};
 use crate::keys::{KeyStatus, KeysView};
+use crate::materials::{Materials, MaterialsView};
 use crate::models::ModelsView;
 use crate::preview::{Measured, PreviewView};
 use crate::privacy::PrivacyView;
@@ -71,6 +73,9 @@ pub struct Slices {
     /// The fit table of each printer and material, default or calibrated,
     /// and the coupon the calibration wizard prints (F-501).
     pub fits: crate::calibration::FitsView,
+    /// The built-in materials, the user's edits and the materials the
+    /// user added (F-502).
+    pub materials: MaterialsView,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -423,6 +428,7 @@ impl From<acw_store::Error> for Failure {
             E::NotEmpty { .. } => "not_empty",
             E::UnsupportedVersion { .. } => "unsupported_version",
             E::Locked { .. } => "locked",
+            E::Database { .. } => "library",
         };
         Self::new(code, err.to_string())
     }
@@ -530,6 +536,9 @@ pub struct Workbench {
     /// The fits slice, made again only when a calibration changes: it
     /// reads the built-in data.
     fits: crate::calibration::FitsView,
+    /// The materials, and the library database that keeps the user's
+    /// (F-502).
+    materials: Materials,
 }
 
 /// How many servers' answers the models slice keeps.
@@ -605,6 +614,7 @@ impl Workbench {
             detected: Vec::new(),
             calibrated: crate::calibration::Calibrated::new(),
             fits: crate::calibration::view(&crate::calibration::Calibrated::new()),
+            materials: Materials::new(),
         }
     }
 
@@ -639,6 +649,30 @@ impl Workbench {
         self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
         self.chat.set_limits(limits.into());
         saved
+    }
+
+    /// Takes in the library database the app opened at start, or why it
+    /// could not (F-502).
+    pub fn set_library(&mut self, opened: Result<Library, Failure>) {
+        self.materials.set_library(opened);
+    }
+
+    /// Saves the user's values for the material `id` in the library
+    /// (F-502). The rules engine decides which values still cite a source.
+    pub fn material_save(&mut self, id: &str, values: Values) -> Result<(), Failure> {
+        self.materials.save(id, values)
+    }
+
+    /// Adds a copy of the material `from` under `name`, and answers its id
+    /// (F-502).
+    pub fn material_add(&mut self, from: &str, name: &str) -> Result<String, Failure> {
+        self.materials.add(from, name)
+    }
+
+    /// Removes the user's edit of a built-in material, or a material the
+    /// user added (F-502).
+    pub fn material_remove(&mut self, id: &str) -> Result<(), Failure> {
+        self.materials.remove(id)
     }
 
     /// What stops the geometry worker's calls of a stopped turn; the
@@ -1655,6 +1689,7 @@ impl Workbench {
             self.settings_error.as_deref(),
         );
         slices.keys = crate::keys::view(&self.keys);
+        slices.materials = self.materials.view();
         slices.models = crate::models::view(
             &self.settings.models,
             self.model_error.as_ref(),
@@ -1720,6 +1755,7 @@ impl Workbench {
                     privacy: PrivacyView::default(),
                     keys: KeysView::default(),
                     models: ModelsView::default(),
+                    materials: MaterialsView::default(),
                     preview: self.pending(open),
                     fits: crate::calibration::FitsView::default(),
                 }

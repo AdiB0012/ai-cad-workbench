@@ -43,6 +43,7 @@ import type {
 import { mockMeasure, mockSelect, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 import { mockCalibrate, mockFits } from './mock-fits';
+import { MockMaterials } from './mock-materials';
 import { mockPreview } from './mock-preview';
 import {
   CAPABILITY_NAMES,
@@ -284,6 +285,8 @@ export interface MockCore extends Core {
   failKeychain(failure: Failure | null): void;
   /** Makes every save of the app's settings file fail with `failure`, or work again with `null`. */
   failSettings(failure: Failure | null): void;
+  /** Closes the library database with `failure`, as when its file does not open, or opens it with `null` (F-502). */
+  closeLibrary(failure: Failure | null): void;
   /** Puts Claude Code on this computer or takes it away, signed in or not; the next check finds it so (F-313). */
   setClaudeCode(found: boolean, signedIn: boolean | null): void;
   /** The models the local server offers; `null` when nobody answers there. */
@@ -542,6 +545,8 @@ function emptySlices(): Slices {
     models: defaultModels(),
     preview: null,
     fits: mockFits(new Map()),
+    // As in the core: the built-in materials, until the library opens.
+    materials: { ...new MockMaterials().view(), editable: false },
   };
 }
 
@@ -678,6 +683,8 @@ export function createMockCore(
     error: null,
   };
   let keychainFailure: Failure | null = null;
+  /** The materials and the library that keeps the user's (F-502). Like the keys, they belong to the app. */
+  const materials = new MockMaterials();
   /** The models slice. Like the core's settings, it belongs to the app, not to a project. */
   let models: ModelsView = defaultModels();
   /** The Claude Code on this mocked computer, and whether it is signed in. */
@@ -1024,6 +1031,7 @@ export function createMockCore(
     state.chat = { ...state.chat, model, limits: { ...limits }, priced, abilities: abilitiesNow() };
     state.privacy = structuredClone(privacy);
     state.keys = structuredClone(keys);
+    state.materials = materials.view();
     models = withCapabilities(models);
     state.models = structuredClone(models);
     state.fits = mockFits(calibrated);
@@ -1073,6 +1081,7 @@ export function createMockCore(
       models: structuredClone(models),
       preview: null,
       fits: mockFits(calibrated),
+      materials: materials.view(),
     };
   }
 
@@ -1445,6 +1454,20 @@ export function createMockCore(
       calibrated.set(`${printer} ${material}`, table);
       return applied();
     },
+    materials_save: ({ id, values }) => {
+      const failure = materials.save(id, values);
+      return failure ? Promise.reject(failure) : applied();
+    },
+    materials_add: async ({ from, name }) => {
+      const id = materials.add(from, name);
+      if (typeof id !== 'string') return Promise.reject(id);
+      const { revision } = await applied();
+      return { id, revision };
+    },
+    materials_remove: ({ id }) => {
+      const failure = materials.remove(id);
+      return failure ? Promise.reject(failure) : applied();
+    },
     model_set: ({ provider, model: name, base_url }) => {
       if (provider !== 'anthropic' && provider !== 'claude_code' && provider !== 'openai_compatible') {
         return fail('model_invalid', `"${String(provider)}" is not a provider the app has an adapter for`);
@@ -1678,6 +1701,10 @@ export function createMockCore(
     },
     failSettings(failure) {
       settingsFailure = failure;
+    },
+    closeLibrary(failure) {
+      materials.close(failure);
+      publish();
     },
     setClaudeCode(found, signedIn) {
       claudeCode = { found, signedIn };

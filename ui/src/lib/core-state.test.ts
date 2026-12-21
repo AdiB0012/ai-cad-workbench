@@ -18,6 +18,7 @@ const EMPTY: Slices = {
   models: defaultModels(),
   preview: null,
   fits: mockFits(new Map()),
+  materials: { materials: [], editable: false, error: null },
 };
 
 function project(name: string, revision = 0): Slices['project'] {
@@ -313,5 +314,39 @@ describe('core state', () => {
     expect(await state.setCapability('openai_compatible', 'context_tokens', Number.NaN)).toBe(false);
     expect(state.failure).toEqual({ code: 'model_invalid', detail: '"context_tokens" is a number of tokens, 1 or more' });
     expect(asked).toEqual(['project_snapshot']);
+  });
+
+  it('adds a material and answers its id once the window shows it (F-502)', async () => {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    await state.start();
+    // The library opens: its patch brings the materials.
+    core.closeLibrary(null);
+    await expect.poll(() => state.materials.editable).toBe(true);
+    expect(state.materials.materials.map((m) => m.id)).toEqual(['pla', 'petg', 'asa', 'abs', 'pa', 'pa-cf', 'tpu']);
+    const id = await state.addMaterial('pla', 'PLA (copy)');
+    expect(id).toBe('user-pla-copy');
+    expect(state.materials.materials.at(-1)).toMatchObject({ id, origin: 'added', values: { name: 'PLA (copy)' } });
+    // A refusal answers null and shows the core's reason.
+    expect(await state.addMaterial('nylon', 'x')).toBeNull();
+    expect(state.failure?.code).toBe('material_unknown');
+    expect(await state.removeMaterial(id!)).toBe(true);
+    expect(state.materials.materials).toHaveLength(7);
+  });
+
+  it('keeps the source of a value only while it is the published one (F-502)', async () => {
+    const core = createMockCore();
+    const state = new CoreState(core);
+    await state.start();
+    core.closeLibrary(null);
+    await expect.poll(() => state.materials.editable).toBe(true);
+    const pla = state.materials.materials[0]!;
+    const values = { ...pla.values!, density_g_per_cm3: 1.3 };
+    expect(await state.saveMaterial('pla', values)).toBe(true);
+    expect(state.materials.materials[0]).toMatchObject({ origin: 'edited', sources: { density: [] } });
+    expect(state.materials.materials[0]!.sources!.strength).toEqual(pla.sources!.strength);
+    // The published value again: its source is back, and the edit is gone.
+    expect(await state.saveMaterial('pla', pla.values!)).toBe(true);
+    expect(state.materials.materials[0]).toEqual(pla);
   });
 });
