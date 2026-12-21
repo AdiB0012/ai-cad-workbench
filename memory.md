@@ -23,7 +23,6 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 
 | Decision | Ticket | Goes into |
 | --- | --- | --- |
-| Data for fits, materials and printers may come from vendor sites (Bambu Lab, filament datasheets). Every value cites its source | ACW-55, ACW-54 | The data files' source fields |
 | Windows is checked first. The Linux checks of ACW-30 (the viewport and NF-01) and ACW-45 (AC-06) wait until the owner has a Linux machine | ACW-30, ACW-45 | Spec section 9, the release gates for Windows and Linux |
 
 ## Waiting on the owner
