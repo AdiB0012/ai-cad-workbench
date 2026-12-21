@@ -27,6 +27,11 @@
 //! water, nylon above all, is weaker. A check that needs a value the
 //! material lacks says the value is not known; it never takes zero or a
 //! default in its place.
+//!
+//! The user can edit a material and add their own (F-502); the library
+//! database keeps them ([`crate::edit`]). A group of values the user
+//! entered cites no source: [`Material::parse_edited`] and
+//! [`Material::validate_edited`] allow that, and keep every other rule.
 
 use std::collections::BTreeMap;
 
@@ -138,6 +143,25 @@ impl Material {
         Ok(material)
     }
 
+    /// Read a material the user edited or added, as the library database
+    /// keeps it, and check it with [`Material::validate_edited`].
+    pub fn parse_edited(label: &str, text: &str) -> Result<Self, Error> {
+        let material: Self = toml::from_str(text).map_err(|e| Error::MaterialParse {
+            material: label.to_string(),
+            message: e.message().to_string(),
+        })?;
+        material.validate_edited()?;
+        Ok(material)
+    }
+
+    /// The material as TOML, in the layout of a built-in material's file.
+    pub fn to_toml(&self) -> Result<String, Error> {
+        toml::to_string_pretty(self).map_err(|e| Error::Material {
+            material: self.id.clone(),
+            message: format!("does not write as TOML: {e}"),
+        })
+    }
+
     /// Check the rules a material's values must keep:
     ///
     /// - the id is lowercase words joined by hyphens, and the name and the
@@ -153,6 +177,18 @@ impl Material {
     /// - every group of values cites at least one source, every cited
     ///   source is listed, and every listed source is cited.
     pub fn validate(&self) -> Result<(), Error> {
+        self.check(Cites::Every)
+    }
+
+    /// Check a material the user edited or added: the rules of
+    /// [`Material::validate`], except that a group of values may cite no
+    /// source, since the user entered it. A group that cites sources
+    /// still cites listed ones, and every listed source is still cited.
+    pub fn validate_edited(&self) -> Result<(), Error> {
+        self.check(Cites::WhereGiven)
+    }
+
+    fn check(&self, cites: Cites) -> Result<(), Error> {
         let invalid = |message: String| Error::Material {
             material: self.id.clone(),
             message,
@@ -219,7 +255,11 @@ impl Material {
             )));
         }
 
-        check_citations(&self.sources, &self.citations()).map_err(invalid)
+        let mut citations = self.citations();
+        if cites == Cites::WhereGiven {
+            citations.retain(|(_, cite)| !cite.is_empty());
+        }
+        check_citations(&self.sources, &citations).map_err(invalid)
     }
 
     /// The minimum wall in millimetres for a line width, such as 0.45 mm
@@ -246,6 +286,16 @@ impl Material {
         all.push(("min_wall".into(), &self.min_wall.cite));
         all
     }
+}
+
+/// Which groups of values must cite a source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cites {
+    /// Every group: a built-in material.
+    Every,
+    /// Only the groups that name one: a material the user edited, whose
+    /// other groups hold values the user entered.
+    WhereGiven,
 }
 
 /// A value that must be a finite number above zero.
@@ -434,6 +484,47 @@ mod tests {
         let mut m = abs();
         m.shrinkage = None;
         assert!(message(&m).contains("\"prusa-abs\" is listed but nothing cites it"));
+    }
+
+    #[test]
+    fn an_edited_material_may_leave_groups_uncited() {
+        let mut m = abs();
+        m.density.cite.clear();
+        m.strength.cite.clear();
+        m.heat_limit.as_mut().unwrap().cite.clear();
+        m.min_wall.cite.clear();
+        m.sources.retain(|key, _| key == "prusa-abs");
+        assert_eq!(m.validate_edited(), Ok(()));
+        assert_eq!(message(&m), "density cites no source");
+
+        // Every other rule holds.
+        let mut bad = m.clone();
+        bad.density.g_per_cm3 = 0.0;
+        assert!(bad.validate_edited().is_err());
+        let mut bad = m.clone();
+        bad.shrinkage.as_mut().unwrap().cite = vec!["forum".into()];
+        assert!(bad.validate_edited().is_err());
+        let mut bad = m;
+        bad.shrinkage = None;
+        let err = bad.validate_edited().unwrap_err().to_string();
+        assert!(
+            err.contains("\"prusa-abs\" is listed but nothing cites it"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_material_writes_as_toml_and_reads_back() {
+        let mut m = abs();
+        m.density.cite.clear();
+        m.density.g_per_cm3 = 1.07;
+        let text = m.to_toml().unwrap();
+        assert_eq!(Material::parse_edited("abs", &text), Ok(m.clone()));
+        assert!(Material::parse("abs", &text).is_err());
+        let err = Material::parse_edited("row abs", "id = ").unwrap_err();
+        assert!(matches!(err, Error::MaterialParse { ref material, .. } if material == "row abs"));
+        // A built-in material writes back to the same values.
+        assert_eq!(Material::parse("abs", &abs().to_toml().unwrap()), Ok(abs()));
     }
 
     #[test]

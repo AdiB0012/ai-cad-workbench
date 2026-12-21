@@ -1,0 +1,355 @@
+//! The library database (docs/architecture.md, "Data and storage"): one
+//! SQLite file in the user's app-data folder, apart from any project.
+//!
+//! The library is only the catalogue. A project pins the values it builds
+//! with in `targets.lock` (AD-13), so it never reads the library to
+//! rebuild. This crate keeps the rows; what a row means, such as whether a
+//! material's values are allowed, is checked in `acw-rules`.
+//!
+//! The file's schema version is SQLite's `user_version`. Opening the file
+//! runs every migration in [`MIGRATIONS`] that it has not had yet, in
+//! order and in one transaction, so a failed migration leaves the file as
+//! it was. A file from a newer app is refused, never written (NF-22).
+//!
+//! No secret goes into the library (F-306, F-811).
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+
+use crate::error::Error;
+
+/// The library's file name in the app-data folder.
+pub const FILE_NAME: &str = "library.sqlite3";
+
+/// The schema steps, oldest first: step `n` takes the file from version
+/// `n` to `n + 1`. A new table or column is a new step at the end; a step
+/// that shipped never changes.
+pub const MIGRATIONS: &[&str] = &[
+    // Version 1 (ACW-55, F-502): the materials the user edited or added.
+    // A row whose id is a built-in material's holds the user's edit of
+    // it; any other row is a material the user added. `toml` is the
+    // material as a built-in material's file holds it.
+    "CREATE TABLE materials (
+        id TEXT PRIMARY KEY NOT NULL,
+        toml TEXT NOT NULL
+    ) STRICT;",
+];
+
+/// How long a call waits while another app instance writes the file. A
+/// write holds the core's command queue, so the wait is short; after it,
+/// the call fails with the reason and changes nothing (NF-05).
+const BUSY_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// One row of the materials table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MaterialRow {
+    pub id: String,
+    /// The material's TOML text, as a built-in material's file holds it.
+    pub toml: String,
+}
+
+/// An open library database.
+#[derive(Debug)]
+pub struct Library {
+    path: PathBuf,
+    conn: Connection,
+}
+
+impl Library {
+    /// Opens the library at `path`, making the file and its folder if they
+    /// do not exist, and brings its schema up to date.
+    pub fn open(path: &Path) -> Result<Self, Error> {
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder).map_err(crate::error::io(folder))?;
+        }
+        let conn = Connection::open(path).map_err(database(path))?;
+        Self::ready(path.to_path_buf(), conn)
+    }
+
+    /// A library that lives in memory and is gone when dropped, for tests.
+    pub fn in_memory() -> Result<Self, Error> {
+        let path = PathBuf::from(":memory:");
+        let conn = Connection::open_in_memory().map_err(database(&path))?;
+        Self::ready(path, conn)
+    }
+
+    fn ready(path: PathBuf, mut conn: Connection) -> Result<Self, Error> {
+        conn.busy_timeout(BUSY_TIMEOUT).map_err(database(&path))?;
+        migrate(&path, &mut conn)?;
+        Ok(Self { path, conn })
+    }
+
+    /// The file the library lives in.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Every material row, by id.
+    pub fn materials(&self) -> Result<Vec<MaterialRow>, Error> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id, toml FROM materials ORDER BY id")
+            .map_err(database(&self.path))?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(MaterialRow {
+                    id: row.get(0)?,
+                    toml: row.get(1)?,
+                })
+            })
+            .map_err(database(&self.path))?;
+        rows.collect::<Result<_, _>>().map_err(database(&self.path))
+    }
+
+    /// The material row with this id, if the library has one.
+    pub fn material(&self, id: &str) -> Result<Option<MaterialRow>, Error> {
+        self.conn
+            .query_row(
+                "SELECT id, toml FROM materials WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(MaterialRow {
+                        id: row.get(0)?,
+                        toml: row.get(1)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(database(&self.path))
+    }
+
+    /// Saves a material row, in place of any row with its id.
+    pub fn save_material(&self, row: &MaterialRow) -> Result<(), Error> {
+        self.conn
+            .execute(
+                "INSERT INTO materials (id, toml) VALUES (?1, ?2)
+                 ON CONFLICT (id) DO UPDATE SET toml = excluded.toml",
+                params![row.id, row.toml],
+            )
+            .map(|_| ())
+            .map_err(database(&self.path))
+    }
+
+    /// Removes the material row with this id. Answers whether there was
+    /// one.
+    pub fn remove_material(&self, id: &str) -> Result<bool, Error> {
+        self.conn
+            .execute("DELETE FROM materials WHERE id = ?1", params![id])
+            .map(|removed| removed > 0)
+            .map_err(database(&self.path))
+    }
+}
+
+/// The schema version of the file: SQLite's `user_version`.
+fn version(path: &Path, conn: &Connection) -> Result<u32, Error> {
+    let found: i64 = conn
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .map_err(database(path))?;
+    u32::try_from(found).map_err(|_| Error::Invalid {
+        path: path.to_path_buf(),
+        message: format!("the schema version {found} is out of range"),
+    })
+}
+
+/// Runs the steps of [`MIGRATIONS`] the file has not had, in one
+/// transaction that also takes the write lock, so two app instances that
+/// open an old file at once cannot both migrate it.
+fn migrate(path: &Path, conn: &mut Connection) -> Result<(), Error> {
+    let supported = schema_version();
+    let found = version(path, conn)?;
+    if found > supported {
+        return Err(Error::UnsupportedVersion {
+            path: path.to_path_buf(),
+            found,
+            supported,
+        });
+    }
+    if found == supported {
+        return Ok(());
+    }
+    let transaction = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(database(path))?;
+    // Another instance may have migrated the file while this one waited.
+    let found = version(path, &transaction)?;
+    if found > supported {
+        return Err(Error::UnsupportedVersion {
+            path: path.to_path_buf(),
+            found,
+            supported,
+        });
+    }
+    for step in MIGRATIONS.iter().skip(found as usize) {
+        transaction.execute_batch(step).map_err(database(path))?;
+    }
+    transaction
+        .pragma_update(None, "user_version", supported)
+        .map_err(database(path))?;
+    transaction.commit().map_err(database(path))
+}
+
+/// The schema version this app writes: the number of steps.
+pub fn schema_version() -> u32 {
+    // The list is a constant of a few entries; it cannot reach u32::MAX.
+    u32::try_from(MIGRATIONS.len()).unwrap_or(u32::MAX)
+}
+
+/// Attach the library's path to an SQLite error.
+fn database(path: &Path) -> impl Fn(rusqlite::Error) -> Error + '_ {
+    move |err| Error::Database {
+        path: path.to_path_buf(),
+        message: err.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: &str, toml: &str) -> MaterialRow {
+        MaterialRow {
+            id: id.into(),
+            toml: toml.into(),
+        }
+    }
+
+    #[test]
+    fn a_new_library_has_the_current_schema_and_no_rows() {
+        let library = Library::in_memory().unwrap();
+        assert_eq!(version(library.path(), &library.conn).unwrap(), 1);
+        assert_eq!(schema_version(), 1);
+        assert!(library.materials().unwrap().is_empty());
+    }
+
+    #[test]
+    fn rows_are_saved_replaced_and_removed() {
+        let library = Library::in_memory().unwrap();
+        library.save_material(&row("pla", "name = 1")).unwrap();
+        library.save_material(&row("my-pla", "name = 2")).unwrap();
+        assert_eq!(
+            library.materials().unwrap(),
+            vec![row("my-pla", "name = 2"), row("pla", "name = 1")]
+        );
+        library.save_material(&row("pla", "name = 3")).unwrap();
+        assert_eq!(
+            library.material("pla").unwrap(),
+            Some(row("pla", "name = 3"))
+        );
+        assert!(library.remove_material("pla").unwrap());
+        assert!(!library.remove_material("pla").unwrap());
+        assert_eq!(library.material("pla").unwrap(), None);
+        assert_eq!(
+            library.materials().unwrap(),
+            vec![row("my-pla", "name = 2")]
+        );
+    }
+
+    #[test]
+    fn the_file_keeps_its_rows_and_is_made_with_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app data").join(FILE_NAME);
+        Library::open(&path)
+            .unwrap()
+            .save_material(&row("pla", "x"))
+            .unwrap();
+        let again = Library::open(&path).unwrap();
+        assert_eq!(again.path(), path);
+        assert_eq!(again.materials().unwrap(), vec![row("pla", "x")]);
+    }
+
+    #[test]
+    fn a_file_from_a_newer_app_is_refused_and_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch("CREATE TABLE later (x TEXT); PRAGMA user_version = 9;")
+                .unwrap();
+        }
+        let err = Library::open(&path).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                Error::UnsupportedVersion {
+                    found: 9,
+                    supported: 1,
+                    ..
+                }
+            ),
+            "{err}"
+        );
+        let conn = Connection::open(&path).unwrap();
+        let tables: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name = 'materials'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tables, 0);
+    }
+
+    #[test]
+    fn a_file_that_is_no_database_is_refused_and_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        std::fs::write(&path, "not a database, but long enough to have a header").unwrap();
+        let err = Library::open(&path).unwrap_err();
+        assert!(matches!(err, Error::Database { .. }), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "not a database, but long enough to have a header"
+        );
+    }
+
+    #[test]
+    fn an_older_file_gets_only_the_steps_it_lacks() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.execute_batch("PRAGMA user_version = 1;").unwrap();
+            conn.execute(
+                "INSERT INTO materials (id, toml) VALUES ('pla', 'kept')",
+                [],
+            )
+            .unwrap();
+        }
+        let library = Library::open(&path).unwrap();
+        assert_eq!(library.materials().unwrap(), vec![row("pla", "kept")]);
+    }
+
+    #[test]
+    fn a_write_waits_briefly_for_another_writer_then_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let library = Library::open(&path).unwrap();
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let started = std::time::Instant::now();
+        let err = library.save_material(&row("pla", "x")).unwrap_err();
+        assert!(matches!(err, Error::Database { .. }), "{err}");
+        assert!(err.to_string().contains("locked"), "{err}");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        other.execute_batch("ROLLBACK").unwrap();
+        library.save_material(&row("pla", "x")).unwrap();
+        assert_eq!(library.materials().unwrap(), vec![row("pla", "x")]);
+    }
+
+    #[test]
+    fn a_table_is_strict() {
+        let library = Library::in_memory().unwrap();
+        let err = library
+            .conn
+            .execute("INSERT INTO materials (id, toml) VALUES ('pla', x'00')", [])
+            .unwrap_err();
+        assert!(err.to_string().contains("cannot store BLOB"), "{err}");
+    }
+}

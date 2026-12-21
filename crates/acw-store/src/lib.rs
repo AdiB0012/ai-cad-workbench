@@ -28,14 +28,20 @@
 //!
 //! This crate reads and writes the files. What the values mean, such as
 //! whether a parameter's expression is valid, is checked in `acw-core`.
+//!
+//! The [`library`] is the app's own SQLite database, apart from any
+//! project: the materials the user edited or added, and later the other
+//! catalogues of the architecture's "Library database".
 
 pub mod error;
 pub mod files;
 pub mod layout;
+pub mod library;
 pub mod migrate;
 pub mod project;
 pub mod session;
 
 pub use error::Error;
+pub use library::{Library, MaterialRow};
 pub use project::{Manifest, Params, Project};
 pub use session::{AutosaveClock, FileJournal, Opened, Opening, Recovery, Session};

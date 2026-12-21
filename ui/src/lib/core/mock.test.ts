@@ -39,7 +39,16 @@ describe('mocked core', () => {
       [0, 1],
       [1, 2],
     ]);
-    expect(Object.keys(patches[0]?.set ?? {}).sort()).toEqual(['history', 'meshes', 'parameters', 'parts', 'project']);
+    // The first patch also says the library is open, as the core's first
+    // one does at start (F-502).
+    expect(Object.keys(patches[0]?.set ?? {}).sort()).toEqual([
+      'history',
+      'materials',
+      'meshes',
+      'parameters',
+      'parts',
+      'project',
+    ]);
     // Undoing `Set plate_h` puts back the parameter it changed.
     expect(Object.keys(patches[1]?.set ?? {}).sort()).toEqual(['history', 'parameters', 'project']);
     expect(patches[1]?.set.parameters?.find((p) => p.name === 'plate_h')?.expression).toBe('base_t * 10');
