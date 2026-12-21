@@ -149,10 +149,10 @@
   .expression {
     font: inherit;
     font-size: 12px;
-    padding: 2px 4px;
-    border: 1px solid var(--divider);
-    border-radius: 4px;
-    background: transparent;
+    padding: 2px 6px;
+    border: 1px solid var(--card-line);
+    border-radius: 6px;
+    background: var(--card);
     color: inherit;
   }
   .stale {
@@ -161,6 +161,6 @@
   .slider {
     width: 100%;
     margin: 0;
-    accent-color: var(--accent);
+    accent-color: var(--accent-fill);
   }
 </style>

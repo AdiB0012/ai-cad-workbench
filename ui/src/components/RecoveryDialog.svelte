@@ -29,8 +29,8 @@
     {#if !recovery.can_discard}<p class="warn">{t('recovery.mustRestore')}</p>{/if}
     {#if core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
     <div class="choices">
-      {#if recovery.can_discard}<ActionButton id="recovery.discard" variant="text" />{/if}
-      <ActionButton id="recovery.restore" variant="text" />
+      {#if recovery.can_discard}<ActionButton id="recovery.discard" variant="text" tone="secondary" />{/if}
+      <ActionButton id="recovery.restore" variant="text" tone="primary" />
     </div>
   </div>
 </Modal>
@@ -79,13 +79,8 @@
     gap: 8px;
     margin-top: 6px;
   }
-  .choices :global(.tb) {
+  .choices :global(.btn) {
+    min-height: 34px;
     padding: 6px 14px;
-    border: 1px solid var(--border);
-  }
-  .choices :global(.tb:last-child) {
-    background: var(--primary-bg);
-    color: var(--primary-fg);
-    border-color: var(--primary-bg);
   }
 </style>
