@@ -362,6 +362,8 @@ export interface MaterialView {
   /** `null` when the library's row cannot be read. */
   values: MaterialValues | null;
   sources: GroupSources | null;
+  /** For a material the user added: the id of the built-in material whose fit tables it builds with, the one it was copied from. `null` for the others, and with `values`. */
+  fit_material: string | null;
   /** Why the library's row cannot be read. */
   error: string | null;
 }

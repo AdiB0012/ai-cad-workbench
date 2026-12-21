@@ -47,6 +47,10 @@ pub struct MaterialView {
     pub values: Option<Values>,
     /// Where each group of values comes from; `None` with `values`.
     pub sources: Option<GroupSources>,
+    /// For a material the user added: the id of the built-in material
+    /// whose fit tables it builds with, the one it was copied from (owner
+    /// decision on ACW-54). `None` for the others, and with `values`.
+    pub fit_material: Option<String>,
     /// Why the library's row cannot be read.
     pub error: Option<String>,
 }
@@ -140,6 +144,11 @@ impl Materials {
                     origin: e.origin,
                     values: e.material.as_ref().ok().map(Material::values),
                     sources: e.material.as_ref().ok().map(GroupSources::of),
+                    fit_material: e
+                        .material
+                        .as_ref()
+                        .ok()
+                        .and_then(|m| m.fit_material.clone()),
                     error: e.material.as_ref().err().map(ToString::to_string),
                 })
                 .collect(),
@@ -428,6 +437,12 @@ mod tests {
             values(&m, "pa-cf").tensile_xy_mpa
         );
         assert_eq!(added.sources, view_of(&m, "pa-cf").sources);
+        assert_eq!(added.fit_material.as_deref(), Some("pa-cf"));
+        assert_eq!(view_of(&m, "pa-cf").fit_material, None);
+        // A copy of it builds with the same fit tables.
+        let again = m.add(&id, "PA-CF (shelf)").unwrap();
+        assert_eq!(view_of(&m, &again).fit_material.as_deref(), Some("pa-cf"));
+        m.remove(&again).unwrap();
         // The same name again gets an id of its own.
         assert_eq!(
             m.add("pa-cf", "PA-CF (dry box)").unwrap(),

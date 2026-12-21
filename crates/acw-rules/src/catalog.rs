@@ -160,6 +160,17 @@ mod tests {
     }
 
     #[test]
+    fn a_row_of_an_added_material_names_its_fit_material() {
+        let copy = copied(&pla(), "user-sunlu".into(), "Sunlu PLA").unwrap();
+        let text = copy.to_toml().unwrap();
+        assert!(text.contains("fit_material = \"pla\""), "{text}");
+        assert_eq!(read_row("user-sunlu", &text).unwrap().fit_key(), "pla");
+        let without = text.replace("fit_material = \"pla\"\n", "");
+        let err = read_row("user-sunlu", &without).unwrap_err().to_string();
+        assert!(err.contains("fit_material must name"), "{err}");
+    }
+
+    #[test]
     fn a_row_may_hold_values_the_user_entered_but_no_broken_one() {
         let mut m = pla();
         m.density.cite.clear();

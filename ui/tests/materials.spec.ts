@@ -98,6 +98,7 @@ test('a copy becomes the user’s material, and only the user’s can be deleted
   await materials(page);
   await list(page).getByRole('button', { name: 'ASA' }).click();
   await expect(form(page).getByRole('button', { name: 'Delete' })).toHaveCount(0);
+  await expect(form(page)).not.toContainText('Holes and fits use');
   await form(page).getByRole('button', { name: 'Add a copy' }).click();
 
   await expect(list(page).getByRole('button')).toHaveText([
@@ -114,6 +115,9 @@ test('a copy becomes the user’s material, and only the user’s can be deleted
   await expect(form(page)).toContainText('Yours');
   // The copied values keep their sources.
   await expect(form(page)).not.toContainText('Entered by you');
+  // It builds with the fit tables of the material it was copied from.
+  const fits = 'Holes and fits use the fit tables of ASA, the built-in material this one was copied from.';
+  await expect(form(page).getByText(fits)).toBeVisible();
 
   // Naming another filament makes every value the user's own.
   await form(page).getByLabel('Name').fill('Hochtemperatur-ASA');
@@ -121,6 +125,20 @@ test('a copy becomes the user’s material, and only the user’s can be deleted
   await form(page).getByLabel('Based on').press('Enter');
   await expect(form(page).getByRole('heading', { level: 4 })).toHaveText('Hochtemperatur-ASA');
   await expect(form(page).getByText('Entered by you')).toHaveCount(4);
+  await expect(list(page).getByRole('button', { name: 'Hochtemperatur-ASA', exact: true })).toBeVisible();
+  // Another filament changes the values, not the fit tables.
+  await expect(form(page).getByText(fits)).toBeVisible();
+
+  // A copy of the copy keeps the built-in material's fit tables.
+  await form(page).getByRole('button', { name: 'Add a copy' }).click();
+  await expect(form(page).getByRole('heading', { level: 4 })).toHaveText('Hochtemperatur-ASA (copy)');
+  await expect(form(page).getByText(fits)).toBeVisible();
+  await form(page).getByRole('button', { name: 'Delete' }).click();
+  await form(page)
+    .getByRole('group', { name: /Delete Hochtemperatur-ASA \(copy\)\?/ })
+    .getByRole('button', { name: 'Delete' })
+    .click();
+  await list(page).getByRole('button', { name: 'Hochtemperatur-ASA', exact: true }).click();
 
   // A value the rules refuse is refused with the core's reason.
   await form(page).getByLabel('Perimeters').fill('0');
@@ -140,7 +158,10 @@ test('a copy becomes the user’s material, and only the user’s can be deleted
   const added = await page.evaluate(() =>
     window.__acwMockCore?.calls.filter((c) => c.command === 'materials_add').map((c) => c.args),
   );
-  expect(added).toEqual([{ from: 'asa', name: 'ASA (copy)' }]);
+  expect(added).toEqual([
+    { from: 'asa', name: 'ASA (copy)' },
+    { from: 'user-asa-copy', name: 'Hochtemperatur-ASA (copy)' },
+  ]);
   expect(errors).toEqual([]);
 });
 
@@ -166,4 +187,10 @@ test('the materials speak German', async ({ page }) => {
   await expect(dialog.getByLabel('Basiert auf')).toHaveValue('Bambu PLA Basic');
   await expect(dialog).toContainText('Quelle: Bambu PLA Basic Technical Data Sheet V3.0');
   await expect(dialog.getByRole('button', { name: 'Kopie hinzufügen' })).toBeEnabled();
+  // A built-in material builds with its own fit tables, so no line names another.
+  await expect(dialog).not.toContainText('Passungstabellen von');
+  await dialog.getByRole('button', { name: 'Kopie hinzufügen' }).click();
+  await expect(dialog).toContainText(
+    'Bohrungen und Passungen nutzen die Passungstabellen von PLA, dem eingebauten Material, von dem dieses kopiert wurde.',
+  );
 });

@@ -315,6 +315,7 @@
   "materials.name": "Name",
   "materials.basedOn": "Based on",
   "materials.basedOnNote": "The filament whose values these are. Naming another filament makes every value your own.",
+  "materials.fitMaterial": "Holes and fits use the fit tables of {name}, the built-in material this one was copied from.",
   "materials.density": "Density",
   "materials.value": "Value",
   "materials.strength": "Tensile strength",
