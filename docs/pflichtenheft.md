@@ -1,6 +1,6 @@
 # Pflichtenheft – AI CAD Workbench
 
-Dec 19, 2026
+Dec 21, 2026
 
 The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD models from plain language. The agent works only through real, validated modeling tools, so every result can be manufactured. Release 1 targets FDM 3D printing. The reference project is a 1:7 RC Formula 1 car built around off-the-shelf motors, wheels and electronics.
 
@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.9, draft |
+| Document | Pflichtenheft, version 0.11, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,15 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.11
+
+Version 0.11 records the owner's decision that a fit table also holds the hole shrink (ACW-54).
+
+| Area | Change |
+| --- | --- |
+| Manufacturing intelligence | F-501: calibration stores the hole shrink with the press, sliding and loose clearances. The fit-test coupon measures it with a steel pin. Heat-insert holes use it, as section 4.5 says. |
+| Glossary | Fit table: four values in mm per side. New entry: hole shrink. |
 
 ### Changes in version 0.9
 
@@ -358,7 +367,7 @@ Until the printer is calibrated, these numbers come from the default fit table (
 | ID | Requirement | Priority | Release |
 | --- | --- | --- | --- |
 | F-500 | Printer profiles: build volume, nozzle, layer heights, materials. Import from OrcaSlicer or PrusaSlicer. | Must | R1 |
-| F-501 | Fit tables and calibration: every built-in printer profile ships a default fit table per material, marked as uncalibrated. The calibration wizard prints one fit-test coupon with holes, pegs and slots in steps. The user reports which ones fit, and the app stores press, sliding and loose clearances per printer and material. Calibration can run at any time. Parts built on default fits are flagged and update on one click. | Must | R1 |
+| F-501 | Fit tables and calibration: every built-in printer profile ships a default fit table per material, marked as uncalibrated. The calibration wizard prints one fit-test coupon with holes, pegs and slots in steps. The user reports which ones fit, and the app stores press, sliding and loose clearances and the hole shrink per printer and material. Calibration can run at any time. Parts built on default fits are flagged and update on one click. | Must | R1 |
 | F-502 | Material database: PLA, PETG, ASA, ABS, PA and PA-CF, TPU, with density, strength, heat limit, shrinkage and minimum wall. User-editable. | Must | R1 |
 | F-503 | Manufacturing features: holes by kind (clearance, heat insert, tapped in plastic, captive nut, bearing seat), pins, snap fits, dovetails, alignment pins. Sizes come from the target's fit table, default or calibrated (F-501). | Must | R1 |
 | F-504 | Printability analysis: overhang map, minimum wall, smallest feature versus nozzle, bridge length, floating islands, trapped volumes, horizontal holes, sharp inside corners. R1 covers overhangs, minimum wall and smallest feature; the other checks follow in R2. | Must | R1 |
@@ -845,8 +854,9 @@ All except the product name should be settled during the R0 spike.
 | FEA | Finite element analysis: computes stress and deflection under load |
 | Feature | One modeling step in a part's history, such as an extrude or a hole |
 | Fit | The planned gap or overlap between two parts: press, sliding or loose |
-| Fit table | Press, sliding and loose clearances per printer and material; default values until the printer is calibrated |
+| Fit table | Press, sliding and loose clearances and the hole shrink per printer and material, in mm per side; default values until the printer is calibrated |
 | Heat-set insert | A brass thread pressed into plastic with a soldering iron |
+| Hole shrink | How much smaller a printed hole comes out than designed, in mm per side. Measured with a steel pin on the fit-test coupon |
 | Interface | A mating definition shared by two parts: outline, hole pattern, joint kind and fit |
 | Keep-out zone | Space around a component that other parts must leave free |
 | Lastenheft, Pflichtenheft | The customer's requirements, and the contractor's answer on what is built and how |

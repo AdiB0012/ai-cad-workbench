@@ -1,0 +1,348 @@
+//! Fit tables (F-501): the clearances that make a printed part fit, per
+//! printer and material.
+//!
+//! A table holds four values, each in mm per side, as the fit-test coupon
+//! steps them (docs/architecture.md, "Rules engine"):
+//!
+//! - press, sliding and loose: the clearance between a printed peg and a
+//!   printed hole that gives a peg held by force, a peg that moves by hand
+//!   with no play, and a peg that drops in and rattles;
+//! - hole shrink: how much smaller a printed hole comes out than
+//!   designed. A fit against a metal part, such as a heat insert, adds it
+//!   to the part's own size (spec section 4.5).
+//!
+//! Every built-in printer ships a default table for every built-in
+//! material, marked uncalibrated. The tables are TOML files in
+//! `data/fits/`, one per printer, compiled into the app; every value cites
+//! its sources. [`calibrate`] turns a coupon report into a calibrated
+//! table. A project pins the table it builds with in `targets.lock`,
+//! values included (AD-13).
+
+mod calibrate;
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::Error;
+use crate::source::{self, Source};
+
+pub use calibrate::{COUPON, Coupon, CouponReport, StepFit, calibrate};
+
+/// The version of the default-table layout this crate reads.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// The largest clearance a table may hold, in mm per side. The coupon's
+/// loosest step is 0.4 mm; a value far past it is a typing error, such as
+/// 2.0 for 0.20.
+pub const MAX_CLEARANCE_MM: f64 = 1.0;
+
+/// The largest hole shrink a table may hold, in mm per side. Bambu Studio
+/// never compensates a hole by more than 0.22 mm per side.
+pub const MAX_HOLE_SHRINK_MM: f64 = 0.5;
+
+/// The default tables, by printer id, with the text of their files.
+const BUILTIN: [(&str, &str); 2] = [
+    (
+        "bambu-lab-p1p",
+        include_str!("../data/fits/bambu-lab-p1p.toml"),
+    ),
+    (
+        "bambu-lab-p1s",
+        include_str!("../data/fits/bambu-lab-p1s.toml"),
+    ),
+];
+
+/// The fits a table names, tightest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FitClass {
+    /// Goes in with force and holds.
+    Press,
+    /// Moves by hand with no play.
+    Sliding,
+    /// Drops in and rattles.
+    Loose,
+}
+
+/// Where a table's values come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Calibration {
+    /// A built-in default, not measured on the user's printer. Parts built
+    /// on it are flagged (F-501).
+    Uncalibrated,
+    /// Measured with the fit-test coupon on the user's printer.
+    Calibrated,
+}
+
+/// A fit table for one printer and one material (F-501, D-07). Every
+/// value is in mm per side.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FitTable {
+    /// The printer profile's id, such as `bambu-lab-p1s`.
+    pub printer: String,
+    /// The material's id, such as `petg`.
+    pub material: String,
+    pub calibration: Calibration,
+    pub press_mm: f64,
+    pub sliding_mm: f64,
+    pub loose_mm: f64,
+    pub hole_shrink_mm: f64,
+}
+
+impl FitTable {
+    /// The clearance per side for a fit class.
+    pub fn clearance_mm(&self, class: FitClass) -> f64 {
+        match class {
+            FitClass::Press => self.press_mm,
+            FitClass::Sliding => self.sliding_mm,
+            FitClass::Loose => self.loose_mm,
+        }
+    }
+
+    /// Whether the table was measured on the user's printer. Parts built
+    /// on a table that was not are flagged (F-501).
+    pub fn is_calibrated(&self) -> bool {
+        self.calibration == Calibration::Calibrated
+    }
+
+    /// Where a tool's numbers came from, for its result, such as
+    /// `default:bambu-lab-p1s/petg` (.claude/rules/tools.md).
+    pub fn fit_source(&self) -> String {
+        let kind = match self.calibration {
+            Calibration::Uncalibrated => "default",
+            Calibration::Calibrated => "calibrated",
+        };
+        format!("{kind}:{}/{}", self.printer, self.material)
+    }
+
+    /// Check the rules every table keeps, default or calibrated:
+    ///
+    /// - every value is a finite number;
+    /// - the clearances are zero or more, no larger than
+    ///   [`MAX_CLEARANCE_MM`], and grow from press to sliding to loose;
+    /// - the hole shrink is zero or more and no larger than
+    ///   [`MAX_HOLE_SHRINK_MM`].
+    ///
+    /// Printer and material ids are not looked up here: the rules engine
+    /// does not know the printer profiles, and a calibrated table may be
+    /// for a material the user added.
+    pub fn validate(&self) -> Result<(), Error> {
+        self.check().map_err(|message| Error::FitTable {
+            table: self.label(),
+            message,
+        })
+    }
+
+    fn label(&self) -> String {
+        format!("{} {}", self.printer, self.material)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        for (field, id) in [("printer", &self.printer), ("material", &self.material)] {
+            if !source::is_word_list(id, '-') {
+                return Err(format!(
+                    "{field} {id:?} must be lowercase words joined by hyphens"
+                ));
+            }
+        }
+        check_values(
+            self.press_mm,
+            self.sliding_mm,
+            self.loose_mm,
+            self.hole_shrink_mm,
+        )
+    }
+}
+
+/// The value rules of [`FitTable::validate`], shared with the default
+/// files.
+fn check_values(press: f64, sliding: f64, loose: f64, hole_shrink: f64) -> Result<(), String> {
+    for (field, value, max) in [
+        ("press", press, MAX_CLEARANCE_MM),
+        ("sliding", sliding, MAX_CLEARANCE_MM),
+        ("loose", loose, MAX_CLEARANCE_MM),
+        ("hole_shrink", hole_shrink, MAX_HOLE_SHRINK_MM),
+    ] {
+        if !value.is_finite() || !(0.0..=max).contains(&value) {
+            return Err(format!(
+                "{field} must be between 0 and {max} mm per side, not {value}"
+            ));
+        }
+    }
+    if !(press < sliding && sliding < loose) {
+        return Err(format!(
+            "the clearances must grow from press to sliding to loose, \
+             and they are {press}, {sliding} and {loose} mm"
+        ));
+    }
+    Ok(())
+}
+
+/// The default tables of one printer: its file in `data/fits/`, read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DefaultFits {
+    pub schema_version: u32,
+    /// The printer profile's id.
+    pub printer: String,
+    /// One table for each built-in material, by the material's id.
+    pub materials: BTreeMap<String, DefaultTable>,
+    /// Where the values come from, by the key the values cite.
+    pub sources: BTreeMap<String, Source>,
+}
+
+/// One material's default table, every value with its sources.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DefaultTable {
+    pub press: CitedValue,
+    pub sliding: CitedValue,
+    pub loose: CitedValue,
+    pub hole_shrink: CitedValue,
+}
+
+/// A value in mm per side, and the sources it comes from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CitedValue {
+    pub mm: f64,
+    pub cite: Vec<String>,
+}
+
+impl DefaultFits {
+    /// Read a printer's default tables from their TOML text and check
+    /// them. `label` names the file in errors.
+    pub fn parse(label: &str, text: &str) -> Result<Self, Error> {
+        let fits: Self = toml::from_str(text).map_err(|e| Error::FitTable {
+            table: label.to_string(),
+            message: e.message().to_string(),
+        })?;
+        fits.validate()?;
+        Ok(fits)
+    }
+
+    /// Check the rules a printer's default tables keep:
+    ///
+    /// - the layout version is the one this crate reads, and the printer
+    ///   id is lowercase words joined by hyphens;
+    /// - there is a table for every built-in material, and for no other;
+    /// - every table keeps the rules of [`FitTable::validate`];
+    /// - every value cites at least one source, every cited source is
+    ///   listed, and every listed source is cited.
+    pub fn validate(&self) -> Result<(), Error> {
+        self.check().map_err(|message| Error::FitTable {
+            table: self.printer.clone(),
+            message,
+        })
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.schema_version != SCHEMA_VERSION {
+            return Err(format!(
+                "schema_version is {}, and this app reads version {SCHEMA_VERSION}",
+                self.schema_version
+            ));
+        }
+        if !source::is_word_list(&self.printer, '-') {
+            return Err(format!(
+                "printer {:?} must be lowercase words joined by hyphens",
+                self.printer
+            ));
+        }
+        for id in crate::builtin_ids() {
+            if !self.materials.contains_key(id) {
+                return Err(format!(
+                    "there is no table for the built-in material {id:?}"
+                ));
+            }
+        }
+        if let Some(extra) = self
+            .materials
+            .keys()
+            .find(|k| !crate::builtin_ids().any(|id| id == k.as_str()))
+        {
+            return Err(format!(
+                "there is a table for {extra:?}, which is not a built-in material"
+            ));
+        }
+        for (id, t) in &self.materials {
+            check_values(t.press.mm, t.sliding.mm, t.loose.mm, t.hole_shrink.mm)
+                .map_err(|message| format!("material {id:?}: {message}"))?;
+        }
+        let mut citations: Vec<(String, &[String])> = Vec::new();
+        for (id, t) in &self.materials {
+            for (field, value) in [
+                ("press", &t.press),
+                ("sliding", &t.sliding),
+                ("loose", &t.loose),
+                ("hole_shrink", &t.hole_shrink),
+            ] {
+                citations.push((format!("material {id:?} {field}"), &value.cite));
+            }
+        }
+        source::check_citations(&self.sources, &citations)
+    }
+
+    /// The uncalibrated table for one material, if the file has one.
+    pub fn table(&self, material: &str) -> Option<FitTable> {
+        self.materials.get(material).map(|t| FitTable {
+            printer: self.printer.clone(),
+            material: material.to_string(),
+            calibration: Calibration::Uncalibrated,
+            press_mm: t.press.mm,
+            sliding_mm: t.sliding.mm,
+            loose_mm: t.loose.mm,
+            hole_shrink_mm: t.hole_shrink.mm,
+        })
+    }
+}
+
+/// The ids of the printers that ship default tables, in the order
+/// [`builtin`] returns them.
+pub fn builtin_printers() -> impl Iterator<Item = &'static str> {
+    BUILTIN.iter().map(|(id, _)| *id)
+}
+
+/// Every printer's default tables, read and checked (F-501). The files
+/// are part of the app, and the tests read each one, so an error here
+/// means a broken build.
+pub fn builtin() -> Result<Vec<DefaultFits>, Error> {
+    BUILTIN
+        .iter()
+        .map(|(id, text)| read_builtin(id, text))
+        .collect()
+}
+
+/// The default tables of the printer with this id, or None if it ships
+/// none.
+pub fn builtin_fits(printer: &str) -> Result<Option<DefaultFits>, Error> {
+    BUILTIN
+        .iter()
+        .find(|(id, _)| *id == printer)
+        .map(|(id, text)| read_builtin(id, text))
+        .transpose()
+}
+
+/// The uncalibrated default table for a printer and a material, or None
+/// if the printer ships none or the material is not built in.
+pub fn default_table(printer: &str, material: &str) -> Result<Option<FitTable>, Error> {
+    Ok(builtin_fits(printer)?.and_then(|fits| fits.table(material)))
+}
+
+fn read_builtin(id: &str, text: &str) -> Result<DefaultFits, Error> {
+    let label = format!("{id}.toml");
+    let fits = DefaultFits::parse(&label, text)?;
+    if fits.printer != id {
+        return Err(Error::FitTable {
+            table: label,
+            message: format!("the file names printer {:?}", fits.printer),
+        });
+    }
+    Ok(fits)
+}
+
+#[cfg(test)]
+mod tests;
