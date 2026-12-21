@@ -70,6 +70,9 @@ pub struct Slices {
     /// alters, and the ghost the viewport draws of it (F-205). `None`
     /// while no change waits.
     pub preview: Option<PreviewView>,
+    /// The fit table of each printer and material, default or calibrated,
+    /// and the coupon the calibration wizard prints (F-501).
+    pub fits: crate::calibration::FitsView,
     /// The built-in materials, the user's edits and the materials the
     /// user added (F-502).
     pub materials: MaterialsView,
@@ -528,6 +531,11 @@ pub struct Workbench {
     /// What detection found for each model it asked about this session,
     /// newest first (F-302).
     detected: Vec<crate::models::Detected>,
+    /// The calibrated fit tables, by printer and material (F-501).
+    calibrated: crate::calibration::Calibrated,
+    /// The fits slice, made again only when a calibration changes: it
+    /// reads the built-in data.
+    fits: crate::calibration::FitsView,
     /// The materials, and the library database that keeps the user's
     /// (F-502).
     materials: Materials,
@@ -604,6 +612,8 @@ impl Workbench {
             find_claude_code: Arc::new(acw_gateway::claude_code::find),
             found_models: Vec::new(),
             detected: Vec::new(),
+            calibrated: crate::calibration::Calibrated::new(),
+            fits: crate::calibration::FitsView::default(),
             materials: Materials::new(),
         }
     }
@@ -645,6 +655,22 @@ impl Workbench {
     /// could not (F-502).
     pub fn set_library(&mut self, opened: Result<Library, Failure>) {
         self.materials.set_library(opened);
+        // F-501: the same file keeps the calibrated fit tables.
+        let loaded = match self.materials.shared_library() {
+            Ok(library) => crate::calibration::load(library),
+            Err(why) => Err(Failure::new(
+                "library",
+                format!("the saved fit calibrations cannot be read: {why}"),
+            )),
+        };
+        let library_error = match loaded {
+            Ok(calibrated) => {
+                self.calibrated = calibrated;
+                None
+            }
+            Err(failure) => Some(failure),
+        };
+        self.fits = crate::calibration::view(&self.calibrated, library_error);
     }
 
     /// Saves the user's values for the material `id` in the library
@@ -726,6 +752,31 @@ impl Workbench {
         }
         self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
         saved
+    }
+
+    /// Calibrates a built-in printer and material from the user's coupon
+    /// report (F-501): the library keeps the table the rules engine gives,
+    /// and it replaces the default in the fits slice. `calibration_invalid`
+    /// says why a report is refused; `library_unavailable` that the table
+    /// cannot be kept, and then nothing changes.
+    pub fn calibrate(
+        &mut self,
+        printer: &str,
+        material: &str,
+        report: &acw_rules::fit::CouponReport,
+    ) -> Result<(), Failure> {
+        let table = crate::calibration::preview(printer, material, report)?;
+        let library = self.materials.shared_library().map_err(|why| {
+            Failure::new(
+                "library_unavailable",
+                format!("the library database cannot keep fit calibrations: {why}"),
+            )
+        })?;
+        crate::calibration::keep(library, &table)?;
+        self.calibrated
+            .insert((printer.to_owned(), material.to_owned()), Ok(table));
+        self.fits = crate::calibration::view(&self.calibrated, self.fits.library_error.clone());
+        Ok(())
     }
 
     /// The keychain the providers' keys live in, and which providers have
@@ -1670,6 +1721,7 @@ impl Workbench {
             &self.found_models,
             &self.detected,
         );
+        slices.fits = self.fits.clone();
         slices
     }
 
@@ -1729,6 +1781,7 @@ impl Workbench {
                     models: ModelsView::default(),
                     materials: MaterialsView::default(),
                     preview: self.pending(open),
+                    fits: crate::calibration::FitsView::default(),
                 }
             }
         }

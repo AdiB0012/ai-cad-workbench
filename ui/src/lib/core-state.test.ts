@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createMockCore, defaultModels, emptyChat } from './core/mock';
+import { mockFits } from './core/mock-fits';
 import type { CommandName, Core, Patch, Slices, Snapshot } from './core/types';
 import { CoreState } from './core-state.svelte';
 
@@ -16,6 +17,7 @@ const EMPTY: Slices = {
   keys: { providers: [], error: null },
   models: defaultModels(),
   preview: null,
+  fits: mockFits(new Map()),
   materials: { materials: [], editable: false, error: null },
 };
 

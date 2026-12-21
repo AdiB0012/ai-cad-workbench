@@ -78,7 +78,7 @@ def test_unknown_methods_bad_json_and_notifications() -> None:
     out = io.BytesIO()
     server.serve(
         requests(
-            call(1, "export"),
+            call(1, "check"),
             b"{not json",
             {"jsonrpc": "2.0", "method": "health"},  # a notification: no reply
             {"id": 4, "method": "health"},  # not JSON-RPC 2.0

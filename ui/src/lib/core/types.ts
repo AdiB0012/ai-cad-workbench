@@ -148,6 +148,8 @@ export interface Slices {
   models: ModelsView;
   /** The change that waits for the user's Accept or Reject, or `null` (F-205). */
   preview: PreviewView | null;
+  /** Each printer and material's fit table, and the calibration coupon (F-501). */
+  fits: FitsView;
   /** The built-in materials, the user's edits and the materials the user added (F-502). */
   materials: MaterialsView;
 }
@@ -230,6 +232,62 @@ export interface ConnectionView {
   allowed: boolean;
   /** Whether local-only mode was on. */
   local_only: boolean;
+}
+
+/** A built-in printer or material. */
+export interface Named {
+  id: string;
+  name: string;
+}
+
+/** A source a default fit table's values come from. Shown as text (F-810). */
+export interface SourceView {
+  title: string;
+  url: string;
+}
+
+/** One printer and material's fit table, in mm per side (F-501). */
+export interface FitTableView {
+  printer: string;
+  material: string;
+  /** False while the table is the printer's default. */
+  calibrated: boolean;
+  press_mm: number;
+  sliding_mm: number;
+  loose_mm: number;
+  hole_shrink_mm: number;
+  /** Where a default table's values come from; empty once calibrated. */
+  sources: SourceView[];
+  /** Why the library's calibration of this pair cannot be read, while the default stands in. */
+  unreadable: string | null;
+}
+
+/** The fits slice: what the calibration settings list, and each pair's table (F-501). */
+export interface FitsView {
+  printers: Named[];
+  materials: Named[];
+  /** One per printer and material. */
+  tables: FitTableView[];
+  /** The coupon's clearance steps in mm per side, and its peg's diameter. */
+  coupon: { steps_mm: number[]; peg_mm: number };
+  /** Why the built-in data could not be read. */
+  error: Failure | null;
+  /** Why the library's calibrations could not be read; the defaults show all the same. */
+  library_error: Failure | null;
+}
+
+/** How the printed peg or the steel pin fit one hole of the coupon. */
+export type StepFit = 'no_fit' | 'press' | 'sliding' | 'loose';
+
+/** The user's report of the coupon: one fit per hole, for each row (F-501). */
+export interface CouponReport {
+  peg: StepFit[];
+  steel: StepFit[];
+}
+
+/** A coupon the core saved where the user picked: only its size. */
+export interface SavedCoupon {
+  bytes: number;
 }
 
 /** The privacy slice. */
@@ -787,6 +845,12 @@ export interface Commands {
   keys_save: { args: { provider: string; key: string }; result: Applied };
   /** Removes a provider's API key from the OS keychain (F-306). */
   keys_remove: { args: { provider: string }; result: Applied };
+  /** Saves the fit-test coupon as a 3MF in the system's save dialog; `null` when the user cancels (F-501). */
+  calibration_save_coupon: { args: { title: string; filter: string }; result: SavedCoupon | null };
+  /** The table a coupon report gives, from the rules engine; it changes nothing (`calibration_invalid`, F-501). */
+  calibration_preview: { args: { printer: string; material: string; report: CouponReport }; result: FitTableView };
+  /** Calibrates a printer and material from a coupon report; the fits slice shows the table (F-501). */
+  calibration_save: { args: { printer: string; material: string; report: CouponReport }; result: Applied };
   /** Saves the user's values for a material; the core decides which values still cite a source (F-502). */
   materials_save: { args: { id: string; values: MaterialValues }; result: Applied };
   /** Adds a copy of the material `from` under `name` (F-502). */
@@ -823,6 +887,7 @@ export type ChangeCommand =
   | 'model_set_capability'
   | 'keys_save'
   | 'keys_remove'
+  | 'calibration_save'
   | 'materials_save'
   | 'materials_add'
   | 'materials_remove';

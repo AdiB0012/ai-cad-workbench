@@ -22,6 +22,7 @@
   import { failureMessage, LOCALES, t, type MessageKey } from '../lib/i18n/index.svelte';
   import { SETTINGS_SECTIONS, THEMES, type View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
+  import CalibrationSection from './CalibrationSection.svelte';
   import CapabilitiesTable from './CapabilitiesTable.svelte';
   import MaterialsSettings from './MaterialsSettings.svelte';
   import Icon from './Icon.svelte';
@@ -499,6 +500,8 @@
             {/if}
           {/if}
           <p class="note">{t('privacy.outside')}</p>
+        {:else if section === 'printers'}
+          <CalibrationSection />
         {:else}
           <p class="empty">{t(`settings.${section}.empty`)}</p>
         {/if}

@@ -1,4 +1,5 @@
-"""The worker's message loop: `rebuild_part`, `health` and `shutdown` (Worker API).
+"""The worker's message loop: `rebuild_part`, `query`, `export`, `health` and
+`shutdown` (Worker API).
 
 The protocol has the pipe to itself. At start the worker keeps a private copy
 of standard output for messages and points file descriptor 1, and on Windows
@@ -7,9 +8,13 @@ supervisor sends to the worker's log file. A `print` in
 Python or in the kernel's C++ code then lands in the log and can never
 corrupt a reply.
 
-`rebuild_part` waits until the kernel has loaded. `preview_change`,
-`query`, `check` and `export` follow; until then they answer "method not
+`rebuild_part`, `query` and `export` wait until the kernel has loaded.
+`preview_change` and `check` follow; until then they answer "method not
 found".
+
+The core may name the app's own cache folder with `--app-cache`. Work
+outside a project, such as the calibration coupon (F-501), writes to the
+`.cache/` inside it.
 """
 
 from __future__ import annotations
@@ -24,7 +29,8 @@ from importlib import metadata
 from typing import Any, BinaryIO
 
 from acw_geometry import __version__, frame
-from acw_geometry.cache import mesh_folder
+from acw_geometry import cache
+from acw_geometry.cache import EXPORT_FORMATS, export_folder, mesh_folder
 
 # JSON-RPC 2.0 error codes.
 PARSE_ERROR = -32700
@@ -178,6 +184,43 @@ def measure(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
         return error(id_, REBUILD_FAILED, data["message"], data)
 
 
+def export(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
+    """The reply to `export`: the part's bodies as one file in the cache
+    folder the call names (F-702), or the error that stopped it."""
+    if not isinstance(params, dict) or not isinstance(params.get("part"), str) \
+            or not isinstance(params.get("features"), list):
+        return error(id_, INVALID_PARAMS,
+                     "export takes a part id, a feature list, a format and a folder")
+    if params.get("format") not in EXPORT_FORMATS:
+        return error(id_, INVALID_PARAMS, f"format is one of {', '.join(EXPORT_FORMATS)}")
+    try:
+        # It names where this worker may write (architecture rule 7).
+        export_folder(params.get("out_dir"))
+    except ValueError as err:
+        return error(id_, INVALID_PARAMS, str(err))
+    kernel.wait()
+    state, reason = kernel.status()
+    if state != "ready":
+        data = {"code": "KERNEL_FAILED", "feature": None, "message": f"the kernel did not load: {reason}"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+    from acw_geometry.errors import RebuildError  # noqa: PLC0415 - after the kernel
+    from acw_geometry.export import export_part  # noqa: PLC0415 - after the kernel
+
+    try:
+        return {"jsonrpc": "2.0", "id": id_, "result": export_part(params)}
+    except RebuildError as err:
+        return error(id_, REBUILD_FAILED, str(err), err.data())
+    except OSError as err:
+        # No path in the message: it may hold a user name (NF-13).
+        data = {"code": "KERNEL_FAILED", "feature": None,
+                "message": f"the file could not be written: {err.strerror or type(err).__name__}"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+    except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
+        data = {"code": "KERNEL_FAILED", "feature": None,
+                "message": f"the worker failed: {type(err).__name__}: {err}"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+
+
 def serve(inp: BinaryIO, out: BinaryIO, kernel: Kernel) -> int:
     """Answer messages until `shutdown` or the end of input. Returns the exit code."""
     while True:
@@ -207,6 +250,8 @@ def serve(inp: BinaryIO, out: BinaryIO, kernel: Kernel) -> int:
             frame.write(out, rebuild(id_, message.get("params"), kernel))
         elif method == "query":
             frame.write(out, measure(id_, message.get("params"), kernel))
+        elif method == "export":
+            frame.write(out, export(id_, message.get("params"), kernel))
         elif method == "shutdown":
             frame.write(out, {"jsonrpc": "2.0", "id": id_, "result": {}})
             return 0
@@ -256,7 +301,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m acw_geometry")
     parser.add_argument("--self-test", action="store_true",
                         help="load the kernel, build a cube, print versions as JSON and exit")
+    parser.add_argument("--app-cache", metavar="FOLDER",
+                        help="the app's own cache folder, for work outside a project")
     args = parser.parse_args(argv)
+    try:
+        cache.set_app_cache(args.app_cache)
+    except ValueError as err:
+        parser.error(str(err))
 
     if args.self_test:
         self_test()

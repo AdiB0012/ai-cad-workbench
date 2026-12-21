@@ -12,6 +12,7 @@ import type {
   ChatImage,
   ChatMessage,
   ConnectionView,
+  CouponReport,
   CommandName,
   Commands,
   Core,
@@ -20,6 +21,7 @@ import type {
   Events,
   Failure,
   FeatureView,
+  FitTableView,
   IntentView,
   History,
   InputValue,
@@ -32,6 +34,7 @@ import type {
   Piece,
   PlanInput,
   RecoveryView,
+  SavedCoupon,
   SliceName,
   Slices,
   Snapshot,
@@ -39,6 +42,7 @@ import type {
 } from './types';
 import { mockMeasure, mockSelect, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
+import { mockCalibrate, mockFits } from './mock-fits';
 import { MockMaterials } from './mock-materials';
 import { mockPreview } from './mock-preview';
 import {
@@ -292,6 +296,8 @@ export interface MockCore extends Core {
    * asked, or why it fails (F-302). Without, it finds nothing.
    */
   detectAs(provider: ModelProvider, model: string, found: MockDetection | Failure): void;
+  /** What the next save of the coupon answers: its size, `null` for a cancelled dialog, or a failure (F-501). */
+  saveCouponAs(answer: SavedCoupon | null | Failure): void;
 }
 
 /** A scripted reply of the mocked model. */
@@ -538,6 +544,7 @@ function emptySlices(): Slices {
     keys: { providers: KEY_PROVIDERS.map((provider) => ({ provider, saved: false })), error: null },
     models: defaultModels(),
     preview: null,
+    fits: mockFits(new Map()),
     // As in the core: the built-in materials, until the library opens.
     materials: { ...new MockMaterials().view(), editable: false },
   };
@@ -687,6 +694,16 @@ export function createMockCore(
   const detections = new Map<string, MockDetection | Failure>();
   /** What detection answered this session, by the model's key. */
   const detected = new Map<string, MockDetection | Failure>();
+  /** The calibrated fit tables, by `printer material`; they belong to the app (F-501). */
+  const calibrated = new Map<string, FitTableView>();
+  /** What the next coupon save answers. */
+  let couponAnswer: SavedCoupon | null | Failure = { bytes: 93482 };
+  /** Why the library is closed, which the calibrations share; `null` while it is open. */
+  let calibrationLibrary: string | null = null;
+  /** The calibration of `report`, as the rules engine gives it, or the refusal. */
+  function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
+    return mockCalibrate(printer, material, report);
+  }
   /** What the user set by hand, by adapter and model, as the settings keep it. */
   const setByHand: Record<ModelProvider, Record<string, CapabilityValues>> = {
     anthropic: {},
@@ -1002,6 +1019,13 @@ export function createMockCore(
   }
 
   /** Sends the slices that changed since the last patch, as the core does. */
+  /** Why the fits slice cannot show kept calibrations, as the core words it. */
+  function fitsLibraryError(): Failure | null {
+    return calibrationLibrary === null
+      ? null
+      : { code: 'library', detail: `the saved fit calibrations cannot be read: ${calibrationLibrary}` };
+  }
+
   function publish(): void {
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
@@ -1019,6 +1043,7 @@ export function createMockCore(
     state.materials = materials.view();
     models = withCapabilities(models);
     state.models = structuredClone(models);
+    state.fits = mockFits(calibrated, fitsLibraryError());
     state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
@@ -1064,6 +1089,7 @@ export function createMockCore(
       keys: structuredClone(keys),
       models: structuredClone(models),
       preview: null,
+      fits: mockFits(calibrated, fitsLibraryError()),
       materials: materials.view(),
     };
   }
@@ -1422,6 +1448,24 @@ export function createMockCore(
       return keychain(provider, true);
     },
     keys_remove: ({ provider }) => keychain(provider, false),
+    calibration_save_coupon: () => {
+      const answer = structuredClone(couponAnswer);
+      couponAnswer = { bytes: 93482 };
+      return answer !== null && 'code' in answer ? Promise.reject(answer) : Promise.resolve(answer);
+    },
+    calibration_preview: ({ printer, material, report }) => {
+      const table = calibrate(printer, material, report);
+      return 'code' in table ? Promise.reject(table) : Promise.resolve(table);
+    },
+    calibration_save: ({ printer, material, report }) => {
+      const table = calibrate(printer, material, report);
+      if ('code' in table) return Promise.reject(table);
+      if (calibrationLibrary !== null) {
+        return fail('library_unavailable', `the library database cannot keep fit calibrations: ${calibrationLibrary}`);
+      }
+      calibrated.set(`${printer} ${material}`, table);
+      return applied();
+    },
     materials_save: ({ id, values }) => {
       const failure = materials.save(id, values);
       return failure ? Promise.reject(failure) : applied();
@@ -1672,6 +1716,8 @@ export function createMockCore(
     },
     closeLibrary(failure) {
       materials.close(failure);
+      // As in the core: the same file keeps the fit calibrations.
+      calibrationLibrary = failure && failure.detail;
       publish();
     },
     setClaudeCode(found, signedIn) {
@@ -1682,6 +1728,9 @@ export function createMockCore(
     },
     detectAs(provider, name, found) {
       detections.set(`${provider} ${name}`, found);
+    },
+    saveCouponAs(answer) {
+      couponAnswer = answer;
     },
     dropConnections(count) {
       privacy = { ...privacy, dropped: privacy.dropped + count };

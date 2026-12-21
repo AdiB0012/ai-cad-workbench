@@ -136,6 +136,40 @@ impl FitTable {
         })
     }
 
+    /// The table as TOML text: how the library keeps a calibration
+    /// (F-501).
+    pub fn to_toml(&self) -> Result<String, Error> {
+        toml::to_string(self).map_err(|e| Error::FitTable {
+            table: self.label(),
+            message: format!("does not write as TOML: {e}"),
+        })
+    }
+
+    /// The calibration the library keeps for `printer` and `material`,
+    /// read from its TOML text. The text must name that pair, be a
+    /// calibrated table and keep the rules of [`FitTable::validate`]: a
+    /// row edited outside the app, or written by an app with other rules,
+    /// is refused, never used.
+    pub fn calibrated_from_toml(printer: &str, material: &str, text: &str) -> Result<Self, Error> {
+        let refuse = |message: String| Error::FitTable {
+            table: format!("{printer} {material}"),
+            message,
+        };
+        let table: Self =
+            toml::from_str(text).map_err(|e| refuse(format!("is not a fit table: {e}")))?;
+        if table.printer != printer || table.material != material {
+            return Err(refuse(format!(
+                "holds the table of {} {}",
+                table.printer, table.material
+            )));
+        }
+        if !table.is_calibrated() {
+            return Err(refuse("is not a calibrated table".into()));
+        }
+        table.validate()?;
+        Ok(table)
+    }
+
     fn label(&self) -> String {
         format!("{} {}", self.printer, self.material)
     }

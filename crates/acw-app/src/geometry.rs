@@ -93,6 +93,22 @@ pub fn worker_spec(python: PathBuf, log_file: Option<PathBuf>) -> WorkerSpec {
     spec
 }
 
+/// The worker's argument that names the app's own cache folder.
+pub const APP_CACHE_ARG: &str = "--app-cache";
+
+/// `spec` with the app's own cache folder, whose `.cache/` takes the
+/// worker's files for work outside a project, such as the calibration
+/// coupon (F-501; architecture, "Runtime processes"). The path travels as
+/// text: one that is not absolute and Unicode is left out, and such work
+/// then fails with the worker's refusal.
+#[must_use]
+pub fn with_app_cache(mut spec: WorkerSpec, folder: &Path) -> WorkerSpec {
+    if let Some(text) = mesh_dir_text(folder) {
+        spec.args.extend([APP_CACHE_ARG.to_owned(), text]);
+    }
+    spec
+}
+
 /// What `--check-geometry` prints: one JSON line.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CheckReport {
@@ -213,15 +229,19 @@ fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
+/// What [`start`] gives the app: what makes each project's geometry, and
+/// the exporter for parts outside a project.
+pub struct Started {
+    pub make: MakeGeometry,
+    pub exporter: Exporter,
+}
+
 /// Start the geometry supervisor for the app's session and return what
 /// makes each project's geometry. The worker itself starts on the first
 /// rebuild and is kept warm (architecture, "Runtime processes"); its own
 /// output goes to `geometry.log` in the app's log folder. `halt` stops the
 /// worker's running call when the user stops an AI turn (F-209).
-pub fn start<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    halt: Halt,
-) -> Result<MakeGeometry, Error> {
+pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, halt: Halt) -> Result<Started, Error> {
     use tauri::Manager as _;
     let resource_dir = app
         .path()
@@ -239,24 +259,101 @@ pub fn start<R: tauri::Runtime>(
             .ok()
             .map(|()| dir.join("geometry.log"))
     });
+    let app_cache = app.path().app_cache_dir().ok();
+    let mut spec = worker_spec(python, log);
+    if let Some(folder) = &app_cache {
+        spec = with_app_cache(spec, folder);
+    }
     let runtime = tauri::async_runtime::handle().inner().clone();
     let supervisor = {
         // The supervisor's heartbeat runs on the app's runtime.
         let _entered = runtime.enter();
-        Arc::new(Supervisor::new([worker_spec(python, log)]))
+        Arc::new(Supervisor::new([spec]))
     };
+    let exporter = Exporter::new(Arc::clone(&supervisor), app_cache.as_deref());
     let cancel = Arc::clone(&supervisor);
     halt.connect(move || {
         // The only error is an unknown worker, and this one is known.
         let _ = cancel.cancel(WORKER);
     });
-    Ok(Arc::new(move |root: &Path| {
+    let make: MakeGeometry = Arc::new(move |root: &Path| {
         Box::new(
             WorkerGeometry::new(Arc::clone(&supervisor), runtime.clone())
                 .with_halt(halt.clone())
                 .with_meshes(&acw_store::layout::mesh_dir(root)),
         )
-    }))
+    });
+    Ok(Started { make, exporter })
+}
+
+/// The worker's method that writes a part's bodies as one file (F-702).
+pub const EXPORT: &str = "export";
+
+/// Writes parts that belong to no project as files, through the geometry
+/// worker: the calibration coupon (F-501). The worker writes the file to
+/// the `.cache/export/` of the app's own cache folder and names it by its
+/// hash; the caller copies it to where the user wants it.
+#[derive(Clone)]
+pub struct Exporter {
+    supervisor: Arc<Supervisor>,
+    /// The app's `.cache/export/`, or `None` when the app's cache folder
+    /// is unknown.
+    folder: Option<PathBuf>,
+}
+
+impl Exporter {
+    pub fn new(supervisor: Arc<Supervisor>, app_cache: Option<&Path>) -> Self {
+        Self {
+            supervisor,
+            folder: app_cache.map(|dir| dir.join(".cache").join("export")),
+        }
+    }
+
+    /// Has the worker write the bodies of `request`, a rebuild request, as
+    /// one file in `format` (`3mf` or `stl`), and returns the file's path.
+    pub async fn export(&self, request: &Value, format: &str) -> Result<PathBuf, ToolError> {
+        let folder = self.folder.as_ref().ok_or_else(|| {
+            ToolError::new(ErrorCode::InvalidInput, "the app's cache folder is unknown")
+        })?;
+        let out_dir = mesh_dir_text(folder).ok_or_else(|| {
+            // No path in the message: it may hold the user's name (NF-13).
+            ToolError::new(
+                ErrorCode::InvalidInput,
+                "the app's cache folder has a path that is not Unicode, so it cannot be sent to \
+                 the geometry worker",
+            )
+        })?;
+        let mut params = request.clone();
+        if let Some(fields) = params.as_object_mut() {
+            fields.insert("format".into(), Value::from(format));
+            fields.insert("out_dir".into(), Value::from(out_dir));
+        }
+        let result = self
+            .supervisor
+            .call(WORKER, EXPORT, params)
+            .await
+            .map_err(|err| tool_error(&err))?;
+        let file = exported_file(&result, format).ok_or_else(|| {
+            ToolError::new(
+                ErrorCode::KernelFailed,
+                format!("the worker's export answer names no {format} file: {result}"),
+            )
+        })?;
+        Ok(folder.join(file))
+    }
+}
+
+/// The file an `export` result names: the SHA-256 of its bytes in hex and
+/// the format's extension. Any other name is refused, so a reply cannot
+/// point the copy at another file.
+pub fn exported_file<'a>(result: &'a Value, format: &str) -> Option<&'a str> {
+    let file = result.get("file")?.as_str()?;
+    let (hash, extension) = file.split_once('.')?;
+    let hex = hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    (hex && extension == format).then_some(file)
 }
 
 /// The worker's method that replays a part.
@@ -530,6 +627,54 @@ pub fn run_check(package_info: &tauri::PackageInfo) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_app_cache_goes_to_the_worker_as_an_absolute_path() {
+        let folder = std::env::temp_dir().join("acw-app-cache");
+        let spec = with_app_cache(worker_spec(PathBuf::from("py"), None), &folder);
+        let text = folder.to_str().unwrap().to_owned();
+        assert_eq!(
+            spec.args[spec.args.len() - 2..],
+            [APP_CACHE_ARG.to_owned(), text]
+        );
+        // The isolated run comes first.
+        assert_eq!(spec.args[..3], ["-I", "-m", "acw_geometry"]);
+    }
+
+    #[test]
+    fn an_export_answer_names_only_a_hash_with_the_format() {
+        let hash = "0123456789abcdef".repeat(4);
+        let file = format!("{hash}.3mf");
+        assert_eq!(
+            exported_file(&json!({ "file": file }), "3mf"),
+            Some(file.as_str())
+        );
+        for bad in [
+            format!("{hash}.stl"),
+            format!("{}.3mf", hash.to_uppercase()),
+            format!("{}.3mf", &hash[1..]),
+            format!("../{hash}.3mf"),
+            format!("{hash}.3mf.exe"),
+            "coupon.3mf".to_owned(),
+        ] {
+            assert_eq!(exported_file(&json!({ "file": bad }), "3mf"), None, "{bad}");
+        }
+        assert_eq!(exported_file(&json!({ "file": 3 }), "3mf"), None);
+        assert_eq!(exported_file(&json!({}), "3mf"), None);
+    }
+
+    #[tokio::test]
+    async fn an_exporter_without_an_app_cache_says_so() {
+        let supervisor = Arc::new(Supervisor::new([worker_spec(
+            PathBuf::from("no-such-python-for-acw"),
+            None,
+        )]));
+        let err = Exporter::new(supervisor, None)
+            .export(&json!({ "part": "p", "features": [] }), "3mf")
+            .await
+            .unwrap_err();
+        assert!(err.message.contains("cache folder is unknown"), "{err:?}");
+    }
 
     #[test]
     fn the_bundled_python_sits_in_the_resource_folder() {

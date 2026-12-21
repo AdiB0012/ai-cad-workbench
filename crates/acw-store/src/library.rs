@@ -35,6 +35,15 @@ pub const MIGRATIONS: &[&str] = &[
         id TEXT PRIMARY KEY NOT NULL,
         toml TEXT NOT NULL
     ) STRICT;",
+    // Version 2 (ACW-54, F-501): the fit tables the user calibrated, one
+    // per printer and material. `toml` is the table as `acw-rules` writes
+    // it; a pair without a row uses its default table.
+    "CREATE TABLE fit_calibrations (
+        printer TEXT NOT NULL,
+        material TEXT NOT NULL,
+        toml TEXT NOT NULL,
+        PRIMARY KEY (printer, material)
+    ) STRICT;",
 ];
 
 /// How long a call waits while another app instance writes the file. A
@@ -47,6 +56,17 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(500);
 pub struct MaterialRow {
     pub id: String,
     /// The material's TOML text, as a built-in material's file holds it.
+    pub toml: String,
+}
+
+/// One row of the fit calibrations table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CalibrationRow {
+    /// The printer profile's id.
+    pub printer: String,
+    /// The material's id.
+    pub material: String,
+    /// The calibrated fit table's TOML text.
     pub toml: String,
 }
 
@@ -142,6 +162,41 @@ impl Library {
     }
 }
 
+impl Library {
+    /// Every fit calibration row, by printer, then material.
+    pub fn calibrations(&self) -> Result<Vec<CalibrationRow>, Error> {
+        let mut statement = self
+            .conn
+            .prepare(
+                "SELECT printer, material, toml FROM fit_calibrations ORDER BY printer, material",
+            )
+            .map_err(database(&self.path))?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(CalibrationRow {
+                    printer: row.get(0)?,
+                    material: row.get(1)?,
+                    toml: row.get(2)?,
+                })
+            })
+            .map_err(database(&self.path))?;
+        rows.collect::<Result<_, _>>().map_err(database(&self.path))
+    }
+
+    /// Saves a fit calibration row, in place of any row for its printer
+    /// and material.
+    pub fn save_calibration(&self, row: &CalibrationRow) -> Result<(), Error> {
+        self.conn
+            .execute(
+                "INSERT INTO fit_calibrations (printer, material, toml) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (printer, material) DO UPDATE SET toml = excluded.toml",
+                params![row.printer, row.material, row.toml],
+            )
+            .map(|_| ())
+            .map_err(database(&self.path))
+    }
+}
+
 /// The schema version of the file: SQLite's `user_version`.
 fn version(path: &Path, conn: &Connection) -> Result<u32, Error> {
     let found: i64 = conn
@@ -218,8 +273,42 @@ mod tests {
     #[test]
     fn a_new_library_has_the_current_schema_and_no_rows() {
         let library = Library::in_memory().unwrap();
-        assert_eq!(version(library.path(), &library.conn).unwrap(), 1);
-        assert_eq!(schema_version(), 1);
+        assert_eq!(version(library.path(), &library.conn).unwrap(), 2);
+        assert_eq!(schema_version(), 2);
+        assert!(library.materials().unwrap().is_empty());
+        assert!(library.calibrations().unwrap().is_empty());
+    }
+
+    fn calibration(printer: &str, material: &str, toml: &str) -> CalibrationRow {
+        CalibrationRow {
+            printer: printer.into(),
+            material: material.into(),
+            toml: toml.into(),
+        }
+    }
+
+    #[test]
+    fn a_calibration_is_saved_per_printer_and_material_and_replaced() {
+        let library = Library::in_memory().unwrap();
+        for (printer, material, toml) in [
+            ("bambu-lab-p1s", "pla", "a"),
+            ("bambu-lab-p1p", "pla", "b"),
+            ("bambu-lab-p1s", "petg", "c"),
+            ("bambu-lab-p1s", "pla", "d"),
+        ] {
+            library
+                .save_calibration(&calibration(printer, material, toml))
+                .unwrap();
+        }
+        assert_eq!(
+            library.calibrations().unwrap(),
+            vec![
+                calibration("bambu-lab-p1p", "pla", "b"),
+                calibration("bambu-lab-p1s", "petg", "c"),
+                calibration("bambu-lab-p1s", "pla", "d"),
+            ]
+        );
+        // Materials and calibrations are kept apart.
         assert!(library.materials().unwrap().is_empty());
     }
 
@@ -274,9 +363,9 @@ mod tests {
                 err,
                 Error::UnsupportedVersion {
                     found: 9,
-                    supported: 1,
+                    supported,
                     ..
-                }
+                } if supported == schema_version()
             ),
             "{err}"
         );
@@ -320,6 +409,17 @@ mod tests {
         }
         let library = Library::open(&path).unwrap();
         assert_eq!(library.materials().unwrap(), vec![row("pla", "kept")]);
+        assert_eq!(version(library.path(), &library.conn).unwrap(), 2);
+        library
+            .save_calibration(&calibration("bambu-lab-p1s", "pla", "new"))
+            .unwrap();
+        drop(library);
+        let library = Library::open(&path).unwrap();
+        assert_eq!(library.materials().unwrap(), vec![row("pla", "kept")]);
+        assert_eq!(
+            library.calibrations().unwrap(),
+            vec![calibration("bambu-lab-p1s", "pla", "new")]
+        );
     }
 
     #[test]
@@ -349,6 +449,14 @@ mod tests {
         let err = library
             .conn
             .execute("INSERT INTO materials (id, toml) VALUES ('pla', x'00')", [])
+            .unwrap_err();
+        assert!(err.to_string().contains("cannot store BLOB"), "{err}");
+        let err = library
+            .conn
+            .execute(
+                "INSERT INTO fit_calibrations (printer, material, toml) VALUES ('p', 'm', x'00')",
+                [],
+            )
             .unwrap_err();
         assert!(err.to_string().contains("cannot store BLOB"), "{err}");
     }

@@ -9,9 +9,12 @@ import type {
   ChatView,
   Commands,
   Core,
+  CouponReport,
   EditResult,
   Failure,
   FeatureView,
+  FitTableView,
+  FitsView,
   History,
   ParameterView,
   PartMesh,
@@ -31,6 +34,7 @@ import type {
   Selected,
   ProjectInfo,
   RecoveryView,
+  SavedCoupon,
   Slices,
 } from './core';
 
@@ -104,6 +108,8 @@ export class CoreState {
    * and the ghost the viewport draws of it (F-205). The core's preview slice.
    */
   pendingChange = $state<PreviewView | null>(null);
+  /** Each printer and material's fit table, and the calibration coupon (F-501): the core's fits slice. */
+  fits = $state<FitsView>({ printers: [], materials: [], tables: [], coupon: { steps_mm: [], peg_mm: 0 }, error: null, library_error: null });
   /**
    * The pieces of the reply under way that came after the chat slice, as
    * `agent:stream` events (F-309). A piece that skips one stops it: the
@@ -255,6 +261,7 @@ export class CoreState {
     if (set.materials !== undefined) this.materials = set.materials;
     if (set.models !== undefined) this.models = set.models;
     if (set.preview !== undefined) this.pendingChange = set.preview;
+    if (set.fits !== undefined) this.fits = set.fits;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -565,6 +572,42 @@ export class CoreState {
   /** Removes the user's edit of a built-in material, or a material the user added (F-502). */
   removeMaterial(id: string): Promise<boolean> {
     return this.run('materials_remove', { id });
+  }
+
+  /**
+   * Saves the fit-test coupon as a 3MF where the user picks in the system's
+   * save dialog (F-501). Resolves to its size, `null` when the user
+   * cancels, or `false` when it failed, which `failure` says. While the
+   * dialog is open the user is busy, not the core, so it does not count as
+   * pending.
+   */
+  async saveCoupon(title: string, filter: string): Promise<SavedCoupon | null | false> {
+    try {
+      const saved = await this.core.invoke('calibration_save_coupon', { title, filter });
+      this.failure = null;
+      return saved;
+    } catch (err) {
+      this.failed(err);
+      return false;
+    }
+  }
+
+  /**
+   * The fit table a coupon report gives, as the core's rules engine works
+   * it out (F-501, AD-04), or why the report is refused. It changes
+   * nothing, so it skips the queue and leaves `failure` alone.
+   */
+  async previewCalibration(printer: string, material: string, report: CouponReport): Promise<FitTableView | Failure> {
+    try {
+      return await this.core.invoke('calibration_preview', { printer, material, report });
+    } catch (err) {
+      return isFailure(err) ? err : { code: 'unknown', detail: String(err) };
+    }
+  }
+
+  /** Calibrates `printer` and `material` from the coupon report; the fits slice shows the table (F-501). */
+  calibrate(printer: string, material: string, report: CouponReport): Promise<boolean> {
+    return this.run('calibration_save', { printer, material, report });
   }
 
   /**

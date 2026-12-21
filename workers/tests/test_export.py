@@ -1,0 +1,206 @@
+"""`export`: a part's bodies as one 3MF or STL in a cache folder (F-702):
+the file under its handle, the same bytes every time (NF-09), one closed
+object per body (AC-04), and the folders the worker may write to."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import math
+import struct
+import sys
+import xml.etree.ElementTree as ET
+import zipfile
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from acw_geometry import cache, server
+from acw_geometry.cache import export_folder
+from acw_geometry.errors import RebuildError
+from acw_geometry.export import ANGULAR_DEG, export_part, triangles
+from acw_geometry.rebuild import replay
+
+from test_rebuild import extrude, part, plate, rect, sketch
+from test_server import kernel, ready_kernel
+
+CORE = "{http://schemas.microsoft.com/3dmanufacturing/core/2015/02}"
+
+
+@pytest.fixture(autouse=True)
+def no_app_cache() -> Iterator[None]:
+    """Each test starts, and leaves, without an app cache folder."""
+    cache.set_app_cache(None)
+    yield
+    cache.set_app_cache(None)
+
+
+def project(tmp_path: Path) -> Path:
+    """A project folder's export cache, as the core names it."""
+    (tmp_path / "plate").mkdir()
+    (tmp_path / "plate" / "project.toml").write_text("")
+    return tmp_path / "plate" / ".cache" / "export"
+
+
+def two_bodies() -> dict[str, Any]:
+    """A 40 x 20 x 6 mm plate with a 6 mm hole, and a 10 mm cube beside it."""
+    return part(
+        *plate(),
+        sketch("hole_sketch", [{"id": "c", "circle": {"centre_mm": [0.0, 0.0], "d_mm": 6.0}}],
+               face="plate.end"),
+        extrude("hole", "hole_sketch", 6.0, "cut", "reverse"),
+        sketch("cube_sketch", rect("k", 30, -5, 40, 5)),
+        extrude("cube", "cube_sketch", 10.0, body="cube"),
+    )
+
+
+def objects(data: bytes) -> list[ET.Element]:
+    model = zipfile.ZipFile(io.BytesIO(data)).read("3D/3dmodel.model")
+    root = ET.fromstring(model)
+    assert root.get("unit") == "millimeter"
+    return root.findall(f"{CORE}resources/{CORE}object")
+
+
+def mesh_volume(obj: ET.Element) -> float:
+    """The volume a 3MF object's triangles enclose; negative when they face
+    inward."""
+    vertices = np.array([[float(v.get(k)) for k in "xyz"]  # type: ignore[arg-type]
+                         for v in obj.iter(f"{CORE}vertex")])
+    tris = np.array([[int(t.get(k)) for k in ("v1", "v2", "v3")]  # type: ignore[arg-type]
+                     for t in obj.iter(f"{CORE}triangle")])
+    a, b, c = vertices[tris[:, 0]], vertices[tris[:, 1]], vertices[tris[:, 2]]
+    return float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6.0)
+
+
+def test_a_3mf_holds_one_closed_object_per_body_under_its_handle(tmp_path: Path) -> None:
+    folder = project(tmp_path)
+    result = export_part({**two_bodies(), "format": "3mf", "out_dir": str(folder)})
+    data = (folder / result["file"]).read_bytes()
+    assert result["file"] == hashlib.sha256(data).hexdigest() + ".3mf"
+    assert result["bytes"] == len(data)
+    assert set(result["bodies"]) == {"main", "cube"}
+    assert result["triangles"] == sum(b["triangles"] for b in result["bodies"].values())
+    found = {o.get("name"): o for o in objects(data)}
+    assert set(found) == {"main", "cube"}
+    for name, obj in found.items():
+        assert len(list(obj.iter(f"{CORE}triangle"))) == result["bodies"][name]["triangles"]
+        # Outward triangles enclose the body's volume, short only by the
+        # facets of the hole's wall.
+        assert mesh_volume(obj) == pytest.approx(result["bodies"][name]["volume_mm3"], rel=1e-4)
+    assert result["bodies"]["cube"]["volume_mm3"] == pytest.approx(1000.0)
+    assert result["bodies"]["main"]["volume_mm3"] == pytest.approx(40 * 20 * 6 - math.pi * 9 * 6)
+
+
+def test_an_stl_holds_every_body_in_one_binary_file(tmp_path: Path) -> None:
+    folder = project(tmp_path)
+    result = export_part({**two_bodies(), "format": "stl", "out_dir": str(folder)})
+    data = (folder / result["file"]).read_bytes()
+    assert result["file"].endswith(".stl")
+    (count,) = struct.unpack_from("<I", data, 80)
+    assert count == result["triangles"]
+    assert len(data) == 84 + 50 * count
+
+
+@pytest.mark.parametrize("file_format", ["3mf", "stl"])
+def test_the_same_part_gives_the_same_bytes(tmp_path: Path, file_format: str) -> None:
+    folder = project(tmp_path)
+    first = export_part({**two_bodies(), "format": file_format, "out_dir": str(folder)})
+    data = (folder / first["file"]).read_bytes()
+    (folder / first["file"]).unlink()
+    second = export_part({**two_bodies(), "format": file_format, "out_dir": str(folder)})
+    assert second == first
+    assert (folder / second["file"]).read_bytes() == data
+
+
+def test_a_round_hole_is_meshed_to_the_export_angle() -> None:
+    state, _ = replay(part(
+        *plate(),
+        sketch("hole_sketch", [{"id": "c", "circle": {"centre_mm": [0.0, 0.0], "d_mm": 6.0}}],
+               face="plate.end"),
+        extrude("hole", "hole_sketch", 6.0, "cut", "reverse"),
+    ))
+    points, _ = triangles(state.bodies["main"].shape)
+    on_wall = sorted({math.atan2(y, x) for x, y, z in points
+                      if math.isclose(math.hypot(x, y), 3.0, abs_tol=1e-6) and z == 6.0})
+    gaps = np.diff([*on_wall, on_wall[0] + 2 * math.pi])
+    assert gaps.max() <= math.radians(ANGULAR_DEG) + 1e-9
+    # The flats lie at most 0.004 mm inside the circle.
+    assert 3.0 * (1 - math.cos(gaps.max() / 2)) < 0.004
+
+
+def test_the_app_cache_takes_work_outside_a_project(tmp_path: Path) -> None:
+    app = tmp_path / "app-cache"
+    folder = app / ".cache" / "export"
+    with pytest.raises(ValueError, match="project.toml"):
+        export_folder(str(folder))
+    cache.set_app_cache(str(app))
+    assert export_folder(str(folder)) == folder
+    result = export_part({**part(*plate()), "format": "3mf", "out_dir": str(folder)})
+    assert (folder / result["file"]).is_file()
+    # Only its .cache: not the folder itself, nor another kind.
+    for other in (app, app / "export", app / ".cache" / "brep"):
+        with pytest.raises(ValueError):
+            export_folder(str(other))
+
+
+@pytest.mark.parametrize("value", [None, "relative", "relative/.cache/export", "/tmp/elsewhere",
+                                   "/no/such/project/.cache/export", "/no/such/.cache/mesh"])
+def test_the_export_folder_must_be_a_cache(value: object) -> None:
+    with pytest.raises(ValueError):
+        export_folder(value)
+
+
+@pytest.mark.parametrize("value", ["", "relative", "/a/../b"])
+def test_the_app_cache_must_be_an_absolute_path(value: str) -> None:
+    with pytest.raises(ValueError):
+        cache.set_app_cache(value)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need extra rights on Windows")
+def test_a_linked_export_folder_is_refused(tmp_path: Path) -> None:
+    folder = project(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    folder.parent.mkdir()
+    folder.symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(ValueError, match="link"):
+        export_folder(str(folder))
+
+
+def test_a_part_without_bodies_exports_nothing(tmp_path: Path) -> None:
+    folder = project(tmp_path)
+    with pytest.raises(RebuildError, match="no body"):
+        export_part({"part": "empty", "features": [], "format": "stl", "out_dir": str(folder)})
+    assert not folder.exists()
+
+
+def test_the_server_exports_and_refuses_what_it_cannot_write(tmp_path: Path) -> None:
+    folder = project(tmp_path)
+    good = {**part(*plate()), "format": "3mf", "out_dir": str(folder)}
+    result = server.export(3, good, ready_kernel())["result"]
+    assert (folder / result["file"]).is_file()
+    for params in [None, {**good, "part": 1}, {**good, "format": "step"},
+                   {**good, "out_dir": str(tmp_path / "plate")}, {**good, "out_dir": None}]:
+        reply = server.export(4, params, ready_kernel())
+        assert reply["error"]["code"] == server.INVALID_PARAMS, params
+    stopped = server.export(5, {**good, "features": [{"id": "x", "type": "script"}]},
+                            ready_kernel())["error"]
+    assert stopped["code"] == server.REBUILD_FAILED
+    assert stopped["data"]["code"] == "INVALID_INPUT"
+    failed = kernel("failed", "ImportError: no OCP")
+    failed._ready.set()
+    assert server.export(6, good, failed)["error"]["data"]["code"] == "KERNEL_FAILED"
+
+
+def test_a_file_that_cannot_be_written_names_no_path(tmp_path: Path) -> None:
+    folder = project(tmp_path)
+    folder.parent.mkdir()
+    folder.write_text("not a folder")
+    reply = server.export(7, {**part(*plate()), "format": "stl", "out_dir": str(folder)},
+                          ready_kernel())
+    error = reply["error"]
+    assert error["data"]["message"].startswith("the file could not be written")
+    assert str(tmp_path) not in error["message"]

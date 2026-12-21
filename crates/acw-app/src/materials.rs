@@ -232,17 +232,30 @@ impl Materials {
         self.library.as_ref().ok_or_else(|| self.unavailable())
     }
 
+    /// The library database for another table, or why it is not open. It
+    /// also keeps the fit calibrations (F-501), so the app holds one
+    /// connection to it. Whether the materials' rows can be read does not
+    /// matter here: the other table is read on its own.
+    pub fn shared_library(&self) -> Result<&Library, &str> {
+        self.library.as_ref().ok_or_else(|| self.why_closed())
+    }
+
     /// Why a change cannot be kept: the library is not open, or its rows
     /// cannot be read.
     fn unavailable(&self) -> Failure {
-        let why = self
-            .error
-            .as_ref()
-            .map_or("the app has not opened it yet", |f| f.detail.as_str());
         Failure::new(
             "library_unavailable",
-            format!("the library database cannot keep materials: {why}"),
+            format!(
+                "the library database cannot keep materials: {}",
+                self.why_closed()
+            ),
         )
+    }
+
+    fn why_closed(&self) -> &str {
+        self.error
+            .as_ref()
+            .map_or("the app has not opened it yet", |f| f.detail.as_str())
     }
 
     /// Reads the list again from the built-in materials and the library's
