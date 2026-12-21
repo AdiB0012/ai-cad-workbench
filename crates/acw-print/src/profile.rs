@@ -2,15 +2,18 @@
 //!
 //! Every group of values cites its sources, keys into the profile's
 //! `sources`, so each number can be traced to where it was published
-//! (owner decision on ACW-60). [`PrinterProfile::parse`] refuses a profile
-//! whose values cite nothing, cite a source it does not list, or break the
-//! rules in [`PrinterProfile::validate`].
+//! (owner decision on ACW-60). The checks are the ones every shipped data
+//! file keeps, in `acw_rules::source`. [`PrinterProfile::parse`] refuses a
+//! profile whose values cite nothing, cite a source it does not list, or
+//! break the rules in [`PrinterProfile::validate`].
 //!
 //! Plate coordinates start at the plate's front-left corner, with X to the
 //! right and Y to the back, as in Bambu Studio.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use acw_rules::Source;
+use acw_rules::source::{check_citations, is_word_list};
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
@@ -121,17 +124,6 @@ pub struct Plate {
     /// Ships with the printer. Exactly one plate does.
     pub included: bool,
     pub cite: Vec<String>,
-}
-
-/// Where values were published.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Source {
-    pub title: String,
-    pub url: String,
-    /// The day the values were last compared with the source, as
-    /// `YYYY-MM-DD`.
-    pub checked: String,
 }
 
 impl PrinterProfile {
@@ -286,7 +278,7 @@ impl PrinterProfile {
             )));
         }
 
-        self.check_sources().map_err(invalid)
+        check_citations(&self.sources, &self.citations()).map_err(invalid)
     }
 
     /// The nozzle that ships with the printer. A valid profile has one.
@@ -332,41 +324,6 @@ impl PrinterProfile {
         }
         all
     }
-
-    fn check_sources(&self) -> Result<(), String> {
-        for (key, s) in &self.sources {
-            if s.title.trim().is_empty() {
-                return Err(format!("source {key:?} has no title"));
-            }
-            if !s.url.starts_with("https://") || s.url.len() <= "https://".len() {
-                return Err(format!("source {key:?} needs an https:// address"));
-            }
-            if !is_date(&s.checked) {
-                return Err(format!(
-                    "source {key:?} needs the day it was checked as YYYY-MM-DD, not {:?}",
-                    s.checked
-                ));
-            }
-        }
-        let mut cited = BTreeSet::new();
-        for (group, cite) in self.citations() {
-            if cite.is_empty() {
-                return Err(format!("{group} cites no source"));
-            }
-            for key in cite {
-                if !self.sources.contains_key(key) {
-                    return Err(format!(
-                        "{group} cites {key:?}, which sources does not list"
-                    ));
-                }
-                cited.insert(key.as_str());
-            }
-        }
-        if let Some(unused) = self.sources.keys().find(|k| !cited.contains(k.as_str())) {
-            return Err(format!("source {unused:?} is listed but nothing cites it"));
-        }
-        Ok(())
-    }
 }
 
 /// A length that must be a finite number above zero.
@@ -376,47 +333,6 @@ fn positive(field: &str, value: f64) -> Result<(), String> {
     } else {
         Err(format!("{field} must be a number above zero, not {value}"))
     }
-}
-
-/// Lowercase ASCII words of letters and digits, joined by `sep`.
-fn is_word_list(s: &str, sep: char) -> bool {
-    !s.is_empty()
-        && s.split(sep).all(|word| {
-            !word.is_empty()
-                && word
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        })
-}
-
-/// A day of the Gregorian calendar written as `YYYY-MM-DD`. Whether the
-/// day lies in the past is not checked: profile code reads no clock
-/// (.claude/rules/rust.md).
-fn is_date(s: &str) -> bool {
-    let parts: Vec<&str> = s.split('-').collect();
-    let [year, month, day] = parts.as_slice() else {
-        return false;
-    };
-    let digits = |p: &str, n: usize| p.len() == n && p.chars().all(|c| c.is_ascii_digit());
-    if !(digits(year, 4) && digits(month, 2) && digits(day, 2)) {
-        return false;
-    }
-    let (Ok(year), Ok(month), Ok(day)) = (
-        year.parse::<u32>(),
-        month.parse::<u32>(),
-        day.parse::<u32>(),
-    ) else {
-        return false;
-    };
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let days = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return false,
-    };
-    (1..=days).contains(&day)
 }
 
 #[cfg(test)]
@@ -670,26 +586,5 @@ mod tests {
             p.sources.get_mut("supertack").unwrap().checked = bad.into();
             assert!(message(&p).contains("YYYY-MM-DD"), "{bad:?}");
         }
-    }
-
-    #[test]
-    fn dates_and_word_lists() {
-        assert!(is_date("2026-12-19"));
-        assert!(is_date("2026-01-31"));
-        assert!(is_date("2028-02-29"), "a leap year");
-        assert!(is_date("2000-02-29"), "a leap year by the 400-year rule");
-        assert!(!is_date("2026-02-29"));
-        assert!(
-            !is_date("2100-02-29"),
-            "not a leap year by the 100-year rule"
-        );
-        assert!(!is_date("2026-02-31"));
-        assert!(!is_date("2026-04-31"));
-        assert!(!is_date("2026-12-32"));
-        assert!(!is_date("2026-12"));
-        assert!(!is_date("2026-12-19-1"));
-        assert!(is_word_list("bambu-lab-p1s", '-'));
-        assert!(is_word_list("cool_supertack", '_'));
-        assert!(!is_word_list("cool-supertack", '_'));
     }
 }

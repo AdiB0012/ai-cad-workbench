@@ -1,10 +1,19 @@
 # AI CAD Workbench system architecture
 
-Dec 19, 2026
+Dec 21, 2026
 
 ## Document information
 
-**Version.** 0.37, draft. It implements Pflichtenheft version 0.9. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.38, draft. It implements Pflichtenheft version 0.10. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.38
+
+Version 0.38 follows Pflichtenheft version 0.10 and adds the built-in materials (ACW-55, F-502, D-08).
+
+| Area | Change |
+| --- | --- |
+| Rules engine | The seven materials of F-502 are TOML files in `acw-rules`: density, tensile strength along and across the layers, heat limit, shrinkage and minimum wall, each from one filament's datasheet. Shrinkage and the heat limit ship only where a maker publishes them. The minimum wall is two perimeters for every material (owner decisions). |
+| Checks and targets | The checks on cited sources move to `acw-rules`, so printer profiles, materials and fit tables keep the same ones. |
 
 ### Changes in version 0.37
 
@@ -857,6 +866,11 @@ The next step for a part is derived the same way, from its status, its open warn
 - **Fit tables:** each built-in printer profile ships a default table per material, marked uncalibrated. Calibration stores press, sliding and loose clearances per printer and material (F-501).
 - **Intent to numbers:** hole kinds, insert specs, bearing seats and pins turn into exact diameters and depths from the active fit table (F-503).
 - **Materials:** density, strength, heat limit, shrinkage and minimum wall, user-editable (F-502).
+  - The built-in materials are TOML files in `crates/acw-rules/data/materials/`, compiled into the app, one for each material of F-502. Fit tables are keyed by a material's id and a printer profile's id.
+  - Each material carries the values one filament's maker publishes, and names that filament. Strength is the tensile strength of printed test bars, along the layers and across them. The heat limit is the heat deflection temperature under a load of ISO 75.
+  - Shrinkage ships only where a maker publishes a number, and the heat limit only where the datasheet gives one. A material without them carries none until the user edits it (owner decision, ACW-55).
+  - The minimum wall is a count of perimeters: two for every material, after Prusa's design guide (owner decision, ACW-55). A check turns it into millimetres with the line width of the target's nozzle.
+  - Every group of values cites its sources, as the printer profiles do. The checks on cited sources live in `acw-rules`, and every shipped data file keeps them.
 - **Mechanisms, from R2:** gear centre distance from module and tooth counts plus backlash; layout checks for wheelbase, track width and ride height (F-410, F-411). Steering geometry follows in R3 (F-412).
 - **Standard parts:** ISO metric screws and nuts, heat inserts, common ball bearings and shafts are dimension tables in `acw-rules`. The geometry worker builds them from those finished numbers like any other feature (F-401).
 - **Fit feedback:** a report of fits, too tight or too loose, with a measured value if known, becomes a proposed correction: a new fit-table version, or a local change to the part. A fit-table correction lists the parts it affects, and each project moves to it in its own transaction (F-904, AD-13).
@@ -867,7 +881,7 @@ The next step for a part is derived the same way, from its status, its open warn
 - Every part has a manufacturing target: printer, nozzle, plate, material and fit table, from the project default or a per-part override (F-800).
 - **Printer profiles:** the Bambu Lab P1P and P1S profiles ship as data. Profiles from OrcaSlicer and PrusaSlicer are imported from their profile files into the library database (F-500, F-801).
   - The built-in profiles are TOML files in `crates/acw-print/data/printers/`, compiled into the app. Each holds the build volume, the usable area (printable area, edge margin, exclusion zones and printable height, as the vendor's slicer limits a stock printer), the enclosure, the nozzles and the plates, with the nozzle and plate that ship with the printer marked.
-  - Every group of values cites its sources: a title, an address and the day the values were last compared with it. A profile whose values cite nothing, or cite a source it does not list, is refused.
+  - Every group of values cites its sources: a title, an address and the day the values were last compared with it. A profile whose values cite nothing, or cite a source it does not list, is refused. The checks are the rules engine's, shared with materials and fit tables.
 - After each committed rebuild, `acw-checks` runs the live fit check against the usable volume (F-802) and the R1 printability checks: overhangs, minimum wall, smallest feature (F-504).
 - A failed rebuild blocks the commit; a check finding never does. It holds the part at Modeled and shows as a warning, so unfinished work can always be saved.
 - Check results are keyed by part hash and target, so an unchanged part is never checked twice. An AI turn runs the same checks on its staged revision before the preview, and the size check reads the bounding box that the rebuild returns, so an oversized part is flagged at once (F-802).

@@ -1,6 +1,6 @@
 # Pflichtenheft – AI CAD Workbench
 
-Dec 19, 2026
+Dec 21, 2026
 
 The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD models from plain language. The agent works only through real, validated modeling tools, so every result can be manufactured. Release 1 targets FDM 3D printing. The reference project is a 1:7 RC Formula 1 car built around off-the-shelf motors, wheels and electronics.
 
@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.9, draft |
+| Document | Pflichtenheft, version 0.10, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.10
+
+Version 0.10 makes the material entity hold what F-502 asks for (ACW-55).
+
+| Area | Change |
+| --- | --- |
+| Product data | D-08: a material holds its shrinkage too, as F-502 lists it. |
 
 ### Changes in version 0.9
 
@@ -500,7 +508,7 @@ my-f1-car/
 | D-05 | Joint | Type, the two parts it links, limits | Assembly |
 | D-06 | Component | Spec, STEP file, license, price | Assembly, bill of materials |
 | D-07 | Printer profile | Build volume, usable area, nozzle, plate types, fit table (default or calibrated) | Manufacturing targets |
-| D-08 | Material | Density, strength, heat limit, minimum wall | Parts |
+| D-08 | Material | Density, strength, heat limit, shrinkage, minimum wall | Parts |
 | D-09 | Intent record | Reason, author (user or AI), date | Feature or decision |
 | D-10 | Check result | Check type, pass, warn or fail, measured values | Part, version and target |
 | D-11 | Agent session | Turns, tool calls, model, tokens, cost | Versions it created |

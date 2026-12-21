@@ -72,6 +72,7 @@ dependencies = [
 name = "acw-print"
 version = "0.1.0"
 dependencies = [
+ "acw-rules",
  "serde",
  "toml",
 ]
