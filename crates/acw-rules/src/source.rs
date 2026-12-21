@@ -28,8 +28,8 @@ pub struct Source {
 ///
 /// - every source has a title, an `https://` address and the day it was
 ///   checked;
-/// - every group cites at least one source, and every source it cites is
-///   listed;
+/// - every group cites at least one source, each once, and every source
+///   it cites is listed;
 /// - every listed source is cited by some group.
 ///
 /// `citations` pairs each group's name, as an error should name it, with
@@ -58,7 +58,10 @@ pub fn check_citations(
         if cite.is_empty() {
             return Err(format!("{group} cites no source"));
         }
-        for key in *cite {
+        for (i, key) in cite.iter().enumerate() {
+            if cite[..i].contains(key) {
+                return Err(format!("{group} cites {key:?} twice"));
+            }
             if !sources.contains_key(key) {
                 return Err(format!(
                     "{group} cites {key:?}, which sources does not list"
@@ -167,6 +170,13 @@ mod tests {
         assert_eq!(
             check_citations(&sources(), &citations),
             Err("density cites no source".into())
+        );
+
+        let twice = keys(&["tds", "guide", "tds"]);
+        let citations = [("strength".to_string(), &twice[..])];
+        assert_eq!(
+            check_citations(&sources(), &citations),
+            Err("strength cites \"tds\" twice".into())
         );
 
         let forum = keys(&["tds", "guide", "forum"]);

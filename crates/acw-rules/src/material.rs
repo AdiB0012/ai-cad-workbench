@@ -16,9 +16,17 @@
 //! - **Heat limit** is the heat deflection temperature, where the
 //!   datasheet gives one.
 //!
-//! The minimum wall is two perimeters for every material, after Prusa's
-//! design guide; a check turns it into millimetres for the target's line
-//! width (owner decision on ACW-55).
+//! The minimum wall is two perimeters for every material (owner decision
+//! on ACW-55). Prusa's design guide, which it cites, marks one perimeter
+//! as the thinnest wall that prints and a wall between one and two
+//! perimeters as one that does not. A check turns it into millimetres for
+//! the target's line width.
+//!
+//! Strength and heat limit hold for the maker's test bars, which
+//! `condition` describes, such as dried and annealed. A part that took up
+//! water, nylon above all, is weaker. A check that needs a value the
+//! material lacks says the value is not known; it never takes zero or a
+//! default in its place.
 
 use std::collections::BTreeMap;
 
@@ -33,6 +41,10 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// The loads of ISO 75 a heat deflection temperature is measured under, in
 /// MPa: method A (1.8) and method B (0.45).
 pub const HDT_LOADS_MPA: [f64; 2] = [1.8, 0.45];
+
+/// The most perimeters a minimum wall may have. No printing guide asks for
+/// more; the bound catches a typing error in a hand-edited material.
+pub const MAX_MIN_WALL_PERIMETERS: u32 = 20;
 
 /// A material (D-08).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -75,6 +87,9 @@ pub struct Density {
 pub struct Strength {
     pub tensile_xy_mpa: f64,
     pub tensile_z_mpa: f64,
+    /// How the test bars were treated before the test, as the datasheet
+    /// says, such as `Test bars annealed and dried at 80 °C for 12 h`.
+    pub condition: String,
     pub cite: Vec<String>,
 }
 
@@ -86,6 +101,9 @@ pub struct HeatLimit {
     pub hdt_c: f64,
     /// One of [`HDT_LOADS_MPA`].
     pub load_mpa: f64,
+    /// How the test bars were treated before the test, as for
+    /// [`Strength::condition`].
+    pub condition: String,
     pub cite: Vec<String>,
 }
 
@@ -125,11 +143,13 @@ impl Material {
     /// - the id is lowercase words joined by hyphens, and the name and the
     ///   filament it is based on are not empty;
     /// - density, both tensile strengths and the heat deflection
-    ///   temperature are finite numbers above zero, and the heat
-    ///   deflection temperature names a load of ISO 75;
+    ///   temperature are finite numbers above zero, the heat deflection
+    ///   temperature names a load of ISO 75, and both say how their test
+    ///   bars were treated;
     /// - shrinkage is a range from zero up, below 100 %, with its minimum
     ///   no larger than its maximum;
-    /// - the minimum wall is one perimeter or more;
+    /// - the minimum wall is from one perimeter up to
+    ///   [`MAX_MIN_WALL_PERIMETERS`];
     /// - every group of values cites at least one source, every cited
     ///   source is listed, and every listed source is cited.
     pub fn validate(&self) -> Result<(), Error> {
@@ -156,6 +176,9 @@ impl Material {
         positive("density.g_per_cm3", self.density.g_per_cm3).map_err(invalid)?;
         positive("strength.tensile_xy_mpa", self.strength.tensile_xy_mpa).map_err(invalid)?;
         positive("strength.tensile_z_mpa", self.strength.tensile_z_mpa).map_err(invalid)?;
+        if self.strength.condition.trim().is_empty() {
+            return Err(invalid("strength.condition must not be empty".into()));
+        }
 
         if let Some(heat) = &self.heat_limit {
             positive("heat_limit.hdt_c", heat.hdt_c).map_err(invalid)?;
@@ -164,6 +187,9 @@ impl Material {
                     "heat_limit.load_mpa {} must be a load of ISO 75: 1.8 or 0.45",
                     heat.load_mpa
                 )));
+            }
+            if heat.condition.trim().is_empty() {
+                return Err(invalid("heat_limit.condition must not be empty".into()));
             }
         }
 
@@ -186,8 +212,11 @@ impl Material {
             }
         }
 
-        if self.min_wall.perimeters == 0 {
-            return Err(invalid("min_wall.perimeters must be 1 or more".into()));
+        if !(1..=MAX_MIN_WALL_PERIMETERS).contains(&self.min_wall.perimeters) {
+            return Err(invalid(format!(
+                "min_wall.perimeters {} must be from 1 to {MAX_MIN_WALL_PERIMETERS}",
+                self.min_wall.perimeters
+            )));
         }
 
         check_citations(&self.sources, &self.citations()).map_err(invalid)
@@ -195,9 +224,11 @@ impl Material {
 
     /// The minimum wall in millimetres for a line width, such as 0.45 mm
     /// for a 0.4 mm nozzle in PrusaSlicer. The slicer's line width, not
-    /// the nozzle's diameter, decides how wide a perimeter is.
-    pub fn min_wall_mm(&self, line_width_mm: f64) -> f64 {
-        f64::from(self.min_wall.perimeters) * line_width_mm
+    /// the nozzle's diameter, decides how wide a perimeter is. None for a
+    /// line width that is not a finite number above zero.
+    pub fn min_wall_mm(&self, line_width_mm: f64) -> Option<f64> {
+        (line_width_mm.is_finite() && line_width_mm > 0.0)
+            .then(|| f64::from(self.min_wall.perimeters) * line_width_mm)
     }
 
     /// Every group's citations, named as the TOML names the group.
@@ -357,12 +388,26 @@ mod tests {
     }
 
     #[test]
-    fn the_minimum_wall_is_one_perimeter_or_more() {
+    fn the_minimum_wall_is_from_one_to_twenty_perimeters() {
         let mut m = abs();
-        m.min_wall.perimeters = 0;
-        assert!(message(&m).contains("min_wall.perimeters"));
-        m.min_wall.perimeters = 1;
-        assert_eq!(m.validate(), Ok(()));
+        for bad in [0, 21, u32::MAX] {
+            m.min_wall.perimeters = bad;
+            assert!(message(&m).contains("must be from 1 to 20"), "{bad}");
+        }
+        for good in [1, 20] {
+            m.min_wall.perimeters = good;
+            assert_eq!(m.validate(), Ok(()), "{good}");
+        }
+    }
+
+    #[test]
+    fn strength_and_heat_limit_say_how_their_bars_were_treated() {
+        let mut m = abs();
+        m.strength.condition = " ".into();
+        assert_eq!(message(&m), "strength.condition must not be empty");
+        let mut m = abs();
+        m.heat_limit.as_mut().unwrap().condition = String::new();
+        assert_eq!(message(&m), "heat_limit.condition must not be empty");
     }
 
     #[test]
@@ -395,7 +440,10 @@ mod tests {
     fn the_minimum_wall_in_millimetres() {
         let m = abs();
         assert_eq!(m.min_wall.perimeters, 2);
-        assert!((m.min_wall_mm(0.45) - 0.9).abs() < 1e-12);
-        assert!((m.min_wall_mm(0.42) - 0.84).abs() < 1e-12);
+        assert!((m.min_wall_mm(0.45).unwrap() - 0.9).abs() < 1e-12);
+        assert!((m.min_wall_mm(0.42).unwrap() - 0.84).abs() < 1e-12);
+        for bad in [0.0, -0.4, f64::NAN, f64::INFINITY] {
+            assert_eq!(m.min_wall_mm(bad), None, "{bad}");
+        }
     }
 }

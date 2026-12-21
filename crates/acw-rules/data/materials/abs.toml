@@ -1,8 +1,10 @@
 # ABS: a built-in material (F-502, D-08).
 #
-# Every group of values cites its sources, keys in [sources]. The values
-# are the ones the maker of the filament in based_on publishes (owner
-# decision, ACW-55). Strength and heat limit come from printed test bars.
+# Every group of values cites its sources, keys in [sources]. Density,
+# strength and heat limit are the ones the maker of the filament in
+# based_on publishes for printed test bars (owner decision, ACW-55). The
+# minimum wall cites Prusa's guide. So does the shrinkage, which Prusa
+# gives for ABS in general, not for Bambu ABS.
 
 schema_version = 1
 id = "abs"
@@ -17,12 +19,14 @@ cite = ["tds"]
 [strength]
 tensile_xy_mpa = 33.0
 tensile_z_mpa = 28.0
+condition = "Test bars annealed and dried at 80 °C for 12 h"
 cite = ["tds"]
 
 # Heat deflection temperature under a 0.45 MPa load (ISO 75).
 [heat_limit]
 hdt_c = 87.0
 load_mpa = 0.45
+condition = "Test bars annealed and dried at 80 °C for 12 h"
 cite = ["tds"]
 
 # Prusa gives the shrinkage as "usually somewhere around 1-2%".
@@ -31,8 +35,9 @@ min_pct = 1.0
 max_pct = 2.0
 cite = ["prusa-abs"]
 
-# Two perimeters for every material, after Prusa's guide on thin walls
-# (owner decision, ACW-55).
+# Two perimeters for every material (owner decision, ACW-55). Prusa's
+# guide marks one perimeter as the thinnest wall that prints, and a wall
+# between one and two perimeters as one that does not.
 [min_wall]
 perimeters = 2
 cite = ["prusa-modeling"]
