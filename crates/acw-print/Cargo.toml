@@ -10,8 +10,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+acw-rules = { path = "../acw-rules" }
 serde = { version = "1.0.230", features = ["derive"] }
 toml = "1.2.3"
-
-[dev-dependencies]
-acw-rules = { path = "../acw-rules" }

@@ -28,6 +28,14 @@ Version 0.11 records the owner's decision that a fit table also holds the hole s
 | Manufacturing intelligence | F-501: calibration stores the hole shrink with the press, sliding and loose clearances. The fit-test coupon measures it with a steel pin. Heat-insert holes use it, as section 4.5 says. |
 | Glossary | Fit table: four values in mm per side. New entry: hole shrink. |
 
+### Changes in version 0.10
+
+Version 0.10 makes the material entity hold what F-502 asks for (ACW-55).
+
+| Area | Change |
+| --- | --- |
+| Product data | D-08: a material holds its shrinkage too, as F-502 lists it. |
+
 ### Changes in version 0.9
 
 Version 0.9 records the owner's request for panels the user can resize (ACW-37).
@@ -509,7 +517,7 @@ my-f1-car/
 | D-05 | Joint | Type, the two parts it links, limits | Assembly |
 | D-06 | Component | Spec, STEP file, license, price | Assembly, bill of materials |
 | D-07 | Printer profile | Build volume, usable area, nozzle, plate types, fit table (default or calibrated) | Manufacturing targets |
-| D-08 | Material | Density, strength, heat limit, minimum wall | Parts |
+| D-08 | Material | Density, strength, heat limit, shrinkage, minimum wall | Parts |
 | D-09 | Intent record | Reason, author (user or AI), date | Feature or decision |
 | D-10 | Check result | Check type, pass, warn or fail, measured values | Part, version and target |
 | D-11 | Agent session | Turns, tool calls, model, tokens, cost | Versions it created |
