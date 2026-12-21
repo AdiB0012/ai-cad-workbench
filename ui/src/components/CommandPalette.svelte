@@ -113,7 +113,7 @@
     align-items: center;
     gap: 8px;
     padding: 0 14px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--divider);
     color: var(--muted);
   }
   input {
@@ -172,9 +172,8 @@
     font-size: 11px;
     color: var(--muted);
     padding: 1px 5px;
-    border: 1px solid var(--border);
     border-radius: 4px;
-    background: var(--panel);
+    background: var(--sunken);
   }
   .none {
     margin: 0;

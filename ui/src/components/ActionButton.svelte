@@ -8,6 +8,7 @@
   let {
     id,
     variant = 'icon',
+    tone,
     role,
     children,
   }: {
@@ -15,6 +16,12 @@
     id: string;
     /** `icon`: a square icon button; `text`: a button with a visible label. */
     variant?: 'icon' | 'text';
+    /**
+     * A framed text button, as the mockups draw a decision: `primary` is
+     * filled, for the step that goes on; `secondary` is outlined. Without
+     * one the button is plain text.
+     */
+    tone?: 'primary' | 'secondary';
     /** `tab` for a tab in a tab list; `aria-selected` then shows the state. */
     role?: 'tab';
     children?: Snippet;
@@ -34,7 +41,7 @@
 
 <button
   type="button"
-  class={variant === 'icon' ? 'ib' : 'tb'}
+  class={[variant === 'icon' ? 'ib' : 'tb', tone && 'btn', tone === 'primary' && 'primary']}
   data-action={id}
   {role}
   aria-label={variant === 'icon' ? label : undefined}

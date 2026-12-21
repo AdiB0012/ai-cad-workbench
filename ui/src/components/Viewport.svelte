@@ -565,6 +565,7 @@
     display: block;
     outline: none;
   }
+  /* Everything that floats over the model is lifted off it (elev-2). */
   .tools {
     position: absolute;
     left: 12px;
@@ -577,6 +578,10 @@
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: 8px;
+    box-shadow: var(--elev-2);
+  }
+  .tools :global(.ib[aria-pressed='true']) {
+    background: var(--sunken);
   }
   .section {
     position: absolute;
@@ -591,6 +596,7 @@
     border: 1px solid var(--border);
     border-radius: 8px;
     font-size: 12px;
+    box-shadow: var(--elev-2);
   }
   .axes {
     display: flex;
@@ -624,6 +630,7 @@
     border: 1px solid var(--border);
     border-radius: 8px;
     font-size: 12px;
+    box-shadow: var(--elev-2);
   }
   .selection ul {
     margin: 0 0 6px;
@@ -641,6 +648,7 @@
     border: 1px solid var(--border);
     border-radius: 8px;
     font-size: 12px;
+    box-shadow: var(--elev-2);
   }
   .measure p {
     margin: 0;
@@ -675,6 +683,7 @@
     border-radius: 8px;
     font-size: 12px;
     color: var(--muted);
+    box-shadow: var(--elev-2);
   }
   .not-shown {
     color: var(--bad);
@@ -697,6 +706,7 @@
     font-size: 12px;
     color: var(--accent);
     pointer-events: none;
+    box-shadow: var(--elev-2);
   }
   .dash {
     width: 16px;

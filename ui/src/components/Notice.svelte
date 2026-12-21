@@ -10,6 +10,7 @@
 </script>
 
 <div class="notice" role="alert">
+  <span class="dot" aria-hidden="true"></span>
   <div class="text">
     <strong>{failureMessage(failure.code)}</strong>
     {#if failure.detail}<span class="detail">{failure.detail}</span>{/if}
@@ -18,16 +19,24 @@
 </div>
 
 <style>
+  /* A card that floats over the model: a red dot marks it as a failure. */
   .notice {
     display: flex;
     align-items: flex-start;
     gap: 10px;
     padding: 10px 8px 10px 14px;
-    border: 1px solid var(--border);
-    border-left: 3px solid var(--bad);
-    border-radius: 8px;
-    background: var(--panel);
-    box-shadow: 0 6px 20px var(--shadow);
+    border: 1px solid var(--card-line);
+    border-radius: 10px;
+    background: var(--card);
+    box-shadow: var(--elev-2);
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    margin-top: 6px;
+    border-radius: 50%;
+    background: var(--bad);
+    flex: none;
   }
   .text {
     display: flex;

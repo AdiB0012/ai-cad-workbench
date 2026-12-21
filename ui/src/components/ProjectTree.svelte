@@ -155,10 +155,8 @@
   }
   h3 {
     margin: 0 0 6px;
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--muted);
   }
   ul {
@@ -187,9 +185,12 @@
     border-left: 1px solid var(--divider);
   }
   .features li {
-    padding: 2px 4px;
-    border-radius: 4px;
+    padding: 3px 6px;
+    border-radius: 6px;
     cursor: default;
+  }
+  .features li:hover {
+    background: var(--hover);
   }
   .features li[aria-selected='true'] {
     background: var(--accent-soft);
@@ -227,7 +228,18 @@
   .start {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
+    align-items: stretch;
+    gap: 6px;
+  }
+  /* Raised buttons on the well, as the mockups' secondary buttons are. */
+  .start :global(.tb) {
+    height: 32px;
+    padding: 0 12px;
+    text-align: left;
+    font-weight: 500;
+    background: var(--card);
+    border: 1px solid var(--card-line);
+    border-radius: 7px;
+    box-shadow: var(--elev-1);
   }
 </style>

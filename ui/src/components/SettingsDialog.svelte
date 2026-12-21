@@ -364,7 +364,7 @@
                     bind:value={() => baseUrl, (value) => (typedBaseUrl = value)}
                     onkeydown={onAddressKeydown}
                   />
-                  <ActionButton id="settings.model.discover" variant="text" />
+                  <ActionButton id="settings.model.discover" variant="text" tone="secondary" />
                 </div>
                 <p class="note">{t('model.baseUrlNote')}</p>
               {/if}
@@ -374,7 +374,7 @@
                     {t(line.key, line.params)}
                     {#if line.detail}<span class="detail">{line.detail}</span>{/if}
                   </p>
-                  {#if provider === 'claude_code'}<ActionButton id="model.check" variant="text" />{/if}
+                  {#if provider === 'claude_code'}<ActionButton id="model.check" variant="text" tone="secondary" />{/if}
                 </div>
               {/if}
               <div class="field">
@@ -392,7 +392,7 @@
                 <datalist id={`settings-models-${provider}`}>
                   {#each offered(provider) as choice (choice.id)}<option value={choice.id}>{choice.label}</option>{/each}
                 </datalist>
-                <ActionButton id={`model.use.${provider}`} variant="text" />
+                <ActionButton id={`model.use.${provider}`} variant="text" tone="secondary" />
               </div>
               {#if refused?.provider === provider}
                 <p class="bad" role="alert">{failureMessage(refused.failure.code)} {refused.failure.detail}</p>
@@ -410,8 +410,8 @@
                     bind:value={typed[key.provider]}
                     onkeydown={(event) => onkeydown(event, key.provider)}
                   />
-                  <ActionButton id={`keys.save.${key.provider}`} variant="text" />
-                  <ActionButton id={`keys.remove.${key.provider}`} variant="text" />
+                  <ActionButton id={`keys.save.${key.provider}`} variant="text" tone="secondary" />
+                  <ActionButton id={`keys.remove.${key.provider}`} variant="text" tone="secondary" />
                 </div>
               {/if}
               <CapabilitiesTable {provider} />
@@ -452,7 +452,7 @@
             {/if}
             <div class="field">
               <span class="spacer"></span>
-              <ActionButton id="settings.limits.save" variant="text" />
+              <ActionButton id="settings.limits.save" variant="text" tone="secondary" />
             </div>
           </div>
         {:else if section === 'privacy'}
@@ -547,13 +547,15 @@
   }
   nav :global(.tb[aria-pressed='true']) {
     color: var(--text);
-    background: var(--panel);
-    box-shadow: 0 1px 2px var(--shadow);
+    background: var(--raised);
+    box-shadow: var(--elev-1);
   }
+  /* The section is a well, so its cards stand out of it. */
   section {
     flex: 1;
     padding: 18px 22px;
     overflow-y: auto;
+    background: var(--well);
   }
   h3 {
     margin: 0 0 8px;
@@ -586,8 +588,8 @@
   }
   .options :global(.tb[aria-pressed='true']) {
     color: var(--text);
-    background: var(--panel);
-    box-shadow: 0 1px 2px var(--shadow);
+    background: var(--raised);
+    box-shadow: var(--elev-1);
   }
   h4 {
     margin: 8px 0 0;
@@ -605,6 +607,10 @@
     border-bottom: 1px solid var(--divider);
     overflow-wrap: anywhere;
   }
+  .log thead th {
+    font-weight: 500;
+    color: var(--muted);
+  }
   .num {
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -620,14 +626,13 @@
   .in-use {
     margin: 8px 0 12px;
   }
+  /* The card's look comes from app.css; this is its layout. */
   .card {
     display: flex;
     flex-direction: column;
     gap: 8px;
     padding: 12px 14px;
     margin-bottom: 12px;
-    border: 1px solid var(--border);
-    border-radius: 10px;
   }
   .card-head {
     display: flex;
@@ -677,6 +682,12 @@
   .field input {
     flex: 1;
     min-width: 0;
+    font: inherit;
+    color: var(--text);
+    padding: 4px 8px;
+    background: var(--card);
+    border: 1px solid var(--input-border);
+    border-radius: 6px;
   }
   .key .state {
     width: 110px;

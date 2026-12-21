@@ -1,8 +1,12 @@
-/* Design tokens from the mockups: light and dark themes. */
+/* Design tokens from the mockups: light and dark themes. The layers, from
+   back to front: the window ground (bg), panel chrome (panel), the well behind
+   panel content (well), cards on the well (card, with card-line and a
+   card-head band), and raised segments (raised). elev-1 lifts chrome and
+   cards; elev-2 lifts what floats over the model. */
 :root,
 [data-theme='light'] {
   color-scheme: light;
-  --bg: #f4f4f5;
+  --bg: #edeef1;
   --panel: #ffffff;
   --sunken: #f1f1f3;
   --hover: #f4f4f5;
@@ -28,6 +32,17 @@
   --model: #b9bec8;
   --model-edge: #2a2c33;
   --model-cut: #7ea2f0;
+  --well: #f6f7f9;
+  --card: #ffffff;
+  --card-line: #e4e4e7;
+  --card-head: #f3f4f7;
+  --raised: #ffffff;
+  --bubble: #eaf1ff;
+  --bubble-line: #d3e1fd;
+  --ok-soft: #ecf8f0;
+  --warn-soft: #fff6e8;
+  --elev-1: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.08);
+  --elev-2: 0 6px 16px rgba(16, 24, 40, 0.1), 0 1px 3px rgba(16, 24, 40, 0.08);
 }
 
 [data-theme='dark'] {
@@ -58,6 +73,17 @@
   --model: #7d8492;
   --model-edge: #16171a;
   --model-cut: #3b5fb0;
+  --well: #101012;
+  --card: #1c1c20;
+  --card-line: #2f2f35;
+  --card-head: #24242a;
+  --raised: #2a2a30;
+  --bubble: #1a2440;
+  --bubble-line: #2b3b68;
+  --ok-soft: #0f2417;
+  --warn-soft: #2a1f0d;
+  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.35);
+  --elev-2: 0 8px 24px rgba(0, 0, 0, 0.6), 0 1px 3px rgba(0, 0, 0, 0.5);
 }
 
 html,
@@ -130,4 +156,36 @@ canvas:focus-visible {
 
 .ib[aria-pressed='true'] {
   color: var(--text);
+}
+
+/* Framed text buttons (ActionButton's tone): outlined, and filled for the
+   step that goes on. */
+.tb.btn {
+  min-height: 30px;
+  padding: 4px 12px;
+  font-weight: 500;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+
+.tb.btn.primary {
+  font-weight: 600;
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+  border-color: var(--primary-bg);
+}
+
+.tb.btn.primary:hover:not(:disabled) {
+  background: var(--primary-bg);
+  color: var(--primary-fg);
+  opacity: 0.88;
+}
+
+/* A card on a well: its own background, line and the first shadow level. */
+.card {
+  background: var(--card);
+  border: 1px solid var(--card-line);
+  border-radius: 10px;
+  box-shadow: var(--elev-1);
 }
