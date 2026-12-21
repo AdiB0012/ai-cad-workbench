@@ -11,7 +11,8 @@
   // provider's API key in the OS keychain. A key goes to the core once and
   // is not kept here; the window only learns whether the keychain holds
   // one. F-302: each card shows what its model can do, and the user can
-  // set each value by hand.
+  // set each value by hand. F-502: the materials section edits and adds
+  // materials (MaterialsSettings).
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { Failure, Limits, ModelProvider } from '../lib/core';
@@ -22,6 +23,7 @@
   import { SETTINGS_SECTIONS, THEMES, type View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import CapabilitiesTable from './CapabilitiesTable.svelte';
+  import MaterialsSettings from './MaterialsSettings.svelte';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
 
@@ -454,6 +456,8 @@
               <ActionButton id="settings.limits.save" variant="text" />
             </div>
           </div>
+        {:else if section === 'materials'}
+          <MaterialsSettings />
         {:else if section === 'privacy'}
           <div class="choice" role="group" aria-labelledby="settings-local-only">
             <span id="settings-local-only">{t('privacy.localOnlyTitle')}</span>

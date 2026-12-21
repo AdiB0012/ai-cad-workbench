@@ -19,6 +19,7 @@ dependencies = [
  "acw-core",
  "acw-gateway",
  "acw-net",
+ "acw-rules",
  "acw-store",
  "acw-tools",
  "acw-workers",

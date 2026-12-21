@@ -224,6 +224,33 @@ impl Bench {
         }
     }
 
+    /// Opens the library database in the app-data `folder` on a blocking
+    /// thread (F-502). Until it is open, the window shows the built-in
+    /// materials and edits wait; if it does not open, the window says why.
+    pub fn start_library<R: Runtime>(&self, app: &AppHandle<R>, folder: Option<PathBuf>) {
+        let bench = self.clone();
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let opened = match folder {
+                Some(folder) => {
+                    acw_store::Library::open(&folder.join(acw_store::library::FILE_NAME))
+                        .map_err(Failure::from)
+                }
+                None => Err(Failure::new(
+                    "io",
+                    "the system gives the app no app-data folder",
+                )),
+            };
+            if let Err(failure) = &opened {
+                eprintln!("the library database did not open: {}", failure.detail);
+            }
+            let _ = bench.change(&app, move |wb, _| {
+                wb.set_library(opened);
+                Ok(())
+            });
+        });
+    }
+
     /// Starts the egress guard with local-only mode as the settings in
     /// `folder` hold it, and sends the window the connection log as it
     /// grows (F-304, NF-17). Without the guard nothing can go online.
@@ -1382,6 +1409,57 @@ pub async fn keys_remove<R: Runtime>(
         keychain.remove(provider).map(|()| false)
     })
     .await
+}
+
+/// What [`materials_add`] answers: the new material's id, and the view
+/// revision that shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MaterialAdded {
+    pub id: String,
+    pub revision: u64,
+}
+
+/// Saves the user's values for the material `id` in the library database
+/// (F-502). The core decides which values still cite a source.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn materials_save<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    id: String,
+    values: acw_rules::Values,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.material_save(&id, values)).await
+}
+
+/// Adds a copy of the material `from` under `name` (F-502).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn materials_add<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    from: String,
+    name: String,
+) -> Result<MaterialAdded, Failure> {
+    let bench = bench.inner().clone();
+    let (id, applied) = tauri::async_runtime::spawn_blocking(move || {
+        bench.change_with(&app, |wb, _| wb.material_add(&from, &name))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))??;
+    Ok(MaterialAdded {
+        id,
+        revision: applied.revision,
+    })
+}
+
+/// Removes the user's edit of a built-in material, or a material the user
+/// added (F-502). The window asks the user first.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn materials_remove<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    id: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.material_remove(&id)).await
 }
 
 /// Runs `op` on the keychain for `provider` on a blocking thread, then
