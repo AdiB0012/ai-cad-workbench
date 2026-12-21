@@ -3,7 +3,8 @@
 use std::fmt;
 use std::path::PathBuf;
 
-/// Everything that can go wrong reading or writing a project.
+/// Everything that can go wrong reading or writing a project or the
+/// library database.
 #[derive(Debug)]
 pub enum Error {
     /// The operating system refused a file operation.
@@ -30,6 +31,8 @@ pub enum Error {
     Invalid { path: PathBuf, message: String },
     /// Another app instance has the project open.
     Locked { path: PathBuf },
+    /// The library database refused a call, or the file is not one.
+    Database { path: PathBuf, message: String },
 }
 
 impl fmt::Display for Error {
@@ -70,7 +73,9 @@ impl fmt::Display for Error {
                     )
                 }
             }
-            Self::Invalid { path, message } => write!(f, "{}: {message}", path.display()),
+            Self::Invalid { path, message } | Self::Database { path, message } => {
+                write!(f, "{}: {message}", path.display())
+            }
             Self::Locked { path } => write!(
                 f,
                 "{} is open in another window of the app; close it there first",

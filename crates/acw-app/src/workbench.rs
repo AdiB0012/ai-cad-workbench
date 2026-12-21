@@ -420,6 +420,7 @@ impl From<acw_store::Error> for Failure {
             E::NotEmpty { .. } => "not_empty",
             E::UnsupportedVersion { .. } => "unsupported_version",
             E::Locked { .. } => "locked",
+            E::Database { .. } => "library",
         };
         Self::new(code, err.to_string())
     }
