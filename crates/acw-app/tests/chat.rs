@@ -268,7 +268,12 @@ fn a_reply_calls_a_tool_and_the_turn_goes_on_with_its_result() {
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter_map(|event| event["event"].as_str().map(str::to_string))
         .collect();
-    assert_eq!(kinds, ["begin", "call", "call", "reject"], "{log}");
+    // F-305: each reply's tokens and cost are in it too.
+    assert_eq!(
+        kinds,
+        ["begin", "usage", "call", "call", "usage", "reject"],
+        "{log}"
+    );
 }
 
 /// A plan as the model submits it with `submit_plan`. Its one assertion
@@ -791,6 +796,54 @@ fn a_limit_outside_its_range_is_refused() {
     assert_eq!(err["code"], "limits_invalid");
     let snapshot = s.invoke("project_snapshot", json!({})).unwrap();
     assert_eq!(snapshot["slices"]["chat"]["limits"]["minutes"], 15);
+}
+
+/// F-305: the window sets a price and a budget through the core, which
+/// checks them. The costs slice shows both.
+#[test]
+fn the_window_sets_a_price_and_a_budget() {
+    let s = session(None);
+    let costs = |s: &Session| {
+        let snapshot = s.invoke("project_snapshot", json!({})).unwrap();
+        snapshot["slices"]["costs"]["providers"][1].clone()
+    };
+    let before = costs(&s);
+    assert_eq!(before["provider"], "anthropic");
+    assert_eq!(before["price"]["state"], "built_in");
+    assert!(before["budget"].is_null());
+
+    let model = before["price"]["model"].clone();
+    let price = json!({ "input_usd_per_mtok": 1.5, "output_usd_per_mtok": 6.0 });
+    let set = json!({ "provider": "anthropic", "model": model, "price": price });
+    // As for the limits: without a settings folder they hold all the same.
+    let _ = s.invoke("price_set", set);
+    let _ = s.invoke(
+        "budget_set",
+        json!({ "provider": "anthropic", "usd": 20.0 }),
+    );
+    let set = costs(&s);
+    assert_eq!(set["price"]["state"], "set");
+    assert_eq!(set["price"]["output_usd_per_mtok"], 6.0);
+    assert_eq!(
+        set["budget"],
+        json!({ "allowed_usd": 20.0, "used_usd": 0.0, "state": "ok" })
+    );
+
+    let wrong = json!({ "provider": "anthropic", "usd": 0.0 });
+    let err = s.invoke("budget_set", wrong).unwrap_err();
+    assert_eq!(err["code"], "budget_invalid");
+    let free = json!({ "provider": "claude_code", "model": "claude-sonnet-5-5", "price": price });
+    let err = s.invoke("price_set", free).unwrap_err();
+    assert_eq!(err["code"], "price_invalid");
+    assert_eq!(costs(&s), set);
+
+    let back = json!({ "provider": "anthropic", "model": model, "price": null });
+    let _ = s.invoke("price_set", back);
+    let _ = s.invoke(
+        "budget_set",
+        json!({ "provider": "anthropic", "usd": null }),
+    );
+    assert_eq!(costs(&s), before);
 }
 
 /// Nothing waits for a click, so there is nothing to allow.

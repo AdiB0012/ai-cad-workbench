@@ -1,9 +1,9 @@
 //! The app's own settings, apart from any project: `settings.json` in the
 //! app's config folder (docs/architecture.md, "Files"). Local-only mode
 //! (F-304), the model the assistant uses (F-300, F-313), what the user
-//! set by hand of what each model can do (F-302) and the limits of an AI
-//! turn (F-209) live here. No secret does: keys stay in the OS keychain
-//! (F-306).
+//! set by hand of what each model can do (F-302), the limits of an AI turn
+//! (F-209), and the prices and monthly budgets the user set (F-305) live
+//! here. No secret does: keys stay in the OS keychain (F-306).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -22,10 +22,10 @@ pub const FILE: &str = "settings.json";
 pub const SET_ASIDE: &str = "settings.unreadable.json";
 
 /// The version of the file's layout. Version 1 had no models, version 2
-/// no Claude subscription, version 3 no capabilities set by hand and
-/// version 4 no turn limits; each reads as version 5 with the defaults of
-/// what it lacked.
-const SCHEMA_VERSION: u32 = 5;
+/// no Claude subscription, version 3 no capabilities set by hand, version 4
+/// no turn limits and version 5 no prices or budgets; each reads as version
+/// 6 with the defaults of what it lacked.
+const SCHEMA_VERSION: u32 = 6;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -167,7 +167,7 @@ impl ProviderKind {
 
 /// Which adapter the assistant uses, and what each one reaches. Each
 /// adapter keeps its own, so switching back and forth keeps both (UC-08).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelSettings {
     /// The adapter in use; none until the user picks one.
@@ -186,12 +186,16 @@ impl Default for ModelSettings {
             anthropic: AnthropicSettings {
                 model: acw_gateway::anthropic::DEFAULT_MODEL.into(),
                 capabilities: BTreeMap::new(),
+                prices: BTreeMap::new(),
+                monthly_budget_usd: None,
             },
             claude_code: ClaudeCodeSettings::default(),
             openai_compatible: OpenAiSettings {
                 base_url: acw_gateway::openai::DEFAULT_BASE_URL.into(),
                 model: String::new(),
                 capabilities: BTreeMap::new(),
+                prices: BTreeMap::new(),
+                monthly_budget_usd: None,
             },
         }
     }
@@ -238,6 +242,127 @@ impl ModelSettings {
         .into_iter()
         .all(|kind| self.capabilities(kind).is_empty())
     }
+
+    /// The prices the user set for `kind`'s models, by model id (F-305).
+    /// Claude on the plan costs nothing per token, so it has none.
+    pub fn prices(&self, kind: ProviderKind) -> Option<&BTreeMap<String, PriceSettings>> {
+        match kind {
+            ProviderKind::Anthropic => Some(&self.anthropic.prices),
+            ProviderKind::ClaudeCode => None,
+            ProviderKind::OpenaiCompatible => Some(&self.openai_compatible.prices),
+        }
+    }
+
+    /// The same, to change.
+    pub fn prices_mut(
+        &mut self,
+        kind: ProviderKind,
+    ) -> Option<&mut BTreeMap<String, PriceSettings>> {
+        match kind {
+            ProviderKind::Anthropic => Some(&mut self.anthropic.prices),
+            ProviderKind::ClaudeCode => None,
+            ProviderKind::OpenaiCompatible => Some(&mut self.openai_compatible.prices),
+        }
+    }
+
+    /// What `kind`'s replies may cost in a month, in US dollars, if the
+    /// user set a budget (F-305).
+    pub fn monthly_budget_usd(&self, kind: ProviderKind) -> Option<f64> {
+        match kind {
+            ProviderKind::Anthropic => self.anthropic.monthly_budget_usd,
+            ProviderKind::ClaudeCode => None,
+            ProviderKind::OpenaiCompatible => self.openai_compatible.monthly_budget_usd,
+        }
+    }
+
+    /// Sets or removes the monthly budget of an adapter whose replies cost
+    /// money. Claude on the plan takes none.
+    pub fn set_monthly_budget_usd(&mut self, kind: ProviderKind, budget: Option<f64>) {
+        match kind {
+            ProviderKind::Anthropic => self.anthropic.monthly_budget_usd = budget,
+            ProviderKind::ClaudeCode => {}
+            ProviderKind::OpenaiCompatible => self.openai_compatible.monthly_budget_usd = budget,
+        }
+    }
+
+    /// Whether the user set no price and no budget.
+    fn sets_no_costs(&self) -> bool {
+        [ProviderKind::Anthropic, ProviderKind::OpenaiCompatible]
+            .into_iter()
+            .all(|kind| {
+                self.prices(kind).is_none_or(BTreeMap::is_empty)
+                    && self.monthly_budget_usd(kind).is_none()
+            })
+    }
+
+    /// Whether every price and budget lies in its range; else why not.
+    fn check_costs(&self) -> Result<(), Failure> {
+        for kind in [ProviderKind::Anthropic, ProviderKind::OpenaiCompatible] {
+            for price in self.prices(kind).into_iter().flat_map(BTreeMap::values) {
+                price.checked()?;
+            }
+            if let Some(budget) = self.monthly_budget_usd(kind) {
+                checked_budget(budget)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What a million tokens of a model cost, as the user set it (F-305). It
+/// goes over the built-in price.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PriceSettings {
+    pub input_usd_per_mtok: f64,
+    pub output_usd_per_mtok: f64,
+}
+
+/// The range of a price the user sets, in US dollars per million tokens.
+pub const PRICE_USD: std::ops::RangeInclusive<f64> = 0.0..=10_000.0;
+
+/// The range of a monthly budget, in US dollars.
+pub const BUDGET_USD: std::ops::RangeInclusive<f64> = 0.01..=100_000.0;
+
+impl PriceSettings {
+    /// The price, if both numbers lie in their range; else why not.
+    pub fn checked(self) -> Result<Self, Failure> {
+        // NaN lies in no range.
+        if PRICE_USD.contains(&self.input_usd_per_mtok)
+            && PRICE_USD.contains(&self.output_usd_per_mtok)
+        {
+            return Ok(self);
+        }
+        Err(Failure::new(
+            "price_invalid",
+            format!(
+                "a price takes {} to {} US dollars per million tokens",
+                PRICE_USD.start(),
+                PRICE_USD.end()
+            ),
+        ))
+    }
+}
+
+/// A monthly budget, if it lies in its range; else why not.
+pub fn checked_budget(usd: f64) -> Result<f64, Failure> {
+    if BUDGET_USD.contains(&usd) {
+        return Ok(usd);
+    }
+    Err(Failure::new(
+        "budget_invalid",
+        format!(
+            "a monthly budget takes {} to {} US dollars",
+            BUDGET_USD.start(),
+            BUDGET_USD.end()
+        ),
+    ))
+}
+
+impl From<PriceSettings> for acw_gateway::Price {
+    fn from(price: PriceSettings) -> Self {
+        Self::flat(price.input_usd_per_mtok, price.output_usd_per_mtok)
+    }
 }
 
 /// What the user set by hand of what one model can do (F-302). A value
@@ -283,7 +408,7 @@ impl From<CapabilitySettings> for acw_gateway::Capabilities {
 }
 
 /// The Anthropic adapter's settings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AnthropicSettings {
     /// The model's id, such as `claude-sonnet-5-5`.
@@ -292,6 +417,14 @@ pub struct AnthropicSettings {
     /// version 3 files.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub capabilities: BTreeMap<String, CapabilitySettings>,
+    /// The prices the user set, by model id (F-305). Missing from files
+    /// before version 6.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub prices: BTreeMap<String, PriceSettings>,
+    /// What the adapter's replies may cost in a month, in US dollars; none
+    /// until the user sets one (F-305).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly_budget_usd: Option<f64>,
 }
 
 /// The Claude subscription's settings (F-313).
@@ -315,7 +448,7 @@ impl Default for ClaudeCodeSettings {
 }
 
 /// The OpenAI-compatible adapter's settings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OpenAiSettings {
     /// The server's address up to its version, such as
@@ -328,6 +461,14 @@ pub struct OpenAiSettings {
     /// same on every server the adapter reaches.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub capabilities: BTreeMap<String, CapabilitySettings>,
+    /// The prices the user set, by model id (F-305). Missing from files
+    /// before version 6.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub prices: BTreeMap<String, PriceSettings>,
+    /// What the adapter's replies may cost in a month, in US dollars; none
+    /// until the user sets one (F-305).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly_budget_usd: Option<f64>,
 }
 
 /// The settings as read at start, and why they could not be read.
@@ -358,11 +499,13 @@ pub fn load(folder: &Path) -> Loaded {
     };
     match serde_json::from_str::<AppSettings>(&text) {
         // Version 1 had no models, version 2 no Claude subscription,
-        // version 3 no capabilities set by hand and version 4 no turn
-        // limits: they read as the defaults. An older file cannot name what
-        // only a newer one knows.
+        // version 3 no capabilities set by hand, version 4 no turn limits
+        // and version 5 no prices or budgets: they read as the defaults. An
+        // older file cannot name what only a newer one knows.
         Ok(settings)
-            if settings.limits == LimitSettings::default()
+            if settings.models.sets_no_costs()
+                && (settings.schema_version == 5
+                    || settings.limits == LimitSettings::default())
                 && match settings.schema_version {
                     1 => settings.models == ModelSettings::default(),
                     2 => {
@@ -371,6 +514,7 @@ pub fn load(folder: &Path) -> Loaded {
                     }
                     3 => settings.models.sets_no_capabilities(),
                     4 => true,
+                    5 => settings.limits.checked().is_ok(),
                     _ => false,
                 } =>
         {
@@ -382,10 +526,14 @@ pub fn load(folder: &Path) -> Loaded {
                 unreadable: None,
             }
         }
-        // Limits outside their ranges, such as from a hand edit, make the
-        // file one the app cannot read (F-209).
+        // Limits, prices or budgets outside their ranges, such as from a
+        // hand edit, make the file one the app cannot read (F-209, F-305).
         Ok(settings) if settings.schema_version == SCHEMA_VERSION => {
-            match settings.limits.checked() {
+            match settings
+                .limits
+                .checked()
+                .and_then(|_| settings.models.check_costs())
+            {
                 Ok(_) => Loaded {
                     settings,
                     unreadable: None,
@@ -505,7 +653,7 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "schema_version": 5,
+  "schema_version": 6,
   "local_only": true,
   "models": {
     "provider": null,
@@ -535,7 +683,7 @@ mod tests {
                 openai_compatible: OpenAiSettings {
                     base_url: "http://localhost:1234/v1".into(),
                     model: "qwen3:8b".into(),
-                    capabilities: BTreeMap::new(),
+                    ..ModelSettings::default().openai_compatible
                 },
                 ..ModelSettings::default()
             },
@@ -592,7 +740,7 @@ mod tests {
         .unwrap();
         let loaded = load(dir.path());
         assert_eq!(loaded.unreadable, None);
-        assert_eq!(loaded.settings.schema_version, 5);
+        assert_eq!(loaded.settings.schema_version, SCHEMA_VERSION);
         assert_eq!(loaded.settings.models.anthropic.model, "claude-opus-5-5");
         assert_eq!(
             loaded.settings.models.claude_code,
@@ -627,7 +775,7 @@ mod tests {
         .unwrap();
         let loaded = load(dir.path());
         assert_eq!(loaded.unreadable, None);
-        assert_eq!(loaded.settings.schema_version, 5);
+        assert_eq!(loaded.settings.schema_version, SCHEMA_VERSION);
         assert_eq!(loaded.settings.models.claude_code.model, "claude-haiku-5-5");
         // What version 4 set by hand stays (F-302).
         assert_eq!(
@@ -662,7 +810,7 @@ mod tests {
         fs::write(dir.path().join(FILE), v3).unwrap();
         let loaded = load(dir.path());
         assert_eq!(loaded.unreadable, None);
-        assert_eq!(loaded.settings.schema_version, 5);
+        assert_eq!(loaded.settings.schema_version, SCHEMA_VERSION);
         assert!(loaded.settings.models.sets_no_capabilities());
 
         // F-302: what the user sets by hand is kept by model, and only
@@ -708,7 +856,7 @@ mod tests {
         // A version 3 file cannot name what only a later version knows.
         fs::write(
             dir.path().join(FILE),
-            text.replace("\"schema_version\": 5", "\"schema_version\": 3"),
+            text.replace("\"schema_version\": 6", "\"schema_version\": 3"),
         )
         .unwrap();
         assert!(load(dir.path()).unreadable.is_some());
@@ -719,6 +867,78 @@ mod tests {
         )
         .unwrap();
         assert!(load(dir.path()).unreadable.is_some());
+    }
+
+    #[test]
+    fn a_version_5_file_keeps_its_limits_and_prices_and_budgets_round_trip() {
+        let dir = TempDir::new().unwrap();
+        let file = |version: u32, costs: &str| {
+            format!(
+                r#"{{"schema_version": {version}, "local_only": false, "models": {{
+                "provider": "anthropic",
+                "anthropic": {{"model": "claude-opus-5-5"{costs}}},
+                "claude_code": {{"model": "claude-haiku-5-5"}},
+                "openai_compatible": {{"base_url": "http://localhost:11434/v1", "model": ""}}}},
+                "limits": {{"tool_calls": 9, "minutes": 1, "tokens": 9000, "cost_usd": 1.0}}}}"#
+            )
+        };
+        fs::write(dir.path().join(FILE), file(5, "")).unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(loaded.unreadable, None);
+        assert_eq!(loaded.settings.schema_version, SCHEMA_VERSION);
+        assert_eq!(loaded.settings.limits.tool_calls, 9);
+        assert!(loaded.settings.models.sets_no_costs());
+
+        let mut settings = loaded.settings;
+        settings
+            .models
+            .prices_mut(ProviderKind::OpenaiCompatible)
+            .unwrap()
+            .insert(
+                "vendor/model".into(),
+                PriceSettings {
+                    input_usd_per_mtok: 1.5,
+                    output_usd_per_mtok: 6.0,
+                },
+            );
+        settings
+            .models
+            .set_monthly_budget_usd(ProviderKind::Anthropic, Some(20.0));
+        // Claude on the plan takes neither.
+        settings
+            .models
+            .set_monthly_budget_usd(ProviderKind::ClaudeCode, Some(20.0));
+        assert_eq!(
+            settings.models.monthly_budget_usd(ProviderKind::ClaudeCode),
+            None
+        );
+        assert!(settings.models.prices(ProviderKind::ClaudeCode).is_none());
+        save(dir.path(), &settings).unwrap();
+        assert_eq!(load(dir.path()).settings, settings);
+
+        for (version, costs) in [
+            // A version 5 file cannot name what only version 6 knows.
+            (5, r#", "monthly_budget_usd": 20.0"#),
+            (
+                5,
+                r#", "prices": {"m": {"input_usd_per_mtok": 1.0, "output_usd_per_mtok": 1.0}}"#,
+            ),
+            // Values outside their ranges.
+            (6, r#", "monthly_budget_usd": 0.0"#),
+            (
+                6,
+                r#", "prices": {"m": {"input_usd_per_mtok": -1.0, "output_usd_per_mtok": 1.0}}"#,
+            ),
+        ] {
+            fs::write(dir.path().join(FILE), file(version, costs)).unwrap();
+            assert!(load(dir.path()).unreadable.is_some(), "{version}{costs}");
+        }
+        fs::write(
+            dir.path().join(FILE),
+            file(6, r#", "monthly_budget_usd": 20"#),
+        )
+        .unwrap();
+        assert_eq!(load(dir.path()).unreadable, None);
     }
 
     #[test]
@@ -782,12 +1002,13 @@ mod tests {
         for text in [
             "{ not json",
             "{\"schema_version\": 1}",
-            "{\"schema_version\": 6, \"local_only\": false}",
+            "{\"schema_version\": 7, \"local_only\": false}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
             "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",
             // Limits outside their ranges.
             "{\"schema_version\": 5, \"local_only\": false, \"limits\": {\"tool_calls\": 0, \"minutes\": 15, \"tokens\": 1000000, \"cost_usd\": 2.0}}",
             "{\"schema_version\": 5, \"local_only\": false, \"limits\": {\"tool_calls\": 50, \"minutes\": 15, \"tokens\": 0, \"cost_usd\": 2.0}}",
+            "{\"schema_version\": 6, \"local_only\": false, \"limits\": {\"tool_calls\": 0, \"minutes\": 15, \"tokens\": 1000000, \"cost_usd\": 2.0}}",
         ] {
             fs::write(dir.path().join(FILE), text).unwrap();
             let loaded = load(dir.path());

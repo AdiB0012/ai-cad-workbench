@@ -21,7 +21,7 @@ use crate::Shell;
 use crate::chat::{AGENT_STREAM, Piece};
 use crate::clock;
 use crate::selection::Target;
-use crate::settings::LimitSettings;
+use crate::settings::{LimitSettings, PriceSettings};
 use crate::startup::SmokeReport;
 use crate::turn::TurnControl;
 use crate::workbench::{Applied, ChatTurn, EditResult, Failure, MakeGeometry, Snapshot, Workbench};
@@ -244,8 +244,10 @@ impl Bench {
             if let Err(failure) = &opened {
                 eprintln!("the library database did not open: {}", failure.detail);
             }
-            let _ = bench.change(&app, move |wb, _| {
+            let _ = bench.change(&app, move |wb, at| {
                 wb.set_library(opened);
+                // F-305: the same file keeps the cost ledger.
+                wb.refresh_costs(at);
                 Ok(())
             });
         });
@@ -676,7 +678,7 @@ impl Bench {
                     Err(err) => Outcome::Failed(err),
                 };
                 let text = said.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                let (provider, control) = (turn.provider, turn.control);
+                let (provider, control, bill) = (turn.provider, turn.control, turn.bill);
                 let ended = tauri::async_runtime::spawn_blocking(move || {
                     let streamer = bench.clone();
                     let window = app.clone();
@@ -684,6 +686,7 @@ impl Bench {
                         // The reply's calls run while the workbench is held,
                         // and the next reply starts before it is let go, so
                         // no command comes between them (AD-16, F-309).
+                        wb.chat_count_late(id, &bill, &outcome, at);
                         if let Some(next) = wb.chat_finish(id, text, outcome, at) {
                             streamer.stream(
                                 &window,
@@ -692,6 +695,7 @@ impl Bench {
                                     request: next.request,
                                     provider,
                                     control,
+                                    bill,
                                 },
                             );
                         }
@@ -1104,6 +1108,27 @@ pub async fn read_call<R: Runtime>(
     .map(|(result, _)| result)
 }
 
+/// An export tool on the committed model, such as `export` (F-702): it
+/// writes a file to the project's `exports/`. The answer names the file. It
+/// rebuilds the part, so it runs on a blocking thread, as [`edit_call`]
+/// does.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn export_call<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    tool: String,
+    input: Value,
+    label: String,
+) -> Result<EditResult, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change_with(&app, |wb, at| wb.export(&tool, &input, &label, at))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+    .map(|(result, _)| result)
+}
+
 /// Selects a face, an edge or a part (F-110): `target` names what the
 /// window clicked, and the core turns it into named references. With
 /// `add`, it joins the selection, or leaves it when it was there.
@@ -1270,6 +1295,34 @@ pub async fn limits_set<R: Runtime>(
     limits: LimitSettings,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| wb.set_limits(limits)).await
+}
+
+/// Sets what a million tokens of `provider`'s model `model` cost, in US
+/// dollars, or goes back to the built-in price without `price` (F-305).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn price_set<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    provider: String,
+    model: String,
+    price: Option<PriceSettings>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| {
+        wb.set_model_price(&provider, &model, price)
+    })
+    .await
+}
+
+/// Sets what `provider`'s replies may cost in a month, in US dollars, or no
+/// budget without `usd` (F-305).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn budget_set<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    provider: String,
+    usd: Option<f64>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.set_budget(&provider, usd)).await
 }
 
 /// The system's file picker for an image, over the window. The core reads

@@ -150,6 +150,8 @@ export interface Slices {
   preview: PreviewView | null;
   /** Each printer and material's fit table, and the calibration coupon (F-501). */
   fits: FitsView;
+  /** What the assistant's replies cost, the budgets and the prices (F-305). */
+  costs: CostsView;
   /** The built-in materials, the user's edits and the materials the user added (F-502). */
   materials: MaterialsView;
 }
@@ -538,8 +540,8 @@ export interface ChatImage {
  */
 export type ChatState = 'done' | 'streaming' | 'cut_off' | 'stopped' | 'failed' | 'limit';
 
-/** A limit of an AI turn (F-209). */
-export type LimitName = 'tool_calls' | 'time' | 'tokens' | 'cost';
+/** A limit of an AI turn (F-209). `budget`: its provider's budget for the month (F-305). */
+export type LimitName = 'tool_calls' | 'time' | 'tokens' | 'cost' | 'budget';
 
 /** The limit a turn reached: what it allowed, and what the turn had used. Time is in minutes, cost in US dollars. */
 export interface ChatReached {
@@ -731,8 +733,78 @@ export interface ChatView {
   limits: Limits;
   /** Whether the cost limit counts the connected model: its price is known. A model without one is held to the other limits only. */
   priced: boolean;
+  /** What the turn under way has used, or the last one (F-305). */
+  spent: ChatSpent;
+  /** What this conversation's replies cost since the project was opened (F-305). */
+  session: CostTotal;
+  /** The limits the turn under way comes near: it has used 80% of each (F-305). */
+  nearing: ChatReached[];
   /** What the model in use can do, as the panel needs it (F-302). */
   abilities: ChatAbilities;
+}
+
+/** What a turn has used (F-305). */
+export interface ChatSpent {
+  tokens: number;
+  /** In US dollars; `null` while the price of the turn's model is unknown. */
+  cost_usd: number | null;
+}
+
+/** Tokens, and what they cost in US dollars (F-305). */
+export interface CostTotal {
+  tokens: number;
+  /** The cost of the replies with a known price. */
+  cost_usd: number;
+  /** The tokens of replies without a known price: `cost_usd` leaves them out. */
+  unpriced_tokens: number;
+}
+
+/** A provider's budget for the month, in US dollars (F-305). `near`: 80% of it is used. */
+export interface BudgetView {
+  allowed_usd: number;
+  used_usd: number;
+  state: 'ok' | 'near' | 'reached';
+}
+
+/** What a model costs, in US dollars per million tokens (F-305). */
+export interface Price {
+  input_usd_per_mtok: number;
+  output_usd_per_mtok: number;
+}
+
+/** The price of the model an adapter's settings name (F-305). */
+export interface PriceView {
+  model: string;
+  /** Set by the user, built into the app, free, or unknown. */
+  state: 'set' | 'built_in' | 'free' | 'unknown';
+  /** `null` when the price is unknown. */
+  input_usd_per_mtok: number | null;
+  output_usd_per_mtok: number | null;
+  /** The higher built-in price of a request with a long prompt, if the model has one. */
+  long_prompt: ({ over_tokens: number } & Price) | null;
+  /** Where a built-in price comes from, and when it was read. */
+  source: string | null;
+}
+
+/** What one adapter's replies cost, and what they may (F-305). */
+export interface ProviderCosts {
+  provider: ModelProvider;
+  month: CostTotal;
+  /** Since the app started. */
+  since_start: CostTotal;
+  budget: BudgetView | null;
+  price: PriceView;
+}
+
+/** The costs slice (F-305): the ledger's totals, the budgets and the prices. */
+export interface CostsView {
+  /** The month of the providers' totals, such as `2026-12`, in UTC; `null` until they are added up. */
+  month: string | null;
+  providers: ProviderCosts[];
+  /** The open project over all its sessions on this computer. */
+  project: CostTotal;
+  /** Why the library cannot keep or read the ledger. The totals then hold only what the app counted since it started. */
+  error: Failure | null;
 }
 
 /** What the model in use can do (F-302). */
@@ -813,6 +885,9 @@ export interface Edited {
   result: EditResult;
 }
 
+/** The formats `export@1` writes (F-702). */
+export type ExportFormat = 'step' | 'stl' | '3mf';
+
 /** Why a command did not work. `code` picks the message the UI shows. */
 export interface Failure {
   code: string;
@@ -844,6 +919,8 @@ export interface Commands {
   selection_clear: { args: NoArgs; result: Applied };
   /** A read tool on the committed model, such as `measure` (F-109); it changes nothing. */
   read_call: { args: { tool: string; input: unknown }; result: EditResult };
+  /** An export tool, such as `export`, on the committed model: it writes a file to the project's `exports/` and names it (F-702). `label` names the call in the action log. */
+  export_call: { args: { tool: string; input: unknown; label: string }; result: EditResult };
   /** Sends a message with the attached images and the selection (F-200); the reply streams as `agent:stream`. */
   chat_send: { args: { text: string }; result: Applied };
   /** Answers the assistant's questions, one each in order; `null` takes the default. The turn plans from them (F-203). */
@@ -860,6 +937,10 @@ export interface Commands {
   chat_confirm: { args: { allow: boolean }; result: Applied };
   /** Sets the limits of the AI turns from the next one on; the core keeps them in the app's settings (`limits_invalid` outside their ranges, F-209). */
   limits_set: { args: { limits: Limits }; result: Applied };
+  /** Sets the price of an adapter's model, or goes back to the built-in one with `null` (F-305). */
+  price_set: { args: { provider: ModelProvider; model: string; price: Price | null }; result: Applied };
+  /** Sets what a provider's replies may cost in a month, in US dollars, or no budget with `null` (F-305). */
+  budget_set: { args: { provider: ModelProvider; usd: number | null }; result: Applied };
   /** The core's own file picker for an image; `images` names its file filter. Nothing changes when the user cancels. */
   chat_attach_image: { args: { title: string; images: string }; result: Applied };
   chat_detach_image: { args: { id: number }; result: Applied };
@@ -914,6 +995,8 @@ export type ChangeCommand =
   | 'chat_stop'
   | 'chat_confirm'
   | 'limits_set'
+  | 'price_set'
+  | 'budget_set'
   | 'chat_attach_image'
   | 'chat_detach_image'
   | 'privacy_set_local_only'

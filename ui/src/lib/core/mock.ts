@@ -43,6 +43,7 @@ import type {
 import { mockMeasure, mockSelect, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 import { mockCalibrate, mockFits } from './mock-fits';
+import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockMaterials } from './mock-materials';
 import { mockPreview } from './mock-preview';
 import {
@@ -287,6 +288,8 @@ export interface MockCore extends Core {
   failSettings(failure: Failure | null): void;
   /** Closes the library database with `failure`, as when its file does not open, or opens it with `null` (F-502). */
   closeLibrary(failure: Failure | null): void;
+  /** Puts replies of earlier sessions in the ledger: their tokens, and their cost in US dollars, `null` when unpriced (F-305). */
+  addCosts(provider: ModelProvider, folder: string, tokens: number, cost: number | null): void;
   /** Puts Claude Code on this computer or takes it away, signed in or not; the next check finds it so (F-313). */
   setClaudeCode(found: boolean, signedIn: boolean | null): void;
   /** The models the local server offers; `null` when nobody answers there. */
@@ -329,6 +332,12 @@ export interface MockReply {
    * are scripted as `not_run`.
    */
   limit?: ChatReached;
+  /**
+   * The tokens the reply reports, for the ledger (F-305). A turn whose
+   * tokens or cost reach a limit or its provider's budget stops by itself.
+   * Default: none, as from a server that reports nothing.
+   */
+  usage?: MockUsage;
   /**
    * In a build, what Verify measures when this reply ends without a call.
    * Default: every assertion holds, but `checks_pass`, which this version
@@ -523,6 +532,9 @@ export function emptyChat(model: string | null, abilities: ChatAbilities = mockA
     confirming: null,
     limits: { ...DEFAULT_LIMITS },
     priced: false,
+    spent: { tokens: 0, cost_usd: null },
+    session: noCost(),
+    nearing: [],
     abilities,
   };
 }
@@ -545,6 +557,7 @@ function emptySlices(): Slices {
     models: defaultModels(),
     preview: null,
     fits: mockFits(new Map()),
+    costs: new MockCosts().view(defaultModels(), null, null),
     // As in the core: the built-in materials, until the library opens.
     materials: { ...new MockMaterials().view(), editable: false },
   };
@@ -685,6 +698,8 @@ export function createMockCore(
   let keychainFailure: Failure | null = null;
   /** The materials and the library that keeps the user's (F-502). Like the keys, they belong to the app. */
   const materials = new MockMaterials();
+  /** The ledger, the prices and the budgets (F-305). The library keeps the ledger. */
+  const costs = new MockCosts();
   /** The models slice. Like the core's settings, it belongs to the app, not to a project. */
   let models: ModelsView = defaultModels();
   /** The Claude Code on this mocked computer, and whether it is signed in. */
@@ -806,7 +821,7 @@ export function createMockCore(
     timers: ReturnType<typeof setTimeout>[];
   } | null = null;
 
-  /** Stops the reply under way without ending it: its conversation is gone. */
+  /** Stops the reply under way without ending it. */
   function dropReply(): void {
     for (const timer of replying?.timers ?? []) clearTimeout(timer);
     replying = null;
@@ -887,12 +902,16 @@ export function createMockCore(
     const said = replying.said;
     const script = replying.script;
     dropReply();
+    // F-305: a reply that is stopped or fails reports no tokens.
+    if (script.usage && state.project && (ended === 'done' || ended === 'cut_off')) {
+      costs.record(script.usage, state.project.folder);
+    }
     // F-209, NF-12: a call that needs the user's click pauses the turn.
     const confirm = ended === 'done' ? script?.confirm : undefined;
     const at = confirm ? calls.findIndex((c) => c.id === confirm.call) : -1;
     const call = calls[at];
     if (confirm && call) {
-      waitingCall = { turn, said, script: { ...script, confirm: undefined }, calls, at };
+      waitingCall = { turn, said, script: { ...script, confirm: undefined, usage: undefined }, calls, at };
       changeChat((chat) => ({
         ...chat,
         turn: null,
@@ -906,9 +925,10 @@ export function createMockCore(
       return;
     }
     // F-209: a turn at one of its limits stops with a message.
-    const limit = ended === 'done' ? (script?.limit ?? null) : null;
-    if (limit) ended = 'limit';
     const ran = (tool: string) => calls.find((c) => c.tool === tool && c.state === 'ok');
+    const goesOn = calls.length > 0 && !ran('ask_questions') && !ran('submit_plan');
+    const limit = ended === 'done' ? (script?.limit ?? (goesOn ? costs.reached() : null)) : null;
+    if (limit) ended = 'limit';
     const asked = ended === 'done' ? ran('ask_questions') : undefined;
     const submitted = ended === 'done' ? ran('submit_plan') : undefined;
     const plan = building();
@@ -1026,6 +1046,13 @@ export function createMockCore(
       : { code: 'library', detail: `the saved fit calibrations cannot be read: ${calibrationLibrary}` };
   }
 
+  /** Why the library cannot keep the ledger, as the core words it. */
+  function costsLibraryError(): Failure | null {
+    return calibrationLibrary === null
+      ? null
+      : { code: 'library', detail: `the library database cannot keep the cost ledger: ${calibrationLibrary}` };
+  }
+
   function publish(): void {
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
@@ -1036,14 +1063,25 @@ export function createMockCore(
         ? mockPreview(state, staged, partMeshes(staged.parts, staged.parameters, meshFiles, stagedBoxes), boxes, stagedBoxes)
         : null;
     // As in the core: Claude has a price, and a server on this computer costs nothing.
-    const priced = model !== null && (models.provider !== 'openai_compatible' || models.openai_compatible.local);
-    state.chat = { ...state.chat, model, limits: { ...limits }, priced, abilities: abilitiesNow() };
+    const priced = model !== null && (models.provider === null || costs.price(models, models.provider).state !== 'unknown');
+    const live = state.chat.turn !== null || state.chat.waiting === 'confirmation';
+    state.chat = {
+      ...state.chat,
+      model,
+      limits: { ...limits },
+      priced,
+      spent: costs.spent(),
+      session: { ...costs.session },
+      nearing: live ? costs.nearing() : [],
+      abilities: abilitiesNow(),
+    };
     state.privacy = structuredClone(privacy);
     state.keys = structuredClone(keys);
     state.materials = materials.view();
     models = withCapabilities(models);
     state.models = structuredClone(models);
     state.fits = mockFits(calibrated, fitsLibraryError());
+    state.costs = costs.view(models, state.project?.folder ?? null, costsLibraryError());
     state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
@@ -1090,6 +1128,7 @@ export function createMockCore(
       models: structuredClone(models),
       preview: null,
       fits: mockFits(calibrated, fitsLibraryError()),
+      costs: costs.view(models, at, costsLibraryError()),
       materials: materials.view(),
     };
   }
@@ -1107,6 +1146,7 @@ export function createMockCore(
       state.project.saved = true;
     }
     dropReply();
+    costs.newSession();
     staged = null;
     folder = at;
     open = structuredClone(project);
@@ -1197,6 +1237,7 @@ export function createMockCore(
       folder = null;
       open = null;
       dropReply();
+      costs.newSession();
       staged = null;
       state = emptySlices();
       return applied();
@@ -1214,6 +1255,9 @@ export function createMockCore(
       if (said === '' && state.chat.draft.length === 0) {
         return fail('empty_message', 'the message has no text and no image');
       }
+      // F-305: a used-up budget starts no turn that costs money.
+      const held = costs.startTurn(models, limits);
+      if (held) return Promise.reject(held);
       // F-302: the core detects what the model in use can do before its first turn.
       if (models.provider) detect(models.provider, false);
       const id = chatIds++;
@@ -1258,6 +1302,8 @@ export function createMockCore(
           `the assistant asked ${questions.items.length} questions, and ${answers.length} answers came`,
         );
       }
+      const held = costs.startTurn(models, limits);
+      if (held) return Promise.reject(held);
       const id = chatIds++;
       const turn = chatIds++;
       const user: ChatMessage = {
@@ -1301,6 +1347,8 @@ export function createMockCore(
       }
       const invalid = edited ? planInvalid(edited) : null;
       if (invalid) return fail('plan_invalid', invalid);
+      const held = costs.startTurn(models, limits);
+      if (held) return Promise.reject(held);
       // An edit that changes nothing is no edit.
       const changed = edited !== null && JSON.stringify(edited) !== JSON.stringify(card.proposed);
       const approved = changed ? structuredClone(edited) : structuredClone(card.proposed);
@@ -1407,6 +1455,15 @@ export function createMockCore(
       replying = { turn, said, script, timers: [] };
       endReply(turn, 'done', null, [...calls.slice(0, at), decided, ...calls.slice(at + 1)]);
       return applied();
+    },
+    price_set: ({ provider, model: name, price }) => {
+      const checked = checkedModel(name);
+      const refused = typeof checked === 'string' ? costs.setPrice(provider, checked, price) : checked;
+      return refused ? Promise.reject(refused) : savedSettings();
+    },
+    budget_set: ({ provider, usd }) => {
+      const refused = costs.setBudget(provider, usd);
+      return refused ? Promise.reject(refused) : savedSettings();
     },
     limits_set: ({ limits: next }) => {
       const wrong = limitsInvalid(next);
@@ -1656,6 +1713,25 @@ export function createMockCore(
       }
       return Promise.resolve(mockMeasure(input, boxes));
     },
+    export_call: ({ tool, input }) => {
+      if (state.recovery) {
+        return fail('recovery_waiting', 'decide about the recovered edits first');
+      }
+      if (!state.project) {
+        return fail('no_project', 'no project is open');
+      }
+      if (tool !== 'export') {
+        return fail('not_an_export', `${tool} is not an export`);
+      }
+      const { part, format } = input as { part: string; format: string };
+      if (!state.parts.some((p) => p.id === part)) {
+        return Promise.resolve(refusal(tool, 'INVALID_INPUT', `there is no part "${part}"`, { field: 'part' }).result);
+      }
+      // The core's version is a hash; the model's revision stands in for it.
+      const version = modelRevision.toString(16).padStart(8, '0');
+      const measure = { file: `exports/${part}-${version}.${format}`, version, bytes: 48_213 };
+      return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], error: null });
+    },
     edit_preview: ({ tool, input, based_on }) => {
       const refused = editable(tool, based_on);
       return refused ?? Promise.resolve(proposeEdit(tool, input, { parts: state.parts, parameters: state.parameters }).result);
@@ -1713,6 +1789,10 @@ export function createMockCore(
     },
     failSettings(failure) {
       settingsFailure = failure;
+    },
+    addCosts(provider, folder, tokens, cost) {
+      costs.addEarlier(provider, folder, tokens, cost);
+      publish();
     },
     closeLibrary(failure) {
       materials.close(failure);

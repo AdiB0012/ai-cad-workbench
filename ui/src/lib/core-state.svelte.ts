@@ -8,9 +8,11 @@ import type {
   ChatMessage,
   ChatView,
   Commands,
+  CostsView,
   Core,
   CouponReport,
   EditResult,
+  ExportFormat,
   Failure,
   FeatureView,
   FitTableView,
@@ -30,6 +32,7 @@ import type {
   Piece,
   PlanInput,
   PreviewView,
+  Price,
   SelectTarget,
   Selected,
   ProjectInfo,
@@ -86,10 +89,20 @@ export class CoreState {
     // Until the first snapshot brings the core's.
     limits: { tool_calls: 50, minutes: 15, tokens: 1_000_000, cost_usd: 2 },
     priced: false,
+    spent: { tokens: 0, cost_usd: null },
+    session: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 },
+    nearing: [],
     abilities: { images: true, tools: true, thinking: false },
   });
   /** Local-only mode and the connection log (F-304, NF-17): the core's privacy slice. */
   privacy = $state<PrivacyView>({ local_only: false, connections: [], dropped: 0, settings_error: null });
+  /** What the assistant's replies cost, the budgets and the prices (F-305): the core's costs slice. */
+  costs = $state<CostsView>({
+    month: null,
+    providers: [],
+    project: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 },
+    error: null,
+  });
   /** Which providers have an API key in the OS keychain (F-306): the core's keys slice. */
   keys = $state<KeysView>({ providers: [], error: null });
   /** The built-in materials, the user's edits and added materials (F-502): the core's materials slice. */
@@ -132,6 +145,11 @@ export class CoreState {
    * It holds until the model or the project changes.
    */
   answer = $state<{ tool: string; input: unknown; result: EditResult } | null>(null);
+
+  /** The part whose export is under way, if any (F-702). */
+  exporting = $state<string | null>(null);
+  /** The core's answer to the last export, for the part's row. It holds until the model or the project changes. */
+  exported = $state<{ part: string; result: EditResult } | null>(null);
 
   private readonly core: Core;
   /** The newest revision any patch or command has named. */
@@ -246,6 +264,7 @@ export class CoreState {
       // that gave it arrives before it is kept (see `edit`).
       if (set.project?.folder !== before?.folder || set.project?.revision !== before?.revision) {
         this.answer = null;
+        this.exported = null;
       }
       this.project = set.project;
     }
@@ -262,6 +281,7 @@ export class CoreState {
     if (set.models !== undefined) this.models = set.models;
     if (set.preview !== undefined) this.pendingChange = set.preview;
     if (set.fits !== undefined) this.fits = set.fits;
+    if (set.costs !== undefined) this.costs = set.costs;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -474,6 +494,16 @@ export class CoreState {
     return this.run('limits_set', { limits });
   }
 
+  /** Sets the price of `provider`'s model `model` from the next turn on, or goes back to the built-in one with `null` (F-305). */
+  setPrice(provider: ModelProvider, model: string, price: Price | null): Promise<boolean> {
+    return this.run('price_set', { provider, model, price });
+  }
+
+  /** Sets what `provider`'s replies may cost in a month, or no budget with `null` (F-305). */
+  setBudget(provider: ModelProvider, usd: number | null): Promise<boolean> {
+    return this.run('budget_set', { provider, usd });
+  }
+
   /** Lets the user pick an image in the core's file picker, for the next message. */
   attachImage(title: string, images: string): Promise<boolean> {
     return this.run('chat_attach_image', { title, images });
@@ -621,6 +651,27 @@ export class CoreState {
         return await this.core.invoke('read_call', { tool, input });
       } catch {
         return null;
+      }
+    });
+  }
+
+  /**
+   * Writes `part` of the committed model to the project's `exports/`
+   * (F-702). `exported` holds the tool's result, which names the file or
+   * carries a refusal; a command that failed shows as `failure`.
+   */
+  async exportPart(part: string, format: ExportFormat, label: string): Promise<void> {
+    await this.send(async () => {
+      this.exporting = part;
+      this.exported = null;
+      try {
+        const result = await this.core.invoke('export_call', { tool: 'export', input: { part, format }, label });
+        this.failure = null;
+        this.exported = { part, result };
+      } catch (err) {
+        this.failed(err);
+      } finally {
+        this.exporting = null;
       }
     });
   }

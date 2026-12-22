@@ -1,12 +1,13 @@
-"""Export: a part's bodies as one 3MF or STL file (F-702; architecture,
-"Worker API").
+"""Export: a part's bodies as one STEP, 3MF or STL file (F-702;
+architecture, "Worker API").
 
-The worker replays the request's features, as `rebuild_part` does, meshes
-each body with the export tolerances and writes one file into the cache
-folder the request names. Like a display mesh, the file is
-content-addressed: its name is the SHA-256 of its bytes and the format's
-extension. JSON-RPC carries only that name; the core copies the file to
-where it belongs. The worker writes nothing else (architecture rule 7).
+The worker replays the request's features, as `rebuild_part` does, and
+writes one file into the cache folder the request names: the exact solids
+for STEP, or each body meshed with the export tolerances for 3MF and STL.
+Like a display mesh, the file is content-addressed: its name is the SHA-256
+of its bytes and the format's extension. JSON-RPC carries only that name;
+the core copies the file to where it belongs. The worker writes nothing
+else (architecture rule 7).
 
 The tolerances are fixed and finer than the viewport's (NF-09): a facet
 strays from the surface by at most `LINEAR_MM`, and neighbouring facets
@@ -18,17 +19,26 @@ A 3MF holds one object per body, named after it, with UUIDs derived from
 the part and the body, so the same part gives the same bytes. An STL holds
 every body in one binary file. Every body must mesh to a closed, outward
 surface, so a slicer opens the file without repair (AC-04).
+
+A STEP file (AP214, millimetres) holds the exact solids: the part as one
+product with a child for each body, named after them, so another CAD tool
+shows the same names. Its header carries a fixed time stamp instead of the
+clock's, so the same part gives the same bytes here too.
 """
 
 from __future__ import annotations
 
 import ctypes
+import io
+import itertools
 import math
 import os
+import re
 import uuid
 from pathlib import Path
 from typing import Any
 
+from build123d import Compound, Shape, Unit, export_step
 from lib3mf import Lib3MF
 from OCP.BRep import BRep_Tool
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
@@ -51,6 +61,13 @@ ANGULAR_DEG = 5.0
 WELD_DIGITS = 6
 # The namespace of the UUIDs in a 3MF (RFC 4122, name-based).
 UUID_ROOT = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/AdiB0012/ai-cad-workbench/export")
+# The time stamp in a STEP file's header. ISO 10303-21 asks for one; the
+# clock's would make every export of the same part differ (NF-09).
+STEP_TIME_STAMP = "1970-01-01T00:00:00"
+# The id the kernel gives each body's place in the product counts on from
+# the last file the process wrote. Numbered from 1 in each file, the same
+# part gives the same bytes in a warm worker as in a fresh one.
+_STEP_USAGE_ID = re.compile(rb"NEXT_ASSEMBLY_USAGE_OCCURRENCE\('\d+'")
 
 
 def _wrapper() -> Any:
@@ -70,7 +87,7 @@ def triangles(shape: TopoDS_Shape) -> tuple[list[tuple[float, float, float]], li
         location = TopLoc_Location()
         triangulation = BRep_Tool.Triangulation_s(face, location)
         if triangulation is None:
-            raise RebuildError("KERNEL_FAILED", "export", "a face of the part could not be meshed")
+            raise RebuildError("KERNEL_FAILED", None, "a face of the part could not be meshed")
         transform = location.Transformation()
         # A reversed face, or a mirroring location, turns the winding round.
         swap = (face.Orientation() == TopAbs_REVERSED) != transform.IsNegative()
@@ -114,7 +131,7 @@ def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str) ->
                          [triangle((ctypes.c_uint * 3)(*t)) for t in tris])
         if not mesh.IsValid() or not mesh.IsManifoldAndOriented():
             raise RebuildError(
-                "KERNEL_FAILED", "export",
+                "KERNEL_FAILED", None,
                 f"body {name!r} does not mesh to a closed surface, so a slicer would have to"
                 " repair it")
         item = model.AddBuildItem(mesh, wrapper.GetIdentityTransform())
@@ -125,26 +142,51 @@ def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str) ->
     return bytes(writer.WriteToBuffer()), counts
 
 
+def step_bytes(part: str, bodies: dict[str, TopoDS_Shape]) -> bytes:
+    """The STEP file of `bodies`: one product named `part`, with a child
+    named after each body, in millimetres. The exact solids go in; nothing
+    is meshed."""
+    children = []
+    for name, shape in sorted(bodies.items()):
+        child = Shape.cast(shape)
+        child.label = name
+        children.append(child)
+    product = Compound(children=children)
+    product.label = part
+    out = io.BytesIO()
+    if not export_step(product, out, unit=Unit.MM, timestamp=STEP_TIME_STAMP):
+        raise RebuildError("KERNEL_FAILED", None, "the kernel could not write the STEP file")
+    ids = itertools.count(1)
+    return _STEP_USAGE_ID.sub(
+        lambda _: b"NEXT_ASSEMBLY_USAGE_OCCURRENCE('%d'" % next(ids), out.getvalue())
+
+
 def export_part(params: dict[str, Any]) -> dict[str, Any]:
     """Replay the features of `params`, write its bodies as one file in
     `params["format"]` to the folder `params["out_dir"]` names, and describe
-    the file."""
+    the file. A STEP file holds no triangles, so its result counts none."""
     file_format = params["format"]
     folder: Path = export_folder(params["out_dir"])
     state, _features = replay(params)
     shapes = {name: body.shape for name, body in state.bodies.items()}
     if not shapes:
-        raise RebuildError("INVALID_INPUT", "export", "the part has no body to export")
-    data, counts = model_bytes(params["part"], shapes, file_format)
+        raise RebuildError("INVALID_INPUT", None, "the part has no body to export")
+    volumes = {name: measure(shapes[name])["volume_mm3"] for name in sorted(shapes)}
+    if file_format == "step":
+        data = step_bytes(params["part"], shapes)
+        counts = None
+    else:
+        data, counts = model_bytes(params["part"], shapes, file_format)
     handle = write_file(data, folder, f".{file_format}")
-    return {
+    result: dict[str, Any] = {
         "part": params["part"],
         "format": file_format,
         "file": f"{handle}.{file_format}",
         "bytes": len(data),
-        "triangles": sum(counts.values()),
-        "bodies": {
-            name: {"triangles": counts[name], "volume_mm3": measure(shapes[name])["volume_mm3"]}
-            for name in sorted(shapes)
-        },
+        "bodies": {name: {"volume_mm3": volumes[name]} for name in sorted(shapes)},
     }
+    if counts is not None:
+        result["triangles"] = sum(counts.values())
+        for name in sorted(shapes):
+            result["bodies"][name]["triangles"] = counts[name]
+    return result

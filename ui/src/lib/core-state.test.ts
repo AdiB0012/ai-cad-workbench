@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createMockCore, defaultModels, emptyChat } from './core/mock';
 import { mockFits } from './core/mock-fits';
 import type { CommandName, Core, Patch, Slices, Snapshot } from './core/types';
@@ -18,6 +18,7 @@ const EMPTY: Slices = {
   models: defaultModels(),
   preview: null,
   fits: mockFits(new Map()),
+  costs: { month: null, providers: [], project: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 }, error: null },
   materials: { materials: [], editable: false, error: null },
 };
 
@@ -242,6 +243,36 @@ describe('core state', () => {
 
     expect(await state.edit('add_extrude', {}, 'x')).toBeNull();
     expect(state.failure?.code).toBe('not_an_edit');
+  });
+
+  it('exports a part, keeps the answer until the model changes, and shows a failed command', async () => {
+    const mock = createMockCore();
+    // Every command waits for `gate`, as an export waits for the worker.
+    let gate = Promise.resolve();
+    const core: Core = { ...mock, invoke: (command, ...args) => gate.then(() => mock.invoke(command, ...args)) };
+    const state = new CoreState(core);
+    await state.start();
+    await state.exportPart('motor_mount', 'stl', 'Export');
+    expect(state.failure?.code).toBe('no_project');
+    await state.run('project_open', { folder: '/projects/gearbox' });
+
+    let release = () => {};
+    gate = new Promise((resolve) => (release = resolve));
+    const sent = state.exportPart('motor_mount', 'stl', 'Export');
+    await vi.waitFor(() => expect(state.exporting).toBe('motor_mount'));
+    expect(state.exported).toBeNull();
+    release();
+    await sent;
+    expect(state.exporting).toBeNull();
+    expect(state.failure).toBeNull();
+    expect(state.exported).toMatchObject({ part: 'motor_mount', result: { ok: true } });
+    // A refusal is the tool's answer, not a failed command.
+    await state.exportPart('wing', 'stl', 'Export');
+    expect(state.exported).toMatchObject({ part: 'wing', result: { ok: false, error: { field: 'part' } } });
+    expect(state.failure).toBeNull();
+
+    await state.undo();
+    expect(state.exported).toBeNull();
   });
 
   it('previews an edit without changing anything, and keeps a failed preview quiet', async () => {
