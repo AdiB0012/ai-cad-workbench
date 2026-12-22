@@ -20,6 +20,7 @@ import type {
   FixesView,
   History,
   ParameterView,
+  PartChecks,
   PartMesh,
   PrivacyView,
   KeysView,
@@ -35,12 +36,15 @@ import type {
   PlanInput,
   PreviewView,
   Price,
+  PrintersView,
   SelectTarget,
   TargetChoices,
   Selected,
   ProjectInfo,
   RecoveryView,
   SavedCoupon,
+  Slicer,
+  SlicerView,
   Slices,
 } from './core';
 
@@ -108,8 +112,12 @@ export class CoreState {
   });
   /** Which providers have an API key in the OS keychain (F-306): the core's keys slice. */
   keys = $state<KeysView>({ providers: [], error: null });
+  /** Each part's print checks against its target (F-504, F-802): the core's checks slice. */
+  checks = $state<PartChecks[]>([]);
   /** The built-in materials, the user's edits and added materials (F-502): the core's materials slice. */
   materials = $state<MaterialsView>({ materials: [], editable: false, error: null });
+  /** The built-in and imported printers, and the one new projects start with (F-500): the core's printers slice. */
+  printers = $state<PrintersView>({ printers: [], default: '', editable: false, error: null });
   /** The adapter the assistant uses and what each one reaches (F-300, F-313): the core's models slice. */
   models = $state<ModelsView>({
     provider: null,
@@ -143,6 +151,12 @@ export class CoreState {
   streamed = $state<{ turn: number; seq: number; text: string; gap: boolean; thinking: boolean } | null>(null);
   /** Commands sent and not answered yet. */
   pending = $state(0);
+  /**
+   * Set from the user's Stop until the core has answered it, so the window
+   * says at once that the turn stops, also while the core ends a tool call
+   * first (F-309, NF-05).
+   */
+  stopping = $state(false);
   /** The last command that failed, until the next one works or the user dismisses it. */
   failure = $state<Failure | null>(null);
   /**
@@ -304,12 +318,14 @@ export class CoreState {
     if (set.privacy !== undefined) this.privacy = set.privacy;
     if (set.keys !== undefined) this.keys = set.keys;
     if (set.materials !== undefined) this.materials = set.materials;
+    if (set.printers !== undefined) this.printers = set.printers;
     if (set.models !== undefined) this.models = set.models;
     if (set.preview !== undefined) this.pendingChange = set.preview;
     if (set.fixes !== undefined) this.fixes = set.fixes;
     if (set.fits !== undefined) this.fits = set.fits;
     if (set.costs !== undefined) this.costs = set.costs;
     if (set.targets !== undefined) this.targets = set.targets;
+    if (set.checks !== undefined) this.checks = set.checks;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -535,9 +551,31 @@ export class CoreState {
     return this.run('fix_dismiss');
   }
 
-  /** Stops the turn under way, also a tool call it runs or a click it waits for; what it said stays (F-309, F-209). */
-  stopReply(): Promise<boolean> {
-    return this.run('chat_stop');
+  /**
+   * Stops the turn under way, also a tool call it runs or a click it waits
+   * for; what it said stays (F-309, F-209). It skips the queue: a command
+   * sent before it, such as a selection, waits in the core while the turn's
+   * tool call runs, and the stop must reach the turn now to end that call.
+   * It needs no revision. A second Stop while one is under way sends
+   * nothing. Resolves to whether it worked.
+   */
+  async stopReply(): Promise<boolean> {
+    if (this.stopping) return false;
+    this.stopping = true;
+    this.pending += 1;
+    try {
+      const applied = await this.core.invoke('chat_stop');
+      // As after any command that worked: the last failure goes.
+      this.failure = null;
+      await this.caughtUp(applied.revision);
+      return true;
+    } catch (err) {
+      this.failed(err);
+      return false;
+    } finally {
+      this.pending -= 1;
+      this.stopping = false;
+    }
   }
 
   /** The user's click on the tool call that waits: `allow` runs it; otherwise it does not run (F-209, NF-12). */
@@ -658,6 +696,34 @@ export class CoreState {
   /** Removes the user's edit of a built-in material, or a material the user added (F-502). */
   removeMaterial(id: string): Promise<boolean> {
     return this.run('materials_remove', { id });
+  }
+
+  /**
+   * The installed slicers and their printer presets (F-500), or why they
+   * could not be read. It changes nothing, so it skips the queue and leaves
+   * `failure` alone.
+   */
+  async scanSlicers(): Promise<SlicerView[] | Failure> {
+    try {
+      return await this.core.invoke('printers_scan', {});
+    } catch (err) {
+      return isFailure(err) ? err : { code: 'unknown', detail: String(err) };
+    }
+  }
+
+  /** Imports the printer preset `preset` of `slicer` (F-500). Resolves to the printer's id, or `null`. */
+  async importPrinter(slicer: Slicer, preset: string): Promise<string | null> {
+    return (await this.change('printers_import', { slicer, preset }))?.id ?? null;
+  }
+
+  /** Removes an imported printer and its calibrated fit tables (F-500). */
+  removePrinter(id: string): Promise<boolean> {
+    return this.run('printers_remove', { id });
+  }
+
+  /** Makes `id` the printer new projects start with (F-500, F-800). */
+  setDefaultPrinter(id: string): Promise<boolean> {
+    return this.run('printers_set_default', { id });
   }
 
   /**

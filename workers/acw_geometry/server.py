@@ -1,5 +1,5 @@
-"""The worker's message loop: `rebuild_part`, `query`, `export`, `health` and
-`shutdown` (Worker API).
+"""The worker's message loop: `rebuild_part`, `query`, `check`, `export`,
+`health` and `shutdown` (Worker API).
 
 The protocol has the pipe to itself. At start the worker keeps a private copy
 of standard output for messages and points file descriptor 1, and on Windows
@@ -8,9 +8,8 @@ supervisor sends to the worker's log file. A `print` in
 Python or in the kernel's C++ code then lands in the log and can never
 corrupt a reply.
 
-`rebuild_part`, `query` and `export` wait until the kernel has loaded.
-`preview_change` and `check` follow; until then they answer "method not
-found".
+`rebuild_part`, `query`, `check` and `export` wait until the kernel has
+loaded. `preview_change` follows; until then it answers "method not found".
 
 The core may name the app's own cache folder with `--app-cache`. Work
 outside a project, such as the calibration coupon (F-501), writes to the
@@ -185,6 +184,39 @@ def measure(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
         return error(id_, REBUILD_FAILED, data["message"], data)
 
 
+def printability(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
+    """The reply to `check`: the printability checks the call names, on the
+    part it carries (F-504), or the error that stopped them."""
+    if not isinstance(params, dict) or not isinstance(params.get("part"), str) \
+            or not isinstance(params.get("features"), list):
+        return error(id_, INVALID_PARAMS, "check takes a part id, a feature list and checks")
+    kernel.wait()
+    state, reason = kernel.status()
+    if state != "ready":
+        # The worker's own failure, not the check's: the next run tries again.
+        data = {"code": "WORKER_CRASHED", "feature": None, "message": f"the kernel did not load: {reason}"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+    from acw_geometry.checks import check, check_request  # noqa: PLC0415 - after the kernel
+    from acw_geometry.errors import RebuildError  # noqa: PLC0415 - after the kernel
+    from acw_geometry.query import QueryError  # noqa: PLC0415 - after the kernel
+
+    refused = check_request(params.get("checks"))
+    if refused:
+        return error(id_, INVALID_PARAMS, refused)
+    try:
+        return {"jsonrpc": "2.0", "id": id_, "result": check(params)}
+    except (RebuildError, QueryError) as err:
+        return error(id_, REBUILD_FAILED, str(err), err.data())
+    except MemoryError:
+        # The worker ran short, which says nothing about the part.
+        data = {"code": "WORKER_CRASHED", "feature": None, "message": "the worker ran out of memory"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+    except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
+        data = {"code": "KERNEL_FAILED", "feature": None,
+                "message": f"the worker failed: {type(err).__name__}: {err}"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
+
+
 def export(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     """The reply to `export`: the part's bodies as one file in the cache
     folder the call names (F-702), or the error that stopped it."""
@@ -257,6 +289,8 @@ def serve(inp: BinaryIO, out: BinaryIO, kernel: Kernel) -> int:
             frame.write(out, rebuild(id_, message.get("params"), kernel))
         elif method == "query":
             frame.write(out, measure(id_, message.get("params"), kernel))
+        elif method == "check":
+            frame.write(out, printability(id_, message.get("params"), kernel))
         elif method == "export":
             frame.write(out, export(id_, message.get("params"), kernel))
         elif method == "shutdown":

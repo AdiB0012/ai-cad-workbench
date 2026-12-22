@@ -267,27 +267,38 @@ pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, halt: Halt) -> Result
     if let Some(folder) = &app_cache {
         spec = with_app_cache(spec, folder);
     }
+    let (supervisor, make) = session(spec, halt);
+    let exporter = Exporter::new(supervisor, app_cache.as_deref());
+    Ok(Started { make, exporter })
+}
+
+/// The supervisor of the worker `spec` runs, and what makes each project's
+/// geometry with it. `halt` is connected to the supervisor, and each
+/// project's geometry watches it too, so a stopped AI turn ends the
+/// worker's running call (F-209, F-309). [`start`] uses it for the app's
+/// session; a test can give its own worker the same wiring.
+pub fn session(spec: WorkerSpec, halt: Halt) -> (Arc<Supervisor>, MakeGeometry) {
     let runtime = tauri::async_runtime::handle().inner().clone();
     let supervisor = {
         // The supervisor's heartbeat runs on the app's runtime.
         let _entered = runtime.enter();
         Arc::new(Supervisor::new([spec]))
     };
-    let exporter = Exporter::new(Arc::clone(&supervisor), app_cache.as_deref());
     let cancel = Arc::clone(&supervisor);
     halt.connect(move || {
         // The only error is an unknown worker, and this one is known.
         let _ = cancel.cancel(WORKER);
     });
+    let worker = Arc::clone(&supervisor);
     let make: MakeGeometry = Arc::new(move |root: &Path| {
         Box::new(
-            WorkerGeometry::new(Arc::clone(&supervisor), runtime.clone())
+            WorkerGeometry::new(Arc::clone(&worker), runtime.clone())
                 .with_halt(halt.clone())
                 .with_meshes(&layout::mesh_dir(root))
                 .with_exports(root),
         )
     });
-    Ok(Started { make, exporter })
+    (supervisor, make)
 }
 
 /// The worker's method that writes a part's bodies as one file (F-702).
@@ -441,6 +452,9 @@ pub const REBUILD: &str = "rebuild_part";
 /// The worker's method that measures a part (`measure@1`, F-109).
 pub const QUERY: &str = "query";
 
+/// The worker's method that runs a part's print checks (F-504).
+pub const CHECK: &str = "check";
+
 /// Rebuilds parts on the geometry worker for the command path's gate
 /// (F-104). It waits for the worker's answer, so it runs off the async
 /// runtime: the app's commands run on Tauri's blocking threads (NF-05).
@@ -560,6 +574,13 @@ impl Geometry for WorkerGeometry {
     /// nothing a search for the crashing feature could find.
     fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
         self.call_method(QUERY, request.clone(), true)
+            .map_err(|err| tool_error(&err))
+    }
+
+    /// The checks write nothing. A crash is tried once more on a fresh
+    /// worker, as for a query.
+    fn check(&mut self, request: &Value) -> Result<Value, ToolError> {
+        self.call_method(CHECK, request.clone(), true)
             .map_err(|err| tool_error(&err))
     }
 

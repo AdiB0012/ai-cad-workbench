@@ -112,6 +112,11 @@ pub fn set_feature(
             },
         );
     }
+    // F-501: a hole by kind the edit sizes from a default fit table is
+    // flagged, as when it was added.
+    let warnings = crate::add::fit_warning(model, part, id, &change, &[id])
+        .into_iter()
+        .collect();
     Ok(Outcome {
         change: serde_json::to_value(&change).ok(),
         affected: vec![part.to_string()],
@@ -121,6 +126,7 @@ pub fn set_feature(
             whole_part: false,
             faces_only: false,
         }),
+        warnings,
         ..Outcome::default()
     })
 }

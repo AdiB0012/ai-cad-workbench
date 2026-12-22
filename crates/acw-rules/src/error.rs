@@ -18,6 +18,9 @@ pub enum Error {
     /// A table of standard parts does not parse, or holds a value that is
     /// not allowed.
     StandardPart { table: String, message: String },
+    /// The rules of the printability checks do not parse, or hold a value
+    /// that is not allowed.
+    Printability { file: String, message: String },
     /// No standard part of this kind has this size. `known` lists the
     /// sizes there are.
     UnknownSize {
@@ -25,6 +28,9 @@ pub enum Error {
         size: String,
         known: String,
     },
+    /// The tables give no shoulder for this bearing, so it has no seat.
+    /// `seated` lists the bearings that have one.
+    NoSeat { bearing: String, seated: String },
 }
 
 impl fmt::Display for Error {
@@ -41,9 +47,17 @@ impl fmt::Display for Error {
             Self::StandardPart { table, message } => {
                 write!(f, "standard parts {table}: {message}")
             }
+            Self::Printability { file, message } => {
+                write!(f, "printability rules {file}: {message}")
+            }
             Self::UnknownSize { kind, size, known } => {
                 write!(f, "there is no {kind} {size:?}; the sizes are {known}")
             }
+            Self::NoSeat { bearing, seated } => write!(
+                f,
+                "the tables give no shoulder for bearing {bearing}, so it has no seat; \
+                 the bearings with a seat are {seated}"
+            ),
         }
     }
 }

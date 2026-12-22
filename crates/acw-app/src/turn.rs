@@ -4,7 +4,7 @@
 //! clock nor a worker, so the app keeps both and tells it what happened
 //! ([`acw_agent::Host::stopped`]).
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use acw_agent::Cause;
@@ -47,34 +47,44 @@ pub fn price_at(models: &ModelSettings, kind: ProviderKind) -> Option<Price> {
 #[derive(Clone, Default)]
 pub struct Halt(Arc<HaltInner>);
 
+/// What cancels the running call of a geometry's worker.
+type Cancel = Arc<dyn Fn() + Send + Sync>;
+
 struct HaltInner {
     /// Whether the halt is held; a call that runs watches it.
     held: tokio::sync::watch::Sender<bool>,
-    cancel: OnceLock<Box<dyn Fn() + Send + Sync>>,
+    cancel: Mutex<Option<Cancel>>,
 }
 
 impl Default for HaltInner {
     fn default() -> Self {
         Self {
             held: tokio::sync::watch::Sender::new(false),
-            cancel: OnceLock::new(),
+            cancel: Mutex::new(None),
         }
     }
 }
 
 impl Halt {
-    /// What stops the worker's running call. The geometry connects it once,
-    /// when it starts.
+    /// What stops the worker's running call. The geometry connects it when
+    /// it starts. A geometry set later, such as a test's, takes the place
+    /// of the one before: it serves the projects opened from then on. A
+    /// call of an earlier geometry still hears the halt, since each call
+    /// watches it ([`Halt::until_held`]).
     pub fn connect(&self, cancel: impl Fn() + Send + Sync + 'static) {
-        // A second connection would be a second geometry in one session:
-        // the first one stays.
-        let _ = self.0.cancel.set(Box::new(cancel));
+        *self.0.cancel.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(cancel));
     }
 
     /// Stops the running call, and every call until [`Halt::release`].
     fn hold(&self) {
         self.0.held.send_replace(true);
-        if let Some(cancel) = self.0.cancel.get() {
+        let cancel = self
+            .0
+            .cancel
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(cancel) = cancel {
             cancel();
         }
     }
@@ -276,6 +286,22 @@ mod tests {
         });
         assert_eq!(waited, Some(Ok(())), "held while it waits");
         assert!(!halt.held());
+    }
+
+    /// The review of PR 87: a geometry set later, as a test sets its own
+    /// worker, takes the stop's cancel; the earlier one no longer gets it.
+    #[test]
+    fn a_later_geometry_takes_the_halt_s_cancel() {
+        let (halt, first) = counted();
+        let second = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&second);
+        halt.connect(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        let control = TurnControl::new(halt.clone());
+        control.work(|| assert!(control.stop(Cause::User)));
+        assert_eq!(first.load(Ordering::SeqCst), 0);
+        assert_eq!(second.load(Ordering::SeqCst), 1);
     }
 
     #[test]

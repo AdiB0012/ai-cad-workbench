@@ -1,0 +1,256 @@
+//! Holes by kind (F-503): from a kind and a size's name to the numbers a
+//! hole is drilled with.
+//!
+//! The model names the kind and the size, such as a heat insert for `M3`.
+//! This module turns them into diameters and depths from two sources, and
+//! from nothing else (AD-04):
+//!
+//! - the nominal size of the standard part the hole takes
+//!   ([`crate::standard`]): a thread, an insert, a nut or a bearing;
+//! - the part's fit table ([`crate::fit`]), default or calibrated (F-501).
+//!
+//! Every value of a fit table is in mm per side, so a diameter grows by
+//! twice the value. Each kind follows one rule (docs/architecture.md,
+//! "Rules engine"):
+//!
+//! | Kind | Diameter | Depth |
+//! | --- | --- | --- |
+//! | clearance | thread + 2 x loose | through, or as the call gives it |
+//! | heat insert | the maker's hole + 2 x hole shrink | the maker's hole depth |
+//! | tapped in plastic | tap drill (thread - pitch) + 2 x hole shrink | 2 x thread |
+//! | captive nut | as clearance, through | pocket: nut flats + 2 x hole shrink, as deep as the nut |
+//! | bearing seat | outer diameter + 2 x press | the bearing's width; then an opening through |
+//!
+//! A clearance hole and a bearing seat follow the spec's table in section
+//! 4.5, with their fit value alone: neither adds the hole shrink. A heat
+//! insert's hole and a tap drill hold a metal part in the size its maker
+//! or standard gives, and a printed hole comes out smaller than designed by
+//! the hole shrink, so their designed size adds it (owner decision on
+//! ACW-54). A captive nut's pocket and a bearing seat's opening follow the
+//! same rule: the pocket so the nut slides in with no play, the opening so
+//! it comes out at the middle of the bearing's shoulder range.
+//!
+//! A bearing is metal too, but its seat follows the spec: outer diameter
+//! plus the press value, which is measured between printed parts. With the
+//! P1S default for PLA, a 608 seat is drawn 22.2 mm; if it shrinks by the
+//! table's hole shrink, it prints about 21.83 mm. Whether a seat should take the hole shrink into account is an
+//! open question for the owner (docs/architecture.md, "Open questions").
+//!
+//! The result lists which values of the table it used ([`HoleSize::uses`]),
+//! so a flag on default fits (F-501), a re-check after a target change
+//! (F-805) and a fit correction (F-904) can tell which sizes of a part came
+//! from the fit table.
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::Error;
+use crate::fit::{FitClass, FitTable};
+use crate::standard::{NutStyle, StandardParts};
+
+/// How deep a screw goes into a tapped hole, as a multiple of its thread:
+/// the least depth of engagement in thermoplastics that TR Fastenings
+/// gives for its screws for plastics ("Plas-Tech 30-20 technical
+/// information", column C, 2d;
+/// <https://trfastenings.com/knowledge-base/fasteners-for-plastic/plas-tech-30-20-technical-information>,
+/// read 2026-12-22).
+pub const TAPPED_ENGAGEMENT_D: f64 = 2.0;
+
+/// The steps per mm a size is kept to: a micrometre, well below what a
+/// printer makes and above the rounding noise of adding table values
+/// (NF-21).
+const STEPS_PER_MM: f64 = 1e6;
+
+/// The kinds of hole whose numbers come from the rules engine. A plain
+/// hole takes its diameter from the call and is not one of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoleKind {
+    /// A screw passes through with play.
+    Clearance,
+    /// A heat-set insert is melted in.
+    HeatInsert,
+    /// A screw cuts its own thread into the plastic.
+    Tapped,
+    /// A screw passes through, and a hex nut sits in a pocket at the face.
+    CaptiveNut,
+    /// A ball bearing is pressed in and sits on a shoulder.
+    BearingSeat,
+}
+
+impl HoleKind {
+    /// The kind's name in a feature graph and in tool inputs.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Clearance => "clearance",
+            Self::HeatInsert => "heat_insert",
+            Self::Tapped => "tapped",
+            Self::CaptiveNut => "captive_nut",
+            Self::BearingSeat => "bearing_seat",
+        }
+    }
+}
+
+/// A value of the fit table that a hole's numbers use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FitValue {
+    Press,
+    Sliding,
+    Loose,
+    HoleShrink,
+}
+
+impl FitValue {
+    /// The value in `table`, in mm per side.
+    pub fn mm(self, table: &FitTable) -> f64 {
+        match self {
+            Self::Press => table.clearance_mm(FitClass::Press),
+            Self::Sliding => table.clearance_mm(FitClass::Sliding),
+            Self::Loose => table.clearance_mm(FitClass::Loose),
+            Self::HoleShrink => table.hole_shrink_mm,
+        }
+    }
+}
+
+/// A captive nut's hexagon pocket.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NutPocket {
+    /// The pocket's width across flats, as designed.
+    pub flats_mm: f64,
+    /// How deep the pocket goes from the face.
+    pub depth_mm: f64,
+}
+
+/// The numbers one kind of hole is drilled with, as designed: what the
+/// printer makes comes out smaller by the hole shrink.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HoleSize {
+    pub kind: HoleKind,
+    /// The standard part's name in the tables, such as `M3`, `M3x5.7` for
+    /// the insert `M3` stands for, or `608` for `608ZZ`.
+    pub part: String,
+    /// The hole's diameter: the screw's hole for a clearance hole and a
+    /// captive nut, the insert's hole, the tap hole, or the bearing's seat.
+    pub diameter_mm: f64,
+    /// How deep the hole goes, where the kind decides it: the insert's
+    /// hole, the tapped hole, or the bearing's seat. None for a hole that
+    /// goes through, or whose depth the call gives.
+    pub depth_mm: Option<f64>,
+    /// A captive nut's pocket at the face.
+    pub nut: Option<NutPocket>,
+    /// A bearing seat's opening through the shoulder, so the inner ring
+    /// and the shaft turn free.
+    pub opening_d_mm: Option<f64>,
+    /// The values of the fit table the numbers use.
+    pub uses: Vec<FitValue>,
+}
+
+/// The numbers of a hole of `kind` for the standard size `size`, with the
+/// clearances of `table`. A size the tables lack is
+/// [`Error::UnknownSize`], never the nearest one; a bearing whose tables
+/// give no shoulder has no seat ([`Error::NoSeat`]).
+pub fn hole(
+    parts: &StandardParts,
+    kind: HoleKind,
+    size: &str,
+    table: &FitTable,
+) -> Result<HoleSize, Error> {
+    let shrink = 2.0 * table.hole_shrink_mm;
+    let loose = 2.0 * table.loose_mm;
+    let made = |part: &str, diameter_mm: f64, uses: Vec<FitValue>| HoleSize {
+        kind,
+        part: part.to_string(),
+        diameter_mm: step(diameter_mm),
+        depth_mm: None,
+        nut: None,
+        opening_d_mm: None,
+        uses,
+    };
+    Ok(match kind {
+        HoleKind::Clearance => {
+            let (name, thread) = parts.thread(size)?;
+            made(name, thread.d_mm + loose, vec![FitValue::Loose])
+        }
+        HoleKind::HeatInsert => {
+            let (name, insert) = parts.insert(size)?;
+            HoleSize {
+                depth_mm: Some(step(insert.hole_depth_mm)),
+                ..made(name, insert.hole_d_mm + shrink, vec![FitValue::HoleShrink])
+            }
+        }
+        HoleKind::Tapped => {
+            let (name, thread) = parts.thread(size)?;
+            HoleSize {
+                depth_mm: Some(step(TAPPED_ENGAGEMENT_D * thread.d_mm)),
+                ..made(
+                    name,
+                    tap_drill_mm(thread.d_mm, thread.pitch_mm) + shrink,
+                    vec![FitValue::HoleShrink],
+                )
+            }
+        }
+        HoleKind::CaptiveNut => {
+            let (name, thread) = parts.thread(size)?;
+            let (_, nut) = parts.nut(NutStyle::Hex, name)?;
+            HoleSize {
+                nut: Some(NutPocket {
+                    flats_mm: step(nut.flats_mm + shrink),
+                    depth_mm: step(nut.height_mm),
+                }),
+                ..made(
+                    name,
+                    thread.d_mm + loose,
+                    vec![FitValue::Loose, FitValue::HoleShrink],
+                )
+            }
+        }
+        HoleKind::BearingSeat => {
+            let (name, bearing) = parts.bearing(size)?;
+            let shoulder = bearing.shoulder_mm.ok_or_else(|| Error::NoSeat {
+                bearing: name.to_string(),
+                seated: seated(parts),
+            })?;
+            // Spec 4.5: the outer diameter plus the press value, and no
+            // hole shrink (see the module's notes).
+            HoleSize {
+                depth_mm: Some(step(bearing.width_mm)),
+                opening_d_mm: Some(step((shoulder.min + shoulder.max) / 2.0 + shrink)),
+                ..made(
+                    name,
+                    bearing.outer_d_mm + 2.0 * table.press_mm,
+                    vec![FitValue::Press, FitValue::HoleShrink],
+                )
+            }
+        }
+    })
+}
+
+/// The tap drill of an ISO metric thread: its nominal diameter less its
+/// pitch, which leaves about three quarters of the thread's depth for the
+/// screw to cut (Wikipedia, "Tap and die", tap drill sizes; the M10 x 1.5
+/// example gives 8.5 mm; <https://en.wikipedia.org/wiki/Tap_and_die>, read
+/// 2026-12-22). FIRST's design guide drills an M4 screw's hole in a print
+/// to the same 3.3 mm (<https://ftc-docs.firstinspires.org/manufacturing/3d_printing/designing_and_slicing/working_with_screws/working_with_screws.html>).
+pub fn tap_drill_mm(d_mm: f64, pitch_mm: f64) -> f64 {
+    d_mm - pitch_mm
+}
+
+/// The bearings that have a seat: those whose tables give a shoulder.
+fn seated(parts: &StandardParts) -> String {
+    let names: Vec<&str> = parts
+        .bearings()
+        .into_iter()
+        .filter(|(_, b)| b.shoulder_mm.is_some())
+        .map(|(name, _)| name)
+        .collect();
+    names.join(", ")
+}
+
+/// `mm` kept to the micrometre ([`STEPS_PER_MM`]), so the same table
+/// always gives the same number however its values were added (NF-09).
+fn step(mm: f64) -> f64 {
+    (mm * STEPS_PER_MM).round() / STEPS_PER_MM
+}
+
+#[cfg(test)]
+mod tests;
