@@ -65,10 +65,12 @@ pub enum Geometry {
     /// No feature builds a body: an empty part, one with sketches alone,
     /// or one whose features are all suppressed.
     None,
-    /// The rebuild of this version has not come back yet, also because the
-    /// worker crashed or ran out of time on it: that says nothing about the
-    /// part.
+    /// The rebuild of this version has not come back yet.
     Building,
+    /// The rebuild of this version stopped without a result: the worker
+    /// crashed, ran out of time or could not start. That says nothing about
+    /// the part, but the app tries again only once the part changes.
+    Stopped,
     /// The part rebuilds to at least one body.
     Built,
     /// The part does not rebuild: the core refuses its request, or the
@@ -184,6 +186,9 @@ pub enum Blocker {
     /// The rebuild of this version has not come back yet, and the checks
     /// that have no result wait for it.
     Building,
+    /// The rebuild of this version stopped without a result, and the app
+    /// tries again only once the part changes. The part's checks say why.
+    RebuildStopped,
     /// The part has no target the checks can use (F-800).
     NoTarget,
     /// A check found something on this version (AD-17).
@@ -237,7 +242,7 @@ pub fn derive(facts: &Facts<'_>) -> Lifecycle {
 
     let failed = match facts.geometry {
         Geometry::Failed => true,
-        Geometry::Building | Geometry::Built => facts.version.is_none(),
+        Geometry::Building | Geometry::Stopped | Geometry::Built => facts.version.is_none(),
         Geometry::None => false,
     };
 
@@ -285,9 +290,10 @@ fn next_step(
             Some(Status::Modeled)
         }
         Status::Modeled => {
-            let building = facts.geometry == Geometry::Building;
-            if building {
-                blockers.push(Blocker::Building);
+            match facts.geometry {
+                Geometry::Building => blockers.push(Blocker::Building),
+                Geometry::Stopped => blockers.push(Blocker::RebuildStopped),
+                Geometry::None | Geometry::Built | Geometry::Failed => {}
             }
             if facts.target.is_none() {
                 blockers.push(Blocker::NoTarget);
@@ -299,8 +305,9 @@ fn next_step(
                     outcome: c.outcome,
                 }
             }));
-            // A check without a result waits for the rebuild while it runs.
-            if !building && facts.target.is_some() {
+            // A check without a result waits for the rebuild: while it runs,
+            // and after one that stopped, until the part changes.
+            if facts.geometry == Geometry::Built && facts.target.is_some() {
                 blockers.extend(
                     facts
                         .required
@@ -666,7 +673,12 @@ mod tests {
         let mut checks = passing(V1, PLA);
         checks[0].outcome = Outcome::Fail;
         let prints = [print(V1)];
-        for geometry in [Geometry::Building, Geometry::Built, Geometry::Failed] {
+        for geometry in [
+            Geometry::Building,
+            Geometry::Stopped,
+            Geometry::Built,
+            Geometry::Failed,
+        ] {
             let facts = Facts {
                 geometry,
                 checks: &checks,
@@ -938,6 +950,19 @@ mod tests {
             )
         );
 
+        // A rebuild that stopped runs again only once the part changes: it
+        // is named, and the checks without a result wait for it too.
+        let stopped = Facts {
+            geometry: Geometry::Stopped,
+            ..modeled()
+        };
+        assert_eq!(status(&stopped), Status::Modeled);
+        assert!(!derive(&stopped).failed);
+        assert_eq!(
+            next(&stopped),
+            step(Status::Checked, vec![Blocker::RebuildStopped])
+        );
+
         // Without a target no check can run, so it names the target alone.
         let all = passing(V1, PLA);
         let aimless = Facts {
@@ -1096,6 +1121,7 @@ mod tests {
                 vec![
                     Blocker::DoesNotRebuild,
                     Blocker::Building,
+                    Blocker::RebuildStopped,
                     Blocker::PrintFailed { print: 4 },
                     Blocker::FitUnconfirmed { print: 9 },
                 ]
@@ -1105,6 +1131,7 @@ mod tests {
                 "blockers": [
                     { "kind": "does_not_rebuild" },
                     { "kind": "building" },
+                    { "kind": "rebuild_stopped" },
                     { "kind": "print_failed", "print": 4 },
                     { "kind": "fit_unconfirmed", "print": 9 },
                 ],

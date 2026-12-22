@@ -2457,8 +2457,9 @@ impl Workbench {
     /// How `part`'s rebuild went, as the viewport shows it: the lifecycle
     /// reads it (F-900). A part the viewport has not taken up yet is still
     /// building. Only a failure of the part's own makes it fail: after a
-    /// worker crash or time-out its rebuild has not come back, and a rebuild
-    /// whose mesh files went missing still built its bodies.
+    /// worker crash or time-out its rebuild stopped without a result, which
+    /// runs again once the part changes (F-906), and a rebuild whose mesh
+    /// files went missing still built its bodies.
     fn geometry_of(&self, part: &str) -> life::Geometry {
         let Some(viewed) = self.view.iter().find(|v| v.mesh.part == part) else {
             return life::Geometry::Building;
@@ -2467,7 +2468,7 @@ impl Workbench {
             MeshState::Building => life::Geometry::Building,
             MeshState::Failed if viewed.broken => life::Geometry::Failed,
             MeshState::Failed | MeshState::Ready if viewed.built => life::Geometry::Built,
-            MeshState::Failed => life::Geometry::Building,
+            MeshState::Failed => life::Geometry::Stopped,
             MeshState::Ready => life::Geometry::None,
         }
     }
@@ -3755,6 +3756,16 @@ mod tests {
             let life = lifecycle_of(&wb, "plate");
             assert_eq!(life.status, Status::Modeled, "{code:?}");
             assert!(!life.failed, "{code:?}");
+            // F-906: nothing runs until the part changes, so the bar says
+            // the rebuild stopped rather than that it runs.
+            assert_eq!(
+                life.next,
+                next_to(
+                    Some(Status::Checked),
+                    vec![acw_core::lifecycle::Blocker::RebuildStopped]
+                ),
+                "{code:?}"
+            );
         }
 
         // The rebuild worked, but its mesh files are gone, also after the
