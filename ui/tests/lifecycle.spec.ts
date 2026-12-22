@@ -77,6 +77,11 @@ test('passing checks make a part Checked, its slicer file Print-ready, and a fin
   if (!status || !button || !saved || !parts) throw new Error('a box is missing');
   expect(Math.abs(status.y + status.height / 2 - (button.y + button.height / 2))).toBeLessThan(4);
   expect(saved.width).toBeGreaterThan(parts.width * 0.8);
+  // A click on the status is a click beside the menu: it closes.
+  await panel(page).getByRole('button', { name: 'Export motor_mount' }).click();
+  await expect(page.getByRole('menu', { name: 'Export motor_mount' })).toBeVisible();
+  await statuses(page).first().click();
+  await expect(page.getByRole('menu', { name: 'Export motor_mount' })).toBeHidden();
 
   // A geometry edit makes the file an earlier version's; undo brings it back.
   const base = panel(page).getByRole('list', { name: 'Parameters' }).getByRole('textbox', { name: 'Expression of base_t' });

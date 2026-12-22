@@ -154,34 +154,36 @@
 />
 <svelte:window onresize={() => open && placeMenu()} />
 
-<span class="picker" bind:this={picker}>
+<span class="end">
   {@render lead?.()}
-  <ActionButton id={menuId} popup={open}><Icon name="export" size={14} /></ActionButton>
-  {#if open}
-    <div
-      bind:this={menu}
-      class="menu"
-      role="menu"
-      tabindex="-1"
-      aria-label={t('export.menu', { part })}
-      style:left={`${place.left}px`}
-      style:top={`${place.top}px`}
-      {onkeydown}
-    >
-      {#each EXPORT_KINDS as kind (kind.id)}
-        <button
-          type="button"
-          role="menuitem"
-          class="item"
-          tabindex="-1"
-          data-action={`export.${kind.id}.${part}`}
-          onclick={() => pick(kind.id)}
-        >
-          <span>{t(kind.name)}</span><span class="use">{t(kind.use)}</span>
-        </button>
-      {/each}
-    </div>
-  {/if}
+  <span class="picker" bind:this={picker}>
+    <ActionButton id={menuId} popup={open}><Icon name="export" size={14} /></ActionButton>
+    {#if open}
+      <div
+        bind:this={menu}
+        class="menu"
+        role="menu"
+        tabindex="-1"
+        aria-label={t('export.menu', { part })}
+        style:left={`${place.left}px`}
+        style:top={`${place.top}px`}
+        {onkeydown}
+      >
+        {#each EXPORT_KINDS as kind (kind.id)}
+          <button
+            type="button"
+            role="menuitem"
+            class="item"
+            tabindex="-1"
+            data-action={`export.${kind.id}.${part}`}
+            onclick={() => pick(kind.id)}
+          >
+            <span>{t(kind.name)}</span><span class="use">{t(kind.use)}</span>
+          </button>
+        {/each}
+      </div>
+    {/if}
+  </span>
 </span>
 {#if running}
   <p class="said" role="status">{t('export.running')}</p>
@@ -203,12 +205,16 @@
 {/if}
 
 <style>
-  .picker {
+  /* The lead and the button, side by side at the end of the row. */
+  .end {
     flex: none;
     display: inline-flex;
     align-items: center;
     gap: 6px;
     margin-left: auto;
+  }
+  .picker {
+    flex: none;
   }
   .picker :global(.ib) {
     width: 24px;
