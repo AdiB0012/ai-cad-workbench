@@ -6,7 +6,7 @@
   import type { Actions } from '../lib/actions';
   import type { MadeFor } from '../lib/core';
   import { t } from '../lib/i18n/index.svelte';
-  import { madeForLine } from '../lib/target';
+  import { madeForLine, whoseLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
   import Icon from './Icon.svelte';
 
@@ -25,8 +25,7 @@
   const actions = getContext<Actions>('actions');
   const view = getContext<View>('view');
   const id = $derived(part === null ? 'target.choose' : `target.choose.${part}`);
-  const line = $derived(made ? madeForLine(made, t) : t('target.none'));
-  const whose = $derived(part === null ? t('target.madeFor') : t('target.madeForOf', { part }));
+  const full = $derived(whoseLine(part, made, t));
 </script>
 
 <button
@@ -37,15 +36,15 @@
   data-target-line={place}
   aria-haspopup="dialog"
   aria-expanded={view.targetPicker?.part === part}
-  aria-label={`${whose} ${line}`}
-  title={t('target.lineTitle', { line: `${whose} ${line}` })}
+  aria-label={full}
+  title={t('target.lineTitle', { line: full })}
   onclick={() => actions.run(id)}
 >
   {#if place === 'viewport'}
     <Icon name="printer" size={13} />
-    <span class="whose">{whose}</span>
+    {#if made}<span class="whose">{part === null ? t('target.madeFor') : t('target.madeForOf', { part })}</span>{/if}
   {/if}
-  <span class="what">{line}</span>
+  <span class="what">{made ? madeForLine(made, t) : place === 'viewport' ? full : t('target.none')}</span>
 </button>
 
 <style>
@@ -92,8 +91,12 @@
   .viewport .what {
     color: var(--text);
   }
+  /* A long part name gives way to what the part is made for. */
   .whose {
-    flex: none;
+    flex: 0 20 auto;
+    min-width: 6em;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
   .what {

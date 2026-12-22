@@ -122,7 +122,14 @@ function setTarget(args: Record<string, unknown>, model: Model, targets: TargetC
   if ('why' in set) return refusal('set_target', 'INVALID_INPUT', set.why, { field: set.field });
   return {
     model: { ...model, ...set.model },
-    result: { ok: true, measure: { target: set.made.name }, warnings: [], affected: [], error: null },
+    result: {
+      ok: true,
+      measure: { target: set.made.name },
+      // As the core says of every default fit table (F-501).
+      warnings: [{ code: 'FIT_UNCALIBRATED', message: 'the fit table is a default' }],
+      affected: [],
+      error: null,
+    },
   };
 }
 
@@ -402,6 +409,12 @@ const LOST_TARGET: MadeFor = {
   own: false,
   target: null,
   error: 'target mine: the plate "glass" is not one of its plates',
+  kept: {
+    printer: 'bambu-lab-p1s',
+    nozzle: { diameter_mm: 0.6, material: 'hardened_steel' },
+    plate: 'glass',
+    material: 'petg',
+  },
 };
 
 export function mockProjects(): Record<string, MockProject> {
@@ -512,6 +525,13 @@ export function mockProjects(): Record<string, MockProject> {
       name: 'lost-target',
       made_for: LOST_TARGET,
       parts: gearbox.parts.map((part) => ({ ...part, made_for: LOST_TARGET })),
+    },
+    // A project from before targets has none (F-800).
+    '/projects/no-target': {
+      ...gearbox,
+      name: 'no-target',
+      made_for: null,
+      parts: gearbox.parts.map((part) => ({ ...part, made_for: null })),
     },
     '/projects/cut-off': {
       ...gearbox,
@@ -1120,7 +1140,7 @@ export function createMockCore(
     state.privacy = structuredClone(privacy);
     state.keys = structuredClone(keys);
     state.materials = materials.view();
-    if (state.project) state.targets = mockTargets(state.materials);
+    if (state.project) state.targets = mockTargets(state.materials, modelNow());
     models = withCapabilities(models);
     state.models = structuredClone(models);
     state.fits = mockFits(calibrated, fitsLibraryError());
@@ -1191,7 +1211,7 @@ export function createMockCore(
       fits: mockFits(calibrated, fitsLibraryError()),
       costs: costs.view(models, at, costsLibraryError()),
       materials: materials.view(),
-      targets: mockTargets(materials.view()),
+      targets: mockTargets(materials.view(), project),
     };
   }
 

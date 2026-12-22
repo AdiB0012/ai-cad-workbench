@@ -6,12 +6,22 @@
   //
   // `set_target` waits for the user's click (F-209). The picker names what
   // would change, so its Change button is that click.
-  import { getContext, tick } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { EditResult } from '../lib/core';
+  import type { EditResult, MadeFor } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
-  import { chosen, madeForLine, nozzleKey, nozzleLabel, pickOf, targetLine, withPrinter, type TargetPick } from '../lib/target';
+  import {
+    chosen,
+    madeForLine,
+    nozzleKey,
+    nozzleLabel,
+    pickOf,
+    startOf,
+    targetLine,
+    withPrinter,
+    type TargetPick,
+  } from '../lib/target';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
@@ -28,14 +38,20 @@
   let pick = $state<TargetPick>(pickOf(null));
   /** The part follows the project's default. */
   let follow = $state(false);
+  /** The part's own choices while "Same as the project" is ticked, for when it is not again. */
+  let unfollowed: TargetPick | null = null;
   let sending = $state(false);
-  /** The core's refusal, until the next change. */
-  let refused = $state<EditResult | null>(null);
+  /** The core's refusal, or the warnings of a change that worked, until the next choice. */
+  let answer = $state<EditResult | null>(null);
+  /** The project and the targets the choices started from. */
+  let start = { folder: '', targets: '' };
 
   const subject = $derived(view.targetPicker);
   const part = $derived(subject?.part ?? null);
   const project = $derived(core.project?.made_for ?? null);
-  const made = $derived(part === null ? project : (core.parts.find((p) => p.id === part)?.made_for ?? null));
+  const made = $derived(madeFor(part));
+  const folder = $derived(core.project?.folder ?? '');
+  const targets = $derived(JSON.stringify([project, made]));
   const printer = $derived(core.targets.printers.find((p) => p.id === pick.printer));
   const nozzles = $derived(
     [...(printer?.nozzles ?? [])].sort(
@@ -45,9 +61,22 @@
   const choice = $derived(chosen(pick, core.targets));
   const follows = $derived(part !== null && !made?.own);
   const same = $derived(JSON.stringify(pick) === JSON.stringify(pickOf(made)));
-  const changes = $derived(follow ? !follows : choice !== null && (!same || (part !== null && follows)));
+  const changes = $derived(follow ? !follows : choice !== null && (!same || !made?.target || follows));
   /** The parts that a new default changes too. */
   const followers = $derived(part === null ? core.parts.filter((p) => !p.made_for?.own).map((p) => p.id) : []);
+
+  function madeFor(id: string | null): MadeFor | null {
+    return id === null ? project : (core.parts.find((p) => p.id === id)?.made_for ?? null);
+  }
+
+  /** Starts the choices at what the model holds. */
+  function restart(): void {
+    pick = startOf(made, core.targets);
+    follow = part !== null && made !== null && !made.own;
+    unfollowed = null;
+    answer = null;
+    start = { folder, targets };
+  }
 
   /** Opens the picker for a part, or for the project; again, closes it. */
   async function open(next: string | null): Promise<void> {
@@ -59,14 +88,12 @@
       return;
     }
     if (!within) anchor = lineFor(next);
-    const now = next === null ? project : (core.parts.find((p) => p.id === next)?.made_for ?? null);
-    pick = pickOf(now);
-    follow = next !== null && now !== null && !now.own;
-    refused = null;
     view.targetPicker = { part: next };
+    restart();
     await tick();
+    anchor?.scrollIntoView({ block: 'nearest' });
     put();
-    box?.querySelector<HTMLElement>('input, select')?.focus();
+    box?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled)')?.focus({ preventScroll: true });
   }
 
   /** The line the picker opens at: the one just pressed, else one that shows. */
@@ -78,17 +105,22 @@
     return lines.find((line) => line.dataset.action === id) ?? lines[0] ?? null;
   }
 
-  /** Puts the picker above its line, or below it for want of room, inside the window. */
+  /**
+   * Puts the picker above its line, or below it for want of room, inside
+   * the window. A line that went, as with a hidden panel, gives way to
+   * another one.
+   */
   function put(): void {
     if (!box) return;
+    if (!anchor?.isConnected) anchor = lineFor(part);
     const edge = 4;
-    const at = anchor?.isConnected ? anchor.getBoundingClientRect() : { left: edge, top: edge, bottom: edge };
+    const at = anchor?.getBoundingClientRect() ?? { left: edge, top: edge, bottom: edge };
     const [width, height] = [box.offsetWidth, box.offsetHeight];
     const above = at.top - height - 6;
-    const below = Math.min(at.bottom + 6, window.innerHeight - height - edge);
+    const inside = (from: number, size: number, room: number) => Math.max(edge, Math.min(from, room - size - edge));
     place = {
-      left: Math.max(edge, Math.min(at.left, window.innerWidth - width - edge)),
-      top: Math.max(edge, above >= edge ? above : below),
+      left: inside(at.left, width, window.innerWidth),
+      top: inside(above >= edge ? above : at.bottom + 6, height, window.innerHeight),
     };
   }
 
@@ -102,7 +134,7 @@
   function choose(next: Partial<TargetPick>): void {
     pick = { ...pick, ...next };
     follow = false;
-    refused = null;
+    answer = null;
   }
 
   function choosePrinter(id: string): void {
@@ -112,8 +144,13 @@
 
   function setFollow(on: boolean): void {
     follow = on;
-    refused = null;
-    if (on) pick = pickOf(project);
+    answer = null;
+    if (on) {
+      unfollowed = pick;
+      pick = startOf(project, core.targets);
+    } else if (unfollowed) {
+      pick = unfollowed;
+    }
   }
 
   async function apply(): Promise<void> {
@@ -130,12 +167,26 @@
     } else {
       return;
     }
+    const mine = view.targetPicker;
     sending = true;
     const result = await core.edit('set_target', input, label, { confirmed: true });
     sending = false;
-    // A command that failed shows in the notice; a refusal shows here.
-    if (result?.ok) close();
-    else refused = result;
+    // A command that failed shows in the notice.
+    if (!result) return;
+    if (view.targetPicker !== mine) {
+      // The user went on while the core worked: the picker that is open now
+      // is another one, and a refusal shows in the notice too.
+      if (result.error) core.failure = { code: 'refused', detail: result.error.message };
+      return;
+    }
+    // Each part on a default fit table would warn here (ACW-82 flags them).
+    const warnings = result.warnings.filter((w) => w.code !== 'FIT_UNCALIBRATED');
+    if (result.ok && warnings.length === 0) {
+      close();
+      return;
+    }
+    if (result.ok) restart();
+    answer = { ...result, warnings };
   }
 
   // Each part's target is an action, so the palette lists it (NF-20). They
@@ -169,11 +220,27 @@
     return () => removes.forEach((remove) => remove());
   });
 
-  // A project that closed, or a part that went, takes its picker with it.
+  // Another project, or a part that went, closes the picker. Where the
+  // model's targets changed under it, as after an undo, it starts again:
+  // its choices never come from an older model.
   $effect(() => {
-    if (subject && (!core.project || (part !== null && !core.parts.some((p) => p.id === part)))) {
-      view.targetPicker = null;
-    }
+    if (!subject) return;
+    const gone = part !== null && !core.parts.some((p) => p.id === part);
+    if (gone || folder !== start.folder) view.targetPicker = null;
+    else if (targets !== start.targets) untrack(restart);
+  });
+
+  // The picker stays beside its line when it grows, or the panels change.
+  $effect(() => {
+    if (!box) return;
+    const observer = new ResizeObserver(put);
+    observer.observe(box);
+    return () => observer.disconnect();
+  });
+  $effect(() => {
+    // Read, so that a change to a panel runs this again.
+    void [{ ...view.panels }, { ...view.sizes }];
+    if (subject) void tick().then(put);
   });
 
   // A click or a focus outside closes the picker.
@@ -192,7 +259,7 @@
   }
 </script>
 
-<svelte:document onpointerdown={onoutside} onfocusin={onoutside} {onkeydown} />
+<svelte:document onpointerdown={onoutside} onfocusin={onoutside} onscrollcapture={put} {onkeydown} />
 <svelte:window onresize={put} />
 
 {#if subject}
@@ -259,7 +326,7 @@
     {#if followers.length > 0}
       <p class="note">{t('target.followers', { parts: followers.join(', ') })}</p>
     {/if}
-    {#if refused}<EditResultLine result={refused} />{/if}
+    {#if answer}<EditResultLine result={answer} />{/if}
     <div class="buttons">
       {#if part !== null}<ActionButton id="target.choose" variant="text">{t('target.chooseProject')}</ActionButton>{/if}
       <ActionButton id="target.apply" variant="text" tone="primary" />

@@ -22,6 +22,7 @@ function madeFor(material: string, own = false): MadeFor {
       calibrated: false,
     },
     error: null,
+    kept: null,
   };
 }
 

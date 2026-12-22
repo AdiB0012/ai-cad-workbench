@@ -145,11 +145,30 @@ test('the picker opens from the palette, and Escape or a click beside it closes 
   expect(await sent(page, 'edit_call')).toEqual([]);
 });
 
-test('a target that cannot be read says why and is set again', async ({ page }) => {
+test('a target that cannot be read says why, and starts again from what it still names', async ({ page }) => {
   await openProject(page, 'lost-target');
   await expect(modelLine(page)).toHaveText('Made for target mine, which cannot be read');
   await modelLine(page).click();
   await expect(picker(page)).toContainText('the plate "glass" is not one of its plates');
+  await expect(picker(page).getByLabel('Nozzle')).toHaveValue('0.6 hardened_steel');
+  await expect(picker(page).getByLabel('Material')).toHaveValue('petg');
+  // The printer has no such plate: the one it ships with takes its place.
+  await expect(picker(page).getByLabel('Plate')).toHaveValue('textured_pei');
+  await change(page).click();
+  const line = 'Bambu Lab P1S · 0.6 mm hardened steel nozzle · PETG · Bambu Textured PEI Plate';
+  await expect(modelLine(page)).toHaveText(`Made for ${line}`);
+  await expect(treeLine(page, 'spur_gear')).toHaveText(line);
+});
+
+test('a project without a target gets one', async ({ page }) => {
+  await openProject(page, 'no-target');
+  await expect(modelLine(page)).toHaveText('No target yet');
+  await expect(treeLine(page, 'motor_mount')).toHaveText('No target yet');
+  // A part has no project's target to follow, so the focus goes to the printer.
+  await treeLine(page, 'motor_mount').click();
+  await expect(picker(page).getByRole('checkbox')).toBeDisabled();
+  await expect(picker(page).getByLabel('Printer')).toBeFocused();
+  await picker(page).getByRole('button', { name: "Project's target…" }).click();
   await expect(change(page)).toBeDisabled();
   await expect(picker(page).getByLabel('Nozzle')).toBeDisabled();
   // The printer brings the nozzle and the plate that ship with it.
@@ -158,7 +177,69 @@ test('a target that cannot be read says why and is set again', async ({ page }) 
   await picker(page).getByLabel('Material').selectOption('PLA');
   await change(page).click();
   await expect(modelLine(page)).toHaveText(`Made for ${PLA}`);
-  await expect(treeLine(page, 'spur_gear')).toHaveText(PLA);
+  await expect(treeLine(page, 'motor_mount')).toHaveText(PLA);
+});
+
+test('the picker starts again when the model changes under it, and closes with its project', async ({ page }) => {
+  await openProject(page);
+  await treeLine(page, 'motor_mount').click();
+  await picker(page).getByLabel('Material').selectOption('PETG');
+  await change(page).click();
+  await expect(treeLine(page, 'motor_mount')).toHaveText(PETG);
+
+  // An undo while the picker is open: Change must not set the undone target again.
+  await treeLine(page, 'motor_mount').click();
+  const material = picker(page).getByLabel('Material');
+  await expect(material).toHaveValue('petg');
+  await page.keyboard.press('Control+z');
+  await expect(material).toHaveValue('pla');
+  await expect(change(page)).toBeDisabled();
+
+  // Ticking "Same as the project" and back keeps the part's own choices.
+  await material.selectOption('ABS');
+  const follows = picker(page).getByRole('checkbox');
+  await follows.check();
+  await expect(material).toHaveValue('pla');
+  await follows.uncheck();
+  await expect(material).toHaveValue('abs');
+
+  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/lost-target'));
+  await follows.focus();
+  await page.keyboard.press('Control+o');
+  await expect(page.getByRole('banner')).toContainText('lost-target');
+  await expect(picker(page)).toHaveCount(0);
+});
+
+test('an answer that comes late leaves the picker that is open by then alone', async ({ page }) => {
+  await openProject(page);
+  await page.evaluate(() => window.__acwMockCore?.slow('edit_call', 800));
+  await treeLine(page, 'motor_mount').click();
+  await picker(page).getByLabel('Material').selectOption('PETG');
+  await change(page).click();
+  await page.keyboard.press('Escape');
+  await treeLine(page, 'spur_gear').click();
+  await picker(page).getByLabel('Material').selectOption('ABS');
+  await expect(treeLine(page, 'motor_mount')).toHaveText(PETG);
+  await expect(picker(page)).toContainText('What spur_gear is made for');
+  await expect(picker(page).getByLabel('Material')).toHaveValue('abs');
+  await expect(change(page)).toBeEnabled();
+});
+
+test('the picker stays in the window, also for a part far down the tree', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 420 });
+  await openProject(page);
+  await expect(treeLine(page, 'spur_gear')).not.toBeInViewport();
+  await page.keyboard.press('Control+K');
+  await page.getByRole('combobox').fill('target of spur_gear');
+  await page.keyboard.press('Enter');
+  await expect(picker(page)).toBeInViewport({ ratio: 1 });
+  await expect(treeLine(page, 'spur_gear')).toBeInViewport();
+  // Its line goes with the panel: the picker moves to the line over the model.
+  await page.keyboard.press('Control+b');
+  await expect(treeLine(page, 'spur_gear')).toHaveCount(0);
+  await expect(picker(page)).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await expect(modelLine(page)).toBeFocused();
 });
 
 test("the assistant's target shows in the preview, and the picker says why it must wait", async ({ page }) => {

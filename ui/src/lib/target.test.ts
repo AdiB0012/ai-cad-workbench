@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { MadeFor } from './core';
+import type { MadeFor, NozzleMaterial } from './core';
 import { setLocale, t } from './i18n/index.svelte';
 import { mockTargets } from './core/mock-targets';
 import { MockMaterials } from './core/mock-materials';
-import { chosen, madeForLine, nozzleKey, pickOf, targetLine, withPrinter } from './target';
+import { chosen, madeForLine, nozzleKey, pickOf, startOf, targetLine, whoseLine, withPrinter } from './target';
 
 const P1S: MadeFor = {
   name: 'bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg',
@@ -17,6 +17,7 @@ const P1S: MadeFor = {
     calibrated: false,
   },
   error: null,
+  kept: null,
 };
 
 describe('the "made for" line (F-800)', () => {
@@ -32,14 +33,29 @@ describe('the "made for" line (F-800)', () => {
     expect(madeForLine(hardened, t)).toContain('0,4-mm-Düse aus gehärtetem Stahl');
   });
 
+  it('names what an imported nozzle is made of, where the slicer says it (F-500)', () => {
+    const nozzle = (nozzle_material: NozzleMaterial): MadeFor => ({ ...P1S, target: { ...P1S.target!, nozzle_material } });
+    expect(madeForLine(nozzle('brass'), t)).toContain(' · 0.4 mm brass nozzle · ');
+    expect(madeForLine(nozzle('tungsten_carbide'), t)).toContain(' · 0.4 mm tungsten carbide nozzle · ');
+    expect(madeForLine(nozzle('unknown'), t)).toContain(' · 0.4 mm nozzle · ');
+  });
+
   it('names a target that cannot be read', () => {
-    const broken: MadeFor = { name: 'mine', own: true, target: null, error: 'does not read' };
+    const broken: MadeFor = { name: 'mine', own: true, target: null, error: 'does not read', kept: null };
     expect(madeForLine(broken, t)).toBe('target mine, which cannot be read');
   });
 });
 
+describe('the line with whose target it is', () => {
+  it('says so in one piece, also where there is no target', () => {
+    expect(whoseLine('lid', P1S, t)).toBe(`lid: made for ${madeForLine(P1S, t)}`);
+    expect(whoseLine(null, null, t)).toBe('No target yet');
+    expect(whoseLine('lid', null, t)).toBe('lid: no target yet');
+  });
+});
+
 describe('what the picker sets', () => {
-  const choices = mockTargets(new MockMaterials().view());
+  const choices = mockTargets(new MockMaterials().view(), { parts: [], made_for: P1S });
   const p1p = choices.printers.find((p) => p.id === 'bambu-lab-p1p')!;
 
   it('starts at the target and gives set_target every choice', () => {
@@ -78,6 +94,26 @@ describe('what the picker sets', () => {
     };
     const pick = withPrinter(pickOf(P1S), printer);
     expect(pick).toEqual({ printer: 'other', nozzle: nozzleKey(printer.nozzles[1]!), plate: 'glass', material: 'petg' });
+  });
+
+  it('starts a target that cannot be used at the choices its entry still names', () => {
+    const kept = {
+      printer: 'bambu-lab-p1s',
+      nozzle: { diameter_mm: 0.6, material: 'hardened_steel' as const },
+      plate: 'glass',
+      material: 'petg',
+    };
+    const broken: MadeFor = { name: 'mine', own: true, target: null, error: 'no such plate', kept };
+    // The printer takes no such plate, so the picker shows the one it ships with.
+    expect(startOf(broken, choices)).toEqual({
+      printer: 'bambu-lab-p1s',
+      nozzle: '0.6 hardened_steel',
+      plate: 'textured_pei',
+      material: 'petg',
+    });
+    const gone = { ...broken, kept: { ...kept, printer: 'gone', material: 'gone' } };
+    expect(startOf(gone, choices)).toEqual({ printer: '', nozzle: '', plate: '', material: '' });
+    expect(startOf(P1S, choices)).toEqual(pickOf(P1S));
   });
 
   it('has nothing to set while a choice is missing', () => {

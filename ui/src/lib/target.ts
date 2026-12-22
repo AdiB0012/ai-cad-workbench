@@ -7,6 +7,16 @@ import { locale, type MessageKey } from './i18n/index.svelte';
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
+// Stainless steel is the usual nozzle, and one the slicer did not name is
+// not guessed (F-500): both go by their diameter alone.
+const NOZZLES: Record<NozzleMaterial, MessageKey> = {
+  stainless_steel: 'target.nozzle',
+  hardened_steel: 'target.nozzleHardened',
+  brass: 'target.nozzleBrass',
+  tungsten_carbide: 'target.nozzleCarbide',
+  unknown: 'target.nozzle',
+};
+
 /** Such as "Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate". */
 export function madeForLine(made: MadeFor, t: Translate): string {
   return made.target ? targetLine(made.target, t) : t('target.unreadable', { name: made.name });
@@ -17,11 +27,9 @@ export function targetLine(target: TargetView, t: Translate): string {
   return [target.printer.name, nozzle, target.material.name, target.plate.name].join(' · ');
 }
 
-/** Such as "0.4 mm nozzle"; a hardened steel one says so. */
+/** Such as "0.4 mm nozzle", with its material where that is not the usual one. */
 export function nozzleLabel(mm: number, material: NozzleMaterial, t: Translate): string {
-  return t(material === 'hardened_steel' ? 'target.nozzleHardened' : 'target.nozzle', {
-    mm: new Intl.NumberFormat(locale()).format(mm),
-  });
+  return t(NOZZLES[material], { mm: new Intl.NumberFormat(locale()).format(mm) });
 }
 
 /** What the picker has chosen, by id; '' where nothing is chosen yet. */
@@ -38,7 +46,14 @@ export function nozzleKey(nozzle: Pick<NozzleChoice, 'diameter_mm' | 'material'>
   return `${nozzle.diameter_mm} ${nozzle.material}`;
 }
 
-/** The choices of `made`: where the picker starts. */
+/** The line with whose target it is, such as "Made for Bambu Lab P1S · …", for a place that does not say so. */
+export function whoseLine(part: string | null, made: MadeFor | null, t: Translate): string {
+  if (!made) return part === null ? t('target.none') : t('target.noneOf', { part });
+  const whose = part === null ? t('target.madeFor') : t('target.madeForOf', { part });
+  return `${whose} ${madeForLine(made, t)}`;
+}
+
+/** The choices of a target that can be used, and '' for each without one. */
 export function pickOf(made: MadeFor | null): TargetPick {
   const target = made?.target;
   if (!target) return { printer: '', nozzle: '', plate: '', material: '' };
@@ -59,6 +74,20 @@ export function withPrinter(pick: TargetPick, printer: PrinterChoice): TargetPic
     printer.nozzles.find((n) => nozzleKey(n) === pick.nozzle) ?? printer.nozzles.find((n) => n.included);
   const plate = printer.plates.find((p) => p.id === pick.plate) ?? printer.plates.find((p) => p.included);
   return { ...pick, printer: printer.id, nozzle: nozzle ? nozzleKey(nozzle) : '', plate: plate?.id ?? '' };
+}
+
+/**
+ * Where the picker starts: at the target, or, for one that cannot be used,
+ * at the choices its entry still names. A nozzle or a plate that the printer
+ * does not take gives way to the one that ships with it, as the picker shows.
+ */
+export function startOf(made: MadeFor | null, choices: TargetChoices): TargetPick {
+  const kept = made?.kept;
+  if (!kept) return pickOf(made);
+  const printer = choices.printers.find((p) => p.id === kept.printer);
+  const material = choices.materials.some((m) => m.id === kept.material) ? kept.material : '';
+  const pick = { printer: '', nozzle: nozzleKey(kept.nozzle), plate: kept.plate, material };
+  return printer ? withPrinter(pick, printer) : { ...pick, nozzle: '', plate: '' };
 }
 
 /** The fields of `set_target` for a whole pick, and the target's names, or `null` while a choice is missing. */

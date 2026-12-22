@@ -53,14 +53,12 @@
   let down: [number, number] | null = null;
 
   /**
-   * The part whose target the "made for" line shows (F-800): the one the
-   * selection is on, else the picked feature's; without one, the line shows
+   * The part whose target the "made for" line shows (F-800): the one
+   * selected last, else the picked feature's; without one, the line shows
    * the project's.
    */
   const shownPart = $derived.by(() => {
-    const parts = new Set(core.selectedRefs.map((s) => s.part));
-    const [selected] = parts;
-    const id = parts.size > 0 ? (parts.size === 1 ? selected : undefined) : core.selection?.part;
+    const id = core.selectedRefs.at(-1)?.part ?? core.selection?.part;
     return core.parts.find((p) => p.id === id);
   });
 

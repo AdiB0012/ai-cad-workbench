@@ -262,9 +262,16 @@ export interface MadeFor {
   /** `null` when the target cannot be used; `error` then says why. */
   target: TargetView | null;
   error: string | null;
+  /** The ids a target that cannot be used still names: the picker starts from them. */
+  kept: {
+    printer: string;
+    nozzle: { diameter_mm: number; material: NozzleMaterial };
+    plate: string;
+    material: string;
+  } | null;
 }
 
-export type NozzleMaterial = 'stainless_steel' | 'hardened_steel';
+export type NozzleMaterial = 'stainless_steel' | 'hardened_steel' | 'brass' | 'tungsten_carbide' | 'unknown';
 
 /** A target's choices, by id and by name. */
 export interface TargetView {

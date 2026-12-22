@@ -5,29 +5,37 @@
 //! from them (F-800). The built-in Bambu Lab P1P and P1S profiles (F-801)
 //! ship as TOML files in `data/printers/`, compiled into the app: build
 //! volume, usable area with its edge margin and exclusion zones,
-//! enclosure, nozzles and plates. Every group of values cites where Bambu
-//! Lab published it.
+//! enclosure, nozzles with their layer heights, and plates. Every group of
+//! values cites where Bambu Lab published it. Other printers are imported
+//! from the presets of an installed OrcaSlicer or PrusaSlicer (F-500).
 //!
 //! - [`profile`]: the profile, how it is read and the rules it keeps.
 //! - [`builtin`]: the profiles that ship with the app.
+//! - [`library`]: the built-in and the imported printers as one list.
+//! - [`slicer`]: the printer presets of an installed slicer.
 //! - [`target`]: manufacturing targets (F-800, D-12): the printer, nozzle,
 //!   plate, material and fit table a part is made for, pinned with their
 //!   values in `targets.lock` (AD-13).
 //!
 //! The default fit table each built-in profile ships per material (F-501,
 //! D-07) lives in `acw-rules`, keyed by the profile's id and the
-//! material, since fit math is the rules engine's (AD-04). A project pins
-//! the table it builds with in `targets.lock`, values included (AD-13).
-//! Profiles imported from OrcaSlicer or PrusaSlicer follow with F-500.
+//! material, since fit math is the rules engine's (AD-04). An imported
+//! printer builds with the default tables of the built-in one it names,
+//! until the user calibrates it ([`PrinterProfile::fit_key`]). A project
+//! pins the table it builds with in `targets.lock`, values included
+//! (AD-13).
 
 pub mod error;
+pub mod library;
 pub mod profile;
+pub mod slicer;
 pub mod target;
 
 pub use error::Error;
+pub use library::{Entry, Origin, printers};
 pub use profile::{
-    BuildVolume, Enclosure, ExclusionZone, Nozzle, NozzleMaterial, Plate, PrinterProfile, Source,
-    Usable,
+    BuildVolume, Enclosure, ExclusionZone, Imported, Nozzle, NozzleMaterial, Plate, PrinterProfile,
+    Slicer, Source, Usable,
 };
 pub use target::{Catalog, Connection, NozzleChoice, Selection, SelectionChange, Target};
 

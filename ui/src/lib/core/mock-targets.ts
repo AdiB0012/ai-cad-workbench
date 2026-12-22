@@ -8,18 +8,23 @@ import type { MadeFor, MaterialsView, PartView, PrinterChoice, TargetChange, Tar
 
 const BUILT_IN = choices as TargetChoices;
 
-/** The choices as the core offers them, with the library's own materials. */
-export function mockTargets(materials: MaterialsView): TargetChoices {
-  return {
-    printers: BUILT_IN.printers,
-    materials: materials.materials.flatMap(({ id, values }) => (values ? [{ id, name: values.name }] : [])),
-  };
+/**
+ * The choices as the core offers them: the library's materials, and those
+ * that only the targets of `model` still hold.
+ */
+export function mockTargets(materials: MaterialsView, model: Targeted): TargetChoices {
+  const offered = materials.materials.flatMap(({ id, values }) => (values ? [{ id, name: values.name }] : []));
+  for (const made of [model.made_for, ...model.parts.map((p) => p.made_for)]) {
+    const pinned = made?.target?.material;
+    if (pinned && !offered.some((m) => m.id === pinned.id)) offered.push(pinned);
+  }
+  return { printers: BUILT_IN.printers, materials: offered };
 }
 
 function made(target: TargetView, own: boolean): MadeFor {
   const nozzle = `${String(target.nozzle_mm).replace('.', '_')}_${target.nozzle_material}`;
   const name = `${target.printer.id}_${nozzle}_${target.plate.id}_${target.material.id}`.replaceAll('-', '_');
-  return { name, own, target, error: null };
+  return { name, own, target, error: null, kept: null };
 }
 
 /** The target a new project starts with, as the core sets it. */

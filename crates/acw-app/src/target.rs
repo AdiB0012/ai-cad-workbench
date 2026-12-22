@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use acw_core::ProjectState;
-use acw_print::{Catalog, NozzleMaterial, PrinterProfile, Target};
+use acw_print::{Catalog, NozzleMaterial, PrinterProfile, Selection, Target};
 use serde::Serialize;
 
 /// The target a part or the project is made for.
@@ -23,6 +23,9 @@ pub struct MadeFor {
     /// why.
     pub target: Option<TargetView>,
     pub error: Option<String>,
+    /// The ids a target that cannot be used still names. The picker starts
+    /// from them, as `set_target` does.
+    pub kept: Option<Selection>,
 }
 
 /// A target's choices, by id and by the name a person reads.
@@ -67,15 +70,20 @@ impl TargetView {
 }
 
 fn view(model: &ProjectState, name: &str, own: bool) -> MadeFor {
-    let (target, error) = match acw_tools::target::pinned(model, name) {
-        Ok(target) => (Some(TargetView::of(&target)), None),
-        Err(err) => (None, Some(err.to_string())),
-    };
-    MadeFor {
+    let made = |target, error, kept| MadeFor {
         name: name.to_string(),
         own,
         target,
         error,
+        kept,
+    };
+    match acw_tools::target::pinned(model, name) {
+        Ok(target) => made(Some(TargetView::of(&target)), None, None),
+        Err(err) => made(
+            None,
+            Some(err.to_string()),
+            model.target(name).and_then(Selection::read),
+        ),
     }
 }
 
@@ -284,7 +292,13 @@ mod tests {
         let base = shown["base"].as_ref().unwrap();
         assert!(base.own && base.target.is_none());
         assert!(base.error.as_ref().unwrap().contains("glass"), "{base:?}");
+        let kept = base.kept.as_ref().unwrap();
+        assert_eq!(
+            (kept.printer.as_str(), kept.material.as_str()),
+            ("bambu-lab-p1s", "pla")
+        );
         assert_eq!(shown["lid"], of_project(&model));
+        assert_eq!(shown["lid"].as_ref().unwrap().kept, None);
         assert_eq!(shown["base"], of_part(&model, "base"));
         assert_eq!(
             TargetChoices::of(&catalog, &model),
