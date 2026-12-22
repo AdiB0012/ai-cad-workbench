@@ -296,6 +296,11 @@ impl Gate {
         };
         let mut outcome = Envelope::measured(&measure);
         outcome.affected = vec![part.to_string()];
+        // NF-12: the reasons call an imported printer "imported printer",
+        // but the target's name holds its id, which an older import took
+        // from the preset's name. The mark costs a click.
+        outcome.quotes_outside_text = made_for(state, part)
+            .is_some_and(|(name, _)| crate::target::imported_printer(state, &name));
         Ok(outcome)
     }
 }

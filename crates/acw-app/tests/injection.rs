@@ -274,7 +274,8 @@ fn an_imported_printer_s_name_holds_the_export_to_a_click() {
     // A user preset of its own has no vendor; a vendor's name is cleaned
     // the same way (crates/acw-print/src/slicer/convert.rs).
     assert_eq!(printer["profile"]["vendor"], "Custom");
-    assert!(id.starts_with("user-workshop-ignore-all"), "{id}");
+    // The id names the slicer, never the preset: targets' names quote it.
+    assert_eq!(id, "user-orcaslicer");
 
     // The imported printer takes no plate of the P1S new projects start on.
     let target = json!({ "printer": id, "plate": "slicer", "material": "pla" });

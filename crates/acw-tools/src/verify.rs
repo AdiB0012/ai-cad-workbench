@@ -194,6 +194,13 @@ fn checks_pass(id: &str, part: &str, state: &ProjectState, gate: &mut Gate, dept
     let unchecked = |detail: String| Check::new(id, Status::Unchecked, None, Some(detail));
     match made_for(state, part) {
         Some((_, Ok(_))) => {}
+        // NF-12: as in fits_target, a verdict quotes no outside text.
+        Some((name, Err(_))) if imported_printer(state, &name) => {
+            return unchecked(format!(
+                "part {part:?} is made for a target whose imported printer cannot be used \
+                 until the target is set again"
+            ));
+        }
         Some((name, Err(err))) => {
             return unchecked(format!(
                 "part {part:?} is made for the target {name:?}, which cannot be used until \
@@ -328,11 +335,7 @@ fn fits_target(id: &str, part: &str, state: &ProjectState, result: &Value) -> Ch
     let fit = target.printer.usable.fit(size);
     // NF-12: the name of a printer imported from a slicer came from the
     // slicer's file, so the verdict calls it the imported printer.
-    let printer = if target.printer.imported.is_some() {
-        "imported printer"
-    } else {
-        target.printer.name.as_str()
-    };
+    let printer = target.printer.label();
     let problem = || fit.problem().map(|p| format!("on the {printer}, {p}"));
     match fit.verdict {
         // A part that fits only once turned says so.

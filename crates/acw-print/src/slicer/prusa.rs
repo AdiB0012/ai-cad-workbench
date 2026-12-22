@@ -259,7 +259,7 @@ printer_variant = 0.4
             (0.6, 0.07, 0.4)
         );
         assert_eq!(p.vendor, "Acme Inc");
-        assert_eq!(p.id, "user-acme-one-0-6");
+        assert_eq!(p.id, "user-prusaslicer");
     }
 
     #[test]

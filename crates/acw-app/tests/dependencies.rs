@@ -419,6 +419,36 @@ fn python_files(dir: &Path, files: &mut Vec<PathBuf>) {
     }
 }
 
+/// The top-level modules a line of Python imports: every item of
+/// `import a, b.c as d`, or the module of `from a.b import c`.
+fn imported_modules(line: &str) -> Vec<&str> {
+    fn top(item: &str) -> &str {
+        item.trim().split(['.', ' ']).next().unwrap_or_default()
+    }
+    if let Some(rest) = line.strip_prefix("import ") {
+        let rest = rest.split('#').next().unwrap_or_default();
+        rest.split(',').map(top).filter(|m| !m.is_empty()).collect()
+    } else if let Some(rest) = line.strip_prefix("from ") {
+        vec![top(rest)]
+    } else {
+        Vec::new()
+    }
+}
+
+#[test]
+fn imports_are_read_item_by_item() {
+    assert_eq!(imported_modules("import os, socket"), ["os", "socket"]);
+    assert_eq!(
+        imported_modules("import urllib.request as r  # why"),
+        ["urllib"]
+    );
+    assert_eq!(
+        imported_modules("from http.client import HTTPConnection"),
+        ["http"]
+    );
+    assert_eq!(imported_modules("x = 1"), Vec::<&str>::new());
+}
+
 #[test]
 fn the_geometry_worker_imports_no_network_module() {
     let mut files = Vec::new();
@@ -427,11 +457,7 @@ fn the_geometry_worker_imports_no_network_module() {
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
         for line in text.lines().map(str::trim_start) {
-            let module = line
-                .strip_prefix("import ")
-                .or_else(|| line.strip_prefix("from "))
-                .and_then(|rest| rest.split([' ', '.', ',']).next());
-            if let Some(module) = module {
+            for module in imported_modules(line) {
                 assert!(
                     !PYTHON_NETWORK.contains(&module),
                     "{} imports {module}",

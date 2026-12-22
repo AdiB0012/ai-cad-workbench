@@ -95,3 +95,28 @@ fn the_app_has_no_updater() {
     );
     assert_ne!(config["bundle"]["createUpdaterArtifacts"], true);
 }
+
+/// F-810, NF-17: the app starts with the navigation guard, which refuses
+/// every page but its own (`src/navigation.rs`). The mock runtime does not
+/// navigate, so the test sees the guard by what it leaves at start, and
+/// the page it lets through.
+#[test]
+fn the_app_starts_with_the_navigation_guard() {
+    use std::time::Instant;
+    use tauri::Manager;
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+
+    let shell = acw_app::Shell::new(
+        acw_app::Options::default(),
+        acw_app::startup::StartClock::started_at(Instant::now()),
+    );
+    let app = acw_app::builder(mock_builder(), shell)
+        .build(mock_context(noop_assets()))
+        .unwrap();
+    assert!(app.try_state::<acw_app::navigation::Guarded>().is_some());
+    let page = acw_app::navigation::page(app.config());
+    let own = format!("{page}/index.html").parse().unwrap();
+    assert!(acw_app::navigation::allowed(&own, &page), "{page}");
+    let remote = "https://example.com/".parse().unwrap();
+    assert!(!acw_app::navigation::allowed(&remote, &page));
+}

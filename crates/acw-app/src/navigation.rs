@@ -8,27 +8,23 @@
 //! default for a configured window (`onNewWindow` is `deny`), which
 //! `tests/window_config.rs` holds.
 
-use tauri::Runtime;
-use tauri::Url;
 use tauri::plugin::TauriPlugin;
+use tauri::{Config, Manager, Runtime, Url};
+
+/// What the guard leaves in the app's state when the app starts with it,
+/// so a test can see that the app was built with the guard.
+#[derive(Debug, Clone, Copy)]
+pub struct Guarded;
 
 /// The plugin that asks [`allowed`] before each navigation of a webview.
 pub fn guard<R: Runtime>() -> TauriPlugin<R> {
     tauri::plugin::Builder::new("navigation-guard")
+        .setup(|app, _| {
+            app.manage(Guarded);
+            Ok(())
+        })
         .on_navigation(|webview, url| {
-            let config = tauri::Manager::config(webview);
-            let dev = config
-                .build
-                .dev_url
-                .as_ref()
-                .map(|url| url.origin().ascii_serialization());
-            let https = config
-                .app
-                .windows
-                .first()
-                .is_some_and(|w| w.use_https_scheme);
-            let page = crate::mesh::page_origin(dev.as_deref(), https, tauri::is_dev());
-            let allowed = allowed(url, &page);
+            let allowed = allowed(url, &page(webview.config()));
             if !allowed {
                 // The scheme and host only: a path or query may hold anything.
                 crate::report!(
@@ -40,6 +36,22 @@ pub fn guard<R: Runtime>() -> TauriPlugin<R> {
             allowed
         })
         .build()
+}
+
+/// The origin of the app's own page under `config`, as Tauri serves it
+/// (see [`crate::mesh::page_origin`]).
+pub fn page(config: &Config) -> String {
+    let dev = config
+        .build
+        .dev_url
+        .as_ref()
+        .map(|url| url.origin().ascii_serialization());
+    let https = config
+        .app
+        .windows
+        .first()
+        .is_some_and(|w| w.use_https_scheme);
+    crate::mesh::page_origin(dev.as_deref(), https, tauri::is_dev())
 }
 
 /// Whether the window may show `url`: a page of the app's own origin

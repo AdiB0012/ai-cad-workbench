@@ -118,18 +118,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
         .register_asynchronous_uri_scheme_protocol(mesh::SCHEME, move |ctx, request, responder| {
             let project = meshes.project_folder();
             let path = request.uri().path().to_string();
-            let config = ctx.app_handle().config();
-            let dev = config
-                .build
-                .dev_url
-                .as_ref()
-                .map(|url| url.origin().ascii_serialization());
-            let https = config
-                .app
-                .windows
-                .first()
-                .is_some_and(|w| w.use_https_scheme);
-            let origin = mesh::page_origin(dev.as_deref(), https, tauri::is_dev());
+            let origin = navigation::page(ctx.app_handle().config());
             tauri::async_runtime::spawn_blocking(move || {
                 let answer = mesh::serve(project.as_deref(), &path);
                 responder.respond(mesh::response(answer, &origin));
