@@ -5,7 +5,7 @@
 // the calibration rules are copied, so the UI can be tested without the
 // core.
 import DEFAULTS from './mock-fits.json';
-import type { CouponReport, Failure, FitTableView, FitsView, StepFit } from './types';
+import type { CouponReport, Failure, FitTableView, FitsView, PrinterView, StepFit } from './types';
 
 const BUILT_IN: FitsView = DEFAULTS as FitsView;
 
@@ -16,11 +16,28 @@ export const MOCK_COUPON = BUILT_IN.coupon;
 const MAX_CLEARANCE_MM = 1.0;
 const MAX_HOLE_SHRINK_MM = 0.5;
 
-/** The fits slice, with the calibrated tables in place of their defaults. */
-export function mockFits(calibrated: Map<string, FitTableView>, libraryError: Failure | null = null): FitsView {
+/**
+ * The fits slice of these printers, with the calibrated tables in place of
+ * their defaults. An imported printer shows the defaults of the built-in
+ * one it names (F-500).
+ */
+export function mockFits(
+  printers: PrinterView[],
+  calibrated: Map<string, FitTableView>,
+  libraryError: Failure | null = null,
+): FitsView {
+  const profiles = printers.flatMap((p) => p.profile ?? []);
+  const tables = profiles.flatMap((p) => {
+    const from = p.fit_printer ?? p.id;
+    const default_of = from === p.id ? null : (BUILT_IN.printers.find((b) => b.id === from)?.name ?? null);
+    return BUILT_IN.tables
+      .filter((t) => t.printer === from)
+      .map((t) => calibrated.get(`${p.id} ${t.material}`) ?? { ...t, printer: p.id, default_of });
+  });
   return {
     ...structuredClone(BUILT_IN),
-    tables: BUILT_IN.tables.map((t) => structuredClone(calibrated.get(`${t.printer} ${t.material}`) ?? t)),
+    printers: profiles.map(({ id, name }) => ({ id, name })),
+    tables: structuredClone(tables),
     library_error: structuredClone(libraryError),
   };
 }
@@ -34,12 +51,17 @@ function num(value: number | undefined): string {
 }
 
 /** The table a report gives, or why it is refused, by the rules engine's rules and words. */
-export function mockCalibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
-  if (!BUILT_IN.printers.some((p) => p.id === printer)) {
-    return { code: 'calibration_invalid', detail: `"${printer}" is not a built-in printer` };
+export function mockCalibrate(
+  printers: PrinterView[],
+  printer: string,
+  material: string,
+  report: CouponReport,
+): FitTableView | Failure {
+  if (!printers.some((p) => p.id === printer && p.profile)) {
+    return { code: 'calibration_invalid', detail: `there is no printer "${printer}"` };
   }
   if (!BUILT_IN.materials.some((m) => m.id === material)) {
-    return { code: 'calibration_invalid', detail: `"${material}" is not a built-in material` };
+    return { code: 'calibration_invalid', detail: `there is no built-in material "${material}"` };
   }
   const refuse = (message: string): Failure => ({
     code: 'calibration_invalid',
@@ -107,6 +129,7 @@ export function mockCalibrate(printer: string, material: string, report: CouponR
     printer,
     material,
     calibrated: true,
+    default_of: null,
     press_mm: press,
     sliding_mm: sliding,
     loose_mm: loose,

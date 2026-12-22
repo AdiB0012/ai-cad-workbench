@@ -40,13 +40,14 @@ describe('mocked core', () => {
       [1, 2],
     ]);
     // The first patch also says the library is open, as the core's first
-    // one does at start (F-502).
+    // one does at start (F-500, F-502).
     expect(Object.keys(patches[0]?.set ?? {}).sort()).toEqual([
       'history',
       'materials',
       'meshes',
       'parameters',
       'parts',
+      'printers',
       'project',
     ]);
     // Undoing `Set plate_h` puts back the parameter it changed.

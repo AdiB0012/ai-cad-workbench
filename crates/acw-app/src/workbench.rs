@@ -743,10 +743,19 @@ impl Workbench {
             }
             Err(failure) => Some(failure),
         };
-        self.fits = crate::calibration::view(&self.calibrated, library_error);
         // F-500: and the printers imported from a slicer.
         self.printers.load(self.materials.shared_library());
+        self.fits.library_error = library_error;
+        self.show_fits();
         self.restock();
+    }
+
+    /// Makes the fits slice again, after the printers or the calibrations
+    /// changed.
+    fn show_fits(&mut self) {
+        let library_error = self.fits.library_error.take();
+        self.fits =
+            crate::calibration::view(&self.printers.readable(), &self.calibrated, library_error);
     }
 
     /// Keeps a printer read from a slicer's preset in the library, and
@@ -757,6 +766,7 @@ impl Workbench {
             .shared_library()
             .map_err(crate::printers::unavailable)?;
         let imported = self.printers.import(library, profile);
+        self.show_fits();
         self.restock();
         imported
     }
@@ -770,10 +780,8 @@ impl Workbench {
             .shared_library()
             .map_err(crate::printers::unavailable)?;
         self.printers.remove(library, id)?;
-        if self.calibrated.keys().any(|(printer, _)| printer == id) {
-            self.calibrated.retain(|(printer, _), _| printer != id);
-            self.fits = crate::calibration::view(&self.calibrated, self.fits.library_error.clone());
-        }
+        self.calibrated.retain(|(printer, _), _| printer != id);
+        self.show_fits();
         if self.settings.printer.as_deref() == Some(id) {
             // The printer is gone either way: a file that cannot be written
             // shows as the settings' own error.
@@ -1003,7 +1011,18 @@ impl Workbench {
         saved
     }
 
-    /// Calibrates a built-in printer and material from the user's coupon
+    /// The fit table a coupon report gives for one of the printers and a
+    /// built-in material (F-501). It changes nothing.
+    pub fn preview_calibration(
+        &self,
+        printer: &str,
+        material: &str,
+        report: &acw_rules::fit::CouponReport,
+    ) -> Result<acw_rules::fit::FitTable, Failure> {
+        crate::calibration::preview(&self.printers.readable(), printer, material, report)
+    }
+
+    /// Calibrates a printer and a built-in material from the user's coupon
     /// report (F-501): the library keeps the table the rules engine gives,
     /// and it replaces the default in the fits slice. `calibration_invalid`
     /// says why a report is refused; `library_unavailable` that the table
@@ -1014,7 +1033,7 @@ impl Workbench {
         material: &str,
         report: &acw_rules::fit::CouponReport,
     ) -> Result<(), Failure> {
-        let table = crate::calibration::preview(printer, material, report)?;
+        let table = self.preview_calibration(printer, material, report)?;
         let library = self.materials.shared_library().map_err(|why| {
             Failure::new(
                 "library_unavailable",
@@ -1024,7 +1043,7 @@ impl Workbench {
         crate::calibration::keep(library, &table)?;
         self.calibrated
             .insert((printer.to_owned(), material.to_owned()), Ok(table));
-        self.fits = crate::calibration::view(&self.calibrated, self.fits.library_error.clone());
+        self.show_fits();
         self.restock();
         Ok(())
     }
@@ -4092,28 +4111,10 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let mut wb = Workbench::new();
         wb.set_library(Ok(Library::in_memory().unwrap()));
-        let mut workshop = acw_print::builtin_profile("bambu-lab-p1p")
-            .unwrap()
-            .unwrap();
-        workshop.name = "Workshop 0.6 nozzle".into();
-        workshop.vendor = "Workshop".into();
-        workshop.nozzles.retain(|n| n.diameter_mm == 0.6);
-        workshop.nozzles[0].included = true;
-        workshop.nozzles[0].material = acw_print::NozzleMaterial::Brass;
-        workshop.nozzles[0].cite.clear();
-        workshop.plates.truncate(1);
-        workshop.plates[0].included = true;
-        workshop.plates[0].cite.clear();
-        workshop.build_volume.cite.clear();
-        workshop.usable.cite.clear();
-        workshop.usable.exclusion_zones.clear();
-        workshop.enclosure = None;
-        workshop.sources.clear();
+        let mut workshop = crate::printers::tests::from_slicer("Workshop 0.6 nozzle");
         workshop.fit_printer = Some("bambu-lab-p1p".into());
-        workshop.imported = Some(acw_print::Imported {
-            slicer: acw_print::Slicer::OrcaSlicer,
-            preset: "Workshop 0.6 nozzle".into(),
-        });
+        workshop.nozzles[0].diameter_mm = 0.6;
+        workshop.nozzles[0].material = acw_print::NozzleMaterial::Brass;
         let id = wb.printer_import(workshop).unwrap();
 
         // A project made before keeps its printer until the user changes it.
@@ -4138,8 +4139,33 @@ mod tests {
         wb.create(&dir.path().join("mount"), AT).unwrap();
         assert_eq!(default_target(&wb), target);
 
+        // A calibration is the imported printer's own (F-501).
+        use acw_rules::fit::StepFit::{Loose, NoFit, Press, Sliding};
+        let report = acw_rules::fit::CouponReport {
+            peg: vec![NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose],
+            steel: vec![NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose],
+        };
+        wb.calibrate(&id, "pla", &report).unwrap();
+        let fresh = retarget(&mut wb, serde_json::json!({ "refresh": true }));
+        assert!(fresh.fit_table.is_calibrated());
+        assert_eq!(fresh.fit_table.printer, id);
+        wb.publish();
+        let shown = |wb: &Workbench| {
+            let fits = wb.snapshot().slices.fits.clone();
+            let tables = fits.tables.into_iter();
+            tables
+                .filter(|t| t.printer == id)
+                .map(|t| t.calibrated)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&wb).iter().filter(|c| **c).count(), 1);
+
+        // Its removal takes the calibration, and leaves the project alone.
         wb.printer_remove(&id).unwrap();
-        assert_eq!(default_target(&wb), target);
+        wb.publish();
+        assert!(shown(&wb).is_empty());
+        assert!(wb.calibrated.is_empty());
+        assert_eq!(default_target(&wb), fresh);
         wb.create(&dir.path().join("bracket"), AT).unwrap();
         assert_eq!(default_target(&wb).printer.id, "bambu-lab-p1s");
     }

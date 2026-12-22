@@ -16,12 +16,15 @@ const NOZZLES: Record<NozzleMaterial, MessageKey> = {
   unknown: 'target.nozzle',
 };
 
+/** Such as "0.4 mm nozzle" or "0.4 mm brass nozzle". */
+export function nozzleLine(mm: number, material: NozzleMaterial, t: Translate): string {
+  return t(NOZZLES[material], { mm: new Intl.NumberFormat(locale()).format(mm) });
+}
+
 /** Such as "Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate". */
 export function madeForLine(made: MadeFor, t: Translate): string {
   const target = made.target;
   if (!target) return t('target.unreadable', { name: made.name });
-  const nozzle = t(NOZZLES[target.nozzle_material], {
-    mm: new Intl.NumberFormat(locale()).format(target.nozzle_mm),
-  });
+  const nozzle = nozzleLine(target.nozzle_mm, target.nozzle_material, t);
   return [target.printer.name, nozzle, target.material.name, target.plate.name].join(' · ');
 }

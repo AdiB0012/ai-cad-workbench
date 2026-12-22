@@ -1,0 +1,375 @@
+{
+  "printers": [
+    {
+      "id": "bambu-lab-p1p",
+      "origin": "built_in",
+      "profile": {
+        "schema_version": 2,
+        "id": "bambu-lab-p1p",
+        "name": "Bambu Lab P1P",
+        "vendor": "Bambu Lab",
+        "build_volume": {
+          "x_mm": 256.0,
+          "y_mm": 256.0,
+          "z_mm": 256.0,
+          "cite": [
+            "print-volume"
+          ]
+        },
+        "usable": {
+          "x_mm": 256.0,
+          "y_mm": 256.0,
+          "height_mm": 250.0,
+          "edge_margin_mm": 0.0,
+          "cite": [
+            "print-volume"
+          ],
+          "exclusion_zones": [
+            {
+              "name": "Filament cutter stopper",
+              "x_min_mm": 0.0,
+              "y_min_mm": 0.0,
+              "x_max_mm": 18.0,
+              "y_max_mm": 28.0,
+              "cite": [
+                "print-volume"
+              ]
+            }
+          ]
+        },
+        "enclosure": {
+          "enclosed": false,
+          "cite": [
+            "filament-guide"
+          ]
+        },
+        "nozzles": [
+          {
+            "diameter_mm": 0.4,
+            "material": "stainless_steel",
+            "min_layer_mm": 0.08,
+            "max_layer_mm": 0.28,
+            "included": true,
+            "cite": [
+              "p1p-box",
+              "bambu-studio"
+            ]
+          },
+          {
+            "diameter_mm": 0.2,
+            "material": "stainless_steel",
+            "min_layer_mm": 0.04,
+            "max_layer_mm": 0.14,
+            "included": false,
+            "cite": [
+              "p1-hotend",
+              "bambu-studio"
+            ]
+          },
+          {
+            "diameter_mm": 0.4,
+            "material": "hardened_steel",
+            "min_layer_mm": 0.08,
+            "max_layer_mm": 0.28,
+            "included": false,
+            "cite": [
+              "p1-hotend",
+              "bambu-studio"
+            ]
+          },
+          {
+            "diameter_mm": 0.6,
+            "material": "hardened_steel",
+            "min_layer_mm": 0.12,
+            "max_layer_mm": 0.42,
+            "included": false,
+            "cite": [
+              "p1-hotend",
+              "bambu-studio"
+            ]
+          },
+          {
+            "diameter_mm": 0.8,
+            "material": "hardened_steel",
+            "min_layer_mm": 0.16,
+            "max_layer_mm": 0.56,
+            "included": false,
+            "cite": [
+              "p1-hotend",
+              "bambu-studio"
+            ]
+          }
+        ],
+        "plates": [
+          {
+            "id": "textured_pei",
+            "name": "Bambu Textured PEI Plate",
+            "included": true,
+            "cite": [
+              "p1p-box"
+            ]
+          },
+          {
+            "id": "cool",
+            "name": "Bambu Cool Plate",
+            "included": false,
+            "cite": [
+              "p1-intro",
+              "p1s-specs"
+            ]
+          },
+          {
+            "id": "engineering",
+            "name": "Bambu Engineering Plate",
+            "included": false,
+            "cite": [
+              "p1-intro",
+              "p1s-specs"
+            ]
+          },
+          {
+            "id": "high_temperature",
+            "name": "Bambu High Temperature Plate",
+            "included": false,
+            "cite": [
+              "p1-intro",
+              "p1s-specs"
+            ]
+          },
+          {
+            "id": "cool_supertack",
+            "name": "Bambu Cool Plate SuperTack",
+            "included": false,
+            "cite": [
+              "supertack"
+            ]
+          }
+        ],
+        "sources": {
+          "bambu-studio": {
+            "title": "Bambu Studio printer presets, min_layer_height and max_layer_height: Bambu Lab P1P 0.2, 0.6 and 0.8 nozzle.json, and fdm_machine_common.json for 0.4 mm (GitHub)",
+            "url": "https://github.com/bambulab/BambuStudio/tree/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/machine",
+            "checked": "2026-12-22"
+          },
+          "filament-guide": {
+            "title": "Filament guide, section AMS & AMS lite: open-frame and enclosed printers (Bambu Lab Wiki)",
+            "url": "https://wiki.bambulab.com/en/general/filament-guide-material-table",
+            "checked": "2026-12-19"
+          },
+          "p1-hotend": {
+            "title": "Bambu Hotend - P1 Series (Bambu Lab Store)",
+            "url": "https://us.store.bambulab.com/products/bambu-hotend-p1-series",
+            "checked": "2026-12-19"
+          },
+          "p1-intro": {
+            "title": "Introduction to P1 series, section Heatbed: P1P and P1S share the same heatbed (Bambu Lab Wiki)",
+            "url": "https://wiki.bambulab.com/en/p1/manual/intro-p1p",
+            "checked": "2026-12-19"
+          },
+          "p1p-box": {
+            "title": "Supplementary instructions for accessories in the P1P box (Bambu Lab Wiki)",
+            "url": "https://wiki.bambulab.com/en/p1/manual/acc-in-the-box",
+            "checked": "2026-12-19"
+          },
+          "p1s-specs": {
+            "title": "Unboxing P1S, section P1S Specifications: compatible build plates (Bambu Lab Wiki)",
+            "url": "https://wiki.bambulab.com/en/p1/manual/unboxing-p1s",
+            "checked": "2026-12-19"
+          },
+          "print-volume": {
+            "title": "Print volume limitations, and how to use the full build volume 256x256x256mm (Bambu Lab Wiki)",
+            "url": "https://wiki.bambulab.com/en/knowledge-sharing/print-volume-limitations",
+            "checked": "2026-12-19"
+          },
+          "supertack": {
+            "title": "Bambu Cool Plate SuperTack, section Compatible Models (Bambu Lab Wiki)",
+            "url": "https://wiki.bambulab.com/en/filament-acc/acc/bambu-cool-plate-supertack",
+            "checked": "2026-12-19"
+          }
+        }
+      },
+      "error": null
+    },
+    {
+      "id": "bambu-lab-p1s",
+      "origin": "built_in",
+      "profile": {
+        "schema_version": 2,
+        "id": "bambu-lab-p1s",
+        "name": "Bambu Lab P1S",
+        "vendor": "Bambu Lab",
+        "build_volume": {
+          "x_mm": 256.0,
+          "y_mm": 256.0,
+          "z_mm": 256.0,
+          "cite": [
+            "p1s-specs"
+          ]
+        },
+        "usable": {
+          "x_mm": 256.0,
+          "y_mm": 256.0,
+          "height_mm": 250.0,
+          "edge_margin_mm": 0.0,
+          "cite": [
+            "print-volume"
+          ],
+          "exclusion_zones": [
+            {
+              "name": "Filament cutter stopper",
+              "x_min_mm": 0.0,
+              "y_min_mm": 0.0,
+              "x_max_mm": 18.0,
+              "y_max_mm": 28.0,
+              "cite": [
+                "print-volume"
+              ]
+            }
+          ]
+        },
+        "enclosure": {
+          "enclosed": true,
+          "cite": [
+            "filament-guide"
+          ]
+        },
+        "nozzles": [
+          {
+            "diameter_mm": 0.4,
+            "material": "stainless_steel",
+            "min_layer_mm": 0.08,
+            "max_layer_mm": 0.28,
+            "included": true,
+            "cite": [
+              "p1s-specs",
+              "bambu-studio"
+            ]
+          },
+          {
+            "diameter_mm": 0.2,
+            "material": "stainless_steel",
+            "min_layer_mm": 0.04,
+            "max_layer_mm": 0.14,
+            "included": false,
+            "cite": [
+              "p1s-specs",
+              "p1-hotend",
+              "bambu-studio"
+            ]
+          },
+          {
+            "diameter_mm": 0.4,
+            "material": "hardened_steel",
+            "min_layer_mm": 0.08,
+            "max_layer_mm": 0.28,
+            "included": false,
+            "cite": [
+              "p1-hotend",
+              "bambu-studio"
+            ]
+          },
+          {
+            "diameter_mm": 0.6,
+            "material": "hardened_steel",
+            "min_layer_mm": 0.12,
+            "max_layer_mm": 0.42,
+            "included": false,
+            "cite": [
+              "p1-hotend",
+              "bambu-studio"
+            ]
+          },
+          {
+            "diameter_mm": 0.8,
+            "material": "hardened_steel",
+            "min_layer_mm": 0.16,
+            "max_layer_mm": 0.56,
+            "included": false,
+            "cite": [
+              "p1-hotend",
+              "bambu-studio"
+            ]
+          }
+        ],
+        "plates": [
+          {
+            "id": "textured_pei",
+            "name": "Bambu Textured PEI Plate",
+            "included": true,
+            "cite": [
+              "p1s-specs"
+            ]
+          },
+          {
+            "id": "cool",
+            "name": "Bambu Cool Plate",
+            "included": false,
+            "cite": [
+              "p1s-specs"
+            ]
+          },
+          {
+            "id": "engineering",
+            "name": "Bambu Engineering Plate",
+            "included": false,
+            "cite": [
+              "p1s-specs"
+            ]
+          },
+          {
+            "id": "high_temperature",
+            "name": "Bambu High Temperature Plate",
+            "included": false,
+            "cite": [
+              "p1s-specs"
+            ]
+          },
+          {
+            "id": "cool_supertack",
+            "name": "Bambu Cool Plate SuperTack",
+            "included": false,
+            "cite": [
+              "supertack"
+            ]
+          }
+        ],
+        "sources": {
+          "bambu-studio": {
+            "title": "Bambu Studio printer presets, min_layer_height and max_layer_height: Bambu Lab P1S 0.2, 0.6 and 0.8 nozzle.json, and fdm_machine_common.json for 0.4 mm (GitHub)",
+            "url": "https://github.com/bambulab/BambuStudio/tree/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/machine",
+            "checked": "2026-12-22"
+          },
+          "filament-guide": {
+            "title": "Filament guide, section AMS & AMS lite: open-frame and enclosed printers (Bambu Lab Wiki)",
+            "url": "https://wiki.bambulab.com/en/general/filament-guide-material-table",
+            "checked": "2026-12-19"
+          },
+          "p1-hotend": {
+            "title": "Bambu Hotend - P1 Series (Bambu Lab Store)",
+            "url": "https://us.store.bambulab.com/products/bambu-hotend-p1-series",
+            "checked": "2026-12-19"
+          },
+          "p1s-specs": {
+            "title": "Unboxing P1S, section P1S Specifications (Bambu Lab Wiki)",
+            "url": "https://wiki.bambulab.com/en/p1/manual/unboxing-p1s",
+            "checked": "2026-12-19"
+          },
+          "print-volume": {
+            "title": "Print volume limitations, and how to use the full build volume 256x256x256mm (Bambu Lab Wiki)",
+            "url": "https://wiki.bambulab.com/en/knowledge-sharing/print-volume-limitations",
+            "checked": "2026-12-19"
+          },
+          "supertack": {
+            "title": "Bambu Cool Plate SuperTack, section Compatible Models (Bambu Lab Wiki)",
+            "url": "https://wiki.bambulab.com/en/filament-acc/acc/bambu-cool-plate-supertack",
+            "checked": "2026-12-19"
+          }
+        }
+      },
+      "error": null
+    }
+  ],
+  "default": "bambu-lab-p1s",
+  "editable": false,
+  "error": null
+}

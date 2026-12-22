@@ -1,7 +1,8 @@
 <script lang="ts">
-  // Settings > Printers and calibration (F-501). The section shows the fit
-  // table of a printer and material: the default, with where its values
-  // come from, until the user calibrates that pair. The wizard saves the
+  // Settings > Printers and calibration, the fit tables (F-501). It shows
+  // the fit table of a printer and material: the default, with where its
+  // values come from, until the user calibrates that pair. An imported
+  // printer shows the defaults of the built-in one it falls back to (F-500). The wizard saves the
   // fit-test coupon as a 3MF, takes the user's report of how the printed
   // peg and a steel pin fit each hole, and shows the table the core's rules
   // engine gives for it (AD-04). The window computes no fit: it shows the
@@ -31,7 +32,13 @@
 
   let pickedPrinter = $state<string | null>(null);
   let pickedMaterial = $state<string | null>(null);
-  const printer = $derived(pickedPrinter ?? core.fits.printers[0]?.id ?? '');
+  // The printer new projects start with shows first. A picked printer may
+  // be removed while the section is open.
+  const printer = $derived(
+    [pickedPrinter, core.printers.default].find((id) => core.fits.printers.some((p) => p.id === id)) ??
+      core.fits.printers[0]?.id ??
+      '',
+  );
   const material = $derived(pickedMaterial ?? core.fits.materials[0]?.id ?? '');
   const printerName = $derived(core.fits.printers.find((p) => p.id === printer)?.name ?? printer);
   const materialName = $derived(core.fits.materials.find((m) => m.id === material)?.name ?? material);
@@ -41,6 +48,8 @@
 
   /** The wizard, while it is open: the report so far, and what came of it. */
   let wizard = $state(false);
+  /** The printer the wizard calibrates. */
+  let wizardPrinter = '';
   let report = $state<{ peg: (StepFit | null)[]; steel: (StepFit | null)[] }>({ peg: [], steel: [] });
   let coupon = $state<{ saving: boolean; saved: SavedCoupon | null; failure: Failure | null }>({
     saving: false,
@@ -71,8 +80,18 @@
     result = null;
     saveFailure = null;
     savedFor = null;
+    wizardPrinter = printer;
+    pickedPrinter = printer;
     wizard = true;
   }
+
+  // A report is about one printer: without it, the wizard closes.
+  $effect.pre(() => {
+    if (wizard && printer !== wizardPrinter) {
+      couponAsk += 1;
+      wizard = false;
+    }
+  });
 
   async function saveCoupon(): Promise<void> {
     const ask = ++couponAsk;
@@ -182,6 +201,7 @@
 {:else if core.fits.printers.length === 0}
   <p class="empty">{t('settings.printers.empty')}</p>
 {:else}
+  <h4>{t('calibration.title')}</h4>
   {#if core.fits.library_error}
     <p class="bad" role="alert">{failureMessage(core.fits.library_error.code)} {core.fits.library_error.detail}</p>
   {/if}
@@ -242,6 +262,9 @@
         <p class="bad">{t('calibration.unreadable', { detail: table.unreadable })}</p>
       {/if}
       {#if !table.calibrated}
+        {#if table.default_of}
+          <p class="note">{t('calibration.defaultOf', { printer: table.default_of })}</p>
+        {/if}
         <p class="note">{t('calibration.defaultNote')}</p>
         <h5>{t('calibration.sources')}</h5>
         <ul class="sources">
@@ -355,8 +378,9 @@
 <style>
   .pick {
     display: flex;
-    gap: 16px;
-    margin: 4px 0 12px;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin: 8px 0 12px;
   }
   .pick .field {
     display: flex;

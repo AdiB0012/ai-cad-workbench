@@ -36,6 +36,7 @@ import type {
   RecoveryView,
   SavedCoupon,
   SliceName,
+  SlicerView,
   Slices,
   Snapshot,
   Verdict,
@@ -45,6 +46,7 @@ import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockMaterials } from './mock-materials';
+import { MockPrinters } from './mock-printers';
 import { mockPreview } from './mock-preview';
 import {
   CAPABILITY_NAMES,
@@ -288,6 +290,10 @@ export interface MockCore extends Core {
   failSettings(failure: Failure | null): void;
   /** Closes the library database with `failure`, as when its file does not open, or opens it with `null` (F-502). */
   closeLibrary(failure: Failure | null): void;
+  /** The slicers on this computer and their printer presets, from the next scan on (F-500). */
+  installSlicers(slicers: SlicerView[]): void;
+  /** Puts an imported printer in the library whose row cannot be read (F-500). */
+  breakPrinter(id: string, error: string): void;
   /** Puts replies of earlier sessions in the ledger: their tokens, and their cost in US dollars, `null` when unpriced (F-305). */
   addCosts(provider: ModelProvider, folder: string, tokens: number, cost: number | null): void;
   /** Puts Claude Code on this computer or takes it away, signed in or not; the next check finds it so (F-313). */
@@ -556,10 +562,11 @@ function emptySlices(): Slices {
     keys: { providers: KEY_PROVIDERS.map((provider) => ({ provider, saved: false })), error: null },
     models: defaultModels(),
     preview: null,
-    fits: mockFits(new Map()),
+    fits: mockFits(new MockPrinters().view().printers, new Map()),
     costs: new MockCosts().view(defaultModels(), null, null),
     // As in the core: the built-in materials, until the library opens.
     materials: { ...new MockMaterials().view(), editable: false },
+    printers: { ...new MockPrinters().view(), editable: false },
   };
 }
 
@@ -698,6 +705,8 @@ export function createMockCore(
   let keychainFailure: Failure | null = null;
   /** The materials and the library that keeps the user's (F-502). Like the keys, they belong to the app. */
   const materials = new MockMaterials();
+  /** The printers, the slicers they come from, and the default one (F-500). They belong to the app too. */
+  const printers = new MockPrinters();
   /** The ledger, the prices and the budgets (F-305). The library keeps the ledger. */
   const costs = new MockCosts();
   /** The models slice. Like the core's settings, it belongs to the app, not to a project. */
@@ -717,7 +726,7 @@ export function createMockCore(
   let calibrationLibrary: string | null = null;
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
-    return mockCalibrate(printer, material, report);
+    return mockCalibrate(printers.view().printers, printer, material, report);
   }
   /** What the user set by hand, by adapter and model, as the settings keep it. */
   const setByHand: Record<ModelProvider, Record<string, CapabilityValues>> = {
@@ -1080,7 +1089,8 @@ export function createMockCore(
     state.materials = materials.view();
     models = withCapabilities(models);
     state.models = structuredClone(models);
-    state.fits = mockFits(calibrated, fitsLibraryError());
+    state.printers = printers.view();
+    state.fits = mockFits(state.printers.printers, calibrated, fitsLibraryError());
     state.costs = costs.view(models, state.project?.folder ?? null, costsLibraryError());
     state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
     const set: Partial<Record<SliceName, unknown>> = {};
@@ -1127,9 +1137,10 @@ export function createMockCore(
       keys: structuredClone(keys),
       models: structuredClone(models),
       preview: null,
-      fits: mockFits(calibrated, fitsLibraryError()),
+      fits: mockFits(printers.view().printers, calibrated, fitsLibraryError()),
       costs: costs.view(models, at, costsLibraryError()),
       materials: materials.view(),
+      printers: printers.view(),
     };
   }
 
@@ -1537,6 +1548,26 @@ export function createMockCore(
       const failure = materials.remove(id);
       return failure ? Promise.reject(failure) : applied();
     },
+    printers_scan: () => Promise.resolve(structuredClone(printers.slicers)),
+    printers_import: async ({ slicer, preset }) => {
+      const id = printers.import(slicer, preset);
+      if (typeof id !== 'string') return Promise.reject(id);
+      const { revision } = await applied();
+      return { id, revision };
+    },
+    printers_remove: ({ id }) => {
+      const failure = printers.remove(id);
+      if (failure) return Promise.reject(failure);
+      // As in the core: a printer's calibrations go with it.
+      for (const pair of [...calibrated.keys()]) {
+        if (pair.startsWith(`${id} `)) calibrated.delete(pair);
+      }
+      return applied();
+    },
+    printers_set_default: ({ id }) => {
+      const failure = printers.setDefault(id);
+      return failure ? Promise.reject(failure) : applied();
+    },
     model_set: ({ provider, model: name, base_url }) => {
       if (provider !== 'anthropic' && provider !== 'claude_code' && provider !== 'openai_compatible') {
         return fail('model_invalid', `"${String(provider)}" is not a provider the app has an adapter for`);
@@ -1796,8 +1827,16 @@ export function createMockCore(
     },
     closeLibrary(failure) {
       materials.close(failure);
+      printers.close(failure);
       // As in the core: the same file keeps the fit calibrations.
       calibrationLibrary = failure && failure.detail;
+      publish();
+    },
+    installSlicers(slicers) {
+      printers.slicers = slicers;
+    },
+    breakPrinter(id, error) {
+      printers.break(id, error);
       publish();
     },
     setClaudeCode(found, signedIn) {

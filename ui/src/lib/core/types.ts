@@ -154,6 +154,8 @@ export interface Slices {
   costs: CostsView;
   /** The built-in materials, the user's edits and the materials the user added (F-502). */
   materials: MaterialsView;
+  /** The built-in printers, the ones imported from a slicer, and the one new projects start with (F-500). */
+  printers: PrintersView;
 }
 
 /** What a change does to an item (F-205). */
@@ -289,6 +291,8 @@ export interface FitTableView {
   material: string;
   /** False while the table is the printer's default. */
   calibrated: boolean;
+  /** The built-in printer whose default this is, by name, where it is not the printer's own: an imported one has none (F-500). */
+  default_of: string | null;
   press_mm: number;
   sliding_mm: number;
   loose_mm: number;
@@ -413,6 +417,87 @@ export interface MaterialsView {
   editable: boolean;
   /** Why the library database could not be opened or read, until it can. */
   error: Failure | null;
+}
+
+/** A slicer the app imports printers from (F-500). */
+export type Slicer = 'orcaslicer' | 'prusaslicer';
+
+/** What a printer is, as the core holds it (F-500, F-801, D-07). Built-in ones also cite the sources of each group. */
+export interface PrinterProfile {
+  id: string;
+  name: string;
+  vendor: string;
+  /** The built-in printer whose default fit tables an imported one builds with. */
+  fit_printer?: string;
+  build_volume: { x_mm: number; y_mm: number; z_mm: number };
+  usable: { x_mm: number; y_mm: number; height_mm: number };
+  /** Left out when the slicer does not say. */
+  enclosure?: { enclosed: boolean };
+  nozzles: {
+    diameter_mm: number;
+    material: NozzleMaterial;
+    min_layer_mm: number;
+    max_layer_mm: number;
+    /** The one the printer ships with, or the imported preset prints with. */
+    included: boolean;
+  }[];
+  plates: { id: string; name: string; included: boolean }[];
+  /** The preset an imported printer comes from. */
+  imported?: { slicer: Slicer; preset: string };
+}
+
+/** One printer (F-500). */
+export interface PrinterView {
+  id: string;
+  origin: 'built_in' | 'imported';
+  /** `null` when the library's row cannot be read. */
+  profile: PrinterProfile | null;
+  /** Why the library's row cannot be read. */
+  error: string | null;
+}
+
+/** The printers slice (F-500). */
+export interface PrintersView {
+  /** The built-in printers, then the imported ones, by name. */
+  printers: PrinterView[];
+  /** The id of the printer new projects start with (F-800). */
+  default: string;
+  /** Whether the library database is open, so an import can be kept. */
+  editable: boolean;
+  /** Why the library database could not be opened or read, until it can. */
+  error: Failure | null;
+}
+
+/** Why a slicer's preset cannot be imported (F-500). */
+export type PresetRefusal =
+  | { kind: 'resin' }
+  | { kind: 'bed_shape' }
+  | { kind: 'missing_parent'; parent: string }
+  | { kind: 'unreadable'; detail: string };
+
+/** One printer preset of a slicer: either the profile an import would keep, or why there is none. */
+export interface PresetView {
+  preset: string;
+  /** Whether the user saved it; if not, it came with the slicer. */
+  own: boolean;
+  vendor: string;
+  profile: PrinterProfile | null;
+  refusal: PresetRefusal | null;
+}
+
+/** An installed slicer and its printer presets (F-500). */
+export interface SlicerView {
+  slicer: Slicer;
+  /** Its own name, such as `OrcaSlicer`. */
+  name: string;
+  presets: PresetView[];
+  /** Files that could not be read, from the slicer's settings folder. */
+  problems: { file: string; detail: string }[];
+}
+
+/** What `printers_import` answers: the printer's id and the revision that shows it. */
+export interface PrinterImported extends Applied {
+  id: string;
 }
 
 /** What `materials_add` answers: the new material's id and the revision that shows it. */
@@ -975,6 +1060,14 @@ export interface Commands {
   materials_add: { args: { from: string; name: string }; result: MaterialAdded };
   /** Removes the user's edit of a built-in material, or a material the user added (F-502). */
   materials_remove: { args: { id: string }; result: Applied };
+  /** The installed slicers and their printer presets; it changes nothing (F-500). */
+  printers_scan: { args: Record<string, never>; result: SlicerView[] };
+  /** Imports a slicer's printer preset, which the core reads again; one imported before is brought up to date (F-500). */
+  printers_import: { args: { slicer: Slicer; preset: string }; result: PrinterImported };
+  /** Removes an imported printer and its calibrated fit tables (F-500). */
+  printers_remove: { args: { id: string }; result: Applied };
+  /** Picks the printer new projects start with (F-500, F-800). */
+  printers_set_default: { args: { id: string }; result: Applied };
 }
 
 /** The commands that change what the window shows; each answers with {@link Applied}. */
@@ -1010,7 +1103,10 @@ export type ChangeCommand =
   | 'calibration_save'
   | 'materials_save'
   | 'materials_add'
-  | 'materials_remove';
+  | 'materials_remove'
+  | 'printers_import'
+  | 'printers_remove'
+  | 'printers_set_default';
 
 export type CommandName = keyof Commands;
 

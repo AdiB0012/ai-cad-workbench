@@ -924,20 +924,27 @@ pub async fn calibration_save_coupon<R: Runtime>(
     coupons.save(target).await.map(Some)
 }
 
-/// The fit table a coupon report gives for a built-in printer and
+/// The fit table a coupon report gives for a printer and a built-in
 /// material, as the rules engine works it out (F-501, AD-04). It changes
-/// nothing; `calibration_invalid` says why a report is refused.
+/// nothing; `calibration_invalid` says why a report is refused. It waits
+/// for the workbench, so it runs on a blocking thread (NF-05).
 #[tauri::command(rename_all = "snake_case")]
-pub fn calibration_preview(
+pub async fn calibration_preview(
+    bench: State<'_, Bench>,
     printer: String,
     material: String,
     report: acw_rules::fit::CouponReport,
 ) -> Result<crate::calibration::TableView, Failure> {
-    crate::calibration::preview(&printer, &material, &report)
-        .map(|table| crate::calibration::preview_view(&table))
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.read(|wb| wb.preview_calibration(&printer, &material, &report))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+    .map(|table| crate::calibration::preview_view(&table))
 }
 
-/// Calibrates a built-in printer and material from the user's coupon
+/// Calibrates a printer and a built-in material from the user's coupon
 /// report: the fits slice shows the calibrated table (F-501).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn calibration_save<R: Runtime>(
