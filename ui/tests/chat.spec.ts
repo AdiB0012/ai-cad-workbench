@@ -319,6 +319,8 @@ test('a plan waits as a card, the user edits and approves it, and the app checks
     /^plate_h\s*48.00 mm\s*→\s*to\s*60.00 mm\s*$/,
     /^motor_mount: size along Z\s*4.00 mm\s*→\s*to\s*5.00 mm\s*$/,
     /^motor_mount: volume\s*9.47 cm³\s*→\s*to\s*11.84 cm³\s*$/,
+    // F-600: the estimate for the part's PLA, two walls and 15 % infill.
+    /^motor_mount: estimated mass, PLA\s*6.7 g\s*→\s*to\s*7.3 g\s*$/,
   ]);
   await expect(page.locator('canvas')).toHaveAttribute('data-ghost', '1');
   await expect(page.getByText("Assistant's change, not applied")).toBeVisible();

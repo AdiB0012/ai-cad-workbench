@@ -45,6 +45,23 @@ test('each part says what it is made for, and the line over the model follows th
   expect(outside).toEqual([]);
 });
 
+test('each part shows its estimated mass for its target, and another material changes it (F-600)', async ({ page }) => {
+  const { errors } = await openProject(page);
+  const mass = (part: string) => panel(page).locator(`[data-mass="${part}"]`);
+  await expect(mass('motor_mount')).toHaveText(/^≈ \d+\.\d g · PLA, 2 walls, 15 % infill$/);
+  await expect(mass('motor_mount')).toHaveAttribute('title', /^Estimated mass of the printed part, for its target\. Volume 9\.47 cm³, centre of mass /);
+  const pla = await mass('spur_gear').textContent();
+  await treeLine(page, 'spur_gear').click();
+  await picker(page).getByLabel('Material').selectOption('ASA');
+  await change(page).click();
+  await expect(mass('spur_gear')).toContainText('ASA');
+  // ASA is lighter than PLA: the same part weighs less.
+  const grams = (text: string | null) => Number(/≈ ([\d.]+) g/.exec(text ?? '')?.[1]);
+  expect(grams(await mass('spur_gear').textContent())).toBeLessThan(grams(pla));
+  await expect(mass('motor_mount')).toContainText('PLA');
+  expect(errors).toEqual([]);
+});
+
 test('a part gets a target of its own, as one undo step, and follows the project again', async ({ page }) => {
   const { errors } = await openProject(page);
   await treeLine(page, 'motor_mount').click();

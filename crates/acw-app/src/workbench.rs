@@ -40,6 +40,7 @@ use acw_core::{Author, ProjectState};
 use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
+use acw_tools::mass::Weight;
 use acw_tools::spec::{Effect, Group};
 use acw_tools::{
     ActionLog, Actor, CommandPath, Context, Envelope, FileActionLog, Geometry, LibraryExecutor,
@@ -116,6 +117,10 @@ pub struct PartView {
     /// What the part is made for: its own target, or the project's
     /// default (F-800).
     pub made_for: Option<MadeFor>,
+    /// The estimated mass of the committed model's part for that target,
+    /// with its centre and what it assumed (F-600). `None` until its
+    /// rebuild is known, and for a part without a target or a body.
+    pub weight: Option<Weight>,
     /// The part's short names for faces, such as `top`, and the face name
     /// each stands for (Appendix B, 5.1, rule 5).
     pub aliases: BTreeMap<String, String>,
@@ -2270,16 +2275,20 @@ impl Workbench {
                     }),
                     meshes: self.view.iter().map(|v| v.mesh.clone()).collect(),
                     selection: self.selection.clone(),
-                    parts: state
-                        .part_ids()
-                        .zip(crate::target::of_parts(state))
-                        .map(|(id, made_for)| PartView {
-                            id: id.to_string(),
-                            made_for,
-                            aliases: aliases_of(state.part(id)),
-                            features: features_of(state.part(id), state),
-                        })
-                        .collect(),
+                    parts: {
+                        let mut weigher = crate::preview::Weigher::new(state);
+                        state
+                            .part_ids()
+                            .zip(crate::target::of_parts(state))
+                            .map(|(id, made_for)| PartView {
+                                id: id.to_string(),
+                                made_for,
+                                weight: self.weight_of(id, &mut weigher),
+                                aliases: aliases_of(state.part(id)),
+                                features: features_of(state.part(id), state),
+                            })
+                            .collect()
+                    },
                     parameters: state
                         .params()
                         .names()
@@ -2314,6 +2323,14 @@ impl Workbench {
         }
     }
 
+    /// The mass of `part` as the viewport shows it, the committed model's
+    /// rebuild, for the target it is made for (F-600). `None` until the
+    /// rebuild is known, and for a part without a target or a body.
+    fn weight_of(&self, part: &str, weigher: &mut crate::preview::Weigher<'_>) -> Option<Weight> {
+        let viewed = self.view.iter().find(|v| v.mesh.part == part)?;
+        weigher.weigh(part, &viewed.measured.as_ref()?.bodies)
+    }
+
     /// The change a build or a fix left in the staged workspace, while it
     /// waits for the user's Accept or Reject (F-205, F-214).
     fn pending(&self, open: &Open) -> Option<PreviewView> {
@@ -2321,18 +2338,25 @@ impl Workbench {
         if !self.reviewing() || !transactions.is_staging() {
             return None;
         }
-        let measured = |parts: &[Viewed]| -> BTreeMap<String, Measured> {
+        // Each side weighs its parts for the targets of its own model, so a
+        // change of material shows in the mass too (F-600).
+        let measured = |parts: &[Viewed], model: &ProjectState| -> BTreeMap<String, Measured> {
+            let mut weigher = crate::preview::Weigher::new(model);
             parts
                 .iter()
-                .filter_map(|v| Some((v.mesh.part.clone(), v.measured?)))
+                .filter_map(|v| {
+                    let part = v.mesh.part.clone();
+                    let measured = v.measured.clone()?.weighed(&mut weigher, &part);
+                    Some((part, measured))
+                })
                 .collect()
         };
         Some(crate::preview::view(
             transactions.state(),
             transactions.view(),
             self.ghost.iter().map(|v| v.mesh.clone()).collect(),
-            &measured(&self.view),
-            &measured(&self.ghost),
+            &measured(&self.view, transactions.state()),
+            &measured(&self.ghost, transactions.view()),
         ))
     }
 
@@ -2799,7 +2823,13 @@ mod tests {
                     "faces": [["body.end"], ["body.side[c]"], ["body.start"]],
                     "edges": [[0, 1], [1, 2], [1, 1]] },
                     "volume_mm3": 100.0 * t,
-                    "bbox_mm": { "min": [-10.0, -10.0, 0.0], "max": [10.0, 10.0, t] } })
+                    "bbox_mm": { "min": [-10.0, -10.0, 0.0], "max": [10.0, 10.0, t] },
+                    // What the mass estimate reads (F-600).
+                    "area_mm2": 800.0 + 80.0 * t,
+                    "centre_mm": [0.0, 0.0, t / 2.0],
+                    "inertia_mm5": [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+                    "area_centre_mm": [0.0, 0.0, t / 2.0],
+                    "area_inertia_mm4": [1.0, 1.0, 1.0, 0.0, 0.0, 0.0] })
             };
             Ok(serde_json::json!({ "part": part, "bodies": { "main": body } }))
         }
@@ -2839,7 +2869,9 @@ mod tests {
         // One rebuild, as a command of its own, gives the meshes.
         assert!(wb.build_view());
         let patch = wb.publish().unwrap();
-        assert_eq!(keys(&patch), ["meshes"]);
+        // The parts too: the rebuild gives the part its mass (F-600).
+        assert_eq!(keys(&patch), ["meshes", "parts"]);
+        assert!(wb.snapshot().slices.parts[0].weight.is_some());
         let shown = mesh_of(&wb);
         assert_eq!(shown.state, MeshState::Ready);
         assert_eq!(shown.bodies.len(), 1);
@@ -3378,9 +3410,25 @@ mod tests {
             (plate.part.as_str(), plate.change),
             ("plate", Change::Changed)
         );
-        assert_eq!(plate.before.unwrap().size_mm, [20.0, 20.0, 4.0]);
-        assert_eq!(plate.after.unwrap().size_mm, [20.0, 20.0, 5.0]);
-        assert_eq!(plate.after.unwrap().volume_mm3, 500.0);
+        assert_eq!(plate.before.as_ref().unwrap().size_mm, [20.0, 20.0, 4.0]);
+        assert_eq!(plate.after.as_ref().unwrap().size_mm, [20.0, 20.0, 5.0]);
+        assert_eq!(plate.after.as_ref().unwrap().volume_mm3, 500.0);
+        // The mass for the project's target, a new project's PLA: so thin a
+        // plate is all walls, so solid (F-600).
+        let pla = acw_rules::builtin_material("pla").unwrap().unwrap();
+        let rho = pla.density.g_per_cm3 * 1e-3;
+        for (measured, volume) in [(&plate.before, 400.0), (&plate.after, 500.0)] {
+            let weight = measured.as_ref().unwrap().weight.as_ref().expect("weighed");
+            assert!((weight.mass_g - rho * volume).abs() < 1e-9, "{weight:?}");
+            assert_eq!(weight.material, "PLA");
+            assert_eq!((weight.wall_loops, weight.infill_pct), (2, 15.0));
+        }
+        // The tree shows the saved model's mass beside the part.
+        let tree = slices.parts[0]
+            .weight
+            .as_ref()
+            .expect("the tree weighs the part");
+        assert!((tree.mass_g - rho * 400.0).abs() < 1e-9);
 
         wb.chat_accept("Assistant: A thicker plate", AT).unwrap();
         wb.publish();
@@ -3444,7 +3492,7 @@ mod tests {
         let lid = &preview.parts[0];
         assert_eq!((lid.part.as_str(), lid.change), ("lid", Change::Added));
         assert!(lid.before.is_none());
-        assert_eq!(lid.after.unwrap().size_mm, [20.0, 20.0, 3.0]);
+        assert_eq!(lid.after.as_ref().unwrap().size_mm, [20.0, 20.0, 3.0]);
         let features: Vec<(&str, Change)> = lid
             .features
             .iter()

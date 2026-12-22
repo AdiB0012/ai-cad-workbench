@@ -20,6 +20,9 @@
 //!   a fit-test coupon report into a measured table.
 //! - [`standard`]: the nominal sizes of standard parts (F-401): screws,
 //!   nuts, heat-set inserts, ball bearings and shafts.
+//! - [`mass`]: a printed part's mass, centre of mass and inertia from the
+//!   kernel's measurements, the material's density and the print
+//!   settings, as an estimate (F-600).
 //!
 //! A project pins the material it builds with in `targets.lock`, values
 //! included (AD-13). The materials the user edits and adds live in the
@@ -30,6 +33,7 @@ pub mod catalog;
 pub mod edit;
 pub mod error;
 pub mod fit;
+pub mod mass;
 pub mod material;
 pub mod source;
 pub mod standard;

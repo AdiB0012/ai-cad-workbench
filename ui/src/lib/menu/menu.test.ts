@@ -45,7 +45,7 @@ const names = (...selection: Selected[]) => formsFor(TOOLS, targetOf(selection, 
 function features(...ids: [string, string][]): FeatureView[] {
   return ids.map(([id, kind]) => ({ id, kind, suppressed: false, inputs: {}, settable: true, intent: null }));
 }
-const PART: PartView = { id: 'plate', made_for: null, aliases: { top: 'base.end' }, features: features(['outline', 'sketch'], ['base', 'extrude'], ['fillet_1', 'fillet']) };
+const PART: PartView = { id: 'plate', made_for: null, weight: null, aliases: { top: 'base.end' }, features: features(['outline', 'sketch'], ['base', 'extrude'], ['fillet_1', 'fillet']) };
 
 describe('schema', () => {
   it('knows every keyword the tools use', () => {
@@ -291,6 +291,7 @@ describe('a tool form', () => {
     const part: PartView = {
       id: 'plate',
       made_for: null,
+      weight: null,
       aliases: {},
       features: [
         feature('outline', 'sketch'),

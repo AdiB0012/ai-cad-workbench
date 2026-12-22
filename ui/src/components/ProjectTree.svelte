@@ -5,13 +5,15 @@
   // derives it (AD-14). Each feature shows why it exists, cut to one line,
   // and a screen reader reads that as the option's description (F-207).
   // Click a feature to pick it, double-click to edit it; the arrow keys move
-  // the pick within a part. Each part says what it is made for (F-800). A
+  // the pick within a part. Each part says what it is made for (F-800), and
+  // its estimated mass for that target once its rebuild is known (F-600). A
   // right-click, or the keyboard's menu key, opens the menu of a feature or
   // a part (F-120).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { massLine, massTitle } from '../lib/mass';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import ActionButton from './ActionButton.svelte';
   import ExportMenu from './ExportMenu.svelte';
@@ -128,6 +130,9 @@
                 <ExportMenu part={part.id} />
               </div>
               <TargetLine part={part.id} made={part.made_for} place="tree" />
+              {#if part.weight}
+                <p class="mass" data-mass={part.id} title={massTitle(part.weight, t)}>{massLine(part.weight, t)}</p>
+              {/if}
               {#if part.features.length > 0}
                 {@const ids = part.features.map((f) => f.id)}
                 <ul class="features" role="listbox" aria-label={t('project.featuresOf', { part: part.id })}>
@@ -225,6 +230,15 @@
   }
   .part :global(button[aria-pressed='true']) {
     color: var(--accent);
+  }
+  .mass {
+    margin: 0;
+    padding: 0 0 2px;
+    font-size: 12px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .own {
     margin-right: auto;

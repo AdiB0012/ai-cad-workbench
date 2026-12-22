@@ -7,11 +7,16 @@
 //! parts see-through over the committed model.
 //!
 //! Every value comes from the two states and their rebuilds, never from
-//! the language model (AD-04, AD-18).
+//! the language model (AD-04, AD-18). A part's mass is the estimate of
+//! F-600 for the target the part is made for in each state
+//! ([`acw_tools::mass`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::{Evaluation, ProjectState};
+use acw_print::Target;
+use acw_rules::mass::BodyGeometry;
+use acw_tools::mass::Weight;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -86,18 +91,26 @@ pub struct PartChange {
 }
 
 /// What a rebuild measured of a part: its bodies together.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Measured {
     /// The size of the box around the bodies along X, Y and Z, in mm.
     pub size_mm: [f64; 3],
     /// The volume of the bodies, in mm³.
     pub volume_mm3: f64,
+    /// The estimated mass for the target the part is made for (F-600):
+    /// `None` until [`Measured::weighed`], and for a part without a target
+    /// or a body to weigh.
+    pub weight: Option<Weight>,
+    /// What the kernel measured of each body for the estimate. The window
+    /// does not get it.
+    #[serde(skip)]
+    pub bodies: Vec<BodyGeometry>,
 }
 
 impl Measured {
     /// What the worker's rebuild result says of its bodies (architecture,
     /// "Worker API"): the box around them all and their volume. `None`
-    /// when no body has a box.
+    /// when no body has a box. Standard parts are not bodies (F-401).
     pub fn of(result: &Value) -> Option<Self> {
         let bodies = result.get("bodies")?.as_object()?;
         let mut low = [f64::INFINITY; 3];
@@ -129,7 +142,49 @@ impl Measured {
         boxed.then(|| Self {
             size_mm: [high[0] - low[0], high[1] - low[1], high[2] - low[2]],
             volume_mm3: volume,
+            weight: None,
+            bodies: acw_tools::mass::bodies_of(result).unwrap_or_default(),
         })
+    }
+
+    /// The same, with the mass of `part` for the target it is made for in
+    /// `weigher`'s model.
+    pub fn weighed(mut self, weigher: &mut Weigher<'_>, part: &str) -> Self {
+        self.weight = weigher.weigh(part, &self.bodies);
+        self
+    }
+}
+
+/// Weighs the parts of one model for the targets they are made for
+/// (F-600), reading each target from `targets.lock` once.
+pub struct Weigher<'a> {
+    model: &'a ProjectState,
+    targets: BTreeMap<String, Option<Target>>,
+}
+
+impl<'a> Weigher<'a> {
+    pub fn new(model: &'a ProjectState) -> Self {
+        Self {
+            model,
+            targets: BTreeMap::new(),
+        }
+    }
+
+    /// The mass of `part`'s bodies, `None` when the part has no body to
+    /// weigh, no target, or one that cannot be used. The window shows no
+    /// mass then; `mass_properties@1` says why.
+    pub fn weigh(&mut self, part: &str, bodies: &[BodyGeometry]) -> Option<Weight> {
+        if bodies.is_empty() {
+            return None;
+        }
+        let model = self.model;
+        let name = model.target_of(part)?;
+        let target = self
+            .targets
+            .entry(name.to_string())
+            .or_insert_with(|| acw_tools::target::pinned(model, name).ok())
+            .as_ref()?;
+        acw_tools::mass::weigh_bodies(bodies, target, None).ok()
     }
 }
 
@@ -197,8 +252,8 @@ pub fn view(
             change: kind,
             fields,
             features,
-            before: before.get(id).copied().filter(|_| was.is_some()),
-            after: after.get(id).copied().filter(|_| now.is_some()),
+            before: before.get(id).cloned().filter(|_| was.is_some()),
+            after: after.get(id).cloned().filter(|_| now.is_some()),
         });
     }
     PreviewView {
@@ -438,6 +493,8 @@ mod tests {
         Measured {
             size_mm: [20.0, 10.0, z],
             volume_mm3: volume,
+            weight: None,
+            bodies: Vec::new(),
         }
     }
 
@@ -483,8 +540,8 @@ mod tests {
         let plate = &preview.parts[0];
         assert_eq!(plate.change, Change::Changed);
         assert!(plate.features.is_empty() && plate.fields.is_empty());
-        assert_eq!(plate.before.unwrap().size_mm[2], 4.0);
-        assert_eq!(plate.after.unwrap().volume_mm3, 1400.0);
+        assert_eq!(plate.before.as_ref().unwrap().size_mm[2], 4.0);
+        assert_eq!(plate.after.as_ref().unwrap().volume_mm3, 1400.0);
         assert_eq!(preview.meshes.len(), 1);
     }
 

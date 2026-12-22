@@ -25,6 +25,8 @@ pub enum Error {
         size: String,
         known: String,
     },
+    /// A part's mass properties cannot be estimated from these values.
+    Mass { message: String },
 }
 
 impl fmt::Display for Error {
@@ -44,6 +46,7 @@ impl fmt::Display for Error {
             Self::UnknownSize { kind, size, known } => {
                 write!(f, "there is no {kind} {size:?}; the sizes are {known}")
             }
+            Self::Mass { message } => write!(f, "mass properties: {message}"),
         }
     }
 }

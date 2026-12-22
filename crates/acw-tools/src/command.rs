@@ -1142,9 +1142,10 @@ pub(crate) fn runs(call: &Call) -> bool {
 }
 
 /// The executor of every call on the command path: the tools that read the
-/// kernel's shapes, `measure`, `find_faces` and `export`, run on the gate's
-/// worker (Appendix A: executor `worker`), for the user's window and for a
-/// turn alike; every other tool goes to the core's executor.
+/// kernel's shapes, `measure`, `find_faces`, `export` and
+/// `mass_properties`, run on the gate's worker (Appendix A: executor
+/// `worker`), for the user's window and for a turn alike; every other tool
+/// goes to the core's executor.
 struct Routed<'a> {
     core: &'a dyn Executor,
     gate: RefCell<&'a mut Gate>,
@@ -1156,6 +1157,7 @@ impl Executor for Routed<'_> {
             Call::Measure(input) => self.gate.borrow_mut().measure_part(model, input),
             Call::FindFaces(input) => self.gate.borrow_mut().find_faces(model, input),
             Call::Export(input) => self.gate.borrow_mut().export_part(model, input),
+            Call::MassProperties(input) => self.gate.borrow_mut().mass_properties(model, input),
             other => self.core.run(other, ctx, model),
         }
     }
