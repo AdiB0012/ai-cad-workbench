@@ -8,7 +8,7 @@
 //! unchanged part is never checked twice. A crash or a time limit is not
 //! kept, as a rebuild's is not: the next ask tries again.
 
-use acw_checks::{Check, Kept, Limits, PartChecks};
+use acw_checks::{Check, Kept, Limits, NotChecked, PartChecks};
 use acw_core::ProjectState;
 use acw_core::rebuild::{request_key, version};
 use serde_json::Value;
@@ -96,9 +96,24 @@ impl Gate {
             .map_err(|err| ToolError::new(ErrorCode::CheckFailed, err.to_string()).in_part(part))?;
         let limits = Limits::of(&target, rules);
         let version = version(&request);
-        let wanted: Vec<Check> = Check::ALL
+        let asked: Vec<Check> = Check::ALL
             .into_iter()
             .filter(|c| wanted.contains(c) && c.runs())
+            .collect();
+        // A check whose limit the target lacks does not run, and says why.
+        let not_checked: Vec<NotChecked> = asked
+            .iter()
+            .filter_map(|&check| {
+                let reason = limits.unknown(check)?;
+                Some(NotChecked {
+                    check,
+                    reason: reason.to_string(),
+                })
+            })
+            .collect();
+        let wanted: Vec<Check> = asked
+            .into_iter()
+            .filter(|&c| limits.unknown(c).is_none())
             .collect();
         let key = |check: Check| Kept::key(&version, check, &limits);
         let mut checked = PartChecked {
@@ -107,6 +122,7 @@ impl Gate {
                 version: version.clone(),
                 target: target_name,
                 results: Vec::new(),
+                not_checked,
             },
             waiting: Vec::new(),
             failed: None,
@@ -261,6 +277,7 @@ impl Gate {
             target: checked.checks.target,
             version: checked.checks.version,
             results: checked.checks.results,
+            not_checked: checked.checks.not_checked,
         };
         let mut outcome = Envelope::measured(&measure);
         outcome.affected = vec![part.to_string()];

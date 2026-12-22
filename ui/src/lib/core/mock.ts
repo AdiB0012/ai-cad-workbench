@@ -8,6 +8,7 @@ import type {
   ChatConfirming,
   ChatPlan,
   CheckResult,
+  NotChecked,
   ChatReached,
   ChatQuestion,
   ChatImage,
@@ -54,7 +55,7 @@ import { MockMaterials } from './mock-materials';
 import { mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
 import { mockPreview } from './mock-preview';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
-import { mockChecks } from './mock-checks';
+import { mockChecks, type Found } from './mock-checks';
 import {
   CAPABILITY_NAMES,
   fixedFor,
@@ -436,8 +437,11 @@ export interface MockCore extends Core {
   detectAs(provider: ModelProvider, model: string, found: MockDetection | Failure): void;
   /** What the next save of the coupon answers: its size, `null` for a cancelled dialog, or a failure (F-501). */
   saveCouponAs(answer: SavedCoupon | null | Failure): void;
-  /** What the checks of `part` find from now on; `null` goes back to a box that passes them (F-504). */
-  checkAs(part: string, results: CheckResult[] | null): void;
+  /**
+   * What the checks of `part` find from now on, and which could not run;
+   * `null` goes back to a box that passes them (F-504).
+   */
+  checkAs(part: string, results: CheckResult[] | null, notChecked?: NotChecked[]): void;
 }
 
 /** A call of a scripted reply: a failed one may say where it failed and which fixes the model was offered (F-214). */
@@ -932,7 +936,7 @@ export function createMockCore(
   /** Why the library is closed, which the calibrations share; `null` while it is open. */
   let calibrationLibrary: string | null = null;
   /** What a test made each part's checks find (F-504). */
-  const found = new Map<string, CheckResult[]>();
+  const found = new Map<string, Found>();
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
     return mockCalibrate(printer, material, report);
@@ -2169,11 +2173,11 @@ export function createMockCore(
     detectAs(provider, name, found) {
       detections.set(`${provider} ${name}`, found);
     },
-    checkAs(part, results) {
+    checkAs(part, results, notChecked = []) {
       if (results === null) {
         found.delete(part);
       } else {
-        found.set(part, structuredClone(results));
+        found.set(part, structuredClone({ results, not_checked: notChecked }));
       }
       publish();
     },

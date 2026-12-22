@@ -2858,18 +2858,21 @@ mod tests {
             Ok(serde_json::json!({ "part": part, "bodies": { "main": body } }))
         }
 
-        /// The plate's floor hangs over the plate's edge: a ledge.
+        /// The plate's floor hangs over the plate's edge: a ledge. Its
+        /// walls are 20 mm thick.
         fn check(&mut self, request: &Value) -> Result<Value, ToolError> {
             *self.checks.lock().unwrap() += 1;
             if let Some(err) = self.check_fails.lock().unwrap().clone() {
                 return Err(err);
             }
             assert_eq!(
-                request["checks"],
-                serde_json::json!({ "overhang": { "max_deg": 45.0 } })
+                request["checks"]["overhang"],
+                serde_json::json!({ "max_deg": 45.0 })
             );
+            let walls = serde_json::json!({ "thinnest_mm": 20.0, "faces": [], "unnamed": 0 });
             Ok(serde_json::json!({ "part": request["part"],
-                "overhang": { "angle_deg": 90.0, "faces": ["body.start"], "unnamed": 0 } }))
+                "overhang": { "angle_deg": 90.0, "faces": ["body.start"], "unnamed": 0 },
+                "min_wall": walls, "smallest_feature": walls }))
         }
     }
 
@@ -3431,8 +3434,8 @@ mod tests {
         let plan = serde_json::json!({
             "summary": "A thicker plate",
             "steps": ["Set the base to 5 mm"],
-            // Not checked in this version: the stand-in kernel builds no
-            // body, and the build still waits for the user.
+            // Not checked: the stand-in kernel runs no print checks, and
+            // the build still waits for the user.
             "assertions": [{ "id": "checks", "kind": "checks_pass", "part": "plate" }]
         });
         let turn = wb.chat_send("Make the plate thicker.", AT).unwrap();
@@ -4093,8 +4096,8 @@ mod tests {
         let plan = serde_json::json!({
             "summary": "The plate as STEP",
             "steps": ["Export the plate"],
-            // Not checked in this version: the stand-in kernel builds no
-            // body, and the build still waits for the user.
+            // Not checked: the stand-in kernel runs no print checks, and
+            // the build still waits for the user.
             "assertions": [{ "id": "checks", "kind": "checks_pass", "part": "plate" }]
         });
         let planned = calling("Here is the plan.", &[("submit_plan", plan)]);

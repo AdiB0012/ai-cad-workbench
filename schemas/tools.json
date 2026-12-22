@@ -127,6 +127,45 @@
       ],
       "type": "object"
     },
+    "NotChecked": {
+      "additionalProperties": false,
+      "description": "A check that did not run because the target lacks what it measures\nagainst, with the reason.",
+      "properties": {
+        "check": {
+          "description": "A printability check, as `check_printability@1` names it.",
+          "oneOf": [
+            {
+              "const": "overhang",
+              "description": "Faces that overhang more steeply than prints without support.",
+              "type": "string"
+            },
+            {
+              "const": "min_wall",
+              "description": "Walls thinner than the material's minimum wall on the nozzle.",
+              "type": "string"
+            },
+            {
+              "const": "smallest_feature",
+              "description": "Details smaller than the nozzle can draw.",
+              "type": "string"
+            },
+            {
+              "const": "build_volume",
+              "description": "The part's fit in the target's usable volume (F-802).",
+              "type": "string"
+            }
+          ]
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "check",
+        "reason"
+      ],
+      "type": "object"
+    },
     "axis_ref": {
       "oneOf": [
         {
@@ -2892,9 +2931,6 @@
       ],
       "example": {
         "input": {
-          "checks": [
-            "overhang"
-          ],
           "part": "chassis"
         },
         "measure": {
@@ -2907,6 +2943,23 @@
               ],
               "limit_deg": 45.0,
               "status": "warn"
+            },
+            {
+              "check": "min_wall",
+              "faces": [
+                "rib.side[a]",
+                "rib.side[c]"
+              ],
+              "limit_mm": 0.84,
+              "status": "warn",
+              "value_mm": 0.6
+            },
+            {
+              "check": "smallest_feature",
+              "faces": [],
+              "limit_mm": 0.4,
+              "status": "pass",
+              "value_mm": 0.6
             }
           ],
           "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg",
@@ -2980,6 +3033,13 @@
       "measure": {
         "additionalProperties": false,
         "properties": {
+          "not_checked": {
+            "description": "The checks asked for that could not run, because the target lacks\nwhat they measure against, each with the reason.",
+            "items": {
+              "$ref": "#/$defs/NotChecked"
+            },
+            "type": "array"
+          },
           "results": {
             "description": "One result for each check that ran, in the order of the check list.",
             "items": {
@@ -4471,7 +4531,7 @@
                   "description": "A short id of its own, unique in the plan, such as `length`."
                 },
                 "kind": {
-                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given, with its diameter within\nmin_mm and max_mm. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven. fits_target: the part's bounding box, as modeled or turned a\nquarter turn about Z, fits the usable volume of its target's\nprinter. checks_pass: not checked in this version.",
+                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given, with its diameter within\nmin_mm and max_mm. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven. fits_target: the part's bounding box, as modeled or turned a\nquarter turn about Z, fits the usable volume of its target's\nprinter. checks_pass: every print check of the part passes against\nits target.",
                   "enum": [
                     "size",
                     "hole",

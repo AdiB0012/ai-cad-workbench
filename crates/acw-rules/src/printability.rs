@@ -4,7 +4,9 @@
 //!
 //! The rules ship as `data/printability.toml`, compiled into the app.
 //! Every group of values cites its sources, as materials and printer
-//! profiles do. The minimum wall is the material's own (F-502).
+//! profiles do. The minimum wall is the material's own (F-502); these
+//! rules say which faces are walls, and how thin a detail may be against
+//! the nozzle.
 
 use std::collections::BTreeMap;
 
@@ -26,8 +28,29 @@ const LABEL: &str = "printability.toml";
 pub struct Printability {
     pub schema_version: u32,
     pub overhang: Overhang,
+    pub walls: Walls,
+    pub smallest_feature: SmallestFeature,
     #[serde(default)]
     pub sources: BTreeMap<String, Source>,
+}
+
+/// Which faces the minimum wall and the smallest feature measure.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Walls {
+    /// How far a wall may lean from the vertical, in degrees. A face that
+    /// leans further is a floor or a roof.
+    pub max_lean_deg: f64,
+    pub cite: Vec<String>,
+}
+
+/// The thinnest detail that prints.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SmallestFeature {
+    /// In diameters of the target's nozzle.
+    pub nozzles: f64,
+    pub cite: Vec<String>,
 }
 
 /// How steep a face may overhang before it needs support.
@@ -69,9 +92,31 @@ impl Printability {
                 "overhang.max_deg must lie above 0 and below 90 degrees, not {max}"
             )));
         }
+        let lean = self.walls.max_lean_deg;
+        // 0 would measure only plumb faces, 90 floors and roofs too.
+        if !(lean.is_finite() && lean > 0.0 && lean < 90.0) {
+            return Err(invalid(format!(
+                "walls.max_lean_deg must lie above 0 and below 90 degrees, not {lean}"
+            )));
+        }
+        let nozzles = self.smallest_feature.nozzles;
+        // No slicer draws a line much under half its nozzle, or needs more
+        // than a few to draw a detail.
+        if !(nozzles.is_finite() && (0.5..=4.0).contains(&nozzles)) {
+            return Err(invalid(format!(
+                "smallest_feature.nozzles must lie from 0.5 to 4, not {nozzles}"
+            )));
+        }
         check_citations(
             &self.sources,
-            &[("overhang".to_string(), self.overhang.cite.as_slice())],
+            &[
+                ("overhang".to_string(), self.overhang.cite.as_slice()),
+                ("walls".to_string(), self.walls.cite.as_slice()),
+                (
+                    "smallest_feature".to_string(),
+                    self.smallest_feature.cite.as_slice(),
+                ),
+            ],
         )
         .map_err(invalid)
     }
@@ -92,7 +137,30 @@ mod tests {
         let rules = builtin().unwrap();
         assert_eq!(rules.overhang.max_deg, 45.0);
         assert_eq!(rules.overhang.cite, ["prusa-modeling"]);
+        assert_eq!(rules.walls.max_lean_deg, 45.0);
+        assert_eq!(rules.smallest_feature.nozzles, 1.0);
+        assert_eq!(rules.smallest_feature.cite, ["prusa-thin-walls"]);
         assert!(rules.sources["prusa-modeling"].url.starts_with("https://"));
+        assert!(rules.sources["prusa-thin-walls"].url.starts_with("https://"));
+    }
+
+    #[test]
+    fn a_wall_lean_or_a_feature_size_outside_its_range_is_refused() {
+        for bad in ["0.0", "90.0", "nan"] {
+            let err = with("max_lean_deg = 45.0", &format!("max_lean_deg = {bad}")).unwrap_err();
+            assert!(
+                err.to_string().contains("walls.max_lean_deg must lie above 0"),
+                "{bad}: {err}"
+            );
+        }
+        for bad in ["0.4", "4.5", "inf"] {
+            let err = with("nozzles = 1.0", &format!("nozzles = {bad}")).unwrap_err();
+            assert!(
+                err.to_string().contains("smallest_feature.nozzles must lie from 0.5 to 4"),
+                "{bad}: {err}"
+            );
+        }
+        assert!(with("nozzles = 1.0", "nozzles = 0.5").is_ok());
     }
 
     fn with(old: &str, new: &str) -> Result<Printability, Error> {

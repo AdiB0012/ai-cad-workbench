@@ -2,10 +2,19 @@
   // The issues panel's checks (F-504, F-802): each part's results against
   // its target, with green, yellow and red badges. A finding that names
   // faces has a Show button, which selects them and frames them in the
-  // viewport. The core checks; the panel only shows its checks slice.
+  // viewport. A check that could not run shows an empty badge and why.
+  // The core checks; the panel only shows its checks slice.
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import { checkName, checksError, resultDetail, resultLabel, selectionOf, statusName } from '../lib/checks';
+  import {
+    checkName,
+    checksError,
+    notCheckedDetail,
+    resultDetail,
+    resultLabel,
+    selectionOf,
+    statusName,
+  } from '../lib/checks';
   import type { CheckResult } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
@@ -61,7 +70,7 @@
         {#if part.state === 'checking'}<span class="note" role="status">{t('checks.checking')}</span>{/if}
       </div>
       {#if part.error}<p class="error">{checksError(part.error)}</p>{/if}
-      {#if part.results.length > 0}
+      {#if part.results.length > 0 || part.not_checked.length > 0}
         <ul>
           {#each part.results as result (result.check)}
             <li data-check={result.check} data-status={result.status}>
@@ -70,6 +79,14 @@
               <span class="detail">{resultDetail(result)}</span>
               {#if shows(result)}<ActionButton id={showId(part.part, result)} variant="text" />{/if}
               <span class="status">{statusName(result.status)}</span>
+            </li>
+          {/each}
+          {#each part.not_checked as skipped (skipped.check)}
+            <li data-check={skipped.check} data-status="not_checked">
+              <span class="badge none" aria-hidden="true"></span>
+              <span class="label">{checkName(skipped.check)}</span>
+              <span class="detail">{notCheckedDetail(skipped.reason)}</span>
+              <span class="status">{t('checks.status.notChecked')}</span>
             </li>
           {/each}
         </ul>
