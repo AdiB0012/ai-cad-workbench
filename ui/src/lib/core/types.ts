@@ -24,6 +24,8 @@ export interface ProjectInfo {
   saved: boolean;
   /** Why the last save did not work, until a save works again. */
   save_error: Failure | null;
+  /** The project's default target, which every part without its own follows; `null` for none (F-800). */
+  made_for: MadeFor | null;
 }
 
 /** A value as a tool takes it: a number in the field's unit, an expression, or a word. */
@@ -53,6 +55,8 @@ export interface IntentView {
 
 export interface PartView {
   id: string;
+  /** What the part is made for: its own target, or the project's default (F-800). */
+  made_for: MadeFor | null;
   features: FeatureView[];
 }
 
@@ -154,6 +158,8 @@ export interface Slices {
   costs: CostsView;
   /** The built-in materials, the user's edits and the materials the user added (F-502). */
   materials: MaterialsView;
+  /** What the open project and its parts can be made for (F-800). */
+  targets: TargetChoices;
 }
 
 /** What a change does to an item (F-205). */
@@ -275,6 +281,29 @@ export interface TargetView {
 export interface Named {
   id: string;
   name: string;
+}
+
+/** What the target picker offers (F-800). `set_target` takes the same. */
+export interface TargetChoices {
+  printers: PrinterChoice[];
+  materials: Named[];
+}
+
+export interface PrinterChoice extends Named {
+  nozzles: NozzleChoice[];
+  plates: PlateChoice[];
+}
+
+/** A nozzle the printer takes. `included`: it ships with the printer. */
+export interface NozzleChoice {
+  diameter_mm: number;
+  material: NozzleMaterial;
+  included: boolean;
+}
+
+/** A plate the printer takes. `included`: it ships with the printer. */
+export interface PlateChoice extends Named {
+  included: boolean;
 }
 
 /** A source a default fit table's values come from. Shown as text (F-810). */
@@ -910,8 +939,15 @@ export interface Commands {
   project_close: { args: NoArgs; result: Applied };
   edit_undo: { args: { based_on: number }; result: Applied };
   edit_redo: { args: { based_on: number }; result: Applied };
-  /** A hand edit through the tool registry (F-107, F-902). `label` names it in the history. */
-  edit_call: { args: { tool: string; input: unknown; label: string; based_on: number }; result: Edited };
+  /**
+   * A hand edit through the tool registry (F-107, F-902). `label` names it
+   * in the history. `confirmed` says that the user's click confirmed the
+   * change, for a tool that waits for one, such as `set_target` (F-209).
+   */
+  edit_call: {
+    args: { tool: string; input: unknown; label: string; confirmed?: boolean; based_on: number };
+    result: Edited;
+  };
   /** What `edit_call` would answer, committing nothing (architecture, "Live edits"). */
   edit_preview: { args: { tool: string; input: unknown; based_on: number }; result: EditResult };
   /** Selects what the window clicked; with `add`, it joins the selection or leaves it (F-110). */

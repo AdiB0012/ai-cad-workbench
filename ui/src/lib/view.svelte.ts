@@ -51,6 +51,8 @@ export class View {
     checks: 'open',
   });
   dialog = $state<Dialog | null>(null);
+  /** The open target picker's part, or the project for `null` (F-800); no picker without one. */
+  targetPicker = $state<{ part: string | null } | null>(null);
   settingsSection = $state<SettingsSection>('general');
   /** The panels' sizes in CSS pixels, while the window runs (see PANEL_SIZES). */
   sizes = $state<Record<PanelId, number>>({

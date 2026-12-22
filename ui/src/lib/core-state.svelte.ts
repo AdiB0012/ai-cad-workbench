@@ -34,6 +34,7 @@ import type {
   PreviewView,
   Price,
   SelectTarget,
+  TargetChoices,
   Selected,
   ProjectInfo,
   RecoveryView,
@@ -123,6 +124,8 @@ export class CoreState {
   pendingChange = $state<PreviewView | null>(null);
   /** Each printer and material's fit table, and the calibration coupon (F-501): the core's fits slice. */
   fits = $state<FitsView>({ printers: [], materials: [], tables: [], coupon: { steps_mm: [], peg_mm: 0 }, error: null, library_error: null });
+  /** What the open project and its parts can be made for (F-800): the core's targets slice. */
+  targets = $state<TargetChoices>({ printers: [], materials: [] });
   /**
    * The pieces of the reply under way that came after the chat slice, as
    * `agent:stream` events (F-309). A piece that skips one stops it: the
@@ -282,6 +285,7 @@ export class CoreState {
     if (set.preview !== undefined) this.pendingChange = set.preview;
     if (set.fits !== undefined) this.fits = set.fits;
     if (set.costs !== undefined) this.costs = set.costs;
+    if (set.targets !== undefined) this.targets = set.targets;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -402,15 +406,23 @@ export class CoreState {
    * step, in the action log. It is sent like {@link run}, based on the model
    * revision the commands before it left, and waits for its patch. Resolves
    * to the tool's result, which carries a refusal as its error, or to `null`
-   * when the command failed; that shows as `failure`.
+   * when the command failed; that shows as `failure`. `confirmed` says that
+   * the user's click confirmed the change, for a tool that waits for one
+   * (F-209): set it only where the window named what would change.
    */
-  edit(tool: string, input: unknown, label: string): Promise<EditResult | null> {
+  edit(
+    tool: string,
+    input: unknown,
+    label: string,
+    { confirmed = false }: { confirmed?: boolean } = {},
+  ): Promise<EditResult | null> {
     return this.send(async () => {
       try {
         const edited = await this.core.invoke('edit_call', {
           tool,
           input,
           label,
+          ...(confirmed && { confirmed }),
           based_on: this.project?.revision ?? 0,
         });
         this.failure = null;

@@ -1,0 +1,112 @@
+// The mocked core's manufacturing targets (F-800): the choices the core
+// offers and what `set_target` makes of a model. The choices come from
+// mock-targets.json, which the core's test in crates/acw-app/tests/targets.rs
+// writes. The tool mirrors crates/acw-tools/src/target.rs as far as the
+// window shows it: pinned values and `refresh` are the core's alone.
+import choices from './mock-targets.json';
+import type { MadeFor, MaterialsView, PartView, PrinterChoice, TargetChange, TargetChoices, TargetView } from './types';
+
+const BUILT_IN = choices as TargetChoices;
+
+/** The choices as the core offers them, with the library's own materials. */
+export function mockTargets(materials: MaterialsView): TargetChoices {
+  return {
+    printers: BUILT_IN.printers,
+    materials: materials.materials.flatMap(({ id, values }) => (values ? [{ id, name: values.name }] : [])),
+  };
+}
+
+function made(target: TargetView, own: boolean): MadeFor {
+  const nozzle = `${String(target.nozzle_mm).replace('.', '_')}_${target.nozzle_material}`;
+  const name = `${target.printer.id}_${nozzle}_${target.plate.id}_${target.material.id}`.replaceAll('-', '_');
+  return { name, own, target, error: null };
+}
+
+/** The target a new project starts with, as the core sets it. */
+export function mockDefaultTarget(material: { id: string; name: string } = { id: 'pla', name: 'PLA' }): MadeFor {
+  const printer = BUILT_IN.printers.find((p) => p.id === 'bambu-lab-p1s') as PrinterChoice;
+  const nozzle = printer.nozzles.find((n) => n.included);
+  const plate = printer.plates.find((p) => p.included);
+  if (!nozzle || !plate) throw new Error('the printer ships with a nozzle and a plate');
+  return made(
+    {
+      printer: { id: printer.id, name: printer.name },
+      nozzle_mm: nozzle.diameter_mm,
+      nozzle_material: nozzle.material,
+      plate: { id: plate.id, name: plate.name },
+      material,
+      calibrated: false,
+    },
+    false,
+  );
+}
+
+/** What `set_target` changes: each part's target, and the project's default. */
+export interface Targeted {
+  parts: PartView[];
+  made_for: MadeFor | null;
+}
+
+/** Runs `set_target` on `model`; a refusal names the field and says why. */
+export function mockSetTarget(
+  args: Record<string, unknown>,
+  model: Targeted,
+  offered: TargetChoices,
+): { model: Targeted; made: MadeFor } | { field: string; why: string } {
+  const part = typeof args.part === 'string' ? args.part : null;
+  const current = part === null ? model.made_for : (model.parts.find((p) => p.id === part)?.made_for ?? null);
+  if (part !== null && !model.parts.some((p) => p.id === part)) {
+    return { field: 'part', why: `there is no part "${part}"` };
+  }
+  if (args.follow_default === true) {
+    if (part === null || !current?.own) return { field: 'follow_default', why: 'the part has no target of its own' };
+    if (!model.made_for) return { field: 'follow_default', why: 'the project has no default target to follow' };
+    return put(model, part, { ...model.made_for, own: false });
+  }
+  const was = current?.target;
+  const printer = offered.printers.find((p) => p.id === (args.printer ?? was?.printer.id));
+  if (!printer) return { field: 'printer', why: `there is no printer "${String(args.printer)}"` };
+  const diameter = args.nozzle_mm ?? was?.nozzle_mm ?? printer.nozzles.find((n) => n.included)?.diameter_mm;
+  const metal = args.nozzle_material ?? was?.nozzle_material;
+  const nozzles = printer.nozzles.filter((n) => n.diameter_mm === diameter);
+  const nozzle = nozzles.find((n) => n.material === metal) ?? (args.nozzle_material ? undefined : nozzles[0]);
+  if (!nozzle) return { field: 'nozzle_mm', why: `${printer.name} takes no ${String(diameter)} mm nozzle` };
+  const plateId = args.plate ?? was?.plate.id ?? printer.plates.find((p) => p.included)?.id;
+  const plate = printer.plates.find((p) => p.id === plateId);
+  if (!plate) return { field: 'plate', why: `${printer.name} takes no plate "${String(plateId)}"` };
+  const material = offered.materials.find((m) => m.id === (args.material ?? was?.material.id));
+  if (!material) return { field: 'material', why: `there is no material "${String(args.material)}"` };
+  const target: TargetView = {
+    printer: { id: printer.id, name: printer.name },
+    nozzle_mm: nozzle.diameter_mm,
+    nozzle_material: nozzle.material,
+    plate: { id: plate.id, name: plate.name },
+    material,
+    calibrated: false,
+  };
+  return put(model, part, made(target, part !== null));
+}
+
+/** `next` as the part's target, or as the project's and that of every part that follows it. */
+function put(model: Targeted, part: string | null, next: MadeFor): { model: Targeted; made: MadeFor } {
+  const parts = model.parts.map((p) =>
+    (part === null ? !p.made_for?.own : p.id === part) ? { ...p, made_for: next } : p,
+  );
+  return { model: { parts, made_for: part === null ? next : model.made_for }, made: next };
+}
+
+/** The targets a waiting change alters, as the core's preview lists them (F-205). */
+export function mockTargetChanges(before: Targeted, after: Targeted): TargetChange[] {
+  const same = (a: MadeFor | null, b: MadeFor | null) => JSON.stringify(a) === JSON.stringify(b);
+  const changes: TargetChange[] = [];
+  if (!same(before.made_for, after.made_for)) {
+    changes.push({ part: null, before: before.made_for, after: after.made_for });
+  }
+  for (const part of after.parts) {
+    const was = before.parts.find((p) => p.id === part.id)?.made_for ?? null;
+    if ((was?.own || part.made_for?.own) && !same(was, part.made_for)) {
+      changes.push({ part: part.id, before: was, after: part.made_for });
+    }
+  }
+  return changes;
+}

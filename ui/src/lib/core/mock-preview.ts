@@ -1,14 +1,16 @@
 // The preview slice as the mocked core makes it (F-205), after
 // crates/acw-app/src/preview.rs: the staged model compared with the
 // committed one. The mock keeps no part fields and has no tool that sets
-// an alias, a target or moves a feature, so its preview has no such rows;
+// an alias or moves a feature, so its preview has no such rows;
 // src/lib/preview.test.ts covers their wording.
 import type { MockBox } from './mock-mesh';
 import { evaluated, volume } from './mock-model';
+import { mockTargetChanges } from './mock-targets';
 import type {
   FeatureChange,
   FieldChange,
   InputValue,
+  MadeFor,
   Measured,
   ParameterChange,
   ParameterView,
@@ -22,6 +24,8 @@ import type {
 interface Model {
   parts: PartView[];
   parameters: ParameterView[];
+  /** The project's default target (F-800). */
+  made_for: MadeFor | null;
 }
 
 /**
@@ -57,7 +61,12 @@ export function mockPreview(
       after: now ? measured(stagedBoxes.get(part.id), now, staged.parameters) : null,
     });
   }
-  return { parameters: parameterChanges(committed.parameters, staged.parameters), targets: [], parts, meshes };
+  return {
+    parameters: parameterChanges(committed.parameters, staged.parameters),
+    targets: mockTargetChanges(committed, staged),
+    parts,
+    meshes,
+  };
 }
 
 function measured(box: MockBox | undefined, part: PartView, parameters: ParameterView[]): Measured | null {

@@ -5,7 +5,7 @@
   // derives it (AD-14). Each feature shows why it exists, cut to one line,
   // and a screen reader reads that as the option's description (F-207).
   // Click a feature to pick it, double-click to edit it; the arrow keys move
-  // the pick within a part.
+  // the pick within a part. Each part says what it is made for (F-800).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -14,6 +14,7 @@
   import ExportMenu from './ExportMenu.svelte';
   import FeatureProperties from './FeatureProperties.svelte';
   import ParameterEditor from './ParameterEditor.svelte';
+  import TargetLine from './TargetLine.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
@@ -91,8 +92,10 @@
             <li>
               <div class="row">
                 <span class="part"><ActionButton id={`selection.part.${part.id}`} variant="text">{part.id}</ActionButton></span>
+                {#if part.made_for?.own}<span class="own">{t('target.own')}</span>{/if}
                 <ExportMenu part={part.id} />
               </div>
+              <TargetLine part={part.id} made={part.made_for} place="tree" />
               {#if part.features.length > 0}
                 {@const ids = part.features.map((f) => f.id)}
                 <ul class="features" role="listbox" aria-label={t('project.featuresOf', { part: part.id })}>
@@ -189,6 +192,14 @@
   }
   .part :global(button[aria-pressed='true']) {
     color: var(--accent);
+  }
+  .own {
+    margin-right: auto;
+    padding: 0 5px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    font-size: 11px;
+    color: var(--muted);
   }
   .features {
     margin: 2px 0 0 6px;
