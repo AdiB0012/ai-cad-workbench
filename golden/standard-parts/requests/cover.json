@@ -1,0 +1,219 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from_mm": [
+              -30.0,
+              -20.0
+            ],
+            "to_mm": [
+              30.0,
+              -20.0
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from_mm": [
+              30.0,
+              -20.0
+            ],
+            "to_mm": [
+              30.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from_mm": [
+              30.0,
+              20.0
+            ],
+            "to_mm": [
+              -30.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from_mm": [
+              -30.0,
+              20.0
+            ],
+            "to_mm": [
+              -30.0,
+              -20.0
+            ]
+          }
+        }
+      ],
+      "hash": "54e9b8c4bc5c4e46e5626c9c5a9924a2e51b8fdb4c3e863db02553ff5b90d7a3",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 3.0,
+      "hash": "646751199cda124c16fe0bc460f00f20c10531e08256220307db44e994c416ce",
+      "id": "cover",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "hash": "70cdaa703072d9dc92892c74b110a11d8244daf79d8c242c8306f2bfe6946934",
+      "id": "flush",
+      "kind": "screw",
+      "nominal": {
+        "d_mm": 4.0,
+        "head_d_mm": 8.96,
+        "head_h_mm": 2.48,
+        "hex_depth_mm": 1.4,
+        "hex_mm": 2.5,
+        "length_mm": 12.0
+      },
+      "offset_mm": 0.0,
+      "on": {
+        "expect": "one",
+        "face": "cover.end"
+      },
+      "points": [
+        {
+          "at_mm": [
+            -20.0,
+            10.0
+          ],
+          "id": "l"
+        }
+      ],
+      "reverse": false,
+      "style": "countersunk",
+      "type": "standard_part"
+    },
+    {
+      "body": "main",
+      "features": [
+        "flush"
+      ],
+      "hash": "78cd84b809d049be9ec9fd4ab5ea60161f25dd54c4d9dff4748a5b1928218766",
+      "id": "mirrored",
+      "plane": {
+        "offset_mm": 0.0,
+        "plane": "YZ"
+      },
+      "type": "mirror"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "p_left",
+          "point": {
+            "at_mm": [
+              -20.0,
+              -10.0
+            ]
+          }
+        },
+        {
+          "id": "p_right",
+          "point": {
+            "at_mm": [
+              20.0,
+              -10.0
+            ]
+          }
+        }
+      ],
+      "hash": "0af8d6be110b10479f9c83ab0cf525a75afd26ca1b90d505dedcbf3800143980",
+      "id": "points",
+      "on": {
+        "expect": "one",
+        "face": "cover.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "hash": "3ec53dd2e3f87bc5923634759a67bf9b248d6de563fb2edc3b42f00e3a2f8572",
+      "id": "buttons",
+      "kind": "screw",
+      "nominal": {
+        "d_mm": 5.0,
+        "head_d_mm": 9.5,
+        "head_h_mm": 2.75,
+        "hex_depth_mm": 1.56,
+        "hex_mm": 3.0,
+        "length_mm": 10.0
+      },
+      "offset_mm": 0.0,
+      "on": {
+        "expect": "one",
+        "face": "cover.end"
+      },
+      "reverse": false,
+      "sketch": "points",
+      "style": "button_head",
+      "type": "standard_part"
+    },
+    {
+      "hash": "fc63658db7afc55a2a875d5ae429a471cb060aa0f0c33572296a6fa7e406fafd",
+      "id": "locknut",
+      "kind": "nut",
+      "nominal": {
+        "d_mm": 5.0,
+        "flats_mm": 8.0,
+        "height_mm": 2.7
+      },
+      "offset_mm": -3.0,
+      "on": {
+        "expect": "one",
+        "face": "cover.end"
+      },
+      "reverse": true,
+      "sketch": "points",
+      "type": "standard_part"
+    },
+    {
+      "hash": "157c167fc178683bf4cd52f5e1c281416c2f7f5508e41a8669e9202921ba8650",
+      "id": "small",
+      "kind": "bearing",
+      "nominal": {
+        "bore_d_mm": 5.0,
+        "chamfer_mm": 0.15,
+        "outer_d_mm": 11.0,
+        "width_mm": 4.0
+      },
+      "offset_mm": 0.0,
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "points": [
+        {
+          "at_mm": [
+            0.0,
+            0.0
+          ],
+          "id": "c"
+        }
+      ],
+      "reverse": false,
+      "type": "standard_part"
+    }
+  ],
+  "part": "cover"
+}

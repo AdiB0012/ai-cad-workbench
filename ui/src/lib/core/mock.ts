@@ -112,7 +112,7 @@ function refusal(
 }
 
 /** The tools that add a feature the mocked core makes, as the menu's forms call them (F-120). */
-const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_shell', 'add_mirror', 'add_revolve'];
+const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve'];
 
 /** The tools the mocked core runs for a hand edit. */
 const EDITS = ['set_parameter', 'set_feature', 'set_target', 'set_alias', 'delete_feature', 'delete_part', ...ADDS];
@@ -610,8 +610,37 @@ export function mockProjects(): Record<string, MockProject> {
       base_t: { name: 'base_t', expression: '3 mm', value: '3.00 mm', error: null },
     },
   };
+  // A plate that carries a bearing, which stands in the part for reference (F-401).
+  const axle: MockProject = {
+    name: 'axle',
+    made_for,
+    parts: [
+      {
+        id: 'axle_plate',
+        made_for,
+        aliases: {},
+        features: [
+          feature('outline', 'sketch', {
+            on: { plane: 'XY' },
+            entities: [{ id: 'r', rect: { centre_mm: [0, 0], w_mm: 60, h_mm: 40 } }],
+          }, 'Footprint of the plate', 'user'),
+          feature('plate', 'extrude', { profile: 'outline', distance_mm: 8, operation: 'new' }, 'Plate that carries the axle'),
+          feature('wheel_bearing', 'standard_part', {
+            kind: 'bearing',
+            size: '608',
+            on: { face: 'plate.end' },
+            at: [{ id: 'c', at_mm: [0, 0] }],
+          }, 'The axle runs in a 608 bearing'),
+        ],
+      },
+    ],
+    parameters: [],
+    history: { undo: [], redo: [] },
+    before: {},
+  };
   return {
     '/projects/gearbox': gearbox,
+    '/projects/axle': axle,
     '/projects/crashed': {
       ...gearbox,
       name: 'crashed',

@@ -186,6 +186,11 @@ fn the_schema_and_the_rust_checks_agree() {
         "on": { "face": "rail.end" }, "at": [{ "id": "rear", "at_mm": [30, -34] }],
         "kind": "heat_insert", "size": "M3"
     });
+    let screw = json!({
+        "part": "chassis", "id": "screws", "intent": "The screws that hold the tray",
+        "on": { "face": "tray.end" }, "at": [{ "id": "rear", "at_mm": [30, -34] }],
+        "kind": "screw", "size": "M3", "length_mm": 8
+    });
     let with = |base: &Value, key: &str, value: Value| {
         let mut v = base.clone();
         v[key] = value;
@@ -318,6 +323,55 @@ fn the_schema_and_the_rust_checks_agree() {
         (
             "set_parameter@1",
             json!({"name": "Floor", "value": "3 mm"}),
+            false,
+        ),
+        // A standard part's kind decides its style and its length (F-401).
+        ("add_standard_part@1", screw.clone(), true),
+        (
+            "add_standard_part@1",
+            with(&screw, "style", json!("countersunk")),
+            true,
+        ),
+        (
+            "add_standard_part@1",
+            with(&screw, "style", json!("thin")),
+            false,
+        ),
+        ("add_standard_part@1", without(&screw, "length_mm"), false),
+        (
+            "add_standard_part@1",
+            with(&screw, "length_mm", json!(0)),
+            false,
+        ),
+        (
+            "add_standard_part@1",
+            with(&screw, "kind", json!("bearing")),
+            false,
+        ),
+        (
+            "add_standard_part@1",
+            with(&screw, "at", json!({ "hole": "servo_inserts" })),
+            true,
+        ),
+        (
+            "add_standard_part@1",
+            with(&screw, "at", json!({ "hole": "a", "sketch": "b" })),
+            false,
+        ),
+        ("add_standard_part@1", with(&screw, "at", json!({})), false),
+        (
+            "add_standard_part@1",
+            with(&screw, "on", json!({ "plane": "XY", "offset_mm": -2 })),
+            true,
+        ),
+        (
+            "add_standard_part@1",
+            with(&screw, "body", json!("main")),
+            false,
+        ),
+        (
+            "add_standard_part@1",
+            with(&screw, "size", json!("M3 x 8")),
             false,
         ),
         ("get_model_summary@1", json!({}), true),

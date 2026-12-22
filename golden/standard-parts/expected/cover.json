@@ -1,0 +1,331 @@
+{
+  "bodies": {
+    "main": {
+      "area_mm2": 5400.0,
+      "bbox_mm": {
+        "max": [
+          30.0,
+          20.0,
+          3.0
+        ],
+        "min": [
+          -30.0,
+          -20.0,
+          0.0
+        ],
+        "size": [
+          60.0,
+          40.0,
+          3.0
+        ]
+      },
+      "edges": 12,
+      "faces": 6,
+      "names": {
+        "cover.end": 1,
+        "cover.side[e_back]": 1,
+        "cover.side[e_front]": 1,
+        "cover.side[e_left]": 1,
+        "cover.side[e_right]": 1,
+        "cover.start": 1
+      },
+      "solids": 1,
+      "volume_mm3": 7200.0
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "outline"
+    },
+    {
+      "faces_made": [
+        "cover.end",
+        "cover.side[e_back]",
+        "cover.side[e_front]",
+        "cover.side[e_left]",
+        "cover.side[e_right]",
+        "cover.start"
+      ],
+      "id": "cover"
+    },
+    {
+      "faces_made": [
+        "flush[l].bottom",
+        "flush[l].head",
+        "flush[l].shank",
+        "flush[l].socket",
+        "flush[l].top"
+      ],
+      "id": "flush"
+    },
+    {
+      "faces_made": [
+        "mirrored[1]/flush[l].bottom",
+        "mirrored[1]/flush[l].head",
+        "mirrored[1]/flush[l].shank",
+        "mirrored[1]/flush[l].socket",
+        "mirrored[1]/flush[l].top"
+      ],
+      "id": "mirrored"
+    },
+    {
+      "faces_made": [],
+      "id": "points"
+    },
+    {
+      "faces_made": [
+        "buttons[p_left].bottom",
+        "buttons[p_left].head",
+        "buttons[p_left].shank",
+        "buttons[p_left].socket",
+        "buttons[p_left].top",
+        "buttons[p_left].under",
+        "buttons[p_right].bottom",
+        "buttons[p_right].head",
+        "buttons[p_right].shank",
+        "buttons[p_right].socket",
+        "buttons[p_right].top",
+        "buttons[p_right].under"
+      ],
+      "id": "buttons"
+    },
+    {
+      "faces_made": [
+        "locknut[p_left].bore",
+        "locknut[p_left].bottom",
+        "locknut[p_left].flats",
+        "locknut[p_left].top",
+        "locknut[p_right].bore",
+        "locknut[p_right].bottom",
+        "locknut[p_right].flats",
+        "locknut[p_right].top"
+      ],
+      "id": "locknut"
+    },
+    {
+      "faces_made": [
+        "small[c].bore",
+        "small[c].bottom",
+        "small[c].chamfer",
+        "small[c].outer",
+        "small[c].top"
+      ],
+      "id": "small"
+    }
+  ],
+  "part": "cover",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "flush",
+      "kind": "plane",
+      "reference": "cover.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "points",
+      "kind": "plane",
+      "reference": "cover.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "buttons",
+      "kind": "plane",
+      "reference": "cover.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "locknut",
+      "kind": "plane",
+      "reference": "cover.end"
+    }
+  ],
+  "standard_parts": {
+    "buttons": {
+      "area_mm2": 695.778814,
+      "bbox_mm": {
+        "max": [
+          24.75,
+          -5.25,
+          5.75
+        ],
+        "min": [
+          -24.75,
+          -14.75,
+          -7.0
+        ],
+        "size": [
+          49.5,
+          9.5,
+          12.75
+        ]
+      },
+      "edges": 48,
+      "faces": 24,
+      "names": {
+        "buttons[p_left].bottom": 1,
+        "buttons[p_left].head": 1,
+        "buttons[p_left].shank": 1,
+        "buttons[p_left].socket": 7,
+        "buttons[p_left].top": 1,
+        "buttons[p_left].under": 1,
+        "buttons[p_right].bottom": 1,
+        "buttons[p_right].head": 1,
+        "buttons[p_right].shank": 1,
+        "buttons[p_right].socket": 7,
+        "buttons[p_right].top": 1,
+        "buttons[p_right].under": 1
+      },
+      "solids": 2,
+      "volume_mm3": 628.822392
+    },
+    "flush": {
+      "area_mm2": 278.774502,
+      "bbox_mm": {
+        "max": [
+          -15.52,
+          14.48,
+          3.0
+        ],
+        "min": [
+          -24.48,
+          5.52,
+          -9.0
+        ],
+        "size": [
+          8.96,
+          8.96,
+          12.0
+        ]
+      },
+      "edges": 23,
+      "faces": 11,
+      "names": {
+        "flush[l].bottom": 1,
+        "flush[l].head": 1,
+        "flush[l].shank": 1,
+        "flush[l].socket": 7,
+        "flush[l].top": 1
+      },
+      "solids": 1,
+      "volume_mm3": 197.835724
+    },
+    "locknut": {
+      "area_mm2": 377.634878,
+      "bbox_mm": {
+        "max": [
+          24.618802,
+          -6.0,
+          0.0
+        ],
+        "min": [
+          -24.618802,
+          -14.0,
+          -2.7
+        ],
+        "size": [
+          49.237604,
+          8.0,
+          2.7
+        ]
+      },
+      "edges": 42,
+      "faces": 18,
+      "names": {
+        "locknut[p_left].bore": 1,
+        "locknut[p_left].bottom": 1,
+        "locknut[p_left].flats": 6,
+        "locknut[p_left].top": 1,
+        "locknut[p_right].bore": 1,
+        "locknut[p_right].bottom": 1,
+        "locknut[p_right].flats": 6,
+        "locknut[p_right].top": 1
+      },
+      "solids": 2,
+      "volume_mm3": 193.269627
+    },
+    "mirrored": {
+      "area_mm2": 278.774502,
+      "bbox_mm": {
+        "max": [
+          24.48,
+          14.48,
+          3.0
+        ],
+        "min": [
+          15.52,
+          5.52,
+          -9.0
+        ],
+        "size": [
+          8.96,
+          8.96,
+          12.0
+        ]
+      },
+      "edges": 23,
+      "faces": 11,
+      "names": {
+        "mirrored[1]/flush[l].bottom": 1,
+        "mirrored[1]/flush[l].head": 1,
+        "mirrored[1]/flush[l].shank": 1,
+        "mirrored[1]/flush[l].socket": 7,
+        "mirrored[1]/flush[l].top": 1
+      },
+      "solids": 1,
+      "volume_mm3": 197.835724
+    },
+    "small": {
+      "area_mm2": 343.024926,
+      "bbox_mm": {
+        "max": [
+          5.5,
+          5.5,
+          4.0
+        ],
+        "min": [
+          -5.5,
+          -5.5,
+          0.0
+        ],
+        "size": [
+          11.0,
+          11.0,
+          4.0
+        ]
+      },
+      "edges": 14,
+      "faces": 8,
+      "names": {
+        "small[c].bore": 1,
+        "small[c].bottom": 1,
+        "small[c].chamfer": 4,
+        "small[c].outer": 1,
+        "small[c].top": 1
+      },
+      "solids": 1,
+      "volume_mm3": 300.461921
+    }
+  }
+}

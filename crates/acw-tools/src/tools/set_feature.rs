@@ -92,7 +92,7 @@ impl Tool for SetFeature {
         ],
     };
     type Input = SetFeatureInput;
-    type Measure = FeatureMeasure;
+    type Measure = EditMeasure;
     // A null in `set` leaves the field out of the feature (Appendix A, 2.1).
     const NULL_ENTRIES: &'static [&'static str] = &["set"];
 
