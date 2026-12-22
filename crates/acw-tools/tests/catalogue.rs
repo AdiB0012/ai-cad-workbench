@@ -865,18 +865,16 @@ fn the_menu_gets_the_propose_and_read_tools_a_model_may_call() {
             "{id}"
         );
         assert_ne!(tool["risk"], "never_ai", "{id}");
-        // A model in the act phase or the clarify phase may call it.
-        assert!(
-            policy::offered(spec, &Context::agent(Phase::Act))
-                || policy::offered(spec, &Context::agent(Phase::Clarify)),
-            "{id}"
-        );
+        // A model may call it while it builds.
+        assert!(policy::offered(spec, &Context::agent(Phase::Act)), "{id}");
         assert!(!tool["input"].to_string().contains("$ref"), "{id}");
         assert_eq!(tool["input"]["type"], "object", "{id}");
     }
-    // No tool that only the user may call, and none that acts outside the
-    // model, such as export.
-    assert!(!ids.iter().any(|id| id.starts_with("export@")), "{ids:?}");
+    // No tool that only the user may call, none that acts outside the
+    // model, such as export, and none that only an AI turn can use.
+    for id in ["export@1", "ask_questions@1", "submit_plan@1"] {
+        assert!(!ids.contains(&id), "{id} in {ids:?}");
+    }
     assert_eq!(
         listed.iter().find(|t| t["id"] == "delete_part@1").unwrap()["risk"],
         "confirm"

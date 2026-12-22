@@ -1075,9 +1075,9 @@ pub async fn edit_preview<R: Runtime>(
 }
 
 /// The tools the right-click menu may offer, with their input schemas
-/// (F-120): the `propose` and `read` tools a model may call too. A tool
-/// version never changes, so the answer is the same for the whole run and
-/// the window asks once (AD-01). It needs no project.
+/// (F-120): the `propose` and `read` tools a model may call too while it
+/// builds. A tool version never changes, so the answer is the same for the
+/// whole run and the window asks once (AD-01). It needs no project.
 #[tauri::command]
 pub async fn tools_list() -> Vec<Value> {
     static TOOLS: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
