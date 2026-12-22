@@ -1,0 +1,497 @@
+{
+  "bodies": {
+    "main": {
+      "area_mm2": 11153.105219,
+      "bbox_mm": {
+        "max": [
+          30.0,
+          30.0,
+          12.0
+        ],
+        "min": [
+          -30.0,
+          -30.0,
+          0.0
+        ],
+        "size": [
+          60.0,
+          60.0,
+          12.0
+        ]
+      },
+      "edges": 36,
+      "faces": 17,
+      "names": {
+        "bolt[a].wall": 1,
+        "bolts[1]/bolt[a].wall": 1,
+        "bolts[2]/bolt[a].wall": 1,
+        "bolts[3]/bolt[a].wall": 1,
+        "bore[c].wall": 1,
+        "insert_hole[l].floor": 1,
+        "insert_hole[l].wall": 1,
+        "insert_hole[r].floor": 1,
+        "insert_hole[r].wall": 1,
+        "plate.end": 1,
+        "plate.side[e_back]": 1,
+        "plate.side[e_front]": 1,
+        "plate.side[e_left]": 1,
+        "plate.side[e_right]": 1,
+        "plate.start": 1,
+        "seat[c].floor": 1,
+        "seat[c].wall": 1
+      },
+      "solids": 1,
+      "volume_mm3": 39319.57544
+    }
+  },
+  "features": [
+    {
+      "faces_made": [],
+      "id": "outline"
+    },
+    {
+      "faces_made": [
+        "plate.end",
+        "plate.side[e_back]",
+        "plate.side[e_front]",
+        "plate.side[e_left]",
+        "plate.side[e_right]",
+        "plate.start"
+      ],
+      "id": "plate"
+    },
+    {
+      "faces_made": [
+        "seat[c].floor",
+        "seat[c].wall"
+      ],
+      "id": "seat"
+    },
+    {
+      "faces_made": [
+        "bore[c].wall"
+      ],
+      "id": "bore"
+    },
+    {
+      "faces_made": [
+        "bolt[a].wall"
+      ],
+      "id": "bolt"
+    },
+    {
+      "faces_made": [
+        "insert_hole[l].floor",
+        "insert_hole[l].wall",
+        "insert_hole[r].floor",
+        "insert_hole[r].wall"
+      ],
+      "id": "insert_hole"
+    },
+    {
+      "faces_made": [
+        "bearing[c].bore",
+        "bearing[c].bottom",
+        "bearing[c].chamfer",
+        "bearing[c].outer",
+        "bearing[c].top"
+      ],
+      "id": "bearing"
+    },
+    {
+      "faces_made": [
+        "shaft[c].bottom",
+        "shaft[c].outer",
+        "shaft[c].top"
+      ],
+      "id": "shaft"
+    },
+    {
+      "faces_made": [
+        "screw[a].bottom",
+        "screw[a].head",
+        "screw[a].shank",
+        "screw[a].socket",
+        "screw[a].top",
+        "screw[a].under"
+      ],
+      "id": "screw"
+    },
+    {
+      "faces_made": [
+        "nut[a].bore",
+        "nut[a].bottom",
+        "nut[a].flats",
+        "nut[a].top"
+      ],
+      "id": "nut"
+    },
+    {
+      "faces_made": [
+        "bolts[1]/bolt[a].wall",
+        "bolts[1]/nut[a].bore",
+        "bolts[1]/nut[a].bottom",
+        "bolts[1]/nut[a].flats",
+        "bolts[1]/nut[a].top",
+        "bolts[1]/screw[a].bottom",
+        "bolts[1]/screw[a].head",
+        "bolts[1]/screw[a].shank",
+        "bolts[1]/screw[a].socket",
+        "bolts[1]/screw[a].top",
+        "bolts[1]/screw[a].under",
+        "bolts[2]/bolt[a].wall",
+        "bolts[2]/nut[a].bore",
+        "bolts[2]/nut[a].bottom",
+        "bolts[2]/nut[a].flats",
+        "bolts[2]/nut[a].top",
+        "bolts[2]/screw[a].bottom",
+        "bolts[2]/screw[a].head",
+        "bolts[2]/screw[a].shank",
+        "bolts[2]/screw[a].socket",
+        "bolts[2]/screw[a].top",
+        "bolts[2]/screw[a].under",
+        "bolts[3]/bolt[a].wall",
+        "bolts[3]/nut[a].bore",
+        "bolts[3]/nut[a].bottom",
+        "bolts[3]/nut[a].flats",
+        "bolts[3]/nut[a].top",
+        "bolts[3]/screw[a].bottom",
+        "bolts[3]/screw[a].head",
+        "bolts[3]/screw[a].shank",
+        "bolts[3]/screw[a].socket",
+        "bolts[3]/screw[a].top",
+        "bolts[3]/screw[a].under"
+      ],
+      "id": "bolts"
+    },
+    {
+      "faces_made": [
+        "inserts[l].bore",
+        "inserts[l].bottom",
+        "inserts[l].outer",
+        "inserts[l].top",
+        "inserts[r].bore",
+        "inserts[r].bottom",
+        "inserts[r].outer",
+        "inserts[r].top"
+      ],
+      "id": "inserts"
+    }
+  ],
+  "part": "axle_plate",
+  "references": [
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "seat",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "bore",
+      "kind": "plane",
+      "reference": "seat[c].floor"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "bolt",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "insert_hole",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "bearing",
+      "kind": "plane",
+      "reference": "seat[c].floor"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "shaft",
+      "kind": "plane",
+      "reference": "bearing[c].top"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "screw",
+      "kind": "plane",
+      "reference": "plate.end"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "feature": "nut",
+      "kind": "plane",
+      "reference": "plate.start"
+    },
+    {
+      "faces": 1,
+      "facing": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "feature": "inserts",
+      "kind": "plane",
+      "reference": "plate.end"
+    }
+  ],
+  "standard_parts": {
+    "bearing": {
+      "area_mm2": 1286.343472,
+      "bbox_mm": {
+        "max": [
+          11.0,
+          11.0,
+          12.0
+        ],
+        "min": [
+          -11.0,
+          -11.0,
+          5.0
+        ],
+        "size": [
+          22.0,
+          22.0,
+          7.0
+        ]
+      },
+      "edges": 14,
+      "faces": 8,
+      "names": {
+        "bearing[c].bore": 1,
+        "bearing[c].bottom": 1,
+        "bearing[c].chamfer": 4,
+        "bearing[c].outer": 1,
+        "bearing[c].top": 1
+      },
+      "solids": 1,
+      "volume_mm3": 2300.5883
+    },
+    "bolts": {
+      "area_mm2": 1104.031871,
+      "bbox_mm": {
+        "max": [
+          2.75,
+          25.175426,
+          15.0
+        ],
+        "min": [
+          -25.175426,
+          -25.175426,
+          -4.0
+        ],
+        "size": [
+          27.925426,
+          50.350853,
+          19.0
+        ]
+      },
+      "edges": 135,
+      "faces": 63,
+      "names": {
+        "bolts[1]/nut[a].bore": 1,
+        "bolts[1]/nut[a].bottom": 1,
+        "bolts[1]/nut[a].flats": 6,
+        "bolts[1]/nut[a].top": 1,
+        "bolts[1]/screw[a].bottom": 1,
+        "bolts[1]/screw[a].head": 1,
+        "bolts[1]/screw[a].shank": 1,
+        "bolts[1]/screw[a].socket": 7,
+        "bolts[1]/screw[a].top": 1,
+        "bolts[1]/screw[a].under": 1,
+        "bolts[2]/nut[a].bore": 1,
+        "bolts[2]/nut[a].bottom": 1,
+        "bolts[2]/nut[a].flats": 6,
+        "bolts[2]/nut[a].top": 1,
+        "bolts[2]/screw[a].bottom": 1,
+        "bolts[2]/screw[a].head": 1,
+        "bolts[2]/screw[a].shank": 1,
+        "bolts[2]/screw[a].socket": 7,
+        "bolts[2]/screw[a].top": 1,
+        "bolts[2]/screw[a].under": 1,
+        "bolts[3]/nut[a].bore": 1,
+        "bolts[3]/nut[a].bottom": 1,
+        "bolts[3]/nut[a].flats": 6,
+        "bolts[3]/nut[a].top": 1,
+        "bolts[3]/screw[a].bottom": 1,
+        "bolts[3]/screw[a].head": 1,
+        "bolts[3]/screw[a].shank": 1,
+        "bolts[3]/screw[a].socket": 7,
+        "bolts[3]/screw[a].top": 1,
+        "bolts[3]/screw[a].under": 1
+      },
+      "solids": 6,
+      "volume_mm3": 669.733819
+    },
+    "inserts": {
+      "area_mm2": 310.389354,
+      "bbox_mm": {
+        "max": [
+          26.3,
+          26.3,
+          12.0
+        ],
+        "min": [
+          -26.3,
+          21.7,
+          6.3
+        ],
+        "size": [
+          52.6,
+          4.6,
+          5.7
+        ]
+      },
+      "edges": 12,
+      "faces": 8,
+      "names": {
+        "inserts[l].bore": 1,
+        "inserts[l].bottom": 1,
+        "inserts[l].outer": 1,
+        "inserts[l].top": 1,
+        "inserts[r].bore": 1,
+        "inserts[r].bottom": 1,
+        "inserts[r].outer": 1,
+        "inserts[r].top": 1
+      },
+      "solids": 2,
+      "volume_mm3": 108.875035
+    },
+    "nut": {
+      "area_mm2": 106.602978,
+      "bbox_mm": {
+        "max": [
+          25.175426,
+          2.75,
+          0.0
+        ],
+        "min": [
+          18.824574,
+          -2.75,
+          -2.4
+        ],
+        "size": [
+          6.350853,
+          5.5,
+          2.4
+        ]
+      },
+      "edges": 21,
+      "faces": 9,
+      "names": {
+        "nut[a].bore": 1,
+        "nut[a].bottom": 1,
+        "nut[a].flats": 6,
+        "nut[a].top": 1
+      },
+      "solids": 1,
+      "volume_mm3": 45.908844
+    },
+    "screw": {
+      "area_mm2": 261.407645,
+      "bbox_mm": {
+        "max": [
+          24.75,
+          2.75,
+          15.0
+        ],
+        "min": [
+          19.25,
+          -2.75,
+          -4.0
+        ],
+        "size": [
+          5.5,
+          5.5,
+          19.0
+        ]
+      },
+      "edges": 24,
+      "faces": 12,
+      "names": {
+        "screw[a].bottom": 1,
+        "screw[a].head": 1,
+        "screw[a].shank": 1,
+        "screw[a].socket": 7,
+        "screw[a].top": 1,
+        "screw[a].under": 1
+      },
+      "solids": 1,
+      "volume_mm3": 177.335762
+    },
+    "shaft": {
+      "area_mm2": 854.513202,
+      "bbox_mm": {
+        "max": [
+          4.0,
+          4.0,
+          16.0
+        ],
+        "min": [
+          -4.0,
+          -4.0,
+          -14.0
+        ],
+        "size": [
+          8.0,
+          8.0,
+          30.0
+        ]
+      },
+      "edges": 3,
+      "faces": 3,
+      "names": {
+        "shaft[c].bottom": 1,
+        "shaft[c].outer": 1,
+        "shaft[c].top": 1
+      },
+      "solids": 1,
+      "volume_mm3": 1507.964474
+    }
+  }
+}

@@ -63,7 +63,7 @@ from OCP.GeomAbs import (
     GeomAbs_SurfaceOfRevolution,
     GeomAbs_Torus,
 )
-from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.Standard import Standard_Failure
@@ -104,10 +104,11 @@ from acw_geometry.sketch import (
     path_wire,
     profile,
 )
+from acw_geometry.standard import generate
 
 # Feature types this worker build replays (F-101).
 SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell",
-             "boolean", "pattern", "mirror", "hole")
+             "boolean", "pattern", "mirror", "hole", "standard_part")
 
 
 @dataclass
@@ -132,8 +133,9 @@ class Anchor:
 
 @dataclass
 class Copyable:
-    """What a feature added to or cut from its body, as the feature made it,
-    with the names it gave. A pattern or a mirror moves a copy of it."""
+    """What a feature added to or cut from its body, or the standard parts
+    it placed (operation `reference`), as the feature made it, with the
+    names it gave. A pattern or a mirror moves a copy of it."""
 
     feature: str
     shape: TopoDS_Shape
@@ -147,6 +149,13 @@ class Replay:
     """What the features built so far."""
 
     bodies: dict[str, Body] = field(default_factory=dict)
+    # The standard parts each feature placed, a pattern's copies under the
+    # pattern. They are references: no feature changes them, and nothing
+    # that measures, checks or exports the part's bodies meets them (F-401).
+    standard: dict[str, Body] = field(default_factory=dict)
+    # Where each hole feature drilled: every point's id and centre, and the
+    # outward normal of the face, for the parts that stand in its holes.
+    holes: dict[str, tuple[list[tuple[str, gp_Pnt]], gp_Dir]] = field(default_factory=dict)
     sketches: dict[str, tuple[Sketch, dict[str, Any]]] = field(default_factory=dict)
     made: dict[str, list[str]] = field(default_factory=dict)
     # What each feature added or cut, in order, for patterns and mirrors.
@@ -161,12 +170,19 @@ class Replay:
             raise RebuildError("INVALID_INPUT", feature, f"body {name!r} does not exist yet")
         return found
 
+    def solids(self) -> list[Body]:
+        """The part's bodies, then its standard parts, each in the order of
+        their names."""
+        return [*(body for _, body in sorted(self.bodies.items())),
+                *(body for _, body in sorted(self.standard.items()))]
+
     def faces(self, name: str, expect: Expect, feature: str) -> list[TopoDS_Face]:
-        """The faces named `name` in whichever body carries it.
+        """The faces named `name` in whichever body or standard part
+        carries it.
 
         A feature works on one body, so a name lives in one body at a time.
         """
-        for body in self.bodies.values():
+        for body in self.solids():
             if name in body.names.faces:
                 return self.named(body, name, expect, feature)
         for body in self.bodies.values():
@@ -341,8 +357,13 @@ def do_sketch(replay: Replay, f: dict[str, Any]) -> None:
             raise RebuildError("INVALID_INPUT", fid, f"unknown base plane {on['plane']!r}")
         frame = base_frame(on["plane"], on.get("offset_mm", 0.0))
     else:
-        body = replay.body(f.get("body", "main"), fid)
-        faces = replay.named(body, on["face"], _expect(on, fid), fid)
+        if any(on["face"] in held.names.faces for held in replay.standard.values()):
+            # Only the plane of a standard part's face counts: it lies in no
+            # body, so it cannot lie in another body than the sketch's.
+            faces = replay.faces(on["face"], _expect(on, fid), fid)
+        else:
+            body = replay.body(f.get("body", "main"), fid)
+            faces = replay.named(body, on["face"], _expect(on, fid), fid)
         frame = planar_frame(faces, fid, on["face"])
     replay.sketches[fid] = (build_sketch(f, frame), f)
 
@@ -931,6 +952,36 @@ def _at(point: gp_Pnt) -> str:
     return f"({point.X():.6g}, {point.Y():.6g}, {point.Z():.6g}) mm"
 
 
+def _points(replay: Replay, f: dict[str, Any], frame: Frame,
+            reference: str | None) -> list[tuple[str, gp_Pnt]]:
+    """The points a feature is placed at, with their ids: its own, in
+    `frame`, or a sketch's, which must lie on the frame's plane. `reference`
+    is the face the plane comes from, if it is a face's."""
+    fid = f["id"]
+    if "points" in f:
+        points = [(p["id"], frame.point(p["at_mm"])) for p in f["points"]]
+    elif "sketch" in f:
+        sketch, sketch_feature = replay.sketch(f["sketch"], fid)
+        points = [(e["id"], sketch.points[e["id"]]) for e in sketch_feature["entities"]
+                  if "point" in e]
+        origin = gp_Pnt(*frame.origin)
+        normal = gp_Vec(*frame.normal)
+        plane = "plane" if reference is None else "face's plane"
+        for pid, point in points:
+            off = abs(gp_Vec(origin, point).Dot(normal))
+            if off > PLACE_MM:
+                raise RebuildError(
+                    "INVALID_INPUT", fid,
+                    f"point {pid!r} of sketch {f['sketch']!r} lies {off:.6g} mm off the "
+                    f"{plane}", reference=reference)
+    else:
+        raise RebuildError("INVALID_INPUT", fid,
+                           "the feature is placed at points or a sketch's points")
+    if not points:
+        raise RebuildError("INVALID_INPUT", fid, "the feature has no points")
+    return points
+
+
 def do_hole(replay: Replay, f: dict[str, Any]) -> None:
     """Plain holes, one at each point, drilled into a planar face.
 
@@ -951,26 +1002,7 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
     radius = f["diameter_mm"] / 2
     if radius <= 0:
         raise RebuildError("INVALID_INPUT", fid, "the diameter must be above zero")
-    points: list[tuple[str, gp_Pnt]]
-    if "points" in f:
-        points = [(p["id"], frame.point(p["at_mm"])) for p in f["points"]]
-    elif "sketch" in f:
-        sketch, sketch_feature = replay.sketch(f["sketch"], fid)
-        points = [(e["id"], sketch.points[e["id"]]) for e in sketch_feature["entities"]
-                  if "point" in e]
-        origin = gp_Pnt(*frame.origin)
-        normal = gp_Vec(*frame.normal)
-        for pid, point in points:
-            off = abs(gp_Vec(origin, point).Dot(normal))
-            if off > PLACE_MM:
-                raise RebuildError(
-                    "INVALID_INPUT", fid,
-                    f"point {pid!r} of sketch {f['sketch']!r} lies {off:.6g} mm off the "
-                    "face's plane", reference=on["face"])
-    else:
-        raise RebuildError("INVALID_INPUT", fid, "a hole is placed at points or a sketch's points")
-    if not points:
-        raise RebuildError("INVALID_INPUT", fid, "the hole has no points")
+    points = _points(replay, f, frame, on["face"])
     if f.get("through", False):
         box = Bnd_Box()
         BRepBndLib.Add_s(body.shape, box)
@@ -1004,6 +1036,87 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
         anchors.append(Anchor(f"{fid}[{pid}]", point, outward, floor))
     combine(replay, fid, body_name, "cut", _compound(tools), names, anchors=anchors)
     _floors_kept(replay.body(body_name, fid), anchors, fid)
+    replay.holes[fid] = (points, outward)
+
+
+# How far a hole may lean from the normal of the plane a standard part
+# stands on (rad).
+SQUARE_RAD = 1e-9
+
+
+def _hole_centres(replay: Replay, hole: str, frame: Frame, fid: str,
+                  reference: str | None) -> list[tuple[str, gp_Pnt]]:
+    """The centres of an earlier feature's holes, moved along the holes onto
+    the plane of `frame`, under the ids of the hole's points."""
+    if hole not in replay.holes:
+        raise RebuildError("INVALID_INPUT", fid, f"no earlier hole feature {hole!r}")
+    points, along = replay.holes[hole]
+    normal = gp_Dir(*frame.normal)
+    if not along.IsParallel(normal, SQUARE_RAD):
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"the holes of {hole!r} do not run square to the plane the part "
+                           "stands on", reference=reference)
+    origin = gp_Pnt(*frame.origin)
+    moved = []
+    for pid, point in points:
+        off = gp_Vec(origin, point).Dot(gp_Vec(normal))
+        moved.append((pid, point.Translated(gp_Vec(normal).Multiplied(-off))))
+    return moved
+
+
+def _stand(replay: Replay, fid: str, solids: list[TopoDS_Shape], names: Names) -> None:
+    """Add standard parts to the ones `fid` placed. A pattern or a mirror
+    can copy them, as it copies what a feature adds or cuts."""
+    shape = _compound(solids)
+    _check(shape, fid)
+    names.bind(shape)
+    replay.copies.setdefault(fid, []).append(Copyable(
+        fid, shape, {name: list(faces) for name, faces in names.faces.items()}, "reference", []))
+    held = replay.standard.get(fid)
+    if held is None:
+        replay.standard[fid] = Body(shape, names)
+        return
+    held.shape = _compound([*subshapes(held.shape, TopAbs_SOLID),
+                            *subshapes(shape, TopAbs_SOLID)])
+    held.names.absorb(names)
+
+
+def do_standard_part(replay: Replay, f: dict[str, Any]) -> None:
+    """Standard parts, one at each point, as references beside the bodies.
+
+    A part stands on a base plane or a planar face, at points in its frame
+    (Appendix B, 4.2), at a sketch's points or at the centres of earlier
+    holes. `offset_mm` moves it along the outward normal and `reverse` turns
+    it round the frame's first axis. How each kind seats is in
+    `acw_geometry.standard`. A face is named `f[<id>].<role>`.
+    """
+    fid = f["id"]
+    on = f["on"]
+    reference = on.get("face")
+    if reference is None:
+        if on["plane"] not in ("XY", "XZ", "YZ"):
+            raise RebuildError("INVALID_INPUT", fid, f"unknown base plane {on['plane']!r}")
+        frame = base_frame(on["plane"], on.get("offset_mm", 0.0))
+    else:
+        frame = planar_frame(replay.faces(reference, _expect(on, fid), fid), fid, reference)
+    if "hole" in f:
+        points = _hole_centres(replay, f["hole"], frame, fid, reference)
+    else:
+        points = _points(replay, f, frame, reference)
+    normal = gp_Dir(*frame.normal)
+    out = normal.Reversed() if f.get("reverse", False) else normal
+    lift = gp_Vec(normal).Multiplied(f.get("offset_mm", 0.0))
+    part = generate(f)
+    names = Names()
+    solids = []
+    for pid, point in points:
+        trsf = gp_Trsf()
+        trsf.SetDisplacement(gp_Ax3(), gp_Ax3(point.Translated(lift), out, gp_Dir(*frame.x)))
+        mover = BRepBuilderAPI_Transform(part.shape, trsf, True)
+        solids.append(mover.Shape())
+        for role, faces in part.roles.faces.items():
+            names.add(f"{fid}[{pid}].{role}", [mover.ModifiedShape(face) for face in faces])
+    _stand(replay, fid, solids, names)
 
 
 def _floors_kept(body: Body, anchors: Sequence[Anchor], fid: str) -> None:
@@ -1031,12 +1144,16 @@ def _copied(replay: Replay, features: list[str], fid: str) -> list[Copyable]:
 
 def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
            trsf: gp_Trsf, prefix: str) -> None:
-    """Add or cut a moved copy of each item, named `<prefix>/<name>`."""
+    """Add or cut a moved copy of each item, named `<prefix>/<name>`. A copy
+    of a standard part stands beside the bodies as its original does."""
     for item in items:
         mover = BRepBuilderAPI_Transform(item.shape, trsf, True)
         names = Names()
         for name, faces in item.names.items():
             names.add(f"{prefix}/{name}", [mover.ModifiedShape(face) for face in faces])
+        if item.operation == "reference":
+            _stand(replay, fid, [mover.Shape()], names)
+            continue
         anchors = [Anchor(f"{prefix}/{a.label}", a.point.Transformed(trsf),
                           a.normal.Transformed(trsf),
                           None if a.floor is None else f"{prefix}/{a.floor}")
@@ -1133,6 +1250,7 @@ HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "pattern": do_pattern,
     "mirror": do_mirror,
     "hole": do_hole,
+    "standard_part": do_standard_part,
 }
 
 
@@ -1167,7 +1285,7 @@ def measure(shape: TopoDS_Shape) -> dict[str, Any]:
 def _made_by(fid: str, replay: Replay) -> list[str]:
     prefixes = (f"{fid}.", f"{fid}[")
     return sorted({
-        name for body in replay.bodies.values() for name in body.names.faces
+        name for body in replay.solids() for name in body.names.faces
         if name.startswith(prefixes)
     })
 
@@ -1226,13 +1344,24 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
     `mesh_dir`, each body's display mesh is written there and the body gains
     its handle and the names of its faces in the mesh's order. A mesh is a
     view, so one that cannot be made or written leaves `mesh_error` in its
-    place and the rebuild still counts (AD-17)."""
+    place and the rebuild still counts (AD-17).
+
+    Standard parts are no bodies of the part: `standard_parts` describes
+    them the same way, under the feature that placed them, when there are
+    any (F-401)."""
     folder = mesh_folder(params["mesh_dir"]) if params.get("mesh_dir") is not None else None
     state, features = replay(params)
-    bodies = {}
-    for name, body in sorted(state.bodies.items()):
-        bodies[name] = {**measure(body.shape), "names": body.names.counts()}
-        if folder is not None:
-            bodies[name].update(_mesh(body, folder))
-    return {"part": params["part"], "bodies": bodies, "features": features,
-            "references": list(state.references.values())}
+
+    def described(solids: dict[str, Body]) -> dict[str, Any]:
+        out = {}
+        for name, body in sorted(solids.items()):
+            out[name] = {**measure(body.shape), "names": body.names.counts()}
+            if folder is not None:
+                out[name].update(_mesh(body, folder))
+        return out
+
+    result = {"part": params["part"], "bodies": described(state.bodies), "features": features,
+              "references": list(state.references.values())}
+    if state.standard:
+        result["standard_parts"] = described(state.standard)
+    return result

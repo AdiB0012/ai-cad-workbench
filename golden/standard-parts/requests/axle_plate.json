@@ -1,0 +1,290 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from_mm": [
+              -30.0,
+              -30.0
+            ],
+            "to_mm": [
+              30.0,
+              -30.0
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from_mm": [
+              30.0,
+              -30.0
+            ],
+            "to_mm": [
+              30.0,
+              30.0
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from_mm": [
+              30.0,
+              30.0
+            ],
+            "to_mm": [
+              -30.0,
+              30.0
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from_mm": [
+              -30.0,
+              30.0
+            ],
+            "to_mm": [
+              -30.0,
+              -30.0
+            ]
+          }
+        }
+      ],
+      "hash": "1c2a99b23640b0a084f57a42d63b56aaeee921609db145e1237263e6eb926d43",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 12.0,
+      "hash": "13f76e772fd580de6923c3b623cbd13aa0ad6e8cef9aa216f55605d63558e60c",
+      "id": "plate",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "depth_mm": 7.0,
+      "diameter_mm": 22.1,
+      "hash": "ab4e116e3d53a773cd3dfc87e8bf94290bcbcd25f096cf82b3e40906d8e2ad1e",
+      "id": "seat",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "points": [
+        {
+          "at_mm": [
+            0.0,
+            0.0
+          ],
+          "id": "c"
+        }
+      ],
+      "through": false,
+      "type": "hole"
+    },
+    {
+      "body": "main",
+      "diameter_mm": 12.0,
+      "hash": "32f877429b56fbea0ea1c587eddeda178b40234958188977227268498fc8f21e",
+      "id": "bore",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "seat[c].floor"
+      },
+      "points": [
+        {
+          "at_mm": [
+            0.0,
+            0.0
+          ],
+          "id": "c"
+        }
+      ],
+      "through": true,
+      "type": "hole"
+    },
+    {
+      "body": "main",
+      "diameter_mm": 3.4,
+      "hash": "cef4864fcbaef795b0237676199bfc4052b8a0585f79056440a94c9b15cc61e8",
+      "id": "bolt",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "points": [
+        {
+          "at_mm": [
+            22.0,
+            0.0
+          ],
+          "id": "a"
+        }
+      ],
+      "through": true,
+      "type": "hole"
+    },
+    {
+      "body": "main",
+      "depth_mm": 7.0,
+      "diameter_mm": 4.2,
+      "hash": "954b6b61044b9bac91882f74ace9471694fdd783c1c0f097cfff0d4e9974758c",
+      "id": "insert_hole",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "points": [
+        {
+          "at_mm": [
+            -24.0,
+            24.0
+          ],
+          "id": "l"
+        },
+        {
+          "at_mm": [
+            24.0,
+            24.0
+          ],
+          "id": "r"
+        }
+      ],
+      "through": false,
+      "type": "hole"
+    },
+    {
+      "hash": "37030f418c559bb311b3f877d0c4ede4b196ff9ff7938f4c480fc4593cfe2aab",
+      "hole": "seat",
+      "id": "bearing",
+      "kind": "bearing",
+      "nominal": {
+        "bore_d_mm": 8.0,
+        "chamfer_mm": 0.3,
+        "outer_d_mm": 22.0,
+        "width_mm": 7.0
+      },
+      "offset_mm": 0.0,
+      "on": {
+        "expect": "one",
+        "face": "seat[c].floor"
+      },
+      "reverse": false,
+      "type": "standard_part"
+    },
+    {
+      "hash": "4704ba8329e3e1742fc8a3feb90dad1d2a8dd18bf8f3097f56a59c5859c22f91",
+      "hole": "seat",
+      "id": "shaft",
+      "kind": "shaft",
+      "nominal": {
+        "d_mm": 8.0,
+        "length_mm": 30.0
+      },
+      "offset_mm": 4.0,
+      "on": {
+        "expect": "one",
+        "face": "bearing[c].top"
+      },
+      "reverse": false,
+      "type": "standard_part"
+    },
+    {
+      "hash": "a5a112f95614de5affdd07fe9221f4a6402923a0adb9ce471afc0ef01ecf8cf2",
+      "hole": "bolt",
+      "id": "screw",
+      "kind": "screw",
+      "nominal": {
+        "d_mm": 3.0,
+        "head_d_mm": 5.5,
+        "head_h_mm": 3.0,
+        "hex_depth_mm": 1.3,
+        "hex_mm": 2.5,
+        "length_mm": 16.0
+      },
+      "offset_mm": 0.0,
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "reverse": false,
+      "style": "socket_head",
+      "type": "standard_part"
+    },
+    {
+      "hash": "46fc524188a37a22a72d8521504f560ca96fc83f9005f3cb80b3e7fa1b393465",
+      "hole": "bolt",
+      "id": "nut",
+      "kind": "nut",
+      "nominal": {
+        "d_mm": 3.0,
+        "flats_mm": 5.5,
+        "height_mm": 2.4
+      },
+      "offset_mm": 0.0,
+      "on": {
+        "expect": "one",
+        "face": "plate.start"
+      },
+      "reverse": false,
+      "type": "standard_part"
+    },
+    {
+      "body": "main",
+      "features": [
+        "bolt",
+        "screw",
+        "nut"
+      ],
+      "hash": "71ed82406d693df731743990a5420a1b5339f468d76f159f9907ea5d8884bd91",
+      "id": "bolts",
+      "polar": {
+        "angle_deg": 360.0,
+        "axis": {
+          "axis": "Z",
+          "reverse": false
+        },
+        "count": 4,
+        "step_deg": 90.0
+      },
+      "type": "pattern"
+    },
+    {
+      "hash": "6471821d5872aa5fce1ccc0c3822777668ee107fd6d6d2649be05120c84ff198",
+      "hole": "insert_hole",
+      "id": "inserts",
+      "kind": "heat_insert",
+      "nominal": {
+        "d_mm": 3.0,
+        "length_mm": 5.7,
+        "outer_d_mm": 4.6
+      },
+      "offset_mm": 0.0,
+      "on": {
+        "expect": "one",
+        "face": "plate.end"
+      },
+      "reverse": false,
+      "type": "standard_part"
+    }
+  ],
+  "part": "axle_plate"
+}

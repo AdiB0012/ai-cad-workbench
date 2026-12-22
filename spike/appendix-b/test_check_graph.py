@@ -190,6 +190,92 @@ def test_a_hole_placed_at_a_sketch_needs_an_earlier_sketch_with_points(
     assert any(expected in e for e in check(g).errors)
 
 
+def screws(**patch: Any) -> dict[str, Any]:
+    """M3 screws in the sample's heat inserts, changed by ``patch``."""
+    base = {
+        "at": {"hole": "servo_inserts"},
+        "id": "screws",
+        "intent": "i-0014",
+        "kind": "screw",
+        "length": "8 mm",
+        "on": {"face": "rail.end"},
+        "size": "M3",
+        "type": "standard_part",
+    }
+    return {k: v for k, v in {**base, **patch}.items() if v is not None}
+
+
+def with_screws(**patch: Any) -> dict[str, Any]:
+    g = copy.deepcopy(SAMPLE)
+    g["features"].append(screws(**patch))
+    return g
+
+
+def test_a_standard_part_stands_at_a_holes_points() -> None:
+    g = with_screws()
+    g["aliases"]["screw_head"] = "screws[front].head"
+    assert check(g).errors == []
+    for name, expected in [
+        ("screws[middle].head", "has no point 'middle'"),
+        ("screws[front].bore", "makes no face 'bore'"),
+        ("screws.head", "has no point None"),
+    ]:
+        g["aliases"]["screw_head"] = name
+        assert any(expected in e for e in check(g).errors), name
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"body": "main"},
+        {"length": None},
+        {"style": "thin"},
+        {"kind": "bearing", "size": "608"},
+        {"kind": "nut", "length": None, "style": "countersunk"},
+        {"at": {"hole": "servo_inserts", "sketch": "outline"}},
+        {"size": 3},
+    ],
+)
+def test_the_schema_refuses_a_standard_part_that_breaks_its_kinds_rules(
+    patch: dict[str, Any],
+) -> None:
+    errors = check(with_screws(**patch)).errors
+    assert errors and all(e.startswith("schema:") for e in errors)
+
+
+@pytest.mark.parametrize(
+    ("at", "expected"),
+    [
+        ({"hole": "floor"}, "is a extrude"),
+        ({"hole": "no_such_hole"}, "is no feature"),
+        ({"sketch": "outline"}, "has no point entities"),
+    ],
+)
+def test_a_standard_part_needs_an_earlier_hole_or_points(at: dict[str, str], expected: str) -> None:
+    assert any(expected in e for e in check(with_screws(at=at)).errors)
+
+
+def test_a_standard_parts_face_gives_a_plane_and_nothing_else() -> None:
+    g = with_screws()
+    row = {"direction": {"axis": "X"}, "count": 2, "spacing": "5 mm"}
+    g["features"] += [
+        {"features": ["screws"], "id": "row", "intent": "i-0015", "linear": row, "type": "pattern"},
+        screws(id="nuts", kind="nut", length=None, on={"face": "row[1]/screws[front].top"}),
+    ]
+    assert check(g).errors == []
+    hole = {
+        "at": [{"at": ["0 mm", "0 mm"], "id": "a"}],
+        "diameter": "1 mm",
+        "id": "drilled",
+        "intent": "i-0016",
+        "kind": "plain",
+        "on": {"face": "row[1]/screws[front].top"},
+        "type": "hole",
+    }
+    g["features"].append(hole)
+    assert any("is a standard part's face" in e for e in check(g).errors)
+
+
 def test_a_hole_at_a_sketch_is_named_after_its_points() -> None:
     g = copy.deepcopy(SAMPLE)
     g["aliases"]["strap"] = "strap_holes[p_left].wall"

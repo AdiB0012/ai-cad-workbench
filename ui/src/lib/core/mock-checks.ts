@@ -45,7 +45,8 @@ export function mockChecks(meshes: PartMesh[], parts: PartView[], found: Map<str
         error: { code: 'not_built', detail: mesh.error ?? '' },
       };
     }
-    if (mesh.bodies.length === 0) {
+    // Standard parts are references, no body of the part (F-401): checks leave them out.
+    if (!mesh.bodies.some((b) => !b.standard_part)) {
       return {
         part: mesh.part,
         state: 'checked',

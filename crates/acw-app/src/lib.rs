@@ -13,6 +13,7 @@ pub mod commands;
 pub mod costs;
 pub mod coupon;
 mod error;
+pub mod fixes;
 pub mod geometry;
 pub mod keys;
 pub mod materials;
@@ -157,6 +158,11 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::chat_approve,
             commands::chat_accept,
             commands::chat_reject,
+            commands::fix_search,
+            commands::fix_preview,
+            commands::fix_back,
+            commands::fix_accept,
+            commands::fix_dismiss,
             commands::chat_stop,
             commands::chat_confirm,
             commands::limits_set,

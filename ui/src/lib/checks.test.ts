@@ -25,8 +25,8 @@ const MESHES: PartMesh[] = [
     state: 'ready',
     error: null,
     bodies: [
-      { body: 'main', handle: 'a', triangles: 12, faces: [['base.start'], ['base.end', 'lip.end'], ['lip.side[e1]']], edges: [] },
-      { body: 'pin', handle: 'b', triangles: 12, faces: [['pin.side']], edges: [] },
+      { body: 'main', standard_part: false, handle: 'a', triangles: 12, faces: [['base.start'], ['base.end', 'lip.end'], ['lip.side[e1]']], edges: [] },
+      { body: 'pin', standard_part: false, handle: 'b', triangles: 12, faces: [['pin.side']], edges: [] },
     ],
   },
 ];
@@ -37,7 +37,7 @@ const LEDGE: PartMesh[] = [
     part: 'ledge',
     state: 'ready',
     error: null,
-    bodies: [{ body: 'main', handle: 'l', triangles: 12, faces: [['slab.start'], ['slab.start'], ['slab.end']], edges: [] }],
+    bodies: [{ body: 'main', standard_part: false, handle: 'l', triangles: 12, faces: [['slab.start'], ['slab.start'], ['slab.end']], edges: [] }],
   },
 ];
 
@@ -148,7 +148,13 @@ describe('a finding finds its faces in the meshes', () => {
 describe("the mocked core's checks", () => {
   it('passes a box, and says why a failed, empty or unaimed part has no results', () => {
     const failed: PartMesh = { part: 'lid', state: 'failed', bodies: [], error: 'base: distance_mm must be more than 0 mm' };
-    const empty: PartMesh = { part: 'sketch_only', state: 'ready', bodies: [], error: null };
+    // A part of standard parts only has no body to check (F-401).
+    const empty: PartMesh = {
+      part: 'sketch_only',
+      state: 'ready',
+      bodies: [{ body: 'screws', standard_part: true, handle: 's', triangles: 12, faces: [['screws[a].head']], edges: [] }],
+      error: null,
+    };
     const loose: PartMesh = { ...MESHES[0]!, part: 'loose' };
     const parts: PartView[] = ['bracket', 'lid', 'sketch_only', 'loose'].map((id) => ({
       id,

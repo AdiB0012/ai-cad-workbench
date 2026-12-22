@@ -11,6 +11,7 @@ This test rebuilds each request and compares the result with
 - solids, faces and edges exactly;
 - every face name and its number of pieces exactly, and the names each
   feature made;
+- the same of the standard parts, which stand beside the bodies (F-401);
 - the reference report: each reference in the order the rebuild met it,
   with its number of faces and their kind exactly, and the way a planar
   one faces within 1e-9.
@@ -71,6 +72,22 @@ def assert_same_references(got: list[dict[str, Any]], want: list[dict[str, Any]]
             assert g["facing"] == pytest.approx(w["facing"], abs=1e-9), g
 
 
+def assert_same_shapes(got: dict[str, Any], want: dict[str, Any], where: str) -> None:
+    assert sorted(got) == sorted(want), where
+    for name, w in want.items():
+        g = got[name]
+        for key in ("solids", "faces", "edges", "names"):
+            assert g[key] == w[key], f"{where} {name}: {key}"
+        for key in ("volume_mm3", "area_mm2"):
+            assert g[key] == pytest.approx(w[key], rel=TOLERANCE), f"{where} {name}: {key}"
+        assert g["bbox_mm"]["size"] == pytest.approx(w["bbox_mm"]["size"], rel=TOLERANCE), \
+            f"{where} {name}: size"
+        reach = TOLERANCE * max(w["bbox_mm"]["size"])
+        for corner in ("min", "max"):
+            assert g["bbox_mm"][corner] == pytest.approx(w["bbox_mm"][corner], abs=reach), \
+                f"{where} {name}: box {corner}"
+
+
 @pytest.mark.parametrize("request_path", REQUESTS,
                          ids=[f"{p.parent.parent.name}/{p.stem}" for p in REQUESTS])
 def test_a_golden_part_rebuilds_to_its_recorded_solid(request_path: Path) -> None:
@@ -86,17 +103,8 @@ def test_a_golden_part_rebuilds_to_its_recorded_solid(request_path: Path) -> Non
     assert result["part"] == expected["part"]
     assert result["features"] == expected["features"]
     assert_same_references(result["references"], expected["references"])
-    assert sorted(result["bodies"]) == sorted(expected["bodies"])
-    for name, want in expected["bodies"].items():
-        got = result["bodies"][name]
-        where = f"{request_path.parent.parent.name}/{params['part']}, body {name}"
-        for key in ("solids", "faces", "edges", "names"):
-            assert got[key] == want[key], f"{where}: {key}"
-        for key in ("volume_mm3", "area_mm2"):
-            assert got[key] == pytest.approx(want[key], rel=TOLERANCE), f"{where}: {key}"
-        assert got["bbox_mm"]["size"] == pytest.approx(want["bbox_mm"]["size"], rel=TOLERANCE), \
-            f"{where}: size"
-        reach = TOLERANCE * max(want["bbox_mm"]["size"])
-        for corner in ("min", "max"):
-            assert got["bbox_mm"][corner] == pytest.approx(want["bbox_mm"][corner], abs=reach), \
-                f"{where}: box {corner}"
+    # Standard parts (F-401) are listed apart from the bodies, when there are any.
+    assert ("standard_parts" in result) == ("standard_parts" in expected)
+    for group in ("bodies", "standard_parts"):
+        assert_same_shapes(result.get(group, {}), expected.get(group, {}),
+                           f"{request_path.parent.parent.name}/{params['part']}, {group}")

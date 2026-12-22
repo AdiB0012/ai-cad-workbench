@@ -1,0 +1,14 @@
+schema_version = 1
+
+[parameters]
+bolt_d = "3.4 mm"
+bolt_r = "22 mm"
+bolts_n = "4"
+bore_d = "12 mm"
+cover_t = "3 mm"
+insert_d = "4.2 mm"
+plate_t = "12 mm"
+plate_w = "60 mm"
+seat_d = "22.1 mm"
+seat_depth = "7 mm"
+shaft_l = "30 mm"

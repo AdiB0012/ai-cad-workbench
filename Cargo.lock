@@ -50,6 +50,7 @@ dependencies = [
 name = "acw-core"
 version = "0.1.0"
 dependencies = [
+ "acw-rules",
  "serde",
  "serde_json",
  "sha2",
