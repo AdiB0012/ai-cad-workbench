@@ -134,6 +134,7 @@ pub fn delete_feature(
             part: part.to_string(),
             feature: id.to_string(),
             whole_part: true,
+            faces_only: false,
         }),
         ..Outcome::default()
     })
@@ -210,10 +211,14 @@ fn refers_to(value: &Value, alias: &str) -> bool {
     }
 }
 
-/// Every body a feature works on, makes or uses up as a tool.
+/// Every body a feature works on, makes or uses up as a tool. A standard
+/// part works on none (F-401).
 fn used_bodies(features: &[Value]) -> Vec<String> {
     let mut used: Vec<String> = Vec::new();
     for feature in features {
+        if feature.get("type").and_then(Value::as_str) == Some("standard_part") {
+            continue;
+        }
         let body = feature.get("body").and_then(Value::as_str).unwrap_or(MAIN);
         let tool = feature.get("tool").and_then(Value::as_str);
         for b in std::iter::once(body).chain(tool) {

@@ -16,6 +16,7 @@ pub mod add_pattern;
 pub mod add_revolve;
 pub mod add_shell;
 pub mod add_sketch;
+pub mod add_standard_part;
 pub mod add_sweep;
 pub mod ask_questions;
 pub mod check_printability;
@@ -133,6 +134,8 @@ catalogue! {
     // Manufacturing
     AddHole => AddHole,
     CheckPrintability => check_printability::CheckPrintability,
+    // Component
+    AddStandardPart => add_standard_part::AddStandardPart,
     // Export
     Export => export::Export,
 }
