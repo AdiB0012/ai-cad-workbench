@@ -27,7 +27,7 @@ use crate::target;
 use crate::tools::submit_plan::SubmitPlanInput;
 use crate::tools::{Call, Detail, GetModelSummaryInput, SetParameterInput};
 
-/// Runs `get_model_summary`, `set_parameter`, `set_feature`,
+/// Runs `get_model_summary`, `set_parameter`, `set_feature`, `record_print`,
 /// `ask_questions`, `submit_plan` and the modeling tools of Appendix A,
 /// 3.3 that have full definitions. The measurements of `set_feature` and
 /// of every tool that adds a feature, but a sketch, come from the rebuild
@@ -71,6 +71,8 @@ impl Executor for CoreExecutor {
                 target::set_target(input, model, &catalog)
             }
             Call::DeletePart(input) => delete::delete_part(input, ctx, model),
+            // The user's word that a part was printed (F-903).
+            Call::RecordPrint(input) => crate::print_record::record_print(input, model),
             other => Err(no_executor(other)),
         }
     }

@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.9: full definitions of the 29 most-used R1 tools. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.13: full definitions of 30 R1 tools. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -1321,6 +1321,103 @@
             "tray_round"
           ],
           "part": "servo_tray_old"
+        }
+      }
+    },
+    {
+      "name": "record_print",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core"
+      ],
+      "summary": "The user marks a part version as printed, with target, material and result.",
+      "requirements": [
+        "F-903",
+        "F-900"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "result"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id",
+            "description": "The part that was printed. The record holds its version as the model has it now, and the target it is made for."
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "failed"
+            ],
+            "description": "How the print came out. ok: the part came off the plate and can be used. failed: the print failed; it is kept as history, and the part does not count as printed."
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "What the user notes about the print, such as a warped corner."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "record",
+          "part",
+          "version",
+          "target",
+          "result"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "record": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The record's id in prints.jsonl."
+          },
+          "part": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string",
+            "description": "The version printed: the first 8 digits of the part's geometry hash, as an export's file name carries them (AD-14)."
+          },
+          "target": {
+            "type": "string",
+            "description": "The target the part was made for, by its name in targets.lock."
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "failed"
+            ]
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "DENIED"
+      ],
+      "example": {
+        "input": {
+          "note": "Slight stringing between the screw bosses",
+          "part": "motor_mount",
+          "result": "ok"
+        },
+        "measure": {
+          "part": "motor_mount",
+          "record": 3,
+          "result": "ok",
+          "target": "p1s_pla",
+          "version": "1a2b3c4d"
         }
       }
     },
@@ -4285,21 +4382,6 @@
         "F-501"
       ],
       "summary": "From the user's fit report, propose a fit-table change or a local change, and list the parts a table change affects."
-    },
-    {
-      "name": "record_print",
-      "version": 1,
-      "group": "project",
-      "effect": "propose",
-      "risk": "never_ai",
-      "executor": [
-        "core"
-      ],
-      "requirements": [
-        "F-903",
-        "F-900"
-      ],
-      "summary": "The user marks a part version as printed, with target, material and result."
     },
     {
       "name": "report_fit",
