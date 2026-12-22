@@ -383,6 +383,39 @@ fn the_summary_warns_about_broken_parameters() {
     assert_eq!(summary.measure["warnings"][0]["parameter"], "a");
 }
 
+/// The core's own reads, such as the summary at the start of an AI turn
+/// (F-307), see the model the turn sees and stay out of the action log.
+#[test]
+fn the_core_reads_the_turns_model_without_a_log_entry() {
+    let mut path = motor_mount();
+    let mut log = MemoryLog::default();
+    let features = json!({ "detail": "features" });
+    let before = path.core_read("get_model_summary", &features);
+    assert!(before.ok);
+    assert_eq!(before.measure["parameters"]["base_t"], "4 mm");
+    assert_eq!(
+        before.measure["parts"][0]["features"],
+        json!(["base", "motor_bore", "gussets"])
+    );
+
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 128, AT, &mut log).unwrap();
+    let input = base_input("7 mm");
+    assert!(
+        path.call(&agent, request("set_parameter", &input), &mut log)
+            .ok
+    );
+    let logged = log.events.len();
+    let staged = path.core_read("get_model_summary", &features);
+    assert_eq!(staged.measure["parameters"]["base_t"], "7 mm");
+    assert_eq!(log.events.len(), logged);
+    // The user's reads still go by the committed model.
+    let read = path.read(request("get_model_summary", &features), &mut log);
+    assert_eq!(read.measure["parameters"]["base_t"], "4 mm");
+    // A tool that changes the model is no read.
+    assert!(!path.core_read("set_parameter", &input).ok);
+}
+
 /// NF-12 holds for the rest of a turn once it has read outside text, and
 /// never_ai and confirm keep their meaning through the command path.
 #[test]

@@ -344,6 +344,7 @@ fn reached(reached: &Reached) -> ReachedView {
             Limit::Tokens => "tokens",
             Limit::Cost => "cost",
             Limit::Budget => "budget",
+            Limit::Context => "context",
         },
         allowed: reached.allowed,
         used: reached.used,

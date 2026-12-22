@@ -578,8 +578,8 @@ export interface ChatImage {
  */
 export type ChatState = 'done' | 'streaming' | 'cut_off' | 'stopped' | 'failed' | 'limit';
 
-/** A limit of an AI turn (F-209). `budget`: its provider's budget for the month (F-305). */
-export type LimitName = 'tool_calls' | 'time' | 'tokens' | 'cost' | 'budget';
+/** A limit of an AI turn (F-209). `budget`: its provider's budget for the month (F-305). `context`: the model's context window, in tokens (F-307). */
+export type LimitName = 'tool_calls' | 'time' | 'tokens' | 'cost' | 'budget' | 'context';
 
 /** The limit a turn reached: what it allowed, and what the turn had used. Time is in minutes, cost in US dollars. */
 export interface ChatReached {

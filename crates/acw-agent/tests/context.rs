@@ -313,6 +313,21 @@ fn old_results_give_way_first_then_old_turns() {
 }
 
 #[test]
+fn without_a_summary_the_first_request_still_fits() {
+    let window = 16_384;
+    let mut chat = with_window(Some(window));
+    chat.set_summary(None);
+    let words = "words ".repeat(100);
+    for n in 0..20 {
+        turn(&mut chat, &format!("Question {n} {words}"), 12_000);
+    }
+    let (_, request) = chat.send("Last question", vec![]).unwrap();
+    assert_fits(&request, window);
+    assert!(!all_text(&request).contains("summarised by the core"));
+    assert!(text_of(&request.messages[0].parts[0]).starts_with("[Earlier messages"));
+}
+
+#[test]
 fn a_turn_grows_at_its_end_and_keeps_its_thinking_until_a_cut() {
     let window = 16_384;
     let mut chat = with_window(Some(window));
