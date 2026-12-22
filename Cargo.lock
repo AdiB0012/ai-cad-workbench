@@ -91,8 +91,10 @@ name = "acw-print"
 version = "0.1.0"
 dependencies = [
  "acw-rules",
+ "crc32fast",
  "serde",
  "serde_json",
+ "tempfile",
  "toml",
 ]
 

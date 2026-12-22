@@ -258,7 +258,7 @@ export interface MadeFor {
   error: string | null;
 }
 
-export type NozzleMaterial = 'stainless_steel' | 'hardened_steel';
+export type NozzleMaterial = 'stainless_steel' | 'hardened_steel' | 'brass' | 'tungsten_carbide' | 'unknown';
 
 /** A target's choices, by id and by name. */
 export interface TargetView {
