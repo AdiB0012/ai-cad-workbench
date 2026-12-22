@@ -380,6 +380,14 @@ describe('mocked core', () => {
     expect(costs.providers[2]?.price.state).toBe('set');
     await core.invoke('price_set', { provider: 'openai_compatible', model: 'big', price: null });
     expect((await slices()).costs.providers[2]?.price.state).toBe('unknown');
+
+    // A used-up budget holds a model of unknown price, but not one the user set to zero.
+    await core.invoke('budget_set', { provider: 'openai_compatible', usd: 1 });
+    await expect(core.invoke('chat_send', { text: 'Hi.' })).rejects.toMatchObject({ code: 'budget_reached' });
+    const free = { input_usd_per_mtok: 0, output_usd_per_mtok: 0 };
+    await core.invoke('price_set', { provider: 'openai_compatible', model: 'big', price: free });
+    await reply();
+    expect((await slices()).chat.messages).toHaveLength(6);
   });
 
   it('refuses a model pick that cannot work, and changes nothing', async () => {

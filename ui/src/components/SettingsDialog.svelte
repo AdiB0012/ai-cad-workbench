@@ -177,12 +177,12 @@
     }
   }
 
-  /** The limits of an AI turn, in the order the card shows them, with each field's range and step (F-209). */
-  const LIMIT_FIELDS: { name: keyof Limits; label: MessageKey; min: number; max: number; step: number }[] = [
-    { name: 'tool_calls', label: 'limits.toolCalls', min: 1, max: 1000, step: 1 },
-    { name: 'minutes', label: 'limits.minutes', min: 1, max: 240, step: 1 },
-    { name: 'tokens', label: 'limits.tokens', min: 1000, max: 100_000_000, step: 1000 },
-    { name: 'cost_usd', label: 'limits.cost', min: 0.01, max: 1000, step: 0.01 },
+  /** The limits of an AI turn, in the order the card shows them (F-209). */
+  const LIMIT_FIELDS: { name: keyof Limits; label: MessageKey }[] = [
+    { name: 'tool_calls', label: 'limits.toolCalls' },
+    { name: 'minutes', label: 'limits.minutes' },
+    { name: 'tokens', label: 'limits.tokens' },
+    { name: 'cost_usd', label: 'limits.cost' },
   ];
   /** What the user typed into each limit's field, until it is saved. */
   let typedLimits = $state<Partial<Record<keyof Limits, string>>>({});
@@ -430,14 +430,13 @@
             {#each LIMIT_FIELDS as field (field.name)}
               <div class="field">
                 <label for={`settings-limit-${field.name}`}>{t(field.label)}</label>
+                <!-- A text field, as a number field would rewrite `0.` while the user still types. The core checks the range. -->
                 <input
                   id={`settings-limit-${field.name}`}
-                  type="number"
+                  type="text"
                   inputmode="decimal"
-                  min={field.min}
-                  max={field.max}
-                  step={field.step}
-                  bind:value={() => limitText(field.name), (value) => (typedLimits[field.name] = String(value ?? ''))}
+                  autocomplete="off"
+                  bind:value={() => limitText(field.name), (value) => (typedLimits[field.name] = value)}
                   onkeydown={onLimitKeydown}
                 />
               </div>

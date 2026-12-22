@@ -1,6 +1,6 @@
 // What the assistant's replies cost, as the window writes it (F-305). The
 // core counts; this file only words its costs slice.
-import type { ChatReached, CostTotal, ProviderCosts } from './core';
+import type { ChatReached, CostTotal, PriceView, ProviderCosts } from './core';
 import type { CoreState } from './core-state.svelte';
 import { locale, t } from './i18n/index.svelte';
 import { sourceName } from './project-actions';
@@ -37,6 +37,11 @@ export function costsInUse(core: CoreState): ProviderCosts | null {
   return core.costs.providers.find((p) => p.provider === core.models.provider) ?? null;
 }
 
+/** Whether a model with this price costs nothing: also one the user set to zero. The core's budget does not hold it. */
+export function costsNothing(price: PriceView): boolean {
+  return price.input_usd_per_mtok === 0 && price.output_usd_per_mtok === 0;
+}
+
 /**
  * What to warn about before the assistant stops (F-305): the limits the
  * request comes near, and the budget of the provider in use. A model that
@@ -45,7 +50,7 @@ export function costsInUse(core: CoreState): ProviderCosts | null {
 export function costWarnings(core: CoreState): string[] {
   const out = core.chat.nearing.flatMap((near) => nearingText(near) ?? []);
   const own = costsInUse(core);
-  if (own?.budget && own.budget.state !== 'ok' && own.price.state !== 'free') {
+  if (own?.budget && own.budget.state !== 'ok' && !costsNothing(own.price)) {
     out.push(
       t(own.budget.state === 'reached' ? 'cost.budget.reached' : 'cost.budget.near', {
         provider: t(sourceName(core.models, own.provider)),

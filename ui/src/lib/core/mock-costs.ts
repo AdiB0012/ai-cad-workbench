@@ -128,7 +128,7 @@ export class MockCosts {
     const price = this.price(models, provider);
     const allowed = this.budgets[provider];
     const used = this.month.get(provider)?.cost_usd ?? 0;
-    const held = allowed !== undefined && price.state !== 'free';
+    const held = allowed !== undefined && !(price.input_usd_per_mtok === 0 && price.output_usd_per_mtok === 0);
     if (held && used >= allowed) {
       return {
         code: 'budget_reached',

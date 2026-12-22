@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { costOf, monthName, price, usd } from './costs';
+import { costOf, costsNothing, monthName, price, usd } from './costs';
 import { setLocale } from './i18n/index.svelte';
 
 // F-305: how the window words a cost.
@@ -23,6 +23,13 @@ describe('costs', () => {
   it('says when no price is known', () => {
     expect(costOf({ tokens: 10, cost_usd: 0, unpriced_tokens: 10 })).toBe('Unknown');
     expect(costOf({ tokens: 10, cost_usd: 0, unpriced_tokens: 0 })).toBe('$0.00');
+  });
+
+  it('knows a model that costs nothing, also when the user set it to zero', () => {
+    const price = { model: 'big', state: 'set', long_prompt: null, source: null } as const;
+    expect(costsNothing({ ...price, input_usd_per_mtok: 0, output_usd_per_mtok: 0 })).toBe(true);
+    expect(costsNothing({ ...price, input_usd_per_mtok: 0, output_usd_per_mtok: 1 })).toBe(false);
+    expect(costsNothing({ ...price, state: 'unknown', input_usd_per_mtok: null, output_usd_per_mtok: null })).toBe(false);
   });
 
   it('names the month the core counts, in UTC', () => {

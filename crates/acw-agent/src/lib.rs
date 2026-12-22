@@ -1502,6 +1502,17 @@ impl Conversation {
         self.session.add(tokens, cost);
     }
 
+    /// Counts a reply of this conversation that ended just after its turn
+    /// was stopped, at the turn's price: the session paid for it (F-305).
+    /// A reply of another conversation is not counted.
+    pub fn count_late(&mut self, reply: u64, usage: Usage, price: Option<Price>) {
+        if self.entries.iter().any(|entry| entry.id == reply) {
+            let tokens = usage.input_tokens.saturating_add(usage.output_tokens);
+            let cost = price.map(|price| price.cost_usd(usage));
+            self.session.add(tokens, cost);
+        }
+    }
+
     /// The limit that keeps the turn from its next reply, if one does: one
     /// of its own, or its provider's budget for the month (F-209, F-305).
     /// Cost and budget count only a model whose price is known.

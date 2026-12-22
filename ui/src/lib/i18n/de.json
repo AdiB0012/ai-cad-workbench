@@ -519,6 +519,7 @@
   "costs.price.free": "Dieses Modell kostet nichts pro Token. Setzen Sie einen Preis, wenn sein Server abrechnet.",
   "costs.price.unknown": "Die App kennt keinen Preis für dieses Modell. Setzen Sie einen, damit seine Antworten in den Kosten und im Budget zählen.",
   "costs.price.pair": "Ein Preis braucht beide Zahlen: Eingabe und Ausgabe.",
+  "costs.number": "Geben Sie eine Zahl ein, zum Beispiel 0,50.",
   "costs.longPrompt": "Eine Anfrage mit mehr als {count} Eingabe-Tokens kostet {input} und {output}.",
   "costs.save": "Kosten speichern",
   "costs.saveTitle": "Dieses Budget und diesen Preis für {provider} ab der nächsten Anfrage verwenden",

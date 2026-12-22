@@ -678,7 +678,7 @@ impl Bench {
                     Err(err) => Outcome::Failed(err),
                 };
                 let text = said.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                let (provider, control) = (turn.provider, turn.control);
+                let (provider, control, bill) = (turn.provider, turn.control, turn.bill);
                 let ended = tauri::async_runtime::spawn_blocking(move || {
                     let streamer = bench.clone();
                     let window = app.clone();
@@ -686,6 +686,7 @@ impl Bench {
                         // The reply's calls run while the workbench is held,
                         // and the next reply starts before it is let go, so
                         // no command comes between them (AD-16, F-309).
+                        wb.chat_count_late(id, &bill, &outcome, at);
                         if let Some(next) = wb.chat_finish(id, text, outcome, at) {
                             streamer.stream(
                                 &window,
@@ -694,6 +695,7 @@ impl Bench {
                                     request: next.request,
                                     provider,
                                     control,
+                                    bill,
                                 },
                             );
                         }

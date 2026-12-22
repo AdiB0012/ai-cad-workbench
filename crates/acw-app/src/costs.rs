@@ -110,9 +110,9 @@ pub struct Costs {
     /// The month `providers` is of.
     month: Option<String>,
     /// What the library holds for that month, by provider.
-    providers: BTreeMap<String, LedgerTotal>,
-    /// What the library holds for the open project.
-    project: LedgerTotal,
+    providers: BTreeMap<String, Tally>,
+    /// The open project's folder, and what the library holds for it.
+    project: Option<(String, Tally)>,
     /// The rows the library could not take, oldest first.
     waiting: Vec<LedgerRow>,
     /// What each provider's replies cost since the app started.
@@ -158,51 +158,78 @@ impl Costs {
             self.providers.clear();
         }
         // Another project's total never stands for this one's.
-        self.project = LedgerTotal::default();
-        self.error = self.read(library, project, month).err();
+        if self.project.as_ref().map(|(folder, _)| folder.as_str()) != project {
+            self.project = project.map(|folder| (folder.to_owned(), Tally::default()));
+        }
+        self.error = self.read(library, month).err();
     }
 
-    fn read(
-        &mut self,
-        library: Result<&Library, &str>,
-        project: Option<&str>,
-        month: &str,
-    ) -> Result<(), Failure> {
+    fn read(&mut self, library: Result<&Library, &str>, month: &str) -> Result<(), Failure> {
         let library = library.map_err(unavailable)?;
-        let mut kept = 0;
-        let kept_all = self.waiting.iter().try_for_each(|row| {
-            library.add_ledger_row(row)?;
-            kept += 1;
-            Ok::<_, acw_store::Error>(())
-        });
-        self.waiting.drain(..kept);
+        let mut kept = Ok(());
+        while let Some(row) = self.waiting.first() {
+            kept = library.add_ledger_row(row);
+            if kept.is_err() {
+                break;
+            }
+            // The row counts here until the totals are read again, which
+            // may fail.
+            let row = self.waiting.remove(0);
+            self.count_kept(&row);
+        }
         // The library can still be read while it takes no row.
         self.providers = library
             .ledger_month(month)
             .map_err(unavailable)?
             .into_iter()
+            .map(|(provider, total)| (provider, tally(total)))
             .collect();
-        if let Some(project) = project {
-            self.project = library.ledger_project(project).map_err(unavailable)?;
+        if let Some((folder, total)) = &mut self.project {
+            *total = tally(library.ledger_project(folder).map_err(unavailable)?);
         }
-        kept_all.map_err(unavailable)
+        kept.map_err(unavailable)
     }
 
-    /// Adds a reply to the ledger.
-    pub fn record(&mut self, library: Result<&Library, &str>, row: LedgerRow) {
+    /// Adds a row the library took to the totals it belongs to.
+    fn count_kept(&mut self, row: &LedgerRow) {
+        if Some(month_of(&row.at)) == self.month.as_deref() {
+            add(self.providers.entry(row.provider.clone()).or_default(), row);
+        }
+        if let Some((folder, total)) = &mut self.project
+            && *folder == row.project
+        {
+            add(total, row);
+        }
+    }
+
+    /// Whether the month the totals are of has ended by `at`.
+    pub fn month_ended(&self, at: &str) -> bool {
+        self.month
+            .as_deref()
+            .is_some_and(|month| month != month_of(at))
+    }
+
+    /// Adds a reply to the ledger. `project` is the open project's folder:
+    /// a reply can end after its own project closed.
+    pub fn record(
+        &mut self,
+        library: Result<&Library, &str>,
+        row: LedgerRow,
+        project: Option<&str>,
+    ) {
         add(
             self.since_start.entry(row.provider.clone()).or_default(),
             &row,
         );
-        let (project, at) = (row.project.clone(), row.at.clone());
+        let at = row.at.clone();
         self.waiting.push(row);
-        self.refresh(library, Some(&project), &at);
+        self.refresh(library, project, &at);
     }
 
     /// What `provider`'s replies in the month cost, with the rows the
     /// library has not taken.
     fn month(&self, provider: &str) -> Tally {
-        let mut total = tally(self.providers.get(provider).copied().unwrap_or_default());
+        let mut total = self.providers.get(provider).copied().unwrap_or_default();
         for row in &self.waiting {
             if row.provider == provider && Some(month_of(&row.at)) == self.month.as_deref() {
                 add(&mut total, row);
@@ -225,7 +252,10 @@ impl Costs {
 
     /// The slice. `project` is the open project's folder.
     pub fn view(&self, models: &ModelSettings, project: Option<&str>) -> CostsView {
-        let mut of_project = tally(self.project);
+        let mut of_project = match &self.project {
+            Some((folder, total)) if Some(folder.as_str()) == project => *total,
+            _ => Tally::default(),
+        };
         for row in &self.waiting {
             if Some(row.project.as_str()) == project {
                 add(&mut of_project, row);
@@ -401,11 +431,9 @@ mod tests {
             .unwrap();
         let mut costs = Costs::default();
         costs.refresh(Ok(&library), Some("/car"), DECEMBER);
-        costs.record(Ok(&library), row(DECEMBER, "anthropic", "/car", Some(0.5)));
-        costs.record(
-            Ok(&library),
-            row(DECEMBER, "openai_compatible", "/car", None),
-        );
+        let mut record = |row| costs.record(Ok(&library), row, Some("/car"));
+        record(row(DECEMBER, "anthropic", "/car", Some(0.5)));
+        record(row(DECEMBER, "openai_compatible", "/car", None));
         let view = costs.view(&ModelSettings::default(), Some("/car"));
         assert_eq!(view.error, None);
         assert_eq!(view.month.as_deref(), Some("2026-12"));
@@ -428,7 +456,11 @@ mod tests {
             costs.view(&ModelSettings::default(), None).project,
             TotalView::default()
         );
-        costs.refresh(Ok(&library), Some("/car"), "2027-01-01T00:00:00Z");
+        let january = "2027-01-01T00:00:00Z";
+        assert!(!costs.month_ended(DECEMBER));
+        assert!(costs.month_ended(january));
+        costs.refresh(Ok(&library), Some("/car"), january);
+        assert!(!costs.month_ended(january));
         assert_eq!(of(&costs, "anthropic").month, TotalView::default());
         assert_eq!(of(&costs, "anthropic").since_start.cost_usd, 0.5);
     }
@@ -440,6 +472,7 @@ mod tests {
             costs.record(
                 Err("it is not open"),
                 row(DECEMBER, "anthropic", "/car", Some(0.5)),
+                Some("/car"),
             );
         }
         let view = costs.view(&ModelSettings::default(), Some("/car"));
@@ -458,11 +491,27 @@ mod tests {
         assert!(costs.waiting.is_empty());
     }
 
+    /// The library took the row, but the totals could not be read again:
+    /// the row still counts where it belongs.
+    #[test]
+    fn a_row_the_library_took_counts_before_the_totals_are_read_again() {
+        let library = Library::in_memory().unwrap();
+        let mut costs = Costs::default();
+        costs.refresh(Ok(&library), Some("/car"), DECEMBER);
+        costs.count_kept(&row(DECEMBER, "anthropic", "/car", Some(0.5)));
+        costs.count_kept(&row(DECEMBER, "anthropic", "/other", Some(0.25)));
+        costs.count_kept(&row("2026-11-30T23:00:00Z", "anthropic", "/car", Some(4.0)));
+        assert_eq!(of(&costs, "anthropic").month.cost_usd, 0.75);
+        let view = costs.view(&ModelSettings::default(), Some("/car"));
+        assert_eq!(view.project.cost_usd, 4.5);
+    }
+
     #[test]
     fn a_budget_holds_a_model_that_costs_money() {
         let library = Library::in_memory().unwrap();
         let mut costs = Costs::default();
-        costs.record(Ok(&library), row(DECEMBER, "anthropic", "/car", Some(8.0)));
+        let used = row(DECEMBER, "anthropic", "/car", Some(8.0));
+        costs.record(Ok(&library), used, None);
         let mut models = ModelSettings::default();
         let price = Some(Price::flat(2.0, 10.0));
         assert_eq!(costs.budget(&models, price), None, "no model picked");

@@ -42,12 +42,12 @@
     return kept ?? String(held(field) ?? '');
   }
 
-  function type(field: Field, value: unknown): void {
+  function type(field: Field, value: string): void {
     if (field !== 'budget' && typedFor !== (price?.model ?? null)) {
       typed.input = typed.output = undefined;
       typedFor = price?.model ?? null;
     }
-    typed[field] = String(value ?? '');
+    typed[field] = value;
   }
 
   /** The number in `field`; `null` when it is empty, `NaN` when it holds no number. */
@@ -56,10 +56,13 @@
     return written === '' ? null : Number(written);
   }
 
+  /** A field holds text that is no number: nothing is saved then. */
+  const wrong = $derived((['budget', 'input', 'output'] as const).some((field) => Number.isNaN(number(field))));
   const budgetChanged = $derived(number('budget') !== held('budget'));
   const priceChanged = $derived(number('input') !== held('input') || number('output') !== held('output'));
   /** One of the price's two numbers is missing. */
   const half = $derived((number('input') === null) !== (number('output') === null));
+  const ready = $derived(!busy && !wrong && !half && (budgetChanged || priceChanged));
 
   /** `io` says only that the settings file did not keep the change: the core uses it until the app closes. */
   function took(ok: boolean): boolean {
@@ -111,7 +114,7 @@
         title: () => 'costs.saveTitle',
         params: () => ({ provider: t(sourceName(core.models, provider)) }),
         palette: false,
-        enabled: () => !busy && !half && (budgetChanged || priceChanged),
+        enabled: () => ready,
         run: () => void save(),
       }),
       actions.register({
@@ -130,7 +133,7 @@
   function onkeydown(event: KeyboardEvent): void {
     if (event.key === 'Enter' && !event.isComposing) {
       event.preventDefault();
-      if (!busy && !half && (budgetChanged || priceChanged)) actions.run(`costs.save.${provider}`);
+      if (ready) actions.run(`costs.save.${provider}`);
     }
   }
 
@@ -140,14 +143,14 @@
   });
 </script>
 
-{#snippet field(name: Field, placeholder: string, min: number, max: number)}
+<!-- A text field, as a number field would rewrite `0.` while the user still types. The core checks the range. -->
+{#snippet field(name: Field, placeholder: string)}
   <input
     id={`costs-${provider}-${name}`}
-    type="number"
+    type="text"
     inputmode="decimal"
-    step="any"
-    {min}
-    {max}
+    autocomplete="off"
+    aria-invalid={Number.isNaN(number(name))}
     {placeholder}
     bind:value={() => text(name), (value) => type(name, value)}
     {onkeydown}
@@ -175,7 +178,7 @@
     {#if paid}
       <div class="line">
         <label class="label" for={`costs-${provider}-budget`}>{t('costs.budget')}</label>
-        {@render field('budget', t('costs.budgetNone'), 0.01, 100_000)}
+        {@render field('budget', t('costs.budgetNone'))}
         {#if own.budget}
           <span class={['muted', own.budget.state !== 'ok' && 'warn']} data-testid={`budget-${provider}`}>
             {t('costs.used', { used: usd(own.budget.used_usd) })}
@@ -187,9 +190,9 @@
         <div class="line price">
           <span class="label">{t('costs.price', { model: modelLabel(core.models, price.model) })}</span>
           <label class="muted" for={`costs-${provider}-input`}>{t('costs.input')}</label>
-          {@render field('input', '', 0, 10_000)}
+          {@render field('input', '')}
           <label class="muted" for={`costs-${provider}-output`}>{t('costs.output')}</label>
-          {@render field('output', '', 0, 10_000)}
+          {@render field('output', '')}
           {#if price.state === 'set'}<ActionButton id={`costs.reset.${provider}`} variant="text" />{/if}
         </div>
         <p class={['note', price.state === 'unknown' && 'warn']} data-testid={`price-${provider}`}>
@@ -204,6 +207,7 @@
           {/if}
         </p>
       {/if}
+      {#if wrong}<p class="note bad" role="alert">{t('costs.number')}</p>{/if}
       {#if half}<p class="note bad" role="alert">{t('costs.price.pair')}</p>{/if}
       {#if failure}
         <p class="note bad" role="alert">

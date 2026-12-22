@@ -560,16 +560,29 @@ pub struct ChatTurn {
     pub provider: Arc<dyn Provider>,
     /// The turn's stop and clock (F-209).
     pub control: Arc<TurnControl>,
+    /// What the turn's replies count as in the ledger (F-305).
+    pub bill: Arc<Bill>,
+}
+
+/// What each reply of an AI turn counts as in the ledger, fixed when the
+/// turn starts (F-305).
+pub struct Bill {
+    /// The adapter's name.
+    provider: &'static str,
+    model: String,
+    /// `None` when the model's price is unknown.
+    price: Option<Price>,
+    /// The project's folder.
+    project: String,
 }
 
 /// An AI turn from its first message to its end: the model it talks to,
-/// and its stop and clock (F-209).
+/// its stop and clock (F-209), and its bill (F-305).
 #[derive(Clone)]
 struct LiveTurn {
     provider: Arc<dyn Provider>,
-    /// The adapter's name, for the ledger (F-305).
-    adapter: &'static str,
     control: Arc<TurnControl>,
+    bill: Arc<Bill>,
 }
 
 /// The next reply of a turn whose calls ran: what [`Workbench::chat_finish`]
@@ -737,38 +750,60 @@ impl Workbench {
         saved
     }
 
-    /// Adds a reply of `turn` to the ledger and to the session's log
-    /// (F-305, D-11). A reply whose provider reported no tokens adds
-    /// nothing.
-    fn record_usage(&mut self, turn: &LiveTurn, usage: acw_gateway::Usage, at: &str) {
-        let Phase::Open(open) = &mut self.phase else {
-            return;
-        };
+    /// Whether a new month began since the costs were added up (F-305).
+    pub fn month_ended(&self, at: &str) -> bool {
+        self.materials.library_answered() && self.costs.month_ended(at)
+    }
+
+    /// Adds a reply to the ledger, and to the session's log while its
+    /// project is open (F-305, D-11). A reply whose provider reported no
+    /// tokens adds nothing.
+    fn record_usage(&mut self, bill: &Bill, usage: acw_gateway::Usage, at: &str) {
         if usage == acw_gateway::Usage::default() {
             return;
         }
-        let cost_usd = self.chat.turn_price().map(|price| price.cost_usd(usage));
-        let model = turn.provider.model();
-        open.log.record(&acw_tools::Event::Usage {
-            at: at.to_owned(),
-            provider: turn.adapter.to_owned(),
-            model: model.to_owned(),
-            input_tokens: usage.input_tokens,
-            output_tokens: usage.output_tokens,
-            cost_usd,
-        });
+        let cost_usd = bill.price.map(|price| price.cost_usd(usage));
+        let project = self.project_folder();
+        if let Phase::Open(open) = &mut self.phase
+            && project.as_deref() == Some(bill.project.as_str())
+        {
+            open.log.record(&acw_tools::Event::Usage {
+                at: at.to_owned(),
+                provider: bill.provider.to_owned(),
+                model: bill.model.clone(),
+                input_tokens: usage.input_tokens,
+                output_tokens: usage.output_tokens,
+                cost_usd,
+            });
+        }
         self.costs.record(
             self.materials.shared_library(),
             acw_store::LedgerRow {
                 at: at.to_owned(),
-                provider: turn.adapter.to_owned(),
-                model: model.to_owned(),
-                project: open.root().display().to_string(),
+                provider: bill.provider.to_owned(),
+                model: bill.model.clone(),
+                project: bill.project.clone(),
                 input_tokens: usage.input_tokens,
                 output_tokens: usage.output_tokens,
                 cost_usd,
             },
+            project.as_deref(),
         );
+    }
+
+    /// Counts the reply `reply` when it ended just as a stop, the turn's
+    /// time limit or a closing project ended its turn first: its provider
+    /// reported its tokens and bills them (F-305). A reply that is still
+    /// the conversation's turn is left to [`Workbench::chat_finish`].
+    pub fn chat_count_late(&mut self, reply: u64, bill: &Bill, outcome: &Outcome, at: &str) {
+        let Outcome::Ended(ended) = outcome else {
+            return;
+        };
+        if self.chat.turn() == Some(reply) {
+            return;
+        }
+        self.record_usage(bill, ended.usage, at);
+        self.chat.count_late(reply, ended.usage, bill.price);
     }
 
     /// Saves the user's values for the material `id` in the library
@@ -1603,20 +1638,27 @@ impl Workbench {
         match start(&mut self.chat, selection) {
             Ok((id, request)) => {
                 let control = TurnControl::new(self.halt.clone());
-                self.live = Some(LiveTurn {
-                    provider: Arc::clone(&provider),
-                    adapter: self
+                let bill = Arc::new(Bill {
+                    provider: self
                         .settings
                         .models
                         .provider
                         .map_or("unknown", ProviderKind::name),
+                    model: provider.model().to_owned(),
+                    price: self.chat.turn_price(),
+                    project: open.root().display().to_string(),
+                });
+                self.live = Some(LiveTurn {
+                    provider: Arc::clone(&provider),
                     control: Arc::clone(&control),
+                    bill: Arc::clone(&bill),
                 });
                 Ok(ChatTurn {
                     id,
                     request,
                     provider,
                     control,
+                    bill,
                 })
             }
             Err(err) => {
@@ -1651,7 +1693,7 @@ impl Workbench {
             && let Outcome::Ended(reply) = &outcome
             && let Some(live) = self.live.clone()
         {
-            self.record_usage(&live, reply.usage, at);
+            self.record_usage(&live.bill, reply.usage, at);
         }
         let control = self.live.as_ref().map(|t| Arc::clone(&t.control));
         let Phase::Open(open) = &mut self.phase else {
@@ -1700,6 +1742,7 @@ impl Workbench {
             request: next.request,
             provider: turn.provider,
             control: turn.control,
+            bill: turn.bill,
         }))
     }
 
@@ -3342,6 +3385,60 @@ mod tests {
         let (chat, _, again) = costs(&mut wb);
         assert_eq!(again, of_project);
         assert_eq!(chat["session"]["tokens"], 0);
+    }
+
+    /// F-305: a reply can end as a stop or a closing project takes its
+    /// turn first. Its provider bills it, so the ledger counts it, once.
+    #[test]
+    fn a_reply_that_ended_as_its_turn_was_stopped_still_counts() {
+        use acw_gateway::testing::Scripted;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        wb.set_library(Ok(Library::in_memory().unwrap()));
+        wb.set_provider(Some(Arc::new(Scripted::new("claude-sonnet-5-5", []))));
+        wb.set_price(Some(Price::flat(2.0, 10.0)));
+        let ended = |tokens: u64| {
+            let Outcome::Ended(mut reply) = replied("4 mm.", &[]) else {
+                unreachable!()
+            };
+            reply.usage = acw_gateway::Usage {
+                input_tokens: 0,
+                output_tokens: tokens,
+            };
+            Outcome::Ended(reply)
+        };
+        let end = |wb: &mut Workbench, turn: &ChatTurn, outcome: Outcome| {
+            wb.chat_count_late(turn.id, &turn.bill, &outcome, AT);
+            wb.chat_finish(turn.id, String::new(), outcome, AT);
+        };
+        let totals = |wb: &Workbench| {
+            let slices = wb.slices();
+            (slices.costs.project.tokens, slices.chat.session.tokens)
+        };
+
+        // The usual end counts once.
+        let turn = wb.chat_send("Thick?", AT).unwrap();
+        end(&mut wb, &turn, ended(1_000));
+        assert_eq!(totals(&wb), (1_000, 1_000));
+        // The stop came first.
+        let turn = wb.chat_send("Thick?", AT).unwrap();
+        wb.chat_stop(turn.id, String::new(), |_| String::new(), Cause::User, AT);
+        end(&mut wb, &turn, ended(500));
+        assert_eq!(totals(&wb), (1_500, 1_500));
+        assert_eq!(
+            wb.chat.entries().last().unwrap().state,
+            acw_agent::State::Stopped
+        );
+        // The project closed first, and another one opened.
+        let turn = wb.chat_send("Thick?", AT).unwrap();
+        wb.close().unwrap();
+        wb.create(&dir.path().join("other"), AT).unwrap();
+        end(&mut wb, &turn, ended(250));
+        assert_eq!(totals(&wb), (0, 0), "the other project paid nothing");
+        wb.close().unwrap();
+        wb.open(Path::new(&turn.bill.project), AT).unwrap();
+        assert_eq!(totals(&wb).0, 1_750);
     }
 
     /// F-305: a used-up budget does not hold a model that costs nothing.

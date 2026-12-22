@@ -129,6 +129,46 @@ test('a budget warns first, then stops the assistant until it is raised', async 
   await expect(messages(page).nth(4)).toHaveAttribute('data-state', 'done');
 });
 
+test('a typed amount stays as it is typed, and text that is no number is not saved', async ({ page }) => {
+  await start(page);
+  const claude = await card(page, 'Claude with an API key');
+  const budget = claude.getByLabel('Monthly budget');
+  const save = claude.getByRole('button', { name: 'Save costs' });
+  await budget.pressSequentially('0.05');
+  await expect(budget).toHaveValue('0.05');
+  await budget.press('Enter');
+  await expect(claude.getByTestId('budget-anthropic')).toBeVisible();
+  expect(await calls(page, 'budget_set')).toEqual([{ provider: 'anthropic', usd: 0.05 }]);
+  // No number is not "no budget".
+  await budget.fill('');
+  await budget.pressSequentially('5e');
+  await expect(claude.getByRole('alert')).toContainText('Enter a number');
+  await expect(save).toBeDisabled();
+  await budget.press('Enter');
+  expect(await calls(page, 'budget_set')).toHaveLength(1);
+  // A comma works as the decimal sign too. An empty field is no budget.
+  await budget.fill('');
+  await budget.pressSequentially('10,01');
+  await budget.press('Enter');
+  await expect(budget).toHaveValue('10.01');
+  await budget.fill('');
+  await save.click();
+  await expect(claude.getByTestId('budget-anthropic')).toHaveCount(0);
+  expect((await calls(page, 'budget_set'))?.slice(1)).toEqual([
+    { provider: 'anthropic', usd: 10.01 },
+    { provider: 'anthropic', usd: null },
+  ]);
+  const input = claude.getByLabel('Input', { exact: true });
+  await input.fill('');
+  await input.pressSequentially('0.075');
+  await expect(input).toHaveValue('0.075');
+  // The limits per request keep what is typed too (F-209).
+  const cost = settings(page).getByLabel('Cost in US dollars');
+  await cost.fill('');
+  await cost.pressSequentially('0.05');
+  await expect(cost).toHaveValue('0.05');
+});
+
 test('a request near its cost limit warns while it runs', async ({ page }) => {
   await start(page);
   await page.evaluate(() => {
