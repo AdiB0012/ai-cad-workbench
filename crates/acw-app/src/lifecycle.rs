@@ -1,0 +1,215 @@
+//! Each part's lifecycle status, as the project tree shows it (F-900).
+//!
+//! The rules are in [`acw_core::lifecycle`]. This module gathers what they
+//! read for one part of the open project: its version (AD-14), how its
+//! rebuild went, the slicer 3MFs of it in `exports/` (F-509), its check
+//! results (F-504, F-802) and its print records (F-903). Nothing here is
+//! stored: the status is worked out again for every patch.
+
+use std::path::Path;
+
+use acw_core::ProjectState;
+use acw_core::lifecycle::{self, Check, Facts, Geometry, Lifecycle, Outcome, Print};
+use acw_core::params::Evaluation;
+use acw_core::prints::PrintResult;
+use acw_core::rebuild;
+use acw_store::layout;
+
+use crate::checks::PartChecksView;
+
+/// The number of a version's hex digits a file name in `exports/` carries
+/// (architecture, "Manufacturing, printer and part lifecycle").
+const NAME_DIGITS: usize = acw_tools::tools::export::VERSION_DIGITS;
+
+/// The names of the files in the project's `exports/`. A project without
+/// the folder, or one the app cannot read, has none: the parts then show
+/// no Print-ready.
+pub fn exports(root: &Path) -> Vec<String> {
+    std::fs::read_dir(root.join(layout::EXPORTS))
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The version digits of `part`'s slicer 3MFs among `files`: the names
+/// `export_slicer_3mf` gives, `<part>-<digits>-print.3mf` or
+/// `<part>-<digits>-print-<n>.3mf` when a slicer saved over the first.
+/// A part id has no hyphen, so `export`'s plain `<part>-<digits>.3mf`, and
+/// the files of a part whose id starts the same, never match.
+pub fn prepared<'a>(part: &str, files: &'a [String]) -> Vec<&'a str> {
+    files
+        .iter()
+        .filter_map(|name| {
+            let rest = name.strip_prefix(part)?.strip_prefix('-')?;
+            let rest = rest.strip_suffix(".3mf")?;
+            let (digits, tail) = rest.split_at_checked(NAME_DIGITS)?;
+            let copy = tail.strip_prefix("-print")?;
+            let numbered = copy.is_empty()
+                || copy
+                    .strip_prefix('-')
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            let hex = digits
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+            (numbered && hex).then_some(digits)
+        })
+        .collect()
+}
+
+/// The lifecycle of `part` in `state`. `values` are the state's
+/// parameters, `geometry` how its rebuild went, `checks` the part's row of
+/// the checks slice, and `files` the names in `exports/`.
+pub fn of(
+    state: &ProjectState,
+    part: &str,
+    values: &Evaluation,
+    geometry: Geometry,
+    checks: Option<&PartChecksView>,
+    files: &[String],
+) -> Lifecycle {
+    let version = rebuild::part_version(state, part, values).ok().flatten();
+    // A target that cannot be used gets no check results.
+    let target = state
+        .target_of(part)
+        .filter(|name| acw_tools::target::pinned(state, name).is_ok());
+    let required = required(checks);
+    // The checks slice holds only results for the version the part has now:
+    // the gate keeps them by version and target, and the slice is read
+    // again for every patch. Each was measured against the target it names.
+    let results: Vec<Check<'_>> = match (version.as_deref(), checks) {
+        (Some(version), Some(view)) => view
+            .made_for
+            .as_ref()
+            .map(|made_for| {
+                view.results
+                    .iter()
+                    .map(|result| Check {
+                        version,
+                        target: &made_for.name,
+                        check: result.check.name(),
+                        outcome: outcome(result.status),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    // F-903: every print of the part. Fit feedback (F-904) is not in the
+    // records yet, so no part is Fit confirmed.
+    let prints: Vec<Print<'_>> = state
+        .prints_of(part)
+        .map(|(_, record)| Print {
+            version: &record.version,
+            ok: record.result == PrintResult::Ok,
+            fit_confirmed: false,
+        })
+        .collect();
+    let prepared = prepared(part, files);
+    lifecycle::derive(&Facts {
+        version: version.as_deref(),
+        target,
+        geometry,
+        required: &required,
+        checks: &results,
+        prepared: &prepared,
+        prints: &prints,
+    })
+}
+
+/// The checks a part must pass to count as Checked (F-504): every check
+/// this version runs. A check that waits, or failed to measure, has no
+/// result, and the part stays Modeled. A check the target cannot measure,
+/// such as the minimum wall of a printer without print settings, does not
+/// hold the part: else a part made for it could never be Checked.
+fn required(checks: Option<&PartChecksView>) -> Vec<&'static str> {
+    let unmeasurable = |check: &acw_checks::Check| {
+        checks.is_some_and(|view| view.not_checked.iter().any(|n| n.check == *check))
+    };
+    acw_checks::Check::ALL
+        .into_iter()
+        .filter(|check| check.runs() && !unmeasurable(check))
+        .map(acw_checks::Check::name)
+        .collect()
+}
+
+/// A check's status as the lifecycle counts it: a warning and a failure
+/// are both findings (AD-17).
+fn outcome(status: acw_checks::Status) -> Outcome {
+    match status {
+        acw_checks::Status::Pass => Outcome::Pass,
+        acw_checks::Status::Warn => Outcome::Warn,
+        acw_checks::Status::Fail => Outcome::Fail,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn only_the_slicer_3mfs_of_the_part_count() {
+        let files = names(&[
+            "bracket-0123abcd-print.3mf",
+            "bracket-89abcdef-print-2.3mf",
+            "bracket-0123abcd.3mf",
+            "bracket-0123abcd-2.3mf",
+            "bracket-0123abcd.step",
+            "bracket_left-fedcba98-print.3mf",
+            "bracket-0123ABCD-print.3mf",
+            "bracket-0123abc-print.3mf",
+            "bracket-0123abcd-print-.3mf",
+            "bracket-0123abcd-print-x.3mf",
+            "bracket-0123abcd-printed.3mf",
+            "bracket-0123abcd-print.3mf.tmp",
+        ]);
+        assert_eq!(prepared("bracket", &files), ["0123abcd", "89abcdef"]);
+        assert_eq!(prepared("bracket_left", &files), ["fedcba98"]);
+        assert!(prepared("brack", &files).is_empty());
+    }
+
+    #[test]
+    fn a_check_the_target_cannot_measure_is_not_required() {
+        use crate::checks::{ChecksState, PartChecksView};
+        use acw_checks::{Check, NotChecked};
+
+        let all = ["overhang", "min_wall", "smallest_feature", "build_volume"];
+        assert_eq!(required(None), all);
+        let view = PartChecksView {
+            part: "plate".into(),
+            state: ChecksState::Checked,
+            made_for: None,
+            results: Vec::new(),
+            not_checked: vec![NotChecked {
+                check: Check::MinWall,
+                reason: "the printer has no print settings".into(),
+            }],
+            worst: None,
+            error: None,
+        };
+        assert_eq!(
+            required(Some(&view)),
+            ["overhang", "smallest_feature", "build_volume"]
+        );
+    }
+
+    #[test]
+    fn a_project_without_exports_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(exports(dir.path()).is_empty());
+
+        // Folders do not count, files do.
+        let folder = dir.path().join(layout::EXPORTS);
+        std::fs::create_dir_all(folder.join("sub-0123abcd-print.3mf")).unwrap();
+        std::fs::write(folder.join("bracket-0123abcd-print.3mf"), b"3mf").unwrap();
+        assert_eq!(exports(dir.path()), ["bracket-0123abcd-print.3mf"]);
+    }
+}
