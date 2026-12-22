@@ -33,9 +33,7 @@ export function uses(feature: FeatureView, id: string): boolean {
   const named = (value: InputValue): boolean =>
     typeof value === 'string'
       ? value === id || value.startsWith(`${id}.`)
-      : Array.isArray(value)
-        ? value.some(named)
-        : false;
+      : typeof value === 'object' && value !== null && Object.values(value).some(named);
   return Object.entries(feature.inputs).some(([field, value]) => field !== 'id' && named(value));
 }
 
