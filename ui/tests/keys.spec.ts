@@ -26,7 +26,7 @@ test('a key is saved to the keychain and removed again, and the window never sho
 
   const field = anthropic.getByLabel('API key for Anthropic');
   await expect(field).toHaveAttribute('type', 'password');
-  const save = anthropic.getByRole('button', { name: 'Save' });
+  const save = anthropic.getByRole('button', { name: 'Save', exact: true });
   const remove = anthropic.getByRole('button', { name: 'Remove' });
   await expect(save).toBeDisabled();
   await expect(remove).toBeDisabled();
@@ -58,14 +58,14 @@ test('a locked keychain says so in the settings', async ({ page }) => {
   const rows = await providers(page);
   const field = rows.filter({ hasText: 'Local model or other server' }).getByLabel('API key for OpenAI-compatible');
   await field.fill('qwertzuiop9876543210mnbvcxylkjhg');
-  await rows.filter({ hasText: 'Local model or other server' }).getByRole('button', { name: 'Save' }).click();
+  await rows.filter({ hasText: 'Local model or other server' }).getByRole('button', { name: 'Save', exact: true }).click();
   await expect(settings(page).getByRole('alert')).toContainText('The system keychain is locked');
   await expect(settings(page).getByRole('alert')).toContainText('The key was not changed.');
   await expect(rows.filter({ hasText: 'Local model or other server' })).toContainText('No key');
   // The key was not saved, so it stays in the field to try again.
   await expect(field).toHaveValue('qwertzuiop9876543210mnbvcxylkjhg');
   await page.evaluate(() => window.__acwMockCore?.failKeychain(null));
-  await rows.filter({ hasText: 'Local model or other server' }).getByRole('button', { name: 'Save' }).click();
+  await rows.filter({ hasText: 'Local model or other server' }).getByRole('button', { name: 'Save', exact: true }).click();
   await expect(rows.filter({ hasText: 'Local model or other server' })).toContainText('Key saved');
   await expect(field).toHaveValue('');
   await expect(settings(page).getByRole('alert')).toHaveCount(0);
@@ -76,7 +76,7 @@ test('the command palette removes a saved key', async ({ page }) => {
   const rows = await providers(page);
   const anthropic = rows.filter({ hasText: 'Claude with an API key' });
   await anthropic.getByLabel('API key for Anthropic').fill(KEY);
-  await anthropic.getByRole('button', { name: 'Save' }).click();
+  await anthropic.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(anthropic).toContainText('Key saved');
   await page.keyboard.press('Escape');
   await expect(settings(page)).toBeHidden();

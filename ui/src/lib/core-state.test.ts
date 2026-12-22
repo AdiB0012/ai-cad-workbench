@@ -18,6 +18,7 @@ const EMPTY: Slices = {
   models: defaultModels(),
   preview: null,
   fits: mockFits(new Map()),
+  costs: { month: null, providers: [], project: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 }, error: null },
   materials: { materials: [], editable: false, error: null },
 };
 

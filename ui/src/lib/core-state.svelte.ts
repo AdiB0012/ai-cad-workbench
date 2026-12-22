@@ -8,6 +8,7 @@ import type {
   ChatMessage,
   ChatView,
   Commands,
+  CostsView,
   Core,
   CouponReport,
   EditResult,
@@ -31,6 +32,7 @@ import type {
   Piece,
   PlanInput,
   PreviewView,
+  Price,
   SelectTarget,
   Selected,
   ProjectInfo,
@@ -87,10 +89,20 @@ export class CoreState {
     // Until the first snapshot brings the core's.
     limits: { tool_calls: 50, minutes: 15, tokens: 1_000_000, cost_usd: 2 },
     priced: false,
+    spent: { tokens: 0, cost_usd: null },
+    session: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 },
+    nearing: [],
     abilities: { images: true, tools: true, thinking: false },
   });
   /** Local-only mode and the connection log (F-304, NF-17): the core's privacy slice. */
   privacy = $state<PrivacyView>({ local_only: false, connections: [], dropped: 0, settings_error: null });
+  /** What the assistant's replies cost, the budgets and the prices (F-305): the core's costs slice. */
+  costs = $state<CostsView>({
+    month: null,
+    providers: [],
+    project: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 },
+    error: null,
+  });
   /** Which providers have an API key in the OS keychain (F-306): the core's keys slice. */
   keys = $state<KeysView>({ providers: [], error: null });
   /** The built-in materials, the user's edits and added materials (F-502): the core's materials slice. */
@@ -269,6 +281,7 @@ export class CoreState {
     if (set.models !== undefined) this.models = set.models;
     if (set.preview !== undefined) this.pendingChange = set.preview;
     if (set.fits !== undefined) this.fits = set.fits;
+    if (set.costs !== undefined) this.costs = set.costs;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -479,6 +492,16 @@ export class CoreState {
   /** Sets the limits of the AI turns from the next one on (F-209). */
   setLimits(limits: Limits): Promise<boolean> {
     return this.run('limits_set', { limits });
+  }
+
+  /** Sets the price of `provider`'s model `model` from the next turn on, or goes back to the built-in one with `null` (F-305). */
+  setPrice(provider: ModelProvider, model: string, price: Price | null): Promise<boolean> {
+    return this.run('price_set', { provider, model, price });
+  }
+
+  /** Sets what `provider`'s replies may cost in a month, or no budget with `null` (F-305). */
+  setBudget(provider: ModelProvider, usd: number | null): Promise<boolean> {
+    return this.run('budget_set', { provider, usd });
   }
 
   /** Lets the user pick an image in the core's file picker, for the next message. */
