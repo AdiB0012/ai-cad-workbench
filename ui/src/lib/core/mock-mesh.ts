@@ -164,7 +164,11 @@ export function partMeshes(
     const max: Vec3 = [x + w, h / 2, depth];
     x += w + GAP_MM;
     boxes.set(part.id, { feature: extrude.id, min, max });
-    const handle = mockHandle(JSON.stringify([part.id, min, max]));
+    // The box shows no rounding, but the shape is another one, as in the core.
+    const rounding = part.features
+      .filter((f) => f.kind === 'fillet' && !f.suppressed)
+      .map((f) => resolve(f.inputs.radius_mm, parameters));
+    const handle = mockHandle(JSON.stringify([part.id, min, max, rounding]));
     if (!files.has(handle)) {
       files.set(handle, boxMesh(min, max));
     }

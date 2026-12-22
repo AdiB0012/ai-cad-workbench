@@ -17,6 +17,7 @@ const EMPTY: Slices = {
   keys: { providers: [], error: null },
   models: defaultModels(),
   preview: null,
+  fixes: null,
   fits: mockFits(new Map()),
   materials: { materials: [], editable: false, error: null },
 };

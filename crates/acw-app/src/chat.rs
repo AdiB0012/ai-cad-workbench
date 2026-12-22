@@ -467,3 +467,57 @@ fn image(attached: &Attached) -> ImageView {
         bytes: attached.image.bytes.len(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use acw_gateway::ToolCall;
+    use serde_json::json;
+
+    use super::*;
+
+    fn called(envelope: Value) -> CallView {
+        call(&Called {
+            call: ToolCall {
+                id: "a".into(),
+                name: "set_feature".into(),
+                input: json!({}),
+            },
+            ran: Ran::Answered(envelope),
+            check: None,
+        })
+    }
+
+    #[test]
+    fn a_failed_call_shows_its_place_and_the_fixes_as_data() {
+        let sizes = json!([{ "part": "box", "feature": "rounds", "field": "radius",
+                             "was_mm": 20.0, "value_mm": 11.5 }]);
+        let view = called(json!({ "ok": false, "error": {
+            "code": "KERNEL_FAILED", "message": "too large", "part": "box", "feature": "rounds",
+            "fixes": [{
+                "label": "Set rounds's radius to 11.5 mm instead of 20 mm",
+                "kind": "smaller", "sizes": sizes, "change": "corrected",
+                "calls": [{ "tool": "set_feature", "input": {} }],
+            }],
+        }}));
+        let place = view.place.unwrap();
+        assert_eq!(place.part.as_deref(), Some("box"));
+        assert_eq!(place.feature.as_deref(), Some("rounds"));
+        assert_eq!(place.reference, None);
+        // The window words the fix, and only the model makes its calls.
+        assert_eq!(
+            view.fixes,
+            [json!({ "kind": "smaller", "sizes": sizes, "change": "corrected" })]
+        );
+    }
+
+    #[test]
+    fn a_call_that_worked_or_names_no_part_has_no_place() {
+        for envelope in [
+            json!({ "ok": true, "measure": {} }),
+            json!({ "ok": false, "error": { "code": "DENIED", "message": "no", "fixes": [] } }),
+        ] {
+            let view = called(envelope);
+            assert!(view.place.is_none() && view.fixes.is_empty(), "{view:?}");
+        }
+    }
+}

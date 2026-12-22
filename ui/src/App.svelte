@@ -3,6 +3,7 @@
   import AssistantPanel from './components/AssistantPanel.svelte';
   import ChecksPanel from './components/ChecksPanel.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
+  import FixCard from './components/FixCard.svelte';
   import Header from './components/Header.svelte';
   import Notice from './components/Notice.svelte';
   import ProjectTree from './components/ProjectTree.svelte';
@@ -60,10 +61,11 @@
   }
 
   // When an AI turn shows a preview, the assistant panel comes to the front
-  // (spec section 7, F-205), with the Accept and Reject the preview needs.
+  // (spec section 7, F-205), with the Accept and Reject the preview needs. A
+  // fix's preview has its own card over the model (F-214).
   let previewing = false;
   $effect(() => {
-    const now = coreState.pendingChange !== null;
+    const now = coreState.pendingChange !== null && coreState.chat.waiting === 'review';
     if (now && !previewing) {
       view.expand('assistant');
     }
@@ -103,6 +105,9 @@
            assistant's message box or the project tree. -->
       {#if coreState.failure && view.dialog !== 'recovery'}
         <div class="notice"><Notice failure={coreState.failure} /></div>
+      {/if}
+      {#if coreState.fixes}
+        <div class="fixes"><FixCard view={coreState.fixes} /></div>
       {/if}
     </main>
     <SidePanel
@@ -154,5 +159,16 @@
     transform: translateX(-50%);
     width: min(420px, calc(100% - 32px));
     z-index: 10;
+  }
+  /* At the side, so a fix's ghost stays in view (F-214). */
+  .fixes {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    width: min(340px, calc(100% - 24px));
+    max-height: calc(100% - 24px);
+    display: flex;
+    flex-direction: column;
+    z-index: 9;
   }
 </style>

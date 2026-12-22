@@ -20,6 +20,7 @@
   import type { Actions } from '../lib/actions';
   import type { ChatCall, ChatImage, ChatMessage, ChatReached } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { fixText } from '../lib/fixes';
   import { failureMessage, locale, t } from '../lib/i18n/index.svelte';
   import { selectionLabel } from '../lib/selection-label';
   import ActionButton from './ActionButton.svelte';
@@ -332,6 +333,15 @@
                 <Icon name="tool" size={12} /><span class="tool">{call.tool}</span>
                 <span class="outcome">{outcome(call)}</span>
                 {#if call.detail}<span class="detail">{call.detail}</span>{/if}
+                <!-- F-214: where it failed, and the fixes the core gave the model to choose from. -->
+                {#if call.place}
+                  <span class="detail">{[call.place.part, call.place.feature, call.place.reference].filter(Boolean).join(' · ')}</span>
+                {/if}
+                {#if call.fixes.length > 0}
+                  <ul class="offered" aria-label={t('fix.offered')}>
+                    {#each call.fixes as fix, n (n)}<li>{fixText(fix, t)}</li>{/each}
+                  </ul>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -645,6 +655,12 @@
   .call .detail {
     flex-basis: 100%;
     padding-left: 18px;
+    overflow-wrap: anywhere;
+  }
+  .offered {
+    flex-basis: 100%;
+    margin: 0;
+    padding-left: 32px;
     overflow-wrap: anywhere;
   }
   /* In the user's bubble, which gives it its tint. */

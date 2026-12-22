@@ -188,6 +188,22 @@
     ...core.meshes.filter((m) => m.error !== null).map((m): [string, string] => [m.part, m.error ?? '']),
     ...unloaded,
   ]);
+  /** Parts that do not rebuild, as after opening a project: the core looks for their fixes on request (F-214). */
+  const broken = $derived(new Set(core.meshes.filter((m) => m.state === 'failed').map((m) => m.part)));
+  $effect.pre(() => {
+    const removes = [...broken].map((part) =>
+      actions.register({
+        id: `fix.search.${part}`,
+        label: () => 'fix.search',
+        title: () => 'fix.searchTitle',
+        params: () => ({ part }),
+        // While a change waits as a preview, the search has no model of its own.
+        enabled: () => core.pendingChange === null && core.chat.turn === null,
+        run: () => void core.searchFixes(part),
+      }),
+    );
+    return () => removes.forEach((remove) => remove());
+  });
   /** Parts of the ghost the view cannot show, with why. */
   const ghostNotShown = $derived<[string, string][]>([
     ...(core.pendingChange?.meshes ?? [])
@@ -525,7 +541,8 @@
         <ActionButton id="selection.clear" variant="text" />
       </section>
     {/if}
-    {#if ghosted > 0}
+    <!-- The legend names the assistant's change; a fix's card names its preview itself (F-214). -->
+    {#if ghosted > 0 && core.fixes === null}
       <p class="legend"><span class="dash" aria-hidden="true"></span>{t('viewport.legendPreview')}</p>
     {/if}
     {#if waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
@@ -537,7 +554,10 @@
           <li>{t('viewport.buildingPreview', { count: ghostWaiting })}</li>
         {/if}
         {#each notShown as [part, why], i (i)}
-          <li class="not-shown">{t('viewport.notShown', { part, reason: why })}</li>
+          <li class="not-shown">
+            <span>{t('viewport.notShown', { part, reason: why })}</span>
+            {#if broken.has(part)}<ActionButton id={`fix.search.${part}`} variant="text" tone="secondary" />{/if}
+          </li>
         {/each}
         {#each ghostNotShown as [part, why], i (i)}
           <li class="not-shown">{t('viewport.notShownPreview', { part, reason: why })}</li>
@@ -686,8 +706,19 @@
     box-shadow: var(--elev-2);
   }
   .not-shown {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     color: var(--bad);
     overflow-wrap: anywhere;
+  }
+  .not-shown span {
+    flex: 1;
+    min-width: 0;
+  }
+  .not-shown :global(.btn) {
+    flex: none;
+    color: var(--text);
   }
   .legend {
     position: absolute;
