@@ -8,11 +8,11 @@ const panel = (page: Page) => page.getByRole('complementary', { name: 'Project',
 const menu = (page: Page) => page.getByRole('menu', { name: 'Export motor_mount' });
 const trigger = (page: Page) => panel(page).getByRole('button', { name: 'Export motor_mount' });
 
-async function openGearbox(page: Page) {
+async function openGearbox(page: Page, folder = '/projects/gearbox') {
   const opened = await open(page);
-  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/gearbox'));
+  await page.evaluate((path) => window.__acwMockCore?.pickFolder(path), folder);
   await panel(page).getByRole('button', { name: 'Open project…' }).click();
-  await expect(page.getByRole('banner')).toContainText('gearbox');
+  await expect(page.getByRole('banner')).toContainText(folder.split('/').pop() ?? '');
   return opened;
 }
 
@@ -116,6 +116,15 @@ test('the file for the slicer says what to pick in the slicer', async ({ page })
   await expect(panel(page).getByText(/^Suggested settings/)).toBeHidden();
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
+});
+
+test('a part made for no printer gets no file for the slicer, and the row says why', async ({ page }) => {
+  const { errors } = await openGearbox(page, '/projects/no-target');
+  await trigger(page).click();
+  await menu(page).getByRole('menuitem', { name: /^For the slicer/ }).click();
+  await expect(panel(page).getByText(/motor_mount is made for no printer, so the file has no plate to go on/)).toBeVisible();
+  await expect(panel(page).getByText(/^Saved /)).toBeHidden();
+  expect(errors).toEqual([]);
 });
 
 test('the palette opens the menu with the focus in it', async ({ page }) => {

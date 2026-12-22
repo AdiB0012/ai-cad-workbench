@@ -12,6 +12,7 @@
   import type { SlicerSettings } from '../lib/core';
   import { locale, t } from '../lib/i18n/index.svelte';
   import { EXPORT_KINDS } from '../lib/project-actions';
+  import { madeForLine } from '../lib/target';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
   import Icon from './Icon.svelte';
@@ -33,11 +34,16 @@
   const exported = $derived(core.exported?.part === part ? core.exported.result : null);
   const file = $derived(exported?.ok && typeof exported.measure.file === 'string' ? exported.measure.file : null);
   const size = $derived(typeof exported?.measure.bytes === 'number' ? exported.measure.bytes : 0);
-  // The core's line, such as "Bambu Lab P1S · 0.4 mm nozzle · PLA · …";
-  // names from the project's files show as text (F-810).
-  const madeFor = $derived(
-    file && typeof exported?.measure.made_for === 'string' ? exported.measure.made_for : null,
-  );
+  // What the file is made for, such as "Bambu Lab P1S · 0.4 mm nozzle ·
+  // PLA · …". The line goes with any change of the model, a new target
+  // included, so the part's own "made for" words it in the user's language
+  // (NF-19); the core's line stands in if the two name different targets.
+  // Names from the project's files show as text (F-810).
+  const madeFor = $derived.by(() => {
+    if (!file || typeof exported?.measure.made_for !== 'string') return null;
+    const made = core.parts.find((p) => p.id === part)?.made_for;
+    return made?.target && made.name === exported.measure.target ? madeForLine(made, t) : exported.measure.made_for;
+  });
   const settings = $derived(file ? ((exported?.measure.settings as SlicerSettings | undefined) ?? null) : null);
 
   /** The suggested settings in the user's language. */

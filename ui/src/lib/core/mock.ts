@@ -677,18 +677,14 @@ function feature(
 }
 
 /** The limits of an AI turn until the user sets others, as in the core (F-209). */
-/** What the mock's `export_slicer_3mf` answers beyond the file: the new project's default target (F-509, F-800). */
-export const MOCK_SLICER = {
-  target: 'bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla',
-  made_for: 'Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate',
-  settings: {
-    layer_height_mm: 0.2,
-    line_width_mm: 0.42,
-    wall_count: 2,
-    top_layer_count: 5,
-    bottom_layer_count: 3,
-    sparse_infill_pct: 15,
-  },
+/** The settings the mock's `export_slicer_3mf` suggests: Bambu Studio's for a 0.4 mm nozzle (F-509). */
+export const MOCK_SLICER_SETTINGS = {
+  layer_height_mm: 0.2,
+  line_width_mm: 0.42,
+  wall_count: 2,
+  top_layer_count: 5,
+  bottom_layer_count: 3,
+  sparse_infill_pct: 15,
 };
 
 export const DEFAULT_LIMITS: Limits = { tool_calls: 50, minutes: 15, tokens: 1_000_000, cost_usd: 2 };
@@ -2064,12 +2060,30 @@ export function createMockCore(
       }
       // The core's version is a hash; the model's revision stands in for it.
       const version = modelRevision.toString(16).padStart(8, '0');
-      // F-509: the slicer's 3MF names the target the part is made for and
-      // the settings it suggests, as the core's answer does.
-      const measure =
-        tool === 'export_slicer_3mf'
-          ? { file: `exports/${part}-${version}-print.3mf`, version, bytes: 48_213, ...MOCK_SLICER }
-          : { file: `exports/${part}-${version}.${format}`, version, bytes: 48_213 };
+      if (tool === 'export') {
+        const measure = { file: `exports/${part}-${version}.${format}`, version, bytes: 48_213 };
+        return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], error: null });
+      }
+      // F-509: the slicer's 3MF goes on the plate of the part's target, and
+      // the answer names the target and the settings it suggests.
+      const made = state.parts.find((p) => p.id === part)?.made_for ?? null;
+      if (!made) {
+        const why = `${part} is made for no printer, so the file has no plate to go on; set the project's target with set_target`;
+        return Promise.resolve(refusal(tool, 'INVALID_INPUT', why, { field: 'part' }).result);
+      }
+      if (!made.target) {
+        const why = `the target ${made.name} that ${part} is made for cannot be used: ${made.error ?? 'it does not read'}; set it again with set_target`;
+        return Promise.resolve(refusal(tool, 'INVALID_INPUT', why, { field: 'part' }).result);
+      }
+      const { printer, nozzle_mm, material, plate } = made.target;
+      const measure = {
+        file: `exports/${part}-${version}-print.3mf`,
+        version,
+        bytes: 48_213,
+        target: made.name,
+        made_for: [printer.name, `${nozzle_mm} mm nozzle`, material.name, plate.name].join(' · '),
+        settings: MOCK_SLICER_SETTINGS,
+      };
       return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], error: null });
     },
     edit_preview: ({ tool, input, based_on }) => {
