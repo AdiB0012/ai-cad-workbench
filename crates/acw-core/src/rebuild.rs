@@ -270,6 +270,18 @@ fn leave_out(feature: &mut Value, unused: &BTreeSet<String>) {
     feature["hash"] = json!(digest);
 }
 
+/// The version of part `id` in `state` (AD-14), with `values` from the
+/// state's parameters: [`version`] of its [`part_request`]. None when the
+/// state has no such part; an error when the part's graph is refused, so it
+/// has no version to print or compare (F-903).
+pub fn part_version(
+    state: &ProjectState,
+    id: &str,
+    values: &Evaluation,
+) -> Result<Option<String>, Error> {
+    Ok(part_request(state, id, values)?.map(|request| version(&request)))
+}
+
 /// The SHA-256 of a resolved feature, as lowercase hex, over its JSON with
 /// keys in sorted order. The order is fixed here, not left to `serde_json`:
 /// its maps would keep insertion order if any crate in a build turned on its
@@ -3514,5 +3526,19 @@ mod tests {
             assert_ne!(on_head("10 mm"), bare);
             assert_ne!(on_head("10 mm"), on_head("12 mm"));
         }
+    }
+
+    #[test]
+    fn part_version_is_the_version_of_the_part_s_request() {
+        let state = plate_state();
+        let request = part_request(&state, "plate", &ok()).unwrap().unwrap();
+        assert_eq!(
+            part_version(&state, "plate", &ok()).unwrap(),
+            Some(version(&request))
+        );
+        assert_eq!(part_version(&state, "wing", &ok()).unwrap(), None);
+        // A part whose graph is refused has no version.
+        let broken = state_with(json!({"part": "plate"}), &[]);
+        assert!(part_version(&broken, "plate", &ok()).is_err());
     }
 }
