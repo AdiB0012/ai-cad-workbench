@@ -38,6 +38,9 @@ struct Kernel {
 /// A planar face: the way it faces, and its centre.
 type Face = ([f64; 3], [f64; 3]);
 
+/// The sides a sketch's lines give an extrude, by the line's id.
+type Sides = Vec<(String, Face)>;
+
 impl Kernel {
     fn rebuilds(&self) -> usize {
         self.asked.lock().unwrap().len()
@@ -50,7 +53,7 @@ impl Kernel {
     /// The faces of the part, or the feature where it stops.
     fn build(request: &Value) -> Result<BTreeMap<String, Face>, ToolError> {
         let mut faces: BTreeMap<String, Face> = BTreeMap::new();
-        let mut lines: BTreeMap<String, Vec<(String, [f64; 3], [f64; 3])>> = BTreeMap::new();
+        let mut lines: BTreeMap<String, Sides> = BTreeMap::new();
         let mut depth: BTreeMap<String, f64> = BTreeMap::new();
         let (mut rounded, mut split) = (false, false);
         for feature in request["features"].as_array().into_iter().flatten() {
@@ -80,8 +83,10 @@ impl Kernel {
                         let long = (x1 - x0).hypot(y1 - y0);
                         Some((
                             e["id"].as_str()?.to_string(),
-                            [(y1 - y0) / long, (x0 - x1) / long, 0.0],
-                            [(x0 + x1) / 2.0, (y0 + y1) / 2.0, 0.0],
+                            (
+                                [(y1 - y0) / long, (x0 - x1) / long, 0.0],
+                                [(x0 + x1) / 2.0, (y0 + y1) / 2.0, 0.0],
+                            ),
                         ))
                     });
                     lines.insert(id.to_string(), sides.collect());
@@ -95,8 +100,8 @@ impl Kernel {
                         format!("{id}.end"),
                         ([0.0, 0.0, 1.0], [0.0, 0.0, base + high]),
                     );
-                    for (side, facing, centre) in &lines[feature["profile"].as_str().unwrap()] {
-                        faces.insert(format!("{id}.side[{side}]"), (*facing, *centre));
+                    for (side, face) in &lines[feature["profile"].as_str().unwrap()] {
+                        faces.insert(format!("{id}.side[{side}]"), *face);
                     }
                 }
                 "fillet" => {

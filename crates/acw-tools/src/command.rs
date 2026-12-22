@@ -28,10 +28,10 @@ use std::cell::RefCell;
 use acw_core::{ChangeSet, Journal, ProjectState, Source, Transactions, transaction::Savepoint};
 use serde_json::Value;
 
-use crate::core_executor::from_core;
+use crate::core_executor::{CoreExecutor, from_core, no_executor};
 use crate::envelope::{Envelope, Outcome, Warning};
 use crate::error::ToolError;
-use crate::geometry::{Gate, Geometry, Shown};
+use crate::geometry::{Gate, Geometry, NoWorker, Shown};
 use crate::log::{ActionLog, Event, redact, was_redacted};
 use crate::policy::{Actor, Confirm, Context};
 use crate::recovery::{Bench, FixCall, Search};
@@ -1123,6 +1123,19 @@ pub struct ReplayPolicy {
     /// Run `io` tools, such as an export, again. Off, they are kept in the
     /// log and not repeated; they change no model.
     pub run_io: bool,
+}
+
+/// Whether this build runs `call`, and does not refuse its tool for want of
+/// an executor. The call is tried on an empty project without a worker,
+/// where a tool that runs fails on its input at the latest; nothing is kept.
+pub(crate) fn runs(call: &Call) -> bool {
+    let mut gate = Gate::new(Box::new(NoWorker));
+    let routed = Routed {
+        core: &CoreExecutor,
+        gate: RefCell::new(&mut gate),
+    };
+    let tried = routed.run(call, &Context::user(), &ProjectState::new());
+    tried.err() != Some(no_executor(call))
 }
 
 /// The executor of every call on the command path: the query tools that

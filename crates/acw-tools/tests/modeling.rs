@@ -15,8 +15,8 @@ use acw_core::{Author, ChangeSet, ProjectState, Transactions};
 use acw_tools::edit::to_input;
 use acw_tools::spec::{Effect, Group};
 use acw_tools::{
-    CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Executor, Geometry, MemoryLog, Phase,
-    Registry, Request, Sinks, ToolError, Unchecked,
+    Actor, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Executor, Geometry, MemoryLog,
+    Phase, Registry, Request, Sinks, ToolError, Unchecked,
 };
 use serde_json::{Value, json};
 
@@ -1365,4 +1365,149 @@ fn set_feature_edits_a_sweep_and_a_boolean_by_their_add_tools() {
         json!({ "part": "plate", "id": "guide", "set": { "path": "ring" } }),
     );
     assert_eq!(refusal(&refused).code, ErrorCode::InvalidInput);
+}
+
+/// A hand edit with the user's click on its confirmation dialog (F-209).
+fn hand_confirmed(path: &mut CommandPath, tool: &str, input: Value) -> Envelope {
+    let based_on = path.transactions().revision();
+    let click = path.user_clicked(&Context::user(), tool, &input).unwrap();
+    path.hand(
+        Request {
+            tool,
+            input: &input,
+            confirmation: Some(&click),
+            at: AT,
+        },
+        tool,
+        based_on,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    )
+}
+
+#[test]
+fn delete_part_waits_for_the_users_click_and_takes_the_part() {
+    let mut path = plate_with_cutter();
+    assert!(hand(&mut path, "create_part", json!({ "part": "lid" })).ok);
+    let input = json!({ "part": "plate", "intent": "The lid takes its place" });
+
+    // Without the click nothing goes (F-209).
+    let unasked = hand(&mut path, "delete_part", input.clone());
+    let err = refusal(&unasked);
+    assert_eq!(err.code, ErrorCode::Denied);
+    assert!(err.message.contains("confirmation"), "{}", err.message);
+    assert!(path.transactions().state().part("plate").is_some());
+
+    // A click on another input unlocks nothing.
+    let other = path
+        .user_clicked(&Context::user(), "delete_part", &json!({ "part": "lid" }))
+        .unwrap();
+    let based_on = path.transactions().revision();
+    let wrong = path.hand(
+        request_with("delete_part", &input, &other),
+        "delete_part",
+        based_on,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    );
+    assert_eq!(refusal(&wrong).code, ErrorCode::Denied);
+
+    let deleted = hand_confirmed(&mut path, "delete_part", input);
+    assert!(deleted.ok, "{deleted:?}");
+    assert_eq!(
+        Value::Object(deleted.measure.clone()),
+        json!({ "part": "plate",
+                "features_removed": ["outline", "plate", "slot_s", "cutter"] })
+    );
+    assert_eq!(deleted.affected, ["plate"]);
+    assert!(Registry::new().conforms("delete_part", &deleted).is_ok());
+    let state = path.transactions().state();
+    assert_eq!(state.part_ids().collect::<Vec<_>>(), ["lid"]);
+    // Why its features existed stays; why it went is a record of its own.
+    assert!(state.intent("feature.plate.outline").is_some());
+    let why = state.intent("delete.plate.1").unwrap();
+    assert_eq!(why.text, "The lid takes its place");
+    assert_eq!(
+        (why.part.as_deref(), why.feature.as_deref()),
+        (Some("plate"), None)
+    );
+    assert_eq!(why.author, Author::User);
+
+    // One undo step brings it back whole.
+    path.undo(
+        Actor::User,
+        path.transactions().revision(),
+        AT,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    )
+    .unwrap();
+    assert_eq!(features(&path, "plate").len(), 4);
+
+    // A part that is not there, and a second deletion's record.
+    let missing = hand_confirmed(&mut path, "delete_part", json!({ "part": "hood" }));
+    assert_eq!(refusal(&missing).field.as_deref(), Some("part"));
+    let again = hand_confirmed(
+        &mut path,
+        "delete_part",
+        json!({ "part": "plate", "intent": "Gone for good" }),
+    );
+    assert!(again.ok, "{again:?}");
+    // The undo took the first record back with the part, so the second
+    // deletion's reason is the first record again.
+    let state = path.transactions().state();
+    assert_eq!(
+        state.intent("delete.plate.1").unwrap().text,
+        "Gone for good"
+    );
+    assert!(state.intent("delete.plate.2").is_none());
+}
+
+#[test]
+fn delete_part_from_an_ai_turn_needs_the_users_click_too() {
+    let mut path = plate_with_cutter();
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    let based_on = path.transactions().revision();
+    path.begin(&agent, based_on, AT, &mut log).unwrap();
+    let input = json!({ "part": "plate" });
+    // The turn waits for the click before it calls (ACW-40).
+    assert!(path.confirm_needed(&agent, "delete_part", &input).is_some());
+    let unasked = path.call(&agent, request("delete_part", &input), &mut log);
+    assert_eq!(refusal(&unasked).code, ErrorCode::Denied);
+    let click = path.user_clicked(&agent, "delete_part", &input).unwrap();
+    let deleted = path.call(
+        &agent,
+        request_with("delete_part", &input, &click),
+        &mut log,
+    );
+    assert!(deleted.ok, "{deleted:?}");
+    // Staged, not committed, until the user accepts (F-205).
+    assert!(path.transactions().view().part("plate").is_none());
+    assert!(path.transactions().state().part("plate").is_some());
+    // A model never reaches it outside the act phase.
+    path.reject(&Context::user(), AT, &mut log).unwrap();
+    let planning = Context::agent(Phase::Plan);
+    path.begin(&planning, based_on, AT, &mut log).unwrap();
+    let early = path.call(&planning, request("delete_part", &input), &mut log);
+    assert_eq!(refusal(&early).code, ErrorCode::Denied);
+}
+
+fn request_with<'a>(
+    tool: &'a str,
+    input: &'a Value,
+    click: &'a acw_tools::Confirmation,
+) -> Request<'a> {
+    Request {
+        tool,
+        input,
+        confirmation: Some(click),
+        at: AT,
+    }
 }
