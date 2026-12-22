@@ -112,6 +112,9 @@ pub struct PartView {
     /// What the part is made for: its own target, or the project's
     /// default (F-800).
     pub made_for: Option<MadeFor>,
+    /// The part's short names for faces, such as `top`, and the face name
+    /// each stands for (Appendix B, 5.1, rule 5).
+    pub aliases: BTreeMap<String, String>,
     pub features: Vec<FeatureView>,
 }
 
@@ -2111,6 +2114,7 @@ impl Workbench {
                         .map(|(id, made_for)| PartView {
                             id: id.to_string(),
                             made_for,
+                            aliases: aliases_of(state.part(id)),
                             features: features_of(state.part(id), state),
                         })
                         .collect(),
@@ -2454,6 +2458,17 @@ pub(crate) fn features_of(graph: Option<&Value>, records: &ProjectState) -> Vec<
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// A part's aliases, each with the face name it stands for.
+fn aliases_of(graph: Option<&Value>) -> BTreeMap<String, String> {
+    graph
+        .and_then(|g| g.get("aliases"))
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(alias, face)| Some((alias.clone(), face.as_str()?.to_string())))
+        .collect()
 }
 
 fn text(value: &Value, key: &str) -> String {
@@ -4428,6 +4443,26 @@ mod tests {
                 author: Author::Ai,
                 at: AT.into(),
             })
+        );
+    }
+
+    /// The window's form for a face name says when a name is in use (F-120).
+    #[test]
+    fn a_part_shows_the_names_its_faces_have() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        assert!(wb.snapshot().slices.parts[0].aliases.is_empty());
+        let input = serde_json::json!({ "part": "plate", "alias": "top", "face": "body.end" });
+        let based_on = shown_revision(&wb);
+        let done = wb
+            .edit("set_alias", &input, "Name the top", false, based_on, AT)
+            .unwrap();
+        assert!(done.ok, "{:?}", done.error);
+        let patch = wb.publish().unwrap();
+        assert!(keys(&patch).contains(&"parts"));
+        assert_eq!(
+            wb.snapshot().slices.parts[0].aliases,
+            BTreeMap::from([("top".to_string(), "body.end".to_string())])
         );
     }
 

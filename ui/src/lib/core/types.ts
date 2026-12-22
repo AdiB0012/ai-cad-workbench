@@ -57,6 +57,8 @@ export interface PartView {
   id: string;
   /** What the part is made for: its own target, or the project's default (F-800). */
   made_for: MadeFor | null;
+  /** The part's short names for faces, such as `top`, and the face name each stands for. */
+  aliases: Record<string, string>;
   features: FeatureView[];
 }
 
@@ -921,6 +923,23 @@ export interface Edited {
   result: EditResult;
 }
 
+/**
+ * A tool the right-click menu may offer (F-120): one a model may call too,
+ * that changes or reads the model, with its input schema (Appendix A).
+ */
+export interface MenuTool {
+  /** The versioned id, such as `add_fillet@1`. */
+  id: string;
+  name: string;
+  version: number;
+  group: string;
+  effect: 'propose' | 'read';
+  /** `confirm`: the user's click on its own dialog comes first (F-209). */
+  risk: 'safe' | 'confirm';
+  summary: string;
+  input: Record<string, unknown>;
+}
+
 /** The formats `export@1` writes (F-702). */
 export type ExportFormat = 'step' | 'stl' | '3mf';
 
@@ -946,10 +965,12 @@ export interface Commands {
   project_close: { args: NoArgs; result: Applied };
   edit_undo: { args: { based_on: number }; result: Applied };
   edit_redo: { args: { based_on: number }; result: Applied };
+  /** The tools the right-click menu may offer, with their input schemas (F-120). */
+  tools_list: { args: NoArgs; result: MenuTool[] };
   /**
-   * A hand edit through the tool registry (F-107, F-902). `label` names it
-   * in the history. `confirmed` says that the user's click confirmed the
-   * change, for a tool that waits for one, such as `set_target` (F-209).
+   * A hand edit through the tool registry (F-107, F-902). `label` names it in
+   * the history. `confirmed` says the user clicked OK in the tool's own
+   * dialog; without it, a `confirm` tool answers `DENIED` (F-209).
    */
   edit_call: {
     args: { tool: string; input: unknown; label: string; confirmed?: boolean; based_on: number };

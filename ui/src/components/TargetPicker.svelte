@@ -169,7 +169,7 @@
     }
     const mine = view.targetPicker;
     sending = true;
-    const result = await core.edit('set_target', input, label, { confirmed: true });
+    const result = await core.edit('set_target', input, label, true);
     sending = false;
     // A command that failed shows in the notice.
     if (!result) return;

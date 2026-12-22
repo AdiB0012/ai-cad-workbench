@@ -3,9 +3,10 @@
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import type { Theme } from '../lib/view.svelte';
   import { MeshLoader } from '../lib/viewport/loader';
-  import { measure, refFor, type Line, type Picked } from '../lib/viewport/measure';
+  import { measure, refFor, type FaceRef, type Line, type Picked } from '../lib/viewport/measure';
   import { at, share, snapped, stepFor } from '../lib/viewport/section';
   import {
     ViewportScene,
@@ -16,7 +17,7 @@
     type SceneColors,
     type Section,
   } from '../lib/viewport/scene';
-  import type { Selected } from '../lib/core';
+  import type { SelectTarget, Selected } from '../lib/core';
   import { selectionLabel } from '../lib/selection-label';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
@@ -26,6 +27,7 @@
 
   const actions = getContext<Actions>('actions');
   const core = getContext<CoreState>('core');
+  const menu = getContext<EditMenu>('menu');
   let host: HTMLDivElement;
   let canvas: HTMLCanvasElement;
   // A class instance: Svelte tracks the reference, not the scene's insides.
@@ -45,12 +47,12 @@
   let extent = $state<[number, number] | null>(null);
   /** Measuring: up to two picked faces, and what the core measured on them (F-109). */
   let measuring = $state(false);
-  let picks = $state<{ at: FaceAt; picked: Picked }[]>([]);
+  let picks = $state<{ at: FaceAt; picked: Picked<FaceRef> }[]>([]);
   let lines = $state<Line[]>([]);
   /** Counts the measurements asked for, so only the newest answer shows. */
   let asked = 0;
-  /** Where the pointer went down, to tell a click from a turn of the view. */
-  let down: [number, number] | null = null;
+  /** Which button went down where, to tell a click from a turn or a move of the view. */
+  let down: { button: number; x: number; y: number } | null = null;
 
   /**
    * The part whose target the "made for" line shows (F-800): the one
@@ -65,18 +67,53 @@
   /** How many faces and edges the selection marks in the scene, for tests. */
   let marked = $state(0);
 
+  /** What the scene shows under a canvas point: a face, or an edge by the two faces it lies between. */
+  type Hit = NonNullable<ReturnType<ViewportScene['pickEdgeOrFace']>>;
+
+  /** `at` as the core takes a click on it (F-110). */
+  function targetAt(at: Hit): SelectTarget {
+    return 'face' in at ? { face: { handle: at.handle, face: at.face } } : { edge: { handle: at.handle, faces: at.faces } };
+  }
+
   /** Selects the edge or face under the canvas point `x`, `y`; nothing there clears the selection (F-110). */
   function selectAt(x: number, y: number, add: boolean): void {
     const at = scene?.pickEdgeOrFace(x, y);
-    if (!at) {
-      if (!add && core.selectedRefs.length > 0) {
-        void core.clearSelection();
-      }
-      return;
+    if (at) {
+      void core.selectTarget(targetAt(at), add);
+    } else if (!add && core.selectedRefs.length > 0) {
+      void core.clearSelection();
     }
-    const target =
-      'face' in at ? { face: { handle: at.handle, face: at.face } } : { edge: { handle: at.handle, faces: at.faces } };
-    void core.selectTarget(target, add);
+  }
+
+  /** Whether the selection holds `at`, by itself or with its whole part. */
+  function isSelected(at: Hit): boolean {
+    const part = bodyOf(at.handle)?.part;
+    if (core.selectedRefs.some((s) => s.kind === 'part' && s.part === part)) {
+      return true;
+    }
+    const { faces, edges } = marks(core.selectedRefs);
+    if ('face' in at) {
+      return faces.some((f) => f.handle === at.handle && f.face === at.face);
+    }
+    const [one, other] = at.faces;
+    return edges.some(
+      ({ handle, a, b }) =>
+        handle === at.handle && ((a.includes(one) && b.includes(other)) || (a.includes(other) && b.includes(one))),
+    );
+  }
+
+  /**
+   * Opens the menu for the edge or face under the pointer (F-120). One that
+   * is not selected is selected first; when the core refuses that, the menu
+   * stays closed and the refusal shows as for a click.
+   */
+  async function menuAt(event: PointerEvent): Promise<void> {
+    const at = scene?.pickEdgeOrFace(event.offsetX, event.offsetY);
+    const { clientX, clientY } = event;
+    if (at) {
+      const ready = isSelected(at) ? Promise.resolve(true) : core.selectTarget(targetAt(at), false);
+      await menu.showOnce(ready, 'selection', clientX, clientY);
+    }
   }
 
   /** The faces and edges of the drawn meshes that the selection names. */
@@ -408,6 +445,13 @@
     });
   });
 
+  // What the menu measured was about the selection and the model as they were.
+  $effect(() => {
+    void core.selectedRefs;
+    void core.project?.revision;
+    menu.clearMeasured();
+  });
+
   $effect(() => {
     scene?.setSection(section ? { ...section } : null);
   });
@@ -423,6 +467,16 @@
   });
 </script>
 
+{#snippet measurements(shown: Line[])}
+  <ul class="lines" role="status">
+    {#each shown as line, i (i)}
+      <li class:failed={line.key === 'viewport.measureFailed' || line.key === 'viewport.measureOnePart' || line.key === 'viewport.measureNoName' || line.key === 'viewport.measureNoAnswer'}>
+        {t(line.key, line.params)}
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+
 <div class="viewport" bind:this={host}>
   <canvas
     bind:this={canvas}
@@ -436,16 +490,21 @@
     data-ghost={ghosted}
     class:measuring
     onpointerdown={(event) => {
-      // Only the primary button picks; the others turn and move the view.
-      down = event.button === 0 && event.isPrimary ? [event.offsetX, event.offsetY] : null;
+      // A click of the primary button picks and one of the right button opens
+      // the menu; a drag of either turns or moves the view.
+      down = event.button !== 1 && event.isPrimary ? { button: event.button, x: event.offsetX, y: event.offsetY } : null;
     }}
     onpointerup={(event) => {
       const start = down;
       down = null;
-      if (!start || event.button !== 0 || Math.hypot(event.offsetX - start[0], event.offsetY - start[1]) >= 4) {
+      if (!start || event.button !== start.button || Math.hypot(event.offsetX - start.x, event.offsetY - start.y) >= 4) {
         return;
       }
-      if (measuring) {
+      if (event.button === 2) {
+        if (!measuring) void menuAt(event);
+      } else if (event.button !== 0) {
+        return;
+      } else if (measuring) {
         pickAt(event.offsetX, event.offsetY);
       } else {
         selectAt(event.offsetX, event.offsetY, event.shiftKey);
@@ -515,13 +574,7 @@
               {/if}
             {/each}
           </ul>
-          <ul class="lines" role="status">
-            {#each lines as line, i (i)}
-              <li class:failed={line.key === 'viewport.measureFailed' || line.key === 'viewport.measureOnePart' || line.key === 'viewport.measureNoName' || line.key === 'viewport.measureNoAnswer'}>
-                {t(line.key, line.params)}
-              </li>
-            {/each}
-          </ul>
+          {@render measurements(lines)}
           <ActionButton id="measure.clear" variant="text" />
         {/if}
       </section>
@@ -533,6 +586,7 @@
             <li>{selectionLabel(selected)}</li>
           {/each}
         </ul>
+        {#if menu.measured.length > 0}{@render measurements(menu.measured)}{/if}
         <ActionButton id="selection.clear" variant="text" />
       </section>
     {/if}

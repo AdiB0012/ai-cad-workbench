@@ -33,9 +33,11 @@ export type Theme = (typeof THEMES)[number];
 export type BottomTab = 'checks' | 'history';
 /**
  * A modal dialog over the window. One at a time. A recovery waiting for the
- * user's answer comes before every other dialog (F-115).
+ * user's answer comes before every other dialog (F-115). `tool` is the form
+ * of a tool from the right-click menu, and `confirm` the question before a
+ * tool that needs the user's OK (F-120, F-209).
  */
-export type Dialog = 'palette' | 'settings' | 'recovery';
+export type Dialog = 'palette' | 'settings' | 'recovery' | 'tool' | 'confirm';
 
 /** The sections of the settings dialog (spec section 7, "Settings"). */
 export const SETTINGS_SECTIONS = ['general', 'providers', 'printers', 'materials', 'components', 'privacy'] as const;
