@@ -32,8 +32,10 @@ from OCP.BRepAlgoAPI import (
 )
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import (
+    BRepBuilderAPI_MakeEdge,
     BRepBuilderAPI_MakeFace,
     BRepBuilderAPI_MakePolygon,
+    BRepBuilderAPI_MakeWire,
     BRepBuilderAPI_Transform,
 )
 from OCP.BRepCheck import BRepCheck_Analyzer
@@ -113,7 +115,8 @@ from acw_geometry.standard import generate
 
 # Feature types this worker build replays (F-101).
 SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell",
-             "boolean", "pattern", "mirror", "hole", "standard_part")
+             "boolean", "pattern", "mirror", "hole", "standard_part", "pin", "alignment_pin",
+             "dovetail")
 
 
 @dataclass
@@ -1280,12 +1283,21 @@ def _floors_kept(body: Body, anchors: Sequence[Anchor], fid: str) -> None:
 
 
 def _ran_out(anchor: Anchor) -> str:
-    """Why a hole that ran out of the part is refused, and what to do
-    instead. Only a plain or clearance hole's depth is the call's."""
-    gone = f"hole {anchor.label} runs out of the part"
+    """Why a hole or a slot that ran out of the part is refused, and what to
+    do instead. Only a plain or clearance hole's depth is the call's; a
+    joint's comes from its layout and the fit."""
     kind = anchor.kind
+    gone = f"{'slot' if kind == 'dovetail' else 'hole'} {anchor.label} runs out of the part"
     if kind in ("plain", "clearance"):
         return f"{gone}, so it has no floor; drill it through, or make it shallower"
+    if kind == "pin_hole":
+        return (f"{gone}: the part is thinner there than the pin's hole, which runs the "
+                "pin's length and the fit deep; make the part thicker there, or the pin "
+                "shorter")
+    if kind == "dovetail":
+        return (f"{gone}: the part is thinner there than the slot, which runs the tail's "
+                "depth and the fit deep; make the part thicker there, or the dovetail "
+                "shallower")
     what = {
         "heat_insert": "the insert's hole",
         "tapped": "the screw's thread",
@@ -1423,6 +1435,196 @@ def do_mirror(replay: Replay, f: dict[str, Any]) -> None:
     _place(replay, fid, f.get("body", "main"), items, trsf, f"{fid}[1]")
 
 
+# The ends of a pin joint, and of a dovetail (F-503). The core sends each
+# one's finished numbers: a female end's from the part's fit table (AD-04).
+PIN_ENDS = ("pin", "hole")
+DOVETAIL_ENDS = ("tail", "slot")
+
+
+def _turned(fid: str, what: str, point: gp_Pnt, along: gp_Dir, radial: gp_Dir,
+            outline: Sequence[tuple[float, float, str | None]],
+            ) -> tuple[TopoDS_Shape, dict[str, list[TopoDS_Face]]]:
+    """A solid turned a full turn about the axis through `point` along
+    `along`, from a closed outline in the half plane `radial` spans with the
+    axis. Each corner is (radius, height, role): `role` names the face that
+    the edge from this corner to the next one sweeps, or None for a face
+    that gets no name, such as a pin's base, which merges with the face it
+    stands on."""
+    wire = BRepBuilderAPI_MakeWire()
+    edges = []
+    corners = [point.Translated(gp_Vec(radial).Multiplied(r).Added(gp_Vec(along).Multiplied(h)))
+               for r, h, _ in outline]
+    for i, corner in enumerate(corners):
+        wire.Add(BRepBuilderAPI_MakeEdge(corner, corners[(i + 1) % len(corners)]).Edge())
+        # The edge as the wire holds it, which the face and the sweep use.
+        edges.append(wire.Edge())
+    face = BRepBuilderAPI_MakeFace(wire.Wire(), True)
+    if not face.IsDone():
+        raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {what}")
+    builder = BRepPrimAPI_MakeRevol(face.Face(), gp_Ax1(point, along), 2 * math.pi)
+    builder.Build()
+    if not builder.IsDone():
+        raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {what}")
+    # As in a full revolve: the sweep's own record has every face, also the
+    # ones swept by edges square to the axis.
+    present = FaceIndex(builder.Shape())
+    sweep = builder.Revol()
+    faces: dict[str, list[TopoDS_Face]] = {}
+    for edge, (_, _, role) in zip(edges, outline, strict=True):
+        if role is None:
+            continue
+        made = sweep.Shape(edge)
+        if not made.IsNull():
+            faces[role] = bound(faces_of(made), present)
+    return builder.Shape(), faces
+
+
+def do_pin(replay: Replay, f: dict[str, Any]) -> None:
+    """One end of a pin joint, or of an alignment pin, at each point of a
+    planar face (F-503).
+
+    The points lie in the face's frame (Appendix B, 4.2), or are a sketch's
+    points, which must lie on the face's plane; each must lie inside the
+    face. End `pin` adds a pin `diameter_mm` wide that stands `length_mm`
+    out of the face, named `f[<id>].outer` round its side and
+    `f[<id>].top` at its tip. End `hole` cuts the hole it goes into,
+    `length_mm` deep, named `f[<id>].wall` and `f[<id>].floor`. An
+    alignment pin's `chamfer_mm` bevels the pin's tip, or the hole's mouth,
+    at 45 degrees: `f[<id>].chamfer`.
+    """
+    fid = f["id"]
+    end = f.get("end")
+    if end not in PIN_ENDS:
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"a pin's end is one of {', '.join(PIN_ENDS)}, not {end!r}")
+    body_name = f.get("body", "main")
+    body = replay.body(body_name, fid)
+    on = f["on"]
+    faces = replay.named(body, on["face"], _expect(on, fid), fid)
+    frame = planar_frame(faces, fid, on["face"])
+    radius = _length(f, "diameter_mm") / 2
+    length = _length(f, "length_mm")
+    chamfer = _length(f, "chamfer_mm") if "chamfer_mm" in f else 0.0
+    if chamfer >= radius or chamfer >= length:
+        raise RebuildError("INVALID_INPUT", fid,
+                           "the chamfer must be smaller than the pin's radius and its length")
+    pin = end == "pin"
+    outward = gp_Dir(*frame.normal)
+    radial = gp_Dir(*frame.x)
+    outline: list[tuple[float, float, str | None]]
+    if pin:
+        outline = [(0.0, 0.0, None), (radius, 0.0, "outer")]
+        if chamfer:
+            outline.append((radius, length - chamfer, "chamfer"))
+        outline += [(radius - chamfer, length, "top"), (0.0, length, None)]
+    else:
+        outline = [(0.0, 0.0, None)]
+        if chamfer:
+            outline.append((radius + chamfer, 0.0, "chamfer"))
+        outline += [(radius, chamfer, "wall"), (radius, length, "floor"), (0.0, length, None)]
+    names = Names()
+    tools: list[TopoDS_Shape] = []
+    anchors: list[Anchor] = []
+    for pid, point in _points(replay, f, frame, on["face"]):
+        if _starts_in(faces, point, None if pin else radius) is None:
+            raise RebuildError(
+                "INVALID_INPUT", fid,
+                f"point {pid!r} at {_at(point)} lies off the face the "
+                f"{'pin stands on' if pin else 'hole is drilled into'}",
+                reference=on["face"])
+        solid, made = _turned(fid, f"{end} at {pid!r}", point,
+                              outward if pin else outward.Reversed(), radial, outline)
+        for role, role_faces in made.items():
+            names.add(f"{fid}[{pid}].{role}", role_faces)
+        tools.append(solid)
+        anchors.append(Anchor(f"{fid}[{pid}]", point, outward,
+                              None if pin else f"{fid}[{pid}].floor",
+                              kind="pin" if pin else "pin_hole",
+                              radius=None if pin else radius))
+    combine(replay, fid, body_name, "add" if pin else "cut", _compound(tools), names,
+            anchors=anchors)
+    _floors_kept(replay.body(body_name, fid), anchors, fid)
+
+
+def do_dovetail(replay: Replay, f: dict[str, Any]) -> None:
+    """One end of a dovetail on a planar face, from `from_mm` to `to_mm`
+    in the face's frame (F-503).
+
+    Its cross-section is a trapezoid, `neck_mm` wide at the face and
+    `wide_mm` wide `depth_mm` away from it. End `tail` adds a rail standing
+    on the face, widest at its top; end `slot` cuts the slot it slides
+    into, widest at its floor, and runs `extend_mm` past each end. The
+    middle of the run must lie inside the face. Its faces are
+    `f.side[left]` and `f.side[right]`, the flanks on each hand walking
+    from `from_mm` to `to_mm` with the face's normal up; `f.top` of a tail
+    and `f.floor` of a slot; and `f.start` and `f.end` at its ends, which a
+    slot has only where it stops inside the part.
+    """
+    fid = f["id"]
+    end = f.get("end")
+    if end not in DOVETAIL_ENDS:
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"a dovetail's end is one of {', '.join(DOVETAIL_ENDS)}, not {end!r}")
+    body_name = f.get("body", "main")
+    body = replay.body(body_name, fid)
+    on = f["on"]
+    faces = replay.named(body, on["face"], _expect(on, fid), fid)
+    frame = planar_frame(faces, fid, on["face"])
+    neck = _length(f, "neck_mm") / 2
+    wide = _length(f, "wide_mm") / 2
+    depth = _length(f, "depth_mm")
+    extend = f.get("extend_mm", 0.0)
+    if not isinstance(extend, (int, float)) or isinstance(extend, bool) or extend < 0:
+        raise RebuildError("INVALID_INPUT", fid, "extend_mm must be a length of zero or more")
+    start, stop = frame.point(f["from_mm"]), frame.point(f["to_mm"])
+    run = gp_Vec(start, stop)
+    if run.Magnitude() <= PLACE_MM:
+        raise RebuildError("INVALID_INPUT", fid,
+                           "a dovetail runs from one point to another, and from and to are the "
+                           "same point")
+    middle = start.Translated(run.Multiplied(0.5))
+    if not _inside(faces, middle):
+        raise RebuildError(
+            "INVALID_INPUT", fid,
+            f"the middle of the dovetail, at {_at(middle)}, lies off the face it "
+            f"{'stands on' if end == 'tail' else 'is cut into'}", reference=on["face"])
+    tail = end == "tail"
+    along = gp_Vec(gp_Dir(run))
+    normal = gp_Dir(*frame.normal)
+    left = gp_Vec(normal).Crossed(along)
+    up = gp_Vec(normal).Multiplied(depth if tail else -depth)
+    origin = start.Translated(along.Multiplied(-extend))
+    corners = [
+        (origin.Translated(left.Multiplied(-neck)), None),
+        (origin.Translated(left.Multiplied(neck)), "side[left]"),
+        (origin.Translated(left.Multiplied(wide).Added(up)), "top" if tail else "floor"),
+        (origin.Translated(left.Multiplied(-wide).Added(up)), "side[right]"),
+    ]
+    wire = BRepBuilderAPI_MakeWire()
+    edges = []
+    for i, (corner, _) in enumerate(corners):
+        wire.Add(BRepBuilderAPI_MakeEdge(corner, corners[(i + 1) % 4][0]).Edge())
+        edges.append(wire.Edge())
+    face = BRepBuilderAPI_MakeFace(wire.Wire(), True)
+    if not face.IsDone():
+        raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {end}")
+    prism = BRepPrimAPI_MakePrism(face.Face(), along.Multiplied(run.Magnitude() + 2 * extend))
+    prism.Build()
+    if not prism.IsDone():
+        raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {end}")
+    names = Names()
+    names.add(f"{fid}.start", [prism.FirstShape()])
+    names.add(f"{fid}.end", [prism.LastShape()])
+    for edge, (_, role) in zip(edges, corners, strict=True):
+        made = list(prism.Generated(edge))
+        if role is not None and made:
+            names.add(f"{fid}.{role}", made)
+    anchor = Anchor(fid, middle, normal, None if tail else f"{fid}.floor", kind="dovetail")
+    combine(replay, fid, body_name, "add" if tail else "cut", prism.Shape(), names,
+            anchors=[anchor])
+    _floors_kept(replay.body(body_name, fid), [anchor], fid)
+
+
 HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "sketch": do_sketch,
     "extrude": do_extrude,
@@ -1437,6 +1639,9 @@ HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "mirror": do_mirror,
     "hole": do_hole,
     "standard_part": do_standard_part,
+    "pin": do_pin,
+    "alignment_pin": do_pin,
+    "dovetail": do_dovetail,
 }
 
 

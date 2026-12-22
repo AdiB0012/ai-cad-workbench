@@ -84,6 +84,8 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
   await menuAt(page, TOP);
   await expect(entries(page)).toHaveText([
     'Hole…',
+    'Pin…',
+    'Alignment pin…',
     'Standard part…',
     'Shell…',
     'Mirror…',
@@ -291,6 +293,46 @@ test('a standard part is added from the menu, with the styles of its kind (F-401
     {
       tool: 'add_standard_part',
       input: { on: { face: 'base.end' }, kind: 'nut', size: 'M3', at: [{ id: 'p1', at_mm: [10, 0] }] },
+    },
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test('a pin hole is added from the menu with its fit class, never a clearance (F-503, AD-04)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await menuAt(page, TOP);
+  await menu(page).getByRole('menuitem', { name: 'Pin…', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Pin' });
+  // The fit table sizes the hole: the form asks for the fit class, and no field takes a clearance.
+  await expect(form.getByLabel('Fit').getByRole('option')).toHaveText([
+    'Choose…',
+    'Press: goes in with force and holds',
+    'Sliding: moves by hand with no play',
+    'Loose: drops in with play',
+  ]);
+  await expect(form.getByLabel('End').getByRole('option')).toHaveText(['Choose…', 'The pin', 'The hole it goes into']);
+  await form.getByLabel('End').selectOption({ label: 'The hole it goes into' });
+  await form.getByLabel('Diameter').fill('3');
+  await form.getByLabel('Length').fill('5');
+  await form.getByLabel('Position X').fill('10');
+  await form.getByLabel('Position Y').fill('0');
+  await expect(form.getByRole('button', { name: 'Add' })).toBeDisabled();
+  await form.getByLabel('Fit').selectOption({ label: 'Sliding: moves by hand with no play' });
+  await form.getByRole('button', { name: 'Add' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(feature(page, 'motor_mount.pin_1')).toHaveCount(1);
+  expect(await sent(page, 'edit_call')).toMatchObject([
+    {
+      tool: 'add_pin',
+      input: {
+        on: { face: 'base.end' },
+        end: 'hole',
+        fit: 'sliding',
+        diameter_mm: 3,
+        length_mm: 5,
+        at: [{ id: 'p1', at_mm: [10, 0] }],
+      },
     },
   ]);
   expect(errors).toEqual([]);
