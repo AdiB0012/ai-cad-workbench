@@ -1206,6 +1206,60 @@ pub async fn chat_reject<R: Runtime>(
     in_background(app, bench, |wb, at| wb.chat_reject(at)).await
 }
 
+/// Looks for the fixes of a part that does not rebuild, such as one that
+/// was broken when its project opened; the fixes slice shows them as they
+/// are found (F-104, F-214).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fix_search<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    part: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.fix_search(&part)).await
+}
+
+/// Shows the fix at `index` of the fixes slice as a preview in the staged
+/// workspace, in place of the one shown before (F-214, F-205).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fix_preview<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    index: usize,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.fix_preview(index, at)).await
+}
+
+/// Drops the previewed fix: the model is in its last good state, and the
+/// fixes stay on offer (F-214).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fix_back<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, |wb, at| wb.fix_back(at)).await
+}
+
+/// Accepts the previewed fix: it commits as one undo step named `label`,
+/// in the UI's language (F-214, F-205).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fix_accept<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    label: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, at| wb.fix_accept(&label, at)).await
+}
+
+/// Keeps the last good state: the fixes slice is empty again, and a
+/// previewed fix is dropped (F-214).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fix_dismiss<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, |wb, at| wb.fix_dismiss(at)).await
+}
+
 /// Stops the AI turn under way: its reply, what it said so far staying,
 /// and its tool call in the worker (F-209, F-309).
 #[tauri::command(rename_all = "snake_case")]

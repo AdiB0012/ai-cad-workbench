@@ -1,0 +1,710 @@
+//! Guided recovery (F-214, AC-18): what the core offers when a change
+//! fails, on a stand-in for the kernel. The same set runs on the real one
+//! in `crates/acw-app/tests/recovery.rs`.
+
+// Test helpers sit outside #[test] functions, where clippy allows unwrap.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use acw_core::transaction::NoJournal;
+use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
+use acw_tools::error::MAX_FIXES;
+use acw_tools::{
+    ActionLog, ChangeFate, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Event, Fix,
+    FixAction, Geometry, MemoryLog, Phase, Registry, ReplayPolicy, Request, Search, Side, Sinks,
+    ToolError,
+};
+use serde_json::{Value, json};
+
+const AT: &str = "2026-12-22T10:00:00Z";
+
+/// A stand-in for the worker. It keeps the faces a part has and refuses
+/// what the real kernel refuses:
+///
+/// - a fillet above 3 mm, a boolean with a tool body of 10 mm or more, and
+///   a shell after a fillet;
+/// - a reference to a face no feature made, or to one edge of a top that a
+///   groove split in two.
+#[derive(Clone, Default)]
+struct Kernel {
+    /// The features each rebuild was asked for, in order.
+    asked: Arc<Mutex<Vec<Vec<String>>>>,
+    /// Crashes from this many rebuilds on.
+    crash_after: Arc<Mutex<Option<usize>>>,
+}
+
+/// A planar face: the way it faces, and its centre.
+type Face = ([f64; 3], [f64; 3]);
+
+impl Kernel {
+    fn rebuilds(&self) -> usize {
+        self.asked.lock().unwrap().len()
+    }
+
+    fn crash_after(&self, rebuilds: usize) {
+        *self.crash_after.lock().unwrap() = Some(self.rebuilds() + rebuilds);
+    }
+
+    /// The faces of the part, or the feature where it stops.
+    fn build(request: &Value) -> Result<BTreeMap<String, Face>, ToolError> {
+        let mut faces: BTreeMap<String, Face> = BTreeMap::new();
+        let mut lines: BTreeMap<String, Vec<(String, [f64; 3], [f64; 3])>> = BTreeMap::new();
+        let mut depth: BTreeMap<String, f64> = BTreeMap::new();
+        let (mut rounded, mut split) = (false, false);
+        for feature in request["features"].as_array().into_iter().flatten() {
+            let id = feature["id"].as_str().unwrap();
+            let fail = |message: &str| {
+                Err(ToolError::new(ErrorCode::KernelFailed, message).at_feature(id))
+            };
+            for name in references(feature) {
+                if !faces.contains_key(&name) {
+                    return Err(ToolError::new(
+                        ErrorCode::RefNotFound,
+                        "no feature made a face with this name",
+                    )
+                    .at_feature(id)
+                    .at_reference(name));
+                }
+            }
+            match feature["type"].as_str().unwrap() {
+                "sketch" => {
+                    let sides = feature["entities"].as_array().unwrap().iter();
+                    let sides = sides.filter_map(|e| {
+                        let point = |key: &str| {
+                            let p = e["line"][key].as_array()?;
+                            Some([p[0].as_f64()?, p[1].as_f64()?])
+                        };
+                        let ([x0, y0], [x1, y1]) = (point("from_mm")?, point("to_mm")?);
+                        let long = (x1 - x0).hypot(y1 - y0);
+                        Some((
+                            e["id"].as_str()?.to_string(),
+                            [(y1 - y0) / long, (x0 - x1) / long, 0.0],
+                            [(x0 + x1) / 2.0, (y0 + y1) / 2.0, 0.0],
+                        ))
+                    });
+                    lines.insert(id.to_string(), sides.collect());
+                }
+                "extrude" if feature["operation"] == "cut" => split = true,
+                "extrude" => {
+                    let high = feature["distance_mm"].as_f64().unwrap();
+                    depth.insert(feature["body"].as_str().unwrap().to_string(), high);
+                    let base = faces.get(&format!("{id}.start")).map_or(0.0, |f| f.1[2]);
+                    faces.insert(
+                        format!("{id}.end"),
+                        ([0.0, 0.0, 1.0], [0.0, 0.0, base + high]),
+                    );
+                    for (side, facing, centre) in &lines[feature["profile"].as_str().unwrap()] {
+                        faces.insert(format!("{id}.side[{side}]"), (*facing, *centre));
+                    }
+                }
+                "fillet" => {
+                    if feature["radius_mm"].as_f64().unwrap() > 3.0 {
+                        return fail("the fillet failed in the kernel");
+                    }
+                    let one = |e: &&Value| e["expect"] == "one";
+                    if split
+                        && let Some(edge) = feature["edges"].as_array().unwrap().iter().find(one)
+                    {
+                        let pair = edge["edge"].as_array().unwrap();
+                        let name = |i: usize| pair[i].as_str().unwrap();
+                        return Err(ToolError::new(
+                            ErrorCode::RefAmbiguous,
+                            "expected one edge, found 2",
+                        )
+                        .at_feature(id)
+                        .at_reference(format!(
+                            "edge({}, {})",
+                            name(0),
+                            name(1)
+                        )));
+                    }
+                    rounded = true;
+                }
+                "shell" if rounded => return fail("the kernel cannot open a rounded rim"),
+                "boolean" if depth[feature["tool"].as_str().unwrap()] >= 10.0 => {
+                    return fail("the result has no solid left");
+                }
+                _ => {}
+            }
+        }
+        Ok(faces)
+    }
+}
+
+/// The faces a feature refers to.
+fn references(feature: &Value) -> Vec<String> {
+    let name = |v: &Value| v.as_str().map(str::to_string);
+    let edges = feature["edges"].as_array().into_iter().flatten();
+    let pairs = edges.filter_map(|e| e["edge"].as_array()).flatten();
+    let open = feature["open"].as_array().into_iter().flatten();
+    pairs
+        .filter_map(name)
+        .chain(open.filter_map(|o| name(&o["face"])))
+        .chain(name(&feature["on"]["face"]))
+        .collect()
+}
+
+impl Geometry for Kernel {
+    fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let features = request["features"].as_array().into_iter().flatten();
+        let ids = features.filter_map(|f| f["id"].as_str().map(str::to_string));
+        self.asked.lock().unwrap().push(ids.collect());
+        if self
+            .crash_after
+            .lock()
+            .unwrap()
+            .is_some_and(|n| self.rebuilds() > n)
+        {
+            return Err(ToolError::new(ErrorCode::WorkerCrashed, "the worker died"));
+        }
+        Self::build(request)?;
+        Ok(json!({ "part": request["part"], "bodies": {}, "references": [] }))
+    }
+
+    fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let faces = Self::build(request)?;
+        let measure = &request["measure"];
+        if measure["what"] == "bbox" {
+            let centre = faces[measure["refs"][0]["face"].as_str().unwrap()].1;
+            return Ok(json!({ "bbox_mm": { "min": centre, "max": centre } }));
+        }
+        let near: Option<Vec<f64>> = measure["near_mm"]
+            .as_array()
+            .map(|p| p.iter().filter_map(Value::as_f64).collect());
+        let listed = faces.iter().map(|(name, (facing, centre))| {
+            let mut face = json!({ "name": name, "kind": "plane", "facing": facing });
+            if let Some(near) = &near {
+                let square: f64 = near.iter().zip(centre).map(|(a, b)| (a - b).powi(2)).sum();
+                face["distance_mm"] = json!(square.sqrt());
+            }
+            face
+        });
+        Ok(json!({ "faces": listed.collect::<Vec<_>>() }))
+    }
+}
+
+fn line(id: &str, from: [f64; 2], to: [f64; 2]) -> Value {
+    json!({ "id": id, "line": { "from_mm": from, "to_mm": to } })
+}
+
+/// A 20 x 10 mm rectangle whose sides carry `ids`: front, right, back, left.
+fn rectangle(ids: [&str; 4]) -> Value {
+    json!([
+        line(ids[0], [0.0, 0.0], [20.0, 0.0]),
+        line(ids[1], [20.0, 0.0], [20.0, 10.0]),
+        line(ids[2], [20.0, 10.0], [0.0, 10.0]),
+        line(ids[3], [0.0, 10.0], [0.0, 0.0]),
+    ])
+}
+
+const SIDES: [&str; 4] = ["front", "right", "back", "left"];
+
+/// The features a call adds to the plate, by a short name.
+fn feature(which: &str) -> (&'static str, Value) {
+    let edge =
+        |side: &str| json!([{ "id": "e", "edge": ["body.end", format!("body.side[{side}]")] }]);
+    // A sketch on a face is the smallest feature that needs it.
+    let mark =
+        |face: &str| json!({ "on": { "face": face }, "entities": rectangle(["a", "b", "c", "d"]) });
+    let (tool, id, mut input) = match which {
+        "rim" => (
+            "add_fillet",
+            "rim",
+            json!({ "edges": edge("front"), "radius_mm": { "expr": "rim_r" } }),
+        ),
+        "back_rim" => (
+            "add_fillet",
+            "back_rim",
+            json!({ "edges": edge("back"), "radius_mm": { "expr": "rim_r" } }),
+        ),
+        "hollow" => (
+            "add_shell",
+            "hollow",
+            json!({ "open": [{ "face": "body.end" }], "thickness_mm": 1 }),
+        ),
+        "front_mark" => ("add_sketch", "front_mark", mark("body.side[front]")),
+        "front_text" => ("add_sketch", "front_text", mark("body.side[front]")),
+        "groove_s" => ("add_sketch", "groove_s", mark("body.end")),
+        "groove" => (
+            "add_extrude",
+            "groove",
+            json!({ "profile": "groove_s", "distance_mm": 1, "operation": "cut", "direction": "reverse" }),
+        ),
+        "drum" => (
+            "add_extrude",
+            "drum",
+            json!({ "profile": "outline", "distance_mm": 4, "operation": "new", "body": "cutter" }),
+        ),
+        "bite" => (
+            "add_boolean",
+            "bite",
+            json!({ "operation": "cut", "tool": "cutter" }),
+        ),
+        other => panic!("no feature {other}"),
+    };
+    input["part"] = json!("plate");
+    input["id"] = json!(id);
+    input["intent"] = json!("Needed for the test");
+    (tool, input)
+}
+
+/// A plate, 5 mm thick, with `features` on it, and `rim_r` at 2 mm.
+fn plate(kernel: &Kernel, features: &[&str]) -> CommandPath {
+    let mut state = ProjectState::new();
+    let why = Intent {
+        part: Some("plate".into()),
+        feature: None,
+        text: "A plate to test with".into(),
+        author: Author::User,
+        at: AT.into(),
+    };
+    let graph = json!({ "schema_version": 1, "part": "plate", "bodies": [], "aliases": {},
+                        "features": [] });
+    let change = ChangeSet::default()
+        .set_parameter("rim_r", "2 mm")
+        .set_part("plate", graph)
+        .add_intent("i-1", why);
+    state.apply(&change).unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(kernel.clone()),
+        Transactions::new(state, 1),
+    );
+    let outline = json!({ "part": "plate", "id": "outline", "intent": "The plate's outline",
+                          "on": { "plane": "XY" }, "entities": rectangle(SIDES) });
+    let body = json!({ "part": "plate", "id": "body", "intent": "The plate itself",
+                       "profile": "outline", "distance_mm": 5, "operation": "new" });
+    made(&mut path, "add_sketch", &outline);
+    made(&mut path, "add_extrude", &body);
+    for which in features {
+        let (tool, input) = feature(which);
+        made(&mut path, tool, &input);
+    }
+    path
+}
+
+fn request<'a>(tool: &'a str, input: &'a Value) -> Request<'a> {
+    Request {
+        tool,
+        input,
+        confirmation: None,
+        at: AT,
+    }
+}
+
+fn hand(path: &mut CommandPath, tool: &str, input: &Value) -> Envelope {
+    let based_on = path.transactions().revision();
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut MemoryLog::default(),
+    };
+    path.hand(request(tool, input), "edit", based_on, &mut sinks)
+}
+
+fn made(path: &mut CommandPath, tool: &str, input: &Value) {
+    let envelope = hand(path, tool, input);
+    assert!(envelope.ok, "{tool} {input}: {:?}", envelope.error);
+}
+
+/// The error of a hand edit that is refused, and its search run to the end.
+fn refused(path: &mut CommandPath, tool: &str, input: &Value) -> (ToolError, Search) {
+    let before = path.transactions().state().clone();
+    let revision = path.transactions().revision();
+    let err = hand(path, tool, input).error.expect("the edit is refused");
+    let mut search = path.take_search().expect("a search starts");
+    while path.search(&mut search) {}
+    // The last good state is the model, before and after the search.
+    assert_eq!(path.transactions().state(), &before);
+    assert_eq!(path.transactions().revision(), revision);
+    assert!(!path.transactions().is_staging());
+    (err, search)
+}
+
+fn labels(fixes: &[Fix]) -> Vec<&str> {
+    fixes.iter().map(|fix| fix.label.as_str()).collect()
+}
+
+/// Makes each fix in a workspace of its own and takes it back, then makes
+/// the first one for good.
+fn every_fix_works(path: &mut CommandPath, search: &Search) {
+    let good = path.transactions().state().clone();
+    let fixes = search.fixes();
+    assert!((1..=MAX_FIXES).contains(&fixes.len()), "{fixes:?}");
+    let mut log = MemoryLog::default();
+    for fix in &fixes {
+        open_fix(path, fix, &mut log);
+        path.reject(&Context::user(), AT, &mut log).unwrap();
+        assert_eq!(path.transactions().state(), &good);
+    }
+    let revision = path.transactions().revision();
+    open_fix(path, &fixes[0], &mut log);
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut log,
+    };
+    let accepted = path
+        .accept(&Context::user(), "The fix", AT, &mut sinks)
+        .unwrap();
+    assert_eq!(accepted, Some(revision + 1));
+}
+
+fn open_fix(path: &mut CommandPath, fix: &Fix, log: &mut dyn ActionLog) {
+    let revision = path.transactions().revision();
+    path.begin_recovery(revision, AT, log).unwrap();
+    for call in &fix.calls {
+        let envelope = path.call(&Context::user(), request(&call.tool, &call.input), log);
+        assert!(envelope.ok, "{}: {:?}", fix.label, envelope.error);
+    }
+}
+
+fn rim_r(value: &str) -> Value {
+    json!({ "name": "rim_r", "value": value })
+}
+
+#[test]
+fn a_fillet_too_large_gets_a_smaller_one_or_none() {
+    let mut path = plate(&Kernel::default(), &["rim"]);
+    let (err, search) = refused(&mut path, "set_parameter", &rim_r("8 mm"));
+    assert_eq!(err.code, ErrorCode::KernelFailed);
+    assert_eq!(err.part.as_deref(), Some("plate"));
+    assert_eq!(err.feature.as_deref(), Some("rim"));
+    // A hand edit's own answer comes at once; its fixes follow.
+    assert!(err.fixes.is_empty());
+    let fixes = search.fixes();
+    // The largest tried that works, above the 2 mm that worked before.
+    assert_eq!(
+        labels(&fixes),
+        [
+            "Set rim_r to 2.6 mm instead of 8 mm",
+            "Remove rim, and make the change"
+        ]
+    );
+    assert_eq!(fixes[0].change, Some(ChangeFate::Corrected));
+    assert_eq!(fixes[1].change, Some(ChangeFate::Kept));
+    assert_eq!(fixes[0].calls[0].input, rim_r("2.6 mm"));
+    every_fix_works(&mut path, &search);
+    let rim = path.transactions().state().params().source("rim_r");
+    assert_eq!(rim, Some("2.6 mm"));
+}
+
+#[test]
+fn a_new_fillet_too_large_gets_a_smaller_one() {
+    let mut path = plate(&Kernel::default(), &[]);
+    let (tool, mut input) = feature("rim");
+    input["radius_mm"] = json!(8);
+    let (_, search) = refused(&mut path, tool, &input);
+    // The last good state is the part without the fillet already.
+    assert_eq!(
+        labels(&search.fixes()),
+        ["Set rim's radius to 2 mm instead of 8 mm"]
+    );
+    every_fix_works(&mut path, &search);
+}
+
+#[test]
+fn a_size_two_features_share_changes_only_at_the_one_that_fails() {
+    let mut path = plate(&Kernel::default(), &["rim", "back_rim"]);
+    let edit =
+        json!({ "part": "plate", "id": "rim", "set": { "radius_mm": { "expr": "rim_r * 4" } } });
+    let (_, search) = refused(&mut path, "set_feature", &edit);
+    assert_eq!(
+        labels(&search.fixes()),
+        [
+            "Set rim's radius to 2.6 mm instead of 8 mm",
+            "Remove rim, and leave the change out"
+        ]
+    );
+    assert_eq!(search.fixes()[1].change, Some(ChangeFate::Dropped));
+    // Both fail when the shared parameter grows: it is made smaller for
+    // both, or both go.
+    let (_, search) = refused(&mut path, "set_parameter", &rim_r("8 mm"));
+    assert_eq!(
+        labels(&search.fixes()),
+        [
+            "Set rim_r to 2.6 mm instead of 8 mm",
+            "Remove rim and back_rim, and make the change"
+        ]
+    );
+    every_fix_works(&mut path, &search);
+}
+
+#[test]
+fn a_shell_that_fails_after_a_fillet_is_built_before_it() {
+    let mut path = plate(&Kernel::default(), &["rim"]);
+    let (tool, input) = feature("hollow");
+    let (err, search) = refused(&mut path, tool, &input);
+    assert_eq!(err.feature.as_deref(), Some("hollow"));
+    let fixes = search.fixes();
+    assert_eq!(
+        labels(&fixes),
+        ["Build rim after hollow, and make the change"]
+    );
+    assert_eq!(
+        fixes[0].action,
+        FixAction::Order {
+            feature: "rim".into(),
+            place: Side::After,
+            other: "hollow".into(),
+        }
+    );
+    every_fix_works(&mut path, &search);
+    let part = path.transactions().state().part("plate").unwrap().clone();
+    let ids: Vec<&str> = part["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["outline", "body", "hollow", "rim"]);
+}
+
+#[test]
+fn a_boolean_that_leaves_nothing_gets_a_smaller_tool_body() {
+    let mut path = plate(&Kernel::default(), &["drum", "bite"]);
+    let edit = json!({ "part": "plate", "id": "drum", "set": { "distance_mm": 24 } });
+    let (err, search) = refused(&mut path, "set_feature", &edit);
+    assert_eq!(err.feature.as_deref(), Some("bite"));
+    assert_eq!(
+        labels(&search.fixes()),
+        [
+            "Set drum's distance to 9 mm instead of 24 mm",
+            "Remove bite, and make the change"
+        ]
+    );
+    every_fix_works(&mut path, &search);
+}
+
+#[test]
+fn a_redrawn_edge_offers_the_new_one_to_every_feature_that_lost_it() {
+    let mut path = plate(&Kernel::default(), &["front_mark", "front_text"]);
+    let edit = json!({ "part": "plate", "id": "outline",
+                       "set": { "entities": rectangle(["nose", "right", "back", "left"]) } });
+    let (err, search) = refused(&mut path, "set_feature", &edit);
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(err.feature.as_deref(), Some("front_mark"));
+    let fixes = search.fixes();
+    assert_eq!(
+        labels(&fixes),
+        [
+            "Put front_mark and front_text on body.side[nose] instead of body.side[front], and \
+             make the change",
+            "Remove front_mark and front_text, and make the change"
+        ]
+    );
+    every_fix_works(&mut path, &search);
+}
+
+#[test]
+fn an_edge_split_in_two_offers_all_its_pieces() {
+    let mut path = plate(&Kernel::default(), &["groove_s", "groove"]);
+    let (tool, input) = feature("rim");
+    let (err, search) = refused(&mut path, tool, &input);
+    assert_eq!(err.code, ErrorCode::RefAmbiguous);
+    let fixes = search.fixes();
+    assert_eq!(
+        labels(&fixes),
+        [
+            "Let rim take every piece of edge(body.end, body.side[front])",
+            "Build groove after rim, and make the change"
+        ]
+    );
+    assert_eq!(fixes[0].calls[0].input["edges"][0]["expect"], "all");
+    every_fix_works(&mut path, &search);
+}
+
+#[test]
+fn a_feature_others_stand_on_goes_with_them() {
+    let mut path = plate(&Kernel::default(), &["rim", "front_mark"]);
+    let gone = json!({ "part": "plate", "id": "body" });
+    let (err, search) = refused(&mut path, "delete_feature", &gone);
+    assert_eq!(err.feature.as_deref(), Some("rim"));
+    assert_eq!(
+        labels(&search.fixes()),
+        ["Remove rim and front_mark, and make the change"]
+    );
+    every_fix_works(&mut path, &search);
+}
+
+#[test]
+fn a_fix_that_changes_nothing_is_not_offered() {
+    let mut path = plate(&Kernel::default(), &["rim"]);
+    // Between 2 mm, which works, and 3.005 mm there is room for a fix.
+    let (_, search) = refused(&mut path, "set_parameter", &rim_r("3.005 mm"));
+    let fixes = search.fixes();
+    assert_eq!(fixes[0].calls[0].input, rim_r("2.5 mm"));
+    // Between 3 mm and 3.004 mm there is none: hundredths are the finest.
+    made(&mut path, "set_parameter", &rim_r("3 mm"));
+    let (_, search) = refused(&mut path, "set_parameter", &rim_r("3.004 mm"));
+    assert_eq!(labels(&search.fixes()), ["Remove rim, and make the change"]);
+}
+
+#[test]
+fn the_search_takes_one_call_a_step_and_starts_only_for_a_part_s_failure() {
+    let kernel = Kernel::default();
+    let mut path = plate(&kernel, &["rim"]);
+    let before = kernel.rebuilds();
+    assert!(!hand(&mut path, "set_parameter", &rim_r("8 mm")).ok);
+    // The refusal is the edit's one rebuild; no fix was tried yet.
+    assert_eq!(kernel.rebuilds(), before + 1);
+    let mut search = path.take_search().unwrap();
+    assert!(search.is_searching() && search.fixes().is_empty());
+    assert!(path.take_search().is_none());
+    loop {
+        let before = kernel.rebuilds();
+        let more = path.search(&mut search);
+        assert!(kernel.rebuilds() <= before + 1);
+        if !more {
+            break;
+        }
+    }
+    // A call that is wrong in itself has only its own input to correct.
+    let wrong = json!({ "name": "rim_r", "value": "wide" });
+    assert!(!hand(&mut path, "set_parameter", &wrong).ok);
+    assert!(path.take_search().is_none());
+    // A slider's preview asks for no fixes, and neither does an edit made
+    // on an older model.
+    let revision = path.transactions().revision();
+    let eight = rim_r("8 mm");
+    assert!(!path.preview(request("set_parameter", &eight), revision).ok);
+    assert!(path.take_search().is_none());
+}
+
+#[test]
+fn a_crash_ends_the_search_with_the_fixes_found() {
+    let kernel = Kernel::default();
+    let mut path = plate(&kernel, &["rim", "front_mark"]);
+    assert!(!hand(&mut path, "set_parameter", &rim_r("8 mm")).ok);
+    let mut search = path.take_search().unwrap();
+    // 5 mm, 3.5 mm and 2.6 mm are tried; the next rebuild crashes.
+    kernel.crash_after(3);
+    while path.search(&mut search) {}
+    assert_eq!(
+        labels(&search.fixes()),
+        ["Set rim_r to 2.6 mm instead of 8 mm"]
+    );
+}
+
+#[test]
+fn a_part_broken_in_the_model_gets_fixes_without_a_change() {
+    let kernel = Kernel::default();
+    let whole = plate(&kernel, &["rim"]);
+    let mut state = whole.transactions().state().clone();
+    state
+        .apply(&ChangeSet::default().set_parameter("rim_r", "8 mm"))
+        .unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(kernel),
+        Transactions::new(state, 1),
+    );
+    assert!(path.broken("nowhere").is_none());
+    let mut search = path.broken("plate").unwrap();
+    assert_eq!(search.error().feature.as_deref(), Some("rim"));
+    while path.search(&mut search) {}
+    let fixes = search.fixes();
+    assert_eq!(
+        labels(&fixes),
+        ["Set rim_r to 2 mm instead of 8 mm", "Remove rim"]
+    );
+    assert!(fixes.iter().all(|fix| fix.change.is_none()));
+    every_fix_works(&mut path, &search);
+    assert!(path.broken("plate").is_none());
+}
+
+/// An AI turn: the error of the failed call carries the fixes, the
+/// workspace stays in the state before it, and the turn can make a fix or
+/// step back to that state.
+#[test]
+fn a_turn_hears_of_the_fixes_and_stays_in_its_last_good_state() {
+    let mut path = plate(&Kernel::default(), &["rim"]);
+    let committed = path.transactions().state().clone();
+    let revision = path.transactions().revision();
+    let agent = Context::agent(Phase::Act);
+    let mut log = MemoryLog::default();
+    path.begin(&agent, revision, AT, &mut log).unwrap();
+    let three = rim_r("3 mm");
+    assert!(
+        path.call(&agent, request("set_parameter", &three), &mut log)
+            .ok
+    );
+    let staged = path.transactions().view().clone();
+    let (tool, input) = feature("hollow");
+    let failed = path.call(&agent, request(tool, &input), &mut log);
+    let err = failed.error.unwrap();
+    assert_eq!(err.feature.as_deref(), Some("hollow"));
+    assert_eq!(
+        labels(&err.fixes),
+        ["Build rim after hollow, and make the change"]
+    );
+    assert_eq!(path.transactions().view(), &staged);
+    for call in &err.fixes[0].calls {
+        let done = path.call(&agent, request(&call.tool, &call.input), &mut log);
+        assert!(done.ok, "{:?}", done.error);
+    }
+    path.reject(&Context::user(), AT, &mut log).unwrap();
+    assert_eq!(path.transactions().state(), &committed);
+}
+
+/// The log of a session with a failed call and an accepted fix replays to
+/// the same model, also a log from before errors carried fixes (NF-09).
+#[test]
+fn a_session_with_a_recovery_replays() {
+    let kernel = Kernel::default();
+    let mut path = plate(&kernel, &["rim"]);
+    let state = path.transactions().state().clone();
+    let revision = path.transactions().revision();
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, revision, AT, &mut log).unwrap();
+    let eight = rim_r("8 mm");
+    let failed = path.call(&agent, request("set_parameter", &eight), &mut log);
+    assert_eq!(failed.error.unwrap().fixes.len(), 2);
+    path.reject(&agent, AT, &mut log).unwrap();
+    assert!(!hand(&mut path, "set_parameter", &eight).ok);
+    let mut search = path.take_search().unwrap();
+    while path.search(&mut search) {}
+    open_fix(&mut path, &search.fixes()[1], &mut log);
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut log,
+    };
+    path.accept(&Context::user(), "No rim", AT, &mut sinks)
+        .unwrap();
+
+    let begun = |event: &&Event| matches!(event, Event::Begin { source, .. } if *source == acw_core::Source::Recovery);
+    assert_eq!(log.events.iter().filter(begun).count(), 1);
+    let without_fixes: Vec<Event> = log
+        .events
+        .iter()
+        .map(|event| {
+            let mut plain = serde_json::to_value(event).unwrap();
+            if let Some(error) = plain
+                .pointer_mut("/result/error")
+                .and_then(Value::as_object_mut)
+            {
+                error.remove("fixes");
+            }
+            serde_json::from_value(plain).unwrap()
+        })
+        .collect();
+    for events in [&log.events, &without_fixes] {
+        let mut again = CommandPath::new(
+            Registry::new(),
+            Box::new(CoreExecutor),
+            Box::new(kernel.clone()),
+            Transactions::new(state.clone(), revision),
+        );
+        let mut sinks = Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        };
+        again
+            .replay(events, ReplayPolicy::default(), &mut sinks)
+            .unwrap();
+        assert_eq!(again.transactions().state(), path.transactions().state());
+    }
+}

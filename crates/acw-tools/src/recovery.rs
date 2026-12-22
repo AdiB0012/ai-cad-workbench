@@ -1,0 +1,1271 @@
+//! Guided recovery: the fixes the app offers when a rebuild fails (F-214,
+//! UC-11, AC-18; architecture, "Guided recovery").
+//!
+//! A [`Search`] starts from a change the rebuild gate refused, or from a
+//! part that did not rebuild when its project opened. It builds candidate
+//! fixes by rules, tries each one on a copy of the model, and offers only
+//! those that rebuild, [`MAX_FIXES`] at most. No language model takes part.
+//!
+//! - **A fix is a list of ordinary tool calls.** Each call passes the
+//!   registry, the executor and the rebuild gate on its own, in order, as
+//!   it will again when the user or the model picks the fix. So a picked
+//!   fix needs no path of its own (architecture, rule 1).
+//! - **The refused change stays in a fix** where it can: a smaller fillet
+//!   comes first, then the change that made the old one fail.
+//! - **One fix of each kind**, in this order: a smaller size, another face
+//!   for a broken reference, another feature order, and removing the
+//!   feature. Within a kind the first that rebuilds is taken.
+//! - **A fix grows when it has to.** When a change makes a second feature
+//!   fail, the fix takes that one in too, [`MAX_GROWN`] times at most.
+//! - **A geometric signature only proposes** (Appendix B, 5.1, rule 6). A
+//!   face like the lost one, by kind, normal and nearness, is offered to
+//!   the user; it never resolves a reference during a rebuild.
+//!
+//! The last good state needs no fix: the refused change was never applied,
+//! so the model still is in it.
+//!
+//! The search runs in steps of one call each, so a window's command never
+//! waits for more than that call's rebuild (NF-05). The same failure of the same model
+//! gives the same fixes (NF-09), unless the worker dies on the way: that
+//! ends the search with the fixes found so far.
+
+use std::collections::{BTreeSet, VecDeque};
+
+use acw_core::{ChangeSet, Dimension, ProjectState};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
+
+use crate::core_executor::features_using;
+use crate::edit::{START, to_input};
+use crate::error::{ErrorCode, MAX_FIXES, ToolError};
+use crate::policy::Context;
+
+/// The factors a size is made smaller by, the mildest first.
+const SMALLER: [f64; 3] = [0.5, 0.25, 0.1];
+
+/// How many more features a fix takes in when the change makes them fail
+/// too.
+pub const MAX_GROWN: usize = 4;
+
+/// How many earlier features a failed one is tried before.
+const PLACES: usize = 3;
+
+/// How many faces like the lost one are tried.
+const FACES: usize = 2;
+
+/// How far a planar face may turn from the lost one and still count as
+/// like it (radians). It only ranks proposals; the user decides.
+const ALIKE_RAD: f64 = 10.0 * std::f64::consts::PI / 180.0;
+
+/// One tool call of a fix.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FixCall {
+    /// `name` or `name@version`.
+    pub tool: String,
+    pub input: Value,
+}
+
+/// A feature, by its part and id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Place {
+    pub part: String,
+    pub feature: String,
+}
+
+/// A size a fix makes smaller: a feature's own, or the parameter it is.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Size {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub part: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parameter: Option<String>,
+    /// `radius`, `distance`, `distance2` or `thickness`; `value` for a
+    /// parameter.
+    pub field: &'static str,
+    pub was_mm: f64,
+    pub value_mm: f64,
+}
+
+/// What a fix does, as data: the window words it in the user's language
+/// (NF-19), and [`Fix::label`] says the same in English.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FixAction {
+    /// Smaller sizes.
+    Smaller { sizes: Vec<Size> },
+    /// `features` refer to `face` instead of `reference`.
+    Repick {
+        features: Vec<String>,
+        reference: String,
+        face: String,
+    },
+    /// `feature` takes every piece of the split `reference`.
+    AllPieces { feature: String, reference: String },
+    /// `feature` is built right before `other`, or right after it.
+    Order {
+        feature: String,
+        place: Side,
+        other: String,
+    },
+    /// The features go.
+    Remove { features: Vec<Place> },
+}
+
+/// On which side of another feature a feature moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    Before,
+    After,
+}
+
+/// What a fix makes of the refused change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeFate {
+    /// The fix is the change itself, with a better value or face.
+    Corrected,
+    /// The fix comes first, or comes with it, and the change is made.
+    Kept,
+    /// The fix takes its place.
+    Dropped,
+}
+
+/// A fix the core tried on a copy of the model, which then rebuilt
+/// (F-214).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Fix {
+    /// What it does, in one plain English sentence.
+    pub label: String,
+    #[serde(flatten)]
+    pub action: FixAction,
+    /// What becomes of the refused change. `None` for a part that failed
+    /// without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<ChangeFate>,
+    /// The calls that make it, in order. Each passes the rebuild gate on
+    /// its own.
+    pub calls: Vec<FixCall>,
+}
+
+/// What a search asks of the command path.
+pub(crate) trait Bench {
+    /// `state` after `call`, checked, run and gated as a call of a turn
+    /// is. Nothing is kept or logged.
+    fn run(
+        &mut self,
+        ctx: &Context,
+        state: &ProjectState,
+        call: &FixCall,
+    ) -> Result<ProjectState, ToolError>;
+    /// The rebuild of `part` in `state`; `None` without such a part.
+    fn rebuilt(&mut self, state: &ProjectState, part: &str) -> Result<Option<Value>, ToolError>;
+    /// The worker's `query` on `part` of `state`.
+    fn query(
+        &mut self,
+        state: &ProjectState,
+        part: &str,
+        measure: Value,
+    ) -> Result<Value, ToolError>;
+}
+
+/// How the refused change stands to a feature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Relation {
+    /// The change adds the feature.
+    New,
+    /// The change is a `set_feature` of it.
+    Edited,
+    /// The change is about something else, or there is none.
+    Other,
+}
+
+/// The kinds of fix, in the order they are offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Group {
+    Smaller,
+    Reference,
+    Order,
+    Remove,
+}
+
+/// A fix to try.
+#[derive(Debug, Clone, PartialEq)]
+struct Candidate {
+    way: Way,
+    grown: usize,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Way {
+    Smaller {
+        factor: f64,
+        sizes: Vec<Size>,
+    },
+    AllPieces,
+    /// Ask the worker which faces are like the lost one, then try them.
+    LookForFaces,
+    /// `aside` are suppressed while the change is made, and come back
+    /// after it: a face the change makes exists only then.
+    Repick {
+        face: String,
+        aside: Vec<String>,
+    },
+    /// The failed feature moves before `other`.
+    Before {
+        other: String,
+    },
+    /// The failed feature is new, so it stays last: the first of `aside`
+    /// is built after it instead, and the rest after that.
+    Aside {
+        aside: Vec<String>,
+    },
+    Remove {
+        features: Vec<Place>,
+    },
+}
+
+impl Candidate {
+    fn new(way: Way) -> Self {
+        Self { way, grown: 0 }
+    }
+
+    fn group(&self) -> Group {
+        match self.way {
+            Way::Smaller { .. } => Group::Smaller,
+            Way::AllPieces | Way::LookForFaces | Way::Repick { .. } => Group::Reference,
+            Way::Before { .. } | Way::Aside { .. } => Group::Order,
+            Way::Remove { .. } => Group::Remove,
+        }
+    }
+}
+
+/// The search for the fixes of one failure.
+pub struct Search {
+    ctx: Context,
+    error: ToolError,
+    /// Where the rebuild stopped, when the failure is a part's own.
+    at: Option<Place>,
+    change: Option<FixCall>,
+    /// The model without the refused change: the last good state.
+    base: ProjectState,
+    /// The model with it, as far as the core could make it.
+    after: ProjectState,
+    waiting: VecDeque<Candidate>,
+    /// The candidate being tried.
+    trial: Option<Trial>,
+    found: Vec<(Group, Fix)>,
+}
+
+/// A candidate whose calls run one after another on a copy of the model.
+struct Trial {
+    candidate: Candidate,
+    calls: Vec<FixCall>,
+    keeps_change: bool,
+    /// How many of the calls ran.
+    ran: usize,
+    /// The copy, after them.
+    state: ProjectState,
+}
+
+impl Search {
+    /// The search for the fixes of `error`. `change` is the refused call
+    /// and `after` the model with it; without them, `base` itself holds a
+    /// part that does not rebuild.
+    pub(crate) fn new(
+        ctx: Context,
+        error: ToolError,
+        change: Option<FixCall>,
+        base: ProjectState,
+        after: Option<ProjectState>,
+    ) -> Self {
+        let at = match (&error.part, &error.feature) {
+            (Some(part), Some(feature)) => Some(Place {
+                part: part.clone(),
+                feature: feature.clone(),
+            }),
+            _ => None,
+        };
+        let after = after.unwrap_or_else(|| base.clone());
+        let mut search = Self {
+            ctx,
+            error,
+            at,
+            change,
+            base,
+            after,
+            waiting: VecDeque::new(),
+            trial: None,
+            found: Vec::new(),
+        };
+        search.waiting = search.candidates().into();
+        search
+    }
+
+    /// The failure, without fixes.
+    pub fn error(&self) -> &ToolError {
+        &self.error
+    }
+
+    /// The fixes found so far, in the order they are offered.
+    pub fn fixes(&self) -> Vec<Fix> {
+        self.found.iter().map(|(_, fix)| fix.clone()).collect()
+    }
+
+    /// Whether there is something left to try.
+    pub fn is_searching(&self) -> bool {
+        self.trial.is_some() || (self.found.len() < MAX_FIXES && !self.waiting.is_empty())
+    }
+
+    /// Runs the next call of the candidate being tried, or starts the next
+    /// candidate.
+    pub(crate) fn step(&mut self, bench: &mut dyn Bench) {
+        let Some(mut trial) = self.trial.take().or_else(|| self.next_trial(bench)) else {
+            return;
+        };
+        match self.run_on(bench, &mut trial) {
+            Ok(false) => self.trial = Some(trial),
+            // A fix that ends in the last good state offers nothing new.
+            Ok(true) if self.change.is_some() && same_model(&trial.state, &self.base) => {}
+            Ok(true) => self.keep(trial),
+            // The worker says nothing about the fix, and would not about
+            // the next one either.
+            Err(err) if !about_the_part(&err) => self.waiting.clear(),
+            Err(err) => {
+                if let Some(grown) = self.grown(trial.candidate, &err) {
+                    self.waiting.push_front(grown);
+                }
+            }
+        }
+    }
+
+    /// The next candidate that can be written as calls. Looking for faces
+    /// is a step of its own: it puts what it found in front.
+    fn next_trial(&mut self, bench: &mut dyn Bench) -> Option<Trial> {
+        while self.is_searching() {
+            let candidate = self.waiting.pop_front()?;
+            if candidate.way == Way::LookForFaces {
+                for face in self.faces_like_the_lost_one(bench).into_iter().rev() {
+                    self.waiting.push_front(Candidate::new(Way::Repick {
+                        face,
+                        aside: Vec::new(),
+                    }));
+                }
+                return None;
+            }
+            if let Some((calls, keeps_change)) = self.calls(&candidate.way) {
+                return Some(Trial {
+                    candidate,
+                    calls,
+                    keeps_change,
+                    ran: 0,
+                    state: self.base.clone(),
+                });
+            }
+        }
+        None
+    }
+
+    /// Runs the trial's next call, and says whether it was the last one
+    /// and the fix works: every part that worked still does, and the part
+    /// that failed rebuilds.
+    fn run_on(&self, bench: &mut dyn Bench, trial: &mut Trial) -> Result<bool, ToolError> {
+        if let Some(call) = trial.calls.get(trial.ran) {
+            trial.state = bench.run(&self.ctx, &trial.state, call)?;
+            trial.ran += 1;
+        }
+        if trial.ran < trial.calls.len() {
+            return Ok(false);
+        }
+        if let Some(at) = &self.at {
+            bench.rebuilt(&trial.state, &at.part).map_err(|mut err| {
+                err.part.get_or_insert_with(|| at.part.clone());
+                err
+            })?;
+        }
+        Ok(true)
+    }
+
+    /// Offers the fix of a trial that worked, and tries no other of its
+    /// kind.
+    fn keep(&mut self, trial: Trial) {
+        let group = trial.candidate.group();
+        self.waiting.retain(|c| c.group() != group);
+        let Some(action) = self.action(&trial.candidate.way) else {
+            return;
+        };
+        let change = self.change.as_ref().map(|_| match group {
+            _ if !trial.keeps_change => ChangeFate::Dropped,
+            Group::Smaller | Group::Reference if trial.calls.len() == 1 => ChangeFate::Corrected,
+            _ => ChangeFate::Kept,
+        });
+        let fix = Fix {
+            label: label(&action, change),
+            action,
+            change,
+            calls: trial.calls,
+        };
+        self.found.push((group, fix));
+        self.found.sort_by_key(|(group, _)| *group);
+    }
+
+    /// What to try, by the kind of failure (architecture, "Error codes").
+    fn candidates(&self) -> Vec<Candidate> {
+        let Some(at) = &self.at else {
+            return Vec::new();
+        };
+        let mut ways = Vec::new();
+        match self.error.code {
+            ErrorCode::KernelFailed => {
+                for factor in SMALLER {
+                    let sizes = self.sizes(at, factor);
+                    if !sizes.is_empty() {
+                        ways.push(Way::Smaller { factor, sizes });
+                    }
+                }
+                ways.extend(self.places(at));
+            }
+            ErrorCode::RefNotFound => {
+                ways.push(Way::LookForFaces);
+                ways.extend(self.places(at));
+            }
+            ErrorCode::RefAmbiguous => {
+                ways.push(Way::AllPieces);
+                ways.push(Way::LookForFaces);
+                ways.extend(self.places(at));
+            }
+            // The core's own check of a reference names no reference, only
+            // its field.
+            ErrorCode::InvalidInput => ways.push(Way::LookForFaces),
+            _ => return Vec::new(),
+        }
+        // A new feature that fails is not in the model: the last good
+        // state is the one without it.
+        if self.relation(at) != Relation::New {
+            ways.push(Way::Remove {
+                features: vec![at.clone()],
+            });
+        }
+        ways.into_iter().map(Candidate::new).collect()
+    }
+
+    /// How the change stands to the feature at `place`.
+    fn relation(&self, place: &Place) -> Relation {
+        let Some(change) = &self.change else {
+            return Relation::Other;
+        };
+        let names =
+            |key: &str, name: &str| change.input.get(key).and_then(Value::as_str) == Some(name);
+        if !names("part", &place.part) || !names("id", &place.feature) {
+            return Relation::Other;
+        }
+        match change.name() {
+            "set_feature" => Relation::Edited,
+            tool if tool.starts_with("add_") => Relation::New,
+            _ => Relation::Other,
+        }
+    }
+
+    /// The sizes behind the failure at `place`, each made smaller: to
+    /// `factor` of the way up from the size that worked, or of the whole
+    /// size when it did not grow. They are a blend's, a shell's wall, the depth of a cut, or that of the
+    /// helper body a boolean cuts with. Empty when the feature has none, or
+    /// one would vanish.
+    fn sizes(&self, place: &Place, factor: f64) -> Vec<Size> {
+        let features = features_of(&self.after, &place.part);
+        let Some(index) = position(features, &place.feature) else {
+            return Vec::new();
+        };
+        let feature = &features[index];
+        let cuts = text(feature, "operation") == Some("cut");
+        let (owner, fields): (&Value, &[&'static str]) = match text(feature, "type") {
+            Some("fillet") => (feature, &["radius"]),
+            Some("chamfer") => (feature, &["distance", "distance2"]),
+            Some("shell") => (feature, &["thickness"]),
+            Some("extrude") if cuts => (feature, &["distance"]),
+            Some("boolean") if cuts => {
+                let tool = text(feature, "tool");
+                let maker = features[..index].iter().rev().find(|f| {
+                    text(f, "type") == Some("extrude")
+                        && text(f, "operation") == Some("new")
+                        && tool.is_some()
+                        && text(f, "body") == tool
+                });
+                match maker {
+                    Some(maker) => (maker, &["distance"]),
+                    None => return Vec::new(),
+                }
+            }
+            _ => return Vec::new(),
+        };
+        let values = self.after.params().evaluate();
+        let values_before = self.base.params().evaluate();
+        let earlier = features_of(&self.base, &place.part);
+        let before = text(owner, "id")
+            .and_then(|id| position(earlier, id))
+            .map(|index| &earlier[index]);
+        let mut sizes = Vec::new();
+        for field in fields {
+            let Some(source) = text(owner, field) else {
+                continue;
+            };
+            let Ok(was_mm) = values.resolve(source, Dimension::LENGTH) else {
+                return Vec::new();
+            };
+            // A size that worked and grew stays above the one that worked.
+            let worked = before
+                .and_then(|f| {
+                    values_before
+                        .resolve(text(f, field)?, Dimension::LENGTH)
+                        .ok()
+                })
+                .filter(|worked| *worked < was_mm)
+                .unwrap_or(0.0);
+            // Whole hundredths, as values show (NF-21).
+            let value_mm = worked + (was_mm - worked) * factor;
+            let value_mm = (value_mm * 100.0 + 1e-6).floor() / 100.0;
+            if value_mm <= 0.0 || value_mm >= was_mm {
+                return Vec::new();
+            }
+            let parameter = self.whole_parameter(source, &place.part, owner);
+            let size = Size {
+                part: parameter.is_none().then(|| place.part.clone()),
+                feature: parameter
+                    .is_none()
+                    .then(|| text(owner, "id").unwrap_or_default().to_string()),
+                field: if parameter.is_some() { "value" } else { field },
+                parameter,
+                was_mm,
+                value_mm,
+            };
+            if !sizes.contains(&size) {
+                sizes.push(size);
+            }
+        }
+        sizes
+    }
+
+    /// The parameter a size is, when making it smaller says it best: the
+    /// one the change sets, or one that only `feature` uses. The size then
+    /// stays tied to its parameter (F-102). A parameter that others use
+    /// too keeps its value.
+    fn whole_parameter(&self, source: &str, part: &str, feature: &Value) -> Option<String> {
+        let name = source.trim();
+        let params = self.after.params();
+        params.source(name)?;
+        if self.sets_parameter(name) {
+            return Some(name.to_string());
+        }
+        let used = params.dependents(name);
+        let users = features_using(&self.after, &used);
+        let only = format!("{part}/{}", text(feature, "id")?);
+        (used == BTreeSet::from([name.to_string()]) && users == [only]).then(|| name.to_string())
+    }
+
+    /// Whether the refused change sets the parameter `name`.
+    fn sets_parameter(&self, name: &str) -> bool {
+        self.change.as_ref().is_some_and(|change| {
+            change.name() == "set_parameter"
+                && change.input.get("name").and_then(Value::as_str) == Some(name)
+        })
+    }
+
+    /// Other places for the failed feature. It moves before a feature that
+    /// comes earlier, the nearest first. A new one is always added last, so
+    /// there the earlier feature moves after it instead.
+    fn places(&self, at: &Place) -> Vec<Way> {
+        let features = features_of(&self.base, &at.part);
+        let relation = self.relation(at);
+        if relation == Relation::Edited
+            && self
+                .change
+                .as_ref()
+                .is_some_and(|c| c.input.get("move_after").is_some_and(|m| !m.is_null()))
+        {
+            return Vec::new();
+        }
+        let end = match relation {
+            Relation::New => features.len(),
+            _ => position(features, &at.feature).unwrap_or(0),
+        };
+        features[..end]
+            .iter()
+            .rev()
+            // A sketch makes no solid, so its place decides nothing.
+            .filter(|f| text(f, "type") != Some("sketch") && !suppressed(f))
+            .filter_map(|f| text(f, "id"))
+            .take(PLACES)
+            .map(|other| match relation {
+                Relation::New => Way::Aside {
+                    aside: vec![other.to_string()],
+                },
+                _ => Way::Before {
+                    other: other.to_string(),
+                },
+            })
+            .collect()
+    }
+
+    /// The calls that make a fix, and whether the refused change is among
+    /// them. `None` when the fix cannot be written as calls.
+    fn calls(&self, way: &Way) -> Option<(Vec<FixCall>, bool)> {
+        let at = self.at.as_ref()?;
+        let relation = self.relation(at);
+        let mut change = self.change.clone();
+        let mut calls = Vec::new();
+        match way {
+            Way::LookForFaces => return None,
+            Way::Smaller { sizes, .. } => {
+                for size in sizes {
+                    if let Some(name) = &size.parameter {
+                        let value = json!(format!("{} mm", size.value_mm));
+                        if self.sets_parameter(name) {
+                            change.as_mut()?.input["value"] = value;
+                        } else {
+                            calls.push(FixCall {
+                                tool: "set_parameter".into(),
+                                input: json!({ "name": name, "value": value }),
+                            });
+                        }
+                        continue;
+                    }
+                    let key = format!("{}_mm", size.field);
+                    let value = json!(size.value_mm);
+                    let (part, feature) = (size.part.as_ref()?, size.feature.as_ref()?);
+                    let place = Place {
+                        part: part.clone(),
+                        feature: feature.clone(),
+                    };
+                    match self.relation(&place) {
+                        Relation::New => change.as_mut()?.input[key] = value,
+                        Relation::Edited => change.as_mut()?.set(&key, value),
+                        Relation::Other => {
+                            let known = calls.iter_mut().find(|c: &&mut FixCall| {
+                                c.input["part"] == json!(part) && c.input["id"] == json!(feature)
+                            });
+                            match known {
+                                Some(call) => call.set(&key, value),
+                                None => {
+                                    let mut call = FixCall::set_feature(part, feature);
+                                    call.set(&key, value);
+                                    calls.push(call);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Way::AllPieces | Way::Repick { .. } => {
+                let fields = self.rewritten(at, &at.feature, way)?;
+                if fields.is_empty() {
+                    return None;
+                }
+                let aside: &[String] = match way {
+                    Way::Repick { aside, .. } => aside,
+                    _ => &[],
+                };
+                match relation {
+                    Relation::New => {
+                        let change = change.as_mut()?;
+                        for (key, value) in fields {
+                            change.input[key] = value;
+                        }
+                    }
+                    Relation::Edited => {
+                        let change = change.as_mut()?;
+                        for (key, value) in fields {
+                            change.set(&key, value);
+                        }
+                    }
+                    Relation::Other => {
+                        let mut mend = FixCall::set_feature(&at.part, &at.feature);
+                        for (key, value) in fields {
+                            mend.set(&key, value);
+                        }
+                        if aside.is_empty() {
+                            calls.push(mend);
+                        } else {
+                            let order = self.in_order(&at.part, aside);
+                            for id in order.iter().rev() {
+                                calls.push(FixCall::suppress(&at.part, id, true));
+                            }
+                            calls.push(change.take()?);
+                            for id in order {
+                                let mut back = FixCall::suppress(&at.part, &id, false);
+                                for (key, value) in self.rewritten(at, &id, way)? {
+                                    back.set(&key, value);
+                                }
+                                calls.push(back);
+                            }
+                            return Some((calls, true));
+                        }
+                    }
+                }
+            }
+            Way::Before { other } => {
+                let features = features_of(&self.base, &at.part);
+                let to = match position(features, other)? {
+                    0 => START,
+                    index => text(&features[index - 1], "id")?,
+                };
+                if relation == Relation::Edited {
+                    change.as_mut()?.input["move_after"] = json!(to);
+                } else {
+                    let mut call = FixCall::set_feature(&at.part, &at.feature);
+                    call.input["move_after"] = json!(to);
+                    calls.push(call);
+                }
+            }
+            Way::Aside { aside } => {
+                let order = self.in_order(&at.part, aside);
+                for id in order.iter().rev() {
+                    calls.push(FixCall::suppress(&at.part, id, true));
+                }
+                calls.push(change.take()?);
+                let mut after = at.feature.clone();
+                for id in order {
+                    let mut call = FixCall::suppress(&at.part, &id, false);
+                    call.input["move_after"] = json!(after);
+                    calls.push(call);
+                    after = id;
+                }
+                return Some((calls, true));
+            }
+            Way::Remove { features: gone } => {
+                // The last ones first, so none goes while a later one that
+                // is going too still uses it.
+                let mut gone = gone.clone();
+                gone.sort_by_key(|p| {
+                    let index = position(features_of(&self.base, &p.part), &p.feature);
+                    (p.part.clone(), std::cmp::Reverse(index))
+                });
+                for place in &gone {
+                    calls.push(FixCall {
+                        tool: "delete_feature".into(),
+                        input: json!({ "part": place.part, "id": place.feature }),
+                    });
+                }
+                // An edit of a feature that goes has nothing left to edit.
+                if gone.iter().any(|p| self.relation(p) == Relation::Edited) {
+                    change = None;
+                }
+            }
+        }
+        let keeps_change = change.is_some();
+        calls.extend(change);
+        Some((calls, keeps_change))
+    }
+
+    /// `ids` in the part's order of features.
+    fn in_order(&self, part: &str, ids: &[String]) -> Vec<String> {
+        features_of(&self.base, part)
+            .iter()
+            .filter_map(|f| text(f, "id"))
+            .filter(|id| ids.iter().any(|i| i == id))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// What a fix does, as the window shows it.
+    fn action(&self, way: &Way) -> Option<FixAction> {
+        let feature = self.at.as_ref()?.feature.clone();
+        let reference = || self.reference().or_else(|| self.error.reference.clone());
+        Some(match way {
+            Way::Smaller { sizes, .. } => FixAction::Smaller {
+                sizes: sizes.clone(),
+            },
+            Way::AllPieces => FixAction::AllPieces {
+                feature,
+                reference: reference()?,
+            },
+            Way::Repick { face, aside } => {
+                let at = self.at.as_ref()?;
+                let mut features = self.in_order(&at.part, aside);
+                features.retain(|id| self.rewritten(at, id, way).is_some_and(|m| !m.is_empty()));
+                if features.is_empty() {
+                    features.push(feature);
+                }
+                FixAction::Repick {
+                    features,
+                    reference: reference()?,
+                    face: face.clone(),
+                }
+            }
+            Way::Before { other } => FixAction::Order {
+                feature,
+                place: Side::Before,
+                other: other.clone(),
+            },
+            Way::Aside { aside } => FixAction::Order {
+                feature: aside.first()?.clone(),
+                place: Side::After,
+                other: feature,
+            },
+            Way::Remove { features } => FixAction::Remove {
+                features: features.clone(),
+            },
+            Way::LookForFaces => return None,
+        })
+    }
+
+    /// The fix with the feature that failed next taken in, if it can be.
+    fn grown(&self, candidate: Candidate, err: &ToolError) -> Option<Candidate> {
+        let at = self.at.as_ref()?;
+        let grown = candidate.grown + 1;
+        if grown > MAX_GROWN {
+            return None;
+        }
+        let place = Place {
+            part: err.part.clone()?,
+            feature: err.feature.clone()?,
+        };
+        let here = place.part == at.part;
+        let way = match candidate.way {
+            Way::Smaller { factor, mut sizes } if err.code == ErrorCode::KernelFailed => {
+                let more = self.sizes(&place, factor);
+                if more.is_empty() || more.iter().any(|size| sizes.contains(size)) {
+                    return None;
+                }
+                sizes.extend(more);
+                Way::Smaller { factor, sizes }
+            }
+            Way::Repick { face, aside } if self.relation(at) == Relation::Other => {
+                self.change.as_ref()?;
+                let next = if aside.is_empty() {
+                    at.feature.clone()
+                } else {
+                    place.feature
+                };
+                Way::Repick {
+                    face,
+                    aside: taken_in(aside, next).filter(|_| here)?,
+                }
+            }
+            Way::Aside { aside } => Way::Aside {
+                aside: taken_in(aside, place.feature).filter(|_| here)?,
+            },
+            Way::Remove { mut features } => {
+                if features.contains(&place) || self.relation(&place) != Relation::Other {
+                    return None;
+                }
+                features.push(place);
+                Way::Remove { features }
+            }
+            _ => return None,
+        };
+        Some(Candidate { way, grown })
+    }
+
+    /// The name of the face the failed reference means: from the error, or
+    /// from the field it names.
+    fn reference(&self) -> Option<String> {
+        let at = self.at.as_ref()?;
+        if let Some(name) = &self.error.reference {
+            return (!name.starts_with("edge(")).then(|| name.clone());
+        }
+        let field = self.error.field.as_deref()?;
+        if !(field == "face" || field.ends_with(".face") || field.contains("edge[")) {
+            return None;
+        }
+        let features = features_of(&self.after, &at.part);
+        let feature = &features[position(features, &at.feature)?];
+        field_at(feature, field)?.as_str().map(str::to_string)
+    }
+
+    /// `name`, or the face name it is an alias for, in the failed part.
+    fn resolved(&self, name: &str) -> String {
+        self.at
+            .as_ref()
+            .and_then(|at| {
+                self.base
+                    .part(&at.part)
+                    .or_else(|| self.after.part(&at.part))
+            })
+            .and_then(|graph| graph.get("aliases")?.get(name)?.as_str())
+            .unwrap_or(name)
+            .to_string()
+    }
+
+    /// The inputs of the feature `id` that hold the broken reference, with
+    /// it mended, by their names in the add tool. A feature that came along
+    /// because the change made it fail too may hold none.
+    fn rewritten(&self, at: &Place, id: &str, way: &Way) -> Option<Map<String, Value>> {
+        let features = features_of(&self.after, &at.part);
+        let feature = &features[position(features, id)?];
+        let input = to_input(feature);
+        let mut out = Map::new();
+        for (key, value) in input.as_object()? {
+            let mut value = value.clone();
+            let mended = match way {
+                Way::Repick { face, .. } => {
+                    let lost = self.resolved(&self.reference()?);
+                    each_reference(&mut value, &mut |fields| {
+                        let mut hit = false;
+                        let single = fields.get_mut("face").into_iter();
+                        let named =
+                            |v: &Value| v.as_str().is_some_and(|name| self.resolved(name) == lost);
+                        for name in single.filter(|v| named(v)) {
+                            *name = json!(face);
+                            hit = true;
+                        }
+                        let pair = fields.get_mut("edge").and_then(Value::as_array_mut);
+                        for name in pair.into_iter().flatten().filter(|v| named(v)) {
+                            *name = json!(face);
+                            hit = true;
+                        }
+                        hit
+                    })
+                }
+                Way::AllPieces => {
+                    let split = self.error.reference.as_deref()?;
+                    each_reference(&mut value, &mut |fields| {
+                        let name = |v: &Value| v.as_str().map(|name| self.resolved(name));
+                        let is_it = match (fields.get("face"), fields.get("edge")) {
+                            (Some(face), _) => name(face).as_deref() == Some(split),
+                            (None, Some(Value::Array(pair))) => {
+                                let pair: Vec<String> = pair.iter().filter_map(name).collect();
+                                format!("edge({})", pair.join(", ")) == split
+                            }
+                            _ => false,
+                        };
+                        if is_it {
+                            fields.insert("expect".into(), json!("all"));
+                        }
+                        is_it
+                    })
+                }
+                _ => false,
+            };
+            if mended {
+                out.insert(key.clone(), value);
+            }
+        }
+        Some(out)
+    }
+
+    /// Faces the failed feature could refer to instead of the lost one: of
+    /// the same kind, for planar faces facing the same way, the nearest to
+    /// where the lost one lay first (Appendix B, 5.1, rule 6). What the
+    /// lost one was comes from the last good state, so a part that has none
+    /// gets no proposal.
+    fn faces_like_the_lost_one(&self, bench: &mut dyn Bench) -> Vec<String> {
+        let (Some(at), Some(lost)) = (&self.at, self.reference()) else {
+            return Vec::new();
+        };
+        let lost = self.resolved(&lost);
+        let Ok(listed) = bench.query(&self.base, &at.part, json!({ "what": "faces" })) else {
+            return Vec::new();
+        };
+        let report = bench.rebuilt(&self.base, &at.part).ok().flatten();
+        let reported = report.as_ref().and_then(|r| {
+            let entries = r.get("references")?.as_array()?;
+            let names = |e: &&Value| text(e, "reference") == Some(lost.as_str());
+            entries
+                .iter()
+                .filter(names)
+                .find(|e| text(e, "feature") == Some(at.feature.as_str()))
+                .or_else(|| entries.iter().find(names))
+        });
+        let entries = |listed: &Value| -> Vec<Value> {
+            listed
+                .get("faces")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let known = entries(&listed);
+        let Some(was) = reported.or_else(|| {
+            known
+                .iter()
+                .find(|e| text(e, "name") == Some(lost.as_str()))
+        }) else {
+            return Vec::new();
+        };
+        let centre = bench
+            .query(
+                &self.base,
+                &at.part,
+                json!({ "what": "bbox", "refs": [{ "face": lost, "expect": "all" }] }),
+            )
+            .ok()
+            .and_then(|m| {
+                let bbox = m.get("bbox_mm")?;
+                let (min, max) = (vector(bbox.get("min")?)?, vector(bbox.get("max")?)?);
+                Some([0, 1, 2].map(|i| (min[i] + max[i]) / 2.0))
+            });
+        // The part as the failed feature meets it: that feature and all
+        // after it left out.
+        let Some(probe) = self.up_to(at) else {
+            return Vec::new();
+        };
+        let mut what = json!({ "what": "faces" });
+        if let Some(centre) = centre {
+            what["near_mm"] = json!(centre);
+        }
+        let Ok(listed) = bench.query(&probe, &at.part, what) else {
+            return Vec::new();
+        };
+        let mut alike: Vec<(f64, String)> = entries(&listed)
+            .iter()
+            .filter(|face| text(face, "kind") == text(was, "kind"))
+            .filter(|face| {
+                let facing = |v: &Value| v.get("facing").and_then(vector);
+                match (facing(was), facing(face)) {
+                    (Some(a), Some(b)) => angle(a, b) <= ALIKE_RAD,
+                    (None, None) => true,
+                    _ => false,
+                }
+            })
+            .filter_map(|face| {
+                let distance = face.get("distance_mm").and_then(Value::as_f64);
+                Some((distance.unwrap_or(0.0), text(face, "name")?.to_string()))
+            })
+            .filter(|(_, name)| *name != lost)
+            .collect();
+        alike.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        alike.into_iter().take(FACES).map(|(_, n)| n).collect()
+    }
+
+    /// The model with the change, and the failed part only up to the
+    /// feature before `at`.
+    fn up_to(&self, at: &Place) -> Option<ProjectState> {
+        let mut graph = self.after.part(&at.part)?.clone();
+        let list = graph.get_mut("features")?.as_array_mut()?;
+        let index = position(list, &at.feature)?;
+        for feature in &mut list[index..] {
+            feature
+                .as_object_mut()?
+                .insert("suppressed".into(), json!(true));
+        }
+        let mut state = self.after.clone();
+        state
+            .apply(&ChangeSet::default().set_part(&at.part, graph))
+            .ok()?;
+        Some(state)
+    }
+}
+
+impl FixCall {
+    /// The tool's name without its version.
+    fn name(&self) -> &str {
+        self.tool.split('@').next().unwrap_or_default()
+    }
+
+    fn set_feature(part: &str, id: &str) -> Self {
+        Self {
+            tool: "set_feature".into(),
+            input: json!({ "part": part, "id": id }),
+        }
+    }
+
+    fn suppress(part: &str, id: &str, suppressed: bool) -> Self {
+        let mut call = Self::set_feature(part, id);
+        call.input["suppressed"] = json!(suppressed);
+        call
+    }
+
+    /// Adds a field to a `set_feature`'s `set`.
+    fn set(&mut self, key: &str, value: Value) {
+        if !self.input["set"].is_object() {
+            self.input["set"] = json!({});
+        }
+        self.input["set"][key] = value;
+    }
+}
+
+/// `aside` with `next`, unless it is there already.
+fn taken_in(mut aside: Vec<String>, next: String) -> Option<Vec<String>> {
+    if aside.contains(&next) {
+        return None;
+    }
+    aside.push(next);
+    Some(aside)
+}
+
+/// Whether a failure says something about the part: a crash, a time limit
+/// or a kernel that did not load does not.
+fn about_the_part(err: &ToolError) -> bool {
+    match err.code {
+        ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded => false,
+        ErrorCode::KernelFailed => err.feature.is_some(),
+        _ => true,
+    }
+}
+
+/// Whether two states hold the same parts and parameters, whatever their
+/// records of why.
+fn same_model(a: &ProjectState, b: &ProjectState) -> bool {
+    a.params() == b.params()
+        && a.part_ids().eq(b.part_ids())
+        && a.part_ids().all(|id| a.part(id) == b.part(id))
+}
+
+fn features_of<'s>(state: &'s ProjectState, part: &str) -> &'s [Value] {
+    state
+        .part(part)
+        .and_then(|graph| graph.get("features")?.as_array())
+        .map_or(&[], Vec::as_slice)
+}
+
+fn position(features: &[Value], id: &str) -> Option<usize> {
+    crate::edit::position(features, id)
+}
+
+fn text<'v>(value: &'v Value, key: &str) -> Option<&'v str> {
+    value.get(key)?.as_str()
+}
+
+fn suppressed(feature: &Value) -> bool {
+    feature.get("suppressed") == Some(&Value::Bool(true))
+}
+
+/// The value at a field path as errors write it, such as
+/// `edges[0].edge[1]`.
+fn field_at<'v>(value: &'v Value, path: &str) -> Option<&'v Value> {
+    path.split(['.', '['])
+        .filter(|step| !step.is_empty())
+        .try_fold(value, |at, step| match step.strip_suffix(']') {
+            Some(index) => at.get(index.parse::<usize>().ok()?),
+            None => at.get(step),
+        })
+}
+
+/// Runs `mend` on every face or edge reference in `value` (Appendix B,
+/// 5.2), and says whether it mended one.
+fn each_reference(
+    value: &mut Value,
+    mend: &mut dyn FnMut(&mut Map<String, Value>) -> bool,
+) -> bool {
+    match value {
+        Value::Object(fields) => {
+            let mut hit = false;
+            if fields.contains_key("face") || fields.contains_key("edge") {
+                hit = mend(fields);
+            }
+            for field in fields.values_mut() {
+                hit |= each_reference(field, mend);
+            }
+            hit
+        }
+        Value::Array(items) => {
+            let mut hit = false;
+            for item in items {
+                hit |= each_reference(item, mend);
+            }
+            hit
+        }
+        _ => false,
+    }
+}
+
+fn vector(value: &Value) -> Option<[f64; 3]> {
+    let numbers: Option<Vec<f64>> = value.as_array()?.iter().map(Value::as_f64).collect();
+    numbers?.try_into().ok()
+}
+
+/// The angle between two unit vectors.
+fn angle(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let dot: f64 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    dot.clamp(-1.0, 1.0).acos()
+}
+
+/// A fix in one plain sentence, with what becomes of the refused change.
+fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
+    let joined = |items: Vec<String>| match items.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    };
+    let what = match action {
+        FixAction::Smaller { sizes } => {
+            let each = sizes.iter().map(|s| {
+                let name = match (&s.feature, &s.parameter) {
+                    (Some(feature), _) => format!("{feature}'s {}", s.field),
+                    (None, parameter) => parameter.clone().unwrap_or_default(),
+                };
+                format!("{name} to {} mm instead of {} mm", s.value_mm, s.was_mm)
+            });
+            format!("Set {}", joined(each.collect()))
+        }
+        FixAction::Repick {
+            features,
+            reference,
+            face,
+        } => format!(
+            "Put {} on {face} instead of {reference}",
+            joined(features.clone())
+        ),
+        FixAction::AllPieces { feature, reference } => {
+            format!("Let {feature} take every piece of {reference}")
+        }
+        FixAction::Order {
+            feature,
+            place,
+            other,
+        } => {
+            let place = match place {
+                Side::Before => "before",
+                Side::After => "after",
+            };
+            format!("Build {feature} {place} {other}")
+        }
+        FixAction::Remove { features } => format!(
+            "Remove {}",
+            joined(features.iter().map(|p| p.feature.clone()).collect())
+        ),
+    };
+    match change {
+        Some(ChangeFate::Kept) => format!("{what}, and make the change"),
+        Some(ChangeFate::Dropped) => format!("{what}, and leave the change out"),
+        Some(ChangeFate::Corrected) | None => what,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_field_path_leads_to_its_value() {
+        let feature =
+            json!({ "on": { "face": "a.end" }, "edges": [{ "edge": ["a.end", "b.end"] }] });
+        let at = |path| field_at(&feature, path).and_then(Value::as_str);
+        assert_eq!(at("on.face"), Some("a.end"));
+        assert_eq!(at("edges[0].edge[1]"), Some("b.end"));
+        assert_eq!(at("edges[1].edge[1]"), None);
+        assert_eq!(at("edges[x]"), None);
+    }
+
+    #[test]
+    fn a_label_says_what_the_fix_does_and_what_becomes_of_the_change() {
+        let size = |feature: &str, value_mm| Size {
+            part: Some("plate".into()),
+            feature: Some(feature.into()),
+            parameter: None,
+            field: "radius",
+            was_mm: 3.0,
+            value_mm,
+        };
+        let smaller = FixAction::Smaller {
+            sizes: vec![size("rim", 1.5), size("foot", 0.75)],
+        };
+        assert_eq!(
+            label(&smaller, Some(ChangeFate::Kept)),
+            "Set rim's radius to 1.5 mm instead of 3 mm and foot's radius to 0.75 mm instead \
+             of 3 mm, and make the change"
+        );
+        let remove = FixAction::Remove {
+            features: vec![Place {
+                part: "plate".into(),
+                feature: "rim".into(),
+            }],
+        };
+        assert_eq!(
+            label(&remove, Some(ChangeFate::Dropped)),
+            "Remove rim, and leave the change out"
+        );
+        assert_eq!(label(&remove, None), "Remove rim");
+    }
+}

@@ -37,7 +37,10 @@ impl Kernel {
 impl Geometry for Kernel {
     fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
         let extrude = &request["features"][1];
-        let distance = extrude["distance_mm"].as_f64().unwrap();
+        // The search for fixes tries the part without its extrude (F-214).
+        let Some(distance) = extrude["distance_mm"].as_f64() else {
+            return Ok(json!({ "part": request["part"], "bodies": {}, "references": [] }));
+        };
         self.rebuilds.lock().unwrap().push(distance);
         let mut crash_at = self.crash_at.lock().unwrap();
         if let Some(at) = crash_at.iter().position(|d| *d == distance) {

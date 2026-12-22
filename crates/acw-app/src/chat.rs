@@ -232,6 +232,19 @@ pub struct CallView {
     pub code: Option<String>,
     /// Why the call failed or did not run.
     pub detail: Option<String>,
+    /// Where the call failed, when the error says (F-214).
+    pub place: Option<PlaceView>,
+    /// The fixes the model was offered with the error (F-214): each as
+    /// data, which the window words in the user's language (NF-19).
+    pub fixes: Vec<Value>,
+}
+
+/// Where a call failed: the part, and the feature or reference in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlaceView {
+    pub part: Option<String>,
+    pub feature: Option<String>,
+    pub reference: Option<String>,
 }
 
 /// An attached image: the window shows its name, not its pixels.
@@ -415,6 +428,25 @@ fn call(called: &Called) -> CallView {
         ),
         Ran::NotRun(why) => ("not_run", None, Some(why.clone())),
     };
+    let error = match &called.ran {
+        Ran::Answered(envelope) if !called.ok() => &envelope["error"],
+        _ => &Value::Null,
+    };
+    let named = |key: &str| error[key].as_str().map(str::to_string);
+    let place = PlaceView {
+        part: named("part"),
+        feature: named("feature"),
+        reference: named("reference"),
+    };
+    let fixes = error["fixes"].as_array().into_iter().flatten().map(|fix| {
+        let mut fix = fix.clone();
+        // The calls are the model's to make; the window names the fix.
+        if let Some(fields) = fix.as_object_mut() {
+            fields.remove("calls");
+            fields.remove("label");
+        }
+        fix
+    });
     CallView {
         id: called.call.id.clone(),
         tool: called.call.name.clone(),
@@ -422,6 +454,8 @@ fn call(called: &Called) -> CallView {
         state,
         code,
         detail,
+        place: (place.part.is_some() || place.feature.is_some()).then_some(place),
+        fixes: fixes.collect(),
     }
 }
 
