@@ -159,6 +159,7 @@ describe("the mocked core's checks", () => {
     const parts: PartView[] = ['bracket', 'lid', 'sketch_only', 'loose'].map((id) => ({
       id,
       made_for: id === 'loose' ? null : P1S,
+      weight: null,
       aliases: {},
       features: [],
     }));
