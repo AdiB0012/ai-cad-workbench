@@ -378,7 +378,10 @@ fn a_minimum_wall_the_target_cannot_measure_is_named_with_why() {
     assert!(worker.asked()[0]["checks"].get("min_wall").is_none());
 
     // Asked for by name, it is not run either, and says so.
-    let named = check(&mut path, &json!({ "part": "plate", "checks": ["min_wall"] }));
+    let named = check(
+        &mut path,
+        &json!({ "part": "plate", "checks": ["min_wall"] }),
+    );
     assert!(named.ok, "{named:?}");
     assert_eq!(named.measure["results"], json!([]));
     assert_eq!(named.measure["not_checked"][0]["check"], "min_wall");

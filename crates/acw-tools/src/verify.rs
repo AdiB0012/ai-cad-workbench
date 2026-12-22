@@ -190,13 +190,7 @@ fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> 
 /// build is done it runs what is missing. A target is the user's choice
 /// (F-800), so a part without a usable one is not checked, and neither is
 /// a part whose checks could not all run.
-fn checks_pass(
-    id: &str,
-    part: &str,
-    state: &ProjectState,
-    gate: &mut Gate,
-    depth: Depth,
-) -> Check {
+fn checks_pass(id: &str, part: &str, state: &ProjectState, gate: &mut Gate, depth: Depth) -> Check {
     let unchecked = |detail: String| Check::new(id, Status::Unchecked, None, Some(detail));
     match made_for(state, part) {
         Some((_, Ok(_))) => {}
@@ -268,7 +262,9 @@ fn finding(r: &CheckResult) -> String {
     };
     let mut text = format!("{} {came}", r.check);
     if let (Some(angle), Some(limit)) = (r.angle_deg, r.limit_deg) {
-        text.push_str(&format!(": {angle:.1} degrees from the vertical, past {limit:.1}"));
+        text.push_str(&format!(
+            ": {angle:.1} degrees from the vertical, past {limit:.1}"
+        ));
     } else if let (Some(value), Some(limit)) = (r.value_mm, r.limit_mm) {
         text.push_str(&format!(": {value:.2} mm, under {limit:.2} mm"));
     }

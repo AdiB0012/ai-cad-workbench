@@ -602,8 +602,11 @@ fn with_mount(s: &Session) {
     )
     .unwrap();
     s.invoke("project_close", json!({})).unwrap();
-    s.invoke("project_open", json!({ "folder": folder.to_str().unwrap() }))
-        .unwrap();
+    s.invoke(
+        "project_open",
+        json!({ "folder": folder.to_str().unwrap() }),
+    )
+    .unwrap();
     // What the window was sent so far is about opening, not the chat.
     while s.patches.recv_timeout(Duration::from_millis(200)).is_ok() {}
 }

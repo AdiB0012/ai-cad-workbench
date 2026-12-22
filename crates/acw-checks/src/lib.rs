@@ -259,7 +259,8 @@ impl Limits {
     /// What the worker's `check` takes for `check`: its limits, or `None`
     /// for a check the worker does not measure or that cannot run.
     pub fn for_worker(&self, check: Check) -> Option<Value> {
-        let wall = |min_mm: f64| json!({ "min_mm": min_mm, "max_lean_deg": self.wall_max_lean_deg });
+        let wall =
+            |min_mm: f64| json!({ "min_mm": min_mm, "max_lean_deg": self.wall_max_lean_deg });
         match check {
             Check::Overhang => Some(json!({ "max_deg": self.overhang_max_deg })),
             Check::MinWall => self.min_wall_mm.as_ref().ok().map(|&mm| wall(mm)),

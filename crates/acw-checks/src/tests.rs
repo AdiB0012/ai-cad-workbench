@@ -61,7 +61,10 @@ fn a_minimum_wall_without_a_line_width_is_not_known_and_says_why() {
 fn the_worker_gets_the_limits_of_the_checks_it_measures() {
     let all = worker_request(&limits(), &Check::ALL).unwrap();
     assert_eq!(all["overhang"], json!({ "max_deg": 45.0 }));
-    assert_eq!(all["smallest_feature"], json!({ "min_mm": 0.4, "max_lean_deg": 45.0 }));
+    assert_eq!(
+        all["smallest_feature"],
+        json!({ "min_mm": 0.4, "max_lean_deg": 45.0 })
+    );
     assert_eq!(all["min_wall"]["max_lean_deg"], json!(45.0));
     assert_eq!(all.as_object().unwrap().len(), 3);
     assert_eq!(worker_request(&limits(), &[Check::BuildVolume]), None);
@@ -87,7 +90,10 @@ fn a_wall_under_its_perimeters_warns_and_one_under_the_nozzle_fails() {
     assert_eq!(results[0].status, Status::Warn);
     assert_eq!(results[0].value_mm, Some(0.6));
     assert!((results[0].limit_mm.unwrap() - 0.84).abs() < 1e-12);
-    assert_eq!(results[0].faces.as_deref(), Some(&["rib.side[a]".to_string()][..]));
+    assert_eq!(
+        results[0].faces.as_deref(),
+        Some(&["rib.side[a]".to_string()][..])
+    );
     assert_eq!(results[1].check, Check::SmallestFeature);
     assert_eq!(results[1].status, Status::Pass);
     assert_eq!(results[1].limit_mm, Some(0.4));
@@ -95,7 +101,12 @@ fn a_wall_under_its_perimeters_warns_and_one_under_the_nozzle_fails() {
     let results = read_answer(&limits(), &wanted, &walls(0.3, 0.3)).unwrap();
     assert_eq!(results[1].status, Status::Fail);
     // At the limit, and with no wall at all, passes.
-    let at = read_answer(&limits(), &wanted, &walls(0.84, 0.4 - LENGTH_SLACK_MM / 2.0)).unwrap();
+    let at = read_answer(
+        &limits(),
+        &wanted,
+        &walls(0.84, 0.4 - LENGTH_SLACK_MM / 2.0),
+    )
+    .unwrap();
     assert_eq!(at[0].status, Status::Pass);
     assert_eq!(at[1].status, Status::Pass);
     let none = json!({ "min_wall": { "thinnest_mm": null, "faces": [] },
@@ -113,7 +124,10 @@ fn a_wall_answer_that_lacks_its_thickness_is_refused() {
         json!({ "smallest_feature": { "thinnest_mm": "0.3", "faces": [] } }),
     ] {
         let err = read_answer(&limits(), &[Check::SmallestFeature], &answer).unwrap_err();
-        assert_eq!(err, Error::Answer("gives no smallest_feature thinnest_mm".into()));
+        assert_eq!(
+            err,
+            Error::Answer("gives no smallest_feature thinnest_mm".into())
+        );
     }
 }
 

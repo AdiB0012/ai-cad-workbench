@@ -141,7 +141,11 @@ mod tests {
         assert_eq!(rules.smallest_feature.nozzles, 1.0);
         assert_eq!(rules.smallest_feature.cite, ["prusa-thin-walls"]);
         assert!(rules.sources["prusa-modeling"].url.starts_with("https://"));
-        assert!(rules.sources["prusa-thin-walls"].url.starts_with("https://"));
+        assert!(
+            rules.sources["prusa-thin-walls"]
+                .url
+                .starts_with("https://")
+        );
     }
 
     #[test]
@@ -149,14 +153,16 @@ mod tests {
         for bad in ["0.0", "90.0", "nan"] {
             let err = with("max_lean_deg = 45.0", &format!("max_lean_deg = {bad}")).unwrap_err();
             assert!(
-                err.to_string().contains("walls.max_lean_deg must lie above 0"),
+                err.to_string()
+                    .contains("walls.max_lean_deg must lie above 0"),
                 "{bad}: {err}"
             );
         }
         for bad in ["0.4", "4.5", "inf"] {
             let err = with("nozzles = 1.0", &format!("nozzles = {bad}")).unwrap_err();
             assert!(
-                err.to_string().contains("smallest_feature.nozzles must lie from 0.5 to 4"),
+                err.to_string()
+                    .contains("smallest_feature.nozzles must lie from 0.5 to 4"),
                 "{bad}: {err}"
             );
         }
