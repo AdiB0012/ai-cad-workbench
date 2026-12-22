@@ -21,6 +21,7 @@ pub mod ask_questions;
 pub mod check_printability;
 pub mod create_part;
 pub mod delete_feature;
+pub mod delete_part;
 pub mod edit_sketch;
 pub mod export;
 pub mod find_faces;
@@ -111,6 +112,7 @@ catalogue! {
     AskQuestions => ask_questions::AskQuestions,
     SubmitPlan => submit_plan::SubmitPlan,
     CreatePart => create_part::CreatePart,
+    DeletePart => delete_part::DeletePart,
     // Modeling
     SetParameter => SetParameter,
     SetFeature => set_feature::SetFeature,

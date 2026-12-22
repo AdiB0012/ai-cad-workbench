@@ -11,7 +11,9 @@ use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
 
 use crate::error::ErrorCode;
+use crate::policy::{Context, Phase};
 use crate::registry::Registry;
+use crate::spec::Effect;
 
 /// Where the catalogue lives, from the repository root.
 pub const PATH: &str = "schemas/tools.json";
@@ -145,6 +147,46 @@ fn inline(schema: &Value, defs: &Map<String, Value>, inside: &mut Vec<String>) -
             .map(Value::Array),
         other => Some(other.clone()),
     }
+}
+
+/// The tools the right-click menu may offer (F-120; architecture, "Talking
+/// to the core"): the `propose` and `read` tools a model may call while it
+/// builds, in name order, the latest version of each. A `never_ai` tool is
+/// the user's alone, an `io` tool acts outside the model, and the act phase
+/// offers neither `ask_questions` nor `submit_plan`, which only a turn can
+/// use. So every entry is a tool the AI can call with the same input
+/// (AC-23). A tool this build has no executor for is left out until it has
+/// one, since the menu would only offer a refusal. Each comes with its definition's fields and its input schema
+/// with the definitions in place ([`inlined_input`]), as a model's tool
+/// list has it.
+pub fn menu_tools(registry: &Registry) -> Vec<Value> {
+    let catalogue = generate(registry);
+    let agent = Context::agent(Phase::Act);
+    registry
+        .offered(&agent)
+        .into_iter()
+        .filter(|spec| matches!(spec.effect, Effect::Propose | Effect::Read))
+        .filter_map(|spec| {
+            let id = spec.id();
+            // The tool's own example always passes its checks.
+            let example = registry.find(&id)?.example();
+            let checked = registry.check(&agent, &id, &example.input).ok()?;
+            if !crate::command::runs(checked.call()) {
+                return None;
+            }
+            let input = inlined_input(&catalogue, &id)?;
+            Some(json!({
+                "id": id,
+                "name": spec.name,
+                "version": spec.version,
+                "group": spec.group,
+                "effect": spec.effect,
+                "risk": spec.risk,
+                "summary": spec.summary,
+                "input": input,
+            }))
+        })
+        .collect()
 }
 
 /// [`input_document`] for a tool's measurements.
