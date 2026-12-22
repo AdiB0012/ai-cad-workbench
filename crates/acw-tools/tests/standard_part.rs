@@ -192,8 +192,33 @@ fn a_part_of_standard_parts_only_needs_no_body() {
     // A bearing goes by its number alone.
     assert_eq!(added.measure.get("standard"), None);
     assert_eq!(added.measure["nominal"]["outer_d_mm"], 22.0);
+    // Neither do its copies or its edits, which have no volume to give.
+    let row = json!({
+        "part": "axle", "id": "wheels", "intent": "The same bearing at the other end",
+        "features": ["wheel"],
+        "linear": { "direction": { "axis": "X" }, "count": 2, "spacing_mm": 40 },
+    });
+    let copied = hand(&mut path, "add_pattern", row);
+    assert!(copied.ok, "{copied:?}");
+    let moved = hand(
+        &mut path,
+        "set_feature",
+        json!({ "part": "axle", "id": "wheel", "set": { "offset_mm": 5 } }),
+    );
+    assert!(moved.ok, "{moved:?}");
     let graph = path.transactions().view().part("axle").unwrap().clone();
     assert_eq!(graph["bodies"], json!([]));
+    let mut results = vec![copied, moved];
+    for id in ["wheels", "wheel"] {
+        let input = json!({ "part": "axle", "id": id });
+        results.push(hand(&mut path, "delete_feature", input));
+    }
+    for result in results {
+        assert!(result.ok, "{result:?}");
+        assert_eq!(result.warnings, vec![], "{result:?}");
+        assert!(result.measure.contains_key("faces_made"), "{result:?}");
+        assert!(!result.measure.contains_key("volume_mm3"), "{result:?}");
+    }
 }
 
 #[test]
@@ -326,6 +351,12 @@ fn deleting_the_last_body_feature_keeps_no_body_for_a_standard_part() {
     let mut path = project();
     let on_base = screws(json!({ "on": { "plane": "XY" } }));
     assert!(hand(&mut path, "add_standard_part", on_base).ok);
+    let row = json!({
+        "part": "plate", "id": "row", "intent": "A row of screws", "features": ["screws"],
+        "linear": { "direction": { "axis": "X" }, "count": 2, "spacing_mm": 5 },
+    });
+    let row = hand(&mut path, "add_pattern", row);
+    assert!(row.ok, "{row:?}");
     for id in ["plate", "outline"] {
         let gone = hand(
             &mut path,
@@ -336,5 +367,5 @@ fn deleting_the_last_body_feature_keeps_no_body_for_a_standard_part() {
     }
     let graph = path.transactions().view().part("plate").unwrap().clone();
     assert_eq!(graph["bodies"], json!([]));
-    assert_eq!(graph["features"].as_array().unwrap().len(), 1);
+    assert_eq!(graph["features"].as_array().unwrap().len(), 2);
 }

@@ -49,8 +49,9 @@ from OCP.TopoDS import TopoDS_Edge, TopoDS_Shape, TopoDS_Wire
 from acw_geometry.errors import RebuildError
 from acw_geometry.naming import BuilderHistory, FaceIndex, Names, bound, edges_of, faces_of
 
-# The flat on top of a button head, as a share of the hexagon's width across
-# flats. It holds the whole hexagon, whose corners lie 0.577 widths out.
+# The radius of the flat on top of a button head, as a share of the hexagon's
+# width across flats. The flat holds the whole hexagon, whose corners lie
+# 0.577 widths from its middle.
 BUTTON_FLAT = 0.75
 
 # How far the tool that cuts a socket reaches out of the head (mm).

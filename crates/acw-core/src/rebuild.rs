@@ -176,34 +176,53 @@ pub fn request_key(request: &Value) -> String {
 /// state gives that state's version again, and renaming an alias or
 /// rewording an intent changes nothing (architecture, "Manufacturing,
 /// printer and part lifecycle"). Standard parts are not made with the part,
-/// so they do not count, nor do patterns and mirrors of nothing else: a
-/// screw placed for reference leaves a print current (F-401). One that a
-/// feature which counts names does count, such as a bearing whose top
-/// carries a sketch.
+/// so they do not count, in a pattern's or a mirror's list either: a screw
+/// placed for reference leaves a print current (F-401). One does count when
+/// a feature that counts names a face of it, such as a sketch on a
+/// bearing's top.
 pub fn version(request: &Value) -> String {
     let mut made = request.clone();
     if let Some(features) = made.get_mut("features").and_then(Value::as_array_mut) {
-        let mut standard = BTreeSet::new();
-        for feature in features.iter() {
-            if places_only(feature, &standard) {
-                standard.extend(text(feature, "id").map(str::to_string));
+        let mut unused = standard_features(features);
+        // A name points at an earlier feature, so what counts is known from
+        // the last feature to the first.
+        for feature in features.iter().rev() {
+            if !text(feature, "id").is_some_and(|id| unused.contains(id)) {
+                used_faces(feature, &mut unused);
             }
         }
-        // From the last feature to the first: what a kept one names counts.
-        let mut named = BTreeSet::new();
-        let mut kept = Vec::with_capacity(features.len());
-        while let Some(feature) = features.pop() {
-            let id = text(&feature, "id").unwrap_or_default();
-            if standard.contains(id) && !named.contains(id) {
-                continue;
-            }
-            words(&feature, &mut named);
-            kept.push(feature);
+        features.retain(|feature| !text(feature, "id").is_some_and(|id| unused.contains(id)));
+        for feature in features {
+            leave_out(feature, &unused);
         }
-        kept.reverse();
-        *features = kept;
     }
     sha256_hex(request_key(&made).as_bytes())
+}
+
+/// The ids of the features that place standard parts and nothing else: the
+/// standard parts, and the patterns and mirrors of nothing but them. It
+/// reads the features of a graph as well as those of a request.
+pub fn standard_features(features: &[Value]) -> BTreeSet<String> {
+    let mut standard: BTreeSet<String> = BTreeSet::new();
+    for feature in features {
+        let only = match text(feature, "type") {
+            Some("standard_part") => true,
+            Some("pattern" | "mirror") => feature
+                .get("features")
+                .and_then(Value::as_array)
+                .is_some_and(|listed| {
+                    !listed.is_empty()
+                        && listed
+                            .iter()
+                            .all(|id| id.as_str().is_some_and(|id| standard.contains(id)))
+                }),
+            _ => false,
+        };
+        if only {
+            standard.extend(text(feature, "id").map(str::to_string));
+        }
+    }
+    standard
 }
 
 /// The text of `feature`'s field `name`.
@@ -211,36 +230,44 @@ fn text<'v>(feature: &'v Value, name: &str) -> Option<&'v str> {
     feature.get(name).and_then(Value::as_str)
 }
 
-/// Whether the resolved `feature` places standard parts and nothing else:
-/// it is a standard part, or a pattern or mirror of features in `standard`.
-fn places_only(feature: &Value, standard: &BTreeSet<String>) -> bool {
-    match text(feature, "type") {
-        Some("standard_part") => true,
-        Some("pattern" | "mirror") => feature
-            .get("features")
-            .and_then(Value::as_array)
-            .is_some_and(|listed| {
-                !listed.is_empty()
-                    && listed
-                        .iter()
-                        .all(|id| id.as_str().is_some_and(|id| standard.contains(id)))
-            }),
-        _ => false,
+/// Takes out of `unused` each feature that a face name in `value` goes
+/// through: the feature that made the face, and those that copied it.
+fn used_faces(value: &Value, unused: &mut BTreeSet<String>) {
+    fn through(name: &FaceName, unused: &mut BTreeSet<String>) {
+        unused.remove(&name.feature);
+        match &name.tail {
+            Tail::Copy(inner) | Tail::Role(Role::Inner(inner)) => through(inner, unused),
+            Tail::Role(_) => {}
+        }
+    }
+    match value {
+        Value::String(text) => {
+            if let Ok(name) = FaceName::parse(text) {
+                through(&name, unused);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| used_faces(item, unused)),
+        Value::Object(fields) => fields.values().for_each(|field| used_faces(field, unused)),
+        _ => {}
     }
 }
 
-/// Collects every word in the texts of `value`. A reference holds the id of
-/// each feature it names as a word (Appendix B, 5.1).
-fn words(value: &Value, into: &mut BTreeSet<String>) {
-    match value {
-        Value::String(text) => into.extend(
-            text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                .map(str::to_string),
-        ),
-        Value::Array(items) => items.iter().for_each(|item| words(item, into)),
-        Value::Object(fields) => fields.values().for_each(|field| words(field, into)),
-        _ => {}
+/// Takes the features in `unused` off the list a pattern or a mirror
+/// copies, and hashes what is left, as if they had never been listed.
+fn leave_out(feature: &mut Value, unused: &BTreeSet<String>) {
+    let Some(listed) = feature.get_mut("features").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let before = listed.len();
+    listed.retain(|id| !id.as_str().is_some_and(|id| unused.contains(id)));
+    if listed.len() == before {
+        return;
     }
+    if let Some(fields) = feature.as_object_mut() {
+        fields.remove("hash");
+    }
+    let digest = hash(feature);
+    feature["hash"] = json!(digest);
 }
 
 /// The SHA-256 of a resolved feature, as lowercase hex, over its JSON with
@@ -366,6 +393,9 @@ struct Resolver<'g> {
     faces_on: BTreeMap<&'g str, &'g str>,
     /// Bodies a boolean used up, with that boolean's id (rule 4).
     used: BTreeMap<&'g str, &'g str>,
+    /// The features resolved so far that place standard parts and nothing
+    /// else ([`standard_features`]). They work on no body.
+    standard: BTreeSet<&'g str>,
 }
 
 impl<'g> Resolver<'g> {
@@ -384,6 +414,7 @@ impl<'g> Resolver<'g> {
             made: BTreeSet::new(),
             faces_on: BTreeMap::new(),
             used: BTreeMap::new(),
+            standard: BTreeSet::new(),
         };
         // Rule 1: ids are identifiers and unique.
         let mut bodies = BTreeSet::new();
@@ -1215,7 +1246,7 @@ impl<'g> Resolver<'g> {
 
     fn pattern(&mut self, f: &'g Pattern) -> Result<Value, Error> {
         let id = f.id.as_str();
-        let body = self.worked_on(id, f.body.as_deref())?;
+        let body = self.copied_on(id, f.body.as_deref(), &f.features)?;
         self.copied(id, "a pattern", &f.features, body)?;
         let mut out = json!({ "id": id, "type": "pattern", "body": body, "features": f.features });
         match (&f.linear, &f.polar) {
@@ -1265,13 +1296,13 @@ impl<'g> Resolver<'g> {
 
     fn mirror(&mut self, f: &'g Mirror) -> Result<Value, Error> {
         let id = f.id.as_str();
-        let body = self.worked_on(id, f.body.as_deref())?;
+        let body = self.copied_on(id, f.body.as_deref(), &f.features)?;
         self.copied(id, "a mirror", &f.features, body)?;
         let plane = match &f.plane {
             PlaneRef::Base(base) => self.base_plane(id, "plane", base)?,
             PlaneRef::Face(face) => {
                 let on = self.face(id, "plane.face", face)?;
-                if !self.on_standard(&on["face"]) {
+                if !self.on_standard(&on["face"]) && !self.standard.contains(id) {
                     self.lies_on(id, "plane.face", &on["face"], body)?;
                 }
                 on
@@ -1386,6 +1417,7 @@ impl<'g> Resolver<'g> {
                 "a standard part is a reference and belongs to no body; leave body out",
             ));
         }
+        self.standard.insert(id);
         let on = match &f.on {
             PlaneRef::Base(base) => self.base_plane(id, "on", base)?,
             PlaneRef::Face(face) => self.face(id, "on.face", face)?,
@@ -1471,14 +1503,17 @@ impl<'g> Resolver<'g> {
                     ),
                 });
             }
+            // References, which work on no body.
+            if self.standard.contains(target.as_str()) {
+                continue;
+            }
             let op = match feature {
                 Feature::Extrude(x) => Some(x.operation),
                 Feature::Revolve(x) => Some(x.operation),
                 Feature::Loft(x) => Some(x.operation),
                 Feature::Sweep(x) => Some(x.operation),
                 Feature::Hole(_) | Feature::Pattern(_) | Feature::Mirror(_) => None,
-                // A reference, which works on no body.
-                Feature::StandardPart(_) => continue,
+                Feature::StandardPart(_) => None,
                 other => {
                     return Err(self.error(
                         id,
@@ -1577,6 +1612,24 @@ impl<'g> Resolver<'g> {
         let body = body.unwrap_or(MAIN_BODY);
         self.body(id, body, false)?;
         Ok(body)
+    }
+
+    /// The body whose features a pattern or a mirror copies. Copies of
+    /// standard parts stand beside the bodies as the parts do, so for them
+    /// alone no body need be there yet (Appendix B, 4.3).
+    fn copied_on(
+        &mut self,
+        id: &'g str,
+        body: Option<&'g str>,
+        features: &'g [String],
+    ) -> Result<&'g str, Error> {
+        if !features.is_empty() && features.iter().all(|f| self.standard.contains(f.as_str())) {
+            self.standard.insert(id);
+            if body.is_none() {
+                return Ok(MAIN_BODY);
+            }
+        }
+        self.worked_on(id, body)
     }
 
     /// A fillet's or a chamfer's edge references, each with an id that is
@@ -2901,6 +2954,33 @@ mod tests {
         assert!(msg.contains("a screw makes"), "{msg}");
     }
 
+    #[test]
+    fn standard_parts_are_copied_without_a_body() {
+        // A bearing in an empty part, a row of it, and that row mirrored
+        // across the bearing's own top.
+        let bearing = json!({ "type": "standard_part", "id": "wheel", "intent": "i-1",
+                              "on": { "plane": "XY" }, "at": [{ "id": "b", "at": ["0 mm", "0 mm"] }],
+                              "kind": "bearing", "size": "608" });
+        let row = json!({ "type": "pattern", "id": "row", "intent": "i-2", "features": ["wheel"],
+                          "linear": { "direction": { "axis": "X" }, "count": 2,
+                                      "spacing": "30 mm" } });
+        let twin = json!({ "type": "mirror", "id": "twin", "intent": "i-3", "features": ["row"],
+                           "plane": { "face": "wheel[b].top" } });
+        let resolve = |features: Vec<Value>| {
+            let mut g = graph(Value::Array(features));
+            g.aliases.clear();
+            g.bodies.clear();
+            request(&g, &ok())
+        };
+        let out = resolve(vec![bearing.clone(), row.clone(), twin]).unwrap();
+        assert_eq!(out["features"][2]["features"], json!(["row"]));
+        // A body the pattern names must still be there.
+        let mut on_body = row;
+        on_body["body"] = json!("main");
+        let (_, field, _) = feature_error(resolve(vec![bearing, on_body]).unwrap_err());
+        assert_eq!(field, "body");
+    }
+
     fn cutter() -> Vec<Value> {
         let mut features = plate();
         features.push(json!({ "type": "extrude", "id": "cutter", "intent": "i-1",
@@ -3407,14 +3487,22 @@ mod tests {
             request_key(&resolved(fastened(json!({}), &[]))),
             request_key(&resolved(drilled(json!({}), &[])))
         );
-        // A row of the hole does.
+        // A row of the hole does, and is the same with its screw in the
+        // row, whatever the screw's length.
         let holes = of(drilled(json!({}), &[row(json!(["h"]))]));
         assert_ne!(holes, bare);
+        for length in ["10 mm", "12 mm"] {
+            let both = row(json!(["h", "screws"]));
+            assert_eq!(of(fastened(json!({ "length": length }), &[both])), holes);
+        }
+        // A word that is no face name, here a point's id, uses nothing.
+        assert_eq!(of(fastened(json!({ "id": "a" }), &[])), bare);
         // A sketch on the screw's head moves with the screw, and so does
         // one on a copy's.
         for (more, face) in [
             (None, "screws[a].top"),
             (Some(screws()), "row[1]/screws[a].top"),
+            (Some(row(json!(["h", "screws"]))), "row[1]/screws[a].top"),
         ] {
             let on_head = |length: &str| {
                 let sketch = json!({ "type": "sketch", "id": "cap", "intent": "i-5",

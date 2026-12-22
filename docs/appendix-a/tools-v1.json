@@ -1454,9 +1454,6 @@
       "measure": {
         "type": "object",
         "required": [
-          "volume_mm3",
-          "volume_change_mm3",
-          "bbox_mm",
           "faces_made"
         ],
         "additionalProperties": false,
@@ -1717,9 +1714,6 @@
       "measure": {
         "type": "object",
         "required": [
-          "volume_mm3",
-          "volume_change_mm3",
-          "bbox_mm",
           "faces_made"
         ],
         "additionalProperties": false,
@@ -2569,9 +2563,6 @@
       "measure": {
         "type": "object",
         "required": [
-          "volume_mm3",
-          "volume_change_mm3",
-          "bbox_mm",
           "faces_made"
         ],
         "additionalProperties": false,
@@ -2704,9 +2695,6 @@
       "measure": {
         "type": "object",
         "required": [
-          "volume_mm3",
-          "volume_change_mm3",
-          "bbox_mm",
           "faces_made"
         ],
         "additionalProperties": false,
@@ -3197,9 +3185,6 @@
       "measure": {
         "type": "object",
         "required": [
-          "volume_mm3",
-          "volume_change_mm3",
-          "bbox_mm",
           "faces_made"
         ],
         "additionalProperties": false,

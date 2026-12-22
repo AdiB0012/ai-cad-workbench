@@ -1605,7 +1605,7 @@
       },
       "measure": {
         "additionalProperties": false,
-        "description": "What every feature tool reports (Appendix A, 2.2).",
+        "description": "What a tool reports that also works in a part of standard parts alone\n(F-401). Such a part has no body, so only the names are there.",
         "properties": {
           "bbox_mm": {
             "$ref": "#/$defs/bbox_mm"
@@ -1628,9 +1628,6 @@
           }
         },
         "required": [
-          "volume_mm3",
-          "volume_change_mm3",
-          "bbox_mm",
           "faces_made"
         ],
         "type": "object"
@@ -1822,9 +1819,6 @@
           }
         },
         "required": [
-          "volume_mm3",
-          "volume_change_mm3",
-          "bbox_mm",
           "faces_made"
         ],
         "type": "object"
@@ -3094,7 +3088,7 @@
       },
       "measure": {
         "additionalProperties": false,
-        "description": "What every feature tool reports (Appendix A, 2.2).",
+        "description": "What a tool reports that also works in a part of standard parts alone\n(F-401). Such a part has no body, so only the names are there.",
         "properties": {
           "bbox_mm": {
             "$ref": "#/$defs/bbox_mm"
@@ -3117,9 +3111,6 @@
           }
         },
         "required": [
-          "volume_mm3",
-          "volume_change_mm3",
-          "bbox_mm",
           "faces_made"
         ],
         "type": "object"
@@ -3300,7 +3291,7 @@
       },
       "measure": {
         "additionalProperties": false,
-        "description": "What every feature tool reports (Appendix A, 2.2).",
+        "description": "What a tool reports that also works in a part of standard parts alone\n(F-401). Such a part has no body, so only the names are there.",
         "properties": {
           "bbox_mm": {
             "$ref": "#/$defs/bbox_mm"
@@ -3323,9 +3314,6 @@
           }
         },
         "required": [
-          "volume_mm3",
-          "volume_change_mm3",
-          "bbox_mm",
           "faces_made"
         ],
         "type": "object"
@@ -4081,7 +4069,7 @@
       },
       "measure": {
         "additionalProperties": false,
-        "description": "What every feature tool reports (Appendix A, 2.2).",
+        "description": "What a tool reports that also works in a part of standard parts alone\n(F-401). Such a part has no body, so only the names are there.",
         "properties": {
           "bbox_mm": {
             "$ref": "#/$defs/bbox_mm"
@@ -4104,9 +4092,6 @@
           }
         },
         "required": [
-          "volume_mm3",
-          "volume_change_mm3",
-          "bbox_mm",
           "faces_made"
         ],
         "type": "object"

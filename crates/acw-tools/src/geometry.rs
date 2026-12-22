@@ -279,7 +279,11 @@ impl Gate {
             .into_iter()
             .filter(|name| !had.contains(name))
             .collect();
-        if at.faces_only {
+        // A part that has held standard parts only is no body to measure
+        // (F-401); one that lost its last body has no measurements.
+        let no_body = was.iter().chain([&result]).all(|r| part_size(r).is_none())
+            && was.iter().chain([&result]).any(has_standard_parts);
+        if at.faces_only || no_body {
             return Ok(Map::from_iter([("faces_made".into(), json!(faces_made))]));
         }
         let (volume, bbox) = part_size(&result)
@@ -678,6 +682,14 @@ pub(crate) fn part_size(result: &Value) -> Option<(f64, Value)> {
     let (min, max) = corners?;
     let size: [f64; 3] = std::array::from_fn(|i| max[i] - min[i]);
     Some((volume, json!({ "min": min, "max": max, "size": size })))
+}
+
+/// Whether a rebuild placed standard parts (F-401).
+fn has_standard_parts(result: &Value) -> bool {
+    result
+        .get("standard_parts")
+        .and_then(Value::as_object)
+        .is_some_and(|parts| !parts.is_empty())
 }
 
 fn point(value: &Value) -> Option<[f64; 3]> {
