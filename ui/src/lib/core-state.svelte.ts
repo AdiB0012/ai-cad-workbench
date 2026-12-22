@@ -17,6 +17,7 @@ import type {
   FeatureView,
   FitTableView,
   FitsView,
+  FixesView,
   History,
   ParameterView,
   PartMesh,
@@ -123,6 +124,12 @@ export class CoreState {
    * and the ghost the viewport draws of it (F-205). The core's preview slice.
    */
   pendingChange = $state<PreviewView | null>(null);
+  /** The last failure and the fixes the core found for it (F-214): the core's fixes slice. */
+  fixes = $state<FixesView | null>(null);
+  /** A fix is under preview: it holds the staged workspace, so no turn and no edit starts until the user applies it or goes back. */
+  get fixPreviewed(): boolean {
+    return this.fixes !== null && this.fixes.previewing !== null;
+  }
   /** Each printer and material's fit table, and the calibration coupon (F-501): the core's fits slice. */
   fits = $state<FitsView>({ printers: [], materials: [], tables: [], coupon: { steps_mm: [], peg_mm: 0 }, error: null, library_error: null });
   /** What the open project and its parts can be made for (F-800): the core's targets slice. */
@@ -305,6 +312,7 @@ export class CoreState {
     if (set.materials !== undefined) this.materials = set.materials;
     if (set.models !== undefined) this.models = set.models;
     if (set.preview !== undefined) this.pendingChange = set.preview;
+    if (set.fixes !== undefined) this.fixes = set.fixes;
     if (set.fits !== undefined) this.fits = set.fits;
     if (set.costs !== undefined) this.costs = set.costs;
     if (set.targets !== undefined) this.targets = set.targets;
@@ -506,6 +514,31 @@ export class CoreState {
   /** Rejects the build's change: nothing of it is kept (F-205). */
   rejectBuild(): Promise<boolean> {
     return this.run('chat_reject');
+  }
+
+  /** Looks for the fixes of a part that does not rebuild (F-214). */
+  searchFixes(part: string): Promise<boolean> {
+    return this.run('fix_search', { part });
+  }
+
+  /** Shows the fix at `index` as a preview (F-214). */
+  previewFix(index: number): Promise<boolean> {
+    return this.run('fix_preview', { index });
+  }
+
+  /** Drops the previewed fix: the model is in its last good state, and the fixes stay on offer (F-214). */
+  leaveFix(): Promise<boolean> {
+    return this.run('fix_back');
+  }
+
+  /** Accepts the previewed fix: it commits as one undo step named `label` (F-214). */
+  acceptFix(label: string): Promise<boolean> {
+    return this.run('fix_accept', { label });
+  }
+
+  /** Keeps the last good state and is done with the failure (F-214). */
+  dismissFixes(): Promise<boolean> {
+    return this.run('fix_dismiss');
   }
 
   /**

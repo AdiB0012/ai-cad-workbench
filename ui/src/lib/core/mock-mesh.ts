@@ -2,7 +2,7 @@
 // worker uses (docs/architecture.md, "Caches and meshes"). The app never
 // runs this; the real meshes come from the worker.
 import { brokenInput, resolve } from './mock-model';
-import type { EditResult, Failure, InputValue, ParameterView, PartMesh, PartView, SelectTarget, Selected } from './types';
+import type { BodyMesh, EditResult, Failure, InputValue, ParameterView, PartMesh, PartView, SelectTarget, Selected } from './types';
 
 type Vec3 = [number, number, number];
 
@@ -110,6 +110,9 @@ export function mockHandle(text: string): string {
   return hash.toString(16).padStart(8, '0').repeat(8);
 }
 
+/** Width and depth, and height, of the box that stands for a standard part, in mm. */
+const STANDARD_PART_MM = [10, 6] as const;
+
 /** The gap between two parts, side by side along X, in mm. */
 const GAP_MM = 10;
 
@@ -136,8 +139,9 @@ function footprint(entities: InputValue | undefined, parameters: ParameterView[]
 /**
  * What the viewport shows of `parts`, as the core's meshes slice: each part
  * that builds is a box over its first extrusion's sketch, as deep as the
- * extrusion. The parts stand side by side. Each mesh's bytes go into
- * `files` under its handle, for {@link Core.mesh}.
+ * extrusion. Each standard part is a small box on top of it, at the first
+ * point of its feature. The parts stand side by side. Each mesh's bytes go
+ * into `files` under its handle, for {@link Core.mesh}.
  */
 export function partMeshes(
   parts: PartView[],
@@ -164,17 +168,38 @@ export function partMeshes(
     const max: Vec3 = [x + w, h / 2, depth];
     x += w + GAP_MM;
     boxes.set(part.id, { feature: extrude.id, min, max });
-    const handle = mockHandle(JSON.stringify([part.id, min, max]));
-    if (!files.has(handle)) {
-      files.set(handle, boxMesh(min, max));
-    }
-    return {
-      part: part.id,
-      state: 'ready',
-      bodies: [{ body: 'main', handle, triangles: 12, faces: boxFaceNames(extrude.id), edges: boxEdges() }],
-      error: null,
+    const box = (body: string, low: Vec3, high: Vec3, faces: string[][], standard_part: boolean, shape?: unknown): BodyMesh => {
+      const handle = mockHandle(JSON.stringify([part.id, low, high, shape]));
+      if (!files.has(handle)) {
+        files.set(handle, boxMesh(low, high));
+      }
+      return { body, standard_part, handle, triangles: 12, faces, edges: boxEdges() };
     };
+    // The box shows no rounding, but the shape is another one, as in the core.
+    const rounding = part.features
+      .filter((f) => f.kind === 'fillet' && !f.suppressed)
+      .map((f) => resolve(f.inputs.radius_mm, parameters));
+    const bodies = [box('main', min, max, boxFaceNames(extrude.id), false, rounding)];
+    for (const placed of part.features.filter((f) => f.kind === 'standard_part' && !f.suppressed)) {
+      const at = firstPoint(placed.inputs.at);
+      if (at) {
+        const [across, high] = STANDARD_PART_MM;
+        const low: Vec3 = [min[0] + w / 2 + at.x - across / 2, at.y - across / 2, depth];
+        const top: Vec3 = [low[0] + across, low[1] + across, depth + high];
+        const side = [`${placed.id}[${at.id}].outer`];
+        const faces = [[`${placed.id}[${at.id}].bottom`], [`${placed.id}[${at.id}].top`], side, side, side, side];
+        bodies.push(box(placed.id, low, top, faces, true));
+      }
+    }
+    return { part: part.id, state: 'ready', bodies, error: null };
   });
+}
+
+/** The first point a feature's `at` lists, on its face's own axes, in mm. */
+function firstPoint(at: InputValue | undefined): { id: string; x: number; y: number } | null {
+  const first = Array.isArray(at) ? (at[0] as { id?: string; at_mm?: number[] } | undefined) : undefined;
+  const [x, y] = first?.at_mm ?? [];
+  return first?.id !== undefined && x !== undefined && y !== undefined ? { id: first.id, x, y } : null;
 }
 
 /** A part as the mocked core builds it: one box, made by `feature`. */

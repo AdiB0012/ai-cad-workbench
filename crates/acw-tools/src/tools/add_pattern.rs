@@ -73,9 +73,12 @@ impl Validate for AddPatternInput {
 #[serde(deny_unknown_fields)]
 pub struct PatternMeasure {
     /// Volume of the part's body after the change
-    pub volume_mm3: f64,
-    pub volume_change_mm3: f64,
-    pub bbox_mm: BBox,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_mm3: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_change_mm3: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bbox_mm: Option<BBox>,
     /// Names the feature made (Appendix B, 5.1)
     pub faces_made: Vec<String>,
     /// The copies made, the original not counted.

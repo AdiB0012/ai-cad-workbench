@@ -12,7 +12,7 @@ export type Reference = NonNullable<Selected['reference']>;
 /** What a menu's tools work on: the selected faces and edges, all of one part. */
 export interface Target {
   part: string;
-  /** The body the references lie on, or `null` when they lie on several. */
+  /** The body the references lie on, or `null` when they lie on several or on a standard part. */
   body: string | null;
   references: Reference[];
 }
@@ -37,6 +37,8 @@ export function targetOf(selection: Selected[], meshes: PartMesh[]): Target | nu
   }
   const bodies = meshes.find((m) => m.part === part)?.bodies ?? [];
   const carrying = bodies.filter((body) => {
+    // A standard part is no body, so no tool changes it (Appendix B, 4.3).
+    if (body.standard_part) return false;
     const names = new Set(body.faces.flat());
     return references.every((reference) => namesOf(reference).every((name) => names.has(name)));
   });
@@ -142,7 +144,7 @@ export function formFor(tool: MenuTool, target: Target): ToolForm | null {
 }
 
 /** The order the menu lists its tools in; the others follow by name. */
-const ORDER = ['add_fillet', 'add_chamfer', 'add_hole', 'add_shell', 'add_mirror', 'add_revolve'];
+const ORDER = ['add_fillet', 'add_chamfer', 'add_hole', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve'];
 
 /** The forms the menu offers for `target`, in the menu's order. */
 export function formsFor(tools: MenuTool[], target: Target | null): ToolForm[] {
@@ -155,7 +157,7 @@ export function formsFor(tools: MenuTool[], target: Target | null): ToolForm[] {
 /** What the user has typed, by field. A position is its X and Y, `features` the ticked ids. */
 export type Values = Record<string, string | boolean | string[]>;
 
-/** The feature types a mirror copies (Appendix B, 4.3). */
+/** The feature types a mirror copies from its body (Appendix B, 4.3). It also copies a standard part, which has no body. */
 const COPIED = ['extrude', 'revolve', 'loft', 'sweep', 'hole', 'pattern', 'mirror'];
 
 /**
@@ -165,7 +167,8 @@ const COPIED = ['extrude', 'revolve', 'loft', 'sweep', 'hole', 'pattern', 'mirro
  */
 export function choicesOf(kind: 'sketch' | 'features', form: ToolForm, part: PartView | undefined): string[] {
   const copied = (f: FeatureView) =>
-    COPIED.includes(f.kind) && f.inputs.operation !== 'intersect' && (f.inputs.body ?? MAIN_BODY) === form.target.body;
+    f.kind === 'standard_part' ||
+    (COPIED.includes(f.kind) && f.inputs.operation !== 'intersect' && (f.inputs.body ?? MAIN_BODY) === form.target.body);
   return (part?.features ?? [])
     .filter((f) => !f.suppressed && (kind === 'sketch' ? f.kind === 'sketch' : copied(f)))
     .map((f) => f.id);
@@ -223,7 +226,8 @@ function given({ kind }: AskedField, typed: Values[string] | undefined, paramete
     return [{ id: 'p1', at_mm: typed.map((text) => quantityValue(text, parameters)) }];
   }
   const text = typed.trim();
-  if (text === '') return undefined;
+  // A word picked while the field still offered it is not sent.
+  if (text === '' || (kind.kind === 'choice' && !kind.options.includes(text))) return undefined;
   return kind.kind === 'quantity' ? quantityValue(text, parameters) : text;
 }
 
@@ -232,14 +236,16 @@ export interface ShownField extends AskedField {
   required: boolean;
 }
 
-/** The fields the form shows for `values`: the ones the schema's rules take, and which it needs. */
+/** The fields the form shows for `values`: the ones the schema's rules take, with the words they take, and which it needs. */
 export function shownFields(form: ToolForm, values: Values): ShownField[] {
   const typed = Object.fromEntries(form.asks.map((ask) => [ask.name, given(ask, values[ask.name], [])]));
   const input = Object.fromEntries(Object.entries(typed).filter(([, value]) => value !== undefined));
-  const { required, refused } = rulesOf(form.tool.input, input);
+  const { required, refused, words } = rulesOf(form.tool.input, input);
+  const taken = ({ name, kind }: AskedField): FieldKind =>
+    kind.kind === 'choice' && words[name] ? { ...kind, options: kind.options.filter((word) => words[name]!.includes(word)) } : kind;
   return form.asks
     .filter(({ name }) => !refused.includes(name))
-    .map((ask) => ({ ...ask, required: required.includes(ask.name) }));
+    .map((ask) => ({ ...ask, kind: taken(ask), required: required.includes(ask.name) }));
 }
 
 /**

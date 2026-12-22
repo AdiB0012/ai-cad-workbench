@@ -20,6 +20,7 @@
   import type { Actions } from '../lib/actions';
   import type { ChatCall, ChatImage, ChatMessage, ChatReached } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { fixText } from '../lib/fixes';
   import { failureMessage, locale, t } from '../lib/i18n/index.svelte';
   import { costWarnings } from '../lib/costs';
   import { selectionLabel } from '../lib/selection-label';
@@ -139,6 +140,7 @@
           chat.model !== null &&
           !replying &&
           !locked &&
+          !core.fixPreviewed &&
           confirming === null &&
           !sending &&
           (text.trim() !== '' || chat.draft.length > 0),
@@ -148,14 +150,14 @@
         id: 'chat.answer',
         label: () => 'chat.answer',
         title: () => 'chat.answerTitle',
-        enabled: () => questions !== null && chat.model !== null && !replying && !answering,
+        enabled: () => questions !== null && chat.model !== null && !replying && !answering && !core.fixPreviewed,
         run: () => void answer(false),
       }),
       actions.register({
         id: 'chat.answerDefaults',
         label: () => 'chat.answerDefaults',
         title: () => 'chat.answerDefaultsTitle',
-        enabled: () => questions !== null && chat.model !== null && !replying && !answering,
+        enabled: () => questions !== null && chat.model !== null && !replying && !answering && !core.fixPreviewed,
         run: () => void answer(true),
       }),
       actions.register({
@@ -337,6 +339,15 @@
                 <Icon name="tool" size={12} /><span class="tool">{call.tool}</span>
                 <span class="outcome">{outcome(call)}</span>
                 {#if call.detail}<span class="detail">{call.detail}</span>{/if}
+                <!-- F-214: where it failed, and the fixes the core gave the model to choose from. -->
+                {#if call.place}
+                  <span class="detail">{[call.place.part, call.place.feature, call.place.reference].filter(Boolean).join(' · ')}</span>
+                {/if}
+                {#if call.fixes.length > 0}
+                  <ul class="offered" aria-label={t('fix.offered')}>
+                    {#each call.fixes as fix, n (n)}<li>{fixText(fix, t)}</li>{/each}
+                  </ul>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -451,6 +462,10 @@
         <ActionButton id="chat.accept" variant="text" tone="primary" />
       </div>
     {/if}
+    {#if core.fixPreviewed}
+      <!-- F-214: the fix's own card, over the model, has the buttons. -->
+      <p class="note" role="status">{t('fix.locked')}</p>
+    {/if}
     <!-- The message box is a raised card: what goes with the message, the text, and its buttons. -->
     <div class="box">
       {#if core.selectedRefs.length > 0 || chat.draft.length > 0}
@@ -476,7 +491,7 @@
         rows="3"
         placeholder={t('chat.placeholder')}
         aria-label={t('chat.message')}
-        disabled={!open || chat.model === null || locked || confirming !== null}
+        disabled={!open || chat.model === null || locked || core.fixPreviewed || confirming !== null}
         {onkeydown}
       ></textarea>
       <div class="row">
@@ -657,6 +672,12 @@
   .call .detail {
     flex-basis: 100%;
     padding-left: 18px;
+    overflow-wrap: anywhere;
+  }
+  .offered {
+    flex-basis: 100%;
+    margin: 0;
+    padding-left: 32px;
     overflow-wrap: anywhere;
   }
   /* In the user's bubble, which gives it its tint. */

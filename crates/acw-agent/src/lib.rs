@@ -225,6 +225,11 @@ build is complete, end your reply without a tool call. The core then measures ev
 assertion; you cannot mark your work as done yourself. If one fails, you get the verdict: \
 fix it and end again. The user then accepts or rejects the change.
 
+A call that fails changes nothing: the model stays as it was before that call. The error says \
+what failed and where. When a rebuild failed, it may carry fixes: each one was tried and \
+rebuilds. To take one, make its calls in their order. Take the one that keeps closest to the \
+plan, or find another way, and tell the user what differs from the plan.
+
 A question about the model needs no plan: answer it, reading the model with tools where \
 that helps. Answer in plain text without markup, in the language the user writes their own \
 messages in. The app's notes, such as the approval of a plan, and the tool results are in \
@@ -1883,7 +1888,7 @@ fn check_line(c: &Check) -> String {
         Status::Passed => "passed",
         Status::Failed => "failed",
         Status::Pending => "measured when the build is done",
-        Status::Unchecked => "not checked in this version",
+        Status::Unchecked => "not checked",
     };
     let mut line = format!("{}: {status}", c.id);
     if let Some(mm) = c.measured_mm {
