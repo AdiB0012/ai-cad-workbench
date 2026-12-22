@@ -4,11 +4,11 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.67, draft. It implements Pflichtenheft version 0.13. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.68, draft. It implements Pflichtenheft version 0.13. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.67
+### Changes in version 0.68
 
-Version 0.67 weighs a part for its target: volume, and an estimate of mass, centre of mass and inertia (ACW-51, F-600, F-502; Appendix A version 0.18).
+Version 0.68 weighs a part for its target: volume, and an estimate of mass, centre of mass and inertia (ACW-51, F-600, F-502; Appendix A version 0.19).
 
 | Area | Change |
 | --- | --- |
@@ -18,6 +18,16 @@ Version 0.67 weighs a part for its target: volume, and an estimate of mass, cent
 | Rules engine | The mass estimate: a solid skin as thick as the walls over the infill. |
 | Checks and targets | A printer profile without print settings takes those of the built-in printer it builds its fits with, for the mass estimate. |
 | State in the UI | Each part carries its estimated mass, and the preview slice gives it before and after, also for a part whose mass alone changes. |
+
+### Changes in version 0.67
+
+Version 0.67 sizes pins, alignment pins and dovetails (ACW-56, F-503; Appendix A version 0.18). Their rules are agent choices from published practice, made before the first prints; the owner can change them.
+
+| Area | Change |
+| --- | --- |
+| Rules engine | The rules for a joint's two ends. A pin and a tail are built to the call's layout. A pin's hole grows by the fit class's clearance on each side and at its floor. A dovetail's flanks stand at 60 degrees, its width at the face is 4 times its depth unless the call gives one, and its slot keeps the clearance on every side and runs it past each end. An alignment pin takes an ISO 8734 diameter and chamfer. |
+| Executors | `add_pin`, `add_alignment_pin` and `add_dovetail` run in the core, like `add_hole`. |
+| Worker API | `rebuild_part` takes the `pin`, `alignment_pin` and `dovetail` features. |
 
 ### Changes in version 0.66
 
@@ -876,6 +886,7 @@ Every error names where it happened (part, feature, reference). An error of a pa
 - **Sketches** have no solid, so the core measures them from the rebuild request: its loops, its open chains and the area they bound (Appendix A, 2.2).
 - **Edits of a part's graph** run in the core too: `set_feature`, `delete_feature`, `set_alias`, and `create_part` for a new part. The rebuild gate checks the part each one changes, so a deletion that a later feature depends on is refused at that feature, with its error (Appendix A, 2.7). A deletion is measured like an edit, over the whole part. `delete_part` takes a whole part out, so nothing is left to rebuild; it reports the features the part held.
 - **`add_hole`** runs in the core like the other feature tools, and the feature keeps only the kind and the size (AD-04). The core resolves the hole as the rebuild request does, from the fit table of the part's target, and adds those numbers to the rebuild's measurements: the diameter, a blind hole's depth, a captive nut's pocket, a bearing seat's opening, `fit_source` and the ids of the points (Appendix A, 2.13). A default table gives the call `FIT_UNCALIBRATED`, with the part and the feature (F-501). So does `set_feature` on a hole by kind, and a pattern or a mirror that copies one.
+- **`add_pin`, `add_alignment_pin` and `add_dovetail`** run in the core like `add_hole` (Appendix A, 2.15). The feature keeps the layout and the fit class. The core sizes a pin's hole or a dovetail's slot from the fit table of the part's target, and adds the numbers built to the rebuild's measurements, with `fit_source`. A female end on a default table gives the call `FIT_UNCALIBRATED`, and so do `set_feature` on one and a pattern or a mirror that copies one.
 - **`set_target`** runs in the core and pins from the printers, materials and fit tables of the app's library (Appendix A, 2.9). The app shares them with the executor as a catalog, and replaces it whenever the library changes. The library is not part of the model, so a replay of an action log gives the same target only with the same library; the change itself, the journal and undo hold every value.
 - **`add_standard_part`** runs in the core like a feature tool (Appendix A, 2.11). The core takes the size's numbers from the rules engine's tables when it builds the rebuild request, so the graph names the size and never holds a dimension (AD-04). It gives the size, its nominal dimensions and the faces made, and no volume: a standard part is no body.
 - **`measure` and `find_faces`** go to the geometry worker's `query`, on the part as the caller sees it: the committed model for a read, the staged one inside a turn.
@@ -891,7 +902,7 @@ Every error names where it happened (part, feature, reference). An error of a pa
   - The core gives the worker that point and what the file records ("Geometry worker", `export`). It copies the file to `exports/<part>-<version>-print.3mf`, by the rules of `export`.
   - The answer names the target, its line and the settings the printer profile suggests for its nozzle, when it suggests some. The user picks them in the slicer (Appendix A, 2.14).
   - `orientation` takes only `as_modeled` until F-506. The part prints as it was modeled: +Z is the build direction.
-- **`mass_properties`** runs on the rebuild gate (F-600): it reads the part's kept rebuild, or rebuilds it, and the rules engine weighs its bodies for the part's target ("Rules engine"). It lists no `KERNEL_FAILED`, so a part that does not rebuild is `INVALID_INPUT`, as are a part without a body and one without a usable target (Appendix A, 2.15).
+- **`mass_properties`** runs on the rebuild gate (F-600): it reads the part's kept rebuild, or rebuilds it, and the rules engine weighs its bodies for the part's target ("Rules engine"). It lists no `KERNEL_FAILED`, so a part that does not rebuild is `INVALID_INPUT`, as are a part without a body and one without a usable target (Appendix A, 2.16).
 - **A tool without an executor** is refused with `DENIED`, which names the tool. The registry validates its input first, so every tool in the catalogue keeps its schema, whether it runs or not.
 
 ## Geometry worker, feature graph and stable references
@@ -1006,6 +1017,8 @@ The core builds the request in `acw-core` (`rebuild::request`) from the part's f
   - A captive nut also sends `nut_flats_mm` and `nut_depth_mm`. The worker cuts a hexagonal pocket at the hole's start, with two corners on the frame's first axis, and names its faces `.nut`. Its hole goes through.
   - A bearing seat also sends `opening_d_mm`. The worker names the seat's floor `.seat`, the shoulder the bearing sits on, and cuts a hole of that diameter through it, named `.opening`.
 - A `standard_part` sends its `kind`, a screw's `style`, the plane or face it stands `on`, `offset_mm`, `reverse`, and `nominal`: the size's finished numbers in millimetres, such as `d_mm` and `head_h_mm`. Its places come as `points` or a `sketch`, as a hole's do, or as `hole`, the hole feature at whose centres it stands. It has no `body`.
+- A `pin` or an `alignment_pin` sends its `end` (`pin` or `hole`), `diameter_mm` and `length_mm`, the numbers of the end it builds, and an alignment pin's `chamfer_mm`. Its points come as a hole's do. The worker turns a pin up out of the face, named `.outer` and `.top`, or cuts its hole into it, named `.wall` and `.floor`, and bevels an alignment pin's tip or its hole's mouth, named `.chamfer`.
+- A `dovetail` sends its `end` (`tail` or `slot`), `from_mm` and `to_mm` in the face's frame, `neck_mm` and `wide_mm`, the widths at the face and at the far side, `depth_mm`, and `extend_mm`, how far a slot runs past each end. The worker sweeps the trapezoid along the run, adds a tail or cuts a slot, and names its flanks `.side[left]` and `.side[right]`, its `.top` or `.floor`, and its `.start` and `.end`.
 - Suppressed features are left out, so their names do not exist (F-107).
 - `hash` is the SHA-256 of the feature's other fields as canonical JSON: keys sorted, no spaces. The solid cache builds on it (steps 2 and 3).
 - `mesh_dir`, when present, is the absolute path of the project's `.cache/mesh` folder, and the worker writes each body's display mesh there ("Caches and meshes"). The core sends it with every rebuild of an open project, except the shorter replays that look for the feature that crashed the worker.
@@ -1348,6 +1361,11 @@ The next step for a part is derived the same way, from its status, its open warn
   - The heat insert's hole, the tap drill, the nut's pocket and the seat's opening hold a metal part in the size its maker or standard gives. A printed hole comes out smaller by the hole shrink, so each adds it, at its own size (owner decision on ACW-54). On the P1S default for PLA, a 4 mm insert hole adds 0.202 mm per side and a 19.6 mm opening 0.088 mm. The clearance hole follows the spec's table in section 4.5 with the loose value alone, since a screw only needs room.
   - A bearing seat holds a metal bearing with a press fit. The coupon's steel pin slides with no play in a hole drawn at its size plus the hole shrink, so a seat drawn at the outer diameter plus the hole shrink at that size would hold the bearing with no play and no press. The seat is drawn 0.05 mm per side smaller than that, as published practice draws a press fit: 0.10 mm smaller on the diameter, plus the printer's hole compensation. It is the low end of the 0.05 to 0.10 mm per side that the same guides give for a metal bearing in a printed seat, since a printed seat cracks before it lets go (Creative3DP, "3D Print Press Fit Tolerance", and Sovol, "3D Printing Bearing Housings", both read 2026-12-22; the addresses are in `acw-rules`). The coupon reads the hole shrink in steps of 0.05 mm, so on a calibrated table the bearing's press lies within one step of that. The press value plays no part: it is measured between a printed peg and a printed hole, and a printed peg comes out larger than designed while a bearing does not. Using it would count the hole's shrink and the peg's growth as the bearing's press. With the P1S default for PLA, a 22 mm hole shrinks 0.088 mm per side, so a 608 seat is drawn 22.076 mm and prints about 21.9 mm (owner decision on ACW-56: follow published practice).
   - Each result lists the table values it used, so a flag on default fits (F-501), a check after a target change (F-805) and a fit correction (F-904) can tell which sizes came from the table.
+- **Joints:** pins, alignment pins and dovetails have two ends, one on each part, and each end is a feature of its own (F-503). Both ends take the call's layout and a fit class. The male end, a pin or a dovetail's tail, is built to the layout. The female end grows by the fit table's clearance for the class, as the coupon measures it: a printed peg of nominal size in a printed hole (F-501). It takes no hole shrink, since both ends are printed. These rules are agent choices from published practice, made before the first prints (ACW-56); the owner can change them, and the ACW-15 prints may.
+  - A pin's hole is the pin's diameter plus twice the clearance, and deeper than the pin by the clearance, so the pin never bottoms out. The cut tools of PrusaSlicer 2.9.8 and Bambu Studio make a connector's hole deeper by a depth tolerance the same way.
+  - An alignment pin is a pin with a dowel pin's diameter from ISO 8734, 2 to 20 mm, and the chamfer that size has, at 45 degrees on the pin's tip and the hole's mouth (Engineers Edge, "ISO Metric Dowel Pins ISO 8734", read 2026-12-22). Prusa's design guide chamfers parts that slot together so they find each other. Another diameter is refused with the sizes there are, and a pin must be longer than its chamfer. The 1 and 1.5 mm sizes are left out: a printed pin that thin is about two lines of a 0.4 mm nozzle across.
+  - A dovetail's flanks stand at 60 degrees to its face, and its width at the face is 4 times its depth unless the call gives one, as the cut tools of PrusaSlicer 2.9.8 and Bambu Studio start a dovetail (`flaps_angle` π/3, `width` 4 × `depth`). A tail standing on an upward face then overhangs 30 degrees from the vertical, inside the 45 degree limit of the print checks. The slot keeps the clearance from the tail on both flanks, square to them, and on its floor, and runs the clearance past each end of the tail.
+  - The female end of each joint is listed with the table values it used, as a hole by kind is (`FitSize` in `acw-core`).
 - **Materials:** density, strength, heat limit, shrinkage and minimum wall, user-editable (F-502).
   - The built-in materials are TOML files in `crates/acw-rules/data/materials/`, compiled into the app, one for each material of F-502. Fit tables are keyed by a material's id and a printer profile's id; a material the user added is looked up by its `fit_material`.
   - Each material carries the values one filament's maker publishes, and names that filament. Strength is the tensile strength of printed test bars, along the layers and across them. The heat limit is the heat deflection temperature under a load of ISO 75.

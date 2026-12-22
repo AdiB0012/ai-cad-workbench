@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+pub use acw_rules::fit::FitClass;
+pub use acw_rules::joint::{DovetailEnd, PinEnd};
+
 /// The schema version this module reads and writes.
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -89,6 +92,9 @@ pub enum Feature {
     Mirror(Mirror),
     Hole(Hole),
     StandardPart(StandardPart),
+    Pin(Pin),
+    AlignmentPin(AlignmentPin),
+    Dovetail(Dovetail),
 }
 
 impl Feature {
@@ -108,6 +114,9 @@ impl Feature {
             Self::Mirror(_) => "mirror",
             Self::Hole(_) => "hole",
             Self::StandardPart(_) => "standard_part",
+            Self::Pin(_) => "pin",
+            Self::AlignmentPin(_) => "alignment_pin",
+            Self::Dovetail(_) => "dovetail",
         }
     }
 
@@ -137,6 +146,9 @@ impl Feature {
             Self::Mirror(f) => common!(f),
             Self::Hole(f) => common!(f),
             Self::StandardPart(f) => common!(f),
+            Self::Pin(f) => common!(f),
+            Self::AlignmentPin(f) => common!(f),
+            Self::Dovetail(f) => common!(f),
         }
     }
 }
@@ -626,6 +638,52 @@ feature_type!(
         /// `true` turns the parts round, to point the other way.
         #[serde(default, skip_serializing_if = "is_false")]
         pub reverse: bool,
+    }
+);
+
+feature_type!(
+    /// Pin joints (F-503): pins standing out of a planar face, or the holes
+    /// they go into. Both ends take the pin's diameter and length and the
+    /// fit class; the core sizes a hole from the part's fit table (AD-04).
+    Pin {
+        pub on: FaceRef,
+        pub at: HoleAt,
+        pub end: PinEnd,
+        pub diameter: Quantity,
+        pub length: Quantity,
+        pub fit: FitClass,
+    }
+);
+
+feature_type!(
+    /// Alignment pins (F-503): as [`Pin`], with a dowel pin's diameter and
+    /// a chamfer at the pin's tip and the hole's mouth, from the rules
+    /// engine.
+    AlignmentPin {
+        pub on: FaceRef,
+        pub at: HoleAt,
+        pub end: PinEnd,
+        pub diameter: Quantity,
+        pub length: Quantity,
+        pub fit: FitClass,
+    }
+);
+
+feature_type!(
+    /// A dovetail (F-503): a tail standing on a planar face, or the slot it
+    /// slides into, from `from` to `to` in the face's frame. Both ends take
+    /// the depth, the width at the face and the fit class; the core sizes
+    /// a slot from the part's fit table (AD-04).
+    Dovetail {
+        pub on: FaceRef,
+        pub from: Point,
+        pub to: Point,
+        pub end: DovetailEnd,
+        pub depth: Quantity,
+        /// The width at the face; 4 times the depth when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub width: Option<Quantity>,
+        pub fit: FitClass,
     }
 );
 

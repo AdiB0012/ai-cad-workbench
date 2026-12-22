@@ -31,6 +31,11 @@ pub enum Error {
     /// The tables give no shoulder for this bearing, so it has no seat.
     /// `seated` lists the bearings that have one.
     NoSeat { bearing: String, seated: String },
+    /// A joint's female end grows by a fit table's clearance, and none was
+    /// given. `what` names the end, such as a pin's hole.
+    NoFitTable { what: String },
+    /// A joint's layout cannot be built: the message says why.
+    Joint { message: String },
     /// A part's mass properties cannot be estimated from these values.
     Mass { message: String },
 }
@@ -60,6 +65,13 @@ impl fmt::Display for Error {
                 "the tables give no shoulder for bearing {bearing}, so it has no seat; \
                  the bearings with a seat are {seated}"
             ),
+            Self::Joint { message } => f.write_str(message),
+            Self::NoFitTable { what } => {
+                write!(
+                    f,
+                    "{what} grows by a fit table's clearance, and there is no table"
+                )
+            }
             Self::Mass { message } => write!(f, "mass properties: {message}"),
         }
     }

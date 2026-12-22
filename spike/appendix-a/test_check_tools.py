@@ -113,7 +113,7 @@ CASES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "a name defined twice": (_duplicate_name, "defined twice"),
     "a feature type without a tool": (_missing_feature_tool, "no add_boolean"),
     "a read tool that asks for confirmation": (_confirming_read, "needs no confirmation"),
-    "one full definition too many": (_one_too_many, "31 full definitions"),
+    "one full definition too many": (_one_too_many, "34 full definitions"),
 }
 
 
@@ -218,6 +218,22 @@ def test_a_fit_critical_tool_without_a_kind_is_refused() -> None:
     t = tool(d, "add_hole")
     del t["input"]["properties"]["kind"]
     assert any("has no kind" in p for p in check(d))
+
+
+@pytest.mark.parametrize("name", ["add_pin", "add_dovetail", "add_alignment_pin"])
+def test_a_joint_takes_a_fit_class_and_no_clearance(name: str) -> None:
+    # F-503: a joint's layout is the model's, its female end's size the
+    # fit table's.
+    assert not [p for p in check() if p.startswith(f"{name}:")]
+    d = copy.deepcopy(DOC)
+    tool(d, name)["input"]["properties"]["hole_d_mm"] = {"$ref": "#/$defs/positive_length_mm"}
+    assert any(f"{name}: takes a raw hole_d_mm" in p for p in check(d))
+    d = copy.deepcopy(DOC)
+    tool(d, name)["input"]["properties"]["clearance_mm"] = {"type": "number"}
+    assert any(f"{name}: takes a raw clearance_mm" in p for p in check(d))
+    d = copy.deepcopy(DOC)
+    tool(d, name)["input"]["required"].remove("fit")
+    assert any(f"{name}: a joint needs fit" in p for p in check(d))
 
 
 def test_a_raw_diameter_inside_a_list_item_is_refused() -> None:

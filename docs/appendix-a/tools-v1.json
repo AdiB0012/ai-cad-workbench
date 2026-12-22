@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.15: full definitions of the 30 most-used R1 tools. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.18: full definitions of the 33 most-used R1 tools. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -3661,6 +3661,686 @@
       }
     },
     {
+      "name": "add_pin",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "rules",
+        "worker"
+      ],
+      "feature_type": "pin",
+      "fit_critical": true,
+      "summary": "Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13).",
+      "requirements": [
+        "F-503",
+        "F-501",
+        "F-101"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "on",
+          "at",
+          "end",
+          "diameter_mm",
+          "length_mm",
+          "fit"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "on": {
+            "$ref": "#/$defs/face_ref"
+          },
+          "at": {
+            "oneOf": [
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "at_mm"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "at_mm": {
+                      "$ref": "#/$defs/point_mm"
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "sketch"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "sketch": {
+                    "$ref": "#/$defs/id"
+                  }
+                }
+              }
+            ]
+          },
+          "end": {
+            "enum": [
+              "pin",
+              "hole"
+            ],
+            "description": "pin: the pins, standing out of the face; hole: the holes they go into, cut into the face"
+          },
+          "diameter_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "The pin's diameter, the same for both ends; the rules engine makes the hole wider by the fit. An alignment pin takes a dowel pin size: 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm."
+          },
+          "length_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "How far the pin stands out of its face, the same for both ends; the rules engine makes the hole deeper by the fit."
+          },
+          "fit": {
+            "enum": [
+              "press",
+              "sliding",
+              "loose"
+            ],
+            "description": "How the joint fits: the fit table's clearance its female end takes. press goes in with force and holds; sliding moves by hand with no play; loose drops in and rattles."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made",
+          "d_mm",
+          "length_mm",
+          "fit_source"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          },
+          "d_mm": {
+            "type": "number",
+            "description": "The diameter built: the pin's own, or its hole's from the fit table"
+          },
+          "length_mm": {
+            "type": "number",
+            "description": "How far the pin stands out, or how deep its hole goes"
+          },
+          "chamfer_mm": {
+            "type": "number",
+            "description": "An alignment pin's chamfer at the pin's tip or the hole's mouth"
+          },
+          "fit_source": {
+            "type": "string",
+            "description": "Where the numbers came from: input for the pins, whose numbers the call gives, or the fit table for the holes, such as default:bambu-lab-p1s/petg"
+          },
+          "pins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of the points the pins or holes are at"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "warnings": [
+        "FIT_UNCALIBRATED"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "id": "lid_pin_holes",
+          "intent": "Holes for the battery lid's 3 mm hinge pins",
+          "on": {
+            "face": "rail.end"
+          },
+          "at": [
+            {
+              "id": "hinge",
+              "at_mm": [
+                45,
+                -34
+              ]
+            }
+          ],
+          "end": "hole",
+          "diameter_mm": 3,
+          "length_mm": 5,
+          "fit": "sliding"
+        },
+        "measure": {
+          "volume_mm3": 61799.5,
+          "volume_change_mm3": -50.5,
+          "bbox_mm": {
+            "min": [
+              -120.0,
+              -50.0,
+              0.0
+            ],
+            "max": [
+              120.0,
+              50.0,
+              3.0
+            ],
+            "size": [
+              240.0,
+              100.0,
+              3.0
+            ]
+          },
+          "faces_made": [
+            "lid_pin_holes[hinge].wall",
+            "lid_pin_holes[hinge].floor"
+          ],
+          "d_mm": 3.5,
+          "length_mm": 5.25,
+          "fit_source": "default:bambu-lab-p1s/petg",
+          "pins": [
+            "hinge"
+          ]
+        },
+        "warnings": [
+          {
+            "code": "FIT_UNCALIBRATED",
+            "part": "chassis"
+          }
+        ]
+      }
+    },
+    {
+      "name": "add_dovetail",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "rules",
+        "worker"
+      ],
+      "feature_type": "dovetail",
+      "fit_critical": true,
+      "summary": "A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, which the rules engine makes wider, deeper and longer by the fit from the part's fit table in targets.lock (AD-04, AD-13).",
+      "requirements": [
+        "F-503",
+        "F-501",
+        "F-101"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "on",
+          "from_mm",
+          "to_mm",
+          "end",
+          "depth_mm",
+          "fit"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "on": {
+            "$ref": "#/$defs/face_ref"
+          },
+          "from_mm": {
+            "$ref": "#/$defs/point_mm",
+            "description": "Where the run starts, in the face's frame."
+          },
+          "to_mm": {
+            "$ref": "#/$defs/point_mm",
+            "description": "Where the run ends, in the face's frame. A slot runs on past both ends by the fit."
+          },
+          "end": {
+            "enum": [
+              "tail",
+              "slot"
+            ],
+            "description": "tail: a rail standing on the face, widest at its top; slot: the slot it slides into, cut into the face"
+          },
+          "depth_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "The tail's height, the same for both ends; the rules engine makes the slot deeper by the fit."
+          },
+          "width_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "The width at the face, the same for both ends; 4 times the depth when left out. The tail widens from there along 60 degree flanks."
+          },
+          "fit": {
+            "enum": [
+              "press",
+              "sliding",
+              "loose"
+            ],
+            "description": "How the joint fits: the fit table's clearance its female end takes. press goes in with force and holds; sliding moves by hand with no play; loose drops in and rattles."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made",
+          "neck_mm",
+          "wide_mm",
+          "depth_mm",
+          "extend_mm",
+          "fit_source"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          },
+          "neck_mm": {
+            "type": "number",
+            "description": "The width at the face: the tail's own, or its slot's from the fit table"
+          },
+          "wide_mm": {
+            "type": "number",
+            "description": "The width at the tail's top, or at the slot's floor"
+          },
+          "depth_mm": {
+            "type": "number",
+            "description": "The tail's height, or the slot's depth"
+          },
+          "extend_mm": {
+            "type": "number",
+            "description": "How far the slot runs past each end of the tail; 0 for a tail"
+          },
+          "fit_source": {
+            "type": "string",
+            "description": "Where the numbers came from: input for a tail, whose numbers the call gives, or the fit table for a slot, such as default:bambu-lab-p1s/petg"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "warnings": [
+        "FIT_UNCALIBRATED"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "id": "cover_rail",
+          "intent": "Rail the battery cover slides onto",
+          "on": {
+            "face": "floor.end"
+          },
+          "from_mm": [
+            -90,
+            32
+          ],
+          "to_mm": [
+            10,
+            32
+          ],
+          "end": "tail",
+          "depth_mm": 2,
+          "fit": "sliding"
+        },
+        "measure": {
+          "volume_mm3": 63680.9,
+          "volume_change_mm3": 1830.9,
+          "bbox_mm": {
+            "min": [
+              -120.0,
+              -50.0,
+              0.0
+            ],
+            "max": [
+              120.0,
+              50.0,
+              5.0
+            ],
+            "size": [
+              240.0,
+              100.0,
+              5.0
+            ]
+          },
+          "faces_made": [
+            "cover_rail.top",
+            "cover_rail.side[left]",
+            "cover_rail.side[right]",
+            "cover_rail.start",
+            "cover_rail.end"
+          ],
+          "neck_mm": 8.0,
+          "wide_mm": 10.309,
+          "depth_mm": 2.0,
+          "extend_mm": 0.0,
+          "fit_source": "input"
+        }
+      }
+    },
+    {
+      "name": "add_alignment_pin",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "rules",
+        "worker"
+      ],
+      "feature_type": "alignment_pin",
+      "fit_critical": true,
+      "summary": "Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets. The diameter is a dowel pin size (ISO 8734); the rules engine adds its chamfer at the pin's tip and the socket's mouth, and makes the socket wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13).",
+      "requirements": [
+        "F-503",
+        "F-501",
+        "F-101"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "intent",
+          "on",
+          "at",
+          "end",
+          "diameter_mm",
+          "length_mm",
+          "fit"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "body": {
+            "$ref": "#/$defs/id"
+          },
+          "on": {
+            "$ref": "#/$defs/face_ref"
+          },
+          "at": {
+            "oneOf": [
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "at_mm"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "at_mm": {
+                      "$ref": "#/$defs/point_mm"
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "sketch"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "sketch": {
+                    "$ref": "#/$defs/id"
+                  }
+                }
+              }
+            ]
+          },
+          "end": {
+            "enum": [
+              "pin",
+              "hole"
+            ],
+            "description": "pin: the pins, standing out of the face; hole: the holes they go into, cut into the face"
+          },
+          "diameter_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "The pin's diameter, the same for both ends; the rules engine makes the hole wider by the fit. An alignment pin takes a dowel pin size: 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16 or 20 mm."
+          },
+          "length_mm": {
+            "$ref": "#/$defs/positive_length_mm",
+            "description": "How far the pin stands out of its face, the same for both ends; the rules engine makes the hole deeper by the fit."
+          },
+          "fit": {
+            "enum": [
+              "press",
+              "sliding",
+              "loose"
+            ],
+            "description": "How the joint fits: the fit table's clearance its female end takes. press goes in with force and holds; sliding moves by hand with no play; loose drops in and rattles."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "volume_mm3",
+          "volume_change_mm3",
+          "bbox_mm",
+          "faces_made",
+          "d_mm",
+          "length_mm",
+          "fit_source"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "volume_mm3": {
+            "type": "number",
+            "description": "Volume of the part's body after the change"
+          },
+          "volume_change_mm3": {
+            "type": "number"
+          },
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm"
+          },
+          "faces_made": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names the feature made (Appendix B, 5.1)"
+          },
+          "d_mm": {
+            "type": "number",
+            "description": "The diameter built: the pin's own, or its hole's from the fit table"
+          },
+          "length_mm": {
+            "type": "number",
+            "description": "How far the pin stands out, or how deep its hole goes"
+          },
+          "chamfer_mm": {
+            "type": "number",
+            "description": "An alignment pin's chamfer at the pin's tip or the hole's mouth"
+          },
+          "fit_source": {
+            "type": "string",
+            "description": "Where the numbers came from: input for the pins, whose numbers the call gives, or the fit table for the holes, such as default:bambu-lab-p1s/petg"
+          },
+          "pins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of the points the pins or holes are at"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "warnings": [
+        "FIT_UNCALIBRATED"
+      ],
+      "example": {
+        "input": {
+          "part": "chassis",
+          "id": "cover_pins",
+          "intent": "Alignment pins that line up the battery cover",
+          "on": {
+            "face": "floor.end"
+          },
+          "at": [
+            {
+              "id": "rear",
+              "at_mm": [
+                -100,
+                0
+              ]
+            },
+            {
+              "id": "front",
+              "at_mm": [
+                20,
+                0
+              ]
+            }
+          ],
+          "end": "pin",
+          "diameter_mm": 4,
+          "length_mm": 5,
+          "fit": "sliding"
+        },
+        "measure": {
+          "volume_mm3": 61971.2,
+          "volume_change_mm3": 121.2,
+          "bbox_mm": {
+            "min": [
+              -120.0,
+              -50.0,
+              0.0
+            ],
+            "max": [
+              120.0,
+              50.0,
+              8.0
+            ],
+            "size": [
+              240.0,
+              100.0,
+              8.0
+            ]
+          },
+          "faces_made": [
+            "cover_pins[rear].outer",
+            "cover_pins[rear].chamfer",
+            "cover_pins[rear].top",
+            "cover_pins[front].outer",
+            "cover_pins[front].chamfer",
+            "cover_pins[front].top"
+          ],
+          "d_mm": 4.0,
+          "length_mm": 5.0,
+          "chamfer_mm": 0.63,
+          "fit_source": "input",
+          "pins": [
+            "rear",
+            "front"
+          ]
+        }
+      }
+    },
+    {
       "name": "check_printability",
       "version": 1,
       "group": "manufacturing",
@@ -4466,21 +5146,6 @@
   ],
   "catalogue_only": [
     {
-      "name": "add_pin",
-      "version": 1,
-      "group": "manufacturing",
-      "effect": "propose",
-      "risk": "safe",
-      "executor": [
-        "rules",
-        "worker"
-      ],
-      "requirements": [
-        "F-503"
-      ],
-      "summary": "A pin by size and fit class; sizes from targets.lock."
-    },
-    {
       "name": "add_snap_fit",
       "version": 1,
       "group": "manufacturing",
@@ -4494,36 +5159,6 @@
         "F-503"
       ],
       "summary": "A cantilever snap fit; strain limits from the material."
-    },
-    {
-      "name": "add_dovetail",
-      "version": 1,
-      "group": "manufacturing",
-      "effect": "propose",
-      "risk": "safe",
-      "executor": [
-        "rules",
-        "worker"
-      ],
-      "requirements": [
-        "F-503"
-      ],
-      "summary": "A dovetail joint by size and fit class."
-    },
-    {
-      "name": "add_alignment_pin",
-      "version": 1,
-      "group": "manufacturing",
-      "effect": "propose",
-      "risk": "safe",
-      "executor": [
-        "rules",
-        "worker"
-      ],
-      "requirements": [
-        "F-503"
-      ],
-      "summary": "Alignment pin and socket pair by size and fit class."
     },
     {
       "name": "get_fit",
