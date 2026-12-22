@@ -4,7 +4,20 @@
 // the model as it is. The prints are the part's own records (F-903), and the
 // slicer 3MFs are kept by version, as their file names keep them.
 import { mockHandle } from './mock-mesh';
-import type { CheckName, InputValue, Lifecycle, MadeFor, ParameterView, PartChecks, PartMesh, PartView, PrintView } from './types';
+import type {
+  Blocker,
+  CheckName,
+  InputValue,
+  Lifecycle,
+  LifecycleStatus,
+  MadeFor,
+  NextStep,
+  ParameterView,
+  PartChecks,
+  PartMesh,
+  PartView,
+  PrintView,
+} from './types';
 
 /** What the mocked core knows of a project's slicer files, by part and version. */
 export interface MockLifecycleFacts {
@@ -17,7 +30,13 @@ export function noLifecycleFacts(): MockLifecycleFacts {
 }
 
 /** What every part starts with until the mocked core derives its own. */
-export const MOCK_MODELED: Lifecycle = { status: 'modeled', warnings: 0, failed: false, outdated: false };
+export const MOCK_MODELED: Lifecycle = {
+  status: 'modeled',
+  warnings: 0,
+  failed: false,
+  outdated: false,
+  next: { step: 'checked', blockers: [] },
+};
 
 /** The checks this version runs, as `acw_checks::CORE` and `WORKER` list them. */
 export const REQUIRED_CHECKS: CheckName[] = ['overhang', 'min_wall', 'smallest_feature', 'build_volume'];
@@ -112,5 +131,62 @@ export function mockLifecycle(
         : prepared
           ? 'print_ready'
           : 'checked';
-  return { status, warnings, failed, outdated: !printed && came.length > 0 };
+  const next = mockNextStep(status, {
+    failed,
+    building: mesh?.state === 'building',
+    targeted: part.made_for?.target != null,
+    checks: checks?.results ?? [],
+    required,
+    prints: part.prints.filter((p) => p.version === short),
+  });
+  return { status, warnings, failed, outdated: !printed && came.length > 0, next };
+}
+
+/** The step after `status`, and what blocks it, as `acw_core::lifecycle` derives them (F-906). */
+function mockNextStep(
+  status: LifecycleStatus,
+  facts: {
+    failed: boolean;
+    building: boolean;
+    targeted: boolean;
+    checks: PartChecks['results'];
+    required: CheckName[];
+    /** The part's prints of this version. */
+    prints: PrintView[];
+  },
+): NextStep {
+  const newest = (result: PrintView['result']): number | null =>
+    facts.prints.filter((p) => p.result === result).reduce<number | null>((max, p) => Math.max(max ?? p.id, p.id), null);
+  const blockers: Blocker[] = [];
+  switch (status) {
+    case 'planned':
+      if (facts.failed) blockers.push({ kind: 'does_not_rebuild' });
+      return { step: 'modeled', blockers };
+    case 'modeled':
+      if (facts.building) blockers.push({ kind: 'building' });
+      if (!facts.targeted) blockers.push({ kind: 'no_target' });
+      for (const result of facts.checks) {
+        if (result.status !== 'pass') blockers.push({ kind: 'finding', check: result.check, outcome: result.status });
+      }
+      if (!facts.building && facts.targeted) {
+        for (const check of facts.required) {
+          if (!facts.checks.some((r) => r.check === check)) blockers.push({ kind: 'unchecked', check });
+        }
+      }
+      return { step: 'checked', blockers };
+    case 'checked':
+      return { step: 'print_ready', blockers };
+    case 'print_ready': {
+      const print = newest('failed');
+      if (print !== null) blockers.push({ kind: 'print_failed', print });
+      return { step: 'printed', blockers };
+    }
+    case 'printed': {
+      const print = newest('ok');
+      if (print !== null) blockers.push({ kind: 'fit_unconfirmed', print });
+      return { step: 'fit_confirmed', blockers };
+    }
+    case 'fit_confirmed':
+      return { step: null, blockers };
+  }
 }

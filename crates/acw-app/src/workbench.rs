@@ -3460,6 +3460,31 @@ mod tests {
         view.lifecycle.clone()
     }
 
+    /// The next step to `to`, blocked by `blockers` (F-906).
+    fn next_to(
+        to: Option<acw_core::lifecycle::Status>,
+        blockers: Vec<acw_core::lifecycle::Blocker>,
+    ) -> acw_core::lifecycle::NextStep {
+        acw_core::lifecycle::NextStep { step: to, blockers }
+    }
+
+    /// The next step of a part that has rebuilt and waits for the worker's
+    /// checks: each of them is still to run, while the core's own, such as
+    /// the fit in the usable volume, came with the rebuild (F-906).
+    fn to_check() -> acw_core::lifecycle::NextStep {
+        use acw_core::lifecycle::{Blocker, Status};
+        next_to(
+            Some(Status::Checked),
+            acw_checks::Check::ALL
+                .into_iter()
+                .filter(|check| check.runs() && check.needs_worker())
+                .map(|check| Blocker::Unchecked {
+                    check: check.name().to_string(),
+                })
+                .collect(),
+        )
+    }
+
     /// Each part shows where it is in its lifecycle (F-900): Modeled once
     /// it builds a body, and already while its first rebuild runs, since
     /// its version is known; Planned while it has no body.
@@ -3470,7 +3495,16 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let mut wb = meshed(&dir, Meshes::default());
         assert_eq!(mesh_of(&wb).state, MeshState::Building);
-        assert_eq!(lifecycle_of(&wb, "plate").status, Status::Modeled);
+        let building = lifecycle_of(&wb, "plate");
+        assert_eq!(building.status, Status::Modeled);
+        // F-906: its checks wait for the rebuild.
+        assert_eq!(
+            building.next,
+            next_to(
+                Some(Status::Checked),
+                vec![acw_core::lifecycle::Blocker::Building]
+            )
+        );
         assert!(wb.build_view());
         wb.publish();
         let modeled = Lifecycle {
@@ -3478,6 +3512,7 @@ mod tests {
             warnings: 0,
             failed: false,
             outdated: false,
+            next: to_check(),
         };
         assert_eq!(lifecycle_of(&wb, "plate"), modeled);
 
@@ -3500,6 +3535,7 @@ mod tests {
             lifecycle_of(&wb, "lid"),
             Lifecycle {
                 status: Status::Planned,
+                next: next_to(Some(Status::Modeled), Vec::new()),
                 ..modeled.clone()
             }
         );
@@ -3523,7 +3559,7 @@ mod tests {
     /// A finding holds it at Modeled as a warning (F-900, F-504, AD-17).
     #[test]
     fn checks_and_a_slicer_file_move_a_part_up_and_a_finding_holds_it() {
-        use acw_core::lifecycle::Status;
+        use acw_core::lifecycle::{Blocker, Status};
 
         let dir = TempDir::new().unwrap();
         let geometry = Meshes::default();
@@ -3535,6 +3571,7 @@ mod tests {
             warnings: 0,
             failed: false,
             outdated: false,
+            next: to_check(),
         };
         // The checks wait for the meshes, and the part for its checks.
         assert!(wb.build_view());
@@ -3545,6 +3582,7 @@ mod tests {
         assert_eq!(keys(&patch), ["checks", "parts"]);
         let checked = Lifecycle {
             status: Status::Checked,
+            next: next_to(Some(Status::PrintReady), Vec::new()),
             ..modeled.clone()
         };
         assert_eq!(lifecycle_of(&wb, "plate"), checked);
@@ -3564,6 +3602,7 @@ mod tests {
         wb.publish();
         let ready = Lifecycle {
             status: Status::PrintReady,
+            next: next_to(Some(Status::Printed), Vec::new()),
             ..modeled.clone()
         };
         assert_eq!(lifecycle_of(&wb, "plate"), ready);
@@ -3581,6 +3620,13 @@ mod tests {
             lifecycle_of(&wb, "plate"),
             Lifecycle {
                 warnings: 1,
+                next: next_to(
+                    Some(Status::Checked),
+                    vec![Blocker::Finding {
+                        check: "overhang".into(),
+                        outcome: acw_core::lifecycle::Outcome::Warn,
+                    }]
+                ),
                 ..modeled.clone()
             }
         );
@@ -3599,7 +3645,7 @@ mod tests {
     /// an edit elsewhere leaves it alone (F-900, F-903).
     #[test]
     fn a_geometry_edit_outdates_a_print_and_undo_brings_it_back() {
-        use acw_core::lifecycle::Status;
+        use acw_core::lifecycle::{Blocker, Status};
 
         let dir = TempDir::new().unwrap();
         let mut wb = plate(&dir);
@@ -3619,11 +3665,16 @@ mod tests {
         while wb.build_view() {}
         wb.publish();
         assert!(!lifecycle_of(&wb, "plate").failed);
+        // F-906: the fit of the print is what comes next.
         let printed = Lifecycle {
             status: Status::Printed,
             warnings: 0,
             failed: false,
             outdated: false,
+            next: next_to(
+                Some(Status::FitConfirmed),
+                vec![Blocker::FitUnconfirmed { print: 1 }],
+            ),
         };
         assert_eq!(lifecycle_of(&wb, "plate"), printed);
 
@@ -3635,6 +3686,7 @@ mod tests {
             Lifecycle {
                 status: Status::Modeled,
                 outdated: true,
+                next: to_check(),
                 ..printed.clone()
             }
         );
@@ -3669,6 +3721,14 @@ mod tests {
         let life = lifecycle_of(&wb, "plate");
         assert_eq!(life.status, Status::Planned);
         assert!(life.failed);
+        // F-906: its fixes are the way on.
+        assert_eq!(
+            life.next,
+            next_to(
+                Some(Status::Modeled),
+                vec![acw_core::lifecycle::Blocker::DoesNotRebuild]
+            )
+        );
     }
 
     /// A worker that crashes, runs out of time or loses the mesh files says

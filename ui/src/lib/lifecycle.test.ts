@@ -8,6 +8,7 @@ const life = (status: LifecycleStatus, more: Partial<Lifecycle> = {}): Lifecycle
   warnings: 0,
   failed: false,
   outdated: false,
+  next: { step: null, blockers: [] },
   ...more,
 });
 

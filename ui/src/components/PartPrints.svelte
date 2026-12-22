@@ -15,6 +15,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import { writtenAt } from '../lib/intent';
   import { targetLine } from '../lib/target';
+  import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
 
@@ -23,11 +24,9 @@
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
+  const view = getContext<View>('view');
 
-  const shown = $derived.by(() => {
-    const id = core.selectedRefs.at(-1)?.part ?? core.selection?.part;
-    return core.parts.find((p) => p.id === id) ?? null;
-  });
+  const shown = $derived(core.partInView);
 
   /** The part the form is open for, or `null`, and the project it is in. */
   let formFor = $state<string | null>(null);
@@ -40,6 +39,30 @@
   let form = $state<HTMLElement>();
 
   const open = $derived(formFor !== null && formFor === shown?.id);
+
+  /**
+   * The record a click on a blocker asked to see, such as the print whose
+   * fit is not confirmed yet (F-906), and how many times: each new request
+   * flashes it again.
+   */
+  let revealed = $state<{ print: number; times: number } | null>(null);
+  let list = $state<HTMLElement>();
+
+  $effect(() => {
+    const want = view.reveal;
+    if (want === null || !('print' in want)) return;
+    untrack(() => {
+      view.reveal = null;
+      // The request is for the part in view: the blocker was its.
+      if (want.part !== shown?.id) return;
+      revealed = { print: want.print, times: (revealed?.times ?? 0) + 1 };
+      void tick().then(() => {
+        const row = [...(list?.querySelectorAll<HTMLElement>('li') ?? [])].find((li) => li.dataset.print === String(want.print));
+        row?.scrollIntoView({ block: 'nearest' });
+        row?.focus({ preventScroll: true });
+      });
+    });
+  });
 
   // The form is for one part of one project: another part in view, or
   // another project, closes it, so its note never reaches another part.
@@ -138,9 +161,16 @@
       {#if shown.prints.length === 0}
         <p class="empty">{t('prints.none', { part: shown.id })}</p>
       {:else}
-        <ul aria-label={t('prints.listOf', { part: shown.id })}>
+        <ul aria-label={t('prints.listOf', { part: shown.id })} bind:this={list}>
           {#each shown.prints as print (print.id)}
-            <li data-print={print.id} data-result={print.result} class:outdated={print.outdated}>
+            <li
+              data-print={print.id}
+              data-result={print.result}
+              class:outdated={print.outdated}
+              tabindex="-1"
+              class:revealed={revealed?.print === print.id}
+              style:animation-name={revealed?.print === print.id ? `reveal-${revealed.times % 2}` : undefined}
+            >
               <p class="head">
                 <span class="dot" aria-hidden="true"></span>
                 <span class="result">{t(print.result === 'ok' ? 'prints.ok' : 'prints.failed')}</span>
@@ -240,6 +270,19 @@
   }
   .note {
     font-style: italic;
+  }
+  li:focus {
+    outline: none;
+  }
+  li:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  /* A record a blocker jumped to flashes for a moment (F-906). */
+  .revealed {
+    border-radius: 6px;
+    animation-duration: 1.6s;
+    animation-timing-function: ease-out;
   }
   .form {
     display: flex;

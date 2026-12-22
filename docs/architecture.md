@@ -4,7 +4,16 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.69, draft. It implements Pflichtenheft version 0.14. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.70, draft. It implements Pflichtenheft version 0.14. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.70
+
+Version 0.70 names each part's next step in the lifecycle and what blocks it (ACW-67, F-906).
+
+| Area | Change |
+| --- | --- |
+| Manufacturing, printer and part lifecycle | The rules for the next step and its blockers, each with its cause. |
+| State in the UI | The bottom panel names the next step of the part in view, and a click on a blocker jumps to its cause. |
 
 ### Changes in version 0.69
 
@@ -1353,7 +1362,14 @@ The core derives the status for every patch, from the lowest step up. The rules 
 - A part with a print of an earlier version and none of this one shows that print as outdated.
 - An R1 part has one body, so its status is the part's. The split pieces of R2 derive their own the same way (F-803). This is how the status meets the hook on bodies in "Hooks R1 must leave for later": it is stored nowhere, and the rules take the facts of one body or piece, so keying the status by piece changes no file.
 
-The next step for a part is derived the same way, from its status, its open warnings and its fit state (F-906).
+The next step for a part is derived the same way, from its status, its open warnings and its fit state (F-906). It is the status after the one the part has, with what blocks it. Each blocker names its cause, so the window can jump to it. A step without a blocker waits only for the user to take it.
+
+- **To Modeled:** a part that does not rebuild is blocked by that, and its fixes are the way on (F-214). A part without a body has no blocker: the user models it.
+- **To Checked:** blocked, in this order, by a rebuild still running, by a target the checks cannot use, by each finding, and by each check without a result for this version and target. While the rebuild runs, a check without a result waits for it and is not listed.
+- **To Print-ready:** nothing blocks it. The user exports the slicer 3MF.
+- **To Printed:** blocked by the newest print of this version when it failed, since none came out. Otherwise the user prints the part and records it.
+- **To Fit confirmed:** blocked by the fit of the newest print of this version that came out, until the user confirms it (F-904). Fit feedback is reported on that record.
+- **Fit confirmed** ends the lifecycle: there is no next step.
 
 ### Rules engine (`acw-rules`)
 
@@ -1500,6 +1516,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - **Printers.** The printers slice lists the built-in printers, then the imported ones, by name (F-500). Each gives its id, its origin (`built_in` or `imported`) and its profile, or why the library's row cannot be read. The slice names the printer new projects start with: the one the settings hold, or the Bambu Lab P1S when they hold none that is there. Every printer that can be read is one a target can take, so an import or a removal also changes what `set_target` offers (F-800). A project keeps the values it pinned from a printer that was removed since (AD-13). It also says whether an import can be kept, and why the library could not be opened.
 - **Checks.** The checks slice lists each part of the committed model in the model's order with its checks (F-504, F-802): its state, `checked`, `checking` while a check waits, or `unchecked`; what it is made for; one result for each check that ran, in the order of the check list, with the worst status; and why a check has no result, by a code the window words (`no_target`, `target_unusable`, `not_built`, `check_failed` or `worker_failed`) and the core's own words. A result is `check_printability@1`'s, with what was measured and its limit; the overhang and the wall checks list their faces by name, and the fit in the usable volume its excess per axis or the zones in its way. The checks that could not run follow, each with the core's reason. The issues panel shows a part's results with a green, yellow or red badge, and the faces as text (F-810); a check that could not run has an empty badge and says why. The part's own badge shows its worst result, but a part whose results all pass shows an empty badge while a check could not run. A finding that names faces has a Show button, an action the palette lists (NF-20): it selects the faces through `selection_set` and frames them in the viewport, from where the camera looks.
 - **Lifecycle.** Each part carries its lifecycle: the status, the number of findings that hold it at Modeled, whether it does not rebuild, and whether its prints are outdated (F-900). The project tree shows it at the end of the part's row, as the mockups word it: "Modeled · 1 warning", "Planned · does not rebuild", "Modeled · print outdated". Its tooltip says what the status means.
+- **Next step.** Each part's lifecycle also carries its next step and its blockers (F-906). The bar of the bottom panel names those of the part in view, the one the viewport's "made for" line names, also while the panel is minimized: "Next step: pass the print checks, blocked by Overhang 62°". Each blocker is a button and an action the palette lists (NF-20), and a click jumps to its cause. A finding opens the Checks tab at its row, and selects and frames its faces as Show does. The checks without a result are one entry, which opens the part's checks. A part that does not rebuild looks for its fixes, a target the checks cannot use opens the picker, and a print opens the project panel at its record. The cause flashes for a moment. A running rebuild is named, not linked: the user waits it out. The mockup counts the findings ("blocked by 1 warning"); the bar names each, since each has its own faces.
 - **Prints.** Each part carries its print records, newest first: the id, the first 8 digits of the version, when it was recorded, the result, the note, the target's name, what it was printed with as the "made for" line words it, or none when the record's values do not read, and whether it is outdated (F-903). The core works out a part's version only when the part has records. The project panel shows the records of the part in view, the one the viewport's "made for" line names, with "Mark as printed…": a short form for the result and a note that sends `record_print`. The form says that it records the part as it is now. It closes when another part comes into view, so its note never reaches another part. Each part's "Mark as printed…" is an action, so the palette lists it (NF-20). The right-click menu does not offer it, since the menu offers no tool a model may not call (AC-23).
 - **Meshes.** The meshes slice lists each part in the model's order with its state: `ready`, `building` while it waits for its rebuild (still with the meshes it had), or `failed`. Each body with a mesh gives its handle, its triangle count and the names of each face in the mesh's order. `error` says why a part failed or a body has no mesh.
 - **Targets.** The project slice and each part carry what they are made for (F-800): the target's name in `targets.lock`, whether it is the part's own, and the names of its printer, nozzle, material and plate, or why it cannot be used and which choices it still names. The window words them as the "made for" line in the user's language. The project tree shows it under each part, with the part's estimated mass for that target once the viewport's rebuild of the part is known: the mass, the material, the walls and the infill, and the volume and the centre of mass in its tooltip (F-600). The viewport shows the one of the part selected last, or the project's while no part is selected. A click on a line opens the target picker beside it. The targets slice holds the picker's choices: the library's printers, each with its nozzles and plates, and the materials, with those that only the project's own targets still hold. The picker sends `set_target` with every choice, so what the user saw is what is set, or with `follow_default` for a part that follows the project again. Where the model's targets change while it is open, as after an undo, it starts again from the model.

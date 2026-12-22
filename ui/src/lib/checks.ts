@@ -3,7 +3,9 @@
 // result and finds the faces a finding names in the meshes slice. Face
 // names come from the model and show as text (F-810).
 import type { BodyMesh, CheckName, CheckResult, PrintCheckStatus, Failure, PartMesh, SelectTarget } from './core';
+import type { CoreState } from './core-state.svelte';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
+import type { View } from './view.svelte';
 
 const NAMES: Record<CheckName, MessageKey> = {
   overhang: 'checks.name.overhang',
@@ -243,4 +245,15 @@ export function selectionOf(meshes: PartMesh[], part: string, names: readonly st
     }
   }
   return clicks.map((face, i) => ({ target: { face }, add: i > 0 }));
+}
+
+/**
+ * Selects the faces `names` of `part` and has the viewport frame them: a
+ * finding's Show button, and a click on its blocker (F-504, F-906).
+ */
+export async function showFaces(core: CoreState, view: View, part: string, names: readonly string[]): Promise<void> {
+  view.frame(part, [...names]);
+  for (const { target, add } of selectionOf(core.meshes, part, names)) {
+    if (!(await core.selectTarget(target, add))) return;
+  }
 }
