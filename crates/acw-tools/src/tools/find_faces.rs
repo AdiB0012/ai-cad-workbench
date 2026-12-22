@@ -133,7 +133,7 @@ impl Tool for FindFaces {
         risk: Risk::Safe,
         executor: &[Runs::Core, Runs::Worker],
         fit_critical: false,
-        summary: "Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106).",
+        summary: "Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106). A standard part's faces are listed only when feature names the add_standard_part feature, or the pattern or mirror that copied it.",
         requirements: &["F-106", "F-110"],
         errors: &[
             ErrorCode::InvalidInput,

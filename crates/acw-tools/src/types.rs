@@ -974,6 +974,23 @@ pub struct FeatureMeasure {
     pub faces_made: Vec<String>,
 }
 
+/// What a tool reports that also works in a part of standard parts alone
+/// (F-401). Such a part has no body, so only the names are there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct EditMeasure {
+    /// Volume of the part's body after the change
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_mm3: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume_change_mm3: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bbox_mm: Option<BBox>,
+    /// Names the feature made (Appendix B, 5.1)
+    pub faces_made: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

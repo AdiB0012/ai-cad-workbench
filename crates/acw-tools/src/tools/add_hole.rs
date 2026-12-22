@@ -45,8 +45,8 @@ impl HoleKind {
     }
 }
 
-/// One hole centre in the face's sketch frame. Its id names the hole's
-/// faces (Appendix B, 5.1).
+/// One point in the plane's frame, such as a hole's centre. Its id names the
+/// faces made there (Appendix B, 5.1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -120,8 +120,8 @@ impl JsonSchema for HoleAt {
     }
 }
 
-/// A screw or bearing size, such as `M3` or `623`. The rules engine knows
-/// which sizes exist.
+/// A size of a screw, a bearing or another standard part, such as `M3` or
+/// `623`. The rules engine knows which sizes exist.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct Size(String);
@@ -329,22 +329,29 @@ impl Validate for AddHoleInput {
                 "the rules engine takes this kind's depth from the fit table; leave depth_mm out",
             ));
         }
-        if let HoleAt::Points(points) = &self.at {
-            if points.is_empty() {
-                return Err(Problem::new("at", "at names at least one point"));
-            }
-            let mut seen = BTreeSet::new();
-            for (i, point) in points.iter().enumerate() {
-                if !seen.insert(point.id.as_str()) {
-                    return Err(Problem::new(
-                        format!("at[{i}].id"),
-                        format!("the point id {:?} is used twice", point.id.as_str()),
-                    ));
-                }
-            }
+        match &self.at {
+            HoleAt::Points(points) => distinct_points(points),
+            HoleAt::Sketch { .. } => Ok(()),
         }
-        Ok(())
     }
+}
+
+/// The points a call lists in `at`: at least one, each with an id of its
+/// own, since the ids name the faces.
+pub(crate) fn distinct_points(points: &[HolePoint]) -> Result<(), Problem> {
+    if points.is_empty() {
+        return Err(Problem::new("at", "at names at least one point"));
+    }
+    let mut seen = BTreeSet::new();
+    for (i, point) in points.iter().enumerate() {
+        if !seen.insert(point.id.as_str()) {
+            return Err(Problem::new(
+                format!("at[{i}].id"),
+                format!("the point id {:?} is used twice", point.id.as_str()),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

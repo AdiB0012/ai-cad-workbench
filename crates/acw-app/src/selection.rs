@@ -232,6 +232,7 @@ mod tests {
             part: "plate".into(),
             state,
             bodies: vec![BodyMesh {
+                standard_part: false,
                 body: "main".into(),
                 handle: "h1".into(),
                 triangles: 12,
