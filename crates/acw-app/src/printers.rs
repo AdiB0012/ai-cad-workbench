@@ -19,8 +19,8 @@ use serde::Serialize;
 use crate::workbench::Failure;
 
 /// The printer a new project is made for until the user picks another: the
-/// one in the spec's own example of a target (section 4.8). Whether the
-/// owner's P1 is a P1P or a P1S is still open there (section 11).
+/// one in the spec's own example of a target (section 4.8), and the
+/// owner's own printer (section 11).
 pub const DEFAULT_PRINTER: &str = "bambu-lab-p1s";
 
 /// Where the slicers' settings are looked for: in the user's own folders,
