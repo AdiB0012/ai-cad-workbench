@@ -1,0 +1,292 @@
+# Single-row deep groove ball bearings with a bore of 3 to 12 mm (F-401).
+#
+# Every value is in mm and nominal:
+#
+# - bore_d_mm, outer_d_mm and width_mm are the bearing's d, D and B;
+# - chamfer_mm is the smallest chamfer r of its edges;
+# - shoulder_mm is the range for the opening of a housing shoulder the
+#   bearing sits against: wide enough to clear the seal or the inner ring,
+#   and narrow enough to hold the outer ring. It is left out where the
+#   maker's page does not give both ends.
+#
+# A bearing goes by its trade number. A shielded (ZZ, 2Z) or sealed (2RS)
+# version has the same size only where capped_same_size says so and a
+# source shows it. In the thin series it does not: an open 688 is 4 mm
+# wide and a 688ZZ 5 mm, so such a bearing is listed under its full name.
+#
+# SKF draws its product pages with a script, so its values come from the
+# table of build123d's parts library, which copies SKF's catalogue. SKF's
+# own datasheet of a 608 agrees with it.
+
+schema_version = 1
+
+[bearings.623]
+bore_d_mm = 3.0
+outer_d_mm = 10.0
+width_mm = 4.0
+chamfer_mm = 0.15
+shoulder_mm = { min = 8.2, max = 8.8 }
+capped_same_size = true
+cite = ["bd-warehouse-bearings", "bd-warehouse-capped"]
+
+[bearings.624]
+bore_d_mm = 4.0
+outer_d_mm = 13.0
+width_mm = 5.0
+chamfer_mm = 0.2
+shoulder_mm = { min = 11.2, max = 11.2 }
+capped_same_size = true
+cite = ["bd-warehouse-bearings", "bd-warehouse-capped"]
+
+[bearings.625]
+bore_d_mm = 5.0
+outer_d_mm = 16.0
+width_mm = 5.0
+chamfer_mm = 0.3
+shoulder_mm = { min = 13.3, max = 13.6 }
+capped_same_size = true
+cite = ["bd-warehouse-bearings", "bd-warehouse-capped"]
+
+[bearings.626]
+bore_d_mm = 6.0
+outer_d_mm = 19.0
+width_mm = 6.0
+chamfer_mm = 0.3
+shoulder_mm = { min = 16.5, max = 16.6 }
+capped_same_size = true
+cite = ["bd-warehouse-bearings", "bd-warehouse-capped"]
+
+[bearings.627]
+bore_d_mm = 7.0
+outer_d_mm = 22.0
+width_mm = 7.0
+chamfer_mm = 0.3
+shoulder_mm = { min = 19.2, max = 19.6 }
+cite = ["bd-warehouse-bearings"]
+
+[bearings.608]
+bore_d_mm = 8.0
+outer_d_mm = 22.0
+width_mm = 7.0
+chamfer_mm = 0.3
+shoulder_mm = { min = 19.2, max = 20.0 }
+capped_same_size = true
+cite = ["bd-warehouse-bearings", "bd-warehouse-capped", "skf-608-datasheet"]
+
+[bearings.609]
+bore_d_mm = 9.0
+outer_d_mm = 24.0
+width_mm = 7.0
+chamfer_mm = 0.3
+shoulder_mm = { min = 21.2, max = 22.0 }
+cite = ["bd-warehouse-bearings"]
+
+[bearings.629]
+bore_d_mm = 9.0
+outer_d_mm = 26.0
+width_mm = 8.0
+chamfer_mm = 0.3
+shoulder_mm = { min = 22.6, max = 23.6 }
+cite = ["bd-warehouse-bearings"]
+
+# SKF calls it 619/4.
+[bearings.694]
+bore_d_mm = 4.0
+outer_d_mm = 11.0
+width_mm = 4.0
+chamfer_mm = 0.15
+shoulder_mm = { min = 9.9, max = 10.2 }
+capped_same_size = true
+cite = ["bd-warehouse-bearings", "bd-warehouse-capped"]
+
+# SKF calls it 619/5.
+[bearings.695]
+bore_d_mm = 5.0
+outer_d_mm = 13.0
+width_mm = 4.0
+chamfer_mm = 0.2
+shoulder_mm = { min = 11.2, max = 11.6 }
+capped_same_size = true
+cite = ["bd-warehouse-bearings", "bd-warehouse-capped"]
+
+# SKF calls it 619/6.
+[bearings.696]
+bore_d_mm = 6.0
+outer_d_mm = 15.0
+width_mm = 5.0
+chamfer_mm = 0.2
+shoulder_mm = { min = 13.0, max = 13.6 }
+capped_same_size = true
+cite = ["bd-warehouse-bearings", "bd-warehouse-capped"]
+
+# SKF calls it 619/7.
+[bearings.697]
+bore_d_mm = 7.0
+outer_d_mm = 17.0
+width_mm = 5.0
+chamfer_mm = 0.3
+shoulder_mm = { min = 14.3, max = 15.0 }
+capped_same_size = true
+cite = ["bd-warehouse-bearings", "bd-warehouse-capped"]
+
+# SKF calls it 619/8.
+[bearings.698]
+bore_d_mm = 8.0
+outer_d_mm = 19.0
+width_mm = 6.0
+chamfer_mm = 0.3
+shoulder_mm = { min = 16.7, max = 17.0 }
+capped_same_size = true
+cite = ["bd-warehouse-bearings", "bd-warehouse-capped"]
+
+# SKF calls it 619/9.
+[bearings.699]
+bore_d_mm = 9.0
+outer_d_mm = 20.0
+width_mm = 6.0
+chamfer_mm = 0.3
+shoulder_mm = { min = 17.5, max = 18.0 }
+cite = ["bd-warehouse-bearings"]
+
+# SKF calls it 61800.
+[bearings.6800]
+bore_d_mm = 10.0
+outer_d_mm = 19.0
+width_mm = 5.0
+chamfer_mm = 0.3
+shoulder_mm = { min = 16.3, max = 17.0 }
+capped_same_size = true
+cite = ["bd-warehouse-bearings", "nsk-6800zz"]
+
+# SKF calls it 61900.
+[bearings.6900]
+bore_d_mm = 10.0
+outer_d_mm = 22.0
+width_mm = 6.0
+chamfer_mm = 0.3
+shoulder_mm = { min = 18.2, max = 20.0 }
+cite = ["bd-warehouse-bearings"]
+
+[bearings.6000]
+bore_d_mm = 10.0
+outer_d_mm = 26.0
+width_mm = 8.0
+chamfer_mm = 0.3
+shoulder_mm = { min = 22.6, max = 24.0 }
+cite = ["bd-warehouse-bearings"]
+
+[bearings.6200]
+bore_d_mm = 10.0
+outer_d_mm = 30.0
+width_mm = 9.0
+chamfer_mm = 0.6
+shoulder_mm = { min = 24.8, max = 25.8 }
+cite = ["bd-warehouse-bearings"]
+
+# SKF calls it 628/5-2Z.
+[bearings.MR115ZZ]
+bore_d_mm = 5.0
+outer_d_mm = 11.0
+width_mm = 4.0
+chamfer_mm = 0.15
+shoulder_mm = { min = 9.9, max = 10.2 }
+cite = ["nsk-mr115zz", "bd-warehouse-capped"]
+
+# SKF calls it 628/8-2Z.
+[bearings.688ZZ]
+bore_d_mm = 8.0
+outer_d_mm = 16.0
+width_mm = 5.0
+chamfer_mm = 0.2
+shoulder_mm = { min = 14.2, max = 14.6 }
+cite = ["nsk-688zz", "bd-warehouse-capped"]
+
+[bearings.MR85ZZ]
+bore_d_mm = 5.0
+outer_d_mm = 8.0
+width_mm = 2.5
+chamfer_mm = 0.1
+cite = ["nsk-mr85zz"]
+
+[bearings.MR105ZZ]
+bore_d_mm = 5.0
+outer_d_mm = 10.0
+width_mm = 4.0
+chamfer_mm = 0.15
+cite = ["nsk-mr105zz"]
+
+[bearings.MR126ZZ]
+bore_d_mm = 6.0
+outer_d_mm = 12.0
+width_mm = 4.0
+chamfer_mm = 0.15
+cite = ["nsk-mr126zz"]
+
+[bearings.MR128ZZ]
+bore_d_mm = 8.0
+outer_d_mm = 12.0
+width_mm = 3.5
+chamfer_mm = 0.1
+cite = ["nsk-mr128zz"]
+
+[bearings.6801ZZ]
+bore_d_mm = 12.0
+outer_d_mm = 21.0
+width_mm = 5.0
+chamfer_mm = 0.3
+cite = ["nsk-6801zz"]
+
+[sources.bd-warehouse-bearings]
+title = "bd_warehouse, the parts library of build123d (single_row_deep_groove_ball_bearing_parameters.csv): SKF open bearings, d, D, B, r12, D1, D2, Da"
+url = "https://github.com/gumyr/bd_warehouse/blob/27da3e2a1c9377f7731a4931f0e45a2f0751b9ed/src/bd_warehouse/data/single_row_deep_groove_ball_bearing_parameters.csv"
+checked = "2026-12-22"
+
+[sources.bd-warehouse-capped]
+title = "bd_warehouse (single_row_capped_deep_groove_ball_bearing_parameters.csv): SKF shielded bearings, d, D, B, r12, D1, Da"
+url = "https://github.com/gumyr/bd_warehouse/blob/27da3e2a1c9377f7731a4931f0e45a2f0751b9ed/src/bd_warehouse/data/single_row_capped_deep_groove_ball_bearing_parameters.csv"
+checked = "2026-12-22"
+
+[sources.skf-608-datasheet]
+title = "SKF 608-2RSLTN9/HC5C3WT datasheet (RS Components): d, D, B, D2, r1,2 min, Da max"
+url = "https://docs.rs-online.com/91da/A700000016222618.pdf"
+checked = "2026-12-22"
+
+[sources.nsk-6800zz]
+title = "NSK 6800ZZ: d, D, B, r min, Da max"
+url = "https://www.nsk.com/am-en/engineering/6800zz-apn.html"
+checked = "2026-12-22"
+
+[sources.nsk-mr115zz]
+title = "NSK MR115ZZ: d, D, B, r1 min"
+url = "https://www.nsk.com/engineering/mr115zzmc5-apn.html"
+checked = "2026-12-22"
+
+[sources.nsk-688zz]
+title = "NSK 688AZZ1: d, D, B, r1 min, Db min"
+url = "https://www.nsk.com/engineering/products/bearings/ball-bearings/deep-groove-ball-bearings/extra-small-ball-bearings-and-miniature-ball-bearings-metric-series/688azz1-esm-md.html"
+checked = "2026-12-22"
+
+[sources.nsk-mr85zz]
+title = "NSK MR85ZZ: d, D, B, r1 min"
+url = "https://www.nsk.com/am-en/engineering/mr85zz-esm-md.html"
+checked = "2026-12-22"
+
+[sources.nsk-mr105zz]
+title = "NSK MR105ZZ: d, D, B, r1 min"
+url = "https://www.nsk.com/am-en/engineering/mr105zzmc3-apn.html"
+checked = "2026-12-22"
+
+[sources.nsk-mr126zz]
+title = "NSK MR126ZZ: d, D, B, r1 min"
+url = "https://www.nsk.com/engineering/mr126zzmc3-apn.html"
+checked = "2026-12-22"
+
+[sources.nsk-mr128zz]
+title = "NSK MR128ZZ1: d, D, B, r1 min"
+url = "https://www.nsk.com/engineering/mr128zz1mc3-apn.html"
+checked = "2026-12-22"
+
+[sources.nsk-6801zz]
+title = "NSK 6801ZZ: d, D, B, r min"
+url = "https://www.nsk.com/engineering/6801zzc2p5-apn.html"
+checked = "2026-12-22"
