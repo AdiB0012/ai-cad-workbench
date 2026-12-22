@@ -3,10 +3,12 @@
 //!
 //! The tests need the geometry worker's Python, named by `ACW_PYTHON`: a
 //! runtime staged with `workers/stage_runtime.py`. CI runs them in the
-//! installer job on Linux, which stages one. Locally:
+//! installer job on Linux, which stages one. Locally, from the repository's
+//! folder (cargo runs the tests in the crate's folder, so the path is
+//! absolute):
 //!
 //! ```text
-//! ACW_PYTHON=target/python-runtime/python/bin/python3 \
+//! ACW_PYTHON=$PWD/target/python-runtime/python/bin/python3 \
 //!     cargo test -p acw-app --test rebuild -- --ignored --nocapture
 //! ```
 
