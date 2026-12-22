@@ -36,6 +36,7 @@ use acw_agent::{
     AgentError, Cause, Confirm, Conversation, Depth, Finished, Host, Limits, Outcome, PlanInput,
     Summary, Verdict, Waiting,
 };
+use acw_core::lifecycle::{self as life, Lifecycle};
 use acw_core::{Author, ProjectState};
 use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
@@ -43,8 +44,8 @@ use acw_print::Catalog;
 use acw_tools::mass::Weight;
 use acw_tools::spec::{Effect, Group};
 use acw_tools::{
-    ActionLog, Actor, CommandPath, Context, Envelope, FileActionLog, Geometry, LibraryExecutor,
-    NoWorker, Registry, Request, SharedCatalog, Shown, Sinks, ToolError, Warning,
+    ActionLog, Actor, CommandPath, Context, Envelope, ErrorCode, FileActionLog, Geometry,
+    LibraryExecutor, NoWorker, Registry, Request, SharedCatalog, Shown, Sinks, ToolError, Warning,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -124,6 +125,9 @@ pub struct PartView {
     /// with its centre and what it assumed (F-600). `None` until its
     /// rebuild is known, and for a part without a target or a body.
     pub weight: Option<Weight>,
+    /// Where the part is in its lifecycle, derived for every patch and
+    /// never stored (F-900, AD-14).
+    pub lifecycle: Lifecycle,
     /// The part's short names for faces, such as `top`, and the face name
     /// each stands for (Appendix B, 5.1, rule 5).
     pub aliases: BTreeMap<String, String>,
@@ -320,6 +324,13 @@ struct Viewed {
     mesh: PartMesh,
     /// What the rebuild it shows measured, once known.
     measured: Option<Measured>,
+    /// The rebuild it shows made at least one body. Standard parts are not
+    /// bodies: they are not made with the part (F-401).
+    built: bool,
+    /// The part itself does not rebuild: the core refused its request, or
+    /// the worker failed on it. A worker that crashed or ran out of time
+    /// says nothing about the part (F-900).
+    broken: bool,
 }
 
 /// The parts of the staged model whose rebuild differs from the committed
@@ -387,6 +398,8 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
             key: None,
             mesh: PartMesh::failed(part, err.message.clone()),
             measured: None,
+            built: false,
+            broken: true,
         },
         Shown::Request {
             key,
@@ -395,12 +408,22 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
             Ok(result) => Viewed {
                 key: Some(key),
                 measured: Measured::of(&result),
+                built: result
+                    .get("bodies")
+                    .and_then(Value::as_object)
+                    .is_some_and(|bodies| !bodies.is_empty()),
                 mesh: PartMesh::built(part, &result),
+                broken: false,
             },
             Err(err) => Viewed {
                 key: Some(key),
+                broken: !matches!(
+                    err.code,
+                    ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded
+                ),
                 mesh: PartMesh::failed(part, err.message.clone()),
                 measured: None,
+                built: false,
             },
         },
         Shown::Request { key, outcome: None } => match was {
@@ -418,6 +441,8 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
                 key: Some(key),
                 mesh: PartMesh::building(part, was.map(|w| w.mesh.bodies).unwrap_or_default()),
                 measured: None,
+                built: false,
+                broken: false,
             },
         },
     }
@@ -2347,6 +2372,7 @@ impl Workbench {
                 let transactions = open.path.transactions();
                 let state = transactions.state();
                 let evaluation = state.params().evaluate();
+                let exports = crate::lifecycle::exports(open.root());
                 Slices {
                     project: Some(ProjectInfo {
                         name: open.session.project().manifest.name.clone(),
@@ -2367,6 +2393,14 @@ impl Workbench {
                                 id: id.to_string(),
                                 made_for,
                                 weight: self.weight_of(id, &mut weigher),
+                                lifecycle: crate::lifecycle::of(
+                                    state,
+                                    id,
+                                    &evaluation,
+                                    self.geometry_of(id),
+                                    self.checks.iter().find(|c| c.part == id),
+                                    &exports,
+                                ),
                                 aliases: aliases_of(state.part(id)),
                                 features: features_of(state.part(id), state),
                             })
@@ -2413,6 +2447,24 @@ impl Workbench {
     fn weight_of(&self, part: &str, weigher: &mut crate::preview::Weigher<'_>) -> Option<Weight> {
         let viewed = self.view.iter().find(|v| v.mesh.part == part)?;
         weigher.weigh(part, &viewed.measured.as_ref()?.bodies)
+    }
+
+    /// How `part`'s rebuild went, as the viewport shows it: the lifecycle
+    /// reads it (F-900). A part the viewport has not taken up yet is still
+    /// building. Only a failure of the part's own makes it fail: after a
+    /// worker crash or time-out its rebuild has not come back, and a rebuild
+    /// whose mesh files went missing still built its bodies.
+    fn geometry_of(&self, part: &str) -> life::Geometry {
+        let Some(viewed) = self.view.iter().find(|v| v.mesh.part == part) else {
+            return life::Geometry::Building;
+        };
+        match viewed.mesh.state {
+            MeshState::Building => life::Geometry::Building,
+            MeshState::Failed if viewed.broken => life::Geometry::Failed,
+            MeshState::Failed | MeshState::Ready if viewed.built => life::Geometry::Built,
+            MeshState::Failed => life::Geometry::Building,
+            MeshState::Ready => life::Geometry::None,
+        }
     }
 
     /// The change a build or a fix left in the staged workspace, while it
@@ -2967,6 +3019,8 @@ mod tests {
         /// with, if any (F-504).
         checks: Arc<std::sync::Mutex<u32>>,
         check_fails: Arc<std::sync::Mutex<Option<ToolError>>>,
+        /// The plate prints without an overhang, so its check passes.
+        flat: Arc<std::sync::Mutex<bool>>,
     }
 
     impl Meshes {
@@ -3029,6 +3083,11 @@ mod tests {
                 serde_json::json!({ "max_deg": 45.0 })
             );
             let walls = serde_json::json!({ "thinnest_mm": 20.0, "faces": [], "unnamed": 0 });
+            if *self.flat.lock().unwrap() {
+                return Ok(serde_json::json!({ "part": request["part"],
+                    "overhang": { "angle_deg": 0.0, "faces": [], "unnamed": 0 },
+                    "min_wall": walls, "smallest_feature": walls }));
+            }
             Ok(serde_json::json!({ "part": request["part"],
                 "overhang": { "angle_deg": 90.0, "faces": ["body.start"], "unnamed": 0 },
                 "min_wall": walls, "smallest_feature": walls }))
@@ -3107,7 +3166,9 @@ mod tests {
         assert_eq!(geometry.checks(), 0);
         assert!(wb.build_checks());
         let patch = wb.publish().unwrap();
-        assert_eq!(keys(&patch), ["checks"]);
+        // The finding also holds the part at Modeled as a warning (F-900).
+        assert_eq!(keys(&patch), ["checks", "parts"]);
+        assert_eq!(lifecycle_of(&wb, "plate").warnings, 1);
         let checked = checks_of(&wb);
         assert_eq!(checked.state, ChecksState::Checked);
         assert_eq!(checked.worst, Some(acw_checks::Status::Warn));
@@ -3386,6 +3447,263 @@ mod tests {
         assert!(shown.bodies.is_empty());
         assert_eq!(shown.error.as_deref(), Some("the extrude failed"));
         assert!(!wb.view_waiting());
+    }
+
+    fn lifecycle_of(wb: &Workbench, part: &str) -> Lifecycle {
+        let slices = wb.snapshot().slices;
+        let view = slices.parts.iter().find(|p| p.id == part).unwrap();
+        view.lifecycle.clone()
+    }
+
+    /// Each part shows where it is in its lifecycle (F-900): Modeled once
+    /// it builds a body, and already while its first rebuild runs, since
+    /// its version is known; Planned while it has no body.
+    #[test]
+    fn each_part_shows_its_lifecycle_status() {
+        use acw_core::lifecycle::Status;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        assert_eq!(mesh_of(&wb).state, MeshState::Building);
+        assert_eq!(lifecycle_of(&wb, "plate").status, Status::Modeled);
+        assert!(wb.build_view());
+        wb.publish();
+        let modeled = Lifecycle {
+            status: Status::Modeled,
+            warnings: 0,
+            failed: false,
+            outdated: false,
+        };
+        assert_eq!(lifecycle_of(&wb, "plate"), modeled);
+
+        // A new part has no body yet.
+        let based_on = shown_revision(&wb);
+        let made = wb
+            .edit(
+                "create_part",
+                &serde_json::json!({ "part": "lid" }),
+                "New part",
+                false,
+                based_on,
+                AT,
+            )
+            .unwrap();
+        assert!(made.ok, "{made:?}");
+        while wb.build_view() {}
+        wb.publish();
+        assert_eq!(
+            lifecycle_of(&wb, "lid"),
+            Lifecycle {
+                status: Status::Planned,
+                ..modeled.clone()
+            }
+        );
+        // The edit was elsewhere: the plate keeps its status.
+        assert_eq!(lifecycle_of(&wb, "plate"), modeled);
+    }
+
+    /// The version of `part` in the committed model (AD-14).
+    fn version_of(wb: &Workbench, part: &str) -> String {
+        let Phase::Open(open) = &wb.phase else {
+            panic!("a project is open");
+        };
+        let state = open.path.transactions().state();
+        acw_core::rebuild::part_version(state, part, &state.params().evaluate())
+            .unwrap()
+            .unwrap()
+    }
+
+    /// A part counts as Checked once every check has passed for its version
+    /// and target, and as Print-ready once a slicer 3MF holds that version.
+    /// A finding holds it at Modeled as a warning (F-900, F-504, AD-17).
+    #[test]
+    fn checks_and_a_slicer_file_move_a_part_up_and_a_finding_holds_it() {
+        use acw_core::lifecycle::Status;
+
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.flat.lock().unwrap() = true;
+        let mut wb = meshed(&dir, geometry.clone());
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        let modeled = Lifecycle {
+            status: Status::Modeled,
+            warnings: 0,
+            failed: false,
+            outdated: false,
+        };
+        // The checks wait for the meshes, and the part for its checks.
+        assert!(wb.build_view());
+        wb.publish();
+        assert_eq!(lifecycle_of(&wb, "plate"), modeled);
+        assert!(wb.build_checks());
+        let patch = wb.publish().unwrap();
+        assert_eq!(keys(&patch), ["checks", "parts"]);
+        let checked = Lifecycle {
+            status: Status::Checked,
+            ..modeled.clone()
+        };
+        assert_eq!(lifecycle_of(&wb, "plate"), checked);
+
+        // F-509: the slicer 3MF of this version, as `export_slicer_3mf`
+        // names it. One of another version does not count.
+        let version = version_of(&wb, "plate");
+        let exports = folder.join(acw_store::layout::EXPORTS);
+        fs::create_dir_all(&exports).unwrap();
+        fs::write(exports.join("plate-00000000-print.3mf"), b"3mf").unwrap();
+        assert!(wb.publish().is_none());
+        fs::write(
+            exports.join(format!("plate-{}-print.3mf", &version[..8])),
+            b"3mf",
+        )
+        .unwrap();
+        wb.publish();
+        let ready = Lifecycle {
+            status: Status::PrintReady,
+            ..modeled.clone()
+        };
+        assert_eq!(lifecycle_of(&wb, "plate"), ready);
+
+        // A geometry edit leaves the file behind, and its check finds an
+        // overhang: Modeled, with one warning.
+        *geometry.flat.lock().unwrap() = false;
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        wb.publish();
+        assert_eq!(lifecycle_of(&wb, "plate"), modeled);
+        while wb.build_view() {}
+        assert!(wb.build_checks());
+        wb.publish();
+        assert_eq!(
+            lifecycle_of(&wb, "plate"),
+            Lifecycle {
+                warnings: 1,
+                ..modeled.clone()
+            }
+        );
+
+        // Undo brings back the version the file holds, with its checks.
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        while wb.build_view() {}
+        wb.publish();
+        assert!(!wb.checks_waiting());
+        assert_eq!(lifecycle_of(&wb, "plate"), ready);
+    }
+
+    /// The rule of spec section 4.9, end to end: a print of the part's
+    /// version makes it Printed; an edit of its geometry returns it to
+    /// Modeled with its print outdated; undo makes the print count again;
+    /// an edit elsewhere leaves it alone (F-900, F-903).
+    #[test]
+    fn a_geometry_edit_outdates_a_print_and_undo_brings_it_back() {
+        use acw_core::lifecycle::Status;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        let version = version_of(&wb, "plate");
+        wb.close().unwrap();
+        let line = serde_json::json!({ "schema_version": 1, "id": 1, "part": "plate",
+            "version": version, "target": "p1s", "pinned": {}, "result": "ok", "at": AT });
+        fs::write(folder.join("prints.jsonl"), format!("{line}\n")).unwrap();
+        wb.set_geometry(Arc::new(|root: &Path| {
+            Box::new(Meshes {
+                root: Some(root.to_path_buf()),
+                ..Meshes::default()
+            })
+        }));
+        wb.open(&folder, AT).unwrap();
+        while wb.build_view() {}
+        wb.publish();
+        assert!(!lifecycle_of(&wb, "plate").failed);
+        let printed = Lifecycle {
+            status: Status::Printed,
+            warnings: 0,
+            failed: false,
+            outdated: false,
+        };
+        assert_eq!(lifecycle_of(&wb, "plate"), printed);
+
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        while wb.build_view() {}
+        wb.publish();
+        assert_eq!(
+            lifecycle_of(&wb, "plate"),
+            Lifecycle {
+                status: Status::Modeled,
+                outdated: true,
+                ..printed.clone()
+            }
+        );
+
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        while wb.build_view() {}
+        wb.publish();
+        assert_eq!(lifecycle_of(&wb, "plate"), printed);
+
+        // A parameter the plate does not use changes nothing of it.
+        assert!(wb.set_parameter("spare", "2 mm", AT));
+        wb.publish();
+        assert_eq!(lifecycle_of(&wb, "plate"), printed);
+    }
+
+    /// A part that does not rebuild has no geometry to build on: it is
+    /// Planned, and says why (F-900).
+    #[test]
+    fn a_part_that_does_not_rebuild_is_planned() {
+        use acw_core::lifecycle::Status;
+
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.fail.lock().unwrap() = Some(
+            ToolError::new(acw_tools::ErrorCode::KernelFailed, "the extrude failed")
+                .at_feature("body"),
+        );
+        let mut wb = meshed(&dir, geometry);
+        assert!(wb.build_view());
+        let patch = wb.publish().unwrap();
+        assert_eq!(keys(&patch), ["checks", "meshes", "parts"]);
+        let life = lifecycle_of(&wb, "plate");
+        assert_eq!(life.status, Status::Planned);
+        assert!(life.failed);
+    }
+
+    /// A worker that crashes, runs out of time or loses the mesh files says
+    /// nothing about the part: it stays Modeled, by its version (F-900).
+    #[test]
+    fn a_worker_fault_is_not_the_part_s_own() {
+        use acw_core::lifecycle::Status;
+
+        for code in [
+            acw_tools::ErrorCode::WorkerCrashed,
+            acw_tools::ErrorCode::LimitExceeded,
+        ] {
+            let dir = TempDir::new().unwrap();
+            let geometry = Meshes::default();
+            *geometry.fail.lock().unwrap() = Some(ToolError::new(code, "the worker stopped"));
+            let mut wb = meshed(&dir, geometry);
+            assert!(wb.build_view());
+            wb.publish();
+            assert_eq!(mesh_of(&wb).state, MeshState::Failed);
+            let life = lifecycle_of(&wb, "plate");
+            assert_eq!(life.status, Status::Modeled, "{code:?}");
+            assert!(!life.failed, "{code:?}");
+        }
+
+        // The rebuild worked, but its mesh files are gone, also after the
+        // one rebuild that writes them again.
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(
+            &dir,
+            Meshes {
+                no_files: true,
+                ..Meshes::default()
+            },
+        );
+        while wb.build_view() {}
+        wb.publish();
+        assert_eq!(mesh_of(&wb).state, MeshState::Failed);
+        let life = lifecycle_of(&wb, "plate");
+        assert_eq!(life.status, Status::Modeled);
+        assert!(!life.failed);
     }
 
     #[test]
@@ -4122,6 +4440,8 @@ mod tests {
             key: Some(format!("{part}-key")),
             mesh: PartMesh::failed(part.to_string(), String::new()),
             measured: measured.then(|| Measured::of(&cube).unwrap()),
+            built: measured,
+            broken: false,
         };
         let view = [viewed("plate", true), viewed("lid", true)];
         let ghost = [viewed("lid", false)];
@@ -4151,6 +4471,8 @@ mod tests {
             key: key.map(str::to_string),
             mesh: PartMesh::failed(part.to_string(), String::new()),
             measured: None,
+            built: false,
+            broken: true,
         };
         let request = |part: &str, key: &str| {
             (
@@ -5234,6 +5556,34 @@ mod tests {
         assert_eq!(shown.error.as_deref(), Some("bolt: the disk is full"));
     }
 
+    /// Standard parts are not made with the part (F-401): a part that
+    /// places nothing else has no body yet, so it is Planned (F-900).
+    #[test]
+    fn standard_parts_alone_are_no_body() {
+        let shown = |result: Value| Shown::Request {
+            key: "plate".into(),
+            outcome: Some(Ok(result)),
+        };
+        let mesh = serde_json::json!({ "mesh": { "handle": "h2", "triangles": 4,
+            "faces": [["axle[c].outer"]], "edges": [[0, 0]] } });
+        let only = viewed(
+            "plate".into(),
+            shown(serde_json::json!({ "bodies": {}, "standard_parts": { "axle": mesh } })),
+            None,
+        );
+        assert_eq!(only.mesh.state, MeshState::Ready);
+        assert_eq!(only.mesh.bodies.len(), 1);
+        assert!(!only.built);
+        let both = viewed(
+            "plate".into(),
+            shown(
+                serde_json::json!({ "bodies": { "main": {} }, "standard_parts": { "axle": mesh } }),
+            ),
+            None,
+        );
+        assert!(both.built);
+    }
+
     #[test]
     fn a_body_without_a_mesh_says_why() {
         let dir = TempDir::new().unwrap();
@@ -5250,6 +5600,11 @@ mod tests {
         assert_eq!(
             shown.error.as_deref(),
             Some("main: the mesh could not be written: No space left")
+        );
+        // A mesh is a view: the part has its body, so it is Modeled (F-900).
+        assert_eq!(
+            lifecycle_of(&wb, "plate").status,
+            acw_core::lifecycle::Status::Modeled
         );
     }
 

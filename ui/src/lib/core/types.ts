@@ -53,12 +53,28 @@ export interface IntentView {
   at: string;
 }
 
+/** The steps of the part lifecycle, in order (spec section 4.9). */
+export type LifecycleStatus = 'planned' | 'modeled' | 'checked' | 'print_ready' | 'printed' | 'fit_confirmed';
+
+/** Where a part is in its lifecycle; the core derives it and never stores it (F-900, AD-14). */
+export interface Lifecycle {
+  status: LifecycleStatus;
+  /** Findings of this version's checks against the part's target; each holds it at Modeled (AD-17). */
+  warnings: number;
+  /** The part has features but does not rebuild, so it is Planned. */
+  failed: boolean;
+  /** An earlier version was printed and this one was not (F-903). */
+  outdated: boolean;
+}
+
 export interface PartView {
   id: string;
   /** What the part is made for: its own target, or the project's default (F-800). */
   made_for: MadeFor | null;
   /** The saved model's estimated mass for that target (F-600); `null` until the rebuild is known, and without a target or a body. */
   weight: Weight | null;
+  /** Where the part is in its lifecycle (F-900). */
+  lifecycle: Lifecycle;
   /** The part's short names for faces, such as `top`, and the face name each stands for. */
   aliases: Record<string, string>;
   features: FeatureView[];

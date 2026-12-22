@@ -4,6 +4,7 @@ import type { CheckResult, MadeFor, PartMesh, PartView } from './core';
 import { mockChecks, mockVolume, worstOf } from './core/mock-checks';
 import type { MockBox } from './core/mock-mesh';
 import { MockPrinters } from './core/mock-printers';
+import { MOCK_MODELED } from './core/mock-lifecycle';
 import { setLocale } from './i18n/index.svelte';
 
 const P1S: MadeFor = {
@@ -282,6 +283,7 @@ describe("the mocked core's checks", () => {
       id,
       made_for: id === 'loose' ? null : P1S,
       weight: null,
+      lifecycle: MOCK_MODELED,
       aliases: {},
       features: [],
     }));
@@ -305,7 +307,7 @@ describe("the mocked core's checks", () => {
   });
 
   it('reports what a test made a part find, and the checks that could not run', () => {
-    const parts: PartView[] = [{ id: 'bracket', made_for: P1S, aliases: {}, features: [], weight: null }];
+    const parts: PartView[] = [{ id: 'bracket', made_for: P1S, lifecycle: MOCK_MODELED, aliases: {}, features: [], weight: null }];
     const found = new Map([
       [
         'bracket',
