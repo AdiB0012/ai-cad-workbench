@@ -1343,6 +1343,7 @@ impl Workbench {
         self.chat = chat;
         if let Some(turn) = self.live.take() {
             turn.control.stop(Cause::User);
+            turn.provider.end_turn();
         }
     }
 
@@ -1500,6 +1501,14 @@ impl Workbench {
         self.selection.clear();
         self.new_conversation();
         Ok(())
+    }
+
+    /// Save and close the open project as the app ends. The AI turn ends
+    /// first, so nothing it started outlives the app, also when the save
+    /// fails (F-309).
+    pub fn close_for_good(&mut self) -> Result<(), Failure> {
+        self.new_conversation();
+        self.close()
     }
 
     /// Write committed edits to the project files (NF-10). The autosave
@@ -1947,11 +1956,16 @@ impl Workbench {
     /// What a step of the turn leaves: the next reply, or a turn that has
     /// ended or waits for the user. A turn that has ended closes its
     /// workspace, unless its change waits for Accept or Reject; one that
-    /// waits for a click keeps it open.
+    /// waits for a click keeps it open. Either way its model stops what it
+    /// ran for the turn, such as Claude Code on the user's plan (F-309,
+    /// AD-23).
     fn settle(&mut self, finished: Finished, ctx: &Context, at: &str) -> Option<NextReply> {
         match finished {
             Finished::Next { id, request } => Some(NextReply { id, request }),
             Finished::Idle => {
+                if let Some(turn) = &self.live {
+                    turn.provider.end_turn();
+                }
                 let keep = matches!(
                     self.chat.waiting(),
                     Some(Waiting::Review | Waiting::Confirmation)
@@ -3411,7 +3425,8 @@ mod tests {
 
         let dir = TempDir::new().unwrap();
         let mut wb = plate(&dir);
-        wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
+        let model = Arc::new(Scripted::new("scripted", []));
+        wb.set_provider(Some(Arc::clone(&model) as Arc<dyn Provider>));
         let turn = wb.chat_send("What is in it?", AT).unwrap();
         assert!(staging(&wb));
         let next = wb
@@ -3423,6 +3438,7 @@ mod tests {
             )
             .unwrap();
         assert!(staging(&wb), "the turn goes on");
+        assert_eq!(model.turns_ended(), 0, "and so does its model");
         let calls = &wb.chat.entries()[1].calls;
         assert!(calls[0].ok(), "{calls:?}");
         assert!(
@@ -3430,6 +3446,7 @@ mod tests {
                 .is_none()
         );
         assert!(!staging(&wb), "the turn ended and closed its workspace");
+        assert_eq!(model.turns_ended(), 1, "its model heard so");
 
         // A message the conversation refuses leaves no workspace open.
         assert_eq!(
@@ -3462,6 +3479,7 @@ mod tests {
         // the reply that ends late changes nothing.
         let turn = wb.chat_send("Again?", AT).unwrap();
         wb.close().unwrap();
+        assert_eq!(model.turns_ended(), 2, "its model stops with it");
         let late = replied("", &["get_model_summary"]);
         assert!(wb.chat_finish(turn.id, String::new(), late, AT).is_none());
         assert!(wb.chat.entries().is_empty());
@@ -3929,7 +3947,8 @@ mod tests {
             cancel.1.notify_all();
         });
         wb.open(&folder, AT).unwrap();
-        wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
+        let model = Arc::new(Scripted::new("scripted", []));
+        wb.set_provider(Some(Arc::clone(&model) as Arc<dyn Provider>));
         let plan = serde_json::json!({
             "summary": "A thicker plate",
             "steps": ["Set the base to 5 mm"],
@@ -3941,6 +3960,7 @@ mod tests {
             wb.chat_finish(turn.id, String::new(), planned, AT)
                 .is_none()
         );
+        assert_eq!(model.turns_ended(), 1, "the plan waits for the user");
         let reply = wb.chat.plans()[0].reply;
         let turn = wb.chat_approve(reply, None, AT).unwrap();
         let control = wb.turn_control().unwrap();
@@ -3959,6 +3979,7 @@ mod tests {
         let took = asked.elapsed();
         assert!(took < Duration::from_millis(100), "the stop took {took:?}");
         assert!(next.is_none(), "no reply follows a stop");
+        assert_eq!(model.turns_ended(), 2, "the model stops as well");
         assert!(!halt.held(), "the next call may start the worker again");
         let entry = wb.chat.entries().last().unwrap();
         assert_eq!(entry.state, acw_agent::State::Stopped);
