@@ -58,12 +58,18 @@ impl Executor for CoreExecutor {
             Call::SetAlias(input) => alias::set_alias(input, model),
             Call::CreatePart(input) => add::create_part(input, model),
             Call::DeletePart(input) => delete::delete_part(input, ctx, model),
-            other => Err(ToolError::denied(format!(
-                "{} has no executor in this build",
-                other.spec().id()
-            ))),
+            other => Err(no_executor(other)),
         }
     }
+}
+
+/// The refusal of a tool this build cannot run yet (architecture,
+/// "Executors").
+pub(crate) fn no_executor(call: &Call) -> ToolError {
+    ToolError::denied(format!(
+        "{} has no executor in this build",
+        call.spec().id()
+    ))
 }
 
 /// Who wrote an intent: the user's own hand edit, or a model.

@@ -837,19 +837,21 @@ fn rules_only_rust_can_check() {
 /// too, and gets each with its input schema in place.
 #[test]
 fn the_menu_gets_the_propose_and_read_tools_a_model_may_call() {
+    use acw_core::{ProjectState, Transactions};
     use acw_tools::catalogue::menu_tools;
-    use acw_tools::{Phase, policy};
+    use acw_tools::spec::Effect;
+    use acw_tools::{CommandPath, CoreExecutor, MemoryLog, NoWorker, Phase, Request, policy};
     let registry = Registry::new();
     let listed = menu_tools(&registry);
     let ids: Vec<&str> = listed.iter().map(|t| t["id"].as_str().unwrap()).collect();
     for id in [
         "add_fillet@1",
         "add_chamfer@1",
-        "add_hole@1",
         "add_shell@1",
         "set_feature@1",
         "delete_feature@1",
         "delete_part@1",
+        "find_faces@1",
         "measure@1",
     ] {
         assert!(ids.contains(&id), "{id} is missing from {ids:?}");
@@ -874,6 +876,35 @@ fn the_menu_gets_the_propose_and_read_tools_a_model_may_call() {
     // model, such as export, and none that only an AI turn can use.
     for id in ["export@1", "ask_questions@1", "submit_plan@1"] {
         assert!(!ids.contains(&id), "{id} in {ids:?}");
+    }
+    // A tool is listed exactly when this build runs it: one without an
+    // executor would only be refused.
+    for entry in registry.entries() {
+        let id = entry.spec.id();
+        let mut path = CommandPath::new(
+            Registry::new(),
+            Box::new(CoreExecutor),
+            Box::new(NoWorker),
+            Transactions::new(ProjectState::new(), 1),
+        );
+        let input = entry.example().input;
+        let request = Request {
+            tool: &id,
+            input: &input,
+            confirmation: None,
+            at: "2026-12-22T10:00:00Z",
+        };
+        let answer = match entry.spec.effect {
+            Effect::Read => path.read(request, &mut MemoryLog::default()),
+            Effect::Propose => path.preview(request, 1),
+            Effect::Io => continue,
+        };
+        let missing = answer
+            .error
+            .is_some_and(|e| e.message.contains("has no executor"));
+        if missing {
+            assert!(!ids.contains(&id.as_str()), "{id} does not run");
+        }
     }
     assert_eq!(
         listed.iter().find(|t| t["id"] == "delete_part@1").unwrap()["risk"],

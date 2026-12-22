@@ -155,17 +155,25 @@ fn inline(schema: &Value, defs: &Map<String, Value>, inside: &mut Vec<String>) -
 /// the user's alone, an `io` tool acts outside the model, and the act phase
 /// offers neither `ask_questions` nor `submit_plan`, which only a turn can
 /// use. So every entry is a tool the AI can call with the same input
-/// (AC-23). Each comes with its definition's fields and its input schema
+/// (AC-23). A tool this build has no executor for is left out until it has
+/// one, since the menu would only offer a refusal. Each comes with its definition's fields and its input schema
 /// with the definitions in place ([`inlined_input`]), as a model's tool
 /// list has it.
 pub fn menu_tools(registry: &Registry) -> Vec<Value> {
     let catalogue = generate(registry);
+    let agent = Context::agent(Phase::Act);
     registry
-        .offered(&Context::agent(Phase::Act))
+        .offered(&agent)
         .into_iter()
         .filter(|spec| matches!(spec.effect, Effect::Propose | Effect::Read))
         .filter_map(|spec| {
             let id = spec.id();
+            // The tool's own example always passes its checks.
+            let example = registry.find(&id)?.example();
+            let checked = registry.check(&agent, &id, &example.input).ok()?;
+            if !crate::command::runs(checked.call()) {
+                return None;
+            }
             let input = inlined_input(&catalogue, &id)?;
             Some(json!({
                 "id": id,
