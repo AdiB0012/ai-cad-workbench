@@ -24,6 +24,7 @@ Version 0.8 adds the feature types `pin`, `alignment_pin` and `dovetail` (ACW-56
 | --- | --- |
 | 4.3 | New types `pin`, `alignment_pin` and `dovetail`: the two ends of a joint, each a feature of its own on its own part, with the same layout and fit class. The core sizes the female end from the fit table. The names of their faces. Patterns and mirrors copy them. |
 | 5.1 | A pin and a dovetail use the roles `outer`, `top` and `chamfer` that standard parts brought, and `side[left]` and `side[right]` for a dovetail's flanks. |
+| 6 | Rules 1 to 3 cover a pin's and an alignment pin's points as they cover a hole's. |
 | 7 | The schema version stays 1, as for `standard_part`. |
 | 8 | Point 3: pins, dovetails and alignment pins are defined; snap fits are still missing. |
 
@@ -326,9 +327,9 @@ The core compares the report with the part's last good rebuild. A reference that
 
 The JSON Schema checks the structure. The core then checks:
 
-1. **Unique ids.** Feature ids, body ids and aliases are unique. Ids are also unique within each sketch's entities, each hole's or standard part's points and each fillet's or chamfer's edge references.
-2. **References.** Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). The key in a `side[...]`, `face[...]`, hole or standard part name is an id the feature has. A pattern copy's index lies below the pattern's count.
-3. **Targets.** `profile`, `profiles`, `path`, `features`, `tool`, and the `at.sketch` or `at.hole` of a hole or a standard part name earlier sketches, features or bodies of the right kind. A sketch that `at` names has point entities. A hole that it names is not suppressed.
+1. **Unique ids.** Feature ids, body ids and aliases are unique. Ids are also unique within each sketch's entities, each hole's, standard part's, pin's or alignment pin's points and each fillet's or chamfer's edge references.
+2. **References.** Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). The key in a `side[...]`, `face[...]`, hole, standard part, pin or alignment pin name is an id the feature has. A pattern copy's index lies below the pattern's count.
+3. **Targets.** `profile`, `profiles`, `path`, `features`, `tool`, and the `at.sketch` or `at.hole` of a hole, a standard part, a pin or an alignment pin name earlier sketches, features or bodies of the right kind. A sketch that `at` names has point entities. A hole that it names is not suppressed.
 4. **Bodies.** `new` makes a body that does not exist yet. Every other feature works on a body that an earlier feature made and no `boolean` has used up. A sketch on a face works on the body that carries the face; on a standard part's face it names a body itself, as on a base plane. A `boolean` tool is such a body, other than the feature's own, and the `boolean` uses it up. A `standard_part` works on no body, so it may come before the first one, and no rule counts it as one. An R1 part ends with exactly one body.
 5. **Aliases.** Every alias points at a face name that some feature makes.
 6. **Intent.** Every `intent` id exists in `intent.jsonl`.

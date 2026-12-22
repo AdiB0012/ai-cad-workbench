@@ -75,8 +75,8 @@ fn norm(a: [f64; 3]) -> f64 {
 
 /// The `rebuild_part` parameters for `graph`, with `values` from the
 /// project's parameters. Outside a project the part has no manufacturing
-/// target, so a hole by kind is refused; [`part_request`] gives a project's
-/// part its fit table.
+/// target, so a hole by kind, a pin's hole or a dovetail's slot is refused;
+/// [`part_request`] gives a project's part its fit table.
 pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
     let fits = Fits::Missing(
         "the request is made outside a project, so the part has no manufacturing target".into(),
@@ -84,8 +84,8 @@ pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
     build(graph, values, &fits).map(|b| b.request)
 }
 
-/// A part's `rebuild_part` request, and the holes whose numbers came from
-/// its fit table, in the order of the features.
+/// A part's `rebuild_part` request, and the features whose numbers came
+/// from its fit table, in the order of the features.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Build {
     pub request: Value,
@@ -93,7 +93,8 @@ pub struct Build {
 }
 
 /// The `rebuild_part` parameters for `graph`, with `values` from the
-/// project's parameters and `fits` for its holes by kind (F-503).
+/// project's parameters and `fits` for the features that take their
+/// numbers from the fit table (F-503).
 pub fn build(graph: &PartGraph, values: &Evaluation, fits: &Fits) -> Result<Build, Error> {
     let mut r = Resolver::new(graph, values, fits)?;
     let mut features = Vec::new();
@@ -167,12 +168,14 @@ pub fn part_build(
         field: String::new(),
         message: format!("the feature graph does not read: {e}"),
     })?;
-    // Reading the target costs a little, so only a part with a hole by
-    // kind reads it.
+    // Reading the target costs a little, so only a part with a feature
+    // that takes the fit table reads it.
     let fits = if graph.features.iter().any(takes_fits) {
         Fits::of_part(state, id)
     } else {
-        Fits::Missing(format!("part {id:?} has no hole by kind"))
+        Fits::Missing(format!(
+            "part {id:?} has no hole by kind, pin hole or dovetail slot"
+        ))
     };
     let built = build(&graph, values, &fits)?;
     // Rule 6, after rules 1 to 5: a broken reference is reported before a
@@ -564,9 +567,10 @@ struct Resolver<'g> {
     faces_on: BTreeMap<&'g str, &'g str>,
     /// Bodies a boolean used up, with that boolean's id (rule 4).
     used: BTreeMap<&'g str, &'g str>,
-    /// Where holes by kind take their numbers from.
+    /// Where holes by kind, pin holes and dovetail slots take their
+    /// numbers from.
     fits: &'g Fits,
-    /// The holes that took numbers from the fit table, in order.
+    /// The features that took numbers from the fit table, in order.
     fit_uses: Vec<FitUse>,
     /// The features resolved so far that place standard parts and nothing
     /// else ([`standard_features`]). They work on no body.

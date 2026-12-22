@@ -341,6 +341,8 @@ fn an_alignment_pin_takes_a_dowel_size_and_its_chamfer() {
     .error
     .unwrap();
     assert_eq!(err.code, ErrorCode::InvalidInput);
+    // The core builds the feature, so the field is the graph's (Appendix A, 2.15).
+    assert_eq!(err.field.as_deref(), Some("diameter"));
     assert!(
         err.message.contains("there is no alignment pin \"4.5 mm\""),
         "{}",
