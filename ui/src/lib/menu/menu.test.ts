@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import MENU_TOOLS from '../core/mock-tools.json';
 import type { FeatureView, MenuTool, PartMesh, PartView, Selected } from '../core/types';
+import { MOCK_MODELED as MODELED } from '../core/mock-lifecycle';
 import { choicesOf, formFor, formsFor, freeId, inputOf, movedFrom, shownFields, startValues, takesReferences, targetOf, type Target } from './forms';
 import { fieldKind, holds, KEYWORDS, rulesOf, type Schema } from './schema';
 
@@ -45,7 +46,7 @@ const names = (...selection: Selected[]) => formsFor(TOOLS, targetOf(selection, 
 function features(...ids: [string, string][]): FeatureView[] {
   return ids.map(([id, kind]) => ({ id, kind, suppressed: false, inputs: {}, settable: true, intent: null }));
 }
-const PART: PartView = { id: 'plate', made_for: null, aliases: { top: 'base.end' }, features: features(['outline', 'sketch'], ['base', 'extrude'], ['fillet_1', 'fillet']) };
+const PART: PartView = { id: 'plate', made_for: null, lifecycle: MODELED, aliases: { top: 'base.end' }, features: features(['outline', 'sketch'], ['base', 'extrude'], ['fillet_1', 'fillet']) };
 
 describe('schema', () => {
   it('knows every keyword the tools use', () => {
@@ -294,6 +295,7 @@ describe('a tool form', () => {
     const part: PartView = {
       id: 'plate',
       made_for: null,
+      lifecycle: MODELED,
       aliases: {},
       features: [
         feature('outline', 'sketch'),

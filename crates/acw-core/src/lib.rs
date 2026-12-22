@@ -21,6 +21,8 @@
 //!   inverses.
 //! - [`prints`]: print records, and whether a part is printed in its
 //!   version (F-903).
+//! - [`lifecycle`]: each part's lifecycle status, derived from its version,
+//!   its checks and its prints (F-900).
 //! - [`transaction`]: the one writer: the staged workspace, commits, and
 //!   undo and redo (F-105).
 
@@ -28,6 +30,7 @@ pub mod error;
 pub mod expr;
 pub mod fits;
 pub mod graph;
+pub mod lifecycle;
 pub mod names;
 pub mod params;
 pub mod prints;
