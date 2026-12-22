@@ -31,6 +31,7 @@ import type {
   MenuTool,
   ParameterView,
   PartView,
+  PrintView,
   Patch,
   ModelProvider,
   ModelsView,
@@ -46,7 +47,7 @@ import type {
   ToolError,
   Verdict,
 } from './types';
-import { mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
+import { mockHandle, mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
 import MENU_TOOLS from './mock-tools.json';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 import { mockCalibrate, mockFits } from './mock-fits';
@@ -119,7 +120,7 @@ function refusal(
 const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve'];
 
 /** The tools the mocked core runs for a hand edit. */
-const EDITS = ['set_parameter', 'set_feature', 'set_target', 'set_alias', 'delete_feature', 'delete_part', ...ADDS];
+const EDITS = ['set_parameter', 'set_feature', 'set_target', 'set_alias', 'delete_feature', 'delete_part', 'record_print', ...ADDS];
 
 /** Runs a tool of `EDITS` on `model` the way the core answers it (Appendix A, 2.1, 2.2 and 2.9). */
 function proposeEdit(tool: string, input: unknown, model: Model, targets: TargetChoices): Proposed {
@@ -135,6 +136,8 @@ function proposeEdit(tool: string, input: unknown, model: Model, targets: Target
       return deletePart(args, model);
     case 'set_alias':
       return setAlias(args, model);
+    case 'record_print':
+      return recordPrint(args, model);
     default:
       return ADDS.includes(tool) ? addFeature(tool, args, model) : setFeature(args, model);
   }
@@ -204,6 +207,80 @@ function addFeature(tool: string, args: Record<string, unknown>, model: Model): 
     intent: { text: String(intent), author: 'user', at: WRITTEN_AT },
   };
   return withFeatures(tool, part, [...part.features, added], model);
+}
+
+/** When the mocked core stamps a print record; the core stamps its clock's time. */
+const RECORDED_AT = '2026-12-22T10:00:00Z';
+
+/** The longest note `record_print` takes (Appendix A, 2.15). */
+const NOTE_MAX = 300;
+
+/**
+ * A part's version as the mocked core shows it: 8 hex digits over its
+ * features and the parameters. The core hashes the part's resolved
+ * request, so there a parameter the part does not use leaves it alone (AD-14).
+ */
+export function mockPartVersion(part: PartView, parameters: ParameterView[]): string {
+  return mockHandle(JSON.stringify([part.features, parameters.map((p) => [p.name, p.value])])).slice(0, 8);
+}
+
+/** `parts` with each print marked outdated where its part's version is another one now (AD-14). */
+function withOutdated(parts: PartView[], parameters: ParameterView[]): PartView[] {
+  return parts.map((part) => {
+    if (part.prints.length === 0) return part;
+    const now = mockPartVersion(part, parameters);
+    return { ...part, prints: part.prints.map((print) => ({ ...print, outdated: print.version !== now })) };
+  });
+}
+
+/** `record_print` (F-903): the user's record that the part as it is now was printed. */
+function recordPrint(args: Record<string, unknown>, model: Model): Proposed {
+  const tool = 'record_print';
+  const id = typeof args.part === 'string' ? args.part : '';
+  const part = model.parts.find((p) => p.id === id);
+  if (!part) {
+    return refusal(tool, 'INVALID_INPUT', `there is no part "${id}"`, { field: 'part' });
+  }
+  const result = args.result;
+  if (result !== 'ok' && result !== 'failed') {
+    return refusal(tool, 'INVALID_INPUT', 'the result is ok or failed', { field: 'result' });
+  }
+  const note = typeof args.note === 'string' ? args.note : null;
+  if (note !== null && (note.length === 0 || note.length > NOTE_MAX)) {
+    return refusal(tool, 'INVALID_INPUT', `a note has 1 to ${NOTE_MAX} characters`, { field: 'note' });
+  }
+  const made = part.made_for;
+  if (!made) {
+    const why = 'the part is made for no printer and material yet; set a target first (F-800)';
+    return refusal(tool, 'INVALID_INPUT', why, { part: id, field: 'part' });
+  }
+  if (!made.target) {
+    const why = `its target "${made.name}" cannot be used (${made.error ?? 'it does not read'}); set the target again first (F-800)`;
+    return refusal(tool, 'INVALID_INPUT', why, { part: id, field: 'part' });
+  }
+  const record = Math.max(0, ...model.parts.flatMap((p) => p.prints.map((r) => r.id))) + 1;
+  const version = mockPartVersion(part, model.parameters);
+  const print: PrintView = {
+    id: record,
+    version,
+    at: RECORDED_AT,
+    result,
+    note,
+    target: made.name,
+    printed_with: structuredClone(made.target),
+    outdated: false,
+  };
+  const changed = { ...part, prints: [print, ...part.prints] };
+  return {
+    model: { ...model, parts: model.parts.map((p) => (p.id === id ? changed : p)) },
+    result: {
+      ok: true,
+      measure: { record, part: id, version, target: made.name, result },
+      warnings: [],
+      affected: [id],
+      error: null,
+    },
+  };
 }
 
 function setAlias(args: Record<string, unknown>, model: Model): Proposed {
@@ -547,6 +624,7 @@ export function mockProjects(): Record<string, MockProject> {
         id: 'motor_mount',
         made_for,
         aliases: { top: 'base.end' },
+        prints: [],
         features: [
           feature('outline', 'sketch', {
             on: { plane: 'XY' },
@@ -582,6 +660,7 @@ export function mockProjects(): Record<string, MockProject> {
         id: 'spur_gear',
         made_for,
         aliases: {},
+        prints: [],
         features: [
           feature('gear_outline', 'sketch', {
             on: { plane: 'XY' },
@@ -633,6 +712,7 @@ export function mockProjects(): Record<string, MockProject> {
         id: 'axle_plate',
         made_for,
         aliases: {},
+        prints: [],
         features: [
           feature('outline', 'sketch', {
             on: { plane: 'XY' },
@@ -1353,6 +1433,8 @@ export function createMockCore(
   }
 
   function publish(): void {
+    // AD-14: whether a print is outdated is derived from the part as it is now.
+    state.parts = withOutdated(state.parts, state.parameters);
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);

@@ -1,0 +1,293 @@
+<script lang="ts">
+  // The prints of the part in view (F-903): each record the user made,
+  // newest first, with the version it was printed from and what it was
+  // printed with. A record of a version the part no longer has is marked
+  // outdated; the core derives that, never stores it (AD-14). "Mark as
+  // printed…" opens a short form whose Record button sends record_print as
+  // one hand edit, so it is one undo step (F-107). No model may call that
+  // tool, and the right-click menu offers none a model may not (AC-23), so
+  // the form lives here. The part in view is the one the viewport's line
+  // names: the last thing selected, else the picked feature's part.
+  import { getContext, tick } from 'svelte';
+  import type { Actions } from '../lib/actions';
+  import type { EditResult, PrintView } from '../lib/core';
+  import type { CoreState } from '../lib/core-state.svelte';
+  import { t } from '../lib/i18n/index.svelte';
+  import { writtenAt } from '../lib/intent';
+  import { targetLine } from '../lib/target';
+  import ActionButton from './ActionButton.svelte';
+  import EditResultLine from './EditResultLine.svelte';
+
+  /** The longest note `record_print` takes (Appendix A, 2.15). */
+  const NOTE_MAX = 300;
+
+  const core = getContext<CoreState>('core');
+  const actions = getContext<Actions>('actions');
+
+  const shown = $derived.by(() => {
+    const id = core.selectedRefs.at(-1)?.part ?? core.selection?.part;
+    return core.parts.find((p) => p.id === id) ?? null;
+  });
+
+  /** The part the form is open for, or `null`. */
+  let formFor = $state<string | null>(null);
+  let result = $state<'ok' | 'failed'>('ok');
+  let note = $state('');
+  let sending = $state(false);
+  /** The core's refusal of the last Record, until the form closes. */
+  let answer = $state<EditResult | null>(null);
+  let form = $state<HTMLElement>();
+
+  const open = $derived(formFor !== null && formFor === shown?.id);
+
+  async function start(part: string): Promise<void> {
+    if (shown?.id !== part) {
+      await core.selectTarget({ part: { part } }, false);
+    }
+    formFor = part;
+    result = 'ok';
+    note = '';
+    answer = null;
+    await tick();
+    form?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
+  }
+
+  function close(): void {
+    formFor = null;
+    answer = null;
+  }
+
+  async function record(): Promise<void> {
+    const part = formFor;
+    if (part === null || sending) return;
+    sending = true;
+    const text = note.trim();
+    const label = t(result === 'ok' ? 'prints.labelOk' : 'prints.labelFailed', { part });
+    const done = await core.edit('record_print', { part, result, ...(text ? { note: text } : {}) }, label);
+    sending = false;
+    if (done?.ok) {
+      close();
+    } else {
+      answer = done;
+    }
+  }
+
+  // Each part's "Mark as printed…" is an action, so the palette lists it
+  // (NF-20); the form's buttons are actions too.
+  $effect.pre(() => {
+    const ids = core.parts.map((part) => part.id);
+    const removes = [
+      ...ids.map((id) =>
+        actions.register({
+          id: `print.record.${id}`,
+          label: () => 'prints.mark',
+          title: () => 'prints.markOf',
+          params: () => ({ part: id }),
+          run: () => void start(id),
+        }),
+      ),
+      actions.register({
+        id: 'print.record.submit',
+        label: () => 'prints.record',
+        palette: false,
+        enabled: () => open && !sending,
+        run: () => void record(),
+      }),
+      actions.register({
+        id: 'print.record.cancel',
+        label: () => 'prints.cancel',
+        palette: false,
+        enabled: () => open,
+        run: close,
+      }),
+    ];
+    return () => removes.forEach((remove) => remove());
+  });
+
+  function made(print: PrintView): string {
+    return print.printed_with ? targetLine(print.printed_with, t) : t('target.unreadable', { name: print.target });
+  }
+
+  function onkeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      close();
+    }
+  }
+</script>
+
+{#if core.parts.length > 0}
+  <section class="prints" aria-labelledby="part-prints">
+    <h3 id="part-prints">{t('prints.title')}</h3>
+    {#if !shown}
+      <p class="empty">{t('prints.pickPart')}</p>
+    {:else}
+      {#if shown.prints.length === 0}
+        <p class="empty">{t('prints.none', { part: shown.id })}</p>
+      {:else}
+        <ul aria-label={t('prints.listOf', { part: shown.id })}>
+          {#each shown.prints as print (print.id)}
+            <li data-print={print.id} data-result={print.result} class:outdated={print.outdated}>
+              <p class="head">
+                <span class="dot" aria-hidden="true"></span>
+                <span class="result">{t(print.result === 'ok' ? 'prints.ok' : 'prints.failed')}</span>
+                <span class="when">{writtenAt(print.at)}</span>
+                {#if print.outdated}
+                  <span class="mark" title={t('prints.outdatedTitle')}>{t('prints.outdated')}</span>
+                {/if}
+              </p>
+              <p class="what">{t('prints.version', { version: print.version })} · {made(print)}</p>
+              {#if print.note}<p class="note">{print.note}</p>{/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if open}
+        <!-- Escape closes the form from any field inside it. -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <div class="form" role="group" aria-label={t('prints.formOf', { part: shown.id })} bind:this={form} {onkeydown}>
+          <fieldset>
+            <legend>{t('prints.result')}</legend>
+            <label><input type="radio" name="print-result" value="ok" bind:group={result} /> {t('prints.ok')}</label>
+            <label><input type="radio" name="print-result" value="failed" bind:group={result} /> {t('prints.failed')}</label>
+          </fieldset>
+          <label class="field" for="print-note">{t('prints.note')} <span class="optional">{t('form.optional')}</span></label>
+          <textarea id="print-note" rows="2" maxlength={NOTE_MAX} placeholder={t('prints.notePlaceholder')} bind:value={note}></textarea>
+          {#if answer}<EditResultLine result={answer} />{/if}
+          <div class="buttons">
+            <ActionButton id="print.record.cancel" variant="text" tone="secondary" />
+            <ActionButton id="print.record.submit" variant="text" tone="primary" />
+          </div>
+        </div>
+      {:else}
+        <div class="buttons start"><ActionButton id={`print.record.${shown.id}`} variant="text" tone="secondary" /></div>
+      {/if}
+    {/if}
+  </section>
+{/if}
+
+<style>
+  h3 {
+    margin: 0 0 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .empty {
+    color: var(--muted);
+    margin: 0 0 6px;
+    font-size: 12px;
+  }
+  ul {
+    list-style: none;
+    margin: 0 0 8px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ok);
+    flex: none;
+  }
+  [data-result='failed'] .dot {
+    background: var(--bad);
+  }
+  .outdated .dot {
+    background: var(--muted);
+  }
+  .result {
+    font-weight: 500;
+  }
+  .when,
+  .what {
+    color: var(--muted);
+  }
+  .mark {
+    padding: 0 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    background: var(--warn-soft);
+    color: var(--warn);
+  }
+  .note {
+    font-style: italic;
+  }
+  .form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 8px;
+    padding: 8px;
+    border: 1px solid var(--card-line);
+    border-radius: 8px;
+    background: var(--card);
+    font-size: 12px;
+  }
+  fieldset {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+  legend {
+    padding: 0;
+    margin-bottom: 4px;
+    color: var(--muted);
+  }
+  fieldset label {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  fieldset input {
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  .field {
+    color: var(--muted);
+  }
+  .optional {
+    font-size: 11px;
+  }
+  textarea {
+    width: 100%;
+    box-sizing: border-box;
+    font: inherit;
+    padding: 4px 6px;
+    border: 1px solid var(--input-border);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--text);
+    resize: vertical;
+  }
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+  }
+  .buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .buttons.start {
+    justify-content: flex-start;
+    margin-bottom: 8px;
+  }
+</style>

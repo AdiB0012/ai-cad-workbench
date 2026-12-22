@@ -60,6 +60,25 @@ export interface PartView {
   /** The part's short names for faces, such as `top`, and the face name each stands for. */
   aliases: Record<string, string>;
   features: FeatureView[];
+  /** The part's print records, newest first (F-903). */
+  prints: PrintView[];
+}
+
+/** A print of a part version that the user recorded (F-903). */
+export interface PrintView {
+  id: number;
+  /** The part version it was printed from, by its first 8 digits, as exported file names show it. */
+  version: string;
+  /** When the user recorded it, in UTC as the core stamped it. */
+  at: string;
+  result: 'ok' | 'failed';
+  note: string | null;
+  /** The target's name in `targets.lock` when it was recorded. */
+  target: string;
+  /** What it was printed with, or `null` when the record's values do not read as a target. */
+  printed_with: TargetView | null;
+  /** The part has changed since: its version now is another one (AD-14). */
+  outdated: boolean;
 }
 
 export interface ParameterView {

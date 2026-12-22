@@ -226,6 +226,7 @@ describe("the mocked core's checks", () => {
       made_for: id === 'loose' ? null : P1S,
       aliases: {},
       features: [],
+      prints: [],
     }));
     const boxes = new Map<string, MockBox>([['bracket', { feature: 'base', min: [-30, -20, 0], max: [30, 20, 4] }]]);
     const [bracket, lid, sketch, unaimed] = mockChecks([...MESHES, failed, empty, loose], parts, boxes, usableOf, new Map());

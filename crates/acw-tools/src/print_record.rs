@@ -1,5 +1,5 @@
 //! `record_print@1`: the user's word that a part was printed (F-903,
-//! F-900; Appendix A, 2.12).
+//! F-900; Appendix A, 2.15).
 //!
 //! The record holds the part's version as the model has it now, the
 //! target the part is made for with every value `targets.lock` pins, the
@@ -30,10 +30,11 @@ pub fn record_print(input: &RecordPrintInput, model: &ProjectState) -> Result<Ou
                 format!("there is no part {part:?}"),
             ));
         }
-        // Only a part that rebuilds has a version a print can match.
+        // A part whose features do not resolve has no version a print
+        // could match.
         Err(err) => {
             return Err(invalid(format!(
-                "the part does not rebuild, so it has no version to record: {err}"
+                "the part's features do not resolve, so it has no version to record: {err}"
             )));
         }
     };
