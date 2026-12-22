@@ -13,6 +13,8 @@
 //! - [`graph`]: a part's feature graph as the file holds it (Appendix B).
 //! - [`names`]: face names (Appendix B, section 5.1).
 //! - [`rebuild`]: the `rebuild_part` request, with every quantity resolved.
+//! - [`standard`]: standard parts, from a size's name to finished numbers
+//!   (F-401).
 //! - [`state`]: the project state in memory, and change sets with exact
 //!   inverses.
 //! - [`prints`]: print records, and whether a part is printed in its
@@ -27,6 +29,7 @@ pub mod names;
 pub mod params;
 pub mod prints;
 pub mod rebuild;
+pub mod standard;
 pub mod state;
 pub mod transaction;
 pub mod units;

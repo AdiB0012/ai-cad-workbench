@@ -26,12 +26,13 @@ use sha2::{Digest, Sha256};
 use crate::error::Error;
 use crate::graph::{
     AxisRef, BaseAxis, BasePlane, BasePlaneRef, Boolean, BooleanOperation, Chamfer, Count,
-    Direction, Entity, Expect, Extrude, FaceRef, Feature, Fillet, Hole, HoleAt, HoleKind, Loft,
-    MAIN_BODY, Mirror, NamedEdgeRef, Operation, PartGraph, Pattern, PlaneRef, Point, Revolve,
-    SCHEMA_VERSION, Shell, ShellDirection, Sketch, Sweep,
+    Direction, Entity, Expect, Extrude, FaceRef, Feature, Fillet, Hole, HoleAt, HoleKind,
+    HolePoint, Loft, MAIN_BODY, Mirror, NamedEdgeRef, Operation, PartGraph, Pattern, PlaneRef,
+    Point, Revolve, SCHEMA_VERSION, Shell, ShellDirection, Sketch, StandardAt, StandardPart, Sweep,
 };
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
+use crate::standard;
 use crate::state::ProjectState;
 use crate::units::Dimension;
 
@@ -92,6 +93,7 @@ pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
             Feature::Pattern(f) => r.pattern(f)?,
             Feature::Mirror(f) => r.mirror(f)?,
             Feature::Hole(f) => r.hole(f)?,
+            Feature::StandardPart(f) => r.standard_part(f)?,
         };
         let hash = hash(&resolved);
         if let Value::Object(map) = &mut resolved {
@@ -173,9 +175,99 @@ pub fn request_key(request: &Value) -> String {
 /// geometry is built from and nothing else: undoing back to an earlier
 /// state gives that state's version again, and renaming an alias or
 /// rewording an intent changes nothing (architecture, "Manufacturing,
-/// printer and part lifecycle").
+/// printer and part lifecycle"). Standard parts are not made with the part,
+/// so they do not count, in a pattern's or a mirror's list either: a screw
+/// placed for reference leaves a print current (F-401). One does count when
+/// a feature that counts names a face of it, such as a sketch on a
+/// bearing's top.
 pub fn version(request: &Value) -> String {
-    sha256_hex(request_key(request).as_bytes())
+    let mut made = request.clone();
+    if let Some(features) = made.get_mut("features").and_then(Value::as_array_mut) {
+        let mut unused = standard_features(features);
+        // A name points at an earlier feature, so what counts is known from
+        // the last feature to the first.
+        for feature in features.iter().rev() {
+            if !text(feature, "id").is_some_and(|id| unused.contains(id)) {
+                used_faces(feature, &mut unused);
+            }
+        }
+        features.retain(|feature| !text(feature, "id").is_some_and(|id| unused.contains(id)));
+        for feature in features {
+            leave_out(feature, &unused);
+        }
+    }
+    sha256_hex(request_key(&made).as_bytes())
+}
+
+/// The ids of the features that place standard parts and nothing else: the
+/// standard parts, and the patterns and mirrors of nothing but them. It
+/// reads the features of a graph as well as those of a request.
+pub fn standard_features(features: &[Value]) -> BTreeSet<String> {
+    let mut standard: BTreeSet<String> = BTreeSet::new();
+    for feature in features {
+        let only = match text(feature, "type") {
+            Some("standard_part") => true,
+            Some("pattern" | "mirror") => feature
+                .get("features")
+                .and_then(Value::as_array)
+                .is_some_and(|listed| {
+                    !listed.is_empty()
+                        && listed
+                            .iter()
+                            .all(|id| id.as_str().is_some_and(|id| standard.contains(id)))
+                }),
+            _ => false,
+        };
+        if only {
+            standard.extend(text(feature, "id").map(str::to_string));
+        }
+    }
+    standard
+}
+
+/// The text of `feature`'s field `name`.
+fn text<'v>(feature: &'v Value, name: &str) -> Option<&'v str> {
+    feature.get(name).and_then(Value::as_str)
+}
+
+/// Takes out of `unused` each feature that a face name in `value` goes
+/// through: the feature that made the face, and those that copied it.
+fn used_faces(value: &Value, unused: &mut BTreeSet<String>) {
+    fn through(name: &FaceName, unused: &mut BTreeSet<String>) {
+        unused.remove(&name.feature);
+        match &name.tail {
+            Tail::Copy(inner) | Tail::Role(Role::Inner(inner)) => through(inner, unused),
+            Tail::Role(_) => {}
+        }
+    }
+    match value {
+        Value::String(text) => {
+            if let Ok(name) = FaceName::parse(text) {
+                through(&name, unused);
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| used_faces(item, unused)),
+        Value::Object(fields) => fields.values().for_each(|field| used_faces(field, unused)),
+        _ => {}
+    }
+}
+
+/// Takes the features in `unused` off the list a pattern or a mirror
+/// copies, and hashes what is left, as if they had never been listed.
+fn leave_out(feature: &mut Value, unused: &BTreeSet<String>) {
+    let Some(listed) = feature.get_mut("features").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let before = listed.len();
+    listed.retain(|id| !id.as_str().is_some_and(|id| unused.contains(id)));
+    if listed.len() == before {
+        return;
+    }
+    if let Some(fields) = feature.as_object_mut() {
+        fields.remove("hash");
+    }
+    let digest = hash(feature);
+    feature["hash"] = json!(digest);
 }
 
 /// The version of part `id` in `state` (AD-14), with `values` from the
@@ -295,6 +387,10 @@ fn through(f: &Hole) -> bool {
     }
 }
 
+fn ids(points: &[HolePoint]) -> Vec<&str> {
+    points.iter().map(|p| p.id.as_str()).collect()
+}
+
 struct Resolver<'g> {
     graph: &'g PartGraph,
     values: &'g Evaluation,
@@ -309,6 +405,9 @@ struct Resolver<'g> {
     faces_on: BTreeMap<&'g str, &'g str>,
     /// Bodies a boolean used up, with that boolean's id (rule 4).
     used: BTreeMap<&'g str, &'g str>,
+    /// The features resolved so far that place standard parts and nothing
+    /// else ([`standard_features`]). They work on no body.
+    standard: BTreeSet<&'g str>,
 }
 
 impl<'g> Resolver<'g> {
@@ -327,6 +426,7 @@ impl<'g> Resolver<'g> {
             made: BTreeSet::new(),
             faces_on: BTreeMap::new(),
             used: BTreeMap::new(),
+            standard: BTreeSet::new(),
         };
         // Rule 1: ids are identifiers and unique.
         let mut bodies = BTreeSet::new();
@@ -499,6 +599,7 @@ impl<'g> Resolver<'g> {
             }
             Feature::Mirror(f) => return self.copy_faces(feature, &f.features, Some(1), name),
             Feature::Hole(f) => return self.hole_faces(f, name),
+            Feature::StandardPart(f) => return self.standard_faces(f, name),
         };
         let role = match (&name.key, &name.tail) {
             (None, Tail::Role(role)) => role,
@@ -644,6 +745,11 @@ impl<'g> Resolver<'g> {
         }
         self.makes(outer)
             .map_err(|m| format!("inner[{outer}]: {m}"))?;
+        if self.is_standard(outer) {
+            return Err(format!(
+                "inner[{outer}]: a shell hollows a body, not a standard part"
+            ));
+        }
         let text = outer.to_string();
         let opened = f.open.iter().any(|o| {
             self.graph
@@ -729,21 +835,64 @@ impl<'g> Resolver<'g> {
         }
     }
 
+    /// A standard part's names: `f[<point>].<role>`, with the roles its
+    /// kind and style have (Appendix B, 4.3).
+    fn standard_faces(&self, f: &StandardPart, name: &FaceName) -> Result<(), String> {
+        let (Some(Key::Id(point)), Tail::Role(role)) = (&name.key, &name.tail) else {
+            return Err(standard::names(f.kind, f.style));
+        };
+        let points = match &f.at {
+            StandardAt::Points(points) => Some(ids(points)),
+            StandardAt::Sketch(at) => self.sketch_points(&at.sketch),
+            StandardAt::Hole(at) => match self.index.get(at.hole.as_str()) {
+                Some(&(_, Feature::Hole(hole))) => self.hole_points(hole),
+                _ => None,
+            },
+        };
+        if let Some(points) = points
+            && !points.contains(&point.as_str())
+        {
+            return Err(format!("it has no point {point:?}"));
+        }
+        if standard::roles(f.kind, f.style).contains(role) {
+            Ok(())
+        } else {
+            Err(standard::names(f.kind, f.style))
+        }
+    }
+
+    /// Whether `name` is a face of a standard part, or of a copy of one.
+    /// Standard parts are references: they stand beside the bodies.
+    fn is_standard(&self, name: &FaceName) -> bool {
+        match &name.tail {
+            Tail::Copy(inner) => self.is_standard(inner),
+            Tail::Role(_) => matches!(
+                self.index.get(name.feature.as_str()),
+                Some((_, Feature::StandardPart(_)))
+            ),
+        }
+    }
+
     /// The ids of a hole's points, when the part itself lists them.
     fn hole_points(&self, f: &'g Hole) -> Option<Vec<&'g str>> {
         match &f.at {
-            HoleAt::Points(points) => Some(points.iter().map(|p| p.id.as_str()).collect()),
-            HoleAt::Sketch { sketch } => match self.index.get(sketch.as_str()) {
-                Some(&(_, Feature::Sketch(s))) => Some(
-                    s.entities
-                        .iter()
-                        .filter(|e| matches!(e, Entity::Point(_)))
-                        .map(Entity::id)
-                        .collect(),
-                ),
-                _ => None,
-            },
+            HoleAt::Points(points) => Some(ids(points)),
+            HoleAt::Sketch { sketch } => self.sketch_points(sketch),
             HoleAt::CrossPart(_) => None,
+        }
+    }
+
+    /// The ids of a sketch's point entities, when there is such a sketch.
+    fn sketch_points(&self, sketch: &str) -> Option<Vec<&'g str>> {
+        match self.index.get(sketch) {
+            Some(&(_, Feature::Sketch(s))) => Some(
+                s.entities
+                    .iter()
+                    .filter(|e| matches!(e, Entity::Point(_)))
+                    .map(Entity::id)
+                    .collect(),
+            ),
+            _ => None,
         }
     }
 
@@ -821,6 +970,22 @@ impl<'g> Resolver<'g> {
         Ok(text)
     }
 
+    /// Whether the face named `name` is a standard part's.
+    fn on_standard(&self, name: &Value) -> bool {
+        name.as_str()
+            .and_then(|name| FaceName::parse(name).ok())
+            .is_some_and(|name| self.is_standard(&name))
+    }
+
+    /// Refuses a body the part does not list.
+    fn listed(&self, id: &str, body: &str) -> Result<(), Error> {
+        if self.graph.bodies.iter().any(|b| b == body) {
+            Ok(())
+        } else {
+            Err(self.error(id, "body", format!("{body:?} is not in the part's bodies")))
+        }
+    }
+
     /// The body a feature works on: listed in `bodies`, and made earlier
     /// unless the feature makes it (rule 4).
     fn body(&mut self, id: &str, body: &'g str, makes: bool) -> Result<(), Error> {
@@ -863,21 +1028,21 @@ impl<'g> Resolver<'g> {
         let body = f.body.as_deref().unwrap_or(MAIN_BODY);
         let on = match &f.on {
             PlaneRef::Base(base) => {
-                if !self.graph.bodies.iter().any(|b| b == body) {
-                    return Err(self.error(
-                        id,
-                        "body",
-                        format!("{body:?} is not in the part's bodies"),
-                    ));
-                }
+                self.listed(id, body)?;
                 self.base_plane(id, "on", base)?
             }
             PlaneRef::Face(face) => {
                 // A sketch on a face reads that body's faces. The reference
                 // is checked first: it says more when its feature is gone.
                 let on = self.face(id, "on.face", face)?;
-                self.body(id, body, false)?;
-                self.lies_on(id, "body", &on["face"], body)?;
+                if self.on_standard(&on["face"]) {
+                    // A standard part belongs to no body, and only its
+                    // face's plane counts, as with a base plane.
+                    self.listed(id, body)?;
+                } else {
+                    self.body(id, body, false)?;
+                    self.lies_on(id, "body", &on["face"], body)?;
+                }
                 on
             }
         };
@@ -1093,7 +1258,7 @@ impl<'g> Resolver<'g> {
 
     fn pattern(&mut self, f: &'g Pattern) -> Result<Value, Error> {
         let id = f.id.as_str();
-        let body = self.worked_on(id, f.body.as_deref())?;
+        let body = self.copied_on(id, f.body.as_deref(), &f.features)?;
         self.copied(id, "a pattern", &f.features, body)?;
         let mut out = json!({ "id": id, "type": "pattern", "body": body, "features": f.features });
         match (&f.linear, &f.polar) {
@@ -1143,13 +1308,15 @@ impl<'g> Resolver<'g> {
 
     fn mirror(&mut self, f: &'g Mirror) -> Result<Value, Error> {
         let id = f.id.as_str();
-        let body = self.worked_on(id, f.body.as_deref())?;
+        let body = self.copied_on(id, f.body.as_deref(), &f.features)?;
         self.copied(id, "a mirror", &f.features, body)?;
         let plane = match &f.plane {
             PlaneRef::Base(base) => self.base_plane(id, "plane", base)?,
             PlaneRef::Face(face) => {
                 let on = self.face(id, "plane.face", face)?;
-                self.lies_on(id, "plane.face", &on["face"], body)?;
+                if !self.on_standard(&on["face"]) && !self.standard.contains(id) {
+                    self.lies_on(id, "plane.face", &on["face"], body)?;
+                }
                 on
             }
         };
@@ -1190,44 +1357,8 @@ impl<'g> Resolver<'g> {
             "diameter_mm": diameter, "through": through(f),
         });
         match &f.at {
-            HoleAt::Points(points) => {
-                if points.is_empty() {
-                    return Err(self.error(id, "at", "a hole needs one or more points"));
-                }
-                let mut ids = BTreeSet::new();
-                let mut out_points = Vec::new();
-                for (i, point) in points.iter().enumerate() {
-                    let field = format!("at[{i}]");
-                    if !is_identifier(&point.id) {
-                        return Err(self.error(
-                            id,
-                            &format!("{field}.id"),
-                            "a point id matches [a-z][a-z0-9_]*",
-                        ));
-                    }
-                    if !ids.insert(point.id.as_str()) {
-                        return Err(self.error(
-                            id,
-                            &format!("{field}.id"),
-                            format!("another point has id {:?}", point.id),
-                        ));
-                    }
-                    let at = self.point(id, &format!("{field}.at"), &point.at)?;
-                    out_points.push(json!({ "id": point.id, "at_mm": at }));
-                }
-                out["points"] = Value::Array(out_points);
-            }
-            HoleAt::Sketch { sketch } => {
-                let found = self.sketch_ref(id, "at.sketch", sketch)?;
-                if !found.entities.iter().any(|e| matches!(e, Entity::Point(_))) {
-                    return Err(self.error(
-                        id,
-                        "at.sketch",
-                        format!("sketch {sketch:?} has no points; its points place the holes"),
-                    ));
-                }
-                out["sketch"] = json!(sketch);
-            }
+            HoleAt::Points(points) => out["points"] = self.listed_points(id, "a hole", points)?,
+            HoleAt::Sketch { sketch } => out["sketch"] = self.point_sketch(id, sketch)?,
             HoleAt::CrossPart(_) => {
                 return Err(self.error(
                     id,
@@ -1240,6 +1371,115 @@ impl<'g> Resolver<'g> {
             out["depth_mm"] = json!(self.positive(id, "depth", depth)?);
         }
         self.faces_on.insert(id, body);
+        Ok(out)
+    }
+
+    /// The points a feature lists, each with an id of its own (rule 1).
+    fn listed_points(&self, id: &str, what: &str, points: &[HolePoint]) -> Result<Value, Error> {
+        if points.is_empty() {
+            return Err(self.error(id, "at", format!("{what} needs one or more points")));
+        }
+        let mut ids = BTreeSet::new();
+        let mut out = Vec::new();
+        for (i, point) in points.iter().enumerate() {
+            let field = format!("at[{i}]");
+            if !is_identifier(&point.id) {
+                return Err(self.error(
+                    id,
+                    &format!("{field}.id"),
+                    "a point id matches [a-z][a-z0-9_]*",
+                ));
+            }
+            if !ids.insert(point.id.as_str()) {
+                return Err(self.error(
+                    id,
+                    &format!("{field}.id"),
+                    format!("another point has id {:?}", point.id),
+                ));
+            }
+            let at = self.point(id, &format!("{field}.at"), &point.at)?;
+            out.push(json!({ "id": point.id, "at_mm": at }));
+        }
+        Ok(Value::Array(out))
+    }
+
+    /// An earlier sketch whose point entities place a feature (rule 3).
+    fn point_sketch(&self, id: &str, sketch: &str) -> Result<Value, Error> {
+        let found = self.sketch_ref(id, "at.sketch", sketch)?;
+        if found.entities.iter().any(|e| matches!(e, Entity::Point(_))) {
+            Ok(json!(sketch))
+        } else {
+            Err(self.error(
+                id,
+                "at.sketch",
+                format!("sketch {sketch:?} has no points; its points place the feature"),
+            ))
+        }
+    }
+
+    /// A standard part (F-401): the size's nominal numbers from the rules
+    /// engine's tables (AD-04), and where the parts stand. It works on no
+    /// body, so it may come before the first one.
+    fn standard_part(&mut self, f: &'g StandardPart) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        if f.body.is_some() {
+            return Err(self.error(
+                id,
+                "body",
+                "a standard part is a reference and belongs to no body; leave body out",
+            ));
+        }
+        self.standard.insert(id);
+        let on = match &f.on {
+            PlaneRef::Base(base) => self.base_plane(id, "on", base)?,
+            PlaneRef::Face(face) => self.face(id, "on.face", face)?,
+        };
+        let refused = |err: standard::Refused| self.error(id, err.field, err.message);
+        let size = standard::size(f.kind, f.style, &f.size).map_err(refused)?;
+        let length = match &f.length {
+            Some(source) => Some(self.positive(id, "length", source)?),
+            None => None,
+        };
+        let nominal = size.nominal(length).map_err(refused)?;
+        let offset = match &f.offset {
+            Some(source) => self.quantity(id, "offset", source, Dimension::LENGTH)?,
+            None => 0.0,
+        };
+        let mut out = json!({
+            "id": id, "type": "standard_part", "kind": standard::kind_name(f.kind), "on": on,
+            "offset_mm": offset, "reverse": f.reverse, "nominal": nominal,
+        });
+        if let Some(head) = size.head() {
+            out["style"] = json!(head);
+        }
+        match &f.at {
+            StandardAt::Points(points) => {
+                out["points"] = self.listed_points(id, "a standard part", points)?;
+            }
+            StandardAt::Sketch(at) => out["sketch"] = self.point_sketch(id, &at.sketch)?,
+            StandardAt::Hole(at) => match self.earlier(id, "at.hole", &at.hole)? {
+                Feature::Hole(hole) if hole.suppressed => {
+                    return Err(self.error(
+                        id,
+                        "at.hole",
+                        format!("hole {:?} is suppressed", at.hole),
+                    ));
+                }
+                Feature::Hole(_) => out["hole"] = json!(at.hole),
+                other => {
+                    return Err(self.error(
+                        id,
+                        "at.hole",
+                        format!(
+                            "{:?} is {}, not a hole; a pattern of holes is followed by a \
+                             pattern of the standard part",
+                            at.hole,
+                            kind(other)
+                        ),
+                    ));
+                }
+            },
+        }
         Ok(out)
     }
 
@@ -1275,19 +1515,24 @@ impl<'g> Resolver<'g> {
                     ),
                 });
             }
+            // References, which work on no body.
+            if self.standard.contains(target.as_str()) {
+                continue;
+            }
             let op = match feature {
                 Feature::Extrude(x) => Some(x.operation),
                 Feature::Revolve(x) => Some(x.operation),
                 Feature::Loft(x) => Some(x.operation),
                 Feature::Sweep(x) => Some(x.operation),
                 Feature::Hole(_) | Feature::Pattern(_) | Feature::Mirror(_) => None,
+                Feature::StandardPart(_) => None,
                 other => {
                     return Err(self.error(
                         id,
                         &field,
                         format!(
                             "{target:?} is {}; {what} copies extrudes, revolves, lofts, sweeps, \
-                             holes, patterns and mirrors",
+                             holes, standard parts, patterns and mirrors",
                             kind(other)
                         ),
                     ));
@@ -1381,6 +1626,24 @@ impl<'g> Resolver<'g> {
         Ok(body)
     }
 
+    /// The body whose features a pattern or a mirror copies. Copies of
+    /// standard parts stand beside the bodies as the parts do, so for them
+    /// alone no body need be there yet (Appendix B, 4.3).
+    fn copied_on(
+        &mut self,
+        id: &'g str,
+        body: Option<&'g str>,
+        features: &'g [String],
+    ) -> Result<&'g str, Error> {
+        if !features.is_empty() && features.iter().all(|f| self.standard.contains(f.as_str())) {
+            self.standard.insert(id);
+            if body.is_none() {
+                return Ok(MAIN_BODY);
+            }
+        }
+        self.worked_on(id, body)
+    }
+
     /// A fillet's or a chamfer's edge references, each with an id that is
     /// unique in the list and two different faces of `body` (rule 1).
     fn named_edges(
@@ -1435,6 +1698,16 @@ impl<'g> Resolver<'g> {
     /// Checks that the face named `name` lies on `body`, as far as the
     /// features resolved so far say: a feature works on one body's faces.
     fn lies_on(&self, id: &str, field: &str, name: &Value, body: &str) -> Result<(), Error> {
+        if self.on_standard(name) {
+            return Err(self.error(
+                id,
+                field,
+                format!(
+                    "face {name} is a standard part's, which is a reference beside the part's \
+                     bodies; name a face of body {body:?}"
+                ),
+            ));
+        }
         let name = name.as_str().unwrap_or_default();
         let owner = FaceName::parse(name)
             .ok()
@@ -1516,8 +1789,23 @@ impl<'g> Resolver<'g> {
                 json!({ "sketch_line": line.sketch_line, "reverse": line.reverse })
             }
             AxisRef::Edge(edge) => {
-                let first = self.face_name(id, &format!("{field}.edge[0]"), &edge.edge[0])?;
-                let second = self.face_name(id, &format!("{field}.edge[1]"), &edge.edge[1])?;
+                let mut pair = [""; 2];
+                for (side, name) in edge.edge.iter().enumerate() {
+                    let field = format!("{field}.edge[{side}]");
+                    pair[side] = self.face_name(id, &field, name)?;
+                    if self.on_standard(&json!(pair[side])) {
+                        return Err(self.error(
+                            id,
+                            &field,
+                            format!(
+                                "face {:?} is a standard part's; an axis along an edge takes \
+                                 an edge of a body",
+                                pair[side]
+                            ),
+                        ));
+                    }
+                }
+                let [first, second] = pair;
                 if first == second {
                     return Err(self.error(
                         id,
@@ -2455,6 +2743,256 @@ mod tests {
         assert!(msg.contains("has no points"), "{msg}");
     }
 
+    /// The drilled plate with a standard part, an M3 screw over the hole,
+    /// changed by `patch`; `more` comes after it.
+    fn fastened(patch: Value, more: &[Value]) -> Vec<Value> {
+        let mut base = json!({ "type": "standard_part", "id": "screws", "intent": "i-3",
+                               "on": { "face": "top" }, "at": { "hole": "h" },
+                               "kind": "screw", "size": "M3", "length": "10 mm" });
+        if let (Value::Object(b), Value::Object(patch)) = (&mut base, patch) {
+            for (key, value) in patch {
+                if value.is_null() {
+                    b.remove(&key);
+                } else {
+                    b.insert(key, value);
+                }
+            }
+        }
+        let mut features = drilled(json!({}), &[base]);
+        features.extend(more.iter().cloned());
+        features
+    }
+
+    #[test]
+    fn a_standard_part_resolves_its_size_to_finished_numbers() {
+        let out = resolved(fastened(json!({}), &[]));
+        let mut screw = out["features"][3].clone();
+        let hash = screw.as_object_mut().unwrap().remove("hash");
+        assert!(hash.is_some());
+        assert_eq!(
+            screw,
+            json!({
+                "id": "screws", "type": "standard_part", "kind": "screw", "style": "socket_head",
+                "on": { "face": "plate.end", "expect": "one" }, "hole": "h",
+                "offset_mm": 0.0, "reverse": false,
+                "nominal": { "d_mm": 3.0, "length_mm": 10.0, "head_d_mm": 5.5, "head_h_mm": 3.0,
+                             "hex_mm": 2.5, "hex_depth_mm": 1.3 },
+            })
+        );
+        // A bearing asked for by a shielded name is the open one, on a base
+        // plane, turned round and moved along the normal.
+        let out = resolved(fastened(
+            json!({ "kind": "bearing", "size": "608zz", "length": null, "on": { "plane": "XY" },
+                    "at": { "sketch": "s" }, "offset": "t - 5 mm", "reverse": true }),
+            &[],
+        ));
+        let bearing = &out["features"][3];
+        assert_eq!(bearing["on"], json!({ "plane": "XY", "offset_mm": 0.0 }));
+        assert_eq!(bearing["sketch"], json!("s"));
+        assert_eq!(bearing["offset_mm"], json!(-2.0));
+        assert_eq!(bearing["reverse"], json!(true));
+        assert_eq!(bearing["nominal"]["outer_d_mm"], json!(22.0));
+        assert!(bearing.get("style").is_none());
+        // The same solid under two names has one hash: the size's name is
+        // no input of the rebuild.
+        let named = |size: &str| {
+            let out = resolved(fastened(
+                json!({ "kind": "bearing", "size": size, "length": null }),
+                &[],
+            ));
+            out["features"][3]["hash"].clone()
+        };
+        assert_eq!(named("608"), named("608-2RS"));
+        assert_ne!(named("608"), named("625"));
+    }
+
+    #[test]
+    fn a_standard_part_names_its_faces_by_point_and_role() {
+        let request_with =
+            |patch: Value, target: &str| request(&aliased(fastened(patch, &[]), target), &ok());
+        let insert = json!({ "kind": "heat_insert", "length": null });
+        for role in ["top", "socket", "head", "under", "shank", "bottom"] {
+            request_with(json!({}), &format!("screws[a].{role}")).unwrap();
+        }
+        request_with(insert.clone(), "screws[a].bore").unwrap();
+        request_with(json!({ "at": { "sketch": "s" } }), "screws[mid].head").unwrap();
+        for (patch, target, says) in [
+            (json!({}), "screws[b].head", "it has no point \"b\""),
+            (json!({}), "screws.head", "a screw makes [<point id>] .top"),
+            (json!({}), "screws[a].bore", "a screw makes"),
+            (json!({}), "screws[a].wall", "a screw makes"),
+            (
+                json!({ "style": "countersunk" }),
+                "screws[a].under",
+                "a screw makes",
+            ),
+            (insert, "screws[a].shank", "a heat insert makes"),
+        ] {
+            let (_, field, msg) = feature_error(request_with(patch, target).unwrap_err());
+            assert_eq!(field, "aliases.probe");
+            assert!(msg.contains(says), "{target}: {msg}");
+        }
+    }
+
+    #[test]
+    fn standard_part_inputs_that_cannot_be_rebuilt_name_the_field() {
+        for (patch, field, says) in [
+            (json!({ "size": "M7" }), "size", "the sizes are M2"),
+            (json!({ "length": "11 mm" }), "length", "the lengths are"),
+            (
+                json!({ "length": null }),
+                "length",
+                "a screw needs a length",
+            ),
+            (json!({ "length": "0 mm" }), "length", "above zero"),
+            (json!({ "style": "thin" }), "style", "a screw has the style"),
+            (json!({ "kind": "nut" }), "length", "leave length out"),
+            (json!({ "offset": "1 deg" }), "offset", ""),
+            (json!({ "body": "main" }), "body", "belongs to no body"),
+            (
+                json!({ "at": [] }),
+                "at",
+                "a standard part needs one or more",
+            ),
+            (
+                json!({ "at": { "sketch": "h" } }),
+                "at.sketch",
+                "not a sketch",
+            ),
+            (
+                json!({ "at": { "hole": "plate" } }),
+                "at.hole",
+                "not a hole",
+            ),
+            (
+                json!({ "at": { "hole": "later" } }),
+                "at.hole",
+                "no feature",
+            ),
+        ] {
+            let (feature, got, msg) = fails_at(fastened(patch.clone(), &[]));
+            assert_eq!(
+                (feature.as_str(), got.as_str()),
+                ("screws", field),
+                "{patch}: {msg}"
+            );
+            assert!(msg.contains(says), "{patch}: {msg}");
+        }
+        let mut features = fastened(json!({}), &[]);
+        features[2]["suppressed"] = json!(true);
+        let (_, field, msg) = fails_at(features);
+        assert_eq!(field, "at.hole");
+        assert!(msg.contains("is suppressed"), "{msg}");
+    }
+
+    #[test]
+    fn a_standard_part_comes_before_the_first_body_and_places_what_follows() {
+        // A bearing first, then a housing sketched on its top.
+        let bearing = json!({ "type": "standard_part", "id": "wheel", "intent": "i-1",
+                              "on": { "plane": "XY" }, "at": [{ "id": "b", "at": ["0 mm", "0 mm"] }],
+                              "kind": "bearing", "size": "608" });
+        let sketch = json!({ "type": "sketch", "id": "ring", "intent": "i-2",
+                             "on": { "face": "wheel[b].top" },
+                             "entities": [{ "id": "c",
+                                            "circle": { "centre": ["0 mm", "0 mm"], "d": "26 mm" } }] });
+        let lip = json!({ "type": "extrude", "id": "lip", "intent": "i-2", "profile": "ring",
+                          "distance": "2 mm", "operation": "new" });
+        // The fixture's alias names the plate, which is not here.
+        let resolved = |features: Vec<Value>| {
+            let mut g = graph(Value::Array(features));
+            g.aliases.clear();
+            request(&g, &ok()).unwrap()
+        };
+        let out = resolved(vec![bearing.clone(), sketch, lip]);
+        assert_eq!(out["features"][1]["on"]["face"], json!("wheel[b].top"));
+        assert_eq!(out["features"][1]["body"], json!("main"));
+        // A part may hold nothing else.
+        assert_eq!(resolved(vec![bearing])["features"][0]["kind"], "bearing");
+    }
+
+    #[test]
+    fn no_body_feature_works_on_a_standard_parts_faces() {
+        let on_body = |feature: Value| fails_at(fastened(json!({}), &[feature]));
+        for (feature, field) in [
+            (
+                json!({ "type": "hole", "id": "x", "intent": "i-4", "kind": "plain",
+                        "diameter": "1 mm", "on": { "face": "screws[a].top" },
+                        "at": [{ "id": "p", "at": ["0 mm", "0 mm"] }] }),
+                "on.face",
+            ),
+            (
+                json!({ "type": "shell", "id": "x", "intent": "i-4", "thickness": "1 mm",
+                        "open": [{ "face": "screws[a].top" }] }),
+                "open[0]",
+            ),
+            (
+                json!({ "type": "fillet", "id": "x", "intent": "i-4", "radius": "1 mm",
+                        "edges": [{ "id": "e", "edge": ["screws[a].top", "screws[a].head"] }] }),
+                "edges[0].edge[0]",
+            ),
+            (
+                json!({ "type": "pattern", "id": "x", "intent": "i-4", "features": ["h"],
+                        "polar": { "axis": { "edge": ["plate.end", "screws[a].shank"] },
+                                   "count": 2 } }),
+                "polar.axis.edge[1]",
+            ),
+        ] {
+            let (id, got, msg) = on_body(feature.clone());
+            assert_eq!((id.as_str(), got.as_str()), ("x", field), "{msg}");
+            assert!(msg.contains("a standard part's"), "{msg}");
+        }
+        // A shell has no inner face of one.
+        let shell = json!({ "type": "shell", "id": "x", "intent": "i-4", "thickness": "1 mm",
+                            "open": [{ "face": "plate.end" }] });
+        let g = aliased(fastened(json!({}), &[shell]), "x.inner[screws[a].top]");
+        let (_, _, msg) = feature_error(request(&g, &ok()).unwrap_err());
+        assert!(msg.contains("not a standard part"), "{msg}");
+    }
+
+    #[test]
+    fn a_pattern_and_a_mirror_copy_standard_parts() {
+        let row = json!({ "type": "pattern", "id": "row", "intent": "i-4",
+                          "features": ["h", "screws"],
+                          "linear": { "direction": { "axis": "X" }, "count": 2,
+                                      "spacing": "10 mm" } });
+        let mirror = json!({ "type": "mirror", "id": "twin", "intent": "i-5",
+                             "features": ["screws"], "plane": { "face": "row[1]/screws[a].top" } });
+        let features = fastened(json!({}), &[row, mirror]);
+        let out = request(&aliased(features.clone(), "row[1]/screws[a].shank"), &ok()).unwrap();
+        assert_eq!(out["features"][4]["features"], json!(["h", "screws"]));
+        assert_eq!(out["features"][5]["plane"]["face"], "row[1]/screws[a].top");
+        let (_, _, msg) =
+            feature_error(request(&aliased(features, "row[1]/screws[a].bore"), &ok()).unwrap_err());
+        assert!(msg.contains("a screw makes"), "{msg}");
+    }
+
+    #[test]
+    fn standard_parts_are_copied_without_a_body() {
+        // A bearing in an empty part, a row of it, and that row mirrored
+        // across the bearing's own top.
+        let bearing = json!({ "type": "standard_part", "id": "wheel", "intent": "i-1",
+                              "on": { "plane": "XY" }, "at": [{ "id": "b", "at": ["0 mm", "0 mm"] }],
+                              "kind": "bearing", "size": "608" });
+        let row = json!({ "type": "pattern", "id": "row", "intent": "i-2", "features": ["wheel"],
+                          "linear": { "direction": { "axis": "X" }, "count": 2,
+                                      "spacing": "30 mm" } });
+        let twin = json!({ "type": "mirror", "id": "twin", "intent": "i-3", "features": ["row"],
+                           "plane": { "face": "wheel[b].top" } });
+        let resolve = |features: Vec<Value>| {
+            let mut g = graph(Value::Array(features));
+            g.aliases.clear();
+            g.bodies.clear();
+            request(&g, &ok())
+        };
+        let out = resolve(vec![bearing.clone(), row.clone(), twin]).unwrap();
+        assert_eq!(out["features"][2]["features"], json!(["row"]));
+        // A body the pattern names must still be there.
+        let mut on_body = row;
+        on_body["body"] = json!("main");
+        let (_, field, _) = feature_error(resolve(vec![bearing, on_body]).unwrap_err());
+        assert_eq!(field, "body");
+    }
+
     fn cutter() -> Vec<Value> {
         let mut features = plate();
         features.push(json!({ "type": "extrude", "id": "cutter", "intent": "i-1",
@@ -2942,6 +3480,52 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(version(&aliased), first);
+    }
+
+    #[test]
+    fn a_standard_part_counts_in_the_version_only_when_a_feature_uses_it() {
+        let of = |features: Vec<Value>| version(&resolved(features));
+        let bare = of(drilled(json!({}), &[]));
+        // A screw for reference, and a row of them, change nothing made.
+        assert_eq!(of(fastened(json!({}), &[])), bare);
+        let row = |listed: Value| {
+            json!({ "type": "pattern", "id": "row", "intent": "i-4", "features": listed,
+                    "linear": { "direction": { "axis": "X" }, "count": 2, "spacing": "10 mm" } })
+        };
+        let screws = || row(json!(["screws"]));
+        assert_eq!(of(fastened(json!({}), &[screws()])), bare);
+        // The result of a rebuild still holds the screw, so its key differs.
+        assert_ne!(
+            request_key(&resolved(fastened(json!({}), &[]))),
+            request_key(&resolved(drilled(json!({}), &[])))
+        );
+        // A row of the hole does, and is the same with its screw in the
+        // row, whatever the screw's length.
+        let holes = of(drilled(json!({}), &[row(json!(["h"]))]));
+        assert_ne!(holes, bare);
+        for length in ["10 mm", "12 mm"] {
+            let both = row(json!(["h", "screws"]));
+            assert_eq!(of(fastened(json!({ "length": length }), &[both])), holes);
+        }
+        // A word that is no face name, here a point's id, uses nothing.
+        assert_eq!(of(fastened(json!({ "id": "a" }), &[])), bare);
+        // A sketch on the screw's head moves with the screw, and so does
+        // one on a copy's.
+        for (more, face) in [
+            (None, "screws[a].top"),
+            (Some(screws()), "row[1]/screws[a].top"),
+            (Some(row(json!(["h", "screws"]))), "row[1]/screws[a].top"),
+        ] {
+            let on_head = |length: &str| {
+                let sketch = json!({ "type": "sketch", "id": "cap", "intent": "i-5",
+                    "on": { "face": face },
+                    "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "4 mm" } }] });
+                let more: Vec<Value> = more.iter().cloned().chain([sketch]).collect();
+                of(fastened(json!({ "length": length }), &more))
+            };
+            assert_ne!(on_head("10 mm"), bare);
+            assert_ne!(on_head("10 mm"), on_head("12 mm"));
+        }
     }
 
     #[test]

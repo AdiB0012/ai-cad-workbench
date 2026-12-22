@@ -84,10 +84,11 @@ export function holds(schema: Schema, value: unknown): boolean {
   return true;
 }
 
-/** What a tool's schema asks of its fields: which it needs, and which it does not take. */
+/** What a tool's schema asks of its fields: which it needs, which it does not take, and the words a rule leaves a field. */
 export interface Rules {
   required: string[];
   refused: string[];
+  words: Record<string, string[]>;
 }
 
 function named(value: unknown): string[] {
@@ -98,11 +99,13 @@ function named(value: unknown): string[] {
  * What `schema` asks of its fields while the input is `input`: its own
  * `required`, and what the `if`, `then` and `else` rules beside it add for
  * this input. A hole of kind `plain` needs a diameter and takes no size, for
- * example, and every other kind the other way round.
+ * example, and every other kind the other way round. A screw takes the styles
+ * of its head, and a nut others.
  */
 export function rulesOf(schema: Schema, input: Record<string, unknown>): Rules {
   const required = new Set(named(schema.required));
   const refused = new Set<string>();
+  const words: Record<string, string[]> = {};
   for (const rule of [schema, ...schemas(schema.allOf)]) {
     if (!isObject(rule.if)) continue;
     const branch = holds(rule.if, input) ? rule.then : rule.else;
@@ -111,8 +114,12 @@ export function rulesOf(schema: Schema, input: Record<string, unknown>): Rules {
     const not = isObject(branch.not) ? named(branch.not.required) : [];
     // "Not these together" refuses a field only where it names one.
     if (not.length === 1) refused.add(not[0]!);
+    for (const [field, own] of Object.entries(propertiesOf(branch))) {
+      const left = isObject(own) ? wordsOf(own) : null;
+      if (left) words[field] = left.filter((word) => words[field]?.includes(word) ?? true);
+    }
   }
-  return { required: [...required], refused: [...refused] };
+  return { required: [...required], refused: [...refused], words };
 }
 
 /** The fields the schema's rules ask about: their value decides which others the tool takes. */

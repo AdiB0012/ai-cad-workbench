@@ -1,0 +1,8 @@
+{"at":"2026-12-22T00:00:00Z","author":"user","feature":"plate","id":"a1","part":"axle_plate","schema_version":1,"text":"A square plate that carries the axle"}
+{"at":"2026-12-22T00:00:00Z","author":"user","feature":"bearing","id":"a2","part":"axle_plate","schema_version":1,"text":"The axle runs in a 608 bearing, which stands in its seat"}
+{"at":"2026-12-22T00:00:00Z","author":"user","feature":"screw","id":"a3","part":"axle_plate","schema_version":1,"text":"Four M3 screws hold the plate, each with a nut below"}
+{"at":"2026-12-22T00:00:00Z","author":"user","feature":"inserts","id":"a4","part":"axle_plate","schema_version":1,"text":"Two threaded inserts take the cover"}
+{"at":"2026-12-22T00:00:00Z","author":"user","feature":"cover","id":"c1","part":"cover","schema_version":1,"text":"A thin cover"}
+{"at":"2026-12-22T00:00:00Z","author":"user","feature":"flush","id":"c2","part":"cover","schema_version":1,"text":"Countersunk screws, so nothing stands proud there"}
+{"at":"2026-12-22T00:00:00Z","author":"user","feature":"buttons","id":"c3","part":"cover","schema_version":1,"text":"Button heads with thin nuts below"}
+{"at":"2026-12-22T00:00:00Z","author":"user","feature":"small","id":"c4","part":"cover","schema_version":1,"text":"A small bearing to measure against"}
