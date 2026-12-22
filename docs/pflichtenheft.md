@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.13, draft |
+| Document | Pflichtenheft, version 0.14, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.14
+
+Version 0.14 records the owner's decision on the slicer handoff (ACW-58): the file stays a standard 3MF.
+
+| Area | Change |
+| --- | --- |
+| Manufacturing intelligence | F-509: the 3MF places the part on its target's plate and records the target and the suggested settings. The user picks the printer, filament and print settings in the slicer, as the app shows them, since slicers apply those only from their own project files. A Bambu Studio project file was the other choice; it could break when Bambu Lab changes the format. |
 
 ### Changes in version 0.13
 
@@ -402,7 +410,7 @@ Until the printer is calibrated, these numbers come from the default fit table (
 | F-506 | Orientation scoring per part: support volume, layer direction against the main load, surface quality, bed contact. | Should | R2 |
 | F-507 | Smart joints for split parts: dovetails, pins, screw flanges or glue laps, placed away from loads and visible faces. The split itself follows the target printer (F-803, F-804). Each joint is an interface (F-118). | Must | R2 |
 | F-508 | Multi-material: a material per part, such as TPU tyres and a PETG chassis, written into the 3MF. | Should | R2 |
-| F-509 | Slicer handoff: a 3MF with plates, orientation, material and suggested settings that opens in OrcaSlicer or PrusaSlicer. | Must | R1 |
+| F-509 | Slicer handoff: a standard 3MF with the part placed and oriented on its target's plate that opens in OrcaSlicer, PrusaSlicer and Bambu Studio. It records the target's printer and material and the suggested settings, and the app shows them. The user picks the printer, filament and print settings in the slicer, since slicers apply those only from their own project files (owner decision, ACW-58). | Must | R1 |
 | F-510 | Slicer metrics through the command line: print time, filament grams, support volume, cost. | Should | R2 |
 | F-511 | Plate packing: arrange parts on build plates. | Could | R3 |
 | F-512 | Other processes: resin printing (drain holes, hollowing) and laser-cut DXF for flat parts. | Could | R4 |

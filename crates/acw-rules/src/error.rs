@@ -41,6 +41,8 @@ pub enum Error {
     /// A joint's or a snap fit's layout cannot be built: the message says
     /// why.
     Joint { message: String },
+    /// A part's mass properties cannot be estimated from these values.
+    Mass { message: String },
 }
 
 impl fmt::Display for Error {
@@ -76,6 +78,7 @@ impl fmt::Display for Error {
                     "{what} grows by a fit table's clearance, and there is no table"
                 )
             }
+            Self::Mass { message } => write!(f, "mass properties: {message}"),
         }
     }
 }

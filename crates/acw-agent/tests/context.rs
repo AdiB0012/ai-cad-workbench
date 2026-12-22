@@ -5,8 +5,8 @@
 
 use acw_agent::context::{self, Window};
 use acw_agent::{
-    AgentError, Cause, Confirm, Conversation, Depth, Finished, Limit, Outcome, PlanInput, State,
-    Summary, Verdict,
+    AgentError, Answered, Cause, Confirm, Conversation, Depth, Finished, Limit, Outcome, PlanInput,
+    State, Summary, Verdict,
 };
 use acw_agent::{Host, Limits};
 use acw_gateway::{Abilities, ChatRequest, Message, Opaque, Part, Reply, Stop, ToolCall, Usage};
@@ -19,13 +19,13 @@ struct Answering {
 }
 
 impl Host for Answering {
-    fn run(&mut self, _: &Context, _: &ToolCall, _: bool) -> Option<Value> {
-        Some(json!({
+    fn run(&mut self, _: &Context, _: &ToolCall, _: bool) -> Option<Answered> {
+        Some(Answered::plain(json!({
             "ok": true,
             "measure": { "data": "x".repeat(self.size) },
             "warnings": [],
             "affected": []
-        }))
+        })))
     }
     fn verify(&mut self, _: &PlanInput, _: Depth, _: Option<&[String]>) -> Verdict {
         Verdict { checks: Vec::new() }

@@ -56,7 +56,7 @@ impl Choice {
 }
 
 impl TargetView {
-    fn of(target: &Target) -> Self {
+    pub(crate) fn of(target: &Target) -> Self {
         let plate = target.printer.plate(&target.plate);
         Self {
             printer: Choice::new(&target.printer.id, &target.printer.name),

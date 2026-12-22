@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.19, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.21, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,15 +17,33 @@ Dec 22, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.19
+### Changes in version 0.21
 
-Version 0.19 gives `add_snap_fit` a full definition, now that it runs (ACW-56, F-503, F-501).
+Version 0.21 gives `add_snap_fit` a full definition, now that it runs (ACW-56, F-503, F-501).
 
 | Area | Change |
 | --- | --- |
-| 2.16 Snap fits | New: a hook's thickness from its material's strain limit, a catch's size from the fit table, what each end needs first, what the measurements give, and the faces. |
-| 3. Catalogue | `add_snap_fit` has a full definition: 34 in all. |
+| 2.18 Snap fits | New: a hook's thickness from its material's strain limit, a catch's size from the fit table, what each end needs first, what the measurements give, and the faces. |
+| 3. Catalogue | `add_snap_fit` has a full definition: 35 in all. |
 | 4. Open points | Point 2: snap fits are defined too, with the numbers they take. |
+
+### Changes in version 0.20
+
+Version 0.20 says what `mass_properties` does beyond its schema, now that it runs, and adds to its answer (ACW-51, F-600, F-502).
+
+| Area | Change |
+| --- | --- |
+| 2.17 Mass properties | New: what the estimate assumes, where the density and the print settings come from, what standard parts weigh, and which errors the tool gives. |
+| `mass_properties@1` | The summary says the mass is an estimate. The answer gives the walls, the line width and the infill it assumed, and `material_source` names the material by its id. |
+
+### Changes in version 0.19
+
+Version 0.19 defines `record_print` in full (ACW-65, F-903).
+
+| Area | Change |
+| --- | --- |
+| 2.16 Recording a print | New: what a print record holds, which version and target it takes, when a record is outdated, and why the right-click menu does not offer the tool. |
+| 3. Catalogue | `record_print` is full: 34 full definitions. |
 
 ### Changes in version 0.18
 
@@ -385,7 +403,28 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **A default fit table** gives a female end the `FIT_UNCALIBRATED` warning, as a hole by kind gets it (2.13), and so do `set_feature` on one and a pattern or a mirror that copies one.
 - **Faces.** A pin names `<id>[<point>].outer` and `.top`, its hole `.wall` and `.floor`, and an alignment pin both ends' `.chamfer`. A dovetail names `<id>.side[left]` and `.side[right]`, its flanks on each hand walking from `from_mm` to `to_mm`; `.top` of a tail and `.floor` of a slot; and `.start` and `.end` at its ends. A slot that runs out of the part at an end has no face there (Appendix B, 4.3).
 
-### 2.16 Snap fits
+### 2.16 Recording a print
+
+`record_print` is the user's word that a part was printed (F-903). It is `never_ai`: no model sees it or calls it, and the right-click menu does not offer it either, since that menu offers only tools a model may call (F-120, AC-23). The window asks for it from the Prints section of the project panel.
+
+- **What a record holds.** The part, its version, the target it is made for, the result, the user's note, and when it was recorded. The version is the whole geometry hash (AD-14); the answer carries its first 8 digits, as an export's file name does (2.10). The target is held by name and with every value `targets.lock` pins, since a target nothing is made for any more leaves that file (AD-13).
+- **Which version.** The part as the committed model has it when the user records the print. It must rebuild with a body. A part whose features do not resolve has no version. One the kernel cannot make, or one with no body yet, is not what was printed. Each is `INVALID_INPUT` and names why. The core asks the rebuild gate, which answers from the result it keeps where it has one.
+- **A target is needed.** A part made for no target, or for one that breaks a rule, is `INVALID_INPUT`: set the target first (2.9).
+- **The result** is `ok` or `failed`. A failed print stays as history, but the part does not count as printed (F-900).
+- **One record per call.** Each record takes the next whole number from 1 as its id in `prints.jsonl`. Two prints of one version are two records. Recording is one undo step, like any change.
+- **Outdated is derived.** A record is outdated while its part has another version or is gone. Nothing marks it: undoing back to the printed geometry makes it current again (AD-14).
+
+### 2.17 Mass properties
+
+`mass_properties` gives a part's volume, and an estimate of its mass, centre of mass and inertia as printed for the target it is made for (F-600). The numbers come from the kernel, the target and the rules engine, never from the model (AD-04).
+
+- **The estimate.** The mass is an estimate of the printed part, not a solid one. How it is made, from the kernel's measurements of the part's bodies, the pinned material's density and the walls and infill, is in the architecture, "Rules engine", "Mass properties". Standard parts weigh nothing (2.11); a part of standard parts only has no body yet.
+- **What it assumed.** The answer names the material and `material_source`: `default:<id>` for a published density, such as `default:petg`, and `edited:<id>` for one the user entered. It gives `wall_count`, `line_width_mm` and `infill_pct`: the print settings of the target's printer for its nozzle, with the profile's sparse infill unless `infill_pct` gives one. A printer whose profile holds no print settings, such as an imported one, takes those of the built-in printer it builds its fits with, for the same nozzle.
+- **The volume** is the bodies' volume as modeled, solid, not the plastic printed.
+- **Inertia** is about the centre of mass, along the model's axes, in g·mm²: Ixx, Iyy, Izz, then Ixy, Ixz, Iyz with the tensor's sign, Ixy = −∫xy dm.
+- **Errors.** A part that does not exist, has no body, is made for no target, has a target that cannot be read, or does not rebuild is `INVALID_INPUT`; the message says which, and names `set_target` where a target is missing. A worker that crashed or ran out of time is `WORKER_CRASHED` or `LIMIT_EXCEEDED`, and the next call tries again.
+
+### 2.18 Snap fits
 
 `add_snap_fit` builds the two ends of a cantilever snap fit (F-503). Each end is a call of its own, usually on another part: the hooks, arms standing out of a face with a barb at the tip, and the catches the barbs spring into, cut into the face the arms slide along. The graph keeps the layout, the use and the fit class, never an arm's thickness or a catch's size (AD-04).
 
@@ -398,7 +437,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 ## 3. Catalogue
 
-"Full" marks the 34 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, pins, dovetails and snap fits, checks, standard parts, export and the file for the slicer. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 35 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, pins, dovetails and snap fits, checks, standard parts, export and the file for the slicer. `record_print` joins them because the window calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -412,7 +451,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `mass_properties@1` | yes | read | safe | Volume, mass for the part's material and infill, centre of mass and inertia (F-600). Density comes from the material in targets.lock. | F-600, F-502 |
+| `mass_properties@1` | yes | read | safe | Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600). Density comes from the material in targets.lock. | F-600, F-502 |
 
 ### 3.3 Modeling
 
@@ -471,14 +510,14 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | `submit_plan@1` | yes | read | safe | Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). Assertions may name parts, features and faces the plan's steps will make: they resolve in Verify, after the build. The turn waits for the user's approval. | F-204 |
 | `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100 |
 | `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes. | F-800, F-805 |
-| `record_print@1` |  | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
+| `record_print@1` | yes | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
 | `report_fit@1` |  | propose | never_ai | The user reports for each hole, seat or joint: fits, too tight or too loose. | F-904 |
 | `delete_part@1` | yes | propose | confirm | Remove a part file. | F-209 |
 
 ## 4. Open points for the owner
 
 1. **Spike inputs.** ACW-14 and ACW-15 will show which tools are missing and which are used most. A later version revisits the catalogue and its full definitions.
-2. **Pins, snap fits, dovetails and alignment pins** (F-503). They are defined now, from published design rules, together with their feature types in Appendix B (ACW-56). This was an agent decision, not the owner's, made on 2026-12-22 so the work need not wait for the first prints. The ACW-15 prints can still change them, and the owner can reverse the decision. All four have full definitions (2.15, 2.16). Their numbers are agent choices from published practice: a female end grows by the fit on every side and at its floor, a dovetail's flanks stand at 60 degrees and its width is 4 times its depth, as the cut tools of PrusaSlicer and Bambu Studio start them, and an alignment pin follows ISO 8734. A snap fit's arm follows Bayer's snap-fit design guide: its strain limit is the material's tensile strength over its modulus, 60 % of it for repeated use, with a 30 degree lead; its root fillet is half its thickness, as Protolabs Network's guide for printed snap fits gives.
+2. **Pins, snap fits, dovetails and alignment pins** (F-503). They are defined now, from published design rules, together with their feature types in Appendix B (ACW-56). This was an agent decision, not the owner's, made on 2026-12-22 so the work need not wait for the first prints. The ACW-15 prints can still change them, and the owner can reverse the decision. All four have full definitions (2.15, 2.18). Their numbers are agent choices from published practice: a female end grows by the fit on every side and at its floor, a dovetail's flanks stand at 60 degrees and its width is 4 times its depth, as the cut tools of PrusaSlicer and Bambu Studio start them, and an alignment pin follows ISO 8734. A snap fit's arm follows Bayer's snap-fit design guide: its strain limit is the material's tensile strength over its modulus, 60 % of it for repeated use, with a 30 degree lead; its root fillet is half its thickness, as Protolabs Network's guide for printed snap fits gives.
 3. **Clarify and plan as tools.** This draft makes `ask_questions` and `submit_plan` tool calls, so every model reports them the same way, and Verify reads the plan's assertions as data. The assertion kinds follow the architecture's open question: size, hole, clearance, passed checks, fit in the build volume. The R1 evaluation tasks will show which are missing.
 4. **Export file names.** A name with the version hash never overwrites another version (F-209), but it is not easy to read. A readable name would need a confirmation before it overwrites.
 5. **Standard parts in R1** (F-401). They are references inside a part (section 2.11; Appendix B, 4.3), so a hole or a seat can be checked in R1. An agent chose this for ACW-50, and the owner has not confirmed it. The other choice is to let them wait for assemblies in R2. Assemblies can still place them as parts of their own.

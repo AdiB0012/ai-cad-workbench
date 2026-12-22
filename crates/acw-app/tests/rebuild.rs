@@ -14,6 +14,9 @@
 
 // Tests may unwrap (.claude/rules/rust.md).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// The test prints what it measured to its own output; the app's lines
+// pass the redaction filter (NF-13, crates/acw-app/clippy.toml).
+#![allow(clippy::disallowed_macros)]
 
 mod common;
 
@@ -197,6 +200,80 @@ fn a_hand_edit_of_a_feature_is_measured_on_the_worker_s_rebuild() {
     assert_eq!(edited.measure["faces_made"], json!([]));
     let graph = path.transactions().state().part("grooved").unwrap();
     assert_eq!(graph["features"][3]["distance"], "3 mm");
+}
+
+/// A golden project made for PETG on a P1S, as `set_target` pins it.
+fn made_for_petg(name: &str, scratch: &Path) -> (CommandPath, f64) {
+    let catalog = acw_print::Catalog::builtin().unwrap();
+    let mut selection = catalog.default_selection("bambu-lab-p1s").unwrap();
+    selection.material = "petg".into();
+    let target = catalog.resolve(&selection).unwrap();
+    let density = target.material.density.g_per_cm3;
+    let change = acw_core::ChangeSet::default()
+        .set_target(&target.name(), serde_json::to_value(&target).unwrap())
+        .set_default_target(Some(&target.name()));
+    (common::open_with(name, scratch, &change), density)
+}
+
+fn weigh(path: &mut CommandPath, input: Value) -> Envelope {
+    let envelope = path.read(
+        Request {
+            tool: "mass_properties",
+            input: &input,
+            confirmation: None,
+            at: "2026-12-22T10:00:00Z",
+        },
+        &mut MemoryLog::default(),
+    );
+    assert!(envelope.ok, "{envelope:?}");
+    envelope
+}
+
+/// ACW-51, "Done when": `mass_properties` weighs a part on the worker's
+/// rebuild, with the material's density and the infill, and standard parts
+/// weigh nothing (F-600, F-401).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_part_is_weighed_on_the_worker_s_rebuild() {
+    let scratch = tempfile::tempdir().unwrap();
+    let (mut path, density) = made_for_petg("split", scratch.path());
+    let number = |e: &Envelope, key: &str| e.measure[key].as_f64().unwrap();
+    // The golden plate with its slot and chamfer: 14161 mm³, 60 × 40 × 6 mm.
+    let solid = weigh(&mut path, json!({ "part": "grooved", "infill_pct": 100 }));
+    let volume = number(&solid, "volume_mm3");
+    assert!((volume - 14_161.0).abs() <= 14_161.0 * 1e-4, "{volume}");
+    assert!((number(&solid, "mass_g") - density * volume * 1e-3).abs() < 1e-9);
+    let centre = &solid.measure["centre_of_mass_mm"];
+    // The slot and the chamfer take a little from the front and the top.
+    for (axis, middle) in [(0, 30.0), (1, 20.0), (2, 3.0)] {
+        let got = centre[axis].as_f64().unwrap();
+        assert!((got - middle).abs() < 1.0, "{centre}");
+    }
+    // The plate's inertia about its own centre: close to a solid box's.
+    let izz = solid.measure["inertia_g_mm2"][2].as_f64().unwrap();
+    let mass = number(&solid, "mass_g");
+    let box_izz = mass * (60.0_f64.powi(2) + 40.0_f64.powi(2)) / 12.0;
+    assert!(
+        (izz - box_izz).abs() < box_izz * 0.02,
+        "{izz} against {box_izz}"
+    );
+    // With the profile's walls and infill it weighs less, and says what it
+    // assumed.
+    let printed = weigh(&mut path, json!({ "part": "grooved" }));
+    assert!(number(&printed, "mass_g") < mass);
+    assert_eq!(printed.measure["wall_count"], 2);
+    assert_eq!(printed.measure["infill_pct"], 15.0);
+    assert_eq!(printed.measure["material_source"], "default:petg");
+
+    // Screws, nuts, inserts and a bearing stand in the axle plate as
+    // references: the volume is the plate's alone.
+    let (mut path, _) = made_for_petg("standard-parts", scratch.path());
+    let plate = weigh(
+        &mut path,
+        json!({ "part": "axle_plate", "infill_pct": 100 }),
+    );
+    let volume = number(&plate, "volume_mm3");
+    assert!((volume - 39_319.575).abs() <= 39_319.575 * 1e-4, "{volume}");
 }
 
 /// ACW-52, "Done when": exports land in the project's `exports/`, through

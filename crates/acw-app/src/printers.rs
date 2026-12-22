@@ -275,9 +275,12 @@ impl Printers {
             let printer = e.printer.as_ref().ok();
             profile.imported.is_some() && printer.is_some_and(|p| p.imported == profile.imported)
         });
+        // NF-12: a new id names the slicer, never the preset: targets'
+        // names and fit sources quote it where no mark goes with it.
+        let slicer = profile.imported.as_ref().map_or("", |i| i.slicer.name());
         profile.id = match before {
             Some(entry) => entry.id.clone(),
-            None => acw_rules::edit::new_id_or(&profile.name, "printer", |id| {
+            None => acw_rules::edit::new_id_or(slicer, "printer", |id| {
                 self.entries.iter().any(|e| e.id == id)
             }),
         };
@@ -385,15 +388,24 @@ pub(crate) mod tests {
         orca.imported.as_mut().unwrap().slicer = Slicer::OrcaSlicer;
         assert_eq!(
             printers.import(&library, prusa.clone()).unwrap(),
-            "user-mine"
+            "user-prusaslicer"
         );
-        assert_eq!(printers.import(&library, orca).unwrap(), "user-mine-2");
+        // NF-12: the id names the slicer, never the preset.
+        assert_eq!(printers.import(&library, orca).unwrap(), "user-orcaslicer");
+        let other = from_slicer("Other");
+        assert_eq!(
+            printers.import(&library, other).unwrap(),
+            "user-prusaslicer-2"
+        );
         let mut changed = prusa;
         changed.nozzles[0].material = NozzleMaterial::Brass;
-        assert_eq!(printers.import(&library, changed).unwrap(), "user-mine");
-        assert_eq!(library.printers().unwrap().len(), 2);
         assert_eq!(
-            printers.get("user-mine").unwrap().nozzles[0].material,
+            printers.import(&library, changed).unwrap(),
+            "user-prusaslicer"
+        );
+        assert_eq!(library.printers().unwrap().len(), 3);
+        assert_eq!(
+            printers.get("user-prusaslicer").unwrap().nozzles[0].material,
             NozzleMaterial::Brass
         );
     }
@@ -411,21 +423,24 @@ pub(crate) mod tests {
     fn a_row_that_cannot_be_read_shows_why_and_can_be_removed() {
         let (mut printers, library) = open();
         let row = |toml: &str| PrinterRow {
-            id: "user-mine".into(),
+            id: "user-prusaslicer".into(),
             toml: toml.into(),
         };
         library.save_printer(&row("schema_version = 9")).unwrap();
         printers.load(Ok(&library));
-        let view = printers.view(Some("user-mine"));
+        let view = printers.view(Some("user-prusaslicer"));
         let mine = view.printers.last().unwrap();
-        assert_eq!((mine.id.as_str(), &mine.profile), ("user-mine", &None));
+        assert_eq!(
+            (mine.id.as_str(), &mine.profile),
+            ("user-prusaslicer", &None)
+        );
         assert!(mine.error.is_some());
         // It is no printer to start a project with.
         assert_eq!(view.default, DEFAULT_PRINTER);
         // The same preset imported again gets an id of its own.
         let id = printers.import(&library, from_slicer("Mine")).unwrap();
-        assert_eq!(id, "user-mine-2");
-        printers.remove(&library, "user-mine").unwrap();
+        assert_eq!(id, "user-prusaslicer-2");
+        printers.remove(&library, "user-prusaslicer").unwrap();
         let ids: Vec<String> = printers
             .view(None)
             .printers
@@ -433,7 +448,36 @@ pub(crate) mod tests {
             .map(|p| p.id)
             .collect();
         let mut expected: Vec<&str> = builtin_ids().collect();
-        expected.push("user-mine-2");
+        expected.push("user-prusaslicer-2");
         assert_eq!(ids, expected);
+    }
+
+    /// The review of PR 97: a printer imported before names were cleaned
+    /// reads clean, and importing its preset again keeps its id, and so
+    /// its calibrations.
+    #[test]
+    fn an_older_import_with_a_long_name_reads_clean_and_keeps_its_id() {
+        let (mut printers, library) = open();
+        let raw = format!("Mine  Workshop\t{}", "x".repeat(80));
+        let mut old = from_slicer(&raw);
+        old.id = "user-mine-workshop".into();
+        library
+            .save_printer(&PrinterRow {
+                id: old.id.clone(),
+                toml: old.to_toml().unwrap(),
+            })
+            .unwrap();
+        printers.load(Ok(&library));
+        let shown = printers.get("user-mine-workshop").unwrap();
+        assert!(shown.name.starts_with("Mine Workshop x"), "{}", shown.name);
+        assert_eq!(shown.name.chars().count(), 64);
+        // The import cleans the slicer's name, as convert.rs does.
+        let mut again = from_slicer(&raw);
+        again.name = acw_print::profile::imported_label(&raw);
+        assert_eq!(
+            printers.import(&library, again).unwrap(),
+            "user-mine-workshop"
+        );
+        assert_eq!(library.printers().unwrap().len(), 1);
     }
 }
