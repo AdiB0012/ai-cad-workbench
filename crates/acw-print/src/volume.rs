@@ -267,6 +267,89 @@ impl Usable {
     }
 }
 
+impl Usable {
+    /// Where a box of `width_mm` by `depth_mm`, as modeled, goes on the
+    /// plate for the slicer (F-509): the middle of its footprint, in plate
+    /// coordinates. It is the middle of the printable area when the box
+    /// lies there inside the margins and clear of every exclusion zone, and
+    /// otherwise the free place nearest it, so a part that fits the plate
+    /// goes where the printer can print it. The box is not turned. `None`
+    /// when it finds no such place: too wide or deep for the area inside
+    /// the margins, or in the way of a zone wherever it goes.
+    ///
+    /// The places a zone takes form an open rectangle, so the free places
+    /// are a closed set. The free place nearest the middle is the middle
+    /// itself, or lies on an edge of a taken rectangle or of the area, at
+    /// the middle's own coordinate along that edge or at another edge's.
+    /// Those few points are all the places to try. Of two places equally
+    /// near, the one further left, then further to the front, wins, so the
+    /// same box always goes to the same place (NF-09).
+    pub fn spot_on_plate(&self, width_mm: f64, depth_mm: f64) -> Option<[f64; 2]> {
+        if !(width_mm.is_finite() && depth_mm.is_finite() && width_mm >= 0.0 && depth_mm >= 0.0) {
+            return None;
+        }
+        let margin = self.edge_margin_mm;
+        let x_max = self.x_mm - margin - width_mm;
+        let y_max = self.y_mm - margin - depth_mm;
+        if x_max < margin - SLACK_MM || y_max < margin - SLACK_MM {
+            return None;
+        }
+        let (x_max, y_max) = (x_max.max(margin), y_max.max(margin));
+        // The box's front-left corner when its middle is the plate's.
+        let centre = [
+            ((self.x_mm - width_mm) / 2.0).clamp(margin, x_max),
+            ((self.y_mm - depth_mm) / 2.0).clamp(margin, y_max),
+        ];
+        let zones = &self.exclusion_zones;
+        let along = |middle: f64, low: f64, high: f64, edges: Vec<f64>| -> Vec<f64> {
+            let mut at = vec![middle, low, high];
+            at.extend(
+                edges
+                    .into_iter()
+                    .filter(|e| *e >= low - SLACK_MM && *e <= high + SLACK_MM)
+                    .map(|e| e.clamp(low, high)),
+            );
+            at
+        };
+        let xs = along(
+            centre[0],
+            margin,
+            x_max,
+            zones
+                .iter()
+                .flat_map(|z| [z.x_min_mm - width_mm, z.x_max_mm])
+                .collect(),
+        );
+        let ys = along(
+            centre[1],
+            margin,
+            y_max,
+            zones
+                .iter()
+                .flat_map(|z| [z.y_min_mm - depth_mm, z.y_max_mm])
+                .collect(),
+        );
+        let takes = |zone: &ExclusionZone, x: f64, y: f64| {
+            x > zone.x_min_mm - width_mm + SLACK_MM
+                && x < zone.x_max_mm - SLACK_MM
+                && y > zone.y_min_mm - depth_mm + SLACK_MM
+                && y < zone.y_max_mm - SLACK_MM
+        };
+        let distance = |x: f64, y: f64| (x - centre[0]).powi(2) + (y - centre[1]).powi(2);
+        let best = xs
+            .iter()
+            .flat_map(|x| ys.iter().map(move |y| (*x, *y)))
+            .filter(|(x, y)| !zones.iter().any(|zone| takes(zone, *x, *y)))
+            .min_by(|a, b| {
+                distance(a.0, a.1)
+                    .total_cmp(&distance(b.0, b.1))
+                    .then(a.0.total_cmp(&b.0))
+                    .then(a.1.total_cmp(&b.1))
+            })?;
+        Some([best.0 + width_mm / 2.0, best.1 + depth_mm / 2.0])
+    }
+}
+
 /// How far `size` reaches past `limit`: 0 within [`SLACK_MM`], infinite
 /// for a length that is not a number or below zero.
 fn excess(size: f64, limit: f64) -> f64 {
@@ -300,6 +383,74 @@ mod tests {
             cite: vec!["s".into()],
             exclusion_zones: Vec::new(),
         }
+    }
+
+    /// The box's footprint, front-left and back-right corners, around a
+    /// spot.
+    fn footprint(spot: [f64; 2], width: f64, depth: f64) -> [f64; 4] {
+        [
+            spot[0] - width / 2.0,
+            spot[1] - depth / 2.0,
+            spot[0] + width / 2.0,
+            spot[1] + depth / 2.0,
+        ]
+    }
+
+    #[test]
+    fn a_box_clear_of_the_zones_goes_on_the_middle_of_the_plate() {
+        assert_eq!(p1s().spot_on_plate(40.0, 20.0), Some([128.0, 128.0]));
+        // Centred, a box as wide as the plate just clears the cutter
+        // stopper's back edge; a deeper one finds no place.
+        assert_eq!(p1s().spot_on_plate(256.0, 200.0), Some([128.0, 128.0]));
+        assert_eq!(p1s().spot_on_plate(256.0, 240.0), None);
+        assert_eq!(
+            plain(256.0, 256.0, 250.0, 0.0).spot_on_plate(256.0, 256.0),
+            Some([128.0, 128.0])
+        );
+    }
+
+    #[test]
+    fn a_box_the_middle_puts_on_a_zone_moves_to_the_nearest_free_place() {
+        // ACW-58 review: centred, a 240 x 220 mm box lies on the P1S's
+        // filament cutter stopper (x 0 to 18, y 0 to 28).
+        let usable = p1s();
+        let spot = usable.spot_on_plate(240.0, 220.0).unwrap();
+        let [x0, y0, x1, y1] = footprint(spot, 240.0, 220.0);
+        assert!(
+            x0 >= -SLACK_MM && y0 >= -SLACK_MM && x1 <= 256.0 + SLACK_MM && y1 <= 256.0 + SLACK_MM
+        );
+        assert!(x0 >= 18.0 - SLACK_MM || y0 >= 28.0 - SLACK_MM, "{spot:?}");
+        // The nearest: moved back to clear the zone, as little as it takes.
+        assert_eq!(spot, [128.0, 138.0]);
+        // The fit check agrees that it fits.
+        assert_eq!(
+            usable.fit([240.0, 220.0, 10.0]).verdict,
+            VolumeVerdict::Fits
+        );
+    }
+
+    #[test]
+    fn a_box_with_no_free_place_has_no_spot() {
+        // Too wide for the plate.
+        assert_eq!(p1s().spot_on_plate(300.0, 20.0), None);
+        // Fits the plate, but every place reaches into a zone.
+        let mut usable = plain(100.0, 100.0, 100.0, 0.0);
+        usable.exclusion_zones = vec![zone("post", [45.0, 55.0], [45.0, 55.0])];
+        assert_eq!(usable.spot_on_plate(60.0, 60.0), None);
+        // A margin narrows the plate on both sides.
+        assert_eq!(
+            plain(100.0, 100.0, 100.0, 5.0).spot_on_plate(95.0, 10.0),
+            None
+        );
+        assert_eq!(p1s().spot_on_plate(f64::NAN, 10.0), None);
+    }
+
+    #[test]
+    fn of_two_equal_places_the_left_one_wins() {
+        let mut usable = plain(100.0, 100.0, 100.0, 0.0);
+        usable.exclusion_zones = vec![zone("post", [45.0, 55.0], [0.0, 100.0])];
+        // The middle is taken; left and right of the post are as near.
+        assert_eq!(usable.spot_on_plate(20.0, 20.0), Some([35.0, 50.0]));
     }
 
     fn zone(name: &str, x: [f64; 2], y: [f64; 2]) -> ExclusionZone {
