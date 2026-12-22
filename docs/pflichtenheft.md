@@ -1,6 +1,6 @@
 # Pflichtenheft – AI CAD Workbench
 
-Dec 21, 2026
+Dec 22, 2026
 
 The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD models from plain language. The agent works only through real, validated modeling tools, so every result can be manufactured. Release 1 targets FDM 3D printing. The reference project is a 1:7 RC Formula 1 car built around off-the-shelf motors, wheels and electronics.
 
@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.11, draft |
+| Document | Pflichtenheft, version 0.12, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,16 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.12
+
+Version 0.12 records the owner's decision that Claude on the user's plan calls the app's tools through the app's MCP server (ACW-83).
+
+| Area | Change |
+| --- | --- |
+| AI gateway | F-313: Claude on the user's plan calls the app's tools, under the same rules as with an API key. F-310: the part it needs, the MCP server for the Claude Code the app starts itself, moves from R3 to R1. Outside MCP clients stay in R3, with AC-10. |
+| Phases | Section 9: R1 includes the MCP server for the app's own Claude Code; R3 opens it to outside clients. |
+| Open decisions | How the app's tools reach Claude on the user's plan is decided and leaves section 11. |
 
 ### Changes in version 0.11
 
@@ -332,10 +342,10 @@ One gateway hides the differences between providers. Most local runtimes and man
 | F-307 | Compact context: the AI gets a summary of the model (feature tree, parameters, components, open warnings) instead of raw geometry, sized to each model's context window. | Must | R1 |
 | F-308 | Fallback for models without native tool calling: JSON output checked against the tool schema, with automatic repair retries. | Should | R3 |
 | F-309 | Streaming responses that can be cancelled at any time. | Must | R1 |
-| F-310 | MCP server: exposes the app's tools so Claude Code, Claude Desktop and other MCP clients can drive it. | Should | R3 |
+| F-310 | MCP server: exposes the app's tools so Claude Code, Claude Desktop and other MCP clients can drive it. In R1 it serves only the Claude Code that the app starts itself for Claude on the user's plan (F-313). | Should | R3; R1 for F-313 |
 | F-311 | MCP client: connects outside MCP servers, such as a supplier catalogue. | Could | R3 |
 | F-312 | Model benchmark: runs the evaluation suite (section 10) against any configured model and shows its score, to help pick a local model. | Should | R2 |
-| F-313 | Claude on the user's own Claude plan (Pro or Max), through Claude Code installed and signed in on the user's computer, with no API key. For the owner's own use; the API key stays the default for anyone else. Local-only mode turns it off. Until the app's tools reach Claude Code, Claude on the plan only chats (section 11). | Should | R1 |
+| F-313 | Claude on the user's own Claude plan (Pro or Max), through Claude Code installed and signed in on the user's computer, with no API key. For the owner's own use; the API key stays the default for anyone else. Local-only mode turns it off. It calls the app's tools through the app's MCP server (F-310), under the same rules as with an API key, and Claude Code's own tools stay off. | Should | R1 |
 
 ### 4.4 Component library and build-around design
 
@@ -710,9 +720,9 @@ Each phase ends at a gate, and the next phase starts only when the gate's criter
 | Phase | Outcome at the gate | Functional requirements | Effort (estimate) | Gate reached (estimate) |
 | --- | --- | --- | --- | --- |
 | R0 spike | Three parts designed by chat and printed; tool catalogue and feature-graph schema written | none | 40–60 h | Month 1 |
-| R1 MVP | One part from words that prints and fits, with fit feedback | 46 | 300–400 h | Month 6–8 |
+| R1 MVP | One part from words that prints and fits, with fit feedback. The MCP server for the app's own Claude Code | 46 | 300–400 h | Month 6–8 |
 | R2 build-around | The F1 chassis: components, skeleton, assembly, splitting, bill of materials | 40 | 300–450 h | Month 12–17 |
-| R3 optimize | Strength checks, generative design, motion checks, MCP server, direct LAN | 28 | 250–400 h | Month 16–24 |
+| R3 optimize | Strength checks, generative design, motion checks, MCP server for outside clients, direct LAN | 28 | 250–400 h | Month 16–24 |
 
 ### Basis of the estimate
 
@@ -844,7 +854,6 @@ All except the product name should be settled during the R0 spike.
 | Release cut of version 0.2 | R1 is the single-part loop; the moved items are listed in section 0 | Keeps every gate reachable. The owner can move items back in the tables |
 | First UI language | English first, German translation files from day one | Most CAD terms and model training data are English |
 | Claude on the user's plan in release builds (F-313) | Only for the owner's own use; the API key stays the default for anyone else | AD-22 covers the owner's own use. Offering it to other people needs Anthropic's terms checked first |
-| How the app's tools reach Claude on the user's plan (F-313) | Open. The app's MCP server (F-310, R3) could offer them to Claude Code; until then Claude on the plan only chats | The adapter turns Claude Code's own tools off, so the agent's tool steps need the API key or a local model |
 | Product name | Open | Needed before the first public release |
 
 ## 12. Glossary
