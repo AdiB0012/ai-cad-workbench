@@ -3122,6 +3122,7 @@ mod tests {
             state: ChecksState::Checked,
             made_for: None,
             results: vec![result, passed],
+            not_checked: Vec::new(),
             worst: Some(acw_checks::Status::Fail),
             error: None,
         }];
