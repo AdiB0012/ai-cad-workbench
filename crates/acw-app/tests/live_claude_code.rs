@@ -6,7 +6,7 @@
 //! are ignored in the normal run:
 //!
 //! ```text
-//! ACW_PYTHON=target/python-runtime/python/bin/python3 \
+//! ACW_PYTHON=$PWD/target/python-runtime/python/bin/python3 \
 //!     cargo test -p acw-app --test live_claude_code -- --ignored --nocapture
 //! ```
 //!

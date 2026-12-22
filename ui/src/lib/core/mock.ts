@@ -456,6 +456,8 @@ export interface MockReply {
   end?: 'done' | 'cut_off' | 'hang' | { fail: Failure };
   /** The model reasons first: a thinking piece comes before the text, and the reply says it thought. */
   thinking?: boolean;
+  /** Milliseconds between two pieces. Default 30; a fast cloud model sends one every few. */
+  pieceMs?: number;
   /**
    * The tool calls the reply ends with, as the core has run them. A reply
    * that ends `done` with calls goes on with the next scripted reply, as a
@@ -1279,11 +1281,12 @@ export function createMockCore(
     replying = { turn, said: '', script, timers: [] };
     const reply = replying;
     const first = script.thinking ? 1 : 0;
+    const every = script.pieceMs ?? PIECE_MS;
     if (script.thinking) {
       reply.timers.push(
         setTimeout(() => {
           for (const handler of pieceHandlers) handler({ turn, seq: 0, text: '', thinking: true });
-        }, PIECE_MS),
+        }, every),
       );
     }
     script.pieces.forEach((text, n) => {
@@ -1294,7 +1297,7 @@ export function createMockCore(
             reply.said += text;
             for (const handler of pieceHandlers) handler({ turn, seq, text, thinking: false });
           },
-          PIECE_MS * (seq + 1),
+          every * (seq + 1),
         ),
       );
     });
@@ -1309,7 +1312,7 @@ export function createMockCore(
             endReply(turn, end, null, script.calls?.map((call) => ({ place: null, fixes: [], ...call })));
           }
         },
-        PIECE_MS * (script.pieces.length + first + 1),
+        every * (script.pieces.length + first + 1),
       ),
     );
   }

@@ -202,6 +202,65 @@ describe('core state', () => {
     expect(state.pending).toBe(0);
   });
 
+  it('sends Stop at once, not behind a command that waits in the core, and says it stops until the core answers (F-309, NF-05)', async () => {
+    const core = createMockCore(undefined, undefined, undefined, 'Mock model');
+    const state = new CoreState(core);
+    await state.start();
+    await state.run('project_open', { folder: '/projects/gearbox' });
+    core.scriptReply({ pieces: ['Let me think'], end: 'hang' });
+    await state.run('chat_send', { text: 'Design a gearbox.' });
+    expect(state.chat.turn).not.toBeNull();
+
+    // A selection that waits in the core, as behind a tool call of the
+    // turn, and a stop whose answer waits for that call to end.
+    core.slow('selection_set', 400);
+    core.slow('chat_stop', 40);
+    const selecting = state.run('selection_set', { target: { part: { part: 'motor_mount' } }, add: false });
+    await vi.waitFor(() => expect(core.calls.at(-1)?.command).toBe('selection_set'));
+    state.failure = { code: 'io', detail: 'an earlier command failed' };
+    const stopping = state.stopReply();
+    expect(state.stopping).toBe(true);
+    // A second click while the first is under way sends nothing.
+    expect(await state.stopReply()).toBe(false);
+    expect(await stopping).toBe(true);
+    expect(state.stopping).toBe(false);
+    // As after any command that worked, the last failure goes.
+    expect(state.failure).toBeNull();
+    expect(state.chat.turn).toBeNull();
+    expect(state.chat.messages.at(-1)?.state).toBe('stopped');
+    // The selection is still under way: the stop did not wait for it.
+    expect(state.pending).toBe(1);
+    const sent = core.calls.map((c) => c.command);
+    expect(sent.filter((c) => c === 'chat_stop')).toHaveLength(1);
+    expect(sent.indexOf('selection_set')).toBeLessThan(sent.indexOf('chat_stop'));
+    expect(await selecting).toBe(true);
+    expect(state.pending).toBe(0);
+  });
+
+  it('shows a failed stop, and the user can stop again', async () => {
+    let stops = 0;
+    const core: Core = {
+      async invoke(command) {
+        if (command === 'project_snapshot') return { revision: 0, slices: EMPTY } as never;
+        stops += 1;
+        if (stops === 1) throw { code: 'io', detail: 'the stop did not arrive' };
+        return { revision: 0 } as never;
+      },
+      mesh: () => Promise.reject(new Error('no meshes here')),
+      listen: () => Promise.resolve(() => {}),
+    };
+    const state = new CoreState(core);
+    await state.start();
+    expect(await state.stopReply()).toBe(false);
+    expect(state.failure).toEqual({ code: 'io', detail: 'the stop did not arrive' });
+    expect(state.stopping).toBe(false);
+    expect(state.pending).toBe(0);
+    // Stop is not left disabled: the next click goes to the core.
+    expect(await state.stopReply()).toBe(true);
+    expect(stops).toBe(2);
+    expect(state.failure).toBeNull();
+  });
+
   it('opens nothing when the folder picker is cancelled', async () => {
     const core = createMockCore();
     core.slow('project_pick_folder', 20);
