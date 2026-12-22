@@ -45,6 +45,10 @@
     return made?.target && made.name === exported.measure.target ? madeForLine(made, t) : exported.measure.made_for;
   });
   const settings = $derived(file ? ((exported?.measure.settings as SlicerSettings | undefined) ?? null) : null);
+  // F-802: the core wrote the file, but the part does not fit the plate as
+  // modeled. The window words it; the core's reason, in English, is the
+  // tooltip (NF-19).
+  const misfit = $derived(file ? (exported?.warnings.find((w) => w.code === 'DOES_NOT_FIT') ?? null) : null);
 
   /** The suggested settings in the user's language. */
   function settingsLine(s: SlicerSettings): string {
@@ -188,6 +192,9 @@
   {#if settings}
     <p class="said">{settingsLine(settings)}</p>
   {/if}
+  {#if misfit}
+    <p class="said misfit" title={misfit.message ?? undefined}>{t('export.doesNotFit')}</p>
+  {/if}
 {:else if exported}
   <div class="said"><EditResultLine result={exported} /></div>
 {/if}
@@ -244,6 +251,9 @@
   .use {
     font-size: 12px;
     color: var(--muted);
+  }
+  .misfit {
+    color: var(--warn);
   }
   .said {
     flex-basis: 100%;

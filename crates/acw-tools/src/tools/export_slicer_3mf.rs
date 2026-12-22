@@ -3,9 +3,9 @@
 //! The file is a standard 3MF. A slicer applies a printer, a filament, a
 //! plate type and print settings only from its own project files, so the
 //! file records them and the answer lists them; the user picks them in the
-//! slicer (Appendix A, 2.11).
+//! slicer (Appendix A, 2.14).
 
-use acw_print::Target;
+use acw_print::{Target, VolumeVerdict};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -72,16 +72,62 @@ pub struct ExportedForSlicer {
 /// pinned profile has none, such as a target pinned before printer
 /// profiles carried them; `set_target` with `refresh` takes them from the
 /// library.
-pub fn settings(_target: &Target) -> Option<SlicerSettings> {
-    // PENDING ACW-51: Target::print_defaults() for the target's nozzle.
-    None
+pub fn settings(target: &Target) -> Option<SlicerSettings> {
+    target.print_defaults().map(|d| SlicerSettings {
+        layer_height_mm: d.layer_height_mm,
+        line_width_mm: d.line_width_mm,
+        wall_count: d.wall_loops,
+        top_layer_count: d.top_shell_layers,
+        bottom_layer_count: d.bottom_shell_layers,
+        sparse_infill_pct: d.sparse_infill_pct,
+    })
 }
 
-/// The point of the plate the part is centred on: the middle of the
-/// printer's printable area, in the plate coordinates its slicer uses.
-pub fn plate_center_mm(target: &Target) -> [f64; 2] {
+/// Where the part goes on the plate, and why it may not print there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placement {
+    /// The point of the plate the middle of the part's box sits over, in
+    /// the plate coordinates its slicer uses.
+    pub plate_center_mm: [f64; 2],
+    /// Why the part does not fit the plate as modeled, in English, for a
+    /// `DOES_NOT_FIT` warning. The file is written all the same: the user
+    /// may scale, turn or split the part in the slicer (AD-17).
+    pub problem: Option<String>,
+}
+
+/// Where a part whose box is `size_mm`, along X, Y and Z, goes on the
+/// plate of `target` (F-509, F-802). The middle of the printable area when
+/// the part lies there clear of every exclusion zone, else the free place
+/// nearest it ([`acw_print::Usable::spot_on_plate`]). A part with no such
+/// place, or too tall, goes on the middle with the reason. A part whose box
+/// is not known, such as one without a body, goes on the middle: the
+/// worker then refuses what it cannot export.
+pub fn placement(target: &Target, size_mm: Option<[f64; 3]>) -> Placement {
     let usable = &target.printer.usable;
-    [usable.x_mm / 2.0, usable.y_mm / 2.0]
+    let middle = [usable.x_mm / 2.0, usable.y_mm / 2.0];
+    let Some(size) = size_mm else {
+        return Placement {
+            plate_center_mm: middle,
+            problem: None,
+        };
+    };
+    let fit = usable.fit(size);
+    let spot = usable.spot_on_plate(size[0], size[1]);
+    let problem = if spot.is_some() && fit.verdict != VolumeVerdict::TooBig {
+        None
+    } else {
+        // A part that fits only turned a quarter turn about Z says so: the
+        // file keeps it as modeled, and the slicer turns it.
+        let why = fit
+            .problem()
+            .or_else(|| fit.note().map(|n| format!("{n}; turn it in the slicer")))
+            .unwrap_or_else(|| "it finds no place on the plate".to_owned());
+        Some(format!("on the {}, {why}", target.printer.name))
+    };
+    Placement {
+        plate_center_mm: spot.unwrap_or(middle),
+        problem,
+    }
 }
 
 /// The worker's `print` field for `part` at `version`, its whole geometry
@@ -93,6 +139,7 @@ pub fn layout(
     name: &str,
     target: &Target,
     settings: Option<&SlicerSettings>,
+    plate_center_mm: [f64; 2],
 ) -> Value {
     let mut metadata = Map::new();
     let mut put = |key: &str, value: String| {
@@ -125,7 +172,7 @@ pub fn layout(
         put("bottom_layer_count", s.bottom_layer_count.to_string());
         put("sparse_infill_pct", s.sparse_infill_pct.to_string());
     }
-    json!({ "plate_center_mm": plate_center_mm(target), "metadata": metadata })
+    json!({ "plate_center_mm": plate_center_mm, "metadata": metadata })
 }
 
 pub struct ExportSlicer3mf;
@@ -139,7 +186,7 @@ impl Tool for ExportSlicer3mf {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Core],
         fit_critical: false,
-        summary: "A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as modeled, on the middle of its target's plate, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer.",
+        summary: "A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as modeled, on its target's plate clear of the no-go zones, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer.",
         requirements: &["F-509", "F-800"],
         errors: &[
             ErrorCode::InvalidInput,

@@ -502,8 +502,23 @@ impl Gate {
         let full = version(&request);
         let mut short = full.clone();
         short.truncate(VERSION_DIGITS);
+        // F-802: the part's box, from the kept rebuild, picks its place on
+        // the plate clear of the exclusion zones, or says why it has none.
+        let size = self
+            .rebuild(&request)
+            .map_err(|err| export_error(part, err))?;
+        let size = part_size(&size)
+            .map(|(_, bbox)| [0, 1, 2].map(|i| bbox["size"][i].as_f64().unwrap_or(f64::NAN)));
+        let placed = export_slicer_3mf::placement(&target, size);
         let settings = export_slicer_3mf::settings(&target);
-        let layout = export_slicer_3mf::layout(part, &full, &name, &target, settings.as_ref());
+        let layout = export_slicer_3mf::layout(
+            part,
+            &full,
+            &name,
+            &target,
+            settings.as_ref(),
+            placed.plate_center_mm,
+        );
         let exported = self
             .geometry
             .export_for_slicer(&request, &layout, &short)
@@ -518,6 +533,11 @@ impl Gate {
             made_for: target.made_for(),
             settings,
         });
+        if let Some(problem) = placed.problem {
+            outcome
+                .warnings
+                .push(Warning::new("DOES_NOT_FIT").in_part(part).saying(problem));
+        }
         outcome.affected = vec![part.to_string()];
         Ok(outcome)
     }

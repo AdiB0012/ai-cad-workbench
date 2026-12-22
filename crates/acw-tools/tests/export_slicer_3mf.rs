@@ -21,16 +21,25 @@ use serde_json::{Value, json};
 const AT: &str = "2026-12-22T10:00:00Z";
 
 /// A stand-in for the worker: it notes each export for a slicer, and fails
-/// with the error it was given, if any.
+/// with the error it was given, if any. Its rebuild gives the part one body
+/// with the box `box_mm`, along X, Y and Z, from the origin up; without
+/// one, no body.
 #[derive(Clone, Default)]
 struct Files {
     asked: Arc<Mutex<Vec<(Value, Value, String)>>>,
     fails: Option<ToolError>,
+    box_mm: Option<[f64; 3]>,
 }
 
 impl Geometry for Files {
     fn rebuild_part(&mut self, _request: &Value) -> Result<Value, ToolError> {
-        Ok(Value::Null)
+        Ok(match self.box_mm {
+            None => Value::Null,
+            Some(size) => json!({ "bodies": { "main": {
+                "volume_mm3": size[0] * size[1] * size[2],
+                "bbox_mm": { "min": [0.0, 0.0, 0.0], "max": size },
+            } } }),
+        })
     }
 
     fn export_for_slicer(
@@ -189,6 +198,111 @@ fn the_file_goes_on_the_middle_of_the_target_s_plate_and_names_what_to_pick() {
     assert_eq!(metadata["made_for"], done.measure["made_for"]);
     // Every value is text, as the 3MF stores it.
     assert!(metadata.as_object().unwrap().values().all(Value::is_string));
+    // The settings Bambu Studio starts a 0.4 mm nozzle on (ACW-51), in the
+    // answer and in the file.
+    assert_eq!(
+        done.measure["settings"],
+        json!({
+            "layer_height_mm": 0.2, "line_width_mm": 0.42, "wall_count": 2,
+            "top_layer_count": 5, "bottom_layer_count": 3, "sparse_infill_pct": 15.0,
+        })
+    );
+    for (key, value) in [
+        ("layer_height_mm", "0.2"),
+        ("line_width_mm", "0.42"),
+        ("wall_count", "2"),
+        ("top_layer_count", "5"),
+        ("bottom_layer_count", "3"),
+        ("sparse_infill_pct", "15"),
+    ] {
+        assert_eq!(metadata[key], value, "{key}");
+    }
+    assert!(done.warnings.is_empty(), "{:?}", done.warnings);
+}
+
+#[test]
+fn the_settings_follow_the_target_s_nozzle() {
+    let catalog = Catalog::builtin().unwrap();
+    let selection = Selection {
+        printer: "bambu-lab-p1s".into(),
+        nozzle: NozzleChoice {
+            diameter_mm: 0.6,
+            material: NozzleMaterial::HardenedSteel,
+        },
+        plate: "textured_pei".into(),
+        material: "pla".into(),
+    };
+    let wide = catalog.resolve(&selection).unwrap();
+    let files = Files::default();
+    let mut path = project(&files, Some(&wide), None);
+    let done = hand(&mut path, &plate());
+    assert_eq!(done.measure["settings"]["layer_height_mm"], 0.3);
+    assert_eq!(done.measure["settings"]["line_width_mm"], 0.62);
+    let metadata = files.asked.lock().unwrap()[0].1["metadata"].clone();
+    assert_eq!(metadata["layer_height_mm"], "0.3");
+}
+
+#[test]
+fn a_part_the_middle_puts_on_a_no_go_zone_moves_clear_of_it() {
+    // ACW-58 review: centred on the P1S, a 240 x 220 mm part would lie on
+    // the filament cutter stopper (x 0 to 18, y 0 to 28), where Verify's
+    // fits_target finds it a place.
+    let files = Files {
+        box_mm: Some([240.0, 220.0, 10.0]),
+        ..Files::default()
+    };
+    let p1s = target("bambu-lab-p1s", "pla");
+    let mut path = project(&files, Some(&p1s), None);
+    let done = hand(&mut path, &plate());
+    assert!(done.ok && done.warnings.is_empty(), "{done:?}");
+    let layout = files.asked.lock().unwrap()[0].1.clone();
+    assert_eq!(layout["plate_center_mm"], json!([128.0, 138.0]));
+}
+
+#[test]
+fn a_part_that_does_not_fit_goes_out_with_the_reason() {
+    let p1s = target("bambu-lab-p1s", "pla");
+    for (size, says, centre) in [
+        // Too wide: it goes on the middle, and the slicer shows it off the plate.
+        (
+            [300.0, 20.0, 10.0],
+            "reaches past the usable",
+            [128.0, 128.0],
+        ),
+        // Too tall: it has a place on the plate, but not the height.
+        ([20.0, 20.0, 300.0], "by 50 mm along Z", [128.0, 128.0]),
+        // As modeled, every place reaches into the cutter stopper; turned
+        // a quarter turn about Z, which the slicer does, it clears it.
+        (
+            [250.0, 230.0, 10.0],
+            "once turned a quarter turn about Z; turn it in the slicer",
+            [128.0, 128.0],
+        ),
+        // Square, turning does not help.
+        (
+            [250.0, 250.0, 10.0],
+            "exclusion zone \"Filament cutter stopper\"",
+            [128.0, 128.0],
+        ),
+    ] {
+        let files = Files {
+            box_mm: Some(size),
+            ..Files::default()
+        };
+        let mut path = project(&files, Some(&p1s), None);
+        let done = hand(&mut path, &plate());
+        assert!(done.ok, "{done:?}");
+        let [warning] = done.warnings.as_slice() else {
+            panic!("one warning: {:?}", done.warnings);
+        };
+        assert_eq!(warning.code, "DOES_NOT_FIT");
+        assert_eq!(warning.part.as_deref(), Some("plate"));
+        let message = warning.message.as_deref().unwrap();
+        assert!(message.starts_with("on the Bambu Lab P1S, "), "{message}");
+        assert!(message.contains(says), "{size:?}: {message}");
+        let layout = files.asked.lock().unwrap()[0].1.clone();
+        assert_eq!(layout["plate_center_mm"], json!(centre), "{size:?}");
+    }
 }
 
 #[test]

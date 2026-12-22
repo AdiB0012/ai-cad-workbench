@@ -409,6 +409,8 @@ export interface MockCore extends Core {
   dropPatches(count: number): void;
   /** Makes the open project's autosave fail with `failure`, or work again with `null`. */
   failSaves(failure: Failure | null): void;
+  /** Makes the slicer's 3MF of every part come with `DOES_NOT_FIT` and `reason`, or fit again with `null` (F-802). */
+  misfit(reason: string | null): void;
   /** Connects the model the assistant talks to, or none with `null` (F-300). */
   connectModel(model: string | null): void;
   /** The next reply: its pieces, then how it ends. Without a script, a reply repeats the message. */
@@ -717,7 +719,6 @@ function feature(
   return { id, kind, suppressed: false, inputs: { id, ...inputs }, settable: true, intent };
 }
 
-/** The limits of an AI turn until the user sets others, as in the core (F-209). */
 /** The settings the mock's `export_slicer_3mf` suggests: Bambu Studio's for a 0.4 mm nozzle (F-509). */
 export const MOCK_SLICER_SETTINGS = {
   layer_height_mm: 0.2,
@@ -728,6 +729,7 @@ export const MOCK_SLICER_SETTINGS = {
   sparse_infill_pct: 15,
 };
 
+/** The limits of an AI turn until the user sets others, as in the core (F-209). */
 export const DEFAULT_LIMITS: Limits = { tool_calls: 50, minutes: 15, tokens: 1_000_000, cost_usd: 2 };
 
 /** Each limit's range, as the core checks it (F-209). */
@@ -1066,6 +1068,8 @@ export function createMockCore(
   } | null = null;
   /** The limits of the next turn (F-209). */
   let limits: Limits = { ...DEFAULT_LIMITS };
+  /** Why the slicer's 3MF does not fit the plate, as the core says it; `null` when it fits (F-802). */
+  let misfitReason: string | null = null;
   /** The turn that waits for the user's click on one of its calls (F-209). */
   let waitingCall: { turn: number; said: string; script: MockReply; calls: ChatCall[]; at: number } | null = null;
   /** The reply under way. */
@@ -2158,7 +2162,8 @@ export function createMockCore(
         made_for: [printer.name, `${nozzle_mm} mm nozzle`, material.name, plate.name].join(' · '),
         settings: MOCK_SLICER_SETTINGS,
       };
-      return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], error: null });
+      const warnings = misfitReason ? [{ code: 'DOES_NOT_FIT', part, message: misfitReason }] : [];
+      return Promise.resolve({ ok: true, measure, warnings, affected: [part], error: null });
     },
     edit_preview: ({ tool, input, based_on }) => {
       const refused = editable(tool, based_on);
@@ -2259,6 +2264,9 @@ export function createMockCore(
     dropConnections(count) {
       privacy = { ...privacy, dropped: privacy.dropped + count };
       publish();
+    },
+    misfit(reason) {
+      misfitReason = reason;
     },
     failSaves(failure) {
       if (state.project) {

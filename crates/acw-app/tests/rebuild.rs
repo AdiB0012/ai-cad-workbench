@@ -1321,6 +1321,11 @@ fn a_part_goes_to_the_slicer_made_for_its_target() {
     );
     let volume = measure["volume_mm3"].as_f64().unwrap();
     assert!((volume - 14_161.0).abs() <= 14_161.0 * 1e-4, "{volume}");
+    // The P1S profile's settings for its 0.4 mm nozzle (ACW-51), and a part
+    // that fits the plate.
+    assert_eq!(measure["settings"]["layer_height_mm"], 0.2);
+    assert_eq!(measure["settings"]["wall_count"], 2);
+    assert!(exported.warnings.is_empty(), "{exported:?}");
     // The same part again is the same file (NF-09), beside a plain 3MF.
     assert_eq!(call("export_slicer_3mf", part, 2).measure, *measure);
     let plain = call("export", json!({ "part": "grooved", "format": "3mf" }), 2);

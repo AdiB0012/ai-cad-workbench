@@ -98,6 +98,7 @@ test('the file for the slicer says what to pick in the slicer', async ({ page })
       'Suggested settings: 0.2 mm layers, 0.42 mm lines, 2 walls, 5 top and 3 bottom layers, 15 % infill.',
     ),
   ).toBeVisible();
+  await expect(panel(page).getByText(/does not fit the plate/)).toBeHidden();
   expect(await exports(page)).toEqual([
     { tool: 'export_slicer_3mf', input: { part: 'motor_mount' }, label: 'Export motor_mount for the slicer' },
   ]);
@@ -116,6 +117,25 @@ test('the file for the slicer says what to pick in the slicer', async ({ page })
   await expect(panel(page).getByText(/^Suggested settings/)).toBeHidden();
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
+});
+
+test('a part that does not fit the plate still gets its file, and the row says so', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  const reason = 'on the Bambu Lab P1S, its box of 300 x 20 x 10 mm reaches past the usable 256 x 256 x 250 mm by 44 mm along X';
+  await page.evaluate((why) => window.__acwMockCore?.misfit(why), reason);
+  await trigger(page).click();
+  await menu(page).getByRole('menuitem', { name: /^For the slicer/ }).click();
+  await expect(panel(page).getByText(/^Saved exports\/motor_mount-.*-print\.3mf/)).toBeVisible();
+  const said = panel(page).getByText('It does not fit the plate as modeled. Turn, scale or split it in the slicer.');
+  await expect(said).toBeVisible();
+  // The core's reason, in English, is its tooltip.
+  await expect(said).toHaveAttribute('title', reason);
+  // A plain export says nothing of the plate.
+  await trigger(page).click();
+  await menu(page).getByRole('menuitem', { name: /^STEP/ }).click();
+  await expect(panel(page).getByText(/^Saved exports\/motor_mount-.*\.step/)).toBeVisible();
+  await expect(said).toBeHidden();
+  expect(errors).toEqual([]);
 });
 
 test('a part made for no printer gets no file for the slicer, and the row says why', async ({ page }) => {

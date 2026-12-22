@@ -913,5 +913,6 @@
   "export.saved": "Saved {file} ({size} kB)",
   "export.madeFor": "In the slicer, pick the printer, filament and plate it is made for: {target}.",
   "export.settings": "Suggested settings: {layer} mm layers, {line} mm lines, {walls} walls, {top} top and {bottom} bottom layers, {infill} % infill.",
+  "export.doesNotFit": "It does not fit the plate as modeled. Turn, scale or split it in the slicer.",
   "failure.not_an_export": "That tool does not export."
 }

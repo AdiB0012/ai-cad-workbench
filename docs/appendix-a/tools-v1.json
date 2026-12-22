@@ -4232,7 +4232,7 @@
         "worker",
         "core"
       ],
-      "summary": "A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as modeled, on the middle of its target's plate, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer.",
+      "summary": "A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as modeled, on its target's plate clear of the no-go zones, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer.",
       "requirements": [
         "F-509",
         "F-800"
