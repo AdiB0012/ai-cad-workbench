@@ -134,7 +134,7 @@
   "plan.mark.passed": "Holds",
   "plan.mark.failed": "Fails",
   "plan.mark.pending": "Measured when the build is done",
-  "plan.mark.unchecked": "Not checked in this version",
+  "plan.mark.unchecked": "Not checked",
   "plan.mark.waiting": "Not measured yet",
   "plan.size": "{part}: size along {axis}, {range}",
   "plan.hole": "{part}: the holes of {feature}",

@@ -477,8 +477,8 @@ export interface MockReply {
   usage?: MockUsage;
   /**
    * In a build, what Verify measures when this reply ends without a call.
-   * Default: every assertion holds, but `checks_pass` and `fits_target`,
-   * which this version does not check. A failed check sends the model back,
+   * Default: every assertion holds, but `checks_pass`, which this version
+   * does not check. A failed check sends the model back,
    * up to 3 rounds in all, as the core does (F-204, AD-18).
    */
   verdict?: Verdict;
@@ -1022,8 +1022,8 @@ export function createMockCore(
   function defaultVerdict(plan: PlanInput): Verdict {
     return {
       checks: plan.assertions.map((a) =>
-        a.kind === 'checks_pass' || a.kind === 'fits_target'
-          ? { id: a.id, status: 'unchecked', measured_mm: null, detail: 'not checked in this version' }
+        a.kind === 'checks_pass'
+          ? { id: a.id, status: 'unchecked', measured_mm: null, detail: 'the print checks (F-504) do not run in this version' }
           : { id: a.id, status: 'passed', measured_mm: a.min_mm ?? null, detail: null },
       ),
     };

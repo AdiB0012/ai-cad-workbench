@@ -134,7 +134,7 @@
   "plan.mark.passed": "Erfüllt",
   "plan.mark.failed": "Nicht erfüllt",
   "plan.mark.pending": "Wird gemessen, wenn der Bau fertig ist",
-  "plan.mark.unchecked": "In dieser Version nicht geprüft",
+  "plan.mark.unchecked": "Nicht geprüft",
   "plan.mark.waiting": "Noch nicht gemessen",
   "plan.size": "{part}: Maß entlang {axis}, {range}",
   "plan.hole": "{part}: die Bohrungen von {feature}",
