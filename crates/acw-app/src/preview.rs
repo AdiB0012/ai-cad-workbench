@@ -15,6 +15,7 @@ use acw_core::{Evaluation, ProjectState};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::target::TargetChange;
 use crate::workbench::{FeatureView, PartMesh, features_of};
 
 /// The preview slice: set while a change waits for the user (F-205).
@@ -23,6 +24,9 @@ pub struct PreviewView {
     /// Each named parameter whose expression or value the change alters,
     /// by name (F-102).
     pub parameters: Vec<ParameterChange>,
+    /// What the change does to the project's target and the parts' own
+    /// (F-800).
+    pub targets: Vec<TargetChange>,
     /// Each part the change adds, removes or alters, in the staged model's
     /// order, then the parts it removes.
     pub parts: Vec<PartChange>,
@@ -66,8 +70,8 @@ pub struct PartChange {
     pub part: String,
     pub change: Change,
     /// The part file's own fields that changed, apart from its features:
-    /// `target`, `bodies`, or one alias as `aliases.<name>` (Appendix B,
-    /// 2).
+    /// `bodies`, or one alias as `aliases.<name>` (Appendix B, 2). Its
+    /// target is in [`PreviewView::targets`].
     pub fields: Vec<FieldChange>,
     /// The features the change adds, removes, alters or moves, in the
     /// staged graph's order, then the features it removes. A part the
@@ -199,6 +203,7 @@ pub fn view(
     }
     PreviewView {
         parameters: parameter_changes(committed, staged),
+        targets: crate::target::changes(committed, staged),
         parts,
         meshes: ghost,
     }
@@ -236,14 +241,14 @@ fn valued(state: &ProjectState, evaluation: &Evaluation, name: &str) -> Option<V
 }
 
 /// The part file's own fields that changed, apart from its id, schema
-/// version and features. Each alias is a field of its own.
+/// version, target and features. Each alias is a field of its own.
 fn part_fields(was: Option<&Value>, now: Option<&Value>) -> Vec<FieldChange> {
     let own = |graph: Option<&Value>| -> Map<String, Value> {
         let mut map = graph
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
-        for key in ["part", "schema_version", "features"] {
+        for key in ["part", "schema_version", "target", "features"] {
             map.remove(key);
         }
         map
@@ -533,6 +538,76 @@ mod tests {
         assert_eq!(body.fields[0].before, Some(json!(4.0)));
         assert_eq!(body.fields[0].after, Some(json!(6.0)));
         assert!(plate.features.iter().all(|f| !f.moved));
+    }
+
+    /// F-800: a new default, a part's own target and newer values are each
+    /// listed; a part that only follows the default is not listed again.
+    #[test]
+    fn targets_list_the_default_and_each_part_of_its_own() {
+        let catalog = acw_print::Catalog::builtin().unwrap();
+        let pinned = |material: &str| {
+            let selection = acw_print::Selection {
+                material: material.into(),
+                ..catalog.default_selection("bambu-lab-p1s").unwrap()
+            };
+            serde_json::to_value(catalog.resolve(&selection).unwrap()).unwrap()
+        };
+        let mut own = plate("4 mm", None);
+        own["target"] = json!("petg");
+        let committed = state(
+            ChangeSet::default()
+                .set_part("lid", plate("4 mm", None))
+                .set_part("plate", plate("4 mm", None))
+                .set_target("pla", pinned("pla"))
+                .set_target("petg", pinned("petg"))
+                .set_default_target(Some("pla")),
+        );
+        let look = |staged: &ProjectState| {
+            let none = BTreeMap::new();
+            view(&committed, staged, Vec::new(), &none, &none)
+        };
+
+        let mut staged = committed.clone();
+        staged
+            .apply(&ChangeSet::default().set_part("plate", own))
+            .unwrap();
+        let preview = look(&staged);
+        assert_eq!(preview.targets.len(), 1);
+        let plate = &preview.targets[0];
+        assert_eq!(plate.part.as_deref(), Some("plate"));
+        let (before, after) = (
+            plate.before.as_ref().unwrap(),
+            plate.after.as_ref().unwrap(),
+        );
+        assert_eq!((before.own, after.own), (false, true));
+        assert_eq!(after.target.as_ref().unwrap().material.id, "petg");
+        // The target has its own row, not a field with the file's name.
+        assert!(preview.parts[0].fields.is_empty());
+
+        let mut staged = committed.clone();
+        staged
+            .apply(&ChangeSet::default().set_default_target(Some("petg")))
+            .unwrap();
+        let preview = look(&staged);
+        assert_eq!(preview.targets.len(), 1);
+        assert_eq!(preview.targets[0].part, None);
+        assert_eq!(preview.targets[0].before.as_ref().unwrap().name, "pla");
+
+        // Newer values under the same choices.
+        let mut newer = pinned("pla");
+        newer["material"]["density"]["g_per_cm3"] = json!(1.3);
+        newer["material"]["density"]["cite"] = json!([]);
+        let mut staged = committed.clone();
+        staged
+            .apply(&ChangeSet::default().set_target("pla", newer))
+            .unwrap();
+        let preview = look(&staged);
+        assert_eq!(preview.targets.len(), 1);
+        assert_eq!(
+            preview.targets[0].before.as_ref().map(|t| &t.name),
+            preview.targets[0].after.as_ref().map(|t| &t.name)
+        );
+        assert!(look(&committed).targets.is_empty());
     }
 
     /// A group's field is compared on its own, and an expression is a

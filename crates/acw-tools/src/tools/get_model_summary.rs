@@ -41,7 +41,12 @@ impl Validate for GetModelSummaryInput {}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelSummary {
+    /// Each part. `made_for` is there for a part with a target of its own.
     pub parts: Vec<Map<String, Value>>,
+    /// What the project's parts are made for: printer, nozzle, material and
+    /// plate (F-800). None while the project has no target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_for: Option<String>,
     pub parameters: Map<String, Value>,
     pub warnings: Vec<Map<String, Value>>,
     /// Names the user has selected (F-110)
@@ -70,6 +75,7 @@ impl Tool for GetModelSummary {
             input: json!({ "part": "chassis", "detail": "features" }),
             measure: json!({
                 "parts": [{ "part": "chassis", "status": "modeled", "features": ["outline", "floor"] }],
+                "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate",
                 "parameters": { "floor_t": "3 mm" },
                 "warnings": [],
                 "selection": ["floor.end"]

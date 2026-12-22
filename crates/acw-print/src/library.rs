@@ -34,7 +34,7 @@ pub struct Entry {
 /// The list: the built-in printers in their own order, then the imported
 /// ones by name. `rows` pairs each row's id with its TOML. An error means
 /// a built-in profile is broken, which the tests rule out.
-pub fn catalog<'a>(
+pub fn printers<'a>(
     rows: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Result<Vec<Entry>, Error> {
     let mut entries: Vec<Entry> = builtin()?
@@ -114,7 +114,7 @@ mod tests {
     fn imported_printers_follow_the_built_in_ones_by_name() {
         let zeta = imported("user-a", "zeta").to_toml().unwrap();
         let alpha = imported("user-b", "Alpha").to_toml().unwrap();
-        let list = catalog([("user-a", zeta.as_str()), ("user-b", alpha.as_str())]).unwrap();
+        let list = printers([("user-a", zeta.as_str()), ("user-b", alpha.as_str())]).unwrap();
         let ids: Vec<&str> = list.iter().map(|e| e.id.as_str()).collect();
         let mut expected: Vec<&str> = builtin_ids().collect();
         expected.extend(["user-b", "user-a"]);
@@ -134,7 +134,7 @@ mod tests {
             ("user-b", other.as_str()),
             ("bambu-lab-p1s", shipped.as_str()),
         ];
-        let list = catalog(rows).unwrap();
+        let list = printers(rows).unwrap();
         let errors: Vec<String> = list
             .iter()
             .filter_map(|e| e.printer.as_ref().err().map(ToString::to_string))

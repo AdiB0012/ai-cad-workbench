@@ -4,11 +4,11 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.46, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.47, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.46
+### Changes in version 0.47
 
-Version 0.46 imports printer profiles from OrcaSlicer and PrusaSlicer (ACW-53, F-500).
+Version 0.47 imports printer profiles from OrcaSlicer and PrusaSlicer (ACW-53, F-500).
 
 | Area | Change |
 | --- | --- |
@@ -17,6 +17,17 @@ Version 0.46 imports printer profiles from OrcaSlicer and PrusaSlicer (ACW-53, F
 | Data and storage | The library's third table holds the imported printers. |
 | Files | `settings.json` schema 6 keeps the printer new projects start with. |
 | UI architecture | The printer commands and the printers slice. |
+
+### Changes in version 0.46
+
+Version 0.46 builds the manufacturing targets: the project's default, a part's own, and the values `targets.lock` pins (ACW-59, F-800, AD-13).
+
+| Area | Change |
+| --- | --- |
+| Data and storage | What `targets.lock` holds: one entry per target in use, with the whole printer profile, the whole material and the fit table. `project.toml` names the default. |
+| Executors | `set_target` runs in the core, on a catalog the app keeps from the library. |
+| Checks and targets | How a target is chosen, named, read back and refreshed, and what a new project starts with. |
+| UI | The preview of a change lists the targets it alters. |
 
 ### Changes in version 0.45
 
@@ -632,6 +643,7 @@ Every error names where it happened (part, feature, reference) and carries up to
 - **Feature tools** run in the core. The executor turns the input into the graph's form (Appendix A, 2.1), appends the feature to its part, declares the body a sketch or a `new` operation names, and writes the intent record. The rebuild gate then rebuilds the part, and the tool's measurements come from that rebuild, never from the executor.
 - **Sketches** have no solid, so the core measures them from the rebuild request: its loops, its open chains and the area they bound (Appendix A, 2.2).
 - **Edits of a part's graph** run in the core too: `set_feature`, `delete_feature`, `set_alias`, and `create_part` for a new part. The rebuild gate checks the part each one changes, so a deletion that a later feature depends on is refused at that feature, with its error (Appendix A, 2.7). A deletion is measured like an edit, over the whole part. `delete_part` takes a whole part out, so nothing is left to rebuild; it reports the features the part held.
+- **`set_target`** runs in the core and pins from the printers, materials and fit tables of the app's library (Appendix A, 2.9). The app shares them with the executor as a catalog, and replaces it whenever the library changes. The library is not part of the model, so a replay of an action log gives the same target only with the same library; the change itself, the journal and undo hold every value.
 - **`measure` and `find_faces`** go to the geometry worker's `query`, on the part as the caller sees it: the committed model for a read, the staged one inside a turn.
 - **A tool without an executor** is refused with `DENIED`, which names the tool. The registry validates its input first, so every tool in the catalogue keeps its schema, whether it runs or not.
 
@@ -840,7 +852,7 @@ The project folder on disk is the durable truth. The core holds one in-memory co
 | File | Format | In git | Release |
 | --- | --- | --- | --- |
 | `project.toml`, `params.toml` | TOML | Yes | R1 |
-| `targets.lock` | JSON; the pinned fit table, material and printer profile | Yes | R1 |
+| `targets.lock` | JSON; each target in use, by name, with its printer profile, nozzle, plate, material and fit table. `project.toml` names the default | Yes | R1 |
 | `parts/*.feat.json` | JSON, Appendix B schema | Yes | R1 |
 | `parts/*.py` | Generated build123d script, read-only | Yes | R1 |
 | `intent.jsonl`, `prints.jsonl` | JSON Lines | Yes | R1 |
@@ -988,6 +1000,13 @@ The next step for a part is derived the same way, from its status, its open warn
 ### Checks and targets
 
 - Every part has a manufacturing target: printer, nozzle, plate, material and fit table, from the project default or a per-part override (F-800).
+  - `targets.lock` holds each target something is made for, with the whole printer profile, the whole material and the fit table, and how the print reaches the printer. `target` in `project.toml` names the default, and `target` in a part's file its own (Appendix B, section 2).
+  - `set_target` is the only way to change one (Appendix A, 2.9). It keeps the values a target has pinned until the user asks for the library's, so a new calibration or an edited material changes no project by itself (AD-13).
+  - The fit table is the user's calibration for the printer and the material where there is one, else the default. Both are found by the material's fit key, so a material the user added uses the tables of the one it was copied from. An imported printer has a calibration of its own, and the default tables of the printer it names in `fit_printer`.
+  - The file is part of the project, and anyone may have edited it. The core checks a target each time it reads one. A target that breaks a rule is never used: the model summary names it with the reason, and setting the target again mends it, with the choices its entry still shows.
+  - A project may hold a printer or a material this machine's library lacks. Its pinned values stay in use, also for a new target. Only newer values need the library.
+  - A new project starts with the printer picked in Settings, the nozzle and plate it ships with, and PLA. Until the user picks one, that is the Bambu Lab P1S (F-500). A project from before this version has no target until the user sets one.
+  - A target nothing is made for any more leaves the file. A print record therefore keeps the values it was printed with, not only the target's name (F-903, D-15).
 - **Printer profiles:** the Bambu Lab P1P and P1S profiles ship as data. Profiles from OrcaSlicer and PrusaSlicer are imported from their profile files into the library database (F-500, F-801).
   - The built-in profiles are TOML files in `crates/acw-print/data/printers/`, compiled into the app. Each holds the build volume, the usable area (printable area, edge margin, exclusion zones and printable height, as the vendor's slicer limits a stock printer), the enclosure, the nozzles and the plates, with the nozzle and plate that ship with the printer marked.
   - A profile also holds the thinnest and the thickest layer each nozzle prints (F-500). The built-in ones take them from Bambu Studio's printer presets.
@@ -1048,9 +1067,9 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - **Models.** The models slice names the adapter in use, or none until the user picks one, each adapter's model, the OpenAI-compatible server's address, and why the picked model is not connected, until it is. It says whether the app has looked for Claude Code yet, whether it is on this computer, its version and whether it is signed in once asked, and why asking failed. It says whether the server is on this computer, and for each of the last 8 addresses asked which models it offered and how many there were in all. It lists the Claude models the menu offers. The chat slice names the connected model (F-300, F-313). For each adapter with a model named, it lists that model's capabilities: each value, where it comes from (`fixed`, `set`, `detected` or `assumed`) and what detection found. It says whether detection answered, whom it asked, and why it failed (F-302).
 - **Materials.** The materials slice lists the built-in materials in the order of F-502, each with the user's edit where there is one, then the materials the user added, by name (F-502). Each gives its id, its origin (`built_in`, `edited` or `added`), its values, and the sources of each group, where an empty list means the user entered the values. A material the user added also gives its `fit_material`. A row that cannot be read gives its error in place of values. The slice says whether the library database is open and its rows can be read, so edits can be kept, and why not.
 - **Fits.** The fits slice lists the built-in printers and materials, and a fit table for each pair: its four values, whether it is calibrated, and the sources of a default table's values. A pair whose kept calibration cannot be read shows its default and says why. The slice holds the coupon's steps and peg size for the report, and why the library's calibrations could not be read (F-501).
-- **Printers.** The printers slice lists the built-in printers, then the imported ones, by name (F-500). Each gives its id, its origin (`built_in` or `imported`) and its profile, or why the library's row cannot be read. The slice names the printer new projects start with: the one the settings hold, or the first built-in one when they hold none that is there. It also says whether an import can be kept, and why the library could not be opened.
+- **Printers.** The printers slice lists the built-in printers, then the imported ones, by name (F-500). Each gives its id, its origin (`built_in` or `imported`) and its profile, or why the library's row cannot be read. The slice names the printer new projects start with: the one the settings hold, or the Bambu Lab P1S when they hold none that is there. Every printer that can be read is one a target can take, so an import or a removal also changes what `set_target` offers (F-800). A project keeps the values it pinned from a printer that was removed since (AD-13). It also says whether an import can be kept, and why the library could not be opened.
 - **Meshes.** The meshes slice lists each part in the model's order with its state: `ready`, `building` while it waits for its rebuild (still with the meshes it had), or `failed`. Each body with a mesh gives its handle, its triangle count and the names of each face in the mesh's order. `error` says why a part failed or a body has no mesh.
-- **Preview.** While a build's change waits for Accept or Reject, the preview slice says what it alters; otherwise it is empty (F-205). The core compares the staged workspace with the committed model. It lists each named parameter whose expression or value changes, with both before and after, so a parameter that follows a changed one is listed too. It lists each part the change adds, removes or alters: its own fields, such as an alias, and its features added, removed, moved or changed, each changed input before and after, as the feature's add tool takes it. A part that uses a changed parameter counts as altered, though its graph is the same. An altered part gives its size along X, Y and Z and its volume from each rebuild. The slice holds the ghost: the staged meshes of each part whose rebuild request the change alters, as the meshes slice holds them. The gate rebuilt those parts when each call was staged, so the ghost needs no rebuild of its own. A ghost whose result is gone waits as `building` and is rebuilt after the model's waiting parts. No value in the slice comes from the model.
+- **Preview.** While a build's change waits for Accept or Reject, the preview slice says what it alters; otherwise it is empty (F-205). The core compares the staged workspace with the committed model. It lists the project's target and each part's own where the change alters its choices or its values (F-800). It lists each named parameter whose expression or value changes, with both before and after, so a parameter that follows a changed one is listed too. It lists each part the change adds, removes or alters: its own fields, such as an alias, and its features added, removed, moved or changed, each changed input before and after, as the feature's add tool takes it. A part that uses a changed parameter counts as altered, though its graph is the same. An altered part gives its size along X, Y and Z and its volume from each rebuild. The slice holds the ghost: the staged meshes of each part whose rebuild request the change alters, as the meshes slice holds them. The gate rebuilt those parts when each call was staged, so the ghost needs no rebuild of its own. A ghost whose result is gone waits as `building` and is rebuilt after the model's waiting parts. No value in the slice comes from the model.
 - **Sliders.** A parameter written as a plain number with a unit gets a slider. Its range is a view choice, not model data: from zero to twice the value, so it moves back to the middle after each commit.
 
 ### Viewport

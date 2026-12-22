@@ -3,8 +3,9 @@
 // compares the two models; this only words and formats what it sent.
 // Lengths show to 0.01 mm (NF-21); units come from the message files
 // (NF-19).
-import type { FieldChange, InputValue, Measured, PreviewView, Valued } from './core';
+import type { FieldChange, InputValue, Measured, PreviewView, TargetChange, Valued } from './core';
 import type { MessageKey } from './i18n/index.svelte';
+import { madeForLine } from './target';
 
 /** One row of the preview's list. */
 export interface PreviewRow {
@@ -83,8 +84,22 @@ function fieldRow(label: string, change: FieldChange, t: Translate): PreviewRow 
   return { label: `${label}: ${field}`, before: was, after: now, note };
 }
 
+/** What a part or the project is made for, before and after (F-800). */
+function targetRow({ part, before, after }: TargetChange, t: Translate): PreviewRow {
+  const label = part === null ? t('preview.target') : t('preview.targetOf', { part });
+  const was = before && madeForLine(before, t);
+  const now = after && madeForLine(after, t);
+  if (was !== now) return { label, before: was, after: now, note: null };
+  // The same choices: the part stopped or started following the project,
+  // or the target takes newer values.
+  const note =
+    before?.own === after?.own ? 'preview.targetValues' : after?.own ? 'preview.targetOwn' : 'preview.targetDefault';
+  return { label, before: null, after: now, note: t(note) };
+}
+
 /**
- * The rows of the preview: the named parameters first, then each part with
+ * The rows of the preview: the named parameters first, then what the
+ * project and its parts are made for, then each part with
  * its size along each axis and its volume where they change, its own
  * fields and its features. A new part shows its whole size.
  */
@@ -101,6 +116,7 @@ export function previewRows(preview: PreviewView, t: Translate): PreviewRow[] {
     const note = p.before === null ? t('preview.new') : p.after === null ? t('preview.removed') : null;
     rows.push({ label: p.name, before, after, note });
   }
+  rows.push(...preview.targets.map((change) => targetRow(change, t)));
   for (const part of preview.parts) {
     if (part.change !== 'changed') {
       rows.push({

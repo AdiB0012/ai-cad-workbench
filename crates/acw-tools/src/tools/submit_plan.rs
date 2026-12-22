@@ -12,8 +12,8 @@ use crate::types::*;
 
 /// What an assertion checks. Verify measures `size`, `hole` and
 /// `clearance`; `checks_pass` and `fits_target` need the print checks and
-/// the part's manufacturing target, which this version does not have, so
-/// Verify reports them as not checked (Appendix A, 2.8).
+/// the check against the target's usable volume, which this version does
+/// not have, so Verify reports them as not checked (Appendix A, 2.8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]

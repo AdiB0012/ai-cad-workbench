@@ -12,11 +12,16 @@
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use acw_print::slicer::{self, Places, Problem, Refusal, Scan};
-use acw_print::{Entry, Origin, PrinterProfile, Slicer, catalog};
+use acw_print::{Entry, Origin, PrinterProfile, Slicer};
 use acw_store::{Library, PrinterRow};
 use serde::Serialize;
 
 use crate::workbench::Failure;
+
+/// The printer a new project is made for until the user picks another: the
+/// one in the spec's own example of a target (section 4.8). Whether the
+/// owner's P1 is a P1P or a P1S is still open there (section 11).
+pub const DEFAULT_PRINTER: &str = "bambu-lab-p1s";
 
 /// Where the slicers' settings are looked for: in the user's own folders,
 /// or where a test put them.
@@ -201,7 +206,7 @@ impl Printers {
     }
 
     fn take(&mut self, rows: &[PrinterRow]) {
-        match catalog(rows.iter().map(|r| (r.id.as_str(), r.toml.as_str()))) {
+        match acw_print::printers(rows.iter().map(|r| (r.id.as_str(), r.toml.as_str()))) {
             Ok(entries) => self.entries = entries,
             Err(err) => {
                 // A built-in profile that does not read is a broken build,
@@ -226,10 +231,7 @@ impl Printers {
                     error: e.printer.as_ref().err().map(ToString::to_string),
                 })
                 .collect(),
-            default: self
-                .default_printer(default)
-                .map(|p| p.id.clone())
-                .unwrap_or_default(),
+            default: self.default_id(default).to_string(),
             editable: self.loaded,
             error: self.error.clone(),
         }
@@ -243,12 +245,21 @@ impl Printers {
             .and_then(|e| e.printer.as_ref().ok())
     }
 
-    /// The printer new projects start with: the one the settings name, or
-    /// the first built-in one when they name none that is there. `None`
-    /// only in a broken build.
-    pub fn default_printer(&self, id: Option<&str>) -> Option<&PrinterProfile> {
-        id.and_then(|id| self.get(id))
-            .or_else(|| self.entries.iter().find_map(|e| e.printer.as_ref().ok()))
+    /// The id of the printer new projects start with: the one the settings
+    /// name, or [`DEFAULT_PRINTER`] when they name none that can be read.
+    pub fn default_id<'a>(&'a self, setting: Option<&str>) -> &'a str {
+        setting
+            .and_then(|id| self.get(id))
+            .map_or(DEFAULT_PRINTER, |p| p.id.as_str())
+    }
+
+    /// Every printer whose profile can be read: the ones a target can take
+    /// (F-800).
+    pub fn readable(&self) -> Vec<PrinterProfile> {
+        self.entries
+            .iter()
+            .filter_map(|e| e.printer.as_ref().ok().cloned())
+            .collect()
     }
 
     /// Keeps a profile read from a slicer, and answers its id. A preset
@@ -408,7 +419,7 @@ mod tests {
         assert_eq!((mine.id.as_str(), &mine.profile), ("user-mine", &None));
         assert!(mine.error.is_some());
         // It is no printer to start a project with.
-        assert_eq!(view.default, "bambu-lab-p1p");
+        assert_eq!(view.default, DEFAULT_PRINTER);
         // The same preset imported again gets an id of its own.
         let id = printers.import(&library, from_slicer("Mine")).unwrap();
         assert_eq!(id, "user-mine-2");

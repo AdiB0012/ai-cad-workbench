@@ -141,6 +141,39 @@ fn a_crash_loses_no_edit() {
     assert_eq!(ready(&root).transactions.state(), &state);
 }
 
+/// F-800, AD-13: a target change is an edit like any other. A crash
+/// loses neither the values it pinned nor which target is the default.
+#[test]
+fn a_crash_loses_no_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("car");
+    Project::create_for(&root, "car", Some(("pla", json!({ "material": "pla" })))).unwrap();
+    let Opened {
+        mut session,
+        transactions: mut tx,
+    } = ready(&root);
+    assert_eq!(tx.state().default_target(), Some("pla"));
+    let change = ChangeSet::default()
+        .set_target("petg", json!({ "material": "petg" }))
+        .set_default_target(Some("petg"))
+        .remove_target("pla");
+    tx.edit(Source::Hand, "PETG", change, 0, session.journal())
+        .unwrap();
+    drop(session);
+
+    let Opened {
+        session,
+        transactions: tx,
+    } = recover(&root).restore().unwrap();
+    assert_eq!(tx.state().default_target(), Some("petg"));
+    drop(session);
+    // Restoring saved the files, which hold the same.
+    let state = ready(&root).transactions.state().clone();
+    assert_eq!(&state, tx.state());
+    let names: Vec<&str> = state.targets().map(|(name, _)| name).collect();
+    assert_eq!(names, ["petg"]);
+}
+
 #[test]
 fn discard_keeps_the_saved_files_and_revisions_go_on() {
     let dir = tempfile::tempdir().unwrap();

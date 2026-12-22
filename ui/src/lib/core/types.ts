@@ -212,10 +212,21 @@ export interface PartChange {
   after: Measured | null;
 }
 
+/** A target the change alters (F-800). */
+export interface TargetChange {
+  /** The part, or `null` for the project's default. */
+  part: string | null;
+  before: MadeFor | null;
+  /** The same choices as before mean that the target takes newer values. */
+  after: MadeFor | null;
+}
+
 /** The preview slice: what a waiting change alters, and its ghost (F-205). */
 export interface PreviewView {
   /** Each named parameter whose expression or value changes, by name. */
   parameters: ParameterChange[];
+  /** What the change does to the project's target and the parts' own. */
+  targets: TargetChange[];
   /** Each part the change adds, removes or alters. */
   parts: PartChange[];
   /** The ghost: each part the change adds or alters, as the staged model builds it. */
@@ -234,7 +245,31 @@ export interface ConnectionView {
   local_only: boolean;
 }
 
-/** A built-in printer or material. */
+/** What a part or the project is made for (F-800, D-12): the values `targets.lock` pins. */
+export interface MadeFor {
+  /** The target's name in `targets.lock`. */
+  name: string;
+  /** False for a part that follows the project's default, and for the default. */
+  own: boolean;
+  /** `null` when the target cannot be used; `error` then says why. */
+  target: TargetView | null;
+  error: string | null;
+}
+
+export type NozzleMaterial = 'stainless_steel' | 'hardened_steel' | 'brass' | 'tungsten_carbide' | 'unknown';
+
+/** A target's choices, by id and by name. */
+export interface TargetView {
+  printer: Named;
+  nozzle_mm: number;
+  nozzle_material: NozzleMaterial;
+  plate: Named;
+  material: Named;
+  /** Whether the fit table was measured on the user's printer (F-501). */
+  calibrated: boolean;
+}
+
+/** A printer, plate or material: its id and the name a person reads. */
 export interface Named {
   id: string;
   name: string;

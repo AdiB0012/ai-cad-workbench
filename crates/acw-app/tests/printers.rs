@@ -152,7 +152,7 @@ fn without_a_slicer_there_is_nothing_to_import() {
     let run = app(dir.path());
     assert_eq!(run.ids(), BUILT_IN);
     let printers = run.printers();
-    assert_eq!(printers["default"], "bambu-lab-p1p");
+    assert_eq!(printers["default"], "bambu-lab-p1s");
     let p1s = run.printer("bambu-lab-p1s");
     assert_eq!(p1s["origin"], "built_in");
     assert_eq!(p1s["profile"]["build_volume"]["x_mm"], 256.0);
@@ -251,7 +251,7 @@ fn the_default_printer_is_kept_until_it_is_removed() {
     assert_eq!(err["code"], "printer_unknown");
 
     run.import("orcaslicer", "Workshop 0.4").unwrap();
-    assert_eq!(run.printers()["default"], "bambu-lab-p1p");
+    assert_eq!(run.printers()["default"], "bambu-lab-p1s");
     run.invoke("printers_set_default", json!({ "id": id }))
         .unwrap();
     assert_eq!(run.printers()["default"], id);
@@ -262,12 +262,12 @@ fn the_default_printer_is_kept_until_it_is_removed() {
     // While the library cannot be read, a built-in printer stands in, and
     // the choice stays.
     let closed = app_with(dir.path(), None);
-    assert_eq!(closed.printers()["default"], "bambu-lab-p1p");
+    assert_eq!(closed.printers()["default"], "bambu-lab-p1s");
     drop(closed);
 
     run.invoke("printers_remove", json!({ "id": id })).unwrap();
     assert_eq!(run.ids(), BUILT_IN);
-    assert_eq!(run.printers()["default"], "bambu-lab-p1p");
+    assert_eq!(run.printers()["default"], "bambu-lab-p1s");
     drop(run);
 
     // The choice went with the printer: the same preset imported again is
@@ -275,16 +275,16 @@ fn the_default_printer_is_kept_until_it_is_removed() {
     let run = app(dir.path());
     assert_eq!(run.ids(), BUILT_IN);
     run.import("orcaslicer", "Workshop 0.4").unwrap();
-    assert_eq!(run.printers()["default"], "bambu-lab-p1p");
+    assert_eq!(run.printers()["default"], "bambu-lab-p1s");
 }
 
 #[test]
 fn a_built_in_printer_can_be_the_default_but_not_removed() {
     let dir = tempfile::TempDir::new().unwrap();
     let run = app(dir.path());
-    run.invoke("printers_set_default", json!({ "id": "bambu-lab-p1s" }))
+    run.invoke("printers_set_default", json!({ "id": "bambu-lab-p1p" }))
         .unwrap();
-    assert_eq!(run.printers()["default"], "bambu-lab-p1s");
+    assert_eq!(run.printers()["default"], "bambu-lab-p1p");
     let err = run
         .invoke("printers_remove", json!({ "id": "bambu-lab-p1s" }))
         .unwrap_err();
@@ -294,7 +294,7 @@ fn a_built_in_printer_can_be_the_default_but_not_removed() {
         .unwrap_err();
     assert_eq!(err["code"], "printer_unknown");
     assert_eq!(run.ids(), BUILT_IN);
-    assert_eq!(run.printers()["default"], "bambu-lab-p1s");
+    assert_eq!(run.printers()["default"], "bambu-lab-p1p");
 }
 
 #[test]

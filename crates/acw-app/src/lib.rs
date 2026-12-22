@@ -22,6 +22,7 @@ pub mod privacy;
 pub mod selection;
 pub mod settings;
 pub mod startup;
+pub mod target;
 pub mod turn;
 pub mod workbench;
 
