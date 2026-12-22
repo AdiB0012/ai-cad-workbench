@@ -512,6 +512,13 @@ impl Bench {
     ) -> Result<(T, Applied), Failure> {
         let mut bench = self.workbench(turn);
         let result = op(&mut bench, &clock::now());
+        // While the workbench is held: once it is let go, a reply that ends
+        // may start its turn's next reply, and a turn read before that
+        // would stop the new reply (F-309). And before the window hears of
+        // the change: the window sends Stop at once, so a turn it shows
+        // must already be one a stop finds.
+        self.let_go_of_replies(bench.chat_turn());
+        self.follow_turn(app, &bench);
         if let Some(patch) = bench.publish() {
             *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
             // A patch that does not arrive leaves a gap; the UI then asks
@@ -522,11 +529,6 @@ impl Bench {
         }
         let waiting = bench.view_waiting() || bench.checks_waiting();
         let revision = bench.revision();
-        // While the workbench is held: once it is let go, a reply that ends
-        // may start its turn's next reply, and a turn read before that
-        // would stop the new reply (F-309).
-        self.let_go_of_replies(bench.chat_turn());
-        self.follow_turn(app, &bench);
         drop(bench);
         if waiting {
             self.build_view(app);
