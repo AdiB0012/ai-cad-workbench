@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.16, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.17, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,14 +17,23 @@ Dec 22, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.16
+### Changes in version 0.17
 
-Version 0.16 says what `mass_properties` does beyond its schema, now that it runs, and adds to its answer (ACW-51, F-600, F-502).
+Version 0.17 says what `mass_properties` does beyond its schema, now that it runs, and adds to its answer (ACW-51, F-600, F-502).
 
 | Area | Change |
 | --- | --- |
 | 2.15 Mass properties | New: what the estimate assumes, where the density and the print settings come from, what standard parts weigh, and which errors the tool gives. |
 | `mass_properties@1` | The summary says the mass is an estimate. The answer gives the walls, the line width and the infill it assumed, and `material_source` names the material by its id. |
+
+### Changes in version 0.16
+
+Version 0.16 lets `check_printability` run the fit in the usable volume (ACW-61, F-802, AC-14).
+
+| Area | Change |
+| --- | --- |
+| 2.12 Print checks | `build_volume` runs: what it reads, when it passes, warns or fails, and what its result gives. A part with no body is refused before the worker is asked. |
+| `check_printability@1` | A `build_volume` result gives `size_mm`, `usable_mm`, `excess_mm` on a fail, `zones` on a warning and `turned`. The example adds one. |
 
 ### Changes in version 0.15
 
@@ -307,9 +316,10 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 `check_printability` checks a part against the target it is made for (F-504, F-802). The limits come from the target and the rules engine, never from the model (AD-04). A finding is a warning or a failure; it never stops a change (AD-17).
 
-- **Which checks.** Without `checks`, every check this version runs. This version runs `overhang`. A check it does not run yet, named in `checks`, is `INVALID_INPUT` at its place in the list.
+- **Which checks.** Without `checks`, every check this version runs. This version runs `overhang` and `build_volume`. A check it does not run yet, named in `checks`, is `INVALID_INPUT` at its place in the list.
 - **The answer.** `target` names the target, and `version` the version of the part that was checked, its geometry hash (AD-14). `results` holds one result for each check, in the order of the check list: `overhang`, `min_wall`, `smallest_feature`, `build_volume`. A result says `pass`, `warn` or `fail`, with what was measured and its limit.
 - **Overhang.** The part is checked as modeled, standing on the plate at its lowest point. `angle_deg` is its steepest overhang from the vertical, and `limit_deg` the steepest that prints without support. A face past the limit is a warning, and `faces` lists those faces by name, sorted; a face no feature named is not listed. A face exactly at the limit passes.
+- **Build volume.** The box around the part's bodies, as modeled or turned a quarter turn about Z, against the usable volume of the target's printer (architecture, "Checks and targets"). `size_mm` is the box and `usable_mm` the usable volume, along X, Y and Z. A box past a limit fails, and `excess_mm` gives the excess along each axis as modeled, 0 where it fits. A box that fits but finds no place on the plate clear of the exclusion zones warns, and `zones` names them: the part fits only if its outline clears them. `turned` is true when the box fits only turned. The check reads the kept rebuild, so it needs no worker.
 - **Orientation.** `orientation` takes only `as_modeled` until orientations are scored (F-506). `best` is `INVALID_INPUT`.
 - **Errors.** A part that does not exist, is made for no printer, has a target that cannot be read, has no body, or does not rebuild is `INVALID_INPUT`. A check that could not measure the part is `CHECK_FAILED`. A worker that crashed, whose kernel did not load or that ran out of time is `WORKER_CRASHED` or `LIMIT_EXCEEDED`, and the next call tries again.
 
