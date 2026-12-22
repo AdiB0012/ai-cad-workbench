@@ -24,6 +24,8 @@ export interface ProjectInfo {
   saved: boolean;
   /** Why the last save did not work, until a save works again. */
   save_error: Failure | null;
+  /** The project's default target, which every part without its own follows; `null` for none (F-800). */
+  made_for: MadeFor | null;
 }
 
 /** A value as a tool takes it: a number in the field's unit, an expression, or a word. */
@@ -53,6 +55,10 @@ export interface IntentView {
 
 export interface PartView {
   id: string;
+  /** What the part is made for: its own target, or the project's default (F-800). */
+  made_for: MadeFor | null;
+  /** The part's short names for faces, such as `top`, and the face name each stands for. */
+  aliases: Record<string, string>;
   features: FeatureView[];
 }
 
@@ -154,6 +160,8 @@ export interface Slices {
   costs: CostsView;
   /** The built-in materials, the user's edits and the materials the user added (F-502). */
   materials: MaterialsView;
+  /** What the open project and its parts can be made for (F-800). */
+  targets: TargetChoices;
 }
 
 /** What a change does to an item (F-205). */
@@ -256,9 +264,16 @@ export interface MadeFor {
   /** `null` when the target cannot be used; `error` then says why. */
   target: TargetView | null;
   error: string | null;
+  /** The ids a target that cannot be used still names: the picker starts from them. */
+  kept: {
+    printer: string;
+    nozzle: { diameter_mm: number; material: NozzleMaterial };
+    plate: string;
+    material: string;
+  } | null;
 }
 
-export type NozzleMaterial = 'stainless_steel' | 'hardened_steel';
+export type NozzleMaterial = 'stainless_steel' | 'hardened_steel' | 'brass' | 'tungsten_carbide' | 'unknown';
 
 /** A target's choices, by id and by name. */
 export interface TargetView {
@@ -275,6 +290,29 @@ export interface TargetView {
 export interface Named {
   id: string;
   name: string;
+}
+
+/** What the target picker offers (F-800). `set_target` takes the same. */
+export interface TargetChoices {
+  printers: PrinterChoice[];
+  materials: Named[];
+}
+
+export interface PrinterChoice extends Named {
+  nozzles: NozzleChoice[];
+  plates: PlateChoice[];
+}
+
+/** A nozzle the printer takes. `included`: it ships with the printer. */
+export interface NozzleChoice {
+  diameter_mm: number;
+  material: NozzleMaterial;
+  included: boolean;
+}
+
+/** A plate the printer takes. `included`: it ships with the printer. */
+export interface PlateChoice extends Named {
+  included: boolean;
 }
 
 /** A source a default fit table's values come from. Shown as text (F-810). */
@@ -885,6 +923,23 @@ export interface Edited {
   result: EditResult;
 }
 
+/**
+ * A tool the right-click menu may offer (F-120): one a model may call too,
+ * that changes or reads the model, with its input schema (Appendix A).
+ */
+export interface MenuTool {
+  /** The versioned id, such as `add_fillet@1`. */
+  id: string;
+  name: string;
+  version: number;
+  group: string;
+  effect: 'propose' | 'read';
+  /** `confirm`: the user's click on its own dialog comes first (F-209). */
+  risk: 'safe' | 'confirm';
+  summary: string;
+  input: Record<string, unknown>;
+}
+
 /** The formats `export@1` writes (F-702). */
 export type ExportFormat = 'step' | 'stl' | '3mf';
 
@@ -910,8 +965,17 @@ export interface Commands {
   project_close: { args: NoArgs; result: Applied };
   edit_undo: { args: { based_on: number }; result: Applied };
   edit_redo: { args: { based_on: number }; result: Applied };
-  /** A hand edit through the tool registry (F-107, F-902). `label` names it in the history. */
-  edit_call: { args: { tool: string; input: unknown; label: string; based_on: number }; result: Edited };
+  /** The tools the right-click menu may offer, with their input schemas (F-120). */
+  tools_list: { args: NoArgs; result: MenuTool[] };
+  /**
+   * A hand edit through the tool registry (F-107, F-902). `label` names it in
+   * the history. `confirmed` says the user clicked OK in the tool's own
+   * dialog; without it, a `confirm` tool answers `DENIED` (F-209).
+   */
+  edit_call: {
+    args: { tool: string; input: unknown; label: string; confirmed?: boolean; based_on: number };
+    result: Edited;
+  };
   /** What `edit_call` would answer, committing nothing (architecture, "Live edits"). */
   edit_preview: { args: { tool: string; input: unknown; based_on: number }; result: EditResult };
   /** Selects what the window clicked; with `add`, it joins the selection or leaves it (F-110). */

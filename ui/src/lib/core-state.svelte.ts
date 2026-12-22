@@ -25,6 +25,7 @@ import type {
   Limits,
   MaterialsView,
   MaterialValues,
+  MenuTool,
   ModelProvider,
   ModelsView,
   PartView,
@@ -34,6 +35,7 @@ import type {
   PreviewView,
   Price,
   SelectTarget,
+  TargetChoices,
   Selected,
   ProjectInfo,
   RecoveryView,
@@ -123,6 +125,8 @@ export class CoreState {
   pendingChange = $state<PreviewView | null>(null);
   /** Each printer and material's fit table, and the calibration coupon (F-501): the core's fits slice. */
   fits = $state<FitsView>({ printers: [], materials: [], tables: [], coupon: { steps_mm: [], peg_mm: 0 }, error: null, library_error: null });
+  /** What the open project and its parts can be made for (F-800): the core's targets slice. */
+  targets = $state<TargetChoices>({ printers: [], materials: [] });
   /**
    * The pieces of the reply under way that came after the chat slice, as
    * `agent:stream` events (F-309). A piece that skips one stops it: the
@@ -145,6 +149,12 @@ export class CoreState {
    * It holds until the model or the project changes.
    */
   answer = $state<{ tool: string; input: unknown; result: EditResult } | null>(null);
+  /**
+   * The tools the right-click menu may offer (F-120), asked for once: a
+   * tool's version never changes while the app runs. Empty until the core
+   * has answered.
+   */
+  tools = $state.raw<MenuTool[]>([]);
 
   /** The part whose export is under way, if any (F-702). */
   exporting = $state<string | null>(null);
@@ -173,6 +183,15 @@ export class CoreState {
       stop();
       stopPieces();
     };
+  }
+
+  /** Asks the core which tools the right-click menu may offer (F-120). Without an answer the menu offers no tool. */
+  async loadTools(): Promise<void> {
+    try {
+      this.tools = await this.core.invoke('tools_list');
+    } catch (err) {
+      console.error('tools_list failed:', err);
+    }
   }
 
   /** Adds a piece of the reply under way, in order (F-309). */
@@ -282,6 +301,7 @@ export class CoreState {
     if (set.preview !== undefined) this.pendingChange = set.preview;
     if (set.fits !== undefined) this.fits = set.fits;
     if (set.costs !== undefined) this.costs = set.costs;
+    if (set.targets !== undefined) this.targets = set.targets;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -402,15 +422,18 @@ export class CoreState {
    * step, in the action log. It is sent like {@link run}, based on the model
    * revision the commands before it left, and waits for its patch. Resolves
    * to the tool's result, which carries a refusal as its error, or to `null`
-   * when the command failed; that shows as `failure`.
+   * when the command failed; that shows as `failure`. `confirmed` is the
+   * user's click in the tool's own dialog, which a `confirm` tool needs
+   * (F-209).
    */
-  edit(tool: string, input: unknown, label: string): Promise<EditResult | null> {
+  edit(tool: string, input: unknown, label: string, confirmed = false): Promise<EditResult | null> {
     return this.send(async () => {
       try {
         const edited = await this.core.invoke('edit_call', {
           tool,
           input,
           label,
+          ...(confirmed ? { confirmed } : {}),
           based_on: this.project?.revision ?? 0,
         });
         this.failure = null;

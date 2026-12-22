@@ -18,6 +18,7 @@ pub mod materials;
 pub mod mesh;
 pub mod models;
 pub mod preview;
+pub mod printers;
 pub mod privacy;
 pub mod selection;
 pub mod settings;
@@ -131,6 +132,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
         .manage(shell)
         .manage(bench)
         .manage(calibration::Coupons::default())
+        .manage(printers::Slicers::default())
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::ui_ready,
@@ -175,6 +177,10 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::materials_save,
             commands::materials_add,
             commands::materials_remove,
+            commands::printers_scan,
+            commands::printers_import,
+            commands::printers_remove,
+            commands::printers_set_default,
         ])
         .setup(move |app| {
             if let Some((clock, timeout)) = watchdog {
@@ -203,8 +209,9 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
                 }
             });
             networker.start_keys(app.handle(), keychain);
-            // F-502: the materials the user edited and added live in the
-            // library database, in the app-data folder.
+            // F-502, F-501, F-500: the user's materials, calibrated fit
+            // tables and imported printers live in the library database, in
+            // the app-data folder.
             networker.start_library(app.handle(), app.path().app_data_dir().ok());
             // Without the worker, parameters still change; parts do not
             // (F-104).
@@ -274,11 +281,11 @@ fn follow_month<R: Runtime>(app: &AppHandle<R>, bench: &Bench) -> Result<(), wor
 }
 
 /// Saves and closes the open project when the app ends, so its files hold
-/// every committed edit.
+/// every committed edit, and stops the AI turn under way.
 fn save_on_exit<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
     if let RunEvent::Exit = event
         && let Some(bench) = tauri::Manager::try_state::<Bench>(app)
-        && let Err(err) = bench.change(app, |wb, _| wb.close())
+        && let Err(err) = bench.close_for_good(app)
     {
         eprintln!("the project was not saved on exit: {}", err.detail);
     }

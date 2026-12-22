@@ -10,13 +10,18 @@ use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_extrude::FEATURE_ERRORS;
 use crate::types::*;
 
-/// What a nozzle is made of. Abrasive filaments need hardened steel.
+/// What a nozzle is made of. Abrasive filaments need hardened steel or
+/// tungsten carbide. An imported printer's nozzle is `unknown` where the
+/// slicer does not say (F-500).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
 pub enum NozzleMaterial {
     StainlessSteel,
     HardenedSteel,
+    Brass,
+    TungstenCarbide,
+    Unknown,
 }
 
 impl From<NozzleMaterial> for acw_print::NozzleMaterial {
@@ -24,6 +29,9 @@ impl From<NozzleMaterial> for acw_print::NozzleMaterial {
         match material {
             NozzleMaterial::StainlessSteel => Self::StainlessSteel,
             NozzleMaterial::HardenedSteel => Self::HardenedSteel,
+            NozzleMaterial::Brass => Self::Brass,
+            NozzleMaterial::TungstenCarbide => Self::TungstenCarbide,
+            NozzleMaterial::Unknown => Self::Unknown,
         }
     }
 }

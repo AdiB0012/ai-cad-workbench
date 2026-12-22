@@ -5,18 +5,23 @@
   // derives it (AD-14). Each feature shows why it exists, cut to one line,
   // and a screen reader reads that as the option's description (F-207).
   // Click a feature to pick it, double-click to edit it; the arrow keys move
-  // the pick within a part.
+  // the pick within a part. Each part says what it is made for (F-800). A
+  // right-click, or the keyboard's menu key, opens the menu of a feature or
+  // a part (F-120).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import ActionButton from './ActionButton.svelte';
   import ExportMenu from './ExportMenu.svelte';
   import FeatureProperties from './FeatureProperties.svelte';
   import ParameterEditor from './ParameterEditor.svelte';
+  import TargetLine from './TargetLine.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
+  const menu = getContext<EditMenu>('menu');
 
   // Each part can be selected whole (F-110): an action, so the palette
   // lists it and a key reaches it (NF-20). It is registered before the
@@ -28,7 +33,7 @@
         id: `selection.part.${id}`,
         label: () => 'selection.selectPart',
         params: () => ({ part: id }),
-        pressed: () => core.selectedRefs.some((s) => s.kind === 'part' && s.part === id),
+        pressed: () => isSelected(id),
         run: () => void core.selectTarget({ part: { part: id } }, false),
       }),
     );
@@ -59,7 +64,33 @@
 
   async function edit(part: string, feature: string): Promise<void> {
     await pick(part, feature);
-    tree?.querySelector<HTMLInputElement>('.properties input')?.focus();
+    actions.run('properties.focus');
+  }
+
+  function isSelected(part: string): boolean {
+    return core.selectedRefs.some((s) => s.kind === 'part' && s.part === part);
+  }
+
+  /** Where a menu opens: at the pointer, or below the row for the keyboard's menu key. */
+  function menuPoint(event: MouseEvent): [number, number] {
+    if (event.button === 2) return [event.clientX, event.clientY];
+    const row = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    return [row.left + 12, row.bottom];
+  }
+
+  async function onfeaturemenu(event: MouseEvent, part: string, feature: string): Promise<void> {
+    event.preventDefault();
+    const at = menuPoint(event);
+    await pick(part, feature);
+    menu.show('feature', ...at);
+  }
+
+  /** The menu of the selection a part belongs to; a part that is not selected is selected first. */
+  async function onpartmenu(event: MouseEvent, part: string): Promise<void> {
+    event.preventDefault();
+    const at = menuPoint(event);
+    const ready = isSelected(part) ? Promise.resolve(true) : core.selectTarget({ part: { part } }, false);
+    await menu.showOnce(ready, 'selection', ...at);
   }
 
   function onkeydown(event: KeyboardEvent, part: string, ids: string[], index: number): void {
@@ -90,9 +121,13 @@
           {#each core.parts as part (part.id)}
             <li>
               <div class="row">
-                <span class="part"><ActionButton id={`selection.part.${part.id}`} variant="text">{part.id}</ActionButton></span>
+                <!-- The menu key reaches this from the button inside. -->
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <span class="part" oncontextmenu={(event) => onpartmenu(event, part.id)}><ActionButton id={`selection.part.${part.id}`} variant="text">{part.id}</ActionButton></span>
+                {#if part.made_for?.own}<span class="own">{t('target.own')}</span>{/if}
                 <ExportMenu part={part.id} />
               </div>
+              <TargetLine part={part.id} made={part.made_for} place="tree" />
               {#if part.features.length > 0}
                 {@const ids = part.features.map((f) => f.id)}
                 <ul class="features" role="listbox" aria-label={t('project.featuresOf', { part: part.id })}>
@@ -110,6 +145,7 @@
                       class:suppressed={feature.suppressed}
                       onclick={() => pick(part.id, feature.id)}
                       ondblclick={() => edit(part.id, feature.id)}
+                      oncontextmenu={(event) => onfeaturemenu(event, part.id, feature.id)}
                       onkeydown={(event) => onkeydown(event, part.id, ids, index)}
                     >
                       <span class="id">{feature.id}</span>
@@ -189,6 +225,14 @@
   }
   .part :global(button[aria-pressed='true']) {
     color: var(--accent);
+  }
+  .own {
+    margin-right: auto;
+    padding: 0 5px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    font-size: 11px;
+    color: var(--muted);
   }
   .features {
     margin: 2px 0 0 6px;

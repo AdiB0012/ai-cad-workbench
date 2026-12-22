@@ -27,7 +27,7 @@ use acw_rules::Material;
 use acw_rules::fit::{self, FitTable};
 
 use crate::error::Error;
-use crate::profile::{NozzleMaterial, PrinterProfile};
+use crate::profile::{self, NozzleMaterial, PrinterProfile};
 
 /// A nozzle of a printer, by its diameter and what it is made of.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -109,6 +109,10 @@ impl Target {
     /// file is part of the project, so anyone may have edited it by hand: a
     /// target that breaks a rule is refused, never used.
     pub fn read(name: &str, value: &serde_json::Value) -> Result<Self, Error> {
+        let mut value = value.clone();
+        if let Some(printer) = value.get_mut("printer") {
+            profile::migrate(printer);
+        }
         let target = Self::deserialize(value).map_err(|e| Error::Target {
             target: name.to_string(),
             message: format!("does not read: {e}"),
@@ -136,11 +140,11 @@ impl Target {
     /// `Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate`.
     /// The window writes its own line in the user's language (NF-19).
     pub fn made_for(&self) -> String {
+        // Stainless steel is the usual nozzle, and an unknown one is not
+        // guessed: both go by their diameter alone.
         let nozzle = match self.nozzle.material {
             NozzleMaterial::StainlessSteel => format!("{} mm nozzle", self.nozzle.diameter_mm),
-            NozzleMaterial::HardenedSteel => {
-                format!("{} mm hardened steel nozzle", self.nozzle.diameter_mm)
-            }
+            _ => nozzle_label(self.nozzle),
         };
         let plate = self
             .printer
@@ -194,7 +198,7 @@ impl Target {
             .validate()
             .map_err(|e| invalid(e.to_string()))?;
         let table = &self.fit_table;
-        let printers = [self.printer.id.as_str(), fit_printer(&self.printer)];
+        let printers = [self.printer.id.as_str(), self.printer.fit_key()];
         if !printers.contains(&table.printer.as_str()) || table.material != self.material.fit_key()
         {
             return Err(invalid(format!(
@@ -207,12 +211,6 @@ impl Target {
         }
         Ok(())
     }
-}
-
-/// The printer whose default fit tables a printer builds with: its own
-/// id for every built-in printer.
-pub fn fit_printer(printer: &PrinterProfile) -> &str {
-    &printer.id
 }
 
 /// The name of the target a selection makes: its ids joined by `_`, in
@@ -240,15 +238,21 @@ fn nozzle_material_id(material: NozzleMaterial) -> &'static str {
     match material {
         NozzleMaterial::StainlessSteel => "stainless_steel",
         NozzleMaterial::HardenedSteel => "hardened_steel",
+        NozzleMaterial::Brass => "brass",
+        NozzleMaterial::TungstenCarbide => "tungsten_carbide",
+        NozzleMaterial::Unknown => "unknown",
     }
 }
 
 fn nozzle_label(nozzle: NozzleChoice) -> String {
     let material = match nozzle.material {
-        NozzleMaterial::StainlessSteel => "stainless steel",
-        NozzleMaterial::HardenedSteel => "hardened steel",
+        NozzleMaterial::StainlessSteel => "stainless steel ",
+        NozzleMaterial::HardenedSteel => "hardened steel ",
+        NozzleMaterial::Brass => "brass ",
+        NozzleMaterial::TungstenCarbide => "tungsten carbide ",
+        NozzleMaterial::Unknown => "",
     };
-    format!("{} mm {material} nozzle", nozzle.diameter_mm)
+    format!("{} mm {material}nozzle", nozzle.diameter_mm)
 }
 
 /// What the app can pin into a target: printer profiles, materials and
@@ -322,7 +326,9 @@ impl Catalog {
     /// user's calibration where there is one, otherwise the default table.
     /// Both are found by the material's fit key, so a material the user
     /// added takes the tables of the built-in material it was copied from
-    /// (owner decision on ACW-54). `None` when there is neither.
+    /// (owner decision on ACW-54). The default table is found by the
+    /// printer's fit key: an imported printer has none of its own (F-500).
+    /// `None` when there is neither.
     pub fn fit_table(
         &self,
         printer: &PrinterProfile,
@@ -336,7 +342,7 @@ impl Catalog {
         {
             return Ok(Some(table.clone()));
         }
-        fit::default_table(fit_printer(printer), key).map_err(Error::Rules)
+        fit::default_table(printer.fit_key(), key).map_err(Error::Rules)
     }
 
     /// The selection `change` makes of `current`: each choice it names

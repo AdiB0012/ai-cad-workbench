@@ -151,6 +151,8 @@ fn two_nozzles_of_one_size_need_a_choice_when_none_ships() {
     profile.nozzles.push(Nozzle {
         diameter_mm: 0.6,
         material: NozzleMaterial::StainlessSteel,
+        min_layer_mm: 0.12,
+        max_layer_mm: 0.42,
         included: false,
         cite: vec!["p1-hotend".into()],
     });
@@ -394,4 +396,40 @@ fn a_new_project_is_made_for_pla_on_the_printers_own_nozzle_and_plate() {
     assert_eq!(selection.material, "pla");
     assert_eq!(selection.printer, P1P);
     assert_eq!(selection.plate, "textured_pei");
+}
+
+/// NF-22, AD-13: a target pinned before profiles held layer heights keeps
+/// its values, and takes the heights alone from the built-in profile.
+#[test]
+fn a_target_with_a_version_1_profile_still_reads() {
+    let target = catalog()
+        .resolve(&catalog().default_selection(P1S).unwrap())
+        .unwrap();
+    let mut old = serde_json::to_value(&target).unwrap();
+    let printer = &mut old["printer"];
+    printer["schema_version"] = 1.into();
+    printer["name"] = "The P1S as it was".into();
+    for nozzle in printer["nozzles"].as_array_mut().unwrap() {
+        let nozzle = nozzle.as_object_mut().unwrap();
+        nozzle.remove("min_layer_mm").unwrap();
+        nozzle.remove("max_layer_mm").unwrap();
+        let cite = nozzle["cite"].as_array_mut().unwrap();
+        cite.retain(|key| key != "bambu-studio");
+    }
+    let sources = printer["sources"].as_object_mut().unwrap();
+    sources.remove("bambu-studio").unwrap();
+
+    let read = Target::read("t", &old).unwrap();
+    assert_eq!(read.printer.name, "The P1S as it was");
+    let mut expected = target;
+    expected.printer.name = "The P1S as it was".into();
+    assert_eq!(read, expected);
+
+    // A nozzle the built-in profile does not have gets no guessed height.
+    old["printer"]["nozzles"][1]["diameter_mm"] = 0.3.into();
+    let err = Target::read("t", &old).unwrap_err().to_string();
+    assert!(err.contains("min_layer_mm"), "{err}");
+    // Nor does a printer that is not built in.
+    old["printer"]["id"] = "other".into();
+    assert!(Target::read("t", &old).is_err());
 }

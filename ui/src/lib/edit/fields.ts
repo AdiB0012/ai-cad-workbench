@@ -28,24 +28,31 @@ export function fieldText(value: InputValue): string {
   return JSON.stringify(value);
 }
 
-const NUMBER = /^\s*-?\d+(?:\.\d+)?\s*$/;
+/** A number, with a decimal point or a decimal comma. */
+const NUMBER = /^-?\d+(?:[.,]\d+)?$/;
 const WORD = /^[A-Za-z_]\w*$/;
 
 /**
- * The value `set_feature` takes for the text typed into field `name`. A
- * quantity is a number in the field's unit; a word that names no parameter,
- * such as `through`, stays a word; anything else is an expression. Any other
- * field is the word as typed. The tool checks the value (Appendix A, 2.1).
+ * A quantity as the tools take it: a number in the field's unit; a word that
+ * names no parameter, such as `through`, stays a word; anything else is an
+ * expression.
+ */
+export function quantityValue(text: string, parameters: readonly string[] = []): number | string | { expr: string } {
+  const trimmed = text.trim();
+  if (NUMBER.test(trimmed)) {
+    return Number(trimmed.replace(',', '.'));
+  }
+  return WORD.test(trimmed) && !parameters.includes(trimmed) ? trimmed : { expr: trimmed };
+}
+
+/**
+ * The value `set_feature` takes for the text typed into field `name`: a
+ * quantity as {@link quantityValue} reads it, and any other field as the
+ * word typed. The tool checks the value (Appendix A, 2.1).
  */
 export function fieldValue(name: string, text: string, parameters: readonly string[] = []): InputValue {
   const trimmed = text.trim();
-  if (!isQuantity(name)) {
-    return trimmed;
-  }
-  if (NUMBER.test(trimmed)) {
-    return Number(trimmed);
-  }
-  return WORD.test(trimmed) && !parameters.includes(trimmed) ? trimmed : { expr: trimmed };
+  return isQuantity(name) ? quantityValue(trimmed, parameters) : trimmed;
 }
 
 /** A field that groups fields of its own, such as a pattern's `linear`. */

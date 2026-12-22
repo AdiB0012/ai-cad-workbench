@@ -1,0 +1,150 @@
+{
+  "printers": [
+    {
+      "id": "bambu-lab-p1p",
+      "name": "Bambu Lab P1P",
+      "nozzles": [
+        {
+          "diameter_mm": 0.4,
+          "material": "stainless_steel",
+          "included": true
+        },
+        {
+          "diameter_mm": 0.2,
+          "material": "stainless_steel",
+          "included": false
+        },
+        {
+          "diameter_mm": 0.4,
+          "material": "hardened_steel",
+          "included": false
+        },
+        {
+          "diameter_mm": 0.6,
+          "material": "hardened_steel",
+          "included": false
+        },
+        {
+          "diameter_mm": 0.8,
+          "material": "hardened_steel",
+          "included": false
+        }
+      ],
+      "plates": [
+        {
+          "id": "textured_pei",
+          "name": "Bambu Textured PEI Plate",
+          "included": true
+        },
+        {
+          "id": "cool",
+          "name": "Bambu Cool Plate",
+          "included": false
+        },
+        {
+          "id": "engineering",
+          "name": "Bambu Engineering Plate",
+          "included": false
+        },
+        {
+          "id": "high_temperature",
+          "name": "Bambu High Temperature Plate",
+          "included": false
+        },
+        {
+          "id": "cool_supertack",
+          "name": "Bambu Cool Plate SuperTack",
+          "included": false
+        }
+      ]
+    },
+    {
+      "id": "bambu-lab-p1s",
+      "name": "Bambu Lab P1S",
+      "nozzles": [
+        {
+          "diameter_mm": 0.4,
+          "material": "stainless_steel",
+          "included": true
+        },
+        {
+          "diameter_mm": 0.2,
+          "material": "stainless_steel",
+          "included": false
+        },
+        {
+          "diameter_mm": 0.4,
+          "material": "hardened_steel",
+          "included": false
+        },
+        {
+          "diameter_mm": 0.6,
+          "material": "hardened_steel",
+          "included": false
+        },
+        {
+          "diameter_mm": 0.8,
+          "material": "hardened_steel",
+          "included": false
+        }
+      ],
+      "plates": [
+        {
+          "id": "textured_pei",
+          "name": "Bambu Textured PEI Plate",
+          "included": true
+        },
+        {
+          "id": "cool",
+          "name": "Bambu Cool Plate",
+          "included": false
+        },
+        {
+          "id": "engineering",
+          "name": "Bambu Engineering Plate",
+          "included": false
+        },
+        {
+          "id": "high_temperature",
+          "name": "Bambu High Temperature Plate",
+          "included": false
+        },
+        {
+          "id": "cool_supertack",
+          "name": "Bambu Cool Plate SuperTack",
+          "included": false
+        }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "id": "pla",
+      "name": "PLA"
+    },
+    {
+      "id": "petg",
+      "name": "PETG"
+    },
+    {
+      "id": "asa",
+      "name": "ASA"
+    },
+    {
+      "id": "abs",
+      "name": "ABS"
+    },
+    {
+      "id": "pa",
+      "name": "PA"
+    },
+    {
+      "id": "pa-cf",
+      "name": "PA-CF"
+    },
+    {
+      "id": "tpu",
+      "name": "TPU"
+    }
+  ]
+}
