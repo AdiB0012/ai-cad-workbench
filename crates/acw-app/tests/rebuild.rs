@@ -395,11 +395,11 @@ fn the_menu_and_the_ai_make_the_same_insert_hole() {
                 "at": [{ "id": "p1", "at_mm": [20, 14] }] })
     };
     let measure = same_by_hand_and_by_ai(&mut path, "add_hole", &input, "[p1].wall");
-    assert_eq!(measure["hole_d_mm"], json!(4.372));
+    assert_eq!(measure["hole_d_mm"], json!(4.404));
     assert_eq!(measure["hole_depth_mm"], json!(6.7));
     assert_eq!(measure["fit_source"], json!("default:bambu-lab-p1s/pla"));
     // The kernel's volume: a cylinder of the hole's diameter and depth.
-    let cylinder = PI / 4.0 * 4.372_f64.powi(2) * 6.7;
+    let cylinder = PI / 4.0 * 4.404_f64.powi(2) * 6.7;
     let change = -measure["volume_change_mm3"].as_f64().unwrap();
     assert!(
         (change - cylinder).abs() < cylinder * 1e-4,

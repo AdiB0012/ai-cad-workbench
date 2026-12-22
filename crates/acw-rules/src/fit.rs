@@ -76,6 +76,25 @@ pub enum Calibration {
     Calibrated,
 }
 
+/// The hole compensation Bambu Studio gives a circular hole of `d_mm`, in
+/// mm per side, for every filament with no values of its own, as on a P1:
+/// 0.23415 - 0.008 x d, held between 0.088 and 0.22 mm. It is the curve
+/// the default tables' hole shrink comes from, at 6 mm (data/fits/; the
+/// values in `fdm_filament_common.json`, the formula in `LayerRegion.cpp`,
+/// <https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/src/libslic3r/LayerRegion.cpp>,
+/// read 2026-12-21).
+pub fn hole_compensation_mm(d_mm: f64) -> f64 {
+    (HOLE_COEF_3 + HOLE_COEF_2 * d_mm).clamp(HOLE_LIMIT_MIN, HOLE_LIMIT_MAX)
+}
+
+/// Bambu Studio's `hole_coef_2`, `hole_coef_3`, `hole_limit_min` and
+/// `hole_limit_max` (`resources/profiles/BBL/filament/fdm_filament_common.json`
+/// at the commit above).
+const HOLE_COEF_2: f64 = -0.008;
+const HOLE_COEF_3: f64 = 0.23415;
+const HOLE_LIMIT_MIN: f64 = 0.088;
+const HOLE_LIMIT_MAX: f64 = 0.22;
+
 /// A fit table for one printer and one material (F-501, D-07). Every
 /// value is in mm per side.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -93,6 +112,17 @@ pub struct FitTable {
 }
 
 impl FitTable {
+    /// How much smaller than designed a round hole of `d_mm` prints, in mm
+    /// per side. The table's hole shrink is measured with the coupon's
+    /// 6 mm steel pin ([`COUPON`]); a hole of another size follows the
+    /// curve Bambu Studio compensates holes by, scaled to that measure
+    /// ([`hole_compensation_mm`]). Small holes shrink more than large
+    /// ones: on the P1S default, a 4 mm insert hole by 0.202 mm and a
+    /// 22 mm bearing seat by 0.088 mm.
+    pub fn hole_shrink_at_mm(&self, d_mm: f64) -> f64 {
+        self.hole_shrink_mm * hole_compensation_mm(d_mm) / hole_compensation_mm(COUPON.peg_mm)
+    }
+
     /// The clearance per side for a fit class.
     pub fn clearance_mm(&self, class: FitClass) -> f64 {
         match class {
