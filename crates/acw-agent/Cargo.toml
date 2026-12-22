@@ -1,6 +1,6 @@
 [package]
 name = "acw-agent"
-description = "The assistant: its conversation and turn loop with the agent phases; the context builder and guardrails later (docs/architecture.md, AI agent and model gateway)."
+description = "The assistant: its conversation, the turn loop with the agent phases, the context builder and the guardrails (docs/architecture.md, AI agent and model gateway)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

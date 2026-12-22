@@ -3,10 +3,12 @@
 //!
 //! The tests need the geometry worker's Python, named by `ACW_PYTHON`: a
 //! runtime staged with `workers/stage_runtime.py`. CI runs them in the
-//! installer job on Linux, which stages one. Locally:
+//! installer job on Linux, which stages one. Locally, from the repository's
+//! folder (cargo runs the tests in the crate's folder, so the path is
+//! absolute):
 //!
 //! ```text
-//! ACW_PYTHON=target/python-runtime/python/bin/python3 \
+//! ACW_PYTHON=$PWD/target/python-runtime/python/bin/python3 \
 //!     cargo test -p acw-app --test rebuild -- --ignored --nocapture
 //! ```
 
@@ -28,7 +30,7 @@ use acw_core::transaction::NoJournal;
 use acw_store::session::load_state;
 use acw_store::{Project, layout};
 use acw_tools::{
-    CommandPath, CoreExecutor, Envelope, ErrorCode, MemoryLog, Registry, Request, Sinks,
+    CommandPath, Context, CoreExecutor, Envelope, ErrorCode, MemoryLog, Registry, Request, Sinks,
 };
 use acw_workers::Supervisor;
 use common::{copy_dir, golden, open};
@@ -260,11 +262,7 @@ fn a_part_exports_to_the_project_in_every_format() {
 fn the_menu_and_the_ai_make_the_same_fillet_and_chamfer() {
     // AC-23: a fillet and a chamfer, once by hand with the input the
     // right-click menu's form sends and once in an AI turn, on edges whose
-    // two faces have names of their own. The insert hole joins them once
-    // `add_hole@1` runs (ACW-56).
-    use acw_tools::{Actor, Context, Phase};
-    let at = "2026-12-22T10:00:00Z";
-    let part = "base_plate";
+    // two faces have names of their own.
     for (tool, field, value, side) in [
         ("add_fillet", "radius_mm", json!(1), "plate.side[e_front]"),
         (
@@ -277,87 +275,156 @@ fn the_menu_and_the_ai_make_the_same_fillet_and_chamfer() {
         let scratch = tempfile::tempdir().unwrap();
         let mut path = open("bracket", scratch.path());
         let input = |id: &str, why: &str| {
-            json!({ "part": part, "id": id, "intent": why, field: value,
+            json!({ "part": "base_plate", "id": id, "intent": why, field: value,
                     "edges": [{ "id": "e1", "edge": ["plate.start", side] }] })
         };
-        let made = |path: &CommandPath, id: &str| {
-            let graph = path.transactions().state().part(part).unwrap().clone();
-            let mut feature = graph["features"]
-                .as_array()
-                .unwrap()
-                .last()
-                .unwrap()
-                .clone();
-            assert_eq!(feature["id"], id);
-            feature["id"] = Value::Null;
-            feature["intent"] = Value::Null;
-            feature
-        };
-        let measured = |envelope: &Envelope, id: &str| {
-            assert!(envelope.ok, "{tool}: {envelope:?}");
-            let faces = envelope.measure["faces_made"].to_string();
-            assert!(faces.contains(&format!("{id}.face")), "{faces}");
-            assert!(envelope.measure["volume_change_mm3"].as_f64().unwrap() < -0.1);
-            let text = json!(envelope.measure).to_string().replace(id, "<id>");
-            serde_json::from_str::<Value>(&text).unwrap()
-        };
-        let mut log = MemoryLog::default();
-        let based_on = path.transactions().revision();
-        let by_hand = path.hand(
-            Request {
-                tool,
-                input: &input("by_hand_1", "By hand"),
-                confirmation: None,
-                at,
-            },
-            "Add base_plate.by_hand_1",
-            based_on,
-            &mut Sinks {
-                journal: &mut NoJournal,
-                log: &mut log,
-            },
-        );
-        let hand_measure = measured(&by_hand, "by_hand_1");
-        let hand_feature = made(&path, "by_hand_1");
-        let revision = path.transactions().revision();
-        path.undo(
-            Actor::User,
-            revision,
-            at,
-            &mut Sinks {
-                journal: &mut NoJournal,
-                log: &mut log,
-            },
-        )
-        .unwrap();
-
-        let agent = Context::agent(Phase::Act);
-        path.begin(&agent, path.transactions().revision(), at, &mut log)
-            .unwrap();
-        let by_ai = path.call(
-            &agent,
-            Request {
-                tool,
-                input: &input("by_ai", "The user asked for it"),
-                confirmation: None,
-                at,
-            },
-            &mut log,
-        );
-        let ai_measure = measured(&by_ai, "by_ai");
-        path.accept(
-            &Context::user(),
-            "The AI's",
-            at,
-            &mut Sinks {
-                journal: &mut NoJournal,
-                log: &mut log,
-            },
-        )
-        .unwrap();
-        assert_eq!(hand_feature, made(&path, "by_ai"), "{tool}");
-        assert_eq!(hand_measure, ai_measure, "{tool}");
+        same_by_hand_and_by_ai(&mut path, tool, &input, ".face");
     }
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_menu_and_the_ai_make_the_same_insert_hole() {
+    // AC-23 for add_hole (ACW-56): an M3 heat insert at a typed position on
+    // the plate's top, with the input the menu's form sends. The plate is
+    // made for PLA on a P1S, whose fit table gives the numbers, and is made
+    // 8 mm thick, so the 6.7 mm deep insert hole has a floor.
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("bracket", scratch.path());
+    let target = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
+    let confirmation = path
+        .registry()
+        .check(&acw_tools::Context::user(), "set_target", &target)
+        .ok()
+        .map(|checked| acw_tools::Confirmation::user_clicked(&checked));
+    let based_on = path.transactions().revision();
+    let targeted = path.hand(
+        Request {
+            tool: "set_target",
+            input: &target,
+            confirmation: confirmation.as_ref(),
+            at: "2026-12-22T10:00:00Z",
+        },
+        "Target",
+        based_on,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    );
+    assert!(targeted.ok, "{targeted:?}");
+    let (thicker, _) = set(&mut path, "plate_t", "8 mm");
+    assert!(thicker.ok, "{thicker:?}");
+    let input = |id: &str, why: &str| {
+        json!({ "part": "base_plate", "id": id, "intent": why,
+                "on": { "face": "plate.end" }, "kind": "heat_insert", "size": "M3",
+                "at": [{ "id": "p1", "at_mm": [20, 14] }] })
+    };
+    let measure = same_by_hand_and_by_ai(&mut path, "add_hole", &input, "[p1].wall");
+    assert_eq!(measure["hole_d_mm"], json!(4.404));
+    assert_eq!(measure["hole_depth_mm"], json!(6.7));
+    assert_eq!(measure["fit_source"], json!("default:bambu-lab-p1s/pla"));
+    // The kernel's volume: a cylinder of the hole's diameter and depth.
+    let cylinder = PI / 4.0 * 4.404_f64.powi(2) * 6.7;
+    let change = -measure["volume_change_mm3"].as_f64().unwrap();
+    assert!(
+        (change - cylinder).abs() < cylinder * 1e-4,
+        "{change} vs {cylinder}"
+    );
+}
+
+/// Calls `tool` once by hand and once in an AI turn, on `path` as it is,
+/// and checks that both make the same feature and the same measurements,
+/// apart from the feature's id and reason. Each makes the face
+/// `<id><made>` and takes material away. Returns the measurements, with
+/// `<id>` for the feature's id.
+fn same_by_hand_and_by_ai(
+    path: &mut CommandPath,
+    tool: &str,
+    input: &dyn Fn(&str, &str) -> Value,
+    made: &str,
+) -> Value {
+    use acw_tools::{Actor, Context, Phase};
+    let at = "2026-12-22T10:00:00Z";
+    let part = input("x", "x")["part"].as_str().unwrap().to_string();
+    let feature = |path: &CommandPath, id: &str| {
+        let graph = path.transactions().state().part(&part).unwrap().clone();
+        let mut feature = graph["features"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone();
+        assert_eq!(feature["id"], id);
+        feature["id"] = Value::Null;
+        feature["intent"] = Value::Null;
+        feature
+    };
+    let measured = |envelope: &Envelope, id: &str| {
+        assert!(envelope.ok, "{tool}: {envelope:?}");
+        let faces = envelope.measure["faces_made"].to_string();
+        assert!(faces.contains(&format!("{id}{made}")), "{faces}");
+        assert!(envelope.measure["volume_change_mm3"].as_f64().unwrap() < -0.1);
+        let text = json!(envelope.measure).to_string().replace(id, "<id>");
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    let mut log = MemoryLog::default();
+    let based_on = path.transactions().revision();
+    let by_hand = path.hand(
+        Request {
+            tool,
+            input: &input("by_hand_1", "By hand"),
+            confirmation: None,
+            at,
+        },
+        &format!("Add {part}.by_hand_1"),
+        based_on,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut log,
+        },
+    );
+    let hand_measure = measured(&by_hand, "by_hand_1");
+    let hand_feature = feature(path, "by_hand_1");
+    let revision = path.transactions().revision();
+    path.undo(
+        Actor::User,
+        revision,
+        at,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut log,
+        },
+    )
+    .unwrap();
+
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, path.transactions().revision(), at, &mut log)
+        .unwrap();
+    let by_ai = path.call(
+        &agent,
+        Request {
+            tool,
+            input: &input("by_ai", "The user asked for it"),
+            confirmation: None,
+            at,
+        },
+        &mut log,
+    );
+    let ai_measure = measured(&by_ai, "by_ai");
+    path.accept(
+        &Context::user(),
+        "The AI's",
+        at,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut log,
+        },
+    )
+    .unwrap();
+    assert_eq!(hand_feature, feature(path, "by_ai"), "{tool}");
+    assert_eq!(hand_measure, ai_measure, "{tool}");
+    hand_measure
 }
 
 #[test]
@@ -1191,4 +1258,83 @@ fn verify_measures_a_plan_on_the_staged_build_with_the_kernel() {
         verdict.checks[3].detail.as_deref(),
         Some("the diameter of holes.side[b] is 3.4 mm; the plan wants at most 3 mm")
     );
+}
+
+/// ACW-58, "Done when" (AC-04): the file for the slicer lands in
+/// `exports/`, made for the part's target, through the same path as the
+/// window's command and the agent's call (F-509). The worker's tests check
+/// where the part sits in it; opening it in the slicers is checked by hand.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_part_goes_to_the_slicer_made_for_its_target() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("split", scratch.path());
+    let root = scratch.path().join("split");
+    let mut call = |tool: &str, input: Value, based_on: u64| {
+        // Setting the target asks the user first (F-209): this is the click.
+        let click = path.user_clicked(&Context::user(), tool, &input);
+        let envelope = path.hand(
+            Request {
+                tool,
+                input: &input,
+                confirmation: click.as_ref(),
+                at: "2026-12-22T10:00:00Z",
+            },
+            tool,
+            based_on,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        );
+        path.registry().conforms(tool, &envelope).unwrap();
+        envelope
+    };
+    let part = json!({ "part": "grooved" });
+    // The golden project is made for no printer, so the file has no plate.
+    let refused = call("export_slicer_3mf", part.clone(), 1);
+    let error = refused.error.expect("refused");
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert!(error.message.contains("set_target"), "{}", error.message);
+    let set = call(
+        "set_target",
+        json!({ "printer": "bambu-lab-p1s", "material": "pla" }),
+        1,
+    );
+    assert!(set.ok, "{set:?}");
+    let exported = call("export_slicer_3mf", part.clone(), 2);
+    assert!(exported.ok, "{exported:?}");
+    let measure = &exported.measure;
+    let version = measure["version"].as_str().unwrap();
+    let file = measure["file"].as_str().unwrap();
+    assert_eq!(file, format!("exports/grooved-{version}-print.3mf"));
+    let data = std::fs::read(root.join(file)).unwrap();
+    assert!(data.starts_with(b"PK\x03\x04"));
+    assert_eq!(measure["bytes"], data.len());
+    assert_eq!(
+        measure["target"],
+        "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla"
+    );
+    assert_eq!(
+        measure["made_for"],
+        "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate"
+    );
+    let volume = measure["volume_mm3"].as_f64().unwrap();
+    assert!((volume - 14_161.0).abs() <= 14_161.0 * 1e-4, "{volume}");
+    // The P1S profile's settings for its 0.4 mm nozzle (ACW-51), and a part
+    // that fits the plate.
+    assert_eq!(measure["settings"]["layer_height_mm"], 0.2);
+    assert_eq!(measure["settings"]["wall_count"], 2);
+    assert!(exported.warnings.is_empty(), "{exported:?}");
+    // The same part again is the same file (NF-09), beside a plain 3MF.
+    assert_eq!(call("export_slicer_3mf", part, 2).measure, *measure);
+    let plain = call("export", json!({ "part": "grooved", "format": "3mf" }), 2);
+    assert!(plain.ok, "{plain:?}");
+    assert_ne!(
+        std::fs::read(root.join(plain.measure["file"].as_str().unwrap())).unwrap(),
+        data
+    );
+    let files = std::fs::read_dir(root.join(layout::EXPORTS)).unwrap();
+    assert_eq!(files.count(), 2);
+    assert_eq!(path.transactions().revision(), 2);
 }

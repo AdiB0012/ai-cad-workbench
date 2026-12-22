@@ -1,0 +1,21 @@
+# The limits of the printability checks (F-504).
+#
+# Every group of values cites its sources, keys in [sources]. A check
+# turns these rules into millimetres and degrees with the part's target;
+# the geometry worker measures against the finished numbers (AD-04).
+
+schema_version = 1
+
+# The steepest overhang that prints without support, in degrees from the
+# vertical: a wall is 0, a ceiling 90. Prusa's guide gives 45 to 60
+# degrees for a 0.4 mm nozzle, depending on the nozzle and the settings,
+# and less for smaller nozzles. The check takes the low end, so a face it
+# passes prints on any of them.
+[overhang]
+max_deg = 45.0
+cite = ["prusa-modeling"]
+
+[sources.prusa-modeling]
+title = "Modeling with 3D printing in mind, section Overhangs and support material (Prusa Knowledge Base)"
+url = "https://help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135"
+checked = "2026-12-22"

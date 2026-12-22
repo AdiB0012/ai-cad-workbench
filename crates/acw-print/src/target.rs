@@ -131,6 +131,15 @@ impl Target {
         }
     }
 
+    /// The slicer's default print settings for the target's nozzle, as the
+    /// pinned printer profile holds them. `None` for a printer without
+    /// them, such as an imported one, and for a target pinned before
+    /// profiles had them, until `set_target` takes the library's values
+    /// again.
+    pub fn print_defaults(&self) -> Option<&crate::profile::PrintDefaults> {
+        self.printer.print_defaults(self.nozzle.diameter_mm)
+    }
+
     /// The name the project's files know the target by.
     pub fn name(&self) -> String {
         target_name(&self.selection())

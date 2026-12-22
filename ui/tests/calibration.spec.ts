@@ -87,14 +87,14 @@ test('the wizard saves the coupon, previews the report and saves the calibration
   const card = settings(page).getByRole('region', { name: 'Fit table' });
   await expect(card).toContainText('Calibrated');
   await expect(card).not.toContainText('Default, not calibrated');
-  await expect(card).toContainText('Saved. The Bambu Lab P1P with PLA is calibrated.');
+  await expect(card).toContainText('Saved. The Bambu Lab P1S with PLA is calibrated.');
   await expect(card.getByRole('row', { name: 'Sliding' })).toContainText('0.15 mm per side');
   expect(await calls(page, 'calibration_save')).toEqual([
-    { printer: 'bambu-lab-p1p', material: 'pla', report: { peg: PEG, steel: STEEL } },
+    { printer: 'bambu-lab-p1s', material: 'pla', report: { peg: PEG, steel: STEEL } },
   ]);
 
   // The other printer keeps its default table.
-  await settings(page).getByLabel('Printer', { exact: true }).selectOption('bambu-lab-p1s');
+  await settings(page).getByLabel('Printer', { exact: true }).selectOption('bambu-lab-p1p');
   await expect(card).toContainText('Default, not calibrated');
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
@@ -110,7 +110,7 @@ test('a report the rules refuse says why and cannot be saved', async ({ page }) 
   await report(page, peg, STEEL);
   await expect(wizard(page).getByRole('alert')).toContainText('The report does not give a fit table.');
   await expect(wizard(page).getByRole('alert')).toContainText(
-    'calibration of bambu-lab-p1p pla: the peg row is tighter at 0.2 mm (press) than at 0.15 mm (sliding): ' +
+    'calibration of bambu-lab-p1s pla: the peg row is tighter at 0.2 mm (press) than at 0.15 mm (sliding): ' +
       'test those holes again',
   );
   await expect(wizard(page).getByRole('button', { name: 'Save calibration' })).toBeDisabled();
@@ -151,7 +151,8 @@ test('without the library a calibration is not kept, and the section says why', 
     window.__acwMockCore?.closeLibrary({ code: 'library', detail: 'the file is locked' }),
   );
   await openCalibration(page);
-  await expect(settings(page).getByRole('alert').first()).toContainText(
+  // The printers above say why theirs are missing; the fit tables say it here.
+  await expect(settings(page).getByRole('alert').last()).toContainText(
     'The library database reported an error. the saved fit calibrations cannot be read: the file is locked',
   );
   // The default tables show all the same.

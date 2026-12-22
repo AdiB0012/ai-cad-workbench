@@ -512,6 +512,13 @@ impl Bench {
     ) -> Result<(T, Applied), Failure> {
         let mut bench = self.workbench(turn);
         let result = op(&mut bench, &clock::now());
+        // While the workbench is held: once it is let go, a reply that ends
+        // may start its turn's next reply, and a turn read before that
+        // would stop the new reply (F-309). And before the window hears of
+        // the change: the window sends Stop at once, so a turn it shows
+        // must already be one a stop finds.
+        self.let_go_of_replies(bench.chat_turn());
+        self.follow_turn(app, &bench);
         if let Some(patch) = bench.publish() {
             *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
             // A patch that does not arrive leaves a gap; the UI then asks
@@ -520,13 +527,8 @@ impl Bench {
                 eprintln!("state:patch {} not sent: {err}", patch.revision);
             }
         }
-        let waiting = bench.view_waiting();
+        let waiting = bench.view_waiting() || bench.checks_waiting();
         let revision = bench.revision();
-        // While the workbench is held: once it is let go, a reply that ends
-        // may start its turn's next reply, and a turn read before that
-        // would stop the new reply (F-309).
-        self.let_go_of_replies(bench.chat_turn());
-        self.follow_turn(app, &bench);
         drop(bench);
         if waiting {
             self.build_view(app);
@@ -536,8 +538,9 @@ impl Bench {
 
     /// Build the parts that wait for their meshes on a thread of their
     /// own, one part per command, so the window's commands take turns with
-    /// them in the queue (AD-16). At most one such thread runs. If it
-    /// fails, the parts wait for the next change to try again.
+    /// them in the queue (AD-16), then check the parts whose checks wait
+    /// (F-504). At most one such thread runs. If it fails, the parts wait
+    /// for the next change to try again.
     fn build_view<R: Runtime>(&self, app: &AppHandle<R>) {
         if self.viewing.swap(true, Ordering::AcqRel) {
             return;
@@ -550,7 +553,9 @@ impl Bench {
                 let mut viewing = Viewing(Arc::clone(&bench.viewing));
                 loop {
                     let built = bench
-                        .change_in_turn(Turn::Builder, &app, |wb, _| Ok(wb.build_view()))
+                        .change_in_turn(Turn::Builder, &app, |wb, _| {
+                            Ok(wb.build_view() || wb.build_checks())
+                        })
                         .is_ok_and(|(built, _)| built);
                     if built {
                         continue;
@@ -558,9 +563,8 @@ impl Bench {
                     drop(viewing);
                     // A change that came in between saw this thread at work
                     // and left its parts to it.
-                    if !bench.read(Workbench::view_waiting)
-                        || bench.viewing.swap(true, Ordering::AcqRel)
-                    {
+                    let waiting = bench.read(|wb| wb.view_waiting() || wb.checks_waiting());
+                    if !waiting || bench.viewing.swap(true, Ordering::AcqRel) {
                         break;
                     }
                     viewing = Viewing(Arc::clone(&bench.viewing));
@@ -963,20 +967,27 @@ pub async fn calibration_save_coupon<R: Runtime>(
     coupons.save(target).await.map(Some)
 }
 
-/// The fit table a coupon report gives for a built-in printer and
+/// The fit table a coupon report gives for a printer and a built-in
 /// material, as the rules engine works it out (F-501, AD-04). It changes
-/// nothing; `calibration_invalid` says why a report is refused.
+/// nothing; `calibration_invalid` says why a report is refused. It waits
+/// for the workbench, so it runs on a blocking thread (NF-05).
 #[tauri::command(rename_all = "snake_case")]
-pub fn calibration_preview(
+pub async fn calibration_preview(
+    bench: State<'_, Bench>,
     printer: String,
     material: String,
     report: acw_rules::fit::CouponReport,
 ) -> Result<crate::calibration::TableView, Failure> {
-    crate::calibration::preview(&printer, &material, &report)
-        .map(|table| crate::calibration::preview_view(&table))
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.read(|wb| wb.preview_calibration(&printer, &material, &report))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+    .map(|table| crate::calibration::preview_view(&table))
 }
 
-/// Calibrates a built-in printer and material from the user's coupon
+/// Calibrates a printer and a built-in material from the user's coupon
 /// report: the fits slice shows the calibrated table (F-501).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn calibration_save<R: Runtime>(

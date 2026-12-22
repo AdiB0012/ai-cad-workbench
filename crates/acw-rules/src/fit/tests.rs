@@ -476,3 +476,31 @@ fn a_report_reads_from_json() {
     .unwrap();
     assert_eq!(r, report());
 }
+
+#[test]
+fn a_hole_shrinks_less_the_larger_it_is() {
+    // Bambu Studio's curve: 0.23415 - 0.008 x d mm per side, held between
+    // 0.088 and 0.22 mm.
+    assert!((hole_compensation_mm(6.0) - 0.18615).abs() < 1e-12);
+    assert_eq!(hole_compensation_mm(1.0), 0.22);
+    assert_eq!(hole_compensation_mm(22.0), 0.088);
+    // The table holds the shrink at the coupon's 6 mm; other sizes follow
+    // the curve, scaled to it.
+    let table = FitTable {
+        printer: "bambu-lab-p1s".into(),
+        material: "pla".into(),
+        calibration: Calibration::Calibrated,
+        press_mm: 0.05,
+        sliding_mm: 0.15,
+        loose_mm: 0.30,
+        hole_shrink_mm: 0.10,
+    };
+    assert!((table.hole_shrink_at_mm(6.0) - 0.10).abs() < 1e-12);
+    assert!((table.hole_shrink_at_mm(22.0) - 0.10 * 0.088 / 0.18615).abs() < 1e-12);
+    assert!(table.hole_shrink_at_mm(4.0) > table.hole_shrink_at_mm(6.0));
+    let none = FitTable {
+        hole_shrink_mm: 0.0,
+        ..table
+    };
+    assert_eq!(none.hole_shrink_at_mm(22.0), 0.0);
+}
