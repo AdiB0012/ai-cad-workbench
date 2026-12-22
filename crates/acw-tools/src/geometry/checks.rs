@@ -86,11 +86,17 @@ impl Gate {
             .in_part(part)
         })?;
         let target = target.map_err(|err| {
-            ToolError::invalid(
+            let err = ToolError::invalid(
                 "part",
                 format!("{part} cannot be checked: {err}; set its target again with set_target"),
             )
-            .in_part(part)
+            .in_part(part);
+            // NF-12: the error may quote an imported printer's name.
+            if crate::target::imported_printer(state, &target_name) {
+                err.quoting_outside_text()
+            } else {
+                err
+            }
         })?;
         let rules = acw_checks::rules()
             .map_err(|err| ToolError::new(ErrorCode::CheckFailed, err.to_string()).in_part(part))?;
@@ -290,6 +296,11 @@ impl Gate {
         };
         let mut outcome = Envelope::measured(&measure);
         outcome.affected = vec![part.to_string()];
+        // NF-12: the reasons call an imported printer "imported printer",
+        // but the target's name holds its id, which an older import took
+        // from the preset's name. The mark costs a click.
+        outcome.quotes_outside_text = made_for(state, part)
+            .is_some_and(|(name, _)| crate::target::imported_printer(state, &name));
         Ok(outcome)
     }
 }

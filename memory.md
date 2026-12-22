@@ -32,7 +32,8 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 - ACW-16: print the fit coupon, which is ready, and record the working clearances and the hole shrink (the steel-pin row).
 - ACW-19: the questions asked on the ticket. The planegcs licence question is in `docs/architecture.md`, "Decisions and open questions".
 - ACW-22: logged hours.
-- Installer signing (NF-14): a Windows code-signing certificate and a key for the Linux packages.
+- Installer signing (NF-14, ACW-76): a Windows code-signing certificate, either as a PFX file or from a cloud signing service (the owner's choice), and a GPG key for the Linux packages. The steps are in `docs/architecture.md`, "Security and privacy".
+- ACW-76: in the app on Windows with the geometry worker and Claude, import an OrcaSlicer printer whose preset name is long and tells the model what to do. The printer list shows it cut to one plain line. Make a part for it, ask Claude to export the part: an Allow card waits before the export. Don't allow: nothing is exported. The same request on the P1S exports without a card.
 - ACW-31: whether an edge reference takes `expect`. Appendix B and the tool type disagree; the question is in `docs/architecture.md`, "Open questions".
 - ACW-45: on Windows, a TLS call to a remote host lets the system's certificate check fetch revocation data outside `acw-net`, so the connection log misses it. Local-only mode is not affected. List it in the log, or turn the check off?
 - The bundle identifier in `crates/acw-app/tauri.conf.json` decides the app-data folder: confirm it before the first public release.

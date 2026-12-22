@@ -578,14 +578,20 @@ impl Gate {
         let (name, target) = match crate::target::made_for(state, part) {
             Some((name, Ok(target))) => (name, target),
             Some((name, Err(err))) => {
-                return Err(ToolError::invalid(
+                let err = ToolError::invalid(
                     "part",
                     format!(
                         "the target {name} that {part} is made for cannot be used: {err}; \
                          set it again with set_target"
                     ),
                 )
-                .in_part(part));
+                .in_part(part);
+                // NF-12: the error may quote an imported printer's name.
+                return Err(if crate::target::imported_printer(state, &name) {
+                    err.quoting_outside_text()
+                } else {
+                    err
+                });
             }
             None => {
                 return Err(ToolError::invalid(
@@ -638,6 +644,9 @@ impl Gate {
                 .push(Warning::new("DOES_NOT_FIT").in_part(part).saying(problem));
         }
         outcome.affected = vec![part.to_string()];
+        // NF-12: the made_for line, and a warning, name the printer; an
+        // imported printer's name came from a slicer's file.
+        outcome.quotes_outside_text = target.printer.imported.is_some();
         Ok(outcome)
     }
 

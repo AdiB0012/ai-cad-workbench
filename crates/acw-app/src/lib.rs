@@ -20,10 +20,12 @@ pub mod lifecycle;
 pub mod materials;
 pub mod mesh;
 pub mod models;
+pub mod navigation;
 pub mod preview;
 pub mod printers;
 pub mod prints;
 pub mod privacy;
+pub mod report;
 pub mod selection;
 pub mod settings;
 pub mod startup;
@@ -110,24 +112,14 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
     let networker = bench.clone();
     builder
         .plugin(tauri_plugin_dialog::init())
+        .plugin(navigation::guard())
         // Meshes reach the viewport as binary buffers (AD-05). The file is
         // read on the async runtime's pool of blocking threads, off the
         // webview's thread.
         .register_asynchronous_uri_scheme_protocol(mesh::SCHEME, move |ctx, request, responder| {
             let project = meshes.project_folder();
             let path = request.uri().path().to_string();
-            let config = ctx.app_handle().config();
-            let dev = config
-                .build
-                .dev_url
-                .as_ref()
-                .map(|url| url.origin().ascii_serialization());
-            let https = config
-                .app
-                .windows
-                .first()
-                .is_some_and(|w| w.use_https_scheme);
-            let origin = mesh::page_origin(dev.as_deref(), https, tauri::is_dev());
+            let origin = navigation::page(ctx.app_handle().config());
             tauri::async_runtime::spawn_blocking(move || {
                 let answer = mesh::serve(project.as_deref(), &path);
                 responder.respond(mesh::response(answer, &origin));
@@ -214,7 +206,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             let (bench, handle) = (networker.clone(), app.handle().clone());
             tauri::async_runtime::spawn(async move {
                 if let Err(err) = bench.look_for_claude_code(&handle, ask).await {
-                    eprintln!("Claude Code could not be asked: {}", err.detail);
+                    crate::report!("Claude Code could not be asked: {}", err.detail);
                 }
             });
             networker.start_keys(app.handle(), keychain);
@@ -229,7 +221,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
                     rebuilder.set_geometry(started.make);
                     app.state::<calibration::Coupons>().set(started.exporter);
                 }
-                Err(err) => eprintln!("parts cannot be rebuilt in this session: {err}"),
+                Err(err) => crate::report!("parts cannot be rebuilt in this session: {err}"),
             }
             Ok(())
         })
@@ -243,10 +235,10 @@ fn autosave_in_background<R: Runtime>(app: AppHandle<R>, bench: Bench) -> JoinHa
         loop {
             std::thread::sleep(AUTOSAVE_TICK);
             if let Err(err) = autosave_if_due(&app, &bench, &mut clock, Instant::now()) {
-                eprintln!("autosave failed: {}", err.detail);
+                crate::report!("autosave failed: {}", err.detail);
             }
             if let Err(err) = follow_month(&app, &bench) {
-                eprintln!("the month's costs are not added up: {}", err.detail);
+                crate::report!("the month's costs are not added up: {}", err.detail);
             }
         }
     })
@@ -296,7 +288,7 @@ fn save_on_exit<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
         && let Some(bench) = tauri::Manager::try_state::<Bench>(app)
         && let Err(err) = bench.close_for_good(app)
     {
-        eprintln!("the project was not saved on exit: {}", err.detail);
+        crate::report!("the project was not saved on exit: {}", err.detail);
     }
 }
 
@@ -311,7 +303,7 @@ pub fn watch_smoke_run(
     std::thread::spawn(move || {
         std::thread::sleep(timeout);
         if clock.ready_ms().is_none() {
-            eprintln!(
+            crate::report!(
                 "the UI did not report ready within {} ms",
                 timeout.as_millis()
             );
@@ -327,13 +319,18 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
+    // NF-13: a panic's message passes the redaction filter too.
+    report::redact_panics();
     let options = match Options::parse(args) {
         Ok(options) => options,
         Err(err) => {
-            eprintln!("{err}");
+            crate::report!("{err}");
             return EXIT_USAGE;
         }
     };
+    // Tauri's generated context holds an `eprintln!` of its own, for a
+    // failure while it reads the bundled assets; it prints no secret.
+    #[allow(clippy::disallowed_macros)]
     let context = tauri::generate_context!();
     if options.check_geometry {
         return geometry::run_check(context.package_info());
@@ -342,7 +339,7 @@ where
     match builder(tauri::Builder::default(), shell).build(context) {
         Ok(app) => app.run_return(|handle, event| save_on_exit(handle, &event)),
         Err(err) => {
-            eprintln!("{}", Error::from(err));
+            crate::report!("{}", Error::from(err));
             EXIT_FAILED
         }
     }

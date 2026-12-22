@@ -666,6 +666,14 @@ impl CommandPath {
             &routed,
             self.transactions.view(),
         );
+        // NF-12: a result that quotes outside text, such as an imported
+        // printer's name, holds the rest of the turn to the gate's rule for
+        // outside text, as if the turn had started with it.
+        if envelope.quotes_outside_text
+            && let Some(turn) = self.turn.as_mut()
+        {
+            turn.read_outside_text = true;
+        }
         if let Some(err) = &envelope.error {
             if Self::elsewhere(err, request.input) {
                 self.offer_fixes(ctx, request, None, &mut envelope);

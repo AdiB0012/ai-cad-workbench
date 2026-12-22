@@ -34,8 +34,8 @@ use crate::settings::{AppSettings, LimitSettings, ProviderKind};
 use crate::target::{MadeFor, TargetChoices};
 use crate::turn::{Halt, TurnControl};
 use acw_agent::{
-    AgentError, Cause, Confirm, Conversation, Depth, Finished, Host, Limits, Outcome, PlanInput,
-    Summary, Verdict, Waiting,
+    AgentError, Answered, Cause, Confirm, Conversation, Depth, Finished, Host, Limits, Outcome,
+    PlanInput, Summary, Verdict, Waiting,
 };
 use acw_core::lifecycle::{self as life, Lifecycle};
 use acw_core::{Author, ProjectState};
@@ -2742,7 +2742,7 @@ impl TurnHost<'_> {
 }
 
 impl Host for TurnHost<'_> {
-    fn run(&mut self, ctx: &Context, call: &ToolCall, confirmed: bool) -> Option<Value> {
+    fn run(&mut self, ctx: &Context, call: &ToolCall, confirmed: bool) -> Option<Answered> {
         // F-209: the user's click unlocks this very call, and no other.
         let confirmation = if confirmed {
             self.path.user_clicked(ctx, &call.name, &call.input)
@@ -2759,15 +2759,19 @@ impl Host for TurnHost<'_> {
         let envelope = Self::work(self.control, || path.call(ctx, request, log))?;
         // An envelope is plain data; should it ever not serialise, the
         // model and the window still hear that the call failed.
-        Some(serde_json::to_value(&envelope).unwrap_or_else(|err| {
-            serde_json::json!({
-                "ok": false,
-                "error": {
-                    "code": "DENIED",
-                    "message": format!("the result of {} could not be read: {err}", call.name),
-                },
-            })
-        }))
+        Some(Answered {
+            envelope: serde_json::to_value(&envelope).unwrap_or_else(|err| {
+                serde_json::json!({
+                    "ok": false,
+                    "error": {
+                        "code": "DENIED",
+                        "message": format!("the result of {} could not be read: {err}", call.name),
+                    },
+                })
+            }),
+            // NF-12: the conversation keeps outside text past this turn.
+            quotes_outside_text: envelope.quotes_outside_text,
+        })
     }
 
     fn verify(&mut self, plan: &PlanInput, depth: Depth, parts: Option<&[String]>) -> Verdict {

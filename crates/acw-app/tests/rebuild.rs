@@ -14,6 +14,9 @@
 
 // Tests may unwrap (.claude/rules/rust.md).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+// The test prints what it measured to its own output; the app's lines
+// pass the redaction filter (NF-13, crates/acw-app/clippy.toml).
+#![allow(clippy::disallowed_macros)]
 
 mod common;
 
