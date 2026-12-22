@@ -88,9 +88,12 @@ export interface RecoveryView {
 /** Where a part's meshes stand. */
 export type MeshState = 'ready' | 'building' | 'failed';
 
-/** One body's mesh (docs/architecture.md, "Caches and meshes"). */
+/** One body's mesh, or the mesh of a feature's standard parts (docs/architecture.md, "Caches and meshes"). */
 export interface BodyMesh {
+  /** The body's name, or the id of the feature that places the standard parts. */
   body: string;
+  /** Bought parts that stand in the part for reference and are not made with it (F-401). */
+  standard_part: boolean;
   /** The SHA-256 that names the file; its bytes come from {@link Core.mesh}, never through JSON (AD-05). */
   handle: string;
   triangles: number;

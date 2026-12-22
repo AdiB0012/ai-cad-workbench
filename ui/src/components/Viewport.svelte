@@ -31,7 +31,7 @@
   let scene = $state.raw<ViewportScene | null>(null);
   let webgl = $state(true);
   /** What the scene draws, for the status line and for tests. */
-  let drawn = $state({ bodies: 0, triangles: 0 });
+  let drawn = $state({ bodies: 0, triangles: 0, standardParts: 0 });
   /** Meshes that did not load, as `[part, why]`. */
   let unloaded = $state<[string, string][]>([]);
   /**
@@ -202,6 +202,7 @@
       grid: style.getPropertyValue('--grid').trim() || '#D9D9DE',
       gridMajor: style.getPropertyValue('--edge').trim() || '#8A8A93',
       model: style.getPropertyValue('--model').trim() || '#B8BCC6',
+      standardPart: style.getPropertyValue('--standard-part').trim() || '#7C8494',
       modelEdge: style.getPropertyValue('--model-edge').trim() || '#3A3D45',
       modelCut: style.getPropertyValue('--model-cut').trim() || '#7EA2F0',
       picked: style.getPropertyValue('--accent').trim() || '#2563EB',
@@ -418,6 +419,7 @@
     aria-label={t('viewport.label')}
     data-bodies={drawn.bodies}
     data-triangles={drawn.triangles}
+    data-standard-parts={drawn.standardParts}
     data-section={section ? `${section.axis}:${section.at.toFixed(2)}` : undefined}
     data-transparent={transparent}
     data-picked={picks.length}
