@@ -6,7 +6,7 @@
 //! The secrets layer runs it: `cargo test --workspace --locked --test secrets`.
 
 // Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
