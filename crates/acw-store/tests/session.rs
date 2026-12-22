@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use acw_core::{Author, ChangeSet, Intent, Source, Transactions};
+use acw_core::{Author, ChangeSet, Intent, PrintRecord, PrintResult, Source, Transactions};
 use acw_store::session::{AUTOSAVE_EVERY, load_state};
 use acw_store::{AutosaveClock, Error, Opened, Opening, Project, Recovery, Session};
 use serde_json::json;
@@ -416,4 +416,112 @@ fn a_session_without_edits_writes_nothing() {
     session.autosave(&transactions).unwrap();
     assert_eq!(fs::read(root.join("params.toml")).unwrap(), params);
     assert!(!root.join(".acw/session.json").exists());
+}
+
+fn print(part: &str, result: PrintResult) -> PrintRecord {
+    PrintRecord {
+        part: part.into(),
+        version: "0123456789abcdef".repeat(4),
+        target: "p1s_pla".into(),
+        pinned: json!({"material": {"id": "pla", "name": "PLA"}}),
+        result,
+        note: (result == PrintResult::Failed).then(|| "Warped corner".into()),
+        at: "2026-12-22T15:00:00Z".into(),
+    }
+}
+
+/// F-903, D-15: print records go to prints.jsonl, one per line, and come
+/// back as they were, also from the journal after a crash.
+#[test]
+fn print_records_are_saved_to_prints_jsonl_and_read_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let Opened {
+        mut session,
+        transactions: mut tx,
+    } = ready(&root);
+    let rev = tx.revision();
+    tx.edit(
+        Source::Hand,
+        "Mark motor_mount as printed",
+        ChangeSet::default()
+            .add_print(1, print("motor_mount", PrintResult::Failed))
+            .add_print(2, print("motor_mount", PrintResult::Ok)),
+        rev,
+        session.journal(),
+    )
+    .unwrap();
+    session.autosave(&tx).unwrap();
+    let text = fs::read_to_string(root.join("prints.jsonl")).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(
+        lines[0].starts_with(r#"{"schema_version":1,"id":1,"part":"motor_mount""#),
+        "{text}"
+    );
+    assert!(lines[0].contains(r#""note":"Warped corner""#), "{text}");
+    assert!(!lines[1].contains("note"), "{text}");
+    let state = tx.state().clone();
+
+    // A crash after one more record: the journal brings it back.
+    let rev = tx.revision();
+    tx.edit(
+        Source::Hand,
+        "Mark motor_mount as printed",
+        ChangeSet::default().add_print(3, print("motor_mount", PrintResult::Ok)),
+        rev,
+        session.journal(),
+    )
+    .unwrap();
+    let after = tx.state().clone();
+    drop(session);
+    let recovery = recover(&root);
+    assert_eq!(recovery.pending.len(), 1);
+    let opened = recovery.restore().unwrap();
+    assert_eq!(opened.transactions.state(), &after);
+    assert_eq!(opened.transactions.state().prints().count(), 3);
+    drop(opened);
+
+    // Restoring saved the files, so they alone give the same records.
+    let project = Project::open(&root).unwrap();
+    assert_eq!(load_state(&project).unwrap(), after);
+    assert_eq!(state.prints().count(), 2);
+    assert_eq!(after.print(1), state.print(1));
+}
+
+/// A prints.jsonl that someone edited into a record the core cannot keep is
+/// refused with the line, not read in part.
+#[test]
+fn a_broken_print_record_is_refused_with_its_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = new_project(&dir);
+    let good = serde_json::to_string(&json!({
+        "schema_version": 1, "id": 1, "part": "lid",
+        "version": "0123456789abcdef".repeat(4), "target": "p1s_pla",
+        "pinned": {}, "result": "ok", "at": "2026-12-22T15:00:00Z"
+    }))
+    .unwrap();
+    let second = good.replace(r#""id":1"#, r#""id":2"#);
+    let cases = [
+        (
+            second.replace(r#""result":"ok""#, r#""result":"fine""#),
+            "line 3",
+        ),
+        (second.replace("0123456789abcdef", "0123"), "version"),
+        (good.clone(), "a second print record 1"),
+        (
+            good.replace(r#""schema_version":1"#, r#""schema_version":9"#),
+            "9",
+        ),
+    ];
+    for (line, expected) in cases {
+        fs::write(root.join("prints.jsonl"), format!("{good}\n\n{line}\n")).unwrap();
+        let project = Project::open(&root).unwrap();
+        let err = load_state(&project).unwrap_err().to_string();
+        assert!(err.contains("prints.jsonl"), "{err}");
+        assert!(err.contains(expected), "{expected}: {err}");
+    }
+    fs::write(root.join("prints.jsonl"), format!("{good}\n")).unwrap();
+    let project = Project::open(&root).unwrap();
+    assert_eq!(load_state(&project).unwrap().prints().count(), 1);
 }

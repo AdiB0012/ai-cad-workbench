@@ -15,6 +15,8 @@
 //! - [`rebuild`]: the `rebuild_part` request, with every quantity resolved.
 //! - [`state`]: the project state in memory, and change sets with exact
 //!   inverses.
+//! - [`prints`]: print records, and whether a part is printed in its
+//!   version (F-903).
 //! - [`transaction`]: the one writer: the staged workspace, commits, and
 //!   undo and redo (F-105).
 
@@ -23,6 +25,7 @@ pub mod expr;
 pub mod graph;
 pub mod names;
 pub mod params;
+pub mod prints;
 pub mod rebuild;
 pub mod state;
 pub mod transaction;
@@ -31,6 +34,7 @@ pub mod units;
 pub use error::Error;
 pub use expr::Expr;
 pub use params::{Evaluation, FeatureUses, ParameterSet};
+pub use prints::{PrintRecord, PrintResult};
 pub use state::{Author, ChangeSet, Intent, ProjectState};
 pub use transaction::{Journal, JournalEntry, Source, Transactions};
 pub use units::{Dimension, Quantity};

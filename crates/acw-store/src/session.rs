@@ -21,7 +21,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use acw_core::{ChangeSet, Intent, JournalEntry, ProjectState, Transactions};
+use acw_core::{ChangeSet, Intent, JournalEntry, PrintRecord, ProjectState, Transactions};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, io};
@@ -53,6 +53,15 @@ struct IntentLine {
     id: String,
     #[serde(flatten)]
     intent: Intent,
+}
+
+/// One line of `prints.jsonl` (F-903, D-15).
+#[derive(Serialize, Deserialize)]
+struct PrintLine {
+    schema_version: u32,
+    id: u64,
+    #[serde(flatten)]
+    record: PrintRecord,
 }
 
 /// `.acw/session.json`: the revision the project files hold, and the one
@@ -157,8 +166,8 @@ impl acw_core::Journal for FileJournal {
     }
 }
 
-/// Read the project's state from its files: parameters, parts, targets and
-/// intent records.
+/// Read the project's state from its files: parameters, parts, targets,
+/// intent records and print records.
 pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
     let mut change = ChangeSet::default();
     for (name, expression) in &project.params.parameters {
@@ -183,6 +192,33 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
                 message: format!("line {}: {e}", i + 1),
             })?;
             change = change.add_intent(&line.id, line.intent);
+        }
+    }
+    let prints = project.root().join(layout::PRINTS);
+    if prints.is_file() {
+        for (i, line) in read_text(&prints)?.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let bad = |message: String| Error::Json {
+                path: prints.clone(),
+                message: format!("line {}: {message}", i + 1),
+            };
+            let line: PrintLine = serde_json::from_str(line).map_err(|e| bad(e.to_string()))?;
+            if line.schema_version != SCHEMA_VERSION {
+                return Err(Error::UnsupportedVersion {
+                    path: prints.clone(),
+                    found: line.schema_version,
+                    supported: SCHEMA_VERSION,
+                });
+            }
+            if change.prints.contains_key(&line.id) {
+                return Err(bad(format!("a second print record {}", line.id)));
+            }
+            if let Some(reason) = line.record.problem() {
+                return Err(bad(format!("print record {}: {reason}", line.id)));
+            }
+            change = change.add_print(line.id, line.record);
         }
     }
     let mut state = ProjectState::new();
@@ -237,7 +273,23 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
         text.push_str(&json);
         text.push('\n');
     }
-    write_atomic(&project.root().join(layout::INTENT), &text)
+    write_atomic(&project.root().join(layout::INTENT), &text)?;
+    let path = project.root().join(layout::PRINTS);
+    let mut text = String::new();
+    for (id, record) in state.prints() {
+        let line = PrintLine {
+            schema_version: SCHEMA_VERSION,
+            id,
+            record: record.clone(),
+        };
+        let json = serde_json::to_string(&line).map_err(|e| Error::Json {
+            path: path.clone(),
+            message: e.to_string(),
+        })?;
+        text.push_str(&json);
+        text.push('\n');
+    }
+    write_atomic(&path, &text)
 }
 
 /// When autosave is due: every [`AUTOSAVE_EVERY`] while there are unsaved
