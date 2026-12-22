@@ -66,3 +66,32 @@ fn every_window_starts_webview2_with_the_same_arguments() {
         );
     }
 }
+
+/// F-810, NF-17: no window opens another one. `window.open` would show a
+/// page past `acw-net` and the connection log; Tauri refuses it for a
+/// configured window unless `onNewWindow` allows it.
+#[test]
+fn no_window_opens_another() {
+    let config = config();
+    for window in config["app"]["windows"].as_array().unwrap() {
+        let action = &window["onNewWindow"]["action"];
+        assert!(
+            window["onNewWindow"].is_null() || action == "deny",
+            "{} opens new windows: {action}",
+            window["label"]
+        );
+    }
+}
+
+/// NF-16: the app neither updates itself nor reports on its own: no
+/// updater, and no plugin that sends anything.
+#[test]
+fn the_app_has_no_updater() {
+    let config = config();
+    assert!(
+        config["plugins"]["updater"].is_null(),
+        "{}",
+        config["plugins"]
+    );
+    assert_ne!(config["bundle"]["createUpdaterArtifacts"], true);
+}

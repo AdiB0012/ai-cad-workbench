@@ -19,6 +19,7 @@ pub mod keys;
 pub mod materials;
 pub mod mesh;
 pub mod models;
+pub mod navigation;
 pub mod preview;
 pub mod printers;
 pub mod privacy;
@@ -109,6 +110,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
     let networker = bench.clone();
     builder
         .plugin(tauri_plugin_dialog::init())
+        .plugin(navigation::guard())
         // Meshes reach the viewport as binary buffers (AD-05). The file is
         // read on the async runtime's pool of blocking threads, off the
         // webview's thread.
