@@ -44,6 +44,12 @@ pub const MIGRATIONS: &[&str] = &[
         toml TEXT NOT NULL,
         PRIMARY KEY (printer, material)
     ) STRICT;",
+    // Version 3 (ACW-53, F-500): the printers imported from a slicer.
+    // `toml` is the profile as a built-in printer's file holds it.
+    "CREATE TABLE printer_profiles (
+        id TEXT PRIMARY KEY NOT NULL,
+        toml TEXT NOT NULL
+    ) STRICT;",
 ];
 
 /// How long a call waits while another app instance writes the file. A
@@ -67,6 +73,14 @@ pub struct CalibrationRow {
     /// The material's id.
     pub material: String,
     /// The calibrated fit table's TOML text.
+    pub toml: String,
+}
+
+/// One row of the printer profiles table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrinterRow {
+    pub id: String,
+    /// The profile's TOML text, as a built-in printer's file holds it.
     pub toml: String,
 }
 
@@ -197,6 +211,63 @@ impl Library {
     }
 }
 
+impl Library {
+    /// Every imported printer's row, by id.
+    pub fn printers(&self) -> Result<Vec<PrinterRow>, Error> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id, toml FROM printer_profiles ORDER BY id")
+            .map_err(database(&self.path))?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(PrinterRow {
+                    id: row.get(0)?,
+                    toml: row.get(1)?,
+                })
+            })
+            .map_err(database(&self.path))?;
+        rows.collect::<Result<_, _>>().map_err(database(&self.path))
+    }
+
+    /// Saves an imported printer's row, in place of any row with its id.
+    pub fn save_printer(&self, row: &PrinterRow) -> Result<(), Error> {
+        self.conn
+            .execute(
+                "INSERT INTO printer_profiles (id, toml) VALUES (?1, ?2)
+                 ON CONFLICT (id) DO UPDATE SET toml = excluded.toml",
+                params![row.id, row.toml],
+            )
+            .map(|_| ())
+            .map_err(database(&self.path))
+    }
+
+    /// Removes the imported printer with this id together with its
+    /// calibrated fit tables: both or neither. Answers whether there was
+    /// such a printer; without one, nothing is removed.
+    pub fn remove_printer(&self, id: &str) -> Result<bool, Error> {
+        // "Unchecked" only means that the compiler does not rule out a
+        // second transaction inside this one; there is none.
+        let transaction = self
+            .conn
+            .unchecked_transaction()
+            .map_err(database(&self.path))?;
+        let removed = transaction
+            .execute("DELETE FROM printer_profiles WHERE id = ?1", params![id])
+            .map_err(database(&self.path))?;
+        if removed == 0 {
+            return Ok(false);
+        }
+        transaction
+            .execute(
+                "DELETE FROM fit_calibrations WHERE printer = ?1",
+                params![id],
+            )
+            .map_err(database(&self.path))?;
+        transaction.commit().map_err(database(&self.path))?;
+        Ok(true)
+    }
+}
+
 /// The schema version of the file: SQLite's `user_version`.
 fn version(path: &Path, conn: &Connection) -> Result<u32, Error> {
     let found: i64 = conn
@@ -273,10 +344,11 @@ mod tests {
     #[test]
     fn a_new_library_has_the_current_schema_and_no_rows() {
         let library = Library::in_memory().unwrap();
-        assert_eq!(version(library.path(), &library.conn).unwrap(), 2);
-        assert_eq!(schema_version(), 2);
+        assert_eq!(version(library.path(), &library.conn).unwrap(), 3);
+        assert_eq!(schema_version(), 3);
         assert!(library.materials().unwrap().is_empty());
         assert!(library.calibrations().unwrap().is_empty());
+        assert!(library.printers().unwrap().is_empty());
     }
 
     fn calibration(printer: &str, material: &str, toml: &str) -> CalibrationRow {
@@ -310,6 +382,46 @@ mod tests {
         );
         // Materials and calibrations are kept apart.
         assert!(library.materials().unwrap().is_empty());
+    }
+
+    fn printer(id: &str, toml: &str) -> PrinterRow {
+        PrinterRow {
+            id: id.into(),
+            toml: toml.into(),
+        }
+    }
+
+    #[test]
+    fn a_removed_printer_takes_its_calibrations_along() {
+        let library = Library::in_memory().unwrap();
+        library.save_printer(&printer("user-b", "1")).unwrap();
+        library.save_printer(&printer("user-a", "2")).unwrap();
+        library.save_printer(&printer("user-b", "3")).unwrap();
+        assert_eq!(
+            library.printers().unwrap(),
+            vec![printer("user-a", "2"), printer("user-b", "3")]
+        );
+        for p in ["user-a", "user-b", "bambu-lab-p1s"] {
+            for m in ["pla", "petg"] {
+                library.save_calibration(&calibration(p, m, "x")).unwrap();
+            }
+        }
+        assert!(library.remove_printer("user-b").unwrap());
+        assert_eq!(library.printers().unwrap(), vec![printer("user-a", "2")]);
+        let left: Vec<String> = library
+            .calibrations()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.printer)
+            .collect();
+        assert_eq!(left, ["bambu-lab-p1s", "bambu-lab-p1s", "user-a", "user-a"]);
+        // One that is not there, such as a built-in printer, leaves all.
+        for id in ["user-b", "bambu-lab-p1s"] {
+            assert!(!library.remove_printer(id).unwrap());
+        }
+        assert_eq!(library.calibrations().unwrap().len(), 4);
+        library.save_printer(&printer("user-b", "4")).unwrap();
+        assert_eq!(library.printers().unwrap().len(), 2);
     }
 
     #[test]
@@ -409,7 +521,8 @@ mod tests {
         }
         let library = Library::open(&path).unwrap();
         assert_eq!(library.materials().unwrap(), vec![row("pla", "kept")]);
-        assert_eq!(version(library.path(), &library.conn).unwrap(), 2);
+        assert_eq!(version(library.path(), &library.conn).unwrap(), 3);
+        library.save_printer(&printer("user-a", "p")).unwrap();
         library
             .save_calibration(&calibration("bambu-lab-p1s", "pla", "new"))
             .unwrap();
@@ -420,6 +533,7 @@ mod tests {
             library.calibrations().unwrap(),
             vec![calibration("bambu-lab-p1s", "pla", "new")]
         );
+        assert_eq!(library.printers().unwrap(), vec![printer("user-a", "p")]);
     }
 
     #[test]

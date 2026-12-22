@@ -42,6 +42,6 @@ pub mod project;
 pub mod session;
 
 pub use error::Error;
-pub use library::{CalibrationRow, Library, MaterialRow};
+pub use library::{CalibrationRow, Library, MaterialRow, PrinterRow};
 pub use project::{Manifest, Params, Project};
 pub use session::{AutosaveClock, FileJournal, Opened, Opening, Recovery, Session};

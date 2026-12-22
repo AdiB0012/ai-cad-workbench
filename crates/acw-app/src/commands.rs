@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Runtime, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, Runtime, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use acw_agent::{Cause, Limit, MAX_IMAGE_BYTES, Outcome};
@@ -1518,6 +1518,85 @@ pub async fn materials_remove<R: Runtime>(
     id: String,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| wb.material_remove(&id)).await
+}
+
+/// The installed slicers and their printer presets, each with the profile
+/// an import would keep, or why it cannot be imported (F-500). It changes
+/// nothing. A slicer that is not installed is not in the list.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn printers_scan<R: Runtime>(
+    app: AppHandle<R>,
+    slicers: State<'_, crate::printers::Slicers>,
+) -> Result<Vec<crate::printers::SlicerView>, Failure> {
+    let places = slicers.places(|| slicer_places(&app));
+    tauri::async_runtime::spawn_blocking(move || crate::printers::scan(&places))
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))
+}
+
+/// The folders of the user's account the slicers keep their settings under.
+fn slicer_places<R: Runtime>(app: &AppHandle<R>) -> acw_print::slicer::Places {
+    acw_print::slicer::Places {
+        config: app.path().config_dir().ok(),
+        home: app.path().home_dir().ok(),
+    }
+}
+
+/// What [`printers_import`] answers: the printer's id, and the view
+/// revision that shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrinterImported {
+    pub id: String,
+    pub revision: u64,
+}
+
+/// Imports the printer preset `preset` of `slicer` into the library
+/// database (F-500). The core reads the preset from the slicer's files
+/// again, so the window never sends a profile. A preset imported before is
+/// brought up to date.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn printers_import<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    slicers: State<'_, crate::printers::Slicers>,
+    slicer: acw_print::Slicer,
+    preset: String,
+) -> Result<PrinterImported, Failure> {
+    let bench = bench.inner().clone();
+    let places = slicers.places(|| slicer_places(&app));
+    let (id, applied) = tauri::async_runtime::spawn_blocking(move || {
+        // The files are read before the workbench is taken, so no other
+        // command waits for them (NF-05).
+        let profile = crate::printers::read(&places, slicer, &preset)?;
+        bench.change_with(&app, |wb, _| wb.printer_import(profile))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))??;
+    Ok(PrinterImported {
+        id,
+        revision: applied.revision,
+    })
+}
+
+/// Removes an imported printer and its calibrated fit tables (F-500). The
+/// window asks the user first.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn printers_remove<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    id: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.printer_remove(&id)).await
+}
+
+/// Makes the printer `id` the one new projects start with (F-500).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn printers_set_default<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    id: String,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.set_default_printer(&id)).await
 }
 
 /// Runs `op` on the keychain for `provider` on a blocking thread, then

@@ -1,25 +1,34 @@
-//! A printer profile (D-07): build volume, usable area, nozzles and plates.
+//! A printer profile (D-07): build volume, usable area, nozzles with their
+//! layer heights, and plates.
 //!
-//! Every group of values cites its sources, keys into the profile's
-//! `sources`, so each number can be traced to where it was published
-//! (owner decision on ACW-60). The checks are the ones every shipped data
-//! file keeps, in `acw_rules::source`. [`PrinterProfile::parse`] refuses a
-//! profile whose values cite nothing, cite a source it does not list, or
-//! break the rules in [`PrinterProfile::validate`].
+//! A profile is built in or imported from a slicer (F-500):
 //!
-//! Plate coordinates start at the plate's front-left corner, with X to the
-//! right and Y to the back, as in Bambu Studio.
+//! - Every group of a built-in profile's values cites its sources, keys
+//!   into the profile's `sources`, so each number can be traced to where it
+//!   was published (owner decision on ACW-60). The checks are the ones
+//!   every shipped data file keeps, in `acw_rules::source`.
+//! - An imported profile holds the values of one of the slicer's printer
+//!   presets. It names that preset in `imported` and cites nothing. What
+//!   the slicer does not say stays unknown: the enclosure, and a nozzle's
+//!   material where the preset leaves it open.
+//!
+//! [`PrinterProfile::parse`] refuses a profile that breaks the rules in
+//! [`PrinterProfile::validate`].
+//!
+//! Plate coordinates start at the printable area's front-left corner, with
+//! X to the right and Y to the back, as in Bambu Studio.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 pub use acw_rules::Source;
+use acw_rules::edit::USER_ID_PREFIX;
 use acw_rules::source::{check_citations, is_word_list};
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
 
 /// The version of the profile layout this crate reads.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// A printer profile (D-07).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -31,13 +40,54 @@ pub struct PrinterProfile {
     /// The name the UI shows, such as `Bambu Lab P1S`.
     pub name: String,
     pub vendor: String,
+    /// For an imported printer: the id of the built-in printer whose
+    /// default fit tables it builds with until it is calibrated. A
+    /// built-in printer has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_printer: Option<String>,
     pub build_volume: BuildVolume,
     pub usable: Usable,
-    pub enclosure: Enclosure,
+    /// None while it is not known: no slicer preset says it. Every
+    /// built-in printer has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enclosure: Option<Enclosure>,
     pub nozzles: Vec<Nozzle>,
     pub plates: Vec<Plate>,
-    /// Where the values come from, by the key the values cite.
+    /// The slicer preset the profile was imported from (F-500); None for a
+    /// built-in printer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imported: Option<Imported>,
+    /// Where the values come from, by the key the values cite. An imported
+    /// profile lists none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, Source>,
+}
+
+/// A slicer whose printer presets the app imports (F-500).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Slicer {
+    OrcaSlicer,
+    PrusaSlicer,
+}
+
+impl Slicer {
+    /// The slicer's own name, as it writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::OrcaSlicer => "OrcaSlicer",
+            Self::PrusaSlicer => "PrusaSlicer",
+        }
+    }
+}
+
+/// The slicer preset a profile was imported from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Imported {
+    pub slicer: Slicer,
+    /// The preset's name in the slicer.
+    pub preset: String,
 }
 
 /// How far the tool head can travel on each axis.
@@ -47,6 +97,7 @@ pub struct BuildVolume {
     pub x_mm: f64,
     pub y_mm: f64,
     pub z_mm: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cite: Vec<String>,
 }
 
@@ -65,6 +116,7 @@ pub struct Usable {
     pub height_mm: f64,
     /// Kept free on every side of the printable area.
     pub edge_margin_mm: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cite: Vec<String>,
     /// Corners and strips of the plate the tool head must not print on.
     #[serde(default)]
@@ -82,6 +134,7 @@ pub struct ExclusionZone {
     pub y_min_mm: f64,
     pub x_max_mm: f64,
     pub y_max_mm: f64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cite: Vec<String>,
 }
 
@@ -91,6 +144,7 @@ pub struct ExclusionZone {
 #[serde(deny_unknown_fields)]
 pub struct Enclosure {
     pub enclosed: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cite: Vec<String>,
 }
 
@@ -101,6 +155,11 @@ pub struct Enclosure {
 pub enum NozzleMaterial {
     StainlessSteel,
     HardenedSteel,
+    Brass,
+    TungstenCarbide,
+    /// The slicer preset does not say. A check that needs the material
+    /// says it is not known. No built-in printer has one.
+    Unknown,
 }
 
 /// A nozzle the printer takes.
@@ -109,8 +168,14 @@ pub enum NozzleMaterial {
 pub struct Nozzle {
     pub diameter_mm: f64,
     pub material: NozzleMaterial,
-    /// Ships with the printer. Exactly one nozzle does.
+    /// The thinnest and thickest layer the vendor's slicer prints with this
+    /// nozzle (F-500).
+    pub min_layer_mm: f64,
+    pub max_layer_mm: f64,
+    /// Ships with the printer, or is the one the imported preset prints
+    /// with. Exactly one nozzle is.
     pub included: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cite: Vec<String>,
 }
 
@@ -121,8 +186,10 @@ pub struct Plate {
     /// Lowercase words joined by underscores, such as `textured_pei`.
     pub id: String,
     pub name: String,
-    /// Ships with the printer. Exactly one plate does.
+    /// Ships with the printer, or stands for the plate set in the slicer
+    /// the preset comes from. Exactly one plate is.
     pub included: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cite: Vec<String>,
 }
 
@@ -138,6 +205,23 @@ impl PrinterProfile {
         Ok(profile)
     }
 
+    /// The profile as TOML text, which [`PrinterProfile::parse`] reads back
+    /// as the same profile. The library database keeps an imported printer
+    /// this way.
+    pub fn to_toml(&self) -> Result<String, Error> {
+        toml::to_string(self).map_err(|err| Error::Invalid {
+            profile: self.id.clone(),
+            message: format!("cannot be written as TOML: {err}"),
+        })
+    }
+
+    /// The printer whose default fit tables this one builds with: itself,
+    /// or for an imported printer the built-in one it names (F-501). A
+    /// calibration belongs to the printer's own id.
+    pub fn fit_key(&self) -> &str {
+        self.fit_printer.as_deref().unwrap_or(&self.id)
+    }
+
     /// Check the rules a profile's values must keep:
     ///
     /// - every length is a finite number above zero, and the edge margin
@@ -147,8 +231,13 @@ impl PrinterProfile {
     /// - every exclusion zone is a rectangle inside the usable area;
     /// - nozzles and plates are listed once each, and exactly one of each
     ///   ships with the printer;
-    /// - every group of values cites at least one source, every cited
-    ///   source is listed, and every listed source is cited.
+    /// - a nozzle's thinnest layer is no thicker than its thickest one;
+    /// - in a built-in profile the enclosure and every nozzle's material
+    ///   are known, every group of values cites at least one source, every
+    ///   cited source is listed, and every listed source is cited;
+    /// - an imported profile has an id that starts with `user-`, which no
+    ///   built-in one does, names its preset and the built-in printer whose
+    ///   default fit tables it builds with, and cites nothing.
     pub fn validate(&self) -> Result<(), Error> {
         let invalid = |message: String| Error::Invalid {
             profile: self.id.clone(),
@@ -236,6 +325,14 @@ impl PrinterProfile {
         }
         for (i, n) in self.nozzles.iter().enumerate() {
             positive("nozzles.diameter_mm", n.diameter_mm).map_err(invalid)?;
+            positive("nozzles.min_layer_mm", n.min_layer_mm).map_err(invalid)?;
+            positive("nozzles.max_layer_mm", n.max_layer_mm).map_err(invalid)?;
+            if n.min_layer_mm > n.max_layer_mm {
+                return Err(invalid(format!(
+                    "nozzles.min_layer_mm {} is larger than max_layer_mm {}",
+                    n.min_layer_mm, n.max_layer_mm
+                )));
+            }
             if self.nozzles[..i]
                 .iter()
                 .any(|m| m.material == n.material && m.diameter_mm == n.diameter_mm)
@@ -278,7 +375,59 @@ impl PrinterProfile {
             )));
         }
 
-        check_citations(&self.sources, &self.citations()).map_err(invalid)
+        match &self.imported {
+            Some(imported) => self.validate_imported(imported),
+            None => self.validate_builtin(),
+        }
+        .map_err(invalid)
+    }
+
+    /// The rules only a built-in profile keeps.
+    fn validate_builtin(&self) -> Result<(), String> {
+        if self.id.starts_with(USER_ID_PREFIX) {
+            return Err(format!(
+                "id {:?} is an imported printer's, and the profile names no slicer preset",
+                self.id
+            ));
+        }
+        if self.fit_printer.is_some() {
+            return Err("only an imported printer names a fit_printer".into());
+        }
+        if self.enclosure.is_none() {
+            return Err("a built-in printer needs its enclosure".into());
+        }
+        if self
+            .nozzles
+            .iter()
+            .any(|n| n.material == NozzleMaterial::Unknown)
+        {
+            return Err("a built-in printer needs every nozzle's material".into());
+        }
+        check_citations(&self.sources, &self.citations())
+    }
+
+    /// The rules only an imported profile keeps.
+    fn validate_imported(&self, imported: &Imported) -> Result<(), String> {
+        if !self.id.starts_with(USER_ID_PREFIX) {
+            return Err(format!(
+                "an imported printer's id starts with {USER_ID_PREFIX:?}, not {:?}",
+                self.id
+            ));
+        }
+        if imported.preset.trim().is_empty() {
+            return Err("imported.preset must not be empty".into());
+        }
+        match &self.fit_printer {
+            None => return Err("an imported printer needs a fit_printer".into()),
+            Some(id) if !crate::builtin_ids().any(|b| b == id) => {
+                return Err(format!("fit_printer {id:?} is not a built-in printer"));
+            }
+            Some(_) => {}
+        }
+        if !self.sources.is_empty() || self.citations().iter().any(|(_, cite)| !cite.is_empty()) {
+            return Err("an imported printer cites no source".into());
+        }
+        Ok(())
     }
 
     /// The nozzle that ships with the printer. A valid profile has one.
@@ -308,8 +457,10 @@ impl PrinterProfile {
         let mut all: Vec<(String, &[String])> = vec![
             ("build_volume".into(), &self.build_volume.cite),
             ("usable".into(), &self.usable.cite),
-            ("enclosure".into(), &self.enclosure.cite),
         ];
+        if let Some(enclosure) = &self.enclosure {
+            all.push(("enclosure".into(), &enclosure.cite));
+        }
         for zone in &self.usable.exclusion_zones {
             all.push((format!("exclusion zone {:?}", zone.name), &zone.cite));
         }
@@ -393,8 +544,8 @@ mod tests {
     #[test]
     fn another_schema_version_is_refused() {
         let mut p = p1s();
-        p.schema_version = 2;
-        assert!(message(&p).contains("schema_version is 2"));
+        p.schema_version = 1;
+        assert!(message(&p).contains("schema_version is 1"));
     }
 
     #[test]
@@ -501,6 +652,108 @@ mod tests {
         let mut p = p1s();
         p.nozzles.clear();
         assert!(message(&p).contains("no nozzle"));
+    }
+
+    #[test]
+    fn layer_heights_are_a_range() {
+        let mut p = p1s();
+        p.nozzles[0].min_layer_mm = 0.0;
+        assert!(message(&p).contains("nozzles.min_layer_mm"));
+
+        let mut p = p1s();
+        p.nozzles[0].max_layer_mm = f64::NAN;
+        assert!(message(&p).contains("nozzles.max_layer_mm"));
+
+        let mut p = p1s();
+        p.nozzles[0].min_layer_mm = 0.3;
+        assert!(message(&p).contains("min_layer_mm 0.3 is larger than max_layer_mm 0.28"));
+        p.nozzles[0].max_layer_mm = 0.3;
+        assert_eq!(p.validate(), Ok(()), "one layer height is a range too");
+    }
+
+    #[test]
+    fn a_built_in_profile_leaves_nothing_unknown() {
+        let mut p = p1s();
+        p.enclosure = None;
+        assert!(message(&p).contains("needs its enclosure"));
+
+        let mut p = p1s();
+        p.nozzles[4].material = NozzleMaterial::Unknown;
+        assert!(message(&p).contains("needs every nozzle's material"));
+
+        let mut p = p1s();
+        p.fit_printer = Some("bambu-lab-p1p".into());
+        assert!(message(&p).contains("only an imported printer"));
+
+        let mut p = p1s();
+        p.id = "user-p1s".into();
+        assert!(message(&p).contains("names no slicer preset"));
+        assert_eq!(p1s().fit_key(), "bambu-lab-p1s");
+    }
+
+    /// A profile as an import makes it: what the slicer says, and no more.
+    fn imported() -> PrinterProfile {
+        let mut p = p1s();
+        p.id = "user-ender-3".into();
+        p.name = "Ender 3".into();
+        p.vendor = "Creality".into();
+        p.fit_printer = Some("bambu-lab-p1s".into());
+        p.imported = Some(Imported {
+            slicer: Slicer::PrusaSlicer,
+            preset: "Creality Ender-3 (0.4 mm nozzle)".into(),
+        });
+        p.enclosure = None;
+        p.build_volume.cite.clear();
+        p.usable.cite.clear();
+        p.usable.exclusion_zones.clear();
+        p.nozzles.truncate(1);
+        p.nozzles[0].material = NozzleMaterial::Unknown;
+        p.nozzles[0].cite.clear();
+        p.plates.truncate(1);
+        p.plates[0].cite.clear();
+        p.sources.clear();
+        p
+    }
+
+    #[test]
+    fn an_imported_profile_names_its_preset_and_cites_nothing() {
+        let p = imported();
+        assert_eq!(p.validate(), Ok(()));
+        assert_eq!(p.fit_key(), "bambu-lab-p1s");
+
+        let mut p = imported();
+        p.id = "ender-3".into();
+        assert!(message(&p).contains("starts with \"user-\""));
+
+        let mut p = imported();
+        p.imported.as_mut().unwrap().preset = " ".into();
+        assert!(message(&p).contains("imported.preset"));
+
+        let mut p = imported();
+        p.fit_printer = None;
+        assert!(message(&p).contains("needs a fit_printer"));
+        p.fit_printer = Some("user-other".into());
+        assert!(message(&p).contains("not a built-in printer"));
+
+        let mut p = imported();
+        p.nozzles[0].cite = vec!["guess".into()];
+        assert!(message(&p).contains("cites no source"));
+
+        let mut p = imported();
+        p.sources = p1s().sources;
+        assert!(message(&p).contains("cites no source"));
+    }
+
+    #[test]
+    fn a_profile_is_written_and_read_back_the_same() {
+        for p in [p1s(), imported()] {
+            let text = p.to_toml().unwrap();
+            assert_eq!(PrinterProfile::parse("again", &text), Ok(p));
+        }
+        let text = imported().to_toml().unwrap();
+        assert!(!text.contains("cite"), "{text}");
+        assert!(!text.contains("enclosure"), "{text}");
+        assert!(text.contains("slicer = \"prusaslicer\""), "{text}");
     }
 
     #[test]

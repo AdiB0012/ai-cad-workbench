@@ -16,6 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use acw_print::PrinterProfile;
 use acw_rules::Values;
 use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 
@@ -24,6 +25,7 @@ use crate::keys::{KeyStatus, KeysView};
 use crate::materials::{Materials, MaterialsView};
 use crate::models::ModelsView;
 use crate::preview::{Measured, PreviewView};
+use crate::printers::{Printers, PrintersView};
 use crate::privacy::PrivacyView;
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, LimitSettings, ProviderKind};
@@ -76,6 +78,9 @@ pub struct Slices {
     /// The built-in materials, the user's edits and the materials the
     /// user added (F-502).
     pub materials: MaterialsView,
+    /// The built-in printers, the ones imported from a slicer, and which
+    /// one new projects start with (F-500).
+    pub printers: PrintersView,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -539,6 +544,9 @@ pub struct Workbench {
     /// The materials, and the library database that keeps the user's
     /// (F-502).
     materials: Materials,
+    /// The printers; the materials' library keeps the imported ones
+    /// (F-500).
+    printers: Printers,
 }
 
 /// How many servers' answers the models slice keeps.
@@ -615,6 +623,7 @@ impl Workbench {
             calibrated: crate::calibration::Calibrated::new(),
             fits: crate::calibration::FitsView::default(),
             materials: Materials::new(),
+            printers: Printers::new(),
         }
     }
 
@@ -671,6 +680,73 @@ impl Workbench {
             Err(failure) => Some(failure),
         };
         self.fits = crate::calibration::view(&self.calibrated, library_error);
+        // F-500: and the printers imported from a slicer.
+        self.printers.load(self.materials.shared_library());
+    }
+
+    /// Keeps a printer read from a slicer's preset in the library, and
+    /// answers its id (F-500). A preset imported before keeps its id.
+    pub fn printer_import(&mut self, profile: PrinterProfile) -> Result<String, Failure> {
+        let library = self
+            .materials
+            .shared_library()
+            .map_err(crate::printers::unavailable)?;
+        self.printers.import(library, profile)
+    }
+
+    /// Removes an imported printer with its calibrated fit tables (F-500).
+    /// If new projects started with it, they start with the first built-in
+    /// printer again.
+    pub fn printer_remove(&mut self, id: &str) -> Result<(), Failure> {
+        let library = self
+            .materials
+            .shared_library()
+            .map_err(crate::printers::unavailable)?;
+        self.printers.remove(library, id)?;
+        if self.calibrated.keys().any(|(printer, _)| printer == id) {
+            self.calibrated.retain(|(printer, _), _| printer != id);
+            self.fits = crate::calibration::view(&self.calibrated, self.fits.library_error.clone());
+        }
+        if self.settings.printer.as_deref() == Some(id) {
+            // The printer is gone either way: a file that cannot be written
+            // shows as the settings' own error.
+            let _ = self.keep_default_printer(None);
+        }
+        Ok(())
+    }
+
+    /// Makes `id` the printer new projects start with, and keeps the choice
+    /// in the settings file (F-500). It takes effect even when the file
+    /// cannot be written; the answer then says why it did not keep it.
+    pub fn set_default_printer(&mut self, id: &str) -> Result<(), Failure> {
+        if self.printers.get(id).is_none() {
+            return Err(crate::printers::unknown(id));
+        }
+        self.keep_default_printer(Some(id.to_string()))
+    }
+
+    fn keep_default_printer(&mut self, printer: Option<String>) -> Result<(), Failure> {
+        let settings = AppSettings {
+            printer,
+            ..self.settings.clone()
+        };
+        let saved = self.save_settings(&settings);
+        self.settings = settings;
+        self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
+        saved
+    }
+
+    /// The printer with this id, built in or imported (F-500). `None` when
+    /// there is none, or the library's row cannot be read.
+    pub fn printer(&self, id: &str) -> Option<&PrinterProfile> {
+        self.printers.get(id)
+    }
+
+    /// The printer new projects start with as their manufacturing target
+    /// (F-500, F-800). `None` only in a broken build.
+    pub fn default_printer(&self) -> Option<&PrinterProfile> {
+        self.printers
+            .default_printer(self.settings.printer.as_deref())
     }
 
     /// Saves the user's values for the material `id` in the library
@@ -1714,6 +1790,7 @@ impl Workbench {
         );
         slices.keys = crate::keys::view(&self.keys);
         slices.materials = self.materials.view();
+        slices.printers = self.printers.view(self.settings.printer.as_deref());
         slices.models = crate::models::view(
             &self.settings.models,
             self.model_error.as_ref(),
@@ -1780,6 +1857,7 @@ impl Workbench {
                     keys: KeysView::default(),
                     models: ModelsView::default(),
                     materials: MaterialsView::default(),
+                    printers: PrintersView::default(),
                     preview: self.pending(open),
                     fits: crate::calibration::FitsView::default(),
                 }
