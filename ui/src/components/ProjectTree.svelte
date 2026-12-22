@@ -128,11 +128,12 @@
                 <!-- svelte-ignore a11y_no_static_element_interactions -->
                 <span class="part" oncontextmenu={(event) => onpartmenu(event, part.id)}><ActionButton id={`selection.part.${part.id}`} variant="text">{part.id}</ActionButton></span>
                 {#if part.made_for?.own}<span class="own">{t('target.own')}</span>{/if}
-                <!-- The status and the export button wrap together, so a narrow panel keeps them side by side. -->
-                <span class="end">
-                  <span class="status" data-status={part.lifecycle.status} title={lifecycleTitle(part.lifecycle, t)}>{lifecycleLabel(part.lifecycle, t)}</span>
-                  <ExportMenu part={part.id} />
-                </span>
+                <!-- The status goes with the export button, so a narrow panel keeps them side by side. -->
+                <ExportMenu part={part.id}>
+                  {#snippet lead()}
+                    <span class="status" data-status={part.lifecycle.status} title={lifecycleTitle(part.lifecycle, t)}>{lifecycleLabel(part.lifecycle, t)}</span>
+                  {/snippet}
+                </ExportMenu>
               </div>
               <TargetLine part={part.id} made={part.made_for} place="tree" />
               {#if part.weight}
@@ -253,12 +254,6 @@
     color: var(--muted);
   }
   /* As the mockups show it: muted text at the row's end (F-900). */
-  .end {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-left: auto;
-  }
   .status {
     font-size: 12px;
     color: var(--muted);
