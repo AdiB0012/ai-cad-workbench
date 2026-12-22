@@ -476,6 +476,115 @@ test('a reply can be stopped, keeps what it said, and a failed one says why (F-3
   await expect(messages(page).nth(3)).toContainText('(429): rate limited');
 });
 
+/**
+ * Clicks the button of the action `id` in the page and answers how many
+ * milliseconds pass until a frame shows `shown`, a CSS selector.
+ */
+function clickAndTime(page: Page, id: string, shown: string): Promise<number> {
+  return page.evaluate(
+    ([id, shown]) =>
+      new Promise<number>((resolve) => {
+        const start = performance.now();
+        document.querySelector<HTMLButtonElement>(`button[data-action="${id}"]`)?.click();
+        const check = () => {
+          if (document.querySelector(shown)) resolve(performance.now() - start);
+          else requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+      }),
+    [id, shown] as const,
+  );
+}
+
+test('Stop reaches the turn while a command waits in the core, and says at once that it stops (F-309, NF-05)', async ({
+  page,
+}) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await page.evaluate(() => window.__acwMockCore?.scriptReply({ pieces: ['Adding the boss.'], end: 'hang' }));
+  await box(page).fill('Add a boss.');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(1)).toContainText('Adding the boss.');
+
+  // A selection that waits in the core, as behind the turn's tool call,
+  // and a stop whose answer waits until that call has ended.
+  await page.evaluate(() => {
+    window.__acwMockCore?.slow('selection_set', 4000);
+    window.__acwMockCore?.slow('chat_stop', 600);
+  });
+  const selection = page.getByRole('region', { name: 'Selection' });
+  await page
+    .getByRole('complementary', { name: 'Project', exact: true })
+    .getByRole('button', { name: 'spur_gear', exact: true })
+    .click();
+  const elapsed = await clickAndTime(page, 'chat.stop', 'button[data-action="chat.stop"][disabled][aria-label="Stopping…"]');
+  console.log(`NF-05: Stop shown as stopping after ${elapsed.toFixed(1)} ms`);
+  expect(elapsed).toBeLessThan(100);
+  const stop = assistant(page).getByRole('button', { name: 'Stopping…' });
+  await expect(stop).toHaveAttribute('title', 'The assistant stops: a tool it is running ends first.');
+
+  // The stop did not wait behind the selection: the turn ends first.
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'stopped', { timeout: 2000 });
+  await expect(messages(page).nth(1)).toContainText('Adding the boss.');
+  await expect(assistant(page).getByRole('button', { name: 'Send' })).toBeVisible();
+  await expect(selection).toHaveCount(0);
+  const stops = await page.evaluate(() => window.__acwMockCore?.calls.filter((c) => c.command === 'chat_stop').length);
+  expect(stops).toBe(1);
+  await expect(selection).toContainText('spur_gear', { timeout: 6000 });
+  expect(errors).toEqual([]);
+});
+
+test('the window answers within 100 ms while a long reply streams fast, and Stop keeps what came (F-309, NF-05)', async ({
+  page,
+}) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  // 600 pieces of 80 characters, one every 4 ms: about 48,000 characters
+  // in under 3 s, faster than a cloud model writes.
+  await page.evaluate(() =>
+    window.__acwMockCore?.scriptReply({
+      pieces: Array.from({ length: 600 }, (_, n) => `Piece ${String(n).padStart(3, '0')} of the long reply. `.padEnd(80, '.')),
+      pieceMs: 4,
+      end: 'hang',
+    }),
+  );
+  await box(page).fill('Explain the whole gearbox.');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(1)).toContainText('Piece 150');
+
+  // Measured in the page, from the key event to the frame that shows the
+  // palette, while the pieces still come in.
+  const palette = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const start = performance.now();
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
+        const check = () => {
+          if (document.querySelector('dialog[open]')) resolve(performance.now() - start);
+          else requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+      }),
+  );
+  console.log(`NF-05 while a reply streams: palette shown after ${palette.toFixed(1)} ms`);
+  expect(palette).toBeLessThan(100);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'streaming');
+
+  const stopped = await clickAndTime(page, 'chat.stop', 'li.message[data-state="stopped"]');
+  console.log(`NF-05 while a reply streams: stopped after ${stopped.toFixed(1)} ms`);
+  expect(stopped).toBeLessThan(100);
+  // What streamed until the stop stays; nothing comes after it.
+  const kept = await messages(page).nth(1).locator('.text').textContent();
+  expect(kept).toContain('Piece 000');
+  expect(kept).toContain('Piece 150');
+  await page.waitForTimeout(200);
+  expect(await messages(page).nth(1).locator('.text').textContent()).toBe(kept);
+  await expect(assistant(page).getByRole('button', { name: 'Send' })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test('a tool that needs the user waits in a card for Allow, and Stop still ends the turn (F-209, NF-12)', async ({
   page,
 }) => {

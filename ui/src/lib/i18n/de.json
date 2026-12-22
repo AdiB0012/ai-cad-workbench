@@ -52,6 +52,8 @@
   "chat.sendTitle": "Die Nachricht senden. Eingabe sendet, Umschalt+Eingabe beginnt eine neue Zeile.",
   "chat.stop": "Stopp",
   "chat.stopTitle": "Den Assistenten anhalten, auch ein Werkzeug, das er gerade ausführt. Was er bisher gesagt hat, bleibt.",
+  "chat.stopping": "Wird gestoppt…",
+  "chat.stoppingTitle": "Der Assistent hält an: Ein Werkzeug, das er gerade ausführt, endet zuerst.",
   "chat.attach": "Anhängen",
   "chat.attachTitle": "Ein Bild oder eine Skizze anhängen",
   "chat.images": "Bilder",

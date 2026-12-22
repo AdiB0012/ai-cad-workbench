@@ -52,6 +52,8 @@
   "chat.sendTitle": "Send the message. Enter sends, Shift+Enter starts a new line.",
   "chat.stop": "Stop",
   "chat.stopTitle": "Stop the assistant, also a tool it is running. What it said so far stays.",
+  "chat.stopping": "Stopping…",
+  "chat.stoppingTitle": "The assistant stops: a tool it is running ends first.",
   "chat.attach": "Attach",
   "chat.attachTitle": "Attach an image or sketch",
   "chat.images": "Images",

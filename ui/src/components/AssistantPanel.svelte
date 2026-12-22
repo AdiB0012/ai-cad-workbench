@@ -188,9 +188,11 @@
       }),
       actions.register({
         id: 'chat.stop',
-        label: () => 'chat.stop',
-        title: () => 'chat.stopTitle',
-        enabled: () => stoppable,
+        // NF-05: the click shows at once, also while the core still ends
+        // a tool call; a second click sends nothing.
+        label: () => (core.stopping ? 'chat.stopping' : 'chat.stop'),
+        title: () => (core.stopping ? 'chat.stoppingTitle' : 'chat.stopTitle'),
+        enabled: () => stoppable && !core.stopping,
         run: () => void core.stopReply(),
       }),
       actions.register({
