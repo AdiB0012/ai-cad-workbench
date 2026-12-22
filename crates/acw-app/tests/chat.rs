@@ -277,8 +277,9 @@ fn a_reply_calls_a_tool_and_the_turn_goes_on_with_its_result() {
 }
 
 /// A plan as the model submits it with `submit_plan`. Its one assertion
-/// is one this version does not check, so the build waits for the user
-/// whatever the stand-in kernel builds.
+/// cannot be checked in this session, which has no geometry worker to run
+/// the print checks (F-504), so the build waits for the user whatever it
+/// builds. [`with_mount`] gives the project the part it names.
 fn plan() -> Value {
     json!({
         "summary": "A motor mount",
@@ -594,9 +595,31 @@ fn base() -> Value {
     json!({ "name": "base_t", "value": "3 mm", "intent": "The base plate" })
 }
 
+/// Gives the project an empty part `mount`, written as its file and opened
+/// again: without a geometry worker no tool can make one.
+fn with_mount(s: &Session) {
+    let folder = s._dir.path().join("gearbox");
+    let part = json!({ "aliases": {}, "bodies": ["main"], "features": [],
+                       "part": "mount", "schema_version": 1 });
+    std::fs::write(
+        folder.join(acw_store::layout::part_file("mount")),
+        serde_json::to_string_pretty(&part).unwrap(),
+    )
+    .unwrap();
+    s.invoke("project_close", json!({})).unwrap();
+    s.invoke(
+        "project_open",
+        json!({ "folder": folder.to_str().unwrap() }),
+    )
+    .unwrap();
+    // What the window was sent so far is about opening, not the chat.
+    while s.patches.recv_timeout(Duration::from_millis(200)).is_ok() {}
+}
+
 /// Sends a request whose reply submits the model's plan; answers the chat
 /// slice with the plan card waiting.
 fn planned(s: &Session) -> Value {
+    with_mount(s);
     s.invoke("chat_send", json!({ "text": "Make a motor mount." }))
         .unwrap();
     s.next_chat();

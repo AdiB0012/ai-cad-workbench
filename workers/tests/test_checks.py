@@ -13,7 +13,7 @@ from acw_geometry import frame
 from acw_geometry.checks import check, check_request
 from acw_geometry.query import QueryError
 from acw_geometry.server import INVALID_PARAMS, REBUILD_FAILED, Kernel, printability, serve
-from test_blends import FRONT, chamfer, edge, fillet
+from test_blends import FRONT, chamfer, edge, fillet, shell
 from test_rebuild import extrude, part, plate, rect, sketch
 
 
@@ -109,7 +109,123 @@ def test_a_part_with_no_body_cannot_be_checked() -> None:
     assert stopped.value.code == "INVALID_INPUT"
 
 
+WALLS = {"min_wall": {"min_mm": 0.84, "max_lean_deg": 45.0},
+         "smallest_feature": {"min_mm": 0.4, "max_lean_deg": 45.0}}
+
+
+def walls(features: list[dict[str, Any]]) -> dict[str, Any]:
+    params = part(*features)
+    params["checks"] = WALLS
+    return check(params)
+
+
+def fin(thickness: float) -> list[dict[str, Any]]:
+    """A fin `thickness` thick, 40 mm long and 10 mm tall, standing on XY."""
+    return [sketch("s", rect("e", 0, 0, 40, thickness)), extrude("fin", "s", 10.0)]
+
+
+def test_a_block_has_no_thin_wall() -> None:
+    answer = walls(plate())
+    # Level rays cross the plate; its top and bottom are no walls.
+    assert answer["min_wall"] == {"thinnest_mm": pytest.approx(20.0), "faces": [], "unnamed": 0}
+    assert answer["smallest_feature"]["faces"] == []
+
+
+def test_a_thin_fin_is_listed_against_each_limit_it_is_under() -> None:
+    weak = walls(fin(0.6))
+    assert weak["min_wall"]["thinnest_mm"] == pytest.approx(0.6)
+    assert weak["min_wall"]["faces"] == ["fin.side[e_back]", "fin.side[e_front]"]
+    assert weak["smallest_feature"]["faces"] == []
+    too_thin = walls(fin(0.3))
+    assert too_thin["smallest_feature"]["thinnest_mm"] == pytest.approx(0.3)
+    assert too_thin["smallest_feature"]["faces"] == ["fin.side[e_back]", "fin.side[e_front]"]
+
+
+def test_a_wall_at_the_limit_passes() -> None:
+    assert walls(fin(0.84))["min_wall"]["faces"] == []
+
+
+def test_a_sheet_lying_flat_is_no_wall() -> None:
+    # 0.3 mm thick, but printed as layers: its level rays cross it lengthwise.
+    sheet = [sketch("s", rect("e", 0, 0, 40, 30)), extrude("sheet", "s", 0.3)]
+    assert walls(sheet)["min_wall"] == {"thinnest_mm": pytest.approx(30.0), "faces": [],
+                                        "unnamed": 0}
+
+
+def test_a_thin_wall_names_the_faces_on_both_its_sides() -> None:
+    # A tray of 0.6 mm walls: each ray from a wall's inside meets its outside.
+    tray = [*plate(), shell("tray", ["plate.end"], 0.6)]
+    answer = walls(tray)
+    assert answer["min_wall"]["thinnest_mm"] == pytest.approx(0.6)
+    faces = answer["min_wall"]["faces"]
+    assert "plate.side[e_front]" in faces
+    assert any(name.startswith("tray.") for name in faces), faces
+    assert answer["smallest_feature"]["faces"] == []
+
+
+def test_a_round_wall_is_measured_on_its_exact_surface() -> None:
+    tube = [
+        sketch("s", [{"id": "o", "circle": {"centre_mm": [0.0, 0.0], "d_mm": 10.0}},
+                     {"id": "i", "circle": {"centre_mm": [0.0, 0.0], "d_mm": 9.2}}]),
+        extrude("tube", "s", 20.0),
+    ]
+    answer = walls(tube)
+    assert answer["min_wall"]["thinnest_mm"] == pytest.approx(0.4, abs=1e-6)
+    assert answer["smallest_feature"]["faces"] == []
+
+
+def test_a_wall_that_tapers_is_measured_where_it_is_thinnest() -> None:
+    # 0.1 mm thick at one end and 3 mm at the other: a flat face's mesh
+    # takes two triangles, so their middles alone would read about 1 mm.
+    wedge = [sketch("s", outline("w", [(0, 0), (40, 0), (40, 3), (0, 0.1)])), extrude("wedge", "s", 10.0)]
+    answer = walls(wedge)
+    assert answer["smallest_feature"]["thinnest_mm"] == pytest.approx(0.1, abs=0.01)
+    assert "wedge.side[w0]" in answer["smallest_feature"]["faces"]
+    assert "wedge.side[w2]" in answer["smallest_feature"]["faces"]
+
+
+def test_a_short_thin_stretch_between_two_faces_is_found() -> None:
+    # Two slots that overlap for 4 mm of their 20 and 40, 0.2 mm apart.
+    slots = [
+        sketch("s", rect("e", 0, 0, 60, 10)), extrude("block", "s", 10.0),
+        sketch("a", rect("a", 2, -1, 22, 5.1)), extrude("slot_a", "a", 10.0, "cut"),
+        sketch("b", rect("b", 18, 5.3, 58, 11)), extrude("slot_b", "b", 10.0, "cut"),
+    ]
+    answer = walls(slots)
+    assert answer["smallest_feature"]["thinnest_mm"] == pytest.approx(0.2, abs=1e-6)
+    assert answer["smallest_feature"]["faces"] == ["slot_a.side[a_back]", "slot_b.side[b_front]"]
+
+
+def test_a_corner_sharper_than_45_degrees_is_a_thin_detail_and_a_blunter_one_is_not() -> None:
+    def triangle(apex_deg: float) -> list[dict[str, Any]]:
+        height = 10.0 / math.tan(math.radians(apex_deg / 2))
+        return [sketch("s", outline("w", [(0, 0), (20, 0), (10, height)])), extrude("prism", "s", 10.0)]
+
+    sharp = walls(triangle(30.0))
+    assert sharp["smallest_feature"]["faces"] == ["prism.side[w1]", "prism.side[w2]"]
+    # Each ray of an equilateral prism leaves through a side turned 60
+    # degrees from it: those measure corners, so no wall is thin.
+    blunt = walls(triangle(60.0))
+    assert blunt["min_wall"] == {"thinnest_mm": None, "faces": [], "unnamed": 0}
+    assert blunt["smallest_feature"] == {"thinnest_mm": None, "faces": [], "unnamed": 0}
+
+
+def test_a_large_part_spreads_its_points_to_stay_within_the_limit() -> None:
+    # 250 × 250 × 200 mm of walls would take about 1.6 million points at
+    # 0.5 mm; spread out, the walls are still measured whole.
+    box = [sketch("s", rect("e", 0, 0, 250, 250)), extrude("box", "s", 200.0)]
+    answer = walls(box)
+    assert answer["min_wall"]["thinnest_mm"] == pytest.approx(250.0)
+
+
+def test_the_wall_answer_is_the_same_each_time() -> None:
+    tray = [*plate(), shell("tray", ["plate.end"], 0.6)]
+    assert walls(tray) == walls(tray)
+
+
 @pytest.mark.parametrize(("spec", "why"), [
+    ({"min_wall": {"min_mm": 0.84}}, "takes min_mm, max_lean_deg"),
+    ({"smallest_feature": {"min_mm": -1, "max_lean_deg": 45}}, "finite number"),
     (None, "at least one check"),
     ({}, "at least one check"),
     ({"bridges": {"max_mm": 5}}, "not 'bridges'"),
