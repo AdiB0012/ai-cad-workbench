@@ -4057,7 +4057,7 @@
                   "description": "A short id of its own, unique in the plan, such as `length`."
                 },
                 "kind": {
-                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given, with its diameter within\nmin_mm and max_mm. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven. fits_target: the part's bounding box, as modeled, fits the\nusable volume of its target's printer. checks_pass: not checked in\nthis version.",
+                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given, with its diameter within\nmin_mm and max_mm. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven. fits_target: the part's bounding box, as modeled or turned a\nquarter turn about Z, fits the usable volume of its target's\nprinter. checks_pass: not checked in this version.",
                   "enum": [
                     "size",
                     "hole",

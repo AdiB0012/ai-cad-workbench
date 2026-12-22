@@ -7,12 +7,14 @@
 
 use std::sync::{Arc, Mutex};
 
+use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
 use acw_print::Catalog;
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{Depth, Status, Verdict};
 use acw_tools::{
-    CommandPath, Context, CoreExecutor, Geometry, MemoryLog, Phase, Registry, Request, ToolError,
+    CommandPath, Context, CoreExecutor, Geometry, MemoryLog, Phase, Registry, Request, Sinks,
+    ToolError,
 };
 use serde_json::{Value, json};
 
@@ -858,4 +860,96 @@ fn a_target_that_breaks_a_rule_leaves_fits_target_unchecked_with_the_reason() {
         "{detail}"
     );
     assert!(detail.contains("usable.height_mm"), "{detail}");
+}
+
+// The review of PR 79: a part's own target wins over the project's.
+#[test]
+fn fits_target_reads_the_parts_own_target() {
+    let kernel = Kernel::default();
+    let mut path = made_for_a_p1s(&kernel);
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    build_box(&mut path, 120.0, 80.0, 30.0);
+    path.accept(
+        &Context::user(),
+        "Plate",
+        AT,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut log,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        path.verify(&fits(), Depth::Full, None).checks[0].status,
+        Status::Passed
+    );
+
+    // The plate's own target: the same printer with a plate of 100 x 100
+    // mm, as a hand-edited targets.lock may say.
+    let mut state = path.transactions().state().clone();
+    let default = state.default_target().unwrap().to_string();
+    let mut small = state.target(&default).unwrap().clone();
+    small["printer"]["usable"]["x_mm"] = json!(100.0);
+    small["printer"]["usable"]["y_mm"] = json!(100.0);
+    small["printer"]["usable"]["exclusion_zones"] = json!([]);
+    let mut plate = state.part("plate").unwrap().clone();
+    plate["target"] = json!("small");
+    state
+        .apply(
+            &ChangeSet::default()
+                .set_target("small", small)
+                .set_part("plate", plate),
+        )
+        .unwrap();
+    let mut path = on(&kernel, state);
+    let check = path.verify(&fits(), Depth::Full, None).checks[0].clone();
+    assert_eq!(check.status, Status::Failed);
+    assert_eq!(
+        check.detail.as_deref(),
+        Some(
+            "on the Bambu Lab P1S, its box of 120 x 80 x 30 mm reaches past the usable \
+             100 x 100 x 250 mm by 20 mm along X"
+        )
+    );
+}
+
+// The review of PR 79: a part with no body yet, as after its sketch.
+#[test]
+fn fits_target_fails_a_part_with_no_body() {
+    let kernel = Kernel::default();
+    let mut path = made_for_a_p1s(&kernel);
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    let part = json!({ "part": "plate" });
+    assert!(
+        path.call(&agent, request("create_part", &part), &mut log)
+            .ok
+    );
+    let check = path.verify(&fits(), Depth::Quick, None).checks[0].clone();
+    assert_eq!(
+        (check.status, check.detail.as_deref()),
+        (Status::Failed, Some("part \"plate\" has no body"))
+    );
+}
+
+#[test]
+fn a_part_that_fits_only_once_turned_passes_and_says_so() {
+    let kernel = Kernel::default();
+    let mut path = made_for_a_p1s(&kernel);
+    let mut log = MemoryLog::default();
+    path.begin(&Context::agent(Phase::Act), 1, AT, &mut log)
+        .unwrap();
+    build_box(&mut path, 256.0, 238.0, 2.0);
+    let check = path.verify(&fits(), Depth::Full, None).checks[0].clone();
+    assert_eq!(check.status, Status::Passed);
+    assert_eq!(
+        check.detail.as_deref(),
+        Some(
+            "its box of 256 x 238 x 2 mm fits the usable 256 x 256 x 250 mm once turned a \
+             quarter turn about Z"
+        )
+    );
 }

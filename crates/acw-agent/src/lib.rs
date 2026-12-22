@@ -1883,7 +1883,7 @@ fn check_line(c: &Check) -> String {
         Status::Passed => "passed",
         Status::Failed => "failed",
         Status::Pending => "measured when the build is done",
-        Status::Unchecked => "not checked in this version",
+        Status::Unchecked => "not checked",
     };
     let mut line = format!("{}: {status}", c.id);
     if let Some(mm) = c.measured_mm {

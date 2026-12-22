@@ -12,7 +12,7 @@ Version 0.49 says how a part's fit in its target's usable volume is measured, an
 
 | Area | Change |
 | --- | --- |
-| Checks and targets | The fit check puts the part's box, as modeled, in the usable volume: the excess along each axis, and the exclusion zones that leave the box no place on the plate. |
+| Checks and targets | The fit check puts the part's box, as modeled or turned a quarter turn about Z, in the usable volume: the excess along each axis, and the exclusion zones that leave the box no place on the plate. |
 
 ### Changes in version 0.48
 
@@ -1043,10 +1043,10 @@ The next step for a part is derived the same way, from its status, its open warn
   - The built-in profiles are TOML files in `crates/acw-print/data/printers/`, compiled into the app. Each holds the build volume, the usable area (printable area, edge margin, exclusion zones and printable height, as the vendor's slicer limits a stock printer), the enclosure, the nozzles and the plates, with the nozzle and plate that ship with the printer marked.
   - Every group of values cites its sources: a title, an address and the day the values were last compared with it. A profile whose values cite nothing, or cite a source it does not list, is refused. The checks are the rules engine's, shared with materials and fit tables.
 - After each committed rebuild, `acw-checks` runs the live fit check against the usable volume (F-802) and the R1 printability checks: overhangs, minimum wall, smallest feature (F-504).
-- **The fit in the usable volume** (F-802) is measured on the part's bounding box as modeled: X and Y lie on the plate and Z points up. R1 keeps no print orientation (F-506 is R2), so the excess is given along the axes the user models in. The math is `acw_print::Usable::fit`.
+- **The fit in the usable volume** (F-802) is measured on the part's bounding box as modeled: X and Y lie on the plate and Z points up. R1 keeps no print orientation (F-506 is R2), so the excess is given along the axes the user models in. A quarter turn about Z is tried too, since the slicer turns a part on the plate freely and the turn changes nothing about how it prints. A part that fits only once turned fits, and the check says so. The math is `acw_print::Usable::fit`.
   - The limits are the printable area less the edge margin on both sides, and the printable height. Where the box sits in model space does not matter, since the slicer places it on the plate.
   - The excess is how far the box reaches past each limit, in mm. A length within 1e-6 mm of its limit fits, so a 256 mm part fits the P1's plate in spite of the kernel's rounding.
-  - A box that fits every limit is placed on the plate clear of the exclusion zones, such as the P1's filament-cutter corner. Where every place reaches into a zone, the check names the zones in its way and warns: the box cannot say whether the part's outline clears them, as a round part's may.
+  - A box that fits every limit is placed on the plate, inside the margin, clear of the exclusion zones, such as the P1's filament-cutter corner. Where every place reaches into a zone, the check names the zones in its way and warns: the box cannot say whether the part's outline clears them, as a round part's may.
 - A failed rebuild blocks the commit; a check finding never does. It holds the part at Modeled and shows as a warning, so unfinished work can always be saved.
 - Check results are keyed by part hash and target, so an unchanged part is never checked twice. An AI turn runs the same checks on its staged revision before the preview, and the size check reads the bounding box that the rebuild returns, so an oversized part is flagged at once (F-802).
 - A result is stored per part version and target, so changing the target re-runs everything and lists what changed (F-805).

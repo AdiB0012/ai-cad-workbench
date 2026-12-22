@@ -387,7 +387,7 @@ test('a plan is approved from the palette, and a rejected build keeps nothing (F
   // Checks this version cannot make are not counted as held: the work is not done.
   await expect(card).toContainText('Verified by the app, not the assistant: 1 of 2 hold');
   const fits = card.getByRole('list', { name: 'Done when' }).getByRole('listitem').nth(1);
-  await expect(fits).toContainText('Not checked in this version');
+  await expect(fits).toContainText('Not checked');
   await expect(fits).toContainText('Filament cutter stopper');
   await expect(card).not.toContainText('You edited this plan');
 

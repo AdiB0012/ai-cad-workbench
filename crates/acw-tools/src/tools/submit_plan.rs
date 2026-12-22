@@ -51,9 +51,9 @@ pub struct Assertion {
     /// of `hole_kind` and `size` where given, with its diameter within
     /// min_mm and max_mm. clearance: the shortest distance from the face
     /// `ref` to the face `to` is at least min_mm, and at most max_mm where
-    /// given. fits_target: the part's bounding box, as modeled, fits the
-    /// usable volume of its target's printer. checks_pass: not checked in
-    /// this version.
+    /// given. fits_target: the part's bounding box, as modeled or turned a
+    /// quarter turn about Z, fits the usable volume of its target's
+    /// printer. checks_pass: not checked in this version.
     pub kind: AssertionKind,
     /// The part it is about, which may be one a step of the plan creates.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -3,7 +3,9 @@
 //! The check reads the part's box as modeled: X and Y lie on the plate and
 //! Z points up, as the part's own axes do. R1 stores no print orientation
 //! (orientation scoring is F-506, R2), and the excess is reported along the
-//! axes the user models in.
+//! axes the user models in. A quarter turn about Z is tried too: the
+//! slicer turns a part on the plate freely, and the turn changes nothing
+//! about how it prints, unlike laying it on another face.
 //!
 //! - **The limits** are the usable area less the edge margin on both sides,
 //!   and the printable height (D-07, F-801). Where the box sits in model
@@ -12,8 +14,8 @@
 //!   Lengths within [`SLACK_MM`] of a limit fit, so a 256 mm part fits a
 //!   256 mm plate in spite of the kernel's rounding.
 //! - **Exclusion zones** take corners and strips of the plate. A box that
-//!   fits every limit but finds no place on the plate clear of them names
-//!   the zones in its way. The box is all the check knows of the part, so
+//!   fits every limit but finds no place on the plate, inside the margin,
+//!   clear of them names the zones in its way. The box is all the check knows of the part, so
 //!   it cannot tell whether the part's outline would clear them, as a round
 //!   part's may.
 
@@ -28,20 +30,28 @@ pub const SLACK_MM: f64 = 1e-6;
 /// How a part's box sits in a printer's usable volume.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct VolumeFit {
-    /// The box's length along X, Y and Z, in mm.
+    /// The box's length along X, Y and Z, in mm, as modeled.
     pub size_mm: [f64; 3],
     /// The usable length along X, Y and Z, in mm.
     pub limit_mm: [f64; 3],
-    /// How far the box reaches past each limit, in mm: 0 where it fits.
+    /// How far the box, as modeled, reaches past each limit, in mm: 0
+    /// where it fits.
     pub excess_mm: [f64; 3],
+    /// What the fit means: for the box as modeled, or turned where the
+    /// turn does better.
+    pub verdict: VolumeVerdict,
+    /// The verdict is that of the box turned a quarter turn about Z, which
+    /// does better than the box as modeled.
+    pub turned: bool,
     /// The exclusion zones that leave the box no place on the plate, by
-    /// name, in the profile's order. Only a box that fits the limits along
-    /// X and Y is placed, so a box too wide for the plate names none.
+    /// name, in the profile's order, for the box as the verdict has it.
+    /// Only a box that fits the limits along X and Y is placed, so a box
+    /// too wide for the plate names none.
     pub zones: Vec<String>,
 }
 
-/// What the fit means for the part.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// What the fit means for the part, from best to worst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VolumeVerdict {
     /// The box fits, with a place on the plate clear of every exclusion
@@ -55,23 +65,18 @@ pub enum VolumeVerdict {
 }
 
 impl VolumeFit {
-    pub fn verdict(&self) -> VolumeVerdict {
-        if self.excess_mm.iter().any(|e| *e > 0.0) {
-            VolumeVerdict::TooBig
-        } else if !self.zones.is_empty() {
-            VolumeVerdict::Zones
-        } else {
-            VolumeVerdict::Fits
-        }
-    }
-
     /// What keeps the part from fitting, in English, as a tool reports it,
     /// or None when it fits. The window writes its own text in the user's
     /// language (NF-19).
     pub fn problem(&self) -> Option<String> {
         let size = triple(self.size_mm);
         let limit = triple(self.limit_mm);
-        match self.verdict() {
+        let turned = if self.turned {
+            ", turned a quarter turn about Z,"
+        } else {
+            ""
+        };
+        match self.verdict {
             VolumeVerdict::Fits => None,
             VolumeVerdict::TooBig => {
                 let past: Vec<String> = ["X", "Y", "Z"]
@@ -93,13 +98,25 @@ impl VolumeFit {
                     ("zones", "them")
                 };
                 Some(format!(
-                    "its box of {size} mm fits the usable {limit} mm, but finds no place on \
-                     the plate clear of the exclusion {noun} {}: the part fits only if its \
-                     outline clears {them}",
+                    "its box of {size} mm{turned} fits the usable {limit} mm, but finds no \
+                     place on the plate clear of the exclusion {noun} {}: the part fits only \
+                     if its outline clears {them}",
                     and_list(&zones)
                 ))
             }
         }
+    }
+
+    /// How the part fits when that is worth saying, in English: a part
+    /// that fits only once turned a quarter turn about Z.
+    pub fn note(&self) -> Option<String> {
+        (self.verdict == VolumeVerdict::Fits && self.turned).then(|| {
+            format!(
+                "its box of {} mm fits the usable {} mm once turned a quarter turn about Z",
+                triple(self.size_mm),
+                triple(self.limit_mm)
+            )
+        })
     }
 }
 
@@ -118,12 +135,15 @@ fn mm(value: f64) -> String {
     }
 }
 
-/// A length with its unit, or `an unknown length`.
+/// A length above zero with its unit, or `an unknown length`. One that
+/// would read as 0 reads as less than the thousandth it rounds to.
 fn length(value: f64) -> String {
-    if value.is_finite() {
-        format!("{} mm", mm(value))
-    } else {
+    if !value.is_finite() {
         "an unknown length".into()
+    } else if value < 0.0005 {
+        "less than 0.001 mm".into()
+    } else {
+        format!("{} mm", mm(value))
     }
 }
 
@@ -151,22 +171,52 @@ impl Usable {
     }
 
     /// How a box of `size_mm`, along X, Y and Z, sits in this volume
-    /// (F-802). A length that is not a finite number, or below zero, never
-    /// fits: its excess is infinite.
+    /// (F-802): as modeled, or turned a quarter turn about Z where that
+    /// does better. The excess is always the box's as modeled. A length
+    /// that is not a finite number, or below zero, never fits: its excess
+    /// is infinite.
     pub fn fit(&self, size_mm: [f64; 3]) -> VolumeFit {
         let limit_mm = self.limits_mm();
-        let excess_mm = std::array::from_fn(|i| excess(size_mm[i], limit_mm[i]));
-        let zones = if excess_mm[0] == 0.0 && excess_mm[1] == 0.0 {
-            self.zones_in_the_way(size_mm[0], size_mm[1])
+        let (excess_mm, verdict, zones) = self.place(size_mm, limit_mm);
+        let turned = self.place([size_mm[1], size_mm[0], size_mm[2]], limit_mm);
+        let (verdict, turned, zones) = if turned.1 < verdict {
+            (turned.1, true, turned.2)
         } else {
-            Vec::new()
+            (verdict, false, zones)
         };
         VolumeFit {
             size_mm,
             limit_mm,
             excess_mm,
+            verdict,
+            turned,
             zones,
         }
+    }
+
+    /// The excess, verdict and zones in the way of a box lying as
+    /// `size_mm` says.
+    fn place(
+        &self,
+        size_mm: [f64; 3],
+        limit_mm: [f64; 3],
+    ) -> ([f64; 3], VolumeVerdict, Vec<String>) {
+        let excess_mm: [f64; 3] = std::array::from_fn(|i| excess(size_mm[i], limit_mm[i]));
+        if excess_mm.iter().any(|e| *e > 0.0) {
+            let zones = if excess_mm[0] == 0.0 && excess_mm[1] == 0.0 {
+                self.zones_in_the_way(size_mm[0], size_mm[1])
+            } else {
+                Vec::new()
+            };
+            return (excess_mm, VolumeVerdict::TooBig, zones);
+        }
+        let zones = self.zones_in_the_way(size_mm[0], size_mm[1]);
+        let verdict = if zones.is_empty() {
+            VolumeVerdict::Fits
+        } else {
+            VolumeVerdict::Zones
+        };
+        (excess_mm, verdict, zones)
     }
 
     /// The zones that leave a box of `width_mm` by `depth_mm` no place on
@@ -176,8 +226,8 @@ impl Usable {
     /// A place is the box's front-left corner. The places a zone takes form
     /// an open rectangle, so the free places are a closed set: if there is
     /// one, sliding it left and then to the front stops at the margin or at
-    /// a zone's right or back edge. Those few corners are all the places to
-    /// try.
+    /// a zone's right or back edge beyond the margin. Those few corners are
+    /// all the places to try.
     fn zones_in_the_way(&self, width_mm: f64, depth_mm: f64) -> Vec<String> {
         let margin = self.edge_margin_mm;
         let x_max = (self.x_mm - margin - width_mm).max(margin);
@@ -189,9 +239,10 @@ impl Usable {
                 && y < zone.y_max_mm - SLACK_MM
         };
         let zones = &self.exclusion_zones;
-        let xs = std::iter::once(margin).chain(zones.iter().map(|z| z.x_max_mm));
+        // A zone edge inside the margin stops nothing: the margin does.
+        let xs = std::iter::once(margin).chain(zones.iter().map(|z| z.x_max_mm.max(margin)));
         let free = xs.filter(|x| *x <= x_max + SLACK_MM).any(|x| {
-            let ys = std::iter::once(margin).chain(zones.iter().map(|z| z.y_max_mm));
+            let ys = std::iter::once(margin).chain(zones.iter().map(|z| z.y_max_mm.max(margin)));
             ys.filter(|y| *y <= y_max + SLACK_MM)
                 .any(|y| !zones.iter().any(|zone| takes(zone, x, y)))
         });
@@ -267,7 +318,7 @@ mod tests {
         assert_eq!(fit.limit_mm, [256.0, 256.0, 250.0]);
         assert_eq!(fit.excess_mm, [0.0, 0.0, 0.0]);
         assert!(fit.zones.is_empty());
-        assert_eq!(fit.verdict(), VolumeVerdict::Fits);
+        assert_eq!(fit.verdict, VolumeVerdict::Fits);
     }
 
     // AC-14: a part that grows past the P1's 256 mm limit is flagged, with
@@ -276,7 +327,7 @@ mod tests {
     fn a_part_past_the_p1_limit_reports_the_excess_per_axis() {
         let fit = p1s().fit([268.5, 40.0, 251.25]);
         assert_eq!(fit.excess_mm, [12.5, 0.0, 1.25]);
-        assert_eq!(fit.verdict(), VolumeVerdict::TooBig);
+        assert_eq!(fit.verdict, VolumeVerdict::TooBig);
         // A box too wide for the plate is not placed.
         assert!(fit.zones.is_empty());
 
@@ -298,6 +349,12 @@ mod tests {
              place on the plate clear of the exclusion zone \"Filament cutter stopper\": the \
              part fits only if its outline clears it"
         );
+        // An excess past the slack never reads as 0 mm.
+        assert_eq!(
+            p1s().fit([256.000002, 10.0, 1.0]).problem().unwrap(),
+            "its box of 256 x 10 x 1 mm reaches past the usable 256 x 256 x 250 mm by less \
+             than 0.001 mm along X"
+        );
         assert!(
             p1s()
                 .fit([f64::NAN, 1.0, 1.0])
@@ -311,10 +368,7 @@ mod tests {
     fn the_printable_height_is_the_z_limit() {
         // Bambu Studio leaves room for Z hop: 250 mm, not the 256 mm the
         // tool head travels.
-        assert_eq!(
-            p1s().fit([10.0, 10.0, 250.0]).verdict(),
-            VolumeVerdict::Fits
-        );
+        assert_eq!(p1s().fit([10.0, 10.0, 250.0]).verdict, VolumeVerdict::Fits);
         let fit = p1s().fit([10.0, 10.0, 253.0]);
         assert_eq!(fit.excess_mm, [0.0, 0.0, 3.0]);
     }
@@ -340,24 +394,18 @@ mod tests {
     fn a_size_that_is_not_a_length_never_fits() {
         let fit = p1s().fit([f64::NAN, -1.0, f64::INFINITY]);
         assert_eq!(fit.excess_mm, [f64::INFINITY; 3]);
-        assert_eq!(fit.verdict(), VolumeVerdict::TooBig);
+        assert_eq!(fit.verdict, VolumeVerdict::TooBig);
     }
 
     #[test]
     fn a_box_that_clears_the_cutter_corner_fits() {
         // 256 deep: placed right of the 18 mm corner, 238 mm wide fits.
-        assert_eq!(
-            p1s().fit([238.0, 256.0, 10.0]).verdict(),
-            VolumeVerdict::Fits
-        );
+        assert_eq!(p1s().fit([238.0, 256.0, 10.0]).verdict, VolumeVerdict::Fits);
         // 256 wide: placed behind the 28 mm corner, 228 mm deep fits.
-        assert_eq!(
-            p1s().fit([256.0, 228.0, 10.0]).verdict(),
-            VolumeVerdict::Fits
-        );
+        assert_eq!(p1s().fit([256.0, 228.0, 10.0]).verdict, VolumeVerdict::Fits);
         // Touching the corner is not reaching into it.
         assert_eq!(
-            p1s().fit([238.0 + SLACK_MM / 2.0, 256.0, 10.0]).verdict(),
+            p1s().fit([238.0 + SLACK_MM / 2.0, 256.0, 10.0]).verdict,
             VolumeVerdict::Fits
         );
     }
@@ -367,10 +415,62 @@ mod tests {
         let fit = p1s().fit([256.0, 256.0, 10.0]);
         assert_eq!(fit.excess_mm, [0.0, 0.0, 0.0]);
         assert_eq!(fit.zones, vec![CUTTER.to_string()]);
-        assert_eq!(fit.verdict(), VolumeVerdict::Zones);
+        assert_eq!(fit.verdict, VolumeVerdict::Zones);
 
-        let fit = p1s().fit([239.0, 229.0, 10.0]);
+        // Too wide to pass the corner on the right and too deep to pass it
+        // behind, also when turned.
+        let fit = p1s().fit([240.0, 240.0, 10.0]);
         assert_eq!(fit.zones, vec![CUTTER.to_string()]);
+        assert!(!fit.turned);
+    }
+
+    #[test]
+    fn a_quarter_turn_about_z_may_clear_the_corner() {
+        // 256 x 238 meets the corner wherever it goes; turned, 238 x 256
+        // passes right of it.
+        for size in [[256.0, 238.0, 10.0], [239.0, 229.0, 10.0]] {
+            let fit = p1s().fit(size);
+            assert_eq!(fit.verdict, VolumeVerdict::Fits, "{size:?}");
+            assert!(fit.turned);
+            assert!(fit.zones.is_empty());
+            assert_eq!(fit.problem(), None);
+        }
+        assert_eq!(
+            p1s().fit([256.0, 238.0, 10.0]).note().unwrap(),
+            "its box of 256 x 238 x 10 mm fits the usable 256 x 256 x 250 mm once turned a \
+             quarter turn about Z"
+        );
+        // A box that fits as modeled is not turned, and needs no note.
+        let fit = p1s().fit([238.0, 256.0, 10.0]);
+        assert!(!fit.turned);
+        assert_eq!(fit.note(), None);
+    }
+
+    #[test]
+    fn on_a_plate_that_is_not_square_the_turn_counts_but_the_excess_is_as_modeled() {
+        let mut usable = plain(300.0, 200.0, 250.0, 0.0);
+        // 290 deep reaches past the 200 mm; turned, 290 wide fits.
+        let fit = usable.fit([190.0, 290.0, 1.0]);
+        assert_eq!(fit.verdict, VolumeVerdict::Fits);
+        assert!(fit.turned);
+        assert_eq!(fit.excess_mm, [0.0, 90.0, 0.0]);
+
+        usable.exclusion_zones = vec![zone("corner", [0.0, 20.0], [0.0, 20.0])];
+        let fit = usable.fit([190.0, 290.0, 1.0]);
+        assert_eq!(fit.verdict, VolumeVerdict::Zones);
+        assert!(fit.turned);
+        assert_eq!(
+            fit.problem().unwrap(),
+            "its box of 190 x 290 x 1 mm, turned a quarter turn about Z, fits the usable \
+             300 x 200 x 250 mm, but finds no place on the plate clear of the exclusion zone \
+             \"corner\": the part fits only if its outline clears it"
+        );
+
+        // Too big either way: the excess as modeled.
+        let fit = usable.fit([310.0, 290.0, 1.0]);
+        assert_eq!(fit.verdict, VolumeVerdict::TooBig);
+        assert!(!fit.turned);
+        assert_eq!(fit.excess_mm, [10.0, 90.0, 0.0]);
     }
 
     #[test]
@@ -381,10 +481,7 @@ mod tests {
             zone("back right", [236.0, 256.0], [236.0, 256.0]),
         ];
         // 216 x 256 fits between them only from x = 20 to 236.
-        assert_eq!(
-            usable.fit([216.0, 256.0, 1.0]).verdict(),
-            VolumeVerdict::Fits
-        );
+        assert_eq!(usable.fit([216.0, 256.0, 1.0]).verdict, VolumeVerdict::Fits);
         // 217 does not: it reaches into one corner or the other.
         let fit = usable.fit([217.0, 256.0, 1.0]);
         assert_eq!(
@@ -392,7 +489,7 @@ mod tests {
             vec!["front left".to_string(), "back right".to_string()]
         );
         // A small box finds a place anywhere in between.
-        assert_eq!(usable.fit([50.0, 50.0, 1.0]).verdict(), VolumeVerdict::Fits);
+        assert_eq!(usable.fit([50.0, 50.0, 1.0]).verdict, VolumeVerdict::Fits);
     }
 
     #[test]
@@ -400,7 +497,21 @@ mod tests {
         let mut usable = plain(256.0, 256.0, 250.0, 10.0);
         usable.exclusion_zones = vec![zone("strip", [0.0, 256.0], [0.0, 10.0])];
         let fit = usable.fit([236.0, 236.0, 1.0]);
-        assert_eq!(fit.verdict(), VolumeVerdict::Fits);
+        assert_eq!(fit.verdict, VolumeVerdict::Fits);
+    }
+
+    // The review of PR 79: a zone edge inside the margin is no place to
+    // start from.
+    #[test]
+    fn a_zone_in_the_margin_opens_no_place_in_the_margin() {
+        let mut usable = plain(256.0, 256.0, 250.0, 10.0);
+        usable.exclusion_zones = vec![
+            zone("right strip", [221.0, 256.0], [0.0, 256.0]),
+            zone("in the margin", [0.0, 5.0], [0.0, 256.0]),
+        ];
+        let fit = usable.fit([216.0, 216.0, 1.0]);
+        assert_eq!(fit.verdict, VolumeVerdict::Zones);
+        assert_eq!(fit.zones, vec!["right strip".to_string()]);
     }
 
     #[test]
@@ -411,9 +522,10 @@ mod tests {
             zone("right strip", [226.0, 246.0], [0.0, 256.0]),
             zone("front margin", [0.0, 256.0], [0.0, 10.0]),
         ];
-        // 216 wide finds no place between the strips. The front strip lies
-        // in the margin, which the box keeps clear of anyway.
-        let fit = usable.fit([216.0, 100.0, 1.0]);
+        // 216 wide finds no place between the strips, also turned. The
+        // front strip lies in the margin, which the box keeps clear of
+        // anyway.
+        let fit = usable.fit([216.0, 216.0, 1.0]);
         assert_eq!(
             fit.zones,
             vec!["left strip".to_string(), "right strip".to_string()]

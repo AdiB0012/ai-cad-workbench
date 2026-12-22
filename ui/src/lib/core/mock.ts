@@ -852,7 +852,7 @@ export function createMockCore(
     return {
       checks: plan.assertions.map((a) =>
         a.kind === 'checks_pass'
-          ? { id: a.id, status: 'unchecked', measured_mm: null, detail: 'not checked in this version' }
+          ? { id: a.id, status: 'unchecked', measured_mm: null, detail: 'the print checks (F-504) do not run in this version' }
           : { id: a.id, status: 'passed', measured_mm: a.min_mm ?? null, detail: null },
       ),
     };

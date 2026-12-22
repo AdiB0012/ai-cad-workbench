@@ -236,8 +236,9 @@ fn fits_target(id: &str, part: &str, state: &ProjectState, result: &Value) -> Ch
         fit.problem()
             .map(|p| format!("on the {}, {p}", target.printer.name))
     };
-    match fit.verdict() {
-        VolumeVerdict::Fits => Check::passed(id, None),
+    match fit.verdict {
+        // A part that fits only once turned says so.
+        VolumeVerdict::Fits => Check::new(id, Status::Passed, None, fit.note()),
         VolumeVerdict::TooBig => Check::new(id, Status::Failed, None, problem()),
         VolumeVerdict::Zones => Check::new(id, Status::Unchecked, None, problem()),
     }
