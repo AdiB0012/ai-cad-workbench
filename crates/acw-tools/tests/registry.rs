@@ -270,7 +270,7 @@ fn plan_and_clarify_offer_only_read_tools() {
     // Act adds the propose and io tools, and builds the approved plan
     // without asking or planning again (F-204): every other tool.
     let all = registry.entries().count();
-    assert_eq!(all, 27);
+    assert_eq!(all, 28);
     let act = ids(&Context::agent(Phase::Act));
     assert_eq!(act.len(), all - 2);
     assert!(!act.contains(&"ask_questions@1".to_string()));

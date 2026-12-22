@@ -1780,6 +1780,25 @@ export function createMockCore(
       }
       return Promise.resolve(mockMeasure(input, boxes));
     },
+    export_call: ({ tool, input }) => {
+      if (state.recovery) {
+        return fail('recovery_waiting', 'decide about the recovered edits first');
+      }
+      if (!state.project) {
+        return fail('no_project', 'no project is open');
+      }
+      if (tool !== 'export') {
+        return fail('not_an_export', `${tool} is not an export`);
+      }
+      const { part, format } = input as { part: string; format: string };
+      if (!state.parts.some((p) => p.id === part)) {
+        return Promise.resolve(refusal(tool, 'INVALID_INPUT', `there is no part "${part}"`, { field: 'part' }).result);
+      }
+      // The core's version is a hash; the model's revision stands in for it.
+      const version = modelRevision.toString(16).padStart(8, '0');
+      const measure = { file: `exports/${part}-${version}.${format}`, version, bytes: 48_213 };
+      return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], error: null });
+    },
     edit_preview: ({ tool, input, based_on }) => {
       const refused = editable(tool, based_on);
       return refused ?? Promise.resolve(proposeEdit(tool, input, { parts: state.parts, parameters: state.parameters }).result);

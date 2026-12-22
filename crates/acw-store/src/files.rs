@@ -1,7 +1,7 @@
 //! Writing and reading project files safely.
 
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -15,7 +15,9 @@ use crate::error::{Error, io};
 ///
 /// The temporary file is `<name>.acw-tmp` beside the target. The project's
 /// `.gitignore` leaves it out, and one writer at a time (AD-16) means one
-/// name is enough.
+/// name is enough. One that is there already, left by a crash or shipped
+/// with a shared project, is removed first and never written through: it may
+/// be a link to a file outside the project.
 pub fn write_atomic(path: &Path, text: &str) -> Result<(), Error> {
     write_atomic_bytes(path, text.as_bytes())
 }
@@ -24,7 +26,11 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), Error> {
 pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     let tmp = temp_path(path);
     let result = (|| {
-        let mut file = fs::File::create(&tmp).map_err(io(&tmp))?;
+        match fs::remove_file(&tmp) {
+            Err(err) if err.kind() != ErrorKind::NotFound => return Err(io(&tmp)(err)),
+            _ => {}
+        }
+        let mut file = fs::File::create_new(&tmp).map_err(io(&tmp))?;
         file.write_all(bytes).map_err(io(&tmp))?;
         file.sync_all().map_err(io(&tmp))?;
         fs::rename(&tmp, path).map_err(io(path))
@@ -127,6 +133,34 @@ mod tests {
         assert!(matches!(err, Error::Io { .. }), "{err:?}");
         assert_eq!(fs::read_to_string(target.join("inside")).unwrap(), "kept");
         assert!(!dir.path().join("project.toml.acw-tmp").exists());
+    }
+
+    #[test]
+    fn a_temporary_file_a_crash_left_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("project.toml");
+        fs::write(
+            dir.path().join("project.toml.acw-tmp"),
+            "a longer half of a save",
+        )
+        .unwrap();
+        write_atomic(&target, "new").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        assert!(!dir.path().join("project.toml.acw-tmp").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_temporary_file_s_place_is_not_written_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("outside.txt");
+        fs::write(&outside, "kept").unwrap();
+        let target = dir.path().join("project.toml");
+        std::os::unix::fs::symlink(&outside, dir.path().join("project.toml.acw-tmp")).unwrap();
+        write_atomic(&target, "new").unwrap();
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "kept");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        assert!(!fs::symlink_metadata(&target).unwrap().is_symlink());
     }
 
     #[test]

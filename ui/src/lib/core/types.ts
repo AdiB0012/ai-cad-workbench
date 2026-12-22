@@ -260,10 +260,21 @@ export interface PartChange {
   after: Measured | null;
 }
 
+/** A target the change alters (F-800). */
+export interface TargetChange {
+  /** The part, or `null` for the project's default. */
+  part: string | null;
+  before: MadeFor | null;
+  /** The same choices as before mean that the target takes newer values. */
+  after: MadeFor | null;
+}
+
 /** The preview slice: what a waiting change alters, and its ghost (F-205). */
 export interface PreviewView {
   /** Each named parameter whose expression or value changes, by name. */
   parameters: ParameterChange[];
+  /** What the change does to the project's target and the parts' own. */
+  targets: TargetChange[];
   /** Each part the change adds, removes or alters. */
   parts: PartChange[];
   /** The ghost: each part the change adds or alters, as the staged model builds it. */
@@ -282,7 +293,31 @@ export interface ConnectionView {
   local_only: boolean;
 }
 
-/** A built-in printer or material. */
+/** What a part or the project is made for (F-800, D-12): the values `targets.lock` pins. */
+export interface MadeFor {
+  /** The target's name in `targets.lock`. */
+  name: string;
+  /** False for a part that follows the project's default, and for the default. */
+  own: boolean;
+  /** `null` when the target cannot be used; `error` then says why. */
+  target: TargetView | null;
+  error: string | null;
+}
+
+export type NozzleMaterial = 'stainless_steel' | 'hardened_steel';
+
+/** A target's choices, by id and by name. */
+export interface TargetView {
+  printer: Named;
+  nozzle_mm: number;
+  nozzle_material: NozzleMaterial;
+  plate: Named;
+  material: Named;
+  /** Whether the fit table was measured on the user's printer (F-501). */
+  calibrated: boolean;
+}
+
+/** A printer, plate or material: its id and the name a person reads. */
 export interface Named {
   id: string;
   name: string;
@@ -831,6 +866,9 @@ export interface Edited {
   result: EditResult;
 }
 
+/** The formats `export@1` writes (F-702). */
+export type ExportFormat = 'step' | 'stl' | '3mf';
+
 /** Why a command did not work. `code` picks the message the UI shows. */
 export interface Failure {
   code: string;
@@ -862,6 +900,8 @@ export interface Commands {
   selection_clear: { args: NoArgs; result: Applied };
   /** A read tool on the committed model, such as `measure` (F-109); it changes nothing. */
   read_call: { args: { tool: string; input: unknown }; result: EditResult };
+  /** An export tool, such as `export`, on the committed model: it writes a file to the project's `exports/` and names it (F-702). `label` names the call in the action log. */
+  export_call: { args: { tool: string; input: unknown; label: string }; result: EditResult };
   /** Sends a message with the attached images and the selection (F-200); the reply streams as `agent:stream`. */
   chat_send: { args: { text: string }; result: Applied };
   /** Answers the assistant's questions, one each in order; `null` takes the default. The turn plans from them (F-203). */

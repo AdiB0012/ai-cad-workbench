@@ -195,6 +195,64 @@ fn a_hand_edit_of_a_feature_is_measured_on_the_worker_s_rebuild() {
     assert_eq!(graph["features"][3]["distance"], "3 mm");
 }
 
+/// ACW-52, "Done when": exports land in the project's `exports/`, through
+/// the same path as the window's command and the agent's call (F-702).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_part_exports_to_the_project_in_every_format() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("split", scratch.path());
+    let root = scratch.path().join("split");
+    let mut export = |format: &str| {
+        let input = json!({ "part": "grooved", "format": format });
+        let envelope = path.hand(
+            Request {
+                tool: "export",
+                input: &input,
+                confirmation: None,
+                at: "2026-12-22T10:00:00Z",
+            },
+            "export",
+            1,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        );
+        path.registry().conforms("export", &envelope).unwrap();
+        assert!(envelope.ok, "{envelope:?}");
+        assert!(envelope.warnings.is_empty(), "{envelope:?}");
+        envelope.measure
+    };
+    let mut versions = Vec::new();
+    for (format, start) in [
+        ("step", b"ISO-10303-21;".as_slice()),
+        ("3mf", b"PK\x03\x04".as_slice()),
+        ("stl", b"".as_slice()),
+    ] {
+        let measure = export(format);
+        let version = measure["version"].as_str().unwrap().to_owned();
+        let file = measure["file"].as_str().unwrap();
+        assert_eq!(file, format!("exports/grooved-{version}.{format}"));
+        let data = std::fs::read(root.join(file)).unwrap();
+        assert!(data.starts_with(start), "{format}");
+        assert_eq!(measure["bytes"], data.len());
+        // The golden part's volume, within 0.01% (NF-09).
+        let volume = measure["volume_mm3"].as_f64().unwrap();
+        assert!((volume - 14_161.0).abs() <= 14_161.0 * 1e-4, "{volume}");
+        // Only a mesh has triangles.
+        assert_eq!(measure.contains_key("triangles"), format != "step");
+        // The same part again is the same file (NF-09).
+        assert_eq!(export(format), measure);
+        versions.push(version);
+    }
+    versions.dedup();
+    assert_eq!(versions.len(), 1, "one part, one version: {versions:?}");
+    let files = std::fs::read_dir(root.join(layout::EXPORTS)).unwrap();
+    assert_eq!(files.count(), 3);
+    assert_eq!(path.transactions().revision(), 1);
+}
+
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn a_rebuild_writes_the_part_s_mesh_to_the_project_s_cache() {
