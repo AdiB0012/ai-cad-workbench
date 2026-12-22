@@ -7,6 +7,8 @@ import type {
   ChatCall,
   ChatConfirming,
   ChatPlan,
+  CheckResult,
+  NotChecked,
   ChatReached,
   ChatQuestion,
   ChatImage,
@@ -38,6 +40,7 @@ import type {
   RecoveryView,
   SavedCoupon,
   SliceName,
+  SlicerView,
   Slices,
   Snapshot,
   TargetChoices,
@@ -51,8 +54,10 @@ import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockMaterials } from './mock-materials';
 import { mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
+import { MockPrinters } from './mock-printers';
 import { mockPreview } from './mock-preview';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
+import { mockChecks, type Found } from './mock-checks';
 import {
   CAPABILITY_NAMES,
   fixedFor,
@@ -405,6 +410,8 @@ export interface MockCore extends Core {
   dropPatches(count: number): void;
   /** Makes the open project's autosave fail with `failure`, or work again with `null`. */
   failSaves(failure: Failure | null): void;
+  /** Makes the slicer's 3MF of every part come with `DOES_NOT_FIT` and `reason`, or fit again with `null` (F-802). */
+  misfit(reason: string | null): void;
   /** Connects the model the assistant talks to, or none with `null` (F-300). */
   connectModel(model: string | null): void;
   /** The next reply: its pieces, then how it ends. Without a script, a reply repeats the message. */
@@ -421,6 +428,10 @@ export interface MockCore extends Core {
   failSettings(failure: Failure | null): void;
   /** Closes the library database with `failure`, as when its file does not open, or opens it with `null` (F-502). */
   closeLibrary(failure: Failure | null): void;
+  /** The slicers on this computer and their printer presets, from the next scan on (F-500). */
+  installSlicers(slicers: SlicerView[]): void;
+  /** Puts an imported printer in the library whose row cannot be read (F-500). */
+  breakPrinter(id: string, error: string): void;
   /** Puts replies of earlier sessions in the ledger: their tokens, and their cost in US dollars, `null` when unpriced (F-305). */
   addCosts(provider: ModelProvider, folder: string, tokens: number, cost: number | null): void;
   /** Puts Claude Code on this computer or takes it away, signed in or not; the next check finds it so (F-313). */
@@ -434,6 +445,11 @@ export interface MockCore extends Core {
   detectAs(provider: ModelProvider, model: string, found: MockDetection | Failure): void;
   /** What the next save of the coupon answers: its size, `null` for a cancelled dialog, or a failure (F-501). */
   saveCouponAs(answer: SavedCoupon | null | Failure): void;
+  /**
+   * What the checks of `part` find from now on, and which could not run;
+   * `null` goes back to a box that passes them (F-504).
+   */
+  checkAs(part: string, results: CheckResult[] | null, notChecked?: NotChecked[]): void;
 }
 
 /** A call of a scripted reply: a failed one may say where it failed and which fixes the model was offered (F-214). */
@@ -446,6 +462,8 @@ export interface MockReply {
   end?: 'done' | 'cut_off' | 'hang' | { fail: Failure };
   /** The model reasons first: a thinking piece comes before the text, and the reply says it thought. */
   thinking?: boolean;
+  /** Milliseconds between two pieces. Default 30; a fast cloud model sends one every few. */
+  pieceMs?: number;
   /**
    * The tool calls the reply ends with, as the core has run them. A reply
    * that ends `done` with calls goes on with the next scripted reply, as a
@@ -705,6 +723,16 @@ function feature(
   return { id, kind, suppressed: false, inputs: { id, ...inputs }, settable: true, intent };
 }
 
+/** The settings the mock's `export_slicer_3mf` suggests: Bambu Studio's for a 0.4 mm nozzle (F-509). */
+export const MOCK_SLICER_SETTINGS = {
+  layer_height_mm: 0.2,
+  line_width_mm: 0.42,
+  wall_count: 2,
+  top_layer_count: 5,
+  bottom_layer_count: 3,
+  sparse_infill_pct: 15,
+};
+
 /** The limits of an AI turn until the user sets others, as in the core (F-209). */
 export const DEFAULT_LIMITS: Limits = { tool_calls: 50, minutes: 15, tokens: 1_000_000, cost_usd: 2 };
 
@@ -766,11 +794,13 @@ function emptySlices(): Slices {
     models: defaultModels(),
     preview: null,
     fixes: null,
-    fits: mockFits(new Map()),
+    fits: mockFits(new MockPrinters().view().printers, new Map()),
     costs: new MockCosts().view(defaultModels(), null, null),
     // As in the core: the built-in materials, until the library opens.
     materials: { ...new MockMaterials().view(), editable: false },
+    printers: { ...new MockPrinters().view(), editable: false },
     targets: { printers: [], materials: [] },
+    checks: [],
   };
 }
 
@@ -909,6 +939,14 @@ export function createMockCore(
   let keychainFailure: Failure | null = null;
   /** The materials and the library that keeps the user's (F-502). Like the keys, they belong to the app. */
   const materials = new MockMaterials();
+  /** The printers, the slicers they come from, and the default one (F-500). They belong to the app too. */
+  const printers = new MockPrinters();
+  /**
+   * A printer's usable volume, for the fit check (F-802). The core reads
+   * the values `targets.lock` pins; the mock reads the library's, so a part
+   * made for a printer the library no longer has gets no fit result here.
+   */
+  const usableOf = (id: string) => printers.view().printers.find((p) => p.id === id)?.profile?.usable;
   /** The ledger, the prices and the budgets (F-305). The library keeps the ledger. */
   const costs = new MockCosts();
   /** The models slice. Like the core's settings, it belongs to the app, not to a project. */
@@ -926,9 +964,11 @@ export function createMockCore(
   let couponAnswer: SavedCoupon | null | Failure = { bytes: 93482 };
   /** Why the library is closed, which the calibrations share; `null` while it is open. */
   let calibrationLibrary: string | null = null;
+  /** What a test made each part's checks find (F-504). */
+  const found = new Map<string, Found>();
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
-    return mockCalibrate(printer, material, report);
+    return mockCalibrate(printers.view().printers, printer, material, report);
   }
   /** What the user set by hand, by adapter and model, as the settings keep it. */
   const setByHand: Record<ModelProvider, Record<string, CapabilityValues>> = {
@@ -1038,6 +1078,8 @@ export function createMockCore(
   } | null = null;
   /** The limits of the next turn (F-209). */
   let limits: Limits = { ...DEFAULT_LIMITS };
+  /** Why the slicer's 3MF does not fit the plate, as the core says it; `null` when it fits (F-802). */
+  let misfitReason: string | null = null;
   /** The turn that waits for the user's click on one of its calls (F-209). */
   let waitingCall: { turn: number; said: string; script: MockReply; calls: ChatCall[]; at: number } | null = null;
   /** The reply under way. */
@@ -1263,11 +1305,12 @@ export function createMockCore(
     replying = { turn, said: '', script, timers: [] };
     const reply = replying;
     const first = script.thinking ? 1 : 0;
+    const every = script.pieceMs ?? PIECE_MS;
     if (script.thinking) {
       reply.timers.push(
         setTimeout(() => {
           for (const handler of pieceHandlers) handler({ turn, seq: 0, text: '', thinking: true });
-        }, PIECE_MS),
+        }, every),
       );
     }
     script.pieces.forEach((text, n) => {
@@ -1278,7 +1321,7 @@ export function createMockCore(
             reply.said += text;
             for (const handler of pieceHandlers) handler({ turn, seq, text, thinking: false });
           },
-          PIECE_MS * (seq + 1),
+          every * (seq + 1),
         ),
       );
     });
@@ -1293,7 +1336,7 @@ export function createMockCore(
             endReply(turn, end, null, script.calls?.map((call) => ({ place: null, fixes: [], ...call })));
           }
         },
-        PIECE_MS * (script.pieces.length + first + 1),
+        every * (script.pieces.length + first + 1),
       ),
     );
   }
@@ -1317,6 +1360,8 @@ export function createMockCore(
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
+    // F-504: the core checks each part after its rebuild; here at once.
+    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found);
     // The fixes are for the model they were found on (F-214).
     if (failed && failed.revision !== modelRevision) dropFixes();
     state.fixes = failed && {
@@ -1347,10 +1392,11 @@ export function createMockCore(
     state.privacy = structuredClone(privacy);
     state.keys = structuredClone(keys);
     state.materials = materials.view();
-    if (state.project) state.targets = mockTargets(state.materials, modelNow());
+    if (state.project) state.targets = mockTargets(printers.view(), state.materials, modelNow());
     models = withCapabilities(models);
     state.models = structuredClone(models);
-    state.fits = mockFits(calibrated, fitsLibraryError());
+    state.printers = printers.view();
+    state.fits = mockFits(state.printers.printers, calibrated, fitsLibraryError());
     state.costs = costs.view(models, state.project?.folder ?? null, costsLibraryError());
     state.selection = state.selection.flatMap((s) => refreshSelected(s, state.meshes) ?? []);
     const set: Partial<Record<SliceName, unknown>> = {};
@@ -1416,10 +1462,12 @@ export function createMockCore(
       models: structuredClone(models),
       preview: null,
       fixes: null,
-      fits: mockFits(calibrated, fitsLibraryError()),
+      fits: mockFits(printers.view().printers, calibrated, fitsLibraryError()),
       costs: costs.view(models, at, costsLibraryError()),
       materials: materials.view(),
-      targets: mockTargets(materials.view(), project),
+      printers: printers.view(),
+      targets: mockTargets(printers.view(), materials.view(), project),
+      checks: [],
     };
   }
 
@@ -1503,7 +1551,8 @@ export function createMockCore(
         return fail('not_empty', `${at} is not empty`);
       }
       const name = at.split('/').filter(Boolean).pop() ?? 'project';
-      projects[at] = { name, made_for: mockDefaultTarget(), parts: [], parameters: [], history: { undo: [], redo: [] } };
+      const made_for = mockDefaultTarget(undefined, printers.view());
+      projects[at] = { name, made_for, parts: [], parameters: [], history: { undo: [], redo: [] } };
       return openFolder(at);
     },
     project_open: ({ folder: at }) => openFolder(at),
@@ -1876,6 +1925,26 @@ export function createMockCore(
       const failure = materials.remove(id);
       return failure ? Promise.reject(failure) : applied();
     },
+    printers_scan: () => Promise.resolve(structuredClone(printers.slicers)),
+    printers_import: async ({ slicer, preset }) => {
+      const id = printers.import(slicer, preset);
+      if (typeof id !== 'string') return Promise.reject(id);
+      const { revision } = await applied();
+      return { id, revision };
+    },
+    printers_remove: ({ id }) => {
+      const failure = printers.remove(id);
+      if (failure) return Promise.reject(failure);
+      // As in the core: a printer's calibrations go with it.
+      for (const pair of [...calibrated.keys()]) {
+        if (pair.startsWith(`${id} `)) calibrated.delete(pair);
+      }
+      return applied();
+    },
+    printers_set_default: ({ id }) => {
+      const failure = printers.setDefault(id);
+      return failure ? Promise.reject(failure) : applied();
+    },
     model_set: ({ provider, model: name, base_url }) => {
       if (provider !== 'anthropic' && provider !== 'claude_code' && provider !== 'openai_compatible') {
         return fail('model_invalid', `"${String(provider)}" is not a provider the app has an adapter for`);
@@ -2070,17 +2139,41 @@ export function createMockCore(
       if (!state.project) {
         return fail('no_project', 'no project is open');
       }
-      if (tool !== 'export') {
+      if (tool !== 'export' && tool !== 'export_slicer_3mf') {
         return fail('not_an_export', `${tool} is not an export`);
       }
-      const { part, format } = input as { part: string; format: string };
+      const { part, format } = input as { part: string; format?: string };
       if (!state.parts.some((p) => p.id === part)) {
         return Promise.resolve(refusal(tool, 'INVALID_INPUT', `there is no part "${part}"`, { field: 'part' }).result);
       }
       // The core's version is a hash; the model's revision stands in for it.
       const version = modelRevision.toString(16).padStart(8, '0');
-      const measure = { file: `exports/${part}-${version}.${format}`, version, bytes: 48_213 };
-      return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], error: null });
+      if (tool === 'export') {
+        const measure = { file: `exports/${part}-${version}.${format}`, version, bytes: 48_213 };
+        return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], error: null });
+      }
+      // F-509: the slicer's 3MF goes on the plate of the part's target, and
+      // the answer names the target and the settings it suggests.
+      const made = state.parts.find((p) => p.id === part)?.made_for ?? null;
+      if (!made) {
+        const why = `${part} is made for no printer, so the file has no plate to go on; set the project's target with set_target`;
+        return Promise.resolve(refusal(tool, 'INVALID_INPUT', why, { field: 'part' }).result);
+      }
+      if (!made.target) {
+        const why = `the target ${made.name} that ${part} is made for cannot be used: ${made.error ?? 'it does not read'}; set it again with set_target`;
+        return Promise.resolve(refusal(tool, 'INVALID_INPUT', why, { field: 'part' }).result);
+      }
+      const { printer, nozzle_mm, material, plate } = made.target;
+      const measure = {
+        file: `exports/${part}-${version}-print.3mf`,
+        version,
+        bytes: 48_213,
+        target: made.name,
+        made_for: [printer.name, `${nozzle_mm} mm nozzle`, material.name, plate.name].join(' · '),
+        settings: MOCK_SLICER_SETTINGS,
+      };
+      const warnings = misfitReason ? [{ code: 'DOES_NOT_FIT', part, message: misfitReason }] : [];
+      return Promise.resolve({ ok: true, measure, warnings, affected: [part], error: null });
     },
     edit_preview: ({ tool, input, based_on }) => {
       const refused = editable(tool, based_on);
@@ -2146,8 +2239,16 @@ export function createMockCore(
     },
     closeLibrary(failure) {
       materials.close(failure);
+      printers.close(failure);
       // As in the core: the same file keeps the fit calibrations.
       calibrationLibrary = failure && failure.detail;
+      publish();
+    },
+    installSlicers(slicers) {
+      printers.slicers = slicers;
+    },
+    breakPrinter(id, error) {
+      printers.break(id, error);
       publish();
     },
     setClaudeCode(found, signedIn) {
@@ -2159,12 +2260,23 @@ export function createMockCore(
     detectAs(provider, name, found) {
       detections.set(`${provider} ${name}`, found);
     },
+    checkAs(part, results, notChecked = []) {
+      if (results === null) {
+        found.delete(part);
+      } else {
+        found.set(part, structuredClone({ results, not_checked: notChecked }));
+      }
+      publish();
+    },
     saveCouponAs(answer) {
       couponAnswer = answer;
     },
     dropConnections(count) {
       privacy = { ...privacy, dropped: privacy.dropped + count };
       publish();
+    },
+    misfit(reason) {
+      misfitReason = reason;
     },
     failSaves(failure) {
       if (state.project) {

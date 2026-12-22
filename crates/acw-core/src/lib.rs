@@ -13,18 +13,24 @@
 //! - [`graph`]: a part's feature graph as the file holds it (Appendix B).
 //! - [`names`]: face names (Appendix B, section 5.1).
 //! - [`rebuild`]: the `rebuild_part` request, with every quantity resolved.
+//! - [`fits`]: the fit table a part's holes by kind take their numbers
+//!   from, and what each hole took (F-503).
 //! - [`standard`]: standard parts, from a size's name to finished numbers
 //!   (F-401).
 //! - [`state`]: the project state in memory, and change sets with exact
 //!   inverses.
+//! - [`prints`]: print records, and whether a part is printed in its
+//!   version (F-903).
 //! - [`transaction`]: the one writer: the staged workspace, commits, and
 //!   undo and redo (F-105).
 
 pub mod error;
 pub mod expr;
+pub mod fits;
 pub mod graph;
 pub mod names;
 pub mod params;
+pub mod prints;
 pub mod rebuild;
 pub mod standard;
 pub mod state;
@@ -34,6 +40,7 @@ pub mod units;
 pub use error::Error;
 pub use expr::Expr;
 pub use params::{Evaluation, FeatureUses, ParameterSet};
+pub use prints::{PrintRecord, PrintResult};
 pub use state::{Author, ChangeSet, Intent, ProjectState};
 pub use transaction::{Journal, JournalEntry, Source, Transactions};
 pub use units::{Dimension, Quantity};

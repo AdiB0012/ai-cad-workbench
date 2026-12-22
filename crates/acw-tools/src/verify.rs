@@ -15,24 +15,31 @@
 //!   shortest distance between two named faces. `fits_target` puts the
 //!   part's box in the usable volume of the printer its target pins
 //!   (F-802).
-//! - **What this version cannot check is said, not passed.** `checks_pass`
-//!   needs the print checks (F-504), so Verify reports it as not checked.
-//!   So it does for `fits_target` on a part without a usable target, and
-//!   for a box that fits the usable volume but finds no place on the plate
-//!   clear of its exclusion zones: the box cannot say whether the part's
-//!   outline clears them. Each keeps a plan from being shown as done.
+//!   `checks_pass` runs the part's print checks against its target (F-504):
+//!   it holds when every check passes, since a warning holds the part back
+//!   from Checked too (AD-17, spec 4.9).
+//! - **What this version cannot check is said, not passed.** Verify
+//!   reports as not checked `checks_pass` on a part without a usable
+//!   target, or with a check that could not run, such as a minimum wall
+//!   without a line width. So it does for `fits_target` on a part without
+//!   a usable target, and for a box that fits the usable volume but finds
+//!   no place on the plate clear of its exclusion zones: the box cannot
+//!   say whether the part's outline clears them. Each keeps a plan from
+//!   being shown as done.
 //! - **After each step, only what is kept.** [`Depth::Quick`] reads the
 //!   rebuilds the gate kept and asks the kernel nothing, so it is cheap
 //!   enough to run after every call of a turn. What needs the kernel, and
 //!   a hole feature a later step makes, wait for [`Depth::Full`], when the
 //!   build is done.
 
+use acw_checks::{Check as PrintCheck, CheckResult, Status as PrintStatus};
 use acw_core::ProjectState;
 use serde::Serialize;
 use serde_json::{Value, json};
 
 use acw_print::VolumeVerdict;
 
+use crate::error::ErrorCode;
 use crate::geometry::{Gate, all_names, part_size};
 use crate::target::{imported_printer, made_for};
 use crate::tools::submit_plan::{Assertion, AssertionKind, SubmitPlanInput};
@@ -152,24 +159,13 @@ pub fn verify(
 
 fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> Check {
     let id = a.id.as_str();
-    match a.kind {
-        AssertionKind::ChecksPass => {
-            return Check::new(
-                id,
-                Status::Unchecked,
-                None,
-                Some("the print checks (F-504) do not run in this version".into()),
-            );
-        }
-        AssertionKind::Size
-        | AssertionKind::Hole
-        | AssertionKind::Clearance
-        | AssertionKind::FitsTarget => {}
-    }
     // submit_plan made sure every assertion names its part.
     let Some(part) = a.part.as_ref().map(|p| p.as_str()) else {
         return Check::failed(id, None, "the assertion names no part");
     };
+    if a.kind == AssertionKind::ChecksPass {
+        return checks_pass(id, part, state, gate, depth);
+    }
     let result = match gate.rebuilt(state, part) {
         Ok(Some(result)) => result,
         Ok(None) => return Check::failed(id, None, format!("there is no part {part:?}")),
@@ -187,6 +183,95 @@ fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> 
         AssertionKind::Hole => hole(a, part, state, &result, gate, depth),
         _ => clearance(a, part, state, gate, depth),
     }
+}
+
+/// Whether every print check of the part passes against its target
+/// (F-504). After a step it reads only the results the gate kept; once the
+/// build is done it runs what is missing. A target is the user's choice
+/// (F-800), so a part without a usable one is not checked, and neither is
+/// a part whose checks could not all run.
+fn checks_pass(id: &str, part: &str, state: &ProjectState, gate: &mut Gate, depth: Depth) -> Check {
+    let unchecked = |detail: String| Check::new(id, Status::Unchecked, None, Some(detail));
+    match made_for(state, part) {
+        Some((_, Ok(_))) => {}
+        Some((name, Err(err))) => {
+            return unchecked(format!(
+                "part {part:?} is made for the target {name:?}, which cannot be used until \
+                 it is set again: {err}"
+            ));
+        }
+        None if state.part(part).is_some() => {
+            return unchecked(format!(
+                "part {part:?} has no manufacturing target: neither it nor the project names one"
+            ));
+        }
+        None => return Check::failed(id, None, format!("there is no part {part:?}")),
+    }
+    let checked = match gate.part_checks(state, part, &PrintCheck::ALL, depth == Depth::Full) {
+        Ok(checked) => checked,
+        Err(err) => match err.code {
+            ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded => {
+                return unchecked(format!("the print checks could not run: {}", err.message));
+            }
+            _ => return Check::failed(id, None, err.message.clone()),
+        },
+    };
+    let findings: Vec<String> = checked
+        .checks
+        .results
+        .iter()
+        .filter(|r| r.status != PrintStatus::Pass)
+        .map(finding)
+        .collect();
+    if !findings.is_empty() {
+        return Check::failed(id, None, findings.join("; "));
+    }
+    if !checked.waiting.is_empty() {
+        let names: Vec<&str> = checked.waiting.iter().map(|c| c.name()).collect();
+        return Check::new(
+            id,
+            Status::Pending,
+            None,
+            Some(format!(
+                "the {} check waits for the build to be done",
+                names.join(", ")
+            )),
+        );
+    }
+    if let Some(err) = checked.failed {
+        return unchecked(format!("a print check could not run: {}", err.message));
+    }
+    if !checked.checks.not_checked.is_empty() {
+        let why: Vec<String> = checked
+            .checks
+            .not_checked
+            .iter()
+            .map(|n| format!("{} is not checked: {}", n.check, n.reason))
+            .collect();
+        return unchecked(why.join("; "));
+    }
+    Check::passed(id, None)
+}
+
+/// A finding as the model reads it: the check, how it came out, what was
+/// measured against its limit, and the faces it names.
+fn finding(r: &CheckResult) -> String {
+    let came = match r.status {
+        PrintStatus::Fail => "fails",
+        _ => "warns",
+    };
+    let mut text = format!("{} {came}", r.check);
+    if let (Some(angle), Some(limit)) = (r.angle_deg, r.limit_deg) {
+        text.push_str(&format!(
+            ": {angle:.1} degrees from the vertical, past {limit:.1}"
+        ));
+    } else if let (Some(value), Some(limit)) = (r.value_mm, r.limit_mm) {
+        text.push_str(&format!(": {value:.2} mm, under {limit:.2} mm"));
+    }
+    if let Some(faces) = r.faces.as_ref().filter(|f| !f.is_empty()) {
+        text.push_str(&format!(", on {}", faces.join(", ")));
+    }
+    text
 }
 
 fn size(a: &Assertion, part: &str, result: &Value) -> Check {
@@ -492,8 +577,7 @@ fn clearance(
 /// 5.1). Whether each was built is for the caller to see in the part's
 /// names. Points that come from elsewhere, such as an interface, are known
 /// only by the names the rebuild carries. `None` for a feature that makes
-/// no holes. Holes come from extrudes too, because this version's
-/// `add_hole` waits for the fit table (F-503).
+/// no holes. A plain hole may also be an extrude that cuts circles.
 fn holes_of(
     state: &ProjectState,
     part: &str,

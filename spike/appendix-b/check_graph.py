@@ -274,12 +274,15 @@ class Rules:
         elif t == "hole":
             if self.no_point(f, key):
                 return f"{name!r}: {f['id']!r} has no point {key!r}"
+            # A captive nut's hole goes through; a bearing seat's floor is
+            # its .seat (F-503).
             blind = f.get("depth", "through") != "through" or (
-                "depth" not in f and f["kind"] in TABLE_DEPTH_KINDS
+                "depth" not in f and f["kind"] in TABLE_DEPTH_KINDS - {"captive_nut"}
             )
-            allowed = {"wall"} | ({"floor"} if blind else set())
+            allowed = {"wall"}
+            allowed |= {"floor"} if blind and f["kind"] != "bearing_seat" else set()
             allowed |= {"nut"} if f["kind"] == "captive_nut" else set()
-            allowed |= {"seat"} if f["kind"] == "bearing_seat" else set()
+            allowed |= {"seat", "opening"} if f["kind"] == "bearing_seat" else set()
             if role in allowed:
                 return None
         elif t == "standard_part":
