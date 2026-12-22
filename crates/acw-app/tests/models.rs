@@ -677,7 +677,7 @@ fn a_settings_file_the_app_could_not_read_is_set_aside_before_a_pick_is_saved() 
     let settings = dir.path().join("config");
     std::fs::create_dir_all(&settings).unwrap();
     // The settings of a newer version of the app.
-    let newer = r#"{ "schema_version": 7, "local_only": false, "printers": ["P1S"] }"#;
+    let newer = r#"{ "schema_version": 8, "local_only": false, "printers": ["P1S"] }"#;
     std::fs::write(settings.join("settings.json"), newer).unwrap();
     let run = start(&settings);
     // It could not be read, so the app starts in local-only mode.
@@ -700,7 +700,7 @@ fn a_settings_file_the_app_could_not_read_is_set_aside_before_a_pick_is_saved() 
             &saved["local_only"],
             &saved["models"]["provider"]
         ),
-        (&json!(6), &json!(true), &json!("anthropic"))
+        (&json!(7), &json!(true), &json!("anthropic"))
     );
     // Later saves keep what was set aside.
     run.invoke(
