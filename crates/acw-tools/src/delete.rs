@@ -19,6 +19,14 @@
 //! The feature's intent record stays: it says why the feature existed
 //! (F-207). The reason for the deletion, when the call gives one, is an
 //! edit record beside it.
+//!
+//! `delete_part@1` removes a whole part, with its file (F-209). It waits
+//! for the user's click, whoever calls it (`risk: confirm`). No other part
+//! refers to a part's faces (architecture rule 9), so nothing else stops
+//! it. The records of its features stay, as a deleted feature's do; the
+//! reason for the deletion, when given, is a record of its own,
+//! `delete.<part>.<n>`. The part's own manufacturing target leaves
+//! `targets.lock` when nothing else is made for it (F-800).
 
 use acw_core::{ChangeSet, Intent, ProjectState};
 use serde_json::Value;
@@ -29,7 +37,9 @@ use crate::envelope::{FeatureAt, Outcome, Warning};
 use crate::error::ToolError;
 use crate::geometry::feature_of;
 use crate::policy::Context;
+use crate::target::without_unused;
 use crate::tools::delete_feature::DeleteFeatureInput;
+use crate::tools::delete_part::{DeletePartInput, DeletedPartMeasure};
 
 /// The body a feature works on when it names none (Appendix B, 4.1).
 const MAIN: &str = "main";
@@ -129,6 +139,70 @@ pub fn delete_feature(
         }),
         ..Outcome::default()
     })
+}
+
+/// `delete_part@1`: the part goes, with its file. The command path asks
+/// for the user's click before it runs (F-209).
+pub fn delete_part(
+    input: &DeletePartInput,
+    ctx: &Context,
+    model: &ProjectState,
+) -> Result<Outcome, ToolError> {
+    let part = input.part.as_str();
+    let graph = model
+        .part(part)
+        .ok_or_else(|| ToolError::invalid("part", format!("there is no part {part:?}")))?;
+    let features_removed: Vec<String> = graph
+        .get("features")
+        .and_then(Value::as_array)
+        .map(|features| {
+            features
+                .iter()
+                .filter_map(|f| f.get("id").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut change = ChangeSet::default().remove_part(part);
+    // F-800: a target of its own goes with it, unless another part is made
+    // for it too.
+    let mut after = model.clone();
+    after
+        .apply(&change)
+        .map_err(|e| ToolError::invalid("part", e.to_string()))?;
+    change = without_unused(change, model, &after);
+    if let Some(intent) = &input.intent {
+        change = change.add_intent(
+            &delete_record(model, part),
+            Intent {
+                part: Some(part.to_string()),
+                feature: None,
+                text: intent.as_str().to_string(),
+                author: author(ctx.actor),
+                // The command path stamps the time (NF-09).
+                at: String::new(),
+            },
+        );
+    }
+    let mut outcome = Outcome::measured(&DeletedPartMeasure {
+        part: part.to_string(),
+        features_removed,
+    });
+    outcome.change = serde_json::to_value(&change).ok();
+    outcome.affected = vec![part.to_string()];
+    Ok(outcome)
+}
+
+/// The id of the record of why a part went: `delete.<part>.<n>`, numbered
+/// after the records the model holds, since a part of the same id may be
+/// made and deleted again.
+fn delete_record(model: &ProjectState, part: &str) -> String {
+    let prefix = format!("delete.{part}.");
+    let n = model
+        .intents()
+        .filter(|(key, _)| key.starts_with(&prefix))
+        .count();
+    format!("{prefix}{}", n + 1)
 }
 
 /// Whether `value` holds a face or edge reference that names `alias`, in

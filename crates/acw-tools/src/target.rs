@@ -183,9 +183,7 @@ pub fn set_target(
     after
         .apply(&change)
         .map_err(|e| ToolError::invalid("printer", e.to_string()))?;
-    for unused in in_use(model).difference(&in_use(&after)) {
-        change = change.remove_target(unused);
-    }
+    change = without_unused(change, model, &after);
     let parts: Vec<String> = after
         .part_ids()
         .filter(|id| values_for(model, id) != values_for(&after, id))
@@ -276,6 +274,21 @@ fn retargeted(
         None => fields.remove("target"),
     };
     Ok(graph)
+}
+
+/// `change`, which turns `before` into `after`, also taking out each
+/// target it leaves nothing made for.
+pub(crate) fn without_unused(
+    mut change: ChangeSet,
+    before: &ProjectState,
+    after: &ProjectState,
+) -> ChangeSet {
+    for unused in in_use(before).difference(&in_use(after)) {
+        if before.target(unused).is_some() {
+            change = change.remove_target(unused);
+        }
+    }
+    change
 }
 
 /// The names of the targets something is made for: the project's default,

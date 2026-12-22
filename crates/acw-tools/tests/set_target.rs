@@ -51,15 +51,19 @@ fn builtin() -> SharedCatalog {
 
 /// The user's own change, with their click on the confirmation.
 fn set(path: &mut CommandPath, input: Value) -> Envelope {
+    confirmed(path, "set_target", input)
+}
+
+fn confirmed(path: &mut CommandPath, tool: &str, input: Value) -> Envelope {
     let confirmation = path
         .registry()
-        .check(&Context::user(), "set_target", &input)
+        .check(&Context::user(), tool, &input)
         .ok()
         .map(|checked| Confirmation::user_clicked(&checked));
     let revision = path.transactions().revision();
     path.hand(
         Request {
-            tool: "set_target",
+            tool,
             input: &input,
             confirmation: confirmation.as_ref(),
             at: AT,
@@ -178,6 +182,25 @@ fn a_part_may_name_the_default_as_its_own_and_keep_it() {
     ok(&mut path, json!({ "material": "petg" }));
     assert_eq!(made(&path, "lid").material.id, "pla");
     assert_eq!(made(&path, "chassis").material.id, "petg");
+}
+
+/// A deleted part takes its own target with it, and undo brings both back.
+#[test]
+fn a_deleted_parts_own_target_goes_unless_another_part_uses_it() {
+    let mut path = car_with_targets(builtin());
+    ok(&mut path, json!({ "part": "lid", "material": "tpu" }));
+    assert!(confirmed(&mut path, "delete_part", json!({ "part": "tyre" })).ok);
+    assert_eq!(names(&path), [PLA, TPU]);
+    let before = state(&path).clone();
+    assert!(confirmed(&mut path, "delete_part", json!({ "part": "lid" })).ok);
+    assert_eq!(names(&path), [PLA]);
+    let revision = path.transactions().revision();
+    let mut sinks = Sinks {
+        journal: &mut NoJournal,
+        log: &mut MemoryLog::default(),
+    };
+    path.undo(Actor::User, revision, AT, &mut sinks).unwrap();
+    assert_eq!(state(&path), &before);
 }
 
 #[test]
