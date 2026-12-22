@@ -4,11 +4,11 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.57, draft. It implements Pflichtenheft version 0.12. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.58, draft. It implements Pflichtenheft version 0.12. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.57
+### Changes in version 0.58
 
-Version 0.57 turns holes by kind into numbers and drills them (ACW-56, F-503, F-501).
+Version 0.58 turns holes by kind into numbers and drills them (ACW-56, F-503, F-501).
 
 | Area | Change |
 | --- | --- |
@@ -17,6 +17,18 @@ Version 0.57 turns holes by kind into numbers and drills them (ACW-56, F-503, F-
 | Worker API | The core reads the fit table of each part's target from `targets.lock` while it builds the request, and uses it only when it belongs to the target's printer and material. A hole sends its kind, a captive nut's pocket and a bearing seat's opening. What the worker builds for each kind, and what it refuses. A hole may start over a coaxial round hole that it covers, so a part can hold a bearing seat on each side. |
 | Open questions | Whether a bearing seat should take the hole shrink into account. |
 | Overview | `acw-core` takes the numbers of holes by kind from `acw-rules` too. |
+
+### Changes in version 0.57
+
+Version 0.57 adds the print checks' results, the issues panel and the overhang check (ACW-57, F-504).
+
+| Area | Change |
+| --- | --- |
+| Rust core components | `acw-checks` holds the check result, the limits from the target and the rules, and reads the worker's answer. The rebuild gate runs the checks and keeps their results. |
+| Worker API | The `check` method and its overhang map. |
+| Rules engine | The printability rules: the steepest overhang that prints without support, with its source. |
+| Checks and targets | When the checks run, how their results are kept, and how a part is measured: as modeled, against 45 degrees from the vertical, as a warning (working choices on ACW-57 that the owner can change). |
+| State in the UI | The checks slice. The issues panel shows each part's results with green, yellow and red badges; a finding's Show button selects its faces and frames them. |
 
 ### Changes in version 0.56
 
@@ -660,7 +672,7 @@ The UI, the agent and later MCP clients all reach parts through `acw-tools`. Tha
 | `acw-tools` | Tool registry, schema validation, risk policy, dispatch to executors, action log; the measurements Verify makes of a plan's assertions | F-201, F-202, F-204, F-213 | R1 |
 | `acw-core` | Project state, parameters and unit-aware expressions, transactions, undo and redo, journal, autosave, lifecycle status | F-102, F-104, F-105, F-115, F-900, F-906 | R1 |
 | `acw-rules` | Fit tables, materials, hole and insert sizes, standard-part dimensions, fit-feedback corrections; gear mesh and layout math from R2 | F-401, F-501 to F-503, F-904, F-410, F-411 | R1 |
-| `acw-checks` | Runs checks after each rebuild and target change; stores results per part version and target | F-504, F-802, F-805 | R1 |
+| `acw-checks` | The check result, the limits from the target and the rules, and the reading of the worker's measurements; the rebuild gate runs the checks after each rebuild and target change and keeps the results per part version and limits | F-504, F-802, F-805 | R1 |
 | `acw-print` | Manufacturing targets, printer profiles, 3MF handoff, slicer CLI, Bambu Connect, LAN in R3 | F-500, F-509, F-800, F-801, F-807, F-808 | R1 |
 | `acw-workers` | Starts, watches and restarts worker processes; JSON-RPC client | NF-04, NF-08 | R1 |
 | `acw-store` | Project files, schema migrations, SQLite library, file watcher | F-100, NF-22 | R1 |
@@ -767,7 +779,7 @@ Every error names where it happened (part, feature, reference). An error of a pa
 - **Feature tools** run in the core. The executor turns the input into the graph's form (Appendix A, 2.1), appends the feature to its part, declares the body a sketch or a `new` operation names, and writes the intent record. The rebuild gate then rebuilds the part, and the tool's measurements come from that rebuild, never from the executor.
 - **Sketches** have no solid, so the core measures them from the rebuild request: its loops, its open chains and the area they bound (Appendix A, 2.2).
 - **Edits of a part's graph** run in the core too: `set_feature`, `delete_feature`, `set_alias`, and `create_part` for a new part. The rebuild gate checks the part each one changes, so a deletion that a later feature depends on is refused at that feature, with its error (Appendix A, 2.7). A deletion is measured like an edit, over the whole part. `delete_part` takes a whole part out, so nothing is left to rebuild; it reports the features the part held.
-- **`add_hole`** runs in the core like the other feature tools, and the feature keeps only the kind and the size (AD-04). The core resolves the hole as the rebuild request does, from the fit table of the part's target, and adds those numbers to the rebuild's measurements: the diameter, a blind hole's depth, a captive nut's pocket, a bearing seat's opening, `fit_source` and the ids of the points (Appendix A, 2.12). A default table gives the call `FIT_UNCALIBRATED`, with the part and the feature (F-501). So does `set_feature` on a hole by kind, and a pattern or a mirror that copies one.
+- **`add_hole`** runs in the core like the other feature tools, and the feature keeps only the kind and the size (AD-04). The core resolves the hole as the rebuild request does, from the fit table of the part's target, and adds those numbers to the rebuild's measurements: the diameter, a blind hole's depth, a captive nut's pocket, a bearing seat's opening, `fit_source` and the ids of the points (Appendix A, 2.13). A default table gives the call `FIT_UNCALIBRATED`, with the part and the feature (F-501). So does `set_feature` on a hole by kind, and a pattern or a mirror that copies one.
 - **`set_target`** runs in the core and pins from the printers, materials and fit tables of the app's library (Appendix A, 2.9). The app shares them with the executor as a catalog, and replaces it whenever the library changes. The library is not part of the model, so a replay of an action log gives the same target only with the same library; the change itself, the journal and undo hold every value.
 - **`add_standard_part`** runs in the core like a feature tool (Appendix A, 2.11). The core takes the size's numbers from the rules engine's tables when it builds the rebuild request, so the graph names the size and never holds a dimension (AD-04). It gives the size, its nominal dimensions and the faces made, and no volume: a standard part is no body.
 - **`measure` and `find_faces`** go to the geometry worker's `query`, on the part as the caller sees it: the committed model for a read, the staged one inside a turn.
@@ -777,6 +789,7 @@ Every error names where it happened (part, feature, reference). An error of a pa
   - `exports/` may not be a link: the file would leave the project without the user's say (F-209). The core refuses it as `INVALID_INPUT`.
   - `export@1` lists no `KERNEL_FAILED` and no reference errors, so the core reports a part that does not rebuild as `INVALID_INPUT`, and a file that could not be made or written as `CHECK_FAILED`. The text of a file error gives the kind of error and never the path (NF-13).
   - `orientation` takes only `as_modeled` until orientations are scored (F-506). `best` is `INVALID_INPUT`.
+- **`check_printability`** runs on the rebuild gate (F-504, F-802): its core checks read the part's kept rebuild, and its worker checks go to the geometry worker's `check`, on the part as the caller sees it ("Checks and targets"). It lists no `KERNEL_FAILED`, so a part that does not rebuild is `INVALID_INPUT` and a fault of a check is `CHECK_FAILED`. A check this version does not run is `INVALID_INPUT` at its place in `checks`.
 - **A tool without an executor** is refused with `DENIED`, which names the tool. The registry validates its input first, so every tool in the catalogue keeps its schema, whether it runs or not.
 
 ## Geometry worker, feature graph and stable references
@@ -859,7 +872,7 @@ When a part does not rebuild, the core looks for fixes, tries each one, and offe
 | `rebuild_part` | Replay the feature list sent with the call, from the first feature that is not in the cache |
 | `preview_change` | The same replay for a staged revision; returns meshes and measurements and commits nothing |
 | `query` | Measure named faces and edges for `measure@1` (F-109), and list face names for `find_faces@1` (F-106); mass properties follow (F-600) |
-| `check` | Printability checks against the target’s nozzle, material and volume (F-504, F-802) |
+| `check` | Print checks of a part against the limits the core sends: the overhang map; the minimum wall and the smallest feature follow (F-504) |
 | `export` | STEP, STL and 3MF geometry (F-702) |
 | `health`, `shutdown` | Heartbeat and clean stop for the supervisor |
 
@@ -969,6 +982,25 @@ The request is a `rebuild_part` request without `mesh_dir`, plus `format` (`step
 - A 3MF holds one object per body, named after the body, in millimetres, with fixed UUIDs, so the same part gives the same bytes. A body whose mesh is not closed and oriented stops the export with `KERNEL_FAILED`. An STL is binary and holds every body.
 - A STEP file holds the exact surfaces, in millimetres, as one assembly named after the part with one product per body, named after the body. The same part gives the same bytes (NF-09): the time in the file's header is fixed at 1970-01-01, and the numbers the kernel gives the assembly's links, which it counts over the life of the process, start at 1 in every file.
 - A part without a body is `INVALID_INPUT`. A file that cannot be made or written is `KERNEL_FAILED` with the reason and no path. A kernel that did not load, or a fault of the worker's own, is `WORKER_CRASHED`: it says nothing about the part. These errors name no feature; one that names a feature is the part's own, from its replay. A malformed request, or a folder the worker refuses, is `-32602`.
+
+#### `check`
+
+The request is a `rebuild_part` request without `mesh_dir`, plus `checks`: each check the worker measures, by name, with its finished limits (AD-04). The core leaves out a check the worker does not measure, such as the fit in the usable volume, which reads the rebuild's box (F-802).
+
+```json
+{"part": "bracket", "features": [...], "checks": {"overhang": {"max_deg": 45.0}}}
+```
+
+The worker replays the part and answers with what it measured. It decides nothing: pass, warn and fail are the core's.
+
+```json
+{"part": "bracket", "overhang": {"angle_deg": 90.0, "faces": ["lip.start"], "unnamed": 0}}
+```
+
+- **Overhang.** The part is checked as modeled: it prints along +Z and stands on the plate at its lowest point. A face hangs over by the angle between its downward side and the vertical: 0 for a wall, 90 for a ceiling. A planar face takes its own normal. A curved face takes the steepest normal of its triangulation, at the viewport's tolerances, so a fillet under a ledge counts. A face flat on the plate at the lowest point does not hang over.
+  - `angle_deg` is the steepest overhang of any face, 0 when nothing hangs over. `faces` lists the faces past `max_deg` by name, sorted, each once: a face with several names goes by the one the fewest faces carry, the first in name order on a tie, as the selection names it. `unnamed` counts the faces past the limit that no feature named, which nothing can point to (F-106).
+  - A face past the limit by less than 1e-6 degrees is not listed, so a 45 degree chamfer passes a 45 degree limit.
+- A part without a body is `INVALID_INPUT`. A part that does not replay stops with the rebuild's error at its feature. A fault of the check itself is `KERNEL_FAILED` without a feature, which the core reports as `CHECK_FAILED`. A kernel that did not load is `WORKER_CRASHED`: it says nothing about the part, and the next run tries again. A malformed request, an unknown check or a limit that is missing, extra, negative or not a number is `-32602`.
 
 ### Caches and meshes
 
@@ -1191,6 +1223,7 @@ The next step for a part is derived the same way, from its status, its open warn
   - The tables are TOML files in `crates/acw-rules/data/standard/`, compiled into the app. Every size cites its sources the way materials and fit tables do. The values are nominal, the part's own size: what a printed fit adds comes from the fit table (F-503).
   - Screws come with a socket head (ISO 4762), a button head (ISO 7380-1) or a countersunk head (ISO 10642), each with the lengths a fastener shop sells. Nuts are the regular (ISO 4032) and the thin one (ISO 4035). No standard covers heat inserts, so the table names one maker, and holds the hole that maker asks for. A shaft has a diameter from the table and any length.
   - A size goes by the name people use: `M3`, `M3x5.7` for an insert, `608` for a bearing, `8` for a shaft. A thread alone stands for that maker's longer insert. A shielded or sealed bearing, such as `608ZZ`, stands for the open one only where a source shows that the two have the same size; an open 688 is thinner than a 688ZZ, so `688` alone is refused. A name the tables lack is refused with the names there are, never rounded to the nearest.
+- **Printability rules:** the limits of the print checks that come from no printer, material or fit table are a TOML file, `crates/acw-rules/data/printability.toml`, compiled into the app (F-504). It holds the steepest overhang that prints without support, 45 degrees from the vertical, citing Prusa's design guide, which gives 45 to 60 degrees by nozzle and settings. Its values cite their sources the way materials do.
 - **Fit feedback:** a report of fits, too tight or too loose, with a measured value if known, becomes a proposed correction: a new fit-table version, or a local change to the part. A fit-table correction lists the parts it affects, and each project moves to it in its own transaction (F-904, AD-13).
 - Pure functions with unit tests. The geometry worker receives finished numbers, never a fit rule.
 
@@ -1217,6 +1250,12 @@ The next step for a part is derived the same way, from its status, its open warn
   - What a slicer does not say stays unknown: the enclosure, and the nozzle's material where the preset leaves it open. A check that needs it says so. The one plate of an imported printer stands for the plate the user sets in the slicer. An imported profile cites nothing; it names its slicer and preset.
   - A resin printer, and a bed that is no rectangle, such as a delta printer's, are refused with the reason, since the size and fit checks need a rectangle. So is a preset that builds on one the slicer does not have, or whose values make no sense. A file that does not read is named, and the other printers are still listed. So is a preset that says neither what it holds nor which printer it is for.
 - After each committed rebuild, `acw-checks` runs the live fit check against the usable volume (F-802) and the R1 printability checks: overhangs, minimum wall, smallest feature (F-504).
+  - The limits are finished numbers from the part's target and the rules engine (AD-04); the worker only measures. A part made for no printer, or for a target that cannot be read, is not checked, and the issues panel says why.
+  - A check is a core check or a worker check. A core check reads the rebuild the gate kept, such as its box, so it runs at once, also while the worker is busy or down. A worker check needs the kernel's shapes and goes to the worker's `check`.
+  - The rebuild gate keeps each worker check's result by the part's version, the check and its limits, so the same part against the same limits is never measured twice (NF-09). A failure of the part's own is kept too. A failure of the worker's, a crash, a time limit or a kernel that did not load, in the check or in the rebuild before it, is reported until the part changes, and the next call that runs checks, such as `check_printability@1`, tries again.
+  - After each committed change the core shows what the gate kept. Checks that are not kept wait, and the view builder runs them one part per command, after the viewport's meshes, so the window's commands take turns with them (AD-16). A part whose rebuild failed is not checked, as the viewport does not rebuild it.
+  - `check_printability@1` runs the same checks on the part as the model a call sees, with the part's version in its answer. `best` orientation is refused until orientations are scored (F-506), as for an export.
+  - **Overhang:** a face that hangs over more than 45 degrees from the vertical, the low end of Prusa's 45 to 60 degrees, is a warning with its faces; the part may still print with support. These are working choices on ACW-57 that the owner can change: the same limit for every printer and material, a warning and never a failure, and the part as modeled.
 - **The fit in the usable volume** (F-802) is measured on the part's bounding box as modeled: X and Y lie on the plate and Z points up. R1 keeps no print orientation (F-506 is R2), so the excess is given along the axes the user models in. A quarter turn about Z is tried too, since the slicer turns a part on the plate freely and the turn changes nothing about how it prints. A part that fits only once turned fits, and the check says so. The math is `acw_print::Usable::fit`.
   - The limits are the printable area less the edge margin on both sides, and the printable height. Where the box sits in model space does not matter, since the slicer places it on the plate.
   - The excess is how far the box reaches past each limit, in mm. A length within 1e-6 mm of its limit fits, so a 256 mm part fits the P1's plate in spite of the kernel's rounding.
@@ -1276,6 +1315,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - **Materials.** The materials slice lists the built-in materials in the order of F-502, each with the user's edit where there is one, then the materials the user added, by name (F-502). Each gives its id, its origin (`built_in`, `edited` or `added`), its values, and the sources of each group, where an empty list means the user entered the values. A material the user added also gives its `fit_material`. A row that cannot be read gives its error in place of values. The slice says whether the library database is open and its rows can be read, so edits can be kept, and why not.
 - **Fits.** The fits slice lists the built-in printers and materials, and a fit table for each pair: its four values, whether it is calibrated, and the sources of a default table's values. A pair whose kept calibration cannot be read shows its default and says why. The slice holds the coupon's steps and peg size for the report, and why the library's calibrations could not be read (F-501).
 - **Printers.** The printers slice lists the built-in printers, then the imported ones, by name (F-500). Each gives its id, its origin (`built_in` or `imported`) and its profile, or why the library's row cannot be read. The slice names the printer new projects start with: the one the settings hold, or the Bambu Lab P1S when they hold none that is there. Every printer that can be read is one a target can take, so an import or a removal also changes what `set_target` offers (F-800). A project keeps the values it pinned from a printer that was removed since (AD-13). It also says whether an import can be kept, and why the library could not be opened.
+- **Checks.** The checks slice lists each part of the committed model in the model's order with its checks (F-504, F-802): its state, `checked`, `checking` while a check waits, or `unchecked`; what it is made for; one result for each check that ran, in the order of the check list, with the worst status; and why a check has no result, by a code the window words (`no_target`, `target_unusable`, `not_built`, `check_failed` or `worker_failed`) and the core's own words. A result is `check_printability@1`'s, with what was measured and its limit; the overhang check lists its faces by name. The issues panel shows a part's results with a green, yellow or red badge, and the faces as text (F-810). A finding that names faces has a Show button, an action the palette lists (NF-20): it selects the faces through `selection_set` and frames them in the viewport, from where the camera looks.
 - **Meshes.** The meshes slice lists each part in the model's order with its state: `ready`, `building` while it waits for its rebuild (still with the meshes it had), or `failed`. Each body with a mesh gives its handle, its triangle count and the names of each face in the mesh's order. `error` says why a part failed or a body has no mesh.
 - **Targets.** The project slice and each part carry what they are made for (F-800): the target's name in `targets.lock`, whether it is the part's own, and the names of its printer, nozzle, material and plate, or why it cannot be used and which choices it still names. The window words them as the "made for" line in the user's language. The project tree shows it under each part. The viewport shows the one of the part selected last, or the project's while no part is selected. A click on a line opens the target picker beside it. The targets slice holds the picker's choices: the library's printers, each with its nozzles and plates, and the materials, with those that only the project's own targets still hold. The picker sends `set_target` with every choice, so what the user saw is what is set, or with `follow_default` for a part that follows the project again. Where the model's targets change while it is open, as after an undo, it starts again from the model.
 - **Preview.** While a build's change waits for Accept or Reject, or a fix is under preview (F-214), the preview slice says what it alters; otherwise it is empty (F-205). The core compares the staged workspace with the committed model. It lists the project's target and each part's own where the change alters its choices or its values (F-800). It lists each named parameter whose expression or value changes, with both before and after, so a parameter that follows a changed one is listed too. It lists each part the change adds, removes or alters: its own fields, such as an alias, and its features added, removed, moved or changed, each changed input before and after, as the feature's add tool takes it. A part that uses a changed parameter counts as altered, though its graph is the same. An altered part gives its size along X, Y and Z and its volume from each rebuild. The slice holds the ghost: the staged meshes of each part whose rebuild request the change alters, as the meshes slice holds them. The gate rebuilt those parts when each call was staged, so the ghost needs no rebuild of its own. A ghost whose result is gone waits as `building` and is rebuilt after the model's waiting parts. No value in the slice comes from the model.

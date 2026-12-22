@@ -7,6 +7,7 @@ import type {
   ChatCall,
   ChatConfirming,
   ChatPlan,
+  CheckResult,
   ChatReached,
   ChatQuestion,
   ChatImage,
@@ -53,6 +54,7 @@ import { MockMaterials } from './mock-materials';
 import { mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
 import { mockPreview } from './mock-preview';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
+import { mockChecks } from './mock-checks';
 import {
   CAPABILITY_NAMES,
   fixedFor,
@@ -434,6 +436,8 @@ export interface MockCore extends Core {
   detectAs(provider: ModelProvider, model: string, found: MockDetection | Failure): void;
   /** What the next save of the coupon answers: its size, `null` for a cancelled dialog, or a failure (F-501). */
   saveCouponAs(answer: SavedCoupon | null | Failure): void;
+  /** What the checks of `part` find from now on; `null` goes back to a box that passes them (F-504). */
+  checkAs(part: string, results: CheckResult[] | null): void;
 }
 
 /** A call of a scripted reply: a failed one may say where it failed and which fixes the model was offered (F-214). */
@@ -771,6 +775,7 @@ function emptySlices(): Slices {
     // As in the core: the built-in materials, until the library opens.
     materials: { ...new MockMaterials().view(), editable: false },
     targets: { printers: [], materials: [] },
+    checks: [],
   };
 }
 
@@ -926,6 +931,8 @@ export function createMockCore(
   let couponAnswer: SavedCoupon | null | Failure = { bytes: 93482 };
   /** Why the library is closed, which the calibrations share; `null` while it is open. */
   let calibrationLibrary: string | null = null;
+  /** What a test made each part's checks find (F-504). */
+  const found = new Map<string, CheckResult[]>();
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
   function calibrate(printer: string, material: string, report: CouponReport): FitTableView | Failure {
     return mockCalibrate(printer, material, report);
@@ -1317,6 +1324,8 @@ export function createMockCore(
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
+    // F-504: the core checks each part after its rebuild; here at once.
+    state.checks = mockChecks(state.meshes, state.parts, found);
     // The fixes are for the model they were found on (F-214).
     if (failed && failed.revision !== modelRevision) dropFixes();
     state.fixes = failed && {
@@ -1420,6 +1429,7 @@ export function createMockCore(
       costs: costs.view(models, at, costsLibraryError()),
       materials: materials.view(),
       targets: mockTargets(materials.view(), project),
+      checks: [],
     };
   }
 
@@ -2158,6 +2168,14 @@ export function createMockCore(
     },
     detectAs(provider, name, found) {
       detections.set(`${provider} ${name}`, found);
+    },
+    checkAs(part, results) {
+      if (results === null) {
+        found.delete(part);
+      } else {
+        found.set(part, structuredClone(results));
+      }
+      publish();
     },
     saveCouponAs(answer) {
       couponAnswer = answer;

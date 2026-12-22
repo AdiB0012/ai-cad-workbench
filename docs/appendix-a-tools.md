@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.13, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.14, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,15 +17,24 @@ Dec 22, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.13
+### Changes in version 0.14
 
-Version 0.13 says what `add_hole` does beyond its schema, now that it runs (ACW-56, F-503, F-501).
+Version 0.14 says what `add_hole` does beyond its schema, now that it runs (ACW-56, F-503, F-501).
 
 | Area | Change |
 | --- | --- |
-| 2.12 Holes by kind | New: where the numbers come from, what a hole needs first, what the measurements give, and when the numbers change. |
+| 2.13 Holes by kind | New: where the numbers come from, what a hole needs first, what the measurements give, and when the numbers change. |
 | 3. Catalogue | `add_hole` reports a captive nut's pocket and a bearing seat's opening, and `fit_source` is `input` for a plain hole. |
 | 4. Open points | Point 2: pins, snap fits, dovetails and alignment pins are defined now from published design rules. This is an agent decision, not the owner's. |
+
+### Changes in version 0.13
+
+Version 0.13 says what `check_printability` does beyond its schema, and adds to its answer (ACW-57, F-504).
+
+| Area | Change |
+| --- | --- |
+| 2.12 Print checks | New: which checks run, what a result holds, which version of the part was checked, what `orientation` takes until F-506, and which errors the tool gives. |
+| `check_printability@1` | The answer gives the part's `version`. A result names its check from the list the input takes, and the overhang check gives its limit in `limit_deg`. |
 
 ### Changes in version 0.12
 
@@ -276,7 +285,17 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **It is no part of the print.** Volume, bounding box, mass, checks and exports leave standard parts out. So the result gives no volume, and a part of standard parts only has no body yet. Editing, copying or deleting in such a part gives `faces_made` alone.
 - **Measuring against it.** `measure` and a plan's `clearance` take its faces like any other: the distance from `screws[a].head` to a wall, or from `wheel[b].outer` to its seat.
 
-### 2.12 Holes by kind
+### 2.12 Print checks
+
+`check_printability` checks a part against the target it is made for (F-504, F-802). The limits come from the target and the rules engine, never from the model (AD-04). A finding is a warning or a failure; it never stops a change (AD-17).
+
+- **Which checks.** Without `checks`, every check this version runs. This version runs `overhang`. A check it does not run yet, named in `checks`, is `INVALID_INPUT` at its place in the list.
+- **The answer.** `target` names the target, and `version` the version of the part that was checked, its geometry hash (AD-14). `results` holds one result for each check, in the order of the check list: `overhang`, `min_wall`, `smallest_feature`, `build_volume`. A result says `pass`, `warn` or `fail`, with what was measured and its limit.
+- **Overhang.** The part is checked as modeled, standing on the plate at its lowest point. `angle_deg` is its steepest overhang from the vertical, and `limit_deg` the steepest that prints without support. A face past the limit is a warning, and `faces` lists those faces by name, sorted; a face no feature named is not listed. A face exactly at the limit passes.
+- **Orientation.** `orientation` takes only `as_modeled` until orientations are scored (F-506). `best` is `INVALID_INPUT`.
+- **Errors.** A part that does not exist, is made for no printer, has a target that cannot be read, has no body, or does not rebuild is `INVALID_INPUT`. A check that could not measure the part is `CHECK_FAILED`. A worker that crashed, whose kernel did not load or that ran out of time is `WORKER_CRASHED` or `LIMIT_EXCEEDED`, and the next call tries again.
+
+### 2.13 Holes by kind
 
 `add_hole` drills holes at named points or at a sketch's points (F-503). The call names the kind and the size; the graph keeps only those, never the numbers (AD-04).
 

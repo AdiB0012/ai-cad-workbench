@@ -1,16 +1,41 @@
 {
   "$defs": {
     "CheckResult": {
-      "description": "One check's result.",
+      "additionalProperties": false,
+      "description": "One check's result (D-10). Lengths are in mm, angles in degrees.",
       "properties": {
         "angle_deg": {
+          "description": "The overhang check's steepest overhang, from the vertical.",
           "format": "double",
           "type": "number"
         },
         "check": {
-          "type": "string"
+          "description": "A printability check, as `check_printability@1` names it.",
+          "oneOf": [
+            {
+              "const": "overhang",
+              "description": "Faces that overhang more steeply than prints without support.",
+              "type": "string"
+            },
+            {
+              "const": "min_wall",
+              "description": "Walls thinner than the material's minimum wall on the nozzle.",
+              "type": "string"
+            },
+            {
+              "const": "smallest_feature",
+              "description": "Details smaller than the nozzle can draw.",
+              "type": "string"
+            },
+            {
+              "const": "build_volume",
+              "description": "The part's fit in the target's usable volume (F-802).",
+              "type": "string"
+            }
+          ]
         },
         "excess_mm": {
+          "description": "By how much the part exceeds the usable volume along X, Y and Z.",
           "items": {
             "format": "double",
             "type": "number"
@@ -18,23 +43,41 @@
           "type": "array"
         },
         "faces": {
+          "description": "The faces past the limit, by name, sorted. A face no feature named\nis not listed: nothing can name it (F-106).",
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "limit_deg": {
+          "description": "The overhang check's limit, from the vertical.",
+          "format": "double",
+          "type": "number"
         },
         "limit_mm": {
           "format": "double",
           "type": "number"
         },
         "status": {
-          "description": "How a check came out.",
-          "enum": [
-            "pass",
-            "warn",
-            "fail"
-          ],
-          "type": "string"
+          "description": "How a check came out. The window shows pass green, warn yellow and fail\nred (spec section 7).",
+          "oneOf": [
+            {
+              "enum": [
+                "pass"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "warn",
+              "description": "It prints, but not as modeled: it needs support, or comes out weak.",
+              "type": "string"
+            },
+            {
+              "const": "fail",
+              "description": "It does not print as modeled.",
+              "type": "string"
+            }
+          ]
         },
         "value_mm": {
           "format": "double",
@@ -2868,30 +2911,24 @@
       "example": {
         "input": {
           "checks": [
-            "min_wall",
-            "build_volume"
+            "overhang"
           ],
           "part": "chassis"
         },
         "measure": {
           "results": [
             {
-              "check": "min_wall",
-              "limit_mm": 0.8,
-              "status": "pass",
-              "value_mm": 1.6
-            },
-            {
-              "check": "build_volume",
-              "excess_mm": [
-                0.0,
-                0.0,
-                0.0
+              "angle_deg": 90.0,
+              "check": "overhang",
+              "faces": [
+                "bridge.start"
               ],
-              "status": "pass"
+              "limit_deg": 45.0,
+              "status": "warn"
             }
           ],
-          "target": "P1S/0.4/PETG"
+          "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg",
+          "version": "3f9a1c2e7b4d8f6a0c5e9b1d3a7f2c8e4b6d0a9f1e3c5b7d9f2a4c6e8b0d1f3a"
         }
       },
       "executor": [
@@ -2907,14 +2944,29 @@
           "checks": {
             "description": "Every check when left out.",
             "items": {
-              "description": "A printability check.",
-              "enum": [
-                "overhang",
-                "min_wall",
-                "smallest_feature",
-                "build_volume"
-              ],
-              "type": "string"
+              "description": "A printability check, as `check_printability@1` names it.",
+              "oneOf": [
+                {
+                  "const": "overhang",
+                  "description": "Faces that overhang more steeply than prints without support.",
+                  "type": "string"
+                },
+                {
+                  "const": "min_wall",
+                  "description": "Walls thinner than the material's minimum wall on the nozzle.",
+                  "type": "string"
+                },
+                {
+                  "const": "smallest_feature",
+                  "description": "Details smaller than the nozzle can draw.",
+                  "type": "string"
+                },
+                {
+                  "const": "build_volume",
+                  "description": "The part's fit in the target's usable volume (F-802).",
+                  "type": "string"
+                }
+              ]
             },
             "type": "array"
           },
@@ -2947,6 +2999,7 @@
         "additionalProperties": false,
         "properties": {
           "results": {
+            "description": "One result for each check that ran, in the order of the check list.",
             "items": {
               "$ref": "#/$defs/CheckResult"
             },
@@ -2955,10 +3008,15 @@
           "target": {
             "description": "The target the part was checked against.",
             "type": "string"
+          },
+          "version": {
+            "description": "The version of the part that was checked: its geometry hash (AD-14).",
+            "type": "string"
           }
         },
         "required": [
           "target",
+          "version",
           "results"
         ],
         "type": "object"

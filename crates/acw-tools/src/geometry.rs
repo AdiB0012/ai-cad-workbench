@@ -46,6 +46,10 @@ use crate::tools::export::{ExportInput, Exported, Format, VERSION_DIGITS};
 use crate::tools::find_faces::{FindFacesInput, FoundFace, FoundFaces, Normal};
 use crate::tools::measure::MeasureInput;
 
+mod checks;
+
+pub use checks::PartChecked;
+
 /// Rebuilds a part from its `rebuild_part` request (architecture, "Worker
 /// API"). The app's geometry worker in a session; a stand-in in tests.
 pub trait Geometry {
@@ -77,6 +81,17 @@ pub trait Geometry {
         Err(ToolError::new(
             ErrorCode::WorkerCrashed,
             "this session has no geometry worker, so nothing can be exported",
+        ))
+    }
+
+    /// The worker's `check`: the print checks of the part `request`
+    /// carries, as [`Geometry::rebuild_part`] takes it, with its `checks`
+    /// added: each check by name with its finished limits (F-504, AD-04).
+    /// A geometry that cannot check refuses.
+    fn check(&mut self, _request: &Value) -> Result<Value, ToolError> {
+        Err(ToolError::new(
+            ErrorCode::WorkerCrashed,
+            "this session has no geometry worker, so nothing can be checked",
         ))
     }
 }
@@ -118,6 +133,8 @@ pub struct Gate {
     order: VecDeque<String>,
     /// How many results `kept` holds at most.
     room: usize,
+    /// The worker checks' results, by part version, check and limits.
+    checks: acw_checks::Kept<checks::Failed>,
 }
 
 /// What the part as it was before a change came to.
@@ -165,6 +182,7 @@ impl Gate {
             kept: BTreeMap::new(),
             order: VecDeque::new(),
             room: KEPT,
+            checks: acw_checks::Kept::default(),
         }
     }
 
