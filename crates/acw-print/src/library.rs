@@ -106,6 +106,7 @@ mod tests {
         for plate in &mut p.plates {
             plate.cite.clear();
         }
+        p.print_defaults.clear();
         p.sources.clear();
         p
     }

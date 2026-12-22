@@ -4,11 +4,11 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.56, draft. It implements Pflichtenheft version 0.12. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.57, draft. It implements Pflichtenheft version 0.12. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.56
+### Changes in version 0.57
 
-Version 0.56 adds the print checks' results, the issues panel and the overhang check (ACW-57, F-504).
+Version 0.57 adds the print checks' results, the issues panel and the overhang check (ACW-57, F-504).
 
 | Area | Change |
 | --- | --- |
@@ -17,6 +17,14 @@ Version 0.56 adds the print checks' results, the issues panel and the overhang c
 | Rules engine | The printability rules: the steepest overhang that prints without support, with its source. |
 | Checks and targets | When the checks run, how their results are kept, and how a part is measured: as modeled, against 45 degrees from the vertical, as a warning (working choices on ACW-57 that the owner can change). |
 | State in the UI | The checks slice. The issues panel shows each part's results with green, yellow and red badges; a finding's Show button selects its faces and frames them. |
+
+### Changes in version 0.56
+
+Version 0.56 gives each built-in printer profile the slicer's default print settings for every nozzle it takes (ACW-51, F-600, F-509).
+
+| Area | Change |
+| --- | --- |
+| Checks and targets | A built-in printer profile holds Bambu Studio's default print settings for each nozzle diameter: layer height, line width, wall loops, top and bottom shell layers and sparse infill. An imported printer has none. |
 
 ### Changes in version 0.55
 
@@ -1209,6 +1217,7 @@ The next step for a part is derived the same way, from its status, its open warn
   - A profile also holds the thinnest and the thickest layer each nozzle prints (F-500). The built-in ones take them from Bambu Studio's printer presets. Profiles got them with schema version 2. A target that a project pinned with version 1 takes them, and nothing else, from the built-in profile when it is read (NF-22).
   - A profile lists no materials, though F-500 names them. The materials are the library's (F-502), and each printer has a fit table for each of them (D-07). Whether F-500 means more, such as the filaments a slicer lists for a printer, is an open question below.
   - Every group of a built-in profile's values cites its sources: a title, an address and the day the values were last compared with it. A built-in profile whose values cite nothing, or cite a source it does not list, is refused. The checks are the rules engine's, shared with materials and fit tables.
+  - A built-in profile holds, for each nozzle diameter it takes, the print settings Bambu Studio starts from: the values of the process preset its machine preset names for that nozzle, cited at a commit of Bambu Studio's repository. They are the layer height, the line width, the wall loops, the top and bottom shell layers and the sparse infill. Nozzles of one diameter share them. The mass estimate reads the walls and the infill (F-600), a wall check the line width (F-504), and the slicer handoff suggests them (F-509). An imported profile has none, since a slicer's machine preset holds no print settings. A target pinned before profiles had them has none until `set_target` takes the library's values again.
 - **Printer import:** `acw-print` reads the presets of an installed OrcaSlicer or PrusaSlicer from the slicer's settings folder: the system's folder for app settings, or the one its Flatpak uses on Linux (F-500). It only reads files, as data: the slicer never runs, and nothing is written there (NF-25). It reads on a blocking thread, outside the command queue (NF-05).
   - The import lists the presets the user saved, and the slicer's own presets for the printers the user added in it. One preset gives one profile, so a printer the slicer lists per nozzle size is imported per nozzle size. Importing a preset again takes its new values and keeps the printer's id, and so its calibrations.
   - A preset names only what it changes, so its settings are worked out through the presets it builds on. A vendor's preset builds on that vendor's alone, since vendors share names. OrcaSlicer keeps its own presets as JSON files up to version 2.4, and from 2.5 in one binary cache per vendor (`.opc`). The import reads both, and of two copies the newer one. It knows layout version 2 of the cache, the one every 2.5 release writes; another version is refused by its number, never guessed. PrusaSlicer keeps INI files.
@@ -1218,7 +1227,7 @@ The next step for a part is derived the same way, from its status, its open warn
 - After each committed rebuild, `acw-checks` runs the live fit check against the usable volume (F-802) and the R1 printability checks: overhangs, minimum wall, smallest feature (F-504).
   - The limits are finished numbers from the part's target and the rules engine (AD-04); the worker only measures. A part made for no printer, or for a target that cannot be read, is not checked, and the issues panel says why.
   - A check is a core check or a worker check. A core check reads the rebuild the gate kept, such as its box, so it runs at once, also while the worker is busy or down. A worker check needs the kernel's shapes and goes to the worker's `check`.
-  - The rebuild gate keeps each worker check's result by the part's version, the check and its limits, so the same part against the same limits is never measured twice (NF-09). A failure of the part's own is kept too. A crash or a time limit is reported until the part changes, and the next call that runs checks, such as `check_printability@1`, tries again.
+  - The rebuild gate keeps each worker check's result by the part's version, the check and its limits, so the same part against the same limits is never measured twice (NF-09). A failure of the part's own is kept too. A failure of the worker's, a crash, a time limit or a kernel that did not load, in the check or in the rebuild before it, is reported until the part changes, and the next call that runs checks, such as `check_printability@1`, tries again.
   - After each committed change the core shows what the gate kept. Checks that are not kept wait, and the view builder runs them one part per command, after the viewport's meshes, so the window's commands take turns with them (AD-16). A part whose rebuild failed is not checked, as the viewport does not rebuild it.
   - `check_printability@1` runs the same checks on the part as the model a call sees, with the part's version in its answer. `best` orientation is refused until orientations are scored (F-506), as for an export.
   - **Overhang:** a face that hangs over more than 45 degrees from the vertical, the low end of Prusa's 45 to 60 degrees, is a warning with its faces; the part may still print with support. These are working choices on ACW-57 that the owner can change: the same limit for every printer and material, a warning and never a failure, and the part as modeled.
