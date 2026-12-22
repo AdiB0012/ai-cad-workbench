@@ -435,6 +435,101 @@ fn every_modeling_tool_writes_what_set_feature_reads_back() {
 }
 
 #[test]
+fn a_feature_from_the_menu_equals_the_same_one_from_an_ai_turn() {
+    // AC-23: each tool the right-click menu offers for a face or an edge is
+    // called once by the user's hand and once in an AI turn, with the same
+    // input apart from the feature's id and reason. The inputs are the ones
+    // the menu's form sends. crates/acw-app/tests/rebuild.rs makes the same
+    // comparison on the real kernel.
+    let edge = json!([{ "id": "e1", "edge": ["plate.end", "plate.side[e_front]"] }]);
+    let entries = [
+        ("add_fillet", json!({ "edges": edge, "radius_mm": 1.5 })),
+        (
+            "add_chamfer",
+            json!({ "edges": edge, "distance_mm": { "expr": "t / 4" } }),
+        ),
+        (
+            "add_shell",
+            json!({ "open": [{ "face": "plate.end" }], "thickness_mm": 1 }),
+        ),
+        (
+            "add_mirror",
+            json!({ "features": ["plate"], "plane": { "face": "plate.side[e_left]" } }),
+        ),
+        (
+            "add_revolve",
+            json!({ "axis": { "edge": ["plate.end", "plate.side[e_front]"] },
+                    "profile": "outline", "operation": "add", "angle_deg": 90 }),
+        ),
+    ];
+    let menu = acw_tools::catalogue::menu_tools(&Registry::new());
+    for (tool, fields) in entries {
+        assert!(menu.iter().any(|t| t["name"] == tool), "{tool}");
+        let input = |id: &str, why: &str| {
+            let mut input = fields.clone();
+            input["part"] = json!("plate");
+            input["id"] = json!(id);
+            input["intent"] = json!(why);
+            input
+        };
+        // What stays of a feature without its id and its reason.
+        let made = |path: &CommandPath| {
+            let mut feature = features(path, "plate").pop().unwrap();
+            let id = feature.as_object_mut().unwrap().remove("id").unwrap();
+            feature.as_object_mut().unwrap().remove("intent").unwrap();
+            (feature, id.as_str().unwrap().to_string())
+        };
+        let measured = |envelope: &Envelope, id: &str| {
+            assert!(envelope.ok, "{tool}: {envelope:?}");
+            let text = serde_json::to_string(&envelope.measure).unwrap();
+            serde_json::from_str::<Value>(&text.replace(id, "<id>")).unwrap()
+        };
+        let mut path = sketched_plate();
+        let before = path.transactions().state().clone();
+
+        let by_hand = hand(&mut path, tool, input("by_hand_1", "By hand"));
+        let hand_measure = measured(&by_hand, "by_hand_1");
+        let (hand_feature, id) = made(&path);
+        assert_eq!(id, "by_hand_1");
+        let revision = path.transactions().revision();
+        path.undo(
+            Actor::User,
+            revision,
+            AT,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        )
+        .unwrap();
+        assert_eq!(path.transactions().state(), &before, "one undo step");
+
+        let mut log = MemoryLog::default();
+        let agent = Context::agent(Phase::Act);
+        path.begin(&agent, path.transactions().revision(), AT, &mut log)
+            .unwrap();
+        let asked = input("by_ai", "The user asked for it");
+        let by_ai = path.call(&agent, request(tool, &asked), &mut log);
+        let ai_measure = measured(&by_ai, "by_ai");
+        path.accept(
+            &Context::user(),
+            "The AI's",
+            AT,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut log,
+            },
+        )
+        .unwrap();
+        let (ai_feature, id) = made(&path);
+        assert_eq!(id, "by_ai");
+        assert_eq!(hand_feature, ai_feature, "{tool}");
+        assert_eq!(hand_measure, ai_measure, "{tool}");
+        assert_eq!(by_hand.affected, by_ai.affected, "{tool}");
+    }
+}
+
+#[test]
 fn a_pattern_reports_its_copies() {
     let mut path = project(Box::new(Kernel::default()));
     assert!(hand(&mut path, "add_sketch", square("outline", "The outline")).ok);

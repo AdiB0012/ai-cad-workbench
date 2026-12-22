@@ -3,6 +3,8 @@
   import AssistantPanel from './components/AssistantPanel.svelte';
   import ChecksPanel from './components/ChecksPanel.svelte';
   import CommandPalette from './components/CommandPalette.svelte';
+  import ConfirmDialog from './components/ConfirmDialog.svelte';
+  import ContextMenu from './components/ContextMenu.svelte';
   import Header from './components/Header.svelte';
   import Notice from './components/Notice.svelte';
   import ProjectTree from './components/ProjectTree.svelte';
@@ -11,12 +13,15 @@
   import SessionCost from './components/SessionCost.svelte';
   import SidePanel from './components/SidePanel.svelte';
   import StatusBar from './components/StatusBar.svelte';
+  import TargetPicker from './components/TargetPicker.svelte';
+  import ToolForm from './components/ToolForm.svelte';
   import Viewport from './components/Viewport.svelte';
   import { Actions } from './lib/actions';
   import { core, type AppInfo } from './lib/core';
   import { CoreState } from './lib/core-state.svelte';
   import { locale, setLocale, systemLocale } from './lib/i18n/index.svelte';
   import { isTextField, runShortcut } from './lib/keyboard';
+  import { EditMenu } from './lib/menu/edit-menu.svelte';
   import { registerExportActions, registerProjectActions } from './lib/project-actions';
   import { registerShellActions } from './lib/shell-actions';
   import { View, systemTheme } from './lib/view.svelte';
@@ -25,11 +30,13 @@
   setLocale(systemLocale());
   const coreState = new CoreState(core);
   const actions = new Actions();
+  const menu = new EditMenu();
   registerShellActions(actions, view);
   registerProjectActions(actions, coreState);
   setContext('view', view);
   setContext('actions', actions);
   setContext('core', coreState);
+  setContext('menu', menu);
 
   // The exports of each part belong to the window, not to the project panel,
   // so the palette has them while the panel is closed (F-702, NF-20).
@@ -46,6 +53,7 @@
       .then((answer) => (info = answer))
       .catch((err: unknown) => console.error('app_info failed:', err));
     const listening = coreState.start();
+    void coreState.loadTools();
     return () => void listening.then((stop) => stop());
   });
 
@@ -127,12 +135,18 @@
     </SidePanel>
   </div>
   <StatusBar {info} />
+  <TargetPicker />
+  <ContextMenu />
   {#if view.dialog === 'recovery' && coreState.recovery}
     <RecoveryDialog recovery={coreState.recovery} />
   {:else if view.dialog === 'palette'}
     <CommandPalette />
   {:else if view.dialog === 'settings'}
     <SettingsDialog />
+  {:else if view.dialog === 'tool' && menu.form}
+    <ToolForm form={menu.form} />
+  {:else if view.dialog === 'confirm' && menu.question}
+    <ConfirmDialog question={menu.question} />
   {/if}
 </div>
 

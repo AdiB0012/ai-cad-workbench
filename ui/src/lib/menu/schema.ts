@@ -1,0 +1,203 @@
+// Reads a tool's input schema for the right-click menu (F-120): whether a
+// value holds for it, what its rules ask, and which kind of field each
+// property is. The menu and its forms are built from the schemas the core
+// lists, so a tool added to the registry needs no code here. The tool itself
+// checks every call again (Appendix A, 2.1).
+
+/** A JSON schema, with its definitions in place as `tools_list` gives them. */
+export type Schema = { readonly [keyword: string]: unknown };
+
+/** The keywords {@link holds} checks, and the ones that say nothing about a value. */
+export const KEYWORDS = {
+  checked: [
+    'type', 'const', 'enum', 'pattern', 'minLength', 'maxLength', 'minimum', 'maximum', 'exclusiveMinimum',
+    'items', 'minItems', 'maxItems', 'properties', 'required', 'additionalProperties', 'minProperties',
+    'maxProperties', 'oneOf', 'anyOf', 'allOf', 'not', 'if', 'then', 'else',
+  ],
+  silent: ['description', 'format'],
+} as const;
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function schemas(value: unknown): Schema[] {
+  return Array.isArray(value) ? value.filter(isObject) : [];
+}
+
+function hasType(value: unknown, type: unknown): boolean {
+  switch (type) {
+    case 'object':
+      return isObject(value);
+    case 'array':
+      return Array.isArray(value);
+    case 'integer':
+      return Number.isInteger(value);
+    case 'null':
+      return value === null;
+    default:
+      return typeof value === type;
+  }
+}
+
+/** Whether `value` holds for `schema`, by the keywords the tool catalogue uses (`KEYWORDS`). */
+export function holds(schema: Schema, value: unknown): boolean {
+  const count = (keyword: string) => schema[keyword] as number | undefined;
+  if (schema.type !== undefined) {
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+    if (!types.some((type) => hasType(value, type))) return false;
+  }
+  if ('const' in schema && value !== schema.const) return false;
+  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) return false;
+  if (typeof value === 'string') {
+    const length = [...value].length;
+    if (length < (count('minLength') ?? 0) || length > (count('maxLength') ?? Infinity)) return false;
+    if (typeof schema.pattern === 'string' && !new RegExp(schema.pattern, 'u').test(value)) return false;
+  }
+  if (typeof value === 'number') {
+    if (value < (count('minimum') ?? -Infinity) || value > (count('maximum') ?? Infinity)) return false;
+    if (value <= (count('exclusiveMinimum') ?? -Infinity)) return false;
+  }
+  if (Array.isArray(value)) {
+    if (value.length < (count('minItems') ?? 0) || value.length > (count('maxItems') ?? Infinity)) return false;
+    const { items } = schema;
+    if (isObject(items) && !value.every((item) => holds(items, item))) return false;
+  }
+  if (isObject(value)) {
+    const fields = Object.keys(value);
+    if (fields.length < (count('minProperties') ?? 0) || fields.length > (count('maxProperties') ?? Infinity)) return false;
+    if (Array.isArray(schema.required) && !schema.required.every((field) => String(field) in value)) return false;
+    const known = isObject(schema.properties) ? schema.properties : {};
+    for (const field of fields) {
+      const own = known[field];
+      if (isObject(own) ? !holds(own, value[field]) : schema.additionalProperties === false) return false;
+    }
+  }
+  if (Array.isArray(schema.oneOf) && schemas(schema.oneOf).filter((one) => holds(one, value)).length !== 1) return false;
+  if (Array.isArray(schema.anyOf) && !schemas(schema.anyOf).some((any) => holds(any, value))) return false;
+  if (!schemas(schema.allOf).every((all) => holds(all, value))) return false;
+  if (isObject(schema.not) && holds(schema.not, value)) return false;
+  if (isObject(schema.if)) {
+    const branch = holds(schema.if, value) ? schema.then : schema.else;
+    if (isObject(branch) && !holds(branch, value)) return false;
+  }
+  return true;
+}
+
+/** What a tool's schema asks of its fields: which it needs, which it does not take, and the words a rule leaves a field. */
+export interface Rules {
+  required: string[];
+  refused: string[];
+  words: Record<string, string[]>;
+}
+
+function named(value: unknown): string[] {
+  return Array.isArray(value) ? value.map(String) : [];
+}
+
+/**
+ * What `schema` asks of its fields while the input is `input`: its own
+ * `required`, and what the `if`, `then` and `else` rules beside it add for
+ * this input. A hole of kind `plain` needs a diameter and takes no size, for
+ * example, and every other kind the other way round. A screw takes the styles
+ * of its head, and a nut others.
+ */
+export function rulesOf(schema: Schema, input: Record<string, unknown>): Rules {
+  const required = new Set(named(schema.required));
+  const refused = new Set<string>();
+  const words: Record<string, string[]> = {};
+  for (const rule of [schema, ...schemas(schema.allOf)]) {
+    if (!isObject(rule.if)) continue;
+    const branch = holds(rule.if, input) ? rule.then : rule.else;
+    if (!isObject(branch)) continue;
+    named(branch.required).forEach((field) => required.add(field));
+    const not = isObject(branch.not) ? named(branch.not.required) : [];
+    // "Not these together" refuses a field only where it names one.
+    if (not.length === 1) refused.add(not[0]!);
+    for (const [field, own] of Object.entries(propertiesOf(branch))) {
+      const left = isObject(own) ? wordsOf(own) : null;
+      if (left) words[field] = left.filter((word) => words[field]?.includes(word) ?? true);
+    }
+  }
+  return { required: [...required], refused: [...refused], words };
+}
+
+/** The fields the schema's rules ask about: their value decides which others the tool takes. */
+export function deciding(schema: Schema): string[] {
+  return [schema, ...schemas(schema.allOf)].flatMap((rule) =>
+    isObject(rule.if) && isObject(rule.if.properties) ? Object.keys(rule.if.properties) : [],
+  );
+}
+
+/** How a form asks for a field. */
+export type FieldKind =
+  /** A number in the field's unit or an expression, or one of `words`, such as `through`. */
+  | { kind: 'quantity'; words: string[] }
+  /** One of a few words. */
+  | { kind: 'choice'; options: string[] }
+  | { kind: 'switch' }
+  /** A word the user types, such as a screw size. */
+  | { kind: 'text' }
+  /** A sketch of the part, by its id. */
+  | { kind: 'sketch' }
+  /** Features of the part, by their ids. */
+  | { kind: 'features' }
+  /** One position in the frame of the selected face, as X and Y. */
+  | { kind: 'position' };
+
+/** Fields that name a sketch of the part (Appendix B, 4). Their schema only says it is an id. */
+const SKETCH_FIELDS = ['profile', 'path'];
+
+/** The schemas `schema` chooses from: its `oneOf`, also one inside another, or itself. */
+function options(schema: Schema): Schema[] {
+  return Array.isArray(schema.oneOf) ? schemas(schema.oneOf).flatMap(options) : [schema];
+}
+
+function propertiesOf(schema: unknown): Record<string, unknown> {
+  return isObject(schema) && isObject(schema.properties) ? schema.properties : {};
+}
+
+/** Whether `schema` names one of `fields` in what it takes, by itself or in a list. An object of any fields names none. */
+export function namesField(schema: Schema, fields: string[]): boolean {
+  return options(schema).some(
+    (way) => fields.some((field) => field in propertiesOf(way)) || (isObject(way.items) && namesField(way.items, fields)),
+  );
+}
+
+/** The words `schema` takes, when it takes nothing else. */
+function wordsOf(schema: Schema): string[] | null {
+  const words = 'const' in schema ? [schema.const] : schema.enum;
+  // An optional choice also lists null; the form leaves the field out instead.
+  return Array.isArray(words) ? words.filter((word) => typeof word === 'string') : null;
+}
+
+/** How a form asks for the field `name`, or `null` when a short form cannot. */
+export function fieldKind(name: string, schema: Schema): FieldKind | null {
+  const ways = options(schema);
+  const words = ways.flatMap((way) => wordsOf(way) ?? []);
+  const others = ways.filter((way) => wordsOf(way) === null);
+  const isNumber = (way: Schema) => way.type === 'number' || way.type === 'integer';
+  const isExpression = (way: Schema) => Object.keys(propertiesOf(way)).join() === 'expr';
+  if (others.length === 0) {
+    return words.length > 0 ? { kind: 'choice', options: words } : null;
+  }
+  if (others.some(isNumber) && others.every((way) => isNumber(way) || isExpression(way))) {
+    return { kind: 'quantity', words };
+  }
+  if (ways.some((way) => way.type === 'array' && Object.keys(propertiesOf(way.items)).sort().join() === 'at_mm,id')) {
+    return { kind: 'position' };
+  }
+  if (ways.length !== 1) {
+    return null;
+  }
+  if (schema.type === 'boolean') {
+    return { kind: 'switch' };
+  }
+  if (schema.type === 'array' && name === 'features') {
+    return { kind: 'features' };
+  }
+  if (schema.type === 'string') {
+    return SKETCH_FIELDS.includes(name) ? { kind: 'sketch' } : { kind: 'text' };
+  }
+  return null;
+}
