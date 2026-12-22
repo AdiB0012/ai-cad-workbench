@@ -211,8 +211,10 @@ pub struct PrintDefaults {
     /// share them, whatever they are made of.
     pub nozzle_mm: f64,
     pub layer_height_mm: f64,
-    /// The width of an extruded line, which decides how wide a wall's
-    /// perimeter is.
+    /// Bambu Studio's `line_width`: the default width of an extruded
+    /// line, and that of the outer wall. The preset may set other lines
+    /// wider, such as inner walls and sparse infill at 0.45 mm for a
+    /// 0.4 mm nozzle.
     pub line_width_mm: f64,
     /// The perimeters of each wall.
     pub wall_loops: u32,
@@ -569,7 +571,7 @@ impl PrinterProfile {
         }
         for d in &self.print_defaults {
             all.push((
-                format!("the print defaults for the {} mm nozzle", d.nozzle_mm),
+                format!("print_defaults for the {} mm nozzle", d.nozzle_mm),
                 &d.cite,
             ));
         }
@@ -726,7 +728,7 @@ mod tests {
         );
         check(
             &|d| d.cite.clear(),
-            "the print defaults for the 0.4 mm nozzle cites no source",
+            "print_defaults for the 0.4 mm nozzle cites no source",
         );
         // Shells may be left out, and the infill may be empty or solid.
         let mut p = p1s();
