@@ -15,6 +15,16 @@ pub enum Error {
     FitTable { table: String, message: String },
     /// A fit-test coupon report cannot give a fit table.
     Calibration { table: String, message: String },
+    /// A table of standard parts does not parse, or holds a value that is
+    /// not allowed.
+    StandardPart { table: String, message: String },
+    /// No standard part of this kind has this size. `known` lists the
+    /// sizes there are.
+    UnknownSize {
+        kind: String,
+        size: String,
+        known: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -27,6 +37,12 @@ impl fmt::Display for Error {
             Self::FitTable { table, message } => write!(f, "fit table {table}: {message}"),
             Self::Calibration { table, message } => {
                 write!(f, "calibration of {table}: {message}")
+            }
+            Self::StandardPart { table, message } => {
+                write!(f, "standard parts {table}: {message}")
+            }
+            Self::UnknownSize { kind, size, known } => {
+                write!(f, "there is no {kind} {size:?}; the sizes are {known}")
             }
         }
     }
