@@ -18,7 +18,10 @@
 //! reads its API key from the OS keychain at the moment of use (F-306).
 //! [`ClaudeCode`] reaches Claude on the user's own plan through the Claude
 //! Code they installed; that program makes its own connection, which the
-//! connection log records before it starts (F-313, AD-22).
+//! connection log records for each reply (F-313, AD-22). It takes the
+//! tools of a request over an MCP server the adapter starts, and waits for
+//! their results between two replies of a turn (AD-23); [`Provider::end_turn`]
+//! ends it.
 //! Each provider also says what its model can do ([`Capabilities`]):
 //! tool calling, image input, structured output, streaming, thinking and
 //! its token limits, as far as the provider can detect them (F-302).
@@ -87,6 +90,12 @@ pub trait Provider: Send + Sync {
     /// order; the pieces together are the reply's text. Dropping the future
     /// cancels the reply.
     fn chat<'a>(&'a self, request: &'a ChatRequest, sink: &'a mut Sink<'_>) -> Chat<'a>;
+
+    /// The turn has ended, or waits for the user: no request brings the
+    /// results of the last reply's calls. A provider that keeps something
+    /// running for them between two replies stops it now (F-309). Most
+    /// keep nothing.
+    fn end_turn(&self) {}
 
     /// What the model can do, as far as the provider can tell (F-302).
     fn capabilities(&self) -> Detect<'_>;
