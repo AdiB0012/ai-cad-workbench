@@ -4260,6 +4260,9 @@
             "enum": [
               "stainless_steel",
               "hardened_steel",
+              "brass",
+              "tungsten_carbide",
+              "unknown",
               null
             ],
             "type": "string"

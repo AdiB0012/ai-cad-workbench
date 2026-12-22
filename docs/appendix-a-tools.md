@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.10, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.11, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,9 +17,9 @@ Dec 22, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.10
+### Changes in version 0.11
 
-Version 0.10 defines `add_standard_part` in full (ACW-50, F-401).
+Version 0.11 defines `add_standard_part` in full (ACW-50, F-401).
 
 | Area | Change |
 | --- | --- |
@@ -27,6 +27,14 @@ Version 0.10 defines `add_standard_part` in full (ACW-50, F-401).
 | 2.11 Standard parts | New: what the tool takes and reports, where its sizes come from, and what a reference part is good for. |
 | 3. Catalogue | `add_standard_part` is full: 29 full definitions. |
 | 4. Open points | Point 5 has an answer for R1: a standard part is a reference inside the part. An agent chose it, and the owner can still change it. |
+
+### Changes in version 0.10
+
+Version 0.10 lets `set_target` name every nozzle an imported printer has (ACW-53, F-500).
+
+| Area | Change |
+| --- | --- |
+| 2.9 Manufacturing targets | `nozzle_material` takes `brass`, `tungsten_carbide` and `unknown`. |
 
 ### Changes in version 0.9
 
@@ -217,7 +225,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 - **A target holds values, not only ids.** `targets.lock` keeps the whole printer profile, the whole material and the fit table (AD-13). They come from the app's library and built-in data, never from the model (AD-04).
 - **A call names only what changes.** The other choices stay as they are. A part without a target of its own starts from the project's default. When the project has no target yet, the call names the printer and the material, and the nozzle and the plate are those the printer ships with.
-- **A choice must fit the printer.** A nozzle or a plate the printer does not take is `INVALID_INPUT` at its field, and the message lists the ones it takes. Moving to a printer that does not take the current nozzle or plate is refused at `printer`, so the call names both. Two nozzles of one diameter need `nozzle_material`, unless the current one or the one the printer ships with settles it.
+- **A choice must fit the printer.** A nozzle or a plate the printer does not take is `INVALID_INPUT` at its field, and the message lists the ones it takes. Moving to a printer that does not take the current nozzle or plate is refused at `printer`, so the call names both. Two nozzles of one diameter need `nozzle_material`, unless the current one or the one the printer ships with settles it. An imported printer's nozzle is `unknown` where its slicer does not say what it is made of (F-500).
 - **`part`** gives that part a target of its own. Without it the project's default changes, for every part that has no target of its own. `follow_default` drops the part's own target.
 - **Values change only when asked.** A target the project has already keeps its values, so using it for one more part changes no other. `refresh` takes them from the library again, such as after a calibration or an edited material, for every part made for this target. It gives a part that follows the default no target of its own.
 - **A new target takes the library's values.** A printer or a material the library lacks comes from the project's own targets, as after a project moved to another machine.

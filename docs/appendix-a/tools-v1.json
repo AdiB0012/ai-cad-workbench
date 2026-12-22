@@ -1164,7 +1164,10 @@
           "nozzle_material": {
             "enum": [
               "stainless_steel",
-              "hardened_steel"
+              "hardened_steel",
+              "brass",
+              "tungsten_carbide",
+              "unknown"
             ],
             "description": "Which nozzle of that diameter, where the printer takes two."
           },
