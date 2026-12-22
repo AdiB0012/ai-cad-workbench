@@ -320,7 +320,11 @@ fn one_conversation_goes_on_with_another_model() {
     assert_eq!(plan["detected"], false);
     assert_eq!(
         plan["values"][0],
-        json!({ "name": "tools", "value": false, "origin": "fixed", "detected": null })
+        json!({ "name": "tools", "value": true, "origin": "assumed", "detected": null })
+    );
+    assert_eq!(
+        plan["values"][2],
+        json!({ "name": "structured_output", "value": false, "origin": "fixed", "detected": null })
     );
     assert_eq!(capabilities("anthropic")["values"][1]["origin"], "assumed");
     assert_eq!(capabilities("openai_compatible"), Value::Null);
@@ -954,8 +958,13 @@ fn checking_again_finds_claude_code_once_it_is_installed() {
 fn turning_local_only_on_stops_claude_code_mid_reply() {
     let dir = tempfile::TempDir::new().unwrap();
     let settings = dir.path().join("config");
+    // Claude Code lists the app's tools when it starts (AD-23).
+    let tools: Vec<String> = acw_agent::offered(acw_agent::Phase::Clarify)
+        .iter()
+        .map(|tool| format!("mcp__acw__{}", tool.name))
+        .collect();
     let frames = [
-        json!({ "type": "system", "subtype": "init", "parent_tool_use_id": null }),
+        json!({ "type": "system", "subtype": "init", "tools": tools, "parent_tool_use_id": null }),
         json!({ "type": "stream_event", "parent_tool_use_id": null, "event": {
             "type": "content_block_delta", "index": 0,
             "delta": { "type": "text_delta", "text": "Hello" } } }),

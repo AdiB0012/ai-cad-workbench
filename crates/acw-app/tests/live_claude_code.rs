@@ -19,7 +19,7 @@
 //!   model.
 
 // Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
