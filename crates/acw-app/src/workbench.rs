@@ -4639,6 +4639,7 @@ mod tests {
         wb.fix_preview(0, AT).unwrap();
         let waiting = wb.chat_send("Hi", AT).err().map(|f| f.code);
         assert_eq!(waiting, Some("fix_waiting"));
+        wb.publish();
         assert_eq!(fixes(&wb).previewing, Some(0));
         wb.fix_back(AT).unwrap();
         wb.chat_send("Hi", AT).unwrap();
