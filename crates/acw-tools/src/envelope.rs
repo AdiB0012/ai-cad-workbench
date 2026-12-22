@@ -63,6 +63,10 @@ pub struct FeatureAt {
     /// feature's: an edit of a sketch makes its names in the features that
     /// use the sketch.
     pub whole_part: bool,
+    /// Only `faces_made` is measured. A standard part is in no body, so the
+    /// part's size says nothing about it, and the part may have no body yet
+    /// (F-401).
+    pub faces_only: bool,
 }
 
 /// What an executor returns when a call works.

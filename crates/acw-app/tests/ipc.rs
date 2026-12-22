@@ -192,6 +192,28 @@ fn a_failed_command_answers_with_a_code_the_ui_can_name() {
     assert!(rx.try_recv().is_err());
 }
 
+/// Guided recovery's commands (F-214): each takes the arguments the window
+/// sends. `tests/recovery.rs` and the workbench's tests run them on fixes.
+#[test]
+fn the_fix_commands_answer_without_a_failure() {
+    let (app, window) = app(Instant::now());
+    let rx = patches(&app);
+    let refused = [
+        ("fix_search", json!({ "part": "box" }), "no_project"),
+        ("fix_preview", json!({ "index": 0 }), "no_fix"),
+        ("fix_accept", json!({ "label": "Remove rounds" }), "no_fix"),
+    ];
+    for (command, args, code) in refused {
+        let err = invoke_with(&window, command, args).unwrap_err();
+        assert_eq!(err["code"], code, "{command}: {err}");
+    }
+    // There is always a way back, also with nothing to leave.
+    for command in ["fix_back", "fix_dismiss"] {
+        assert!(invoke(&window, command).is_ok(), "{command}");
+    }
+    assert!(rx.try_recv().is_err());
+}
+
 #[test]
 fn a_part_s_meshes_are_built_after_the_open_in_a_patch_of_their_own() {
     let (app, window) = app(Instant::now());

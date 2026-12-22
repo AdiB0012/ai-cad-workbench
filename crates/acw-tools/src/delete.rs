@@ -28,6 +28,7 @@
 //! `delete.<part>.<n>`. The part's own manufacturing target leaves
 //! `targets.lock` when nothing else is made for it (F-800).
 
+use acw_core::rebuild::standard_features;
 use acw_core::{ChangeSet, Intent, ProjectState};
 use serde_json::Value;
 
@@ -136,6 +137,7 @@ pub fn delete_feature(
             part: part.to_string(),
             feature: id.to_string(),
             whole_part: true,
+            faces_only: false,
         }),
         ..Outcome::default()
     })
@@ -219,10 +221,17 @@ fn refers_to(value: &Value, alias: &str) -> bool {
     }
 }
 
-/// Every body a feature works on, makes or uses up as a tool.
+/// Every body a feature works on, makes or uses up as a tool. A standard
+/// part works on none (F-401), nor does a pattern or a mirror of nothing
+/// else that names none.
 fn used_bodies(features: &[Value]) -> Vec<String> {
+    let standard = standard_features(features);
     let mut used: Vec<String> = Vec::new();
     for feature in features {
+        let id = feature.get("id").and_then(Value::as_str);
+        if id.is_some_and(|id| standard.contains(id)) && feature.get("body").is_none() {
+            continue;
+        }
         let body = feature.get("body").and_then(Value::as_str).unwrap_or(MAIN);
         let tool = feature.get("tool").and_then(Value::as_str);
         for b in std::iter::once(body).chain(tool) {

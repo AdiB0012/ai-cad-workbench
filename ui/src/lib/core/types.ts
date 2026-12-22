@@ -94,9 +94,12 @@ export interface RecoveryView {
 /** Where a part's meshes stand. */
 export type MeshState = 'ready' | 'building' | 'failed';
 
-/** One body's mesh (docs/architecture.md, "Caches and meshes"). */
+/** One body's mesh, or the mesh of a feature's standard parts (docs/architecture.md, "Caches and meshes"). */
 export interface BodyMesh {
+  /** The body's name, or the id of the feature that places the standard parts. */
   body: string;
+  /** Bought parts that stand in the part for reference and are not made with it (F-401). */
+  standard_part: boolean;
   /** The SHA-256 that names the file; its bytes come from {@link Core.mesh}, never through JSON (AD-05). */
   handle: string;
   triangles: number;
@@ -154,6 +157,8 @@ export interface Slices {
   models: ModelsView;
   /** The change that waits for the user's Accept or Reject, or `null` (F-205). */
   preview: PreviewView | null;
+  /** The last failure and the fixes the core found for it, or `null` (F-214). */
+  fixes: FixesView | null;
   /** Each printer and material's fit table, and the calibration coupon (F-501). */
   fits: FitsView;
   /** What the assistant's replies cost, the budgets and the prices (F-305). */
@@ -162,6 +167,54 @@ export interface Slices {
   materials: MaterialsView;
   /** What the open project and its parts can be made for (F-800). */
   targets: TargetChoices;
+}
+
+/** A feature, by its part and id. */
+export interface FeaturePlace {
+  part: string;
+  feature: string;
+}
+
+/** A size a fix makes smaller: a feature's own, or the parameter it is. */
+export interface FixSize {
+  part?: string;
+  feature?: string;
+  parameter?: string;
+  /** `radius`, `distance`, `distance2` or `thickness`; `value` for a parameter. */
+  field: string;
+  was_mm: number;
+  value_mm: number;
+  /** The expression the number takes the place of, such as `wall / 2`: the size no longer follows it. */
+  expression?: string;
+}
+
+/** What a fix does, as data: the window words it in the user's language (NF-19). */
+export type FixAction =
+  | { kind: 'smaller'; sizes: FixSize[] }
+  | { kind: 'repick'; features: string[]; reference: string; face: string }
+  | { kind: 'all_pieces'; feature: string; reference: string }
+  | { kind: 'order'; feature: string; place: 'before' | 'after'; other: string }
+  | { kind: 'remove'; features: FeaturePlace[] };
+
+/**
+ * A fix the core tried and that rebuilds (F-214). `change` says what becomes
+ * of the refused change: made with a better value or face, made after the
+ * fix, or left out. Without a change there is none.
+ */
+export type Fix = FixAction & { change?: 'corrected' | 'kept' | 'dropped' | null };
+
+/** The fixes slice: what failed, and what the core offers for it (F-214, UC-11). */
+export interface FixesView {
+  /** What failed, and where. */
+  error: ToolError;
+  /** The hand edit that was not made, as the history would have named it; `null` for a part that was broken when its project opened. */
+  change: string | null;
+  /** The fixes found so far, three at most. */
+  fixes: Fix[];
+  /** Whether the core still looks for more. */
+  searching: boolean;
+  /** The fix whose preview the viewport shows, by its place in `fixes`. */
+  previewing: number | null;
 }
 
 /** What a change does to an item (F-205). */
@@ -622,6 +675,10 @@ export interface ChatCall {
   code: string | null;
   /** Why the call failed or did not run. */
   detail: string | null;
+  /** Where a failed call failed, as far as the core knows. */
+  place: { part: string | null; feature: string | null; reference: string | null } | null;
+  /** The fixes the core offered the model for a failed call (F-214). */
+  fixes: Fix[];
 }
 
 /** One message of the conversation. */
@@ -686,7 +743,8 @@ export interface PlanAssertion {
 
 /**
  * How one assertion stood when the core measured it. `pending`: it is
- * measured once the build is done. `unchecked`: this version cannot check it.
+ * measured once the build is done. `unchecked`: not checked, for the
+ * reason `detail` gives, such as a check this version does not have.
  */
 export type CheckStatus = 'passed' | 'failed' | 'pending' | 'unchecked';
 
@@ -905,7 +963,8 @@ export interface ToolError {
   reference?: string;
   /** For `INVALID_INPUT`: the input field at fault. */
   field?: string;
-  fixes: { label: string; input?: unknown }[];
+  /** For a failed call of an AI turn: the fixes the model was offered (F-214). */
+  fixes: Fix[];
 }
 
 /** What a hand edit or its preview answers (Appendix A, 2.2). */
@@ -995,6 +1054,16 @@ export interface Commands {
   chat_accept: { args: { label: string }; result: Applied };
   /** Rejects the build's change: nothing of it is kept (F-205). */
   chat_reject: { args: NoArgs; result: Applied };
+  /** Looks for the fixes of a part that does not rebuild; the fixes slice shows them as they are found (F-214). */
+  fix_search: { args: { part: string }; result: Applied };
+  /** Shows the fix at `index` of the fixes slice as a preview, in place of the one shown before (F-214, F-205). */
+  fix_preview: { args: { index: number }; result: Applied };
+  /** Drops the previewed fix; the fixes stay on offer (F-214). */
+  fix_back: { args: NoArgs; result: Applied };
+  /** Accepts the previewed fix: it commits as one undo step named `label` (F-214). */
+  fix_accept: { args: { label: string }; result: Applied };
+  /** Keeps the last good state and clears the fixes slice (F-214). */
+  fix_dismiss: { args: NoArgs; result: Applied };
   /** Stops the turn under way, also a tool call it runs or a click it waits for; what it said stays (F-309, F-209). */
   chat_stop: { args: NoArgs; result: Applied };
   /** The user's click on the call that waits: `allow` runs it, otherwise the model hears that the user declined (F-209, NF-12). */
@@ -1056,6 +1125,11 @@ export type ChangeCommand =
   | 'chat_approve'
   | 'chat_accept'
   | 'chat_reject'
+  | 'fix_search'
+  | 'fix_preview'
+  | 'fix_back'
+  | 'fix_accept'
+  | 'fix_dismiss'
   | 'chat_stop'
   | 'chat_confirm'
   | 'limits_set'

@@ -51,7 +51,7 @@ impl Tool for AddMirror {
         ],
     };
     type Input = AddMirrorInput;
-    type Measure = FeatureMeasure;
+    type Measure = EditMeasure;
 
     fn example() -> Example {
         Example {
