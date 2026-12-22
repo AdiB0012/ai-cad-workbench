@@ -1,0 +1,154 @@
+// The issues panel's words for the core's checks slice (F-504, F-802). The
+// core checks and decides pass, warn or fail; this file only words a
+// result and finds the faces a finding names in the meshes slice. Face
+// names come from the model and show as text (F-810).
+import type { BodyMesh, CheckName, CheckResult, PrintCheckStatus, Failure, PartMesh, SelectTarget } from './core';
+import { locale, t, type MessageKey } from './i18n/index.svelte';
+
+const NAMES: Record<CheckName, MessageKey> = {
+  overhang: 'checks.name.overhang',
+  min_wall: 'checks.name.minWall',
+  smallest_feature: 'checks.name.smallestFeature',
+  build_volume: 'checks.name.buildVolume',
+};
+
+const STATUS: Record<PrintCheckStatus, MessageKey> = {
+  pass: 'checks.status.pass',
+  warn: 'checks.status.warn',
+  fail: 'checks.status.fail',
+};
+
+const ERRORS: Record<string, MessageKey> = {
+  no_target: 'checks.error.noTarget',
+  target_unusable: 'checks.error.targetUnusable',
+  not_built: 'checks.error.notBuilt',
+  check_failed: 'checks.error.checkFailed',
+  worker_failed: 'checks.error.workerFailed',
+};
+
+/** A number as the panel shows it: at most one decimal, in the UI's language. */
+function num(value: number): string {
+  return new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 }).format(value);
+}
+
+/** A length in mm, to 0.01 mm (NF-21). */
+function mm(value: number): string {
+  return new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+}
+
+export function checkName(check: CheckName): string {
+  return t(NAMES[check]);
+}
+
+export function statusName(status: PrintCheckStatus): string {
+  return t(STATUS[status]);
+}
+
+/** The result's short label, such as "Overhang 62°" for one past its limit. */
+export function resultLabel(result: CheckResult): string {
+  if (result.check === 'overhang' && result.status !== 'pass' && result.angle_deg !== undefined) {
+    return t('checks.label.overhangAt', { deg: num(result.angle_deg) });
+  }
+  return checkName(result.check);
+}
+
+/** What the result measured, against which limit. */
+export function resultDetail(result: CheckResult): string {
+  if (result.check === 'overhang' && result.limit_deg !== undefined) {
+    const limit = num(result.limit_deg);
+    if (result.status === 'pass') {
+      return result.angle_deg !== undefined && result.angle_deg > 0
+        ? t('checks.detail.overhangPass', { deg: num(result.angle_deg), limit })
+        : t('checks.detail.overhangNone', { limit });
+    }
+    const faces = result.faces ?? [];
+    if (faces.length === 0) return t('checks.detail.overhangUnnamed', { limit });
+    const key = faces.length === 1 ? 'checks.detail.overhangFace' : 'checks.detail.overhangFaces';
+    return t(key, { faces: faces.join(', '), limit });
+  }
+  if (result.excess_mm?.some((e) => e > 0)) {
+    return t('checks.detail.excess', { x: mm(result.excess_mm[0] ?? 0), y: mm(result.excess_mm[1] ?? 0), z: mm(result.excess_mm[2] ?? 0) });
+  }
+  if (result.value_mm !== undefined && result.limit_mm !== undefined) {
+    return t('checks.detail.length', { value: mm(result.value_mm), limit: mm(result.limit_mm) });
+  }
+  return '';
+}
+
+/** Why a part's checks are missing, in the UI's language, with the core's own words where they help. */
+export function checksError(error: Failure): string {
+  const key = ERRORS[error.code];
+  return key ? t(key, { detail: error.detail }) : error.detail;
+}
+
+type FaceAt = { handle: string; face: number };
+
+/**
+ * Where the faces `names` of `part` are in the meshes slice: every face
+ * of a body that carries one of them, each face once, so the viewport
+ * frames all of a name's faces. A name no drawn face carries is left out.
+ */
+export function facesNamed(meshes: PartMesh[], part: string, names: readonly string[]): FaceAt[] {
+  const bodies = meshes.find((m) => m.part === part)?.bodies ?? [];
+  const found: FaceAt[] = [];
+  for (const name of names) {
+    for (const body of bodies) {
+      body.faces.forEach((carried, face) => {
+        if (carried.includes(name) && !found.some((f) => f.handle === body.handle && f.face === face)) {
+          found.push({ handle: body.handle, face });
+        }
+      });
+    }
+  }
+  return found;
+}
+
+/**
+ * The name a click on face `face` of `body` selects, as the core picks it
+ * (F-110): the one fewest faces of the part carry, the first in name order
+ * among equals. `null` when the face has no name.
+ */
+function clickedName(bodies: BodyMesh[], body: BodyMesh, face: number): string | null {
+  const counts = new Map<string, number>();
+  for (const b of bodies) {
+    for (const carried of b.faces) {
+      for (const name of new Set(carried)) counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  }
+  const own = [...(body.faces[face] ?? [])].sort(
+    (a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0) || (a < b ? -1 : a > b ? 1 : 0),
+  );
+  return own[0] ?? null;
+}
+
+/**
+ * The clicks that select the faces `names` of `part`: the first alone, the
+ * others added. Each name is selected through a face whose click selects
+ * that very name, which takes in all its faces. A name no click selects
+ * is selected through each face that carries it. No name is clicked twice,
+ * since a second click on a selected name takes it out again.
+ */
+export function selectionOf(meshes: PartMesh[], part: string, names: readonly string[]): { target: SelectTarget; add: boolean }[] {
+  const bodies = meshes.find((m) => m.part === part)?.bodies ?? [];
+  const clicks: FaceAt[] = [];
+  const clicked = new Set<string>();
+  const click = (body: BodyMesh, face: number) => {
+    const name = clickedName(bodies, body, face);
+    if (name !== null && !clicked.has(name)) {
+      clicked.add(name);
+      clicks.push({ handle: body.handle, face });
+    }
+  };
+  for (const name of names) {
+    const carriers = bodies.flatMap((body) =>
+      body.faces.flatMap((carried, face) => (carried.includes(name) ? [{ body, face }] : [])),
+    );
+    const exact = carriers.find(({ body, face }) => clickedName(bodies, body, face) === name);
+    if (exact) {
+      click(exact.body, exact.face);
+    } else {
+      for (const { body, face } of carriers) click(body, face);
+    }
+  }
+  return clicks.map((face, i) => ({ target: { face }, add: i > 0 }));
+}

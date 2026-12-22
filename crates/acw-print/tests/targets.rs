@@ -433,3 +433,26 @@ fn a_target_with_a_version_1_profile_still_reads() {
     old["printer"]["id"] = "other".into();
     assert!(Target::read("t", &old).is_err());
 }
+
+/// AD-13: a target holds the print settings of its own nozzle, and one
+/// pinned before profiles had them still reads, without them, until
+/// `set_target` takes the library's values again.
+#[test]
+fn a_target_has_the_print_defaults_of_its_nozzle() {
+    let target = catalog().resolve(&petg()).unwrap();
+    assert_eq!(target.print_defaults().unwrap().line_width_mm, 0.42);
+    let mut fine = catalog().resolve(&petg()).unwrap();
+    fine.nozzle.diameter_mm = 0.2;
+    assert_eq!(fine.print_defaults().unwrap().wall_loops, 4);
+
+    let mut old = serde_json::to_value(&target).unwrap();
+    let printer = old["printer"].as_object_mut().unwrap();
+    printer.remove("print_defaults").unwrap();
+    let sources = printer["sources"].as_object_mut().unwrap();
+    sources.retain(|key, _| {
+        !key.starts_with("bambu-studio-machine-") && !key.starts_with("bambu-studio-process-")
+    });
+    let read = Target::read("t", &old).unwrap();
+    assert!(read.printer.print_defaults.is_empty());
+    assert_eq!(read.print_defaults(), None);
+}
