@@ -48,7 +48,8 @@ import type {
   ToolError,
   Verdict,
 } from './types';
-import { mockHandle, mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
+import { mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
+import { MOCK_MODELED, mockLifecycle, mockPartVersion, mockPrint, noLifecycleFacts, openingPrints, prepare } from './mock-lifecycle';
 import MENU_TOOLS from './mock-tools.json';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 import { mockCalibrate, mockFits } from './mock-fits';
@@ -89,6 +90,10 @@ export interface MockProject {
   before?: Record<string, ParameterView>;
   /** Set when a crash left edits that wait for the user (F-115). */
   recovery?: Pick<RecoveryView, 'edits' | 'damaged' | 'can_discard'>;
+  /** The parts with a print of the version they open with (F-903). */
+  printed?: string[];
+  /** What each part's checks find as the project opens (F-504). */
+  checks?: Record<string, CheckResult[]>;
 }
 
 /** The model as the mocked core keeps it: what an edit changes and undo puts back. */
@@ -216,15 +221,6 @@ const RECORDED_AT = '2026-12-22T10:00:00Z';
 /** The longest note `record_print` takes (Appendix A, 2.15). */
 const NOTE_MAX = 300;
 
-/**
- * A part's version as the mocked core shows it: 8 hex digits over its
- * features and the parameters. The core hashes the part's resolved
- * request, so there a parameter the part does not use leaves it alone (AD-14).
- */
-export function mockPartVersion(part: PartView, parameters: ParameterView[]): string {
-  return mockHandle(JSON.stringify([part.features, parameters.map((p) => [p.name, p.value])])).slice(0, 8);
-}
-
 /** `parts` with each print marked outdated where its part's version is another one now (AD-14). */
 function withOutdated(parts: PartView[], parameters: ParameterView[]): PartView[] {
   return parts.map((part) => {
@@ -260,17 +256,8 @@ function recordPrint(args: Record<string, unknown>, model: Model): Proposed {
     return refusal(tool, 'INVALID_INPUT', why, { part: id, field: 'part' });
   }
   const record = Math.max(0, ...model.parts.flatMap((p) => p.prints.map((r) => r.id))) + 1;
-  const version = mockPartVersion(part, model.parameters);
-  const print: PrintView = {
-    id: record,
-    version,
-    at: RECORDED_AT,
-    result,
-    note,
-    target: made.name,
-    printed_with: structuredClone(made.target),
-    outdated: false,
-  };
+  const print: PrintView = { ...mockPrint(part, made, model.parameters, record, RECORDED_AT), result, note };
+  const version = print.version;
   const changed = { ...part, prints: [print, ...part.prints] };
   return {
     model: { ...model, parts: model.parts.map((p) => (p.id === id ? changed : p)) },
@@ -627,6 +614,7 @@ export function mockProjects(): Record<string, MockProject> {
       {
         id: 'motor_mount',
         made_for,
+        lifecycle: MOCK_MODELED,
         aliases: { top: 'base.end' },
         prints: [],
         features: [
@@ -663,6 +651,7 @@ export function mockProjects(): Record<string, MockProject> {
       {
         id: 'spur_gear',
         made_for,
+        lifecycle: MOCK_MODELED,
         aliases: {},
         prints: [],
         features: [
@@ -715,6 +704,7 @@ export function mockProjects(): Record<string, MockProject> {
       {
         id: 'axle_plate',
         made_for,
+        lifecycle: MOCK_MODELED,
         aliases: {},
         prints: [],
         features: [
@@ -778,6 +768,63 @@ export function mockProjects(): Record<string, MockProject> {
       name: 'no-target',
       made_for: null,
       parts: gearbox.parts.map((part) => ({ ...part, made_for: null })),
+    },
+    // Parts at several steps of their lifecycle (F-900): one with a check
+    // finding, one printed, one with no body yet.
+    '/projects/workshop': {
+      ...gearbox,
+      name: 'workshop',
+      history: { undo: [], redo: [] },
+      parts: [
+        ...gearbox.parts,
+        {
+          id: 'cover',
+          made_for,
+          lifecycle: MOCK_MODELED,
+          aliases: {},
+          prints: [],
+          features: [
+            feature('cover_outline', 'sketch', {
+              on: { plane: 'XY' },
+              entities: [{ id: 'r', rect: { centre_mm: [0, 0], w_mm: 50, h_mm: 30 } }],
+            }, 'Outline of the gear cover, still to be extruded', 'user'),
+          ],
+        },
+      ],
+      printed: ['spur_gear'],
+      checks: {
+        motor_mount: [
+          { check: 'overhang', status: 'warn', angle_deg: 90, limit_deg: 45, faces: ['base.side[front]'] },
+        ],
+      },
+    },
+    // A part that does not rebuild, as a project can open from disk (F-900).
+    '/projects/stuck': {
+      ...gearbox,
+      name: 'stuck',
+      history: { undo: [], redo: [] },
+      parts: [
+        ...gearbox.parts,
+        {
+          id: 'clip',
+          made_for,
+          lifecycle: MOCK_MODELED,
+          aliases: {},
+          prints: [],
+          features: [
+            feature('clip_outline', 'sketch', {
+              on: { plane: 'XY' },
+              entities: [{ id: 'r', rect: { centre_mm: [0, 0], w_mm: 12, h_mm: 6 } }],
+            }, 'Outline of the cable clip', 'user'),
+            feature(
+              'clip_body',
+              'extrude',
+              { profile: 'clip_outline', distance_mm: { expr: 'wall_t' }, operation: 'new' },
+              'As thick as the walls, whose parameter does not evaluate',
+            ),
+          ],
+        },
+      ],
     },
     '/projects/cut-off': {
       ...gearbox,
@@ -992,6 +1039,8 @@ export function createMockCore(
   let modelRevision = 0;
   // Each open of a project starts from its files.
   let open: MockProject | null = null;
+  /** The open project's checks and prints, as the lifecycle reads them (F-900). */
+  let lifecycleFacts = noLifecycleFacts();
   /**
    * The model before each undo step and after each redo step, beside
    * `history`. A step from the project's files has none: undo and redo swap
@@ -1444,6 +1493,17 @@ export function createMockCore(
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
     // F-504: the core checks each part after its rebuild; here at once.
     state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found);
+    // F-900: each part's lifecycle, derived again for every patch, never kept.
+    state.parts = state.parts.map((part) => ({
+      ...part,
+      lifecycle: mockLifecycle(
+        part,
+        state.meshes.find((m) => m.part === part.id),
+        state.checks.find((c) => c.part === part.id),
+        state.parameters,
+        lifecycleFacts,
+      ),
+    }));
     // The fixes are for the model they were found on (F-214).
     if (failed && failed.revision !== modelRevision) dropFixes();
     state.fixes = failed && {
@@ -1522,6 +1582,12 @@ export function createMockCore(
   }
 
   function showOpen(project: MockProject, at: string, saved: boolean): void {
+    lifecycleFacts = noLifecycleFacts();
+    // A project's check results are its own, as the core keeps them by version.
+    found.clear();
+    for (const [part, results] of Object.entries(project.checks ?? {})) {
+      found.set(part, { results: structuredClone(results), not_checked: [] });
+    }
     steps = { undo: project.history.undo.map(() => null), redo: project.history.redo.map(() => null) };
     state = {
       project: {
@@ -1532,7 +1598,7 @@ export function createMockCore(
         save_error: null,
         made_for: structuredClone(project.made_for),
       },
-      parts: structuredClone(project.parts),
+      parts: openingPrints(structuredClone(project.parts), project.parameters, project.printed, RECORDED_AT),
       parameters: structuredClone(project.parameters),
       history: structuredClone(project.history),
       recovery: null,
@@ -2255,6 +2321,9 @@ export function createMockCore(
         settings: MOCK_SLICER_SETTINGS,
       };
       const warnings = misfitReason ? [{ code: 'DOES_NOT_FIT', part, message: misfitReason }] : [];
+      // F-900: the file holds the part's version, so it can be Print-ready.
+      prepare(lifecycleFacts, state.parts.find((p) => p.id === part) as PartView, state.parameters);
+      publish();
       return Promise.resolve({ ok: true, measure, warnings, affected: [part], error: null });
     },
     edit_preview: ({ tool, input, based_on }) => {

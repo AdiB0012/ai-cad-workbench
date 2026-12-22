@@ -16,6 +16,7 @@ mod error;
 pub mod fixes;
 pub mod geometry;
 pub mod keys;
+pub mod lifecycle;
 pub mod materials;
 pub mod mesh;
 pub mod models;

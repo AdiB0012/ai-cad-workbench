@@ -1,8 +1,8 @@
 <script lang="ts">
   // The project panel: parts with their features, the picked feature's
   // properties, and the parameters (spec section 7). It shows the core's
-  // slices as they are; each part's lifecycle status joins once the core
-  // derives it (AD-14). Each feature shows why it exists, cut to one line,
+  // slices as they are. Each part shows its lifecycle status, which the
+  // core derives (F-900, AD-14). Each feature shows why it exists, cut to one line,
   // and a screen reader reads that as the option's description (F-207).
   // Click a feature to pick it, double-click to edit it; the arrow keys move
   // the pick within a part. Each part says what it is made for (F-800). A
@@ -13,6 +13,7 @@
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
+  import { lifecycleLabel, lifecycleTitle } from '../lib/lifecycle';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import ActionButton from './ActionButton.svelte';
   import ExportMenu from './ExportMenu.svelte';
@@ -127,7 +128,12 @@
                 <!-- svelte-ignore a11y_no_static_element_interactions -->
                 <span class="part" oncontextmenu={(event) => onpartmenu(event, part.id)}><ActionButton id={`selection.part.${part.id}`} variant="text">{part.id}</ActionButton></span>
                 {#if part.made_for?.own}<span class="own">{t('target.own')}</span>{/if}
-                <ExportMenu part={part.id} />
+                <!-- The status goes with the export button, so a narrow panel keeps them side by side. -->
+                <ExportMenu part={part.id}>
+                  {#snippet lead()}
+                    <span class="status" data-status={part.lifecycle.status} title={lifecycleTitle(part.lifecycle, t)}>{lifecycleLabel(part.lifecycle, t)}</span>
+                  {/snippet}
+                </ExportMenu>
               </div>
               <TargetLine part={part.id} made={part.made_for} place="tree" />
               {#if part.features.length > 0}
@@ -230,12 +236,17 @@
     color: var(--accent);
   }
   .own {
-    margin-right: auto;
     padding: 0 5px;
     border: 1px solid var(--border);
     border-radius: 5px;
     font-size: 11px;
     color: var(--muted);
+  }
+  /* As the mockups show it: muted text at the row's end (F-900). */
+  .status {
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
   }
   .features {
     margin: 2px 0 0 6px;
