@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.19: full definitions of the 33 most-used R1 tools, and of record_print, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.20: full definitions of the 33 most-used R1 tools, and of record_print and apply_calibration, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -1252,6 +1252,149 @@
             "part": "motor_mount"
           }
         ]
+      }
+    },
+    {
+      "name": "apply_calibration",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "confirm",
+      "executor": [
+        "core",
+        "rules"
+      ],
+      "summary": "Move the project to the user's newer calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes.",
+      "requirements": [
+        "F-501",
+        "AD-13"
+      ],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The target to move, by its name in targets.lock. Leave it out to move every target the project uses that the library holds a newer calibration for."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "targets",
+          "parts",
+          "sizes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "targets": {
+            "type": "array",
+            "description": "Each target that moved, in the order of targets.lock.",
+            "items": {
+              "type": "object",
+              "required": [
+                "target",
+                "made_for",
+                "was",
+                "fit_source"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "target": {
+                  "type": "string",
+                  "description": "The target's name in targets.lock."
+                },
+                "made_for": {
+                  "type": "string",
+                  "description": "The printer, nozzle, material and plate, as a line of text."
+                },
+                "was": {
+                  "type": "string",
+                  "description": "Where the fit table came from before, such as default:bambu-lab-p1s/pla."
+                },
+                "fit_source": {
+                  "type": "string",
+                  "description": "Where it comes from now (F-501)."
+                }
+              }
+            }
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The parts whose numbers changed, in the model's order: they rebuild with the new numbers."
+          },
+          "sizes": {
+            "type": "array",
+            "description": "Each number that changed.",
+            "items": {
+              "type": "object",
+              "required": [
+                "part",
+                "feature",
+                "size",
+                "was_mm",
+                "now_mm"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "part": {
+                  "type": "string"
+                },
+                "feature": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "string",
+                  "description": "The number's name in the rebuild, such as diameter_mm."
+                },
+                "was_mm": {
+                  "type": "number"
+                },
+                "now_mm": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {},
+        "measure": {
+          "parts": [
+            "motor_mount"
+          ],
+          "sizes": [
+            {
+              "feature": "inserts",
+              "now_mm": 4.217,
+              "part": "motor_mount",
+              "size": "diameter_mm",
+              "was_mm": 4.404
+            }
+          ],
+          "targets": [
+            {
+              "fit_source": "calibrated:bambu-lab-p1s/pla",
+              "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
+              "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla",
+              "was": "default:bambu-lab-p1s/pla"
+            }
+          ]
+        }
       }
     },
     {
@@ -5275,21 +5418,6 @@
         "F-904"
       ],
       "summary": "The user reports for each hole, seat or joint: fits, too tight or too loose."
-    },
-    {
-      "name": "apply_calibration",
-      "version": 1,
-      "group": "manufacturing",
-      "effect": "propose",
-      "risk": "confirm",
-      "executor": [
-        "rules"
-      ],
-      "requirements": [
-        "F-501",
-        "AD-13"
-      ],
-      "summary": "Move the project to a newer fit table; lists the parts it changes."
     },
     {
       "name": "open_in_slicer",

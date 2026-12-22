@@ -6,6 +6,7 @@
 //! entries.
 
 pub mod add_alignment_pin;
+pub mod apply_calibration;
 pub mod add_boolean;
 pub mod add_chamfer;
 pub mod add_dovetail;
@@ -120,6 +121,7 @@ catalogue! {
     SubmitPlan => submit_plan::SubmitPlan,
     CreatePart => create_part::CreatePart,
     SetTarget => set_target::SetTarget,
+    ApplyCalibration => apply_calibration::ApplyCalibration,
     DeletePart => delete_part::DeletePart,
     RecordPrint => record_print::RecordPrint,
     // Modeling

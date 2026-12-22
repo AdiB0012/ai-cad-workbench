@@ -102,7 +102,7 @@ REFERENCE_DEFS = {"face_ref", "face_name", "edge_pair", "named_edge_ref"}
 LATER_REFERENCES = {"submit_plan"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 34
+FULL_COUNT = 35
 
 
 def load() -> dict[str, Any]:

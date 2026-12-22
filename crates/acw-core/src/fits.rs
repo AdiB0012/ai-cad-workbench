@@ -99,8 +99,8 @@ fn read_table(target: &Value) -> Result<FitTable, String> {
 }
 
 /// A hole by kind, a pin's hole or a dovetail's slot whose numbers came
-/// from a fit table: what a flag on default fits (F-501), a re-check after a target change (F-805) and a fit
-/// correction (F-904) read.
+/// from a fit table: what a flag on default fits (F-501), a re-check after
+/// a target change (F-805) and a fit correction (F-904) read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FitUse {
     /// The feature's id: a hole by kind, or a joint's hole or slot.
@@ -136,4 +136,124 @@ impl FitSize {
             Self::Dovetail(size) => &size.uses,
         }
     }
+
+    /// The numbers, in mm, each under the name the rebuild request gives
+    /// it, such as `diameter_mm`. A number the feature does not have, such
+    /// as a through hole's depth, is left out.
+    pub fn numbers(&self) -> Vec<(&'static str, f64)> {
+        let mut numbers = Vec::new();
+        let mut put = |name: &'static str, mm: Option<f64>| {
+            if let Some(mm) = mm {
+                numbers.push((name, mm));
+            }
+        };
+        match self {
+            Self::Hole(size) => {
+                put("diameter_mm", Some(size.diameter_mm));
+                put("depth_mm", size.depth_mm);
+                put("nut_flats_mm", size.nut.map(|n| n.flats_mm));
+                put("nut_depth_mm", size.nut.map(|n| n.depth_mm));
+                put("opening_d_mm", size.opening_d_mm);
+            }
+            Self::Pin(size) => {
+                put("diameter_mm", Some(size.diameter_mm));
+                put("length_mm", Some(size.length_mm));
+                put("chamfer_mm", size.chamfer_mm);
+            }
+            Self::Dovetail(size) => {
+                put("neck_mm", Some(size.neck_mm));
+                put("wide_mm", Some(size.wide_mm));
+                put("depth_mm", Some(size.depth_mm));
+                put("extend_mm", Some(size.extend_mm));
+            }
+        }
+        numbers
+    }
+}
+
+/// Each part's features whose numbers came from a fit table, in the
+/// model's order and the order of each part's features. A part with none
+/// is left out, and so is a part whose graph the core refuses: its rebuild
+/// says why, and it has no numbers to flag.
+pub fn uses(state: &ProjectState) -> Vec<(String, Vec<FitUse>)> {
+    let values = state.params().evaluate();
+    state
+        .part_ids()
+        .filter_map(|id| {
+            let built = crate::rebuild::part_build(state, id, &values).ok()??;
+            (!built.fits.is_empty()).then(|| (id.to_string(), built.fits))
+        })
+        .collect()
+}
+
+/// A feature whose fit-table numbers a change alters: what moving to a
+/// calibrated table lists (F-501), and what a new target (F-805) or a
+/// corrected table (F-904) changes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FitChange {
+    pub part: String,
+    /// The feature as it took its numbers before the change, and after.
+    pub was: FitUse,
+    pub now: FitUse,
+}
+
+/// One number of a feature, before and after a change, in mm.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SizeChange {
+    /// The name the rebuild request gives it, such as `diameter_mm`.
+    pub size: &'static str,
+    pub was_mm: f64,
+    pub now_mm: f64,
+}
+
+impl FitChange {
+    /// The numbers that differ, in the order [`FitSize::numbers`] gives
+    /// them. A number only one side has, as when a feature's kind changed
+    /// too, counts as changed from or to nothing, which is left out here.
+    pub fn sizes(&self) -> Vec<SizeChange> {
+        let was = self.was.size.numbers();
+        self.now
+            .size
+            .numbers()
+            .into_iter()
+            .filter_map(|(size, now_mm)| {
+                let (_, was_mm) = was.iter().find(|(name, _)| *name == size)?;
+                (*was_mm != now_mm).then_some(SizeChange {
+                    size,
+                    was_mm: *was_mm,
+                    now_mm,
+                })
+            })
+            .collect()
+    }
+}
+
+/// What turning `before` into `after` does to the numbers features take
+/// from fit tables: each feature both states build from a fit table whose
+/// numbers differ, in the order of `after`'s parts and features. Only the
+/// core's rules run, no worker, so it can list a change before the user
+/// takes it. A feature with the same numbers from another table, such as a
+/// clearance hole when only the press fit changed, is not listed.
+pub fn changes(before: &ProjectState, after: &ProjectState) -> Vec<FitChange> {
+    let was = uses(before);
+    uses(after)
+        .into_iter()
+        .flat_map(|(part, now)| {
+            let old = was
+                .iter()
+                .find(|(id, _)| *id == part)
+                .map(|(_, uses)| uses.as_slice())
+                .unwrap_or_default();
+            now.into_iter()
+                .filter_map(|now| {
+                    let was = old.iter().find(|w| w.feature == now.feature)?;
+                    (was.size != now.size).then(|| FitChange {
+                        part: part.clone(),
+                        was: was.clone(),
+                        now,
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
 }

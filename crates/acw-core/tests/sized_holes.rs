@@ -412,3 +412,79 @@ fn face_names_follow_the_kind() {
         }
     }
 }
+
+/// The calibrated table the tests move to: the default with a hole shrink
+/// of 0.1 mm per side.
+fn calibrated(shrink_mm: f64) -> FitTable {
+    let mut table = pla_default();
+    table.calibration = Calibration::Calibrated;
+    table.hole_shrink_mm = shrink_mm;
+    table
+}
+
+/// F-501: the features a part takes from its fit table, which a flag on
+/// default fits reads; a part with none is not listed.
+#[test]
+fn uses_lists_each_part_with_numbers_from_its_fit_table() {
+    let with = state(graph(json!({})), Some(target(&pla_default())));
+    let listed = acw_core::fits::uses(&with);
+    assert_eq!(listed.len(), 1);
+    let (part, fits) = &listed[0];
+    assert_eq!(part, "plate");
+    assert_eq!(fits.len(), 1);
+    assert_eq!(fits[0].feature, "h");
+    assert_eq!(fits[0].target, TARGET);
+    assert!(!fits[0].calibrated);
+    assert_eq!(fits[0].fit_source, "default:bambu-lab-p1s/pla");
+    assert_eq!(
+        fits[0].size.numbers(),
+        [("diameter_mm", 4.404), ("depth_mm", 6.7)]
+    );
+
+    // A plain hole takes no number from the table.
+    let plain = state(
+        graph(json!({ "kind": "plain", "size": null, "diameter": "3 mm" })),
+        Some(target(&pla_default())),
+    );
+    assert!(acw_core::fits::uses(&plain).is_empty());
+    // Nor does a part whose hole by kind the core refuses for want of a
+    // target: its rebuild says why.
+    assert!(acw_core::fits::uses(&state(graph(json!({})), None)).is_empty());
+}
+
+/// F-501, F-805, F-904: what moving to another table changes, before the
+/// worker rebuilds anything.
+#[test]
+fn changes_lists_each_number_a_new_table_changes() {
+    let before = state(graph(json!({})), Some(target(&pla_default())));
+    let mut after = before.clone();
+    after
+        .apply(&ChangeSet::default().set_target(TARGET, target(&calibrated(0.1))))
+        .unwrap();
+    let changes = acw_core::fits::changes(&before, &after);
+    assert_eq!(changes.len(), 1);
+    let change = &changes[0];
+    assert_eq!((change.part.as_str(), change.now.feature.as_str()), ("plate", "h"));
+    assert!(!change.was.calibrated && change.now.calibrated);
+    assert_eq!(change.now.fit_source, "calibrated:bambu-lab-p1s/pla");
+    // The insert's hole follows the hole shrink at 4 mm; its depth is the
+    // maker's.
+    let sizes = change.sizes();
+    assert_eq!(sizes.len(), 1, "{sizes:?}");
+    assert_eq!(
+        (sizes[0].size, sizes[0].was_mm, sizes[0].now_mm),
+        ("diameter_mm", 4.404, 4.217)
+    );
+
+    // A table that changes only what the hole does not use changes nothing
+    // listed: the insert takes the hole shrink alone.
+    let mut press = pla_default();
+    press.calibration = Calibration::Calibrated;
+    press.press_mm += 0.01;
+    let mut other = before.clone();
+    other
+        .apply(&ChangeSet::default().set_target(TARGET, target(&press)))
+        .unwrap();
+    assert!(acw_core::fits::changes(&before, &other).is_empty());
+    assert!(acw_core::fits::changes(&before, &before).is_empty());
+}

@@ -14,6 +14,7 @@
 
 pub mod add;
 pub mod alias;
+pub mod calibration;
 pub mod catalogue;
 pub mod command;
 pub mod core_executor;

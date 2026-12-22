@@ -45,6 +45,7 @@ import type {
   Slices,
   Snapshot,
   TargetChoices,
+  TargetView,
   ToolError,
   Verdict,
 } from './types';
@@ -60,6 +61,7 @@ import { MockPrinters } from './mock-printers';
 import { mockPreview } from './mock-preview';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
 import { mockChecks, type Found } from './mock-checks';
+import { mockApplyCalibration, mockFitFlag, type DefaultOf, type Library, type Pins } from './mock-calibration';
 import {
   CAPABILITY_NAMES,
   fixedFor,
@@ -102,6 +104,8 @@ interface Model {
   parameters: ParameterView[];
   /** The project's default target. */
   made_for: MadeFor | null;
+  /** The calibrated fit table each target pins, as targets.lock holds it (AD-13). */
+  pins?: Pins;
 }
 
 /** What a hand edit makes of `model`: the new model, or none when the tool refuses. */
@@ -126,16 +130,35 @@ function refusal(
 const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve'];
 
 /** The tools the mocked core runs for a hand edit. */
-const EDITS = ['set_parameter', 'set_feature', 'set_target', 'set_alias', 'delete_feature', 'delete_part', 'record_print', ...ADDS];
+const EDITS = [
+  'set_parameter',
+  'set_feature',
+  'set_target',
+  'apply_calibration',
+  'set_alias',
+  'delete_feature',
+  'delete_part',
+  'record_print',
+  ...ADDS,
+];
+
+/** What a hand edit reads beside the model: the picker's choices, and the library's fit tables (F-501, F-800). */
+interface EditContext {
+  targets: TargetChoices;
+  library: Library;
+  defaultOf: DefaultOf;
+}
 
 /** Runs a tool of `EDITS` on `model` the way the core answers it (Appendix A, 2.1, 2.2 and 2.9). */
-function proposeEdit(tool: string, input: unknown, model: Model, targets: TargetChoices): Proposed {
+function proposeEdit(tool: string, input: unknown, model: Model, context: EditContext): Proposed {
   const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
   switch (tool) {
     case 'set_parameter':
       return setParameter(args, model);
     case 'set_target':
-      return setTarget(args, model, targets);
+      return setTarget(args, model, context.targets);
+    case 'apply_calibration':
+      return applyCalibration(args, model, context);
     case 'delete_feature':
       return deleteFeature(args, model);
     case 'delete_part':
@@ -330,6 +353,17 @@ function setTarget(args: Record<string, unknown>, model: Model, targets: TargetC
       affected: [],
       error: null,
     },
+  };
+}
+
+/** `apply_calibration` (F-501): the project moves to the library's newer calibrations. */
+function applyCalibration(args: Record<string, unknown>, model: Model, context: EditContext): Proposed {
+  const moved = mockApplyCalibration(args, model, context.library, context.defaultOf);
+  if ('why' in moved) return refusal('apply_calibration', 'INVALID_INPUT', moved.why, { field: moved.field });
+  const { measure, affected, warnings } = moved;
+  return {
+    model: { ...model, ...moved.model },
+    result: { ok: true, measure: { ...measure }, warnings, affected, error: null },
   };
 }
 
@@ -726,9 +760,56 @@ export function mockProjects(): Record<string, MockProject> {
     history: { undo: [], redo: [] },
     before: {},
   };
+  // A lid whose heat-insert holes take their size from the PETG fit table, and a cover with plain holes (F-501, F-503).
+  const petg = mockDefaultTarget({ id: 'petg', name: 'PETG' });
+  const plate = (id: string, why: string) => [
+    feature('outline', 'sketch', {
+      on: { plane: 'XY' },
+      entities: [{ id: 'r', rect: { centre_mm: [0, 0], w_mm: 60, h_mm: 40 } }],
+    }, `Footprint of the ${id}`, 'user'),
+    feature('plate', 'extrude', { profile: 'outline', distance_mm: 8, operation: 'new' }, why),
+  ];
+  const corners = [
+    { id: 'c1', at_mm: [-24, -14] },
+    { id: 'c2', at_mm: [24, -14] },
+    { id: 'c3', at_mm: [24, 14] },
+    { id: 'c4', at_mm: [-24, 14] },
+  ];
+  const enclosure: MockProject = {
+    name: 'enclosure',
+    made_for: petg,
+    parts: [
+      {
+        id: 'lid',
+        made_for: petg,
+        lifecycle: MOCK_MODELED,
+        aliases: {},
+        prints: [],
+        features: [
+          ...plate('lid', 'Lid thick enough for the inserts'),
+          feature('inserts', 'hole', { face: 'plate.end', kind: 'heat_insert', size: 'M3', at: corners }, 'Inserts for the screws that hold the cover'),
+        ],
+      },
+      {
+        id: 'cover',
+        made_for: petg,
+        lifecycle: MOCK_MODELED,
+        aliases: {},
+        prints: [],
+        features: [
+          ...plate('cover', 'Cover over the board'),
+          feature('screw_holes', 'hole', { face: 'plate.end', kind: 'plain', diameter_mm: 3.4, depth_mm: 'through', at: corners }, 'Holes for the M3 screws'),
+        ],
+      },
+    ],
+    parameters: [],
+    history: { undo: [], redo: [] },
+    before: {},
+  };
   return {
     '/projects/gearbox': gearbox,
     '/projects/axle': axle,
+    '/projects/enclosure': enclosure,
     '/projects/crashed': {
       ...gearbox,
       name: 'crashed',
@@ -1089,6 +1170,15 @@ export function createMockCore(
   const detected = new Map<string, MockDetection | Failure>();
   /** The calibrated fit tables, by `printer material`; they belong to the app (F-501). */
   const calibrated = new Map<string, FitTableView>();
+  /** The calibrated fit table each target of the open project pins (AD-13); undo brings back the pins before. */
+  let pins: Pins = {};
+  /** What a hand edit reads beside the model. */
+  function editContext(): EditContext {
+    const defaults = mockFits(printers.view().printers, new Map()).tables;
+    const defaultOf = (target: TargetView) =>
+      defaults.find((t) => t.printer === target.printer.id && t.material === target.material.id);
+    return { targets: state.targets, library: calibrated, defaultOf };
+  }
   /** What the next coupon save answers. */
   let couponAnswer: SavedCoupon | null | Failure = { bytes: 93482 };
   /** Why the library is closed, which the calibrations share; `null` while it is open. */
@@ -1367,7 +1457,7 @@ export function createMockCore(
     if (plan && staged && ended === 'done') {
       for (const call of calls) {
         if (call.state !== 'ok' || !EDITS.includes(call.tool)) continue;
-        const { model: changed } = proposeEdit(call.tool, call.input, staged, state.targets);
+        const { model: changed } = proposeEdit(call.tool, call.input, staged, editContext());
         if (changed) staged = changed;
       }
     }
@@ -1492,7 +1582,9 @@ export function createMockCore(
     // the meshes are ready at once: no part waits as `building`.
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
     // F-504: the core checks each part after its rebuild; here at once.
-    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found);
+    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, (part) =>
+      mockFitFlag(part, calibrated, pins),
+    );
     // F-900: each part's lifecycle, derived again for every patch, never kept.
     state.parts = state.parts.map((part) => ({
       ...part,
@@ -1572,10 +1664,11 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins };
   }
 
   function showModel(model: Model): void {
+    pins = model.pins ?? {};
     state.parts = model.parts;
     state.parameters = model.parameters;
     if (state.project) state.project = { ...state.project, made_for: model.made_for };
@@ -1583,6 +1676,7 @@ export function createMockCore(
 
   function showOpen(project: MockProject, at: string, saved: boolean): void {
     lifecycleFacts = noLifecycleFacts();
+    pins = {};
     // A project's check results are its own, as the core keeps them by version.
     found.clear();
     for (const [part, results] of Object.entries(project.checks ?? {})) {
@@ -2220,7 +2314,7 @@ export function createMockCore(
       if (!confirmed && MENU_TOOLS.some((listed) => listed.name === tool && listed.risk === 'confirm')) {
         return Promise.resolve({ revision, result: refusal(tool, 'DENIED', `${tool} needs the user's OK first`).result });
       }
-      const proposed = proposeEdit(tool, input, modelNow(), state.targets);
+      const proposed = proposeEdit(tool, input, modelNow(), editContext());
       const { model, result } = proposed;
       if (!model || !state.project) {
         // F-214: a part's failure starts the search for its fixes; another refusal ends the one before.
@@ -2328,7 +2422,7 @@ export function createMockCore(
     },
     edit_preview: ({ tool, input, based_on }) => {
       const refused = editable(tool, based_on);
-      return refused ?? Promise.resolve(proposeEdit(tool, input, modelNow(), state.targets).result);
+      return refused ?? Promise.resolve(proposeEdit(tool, input, modelNow(), editContext()).result);
     },
   };
 

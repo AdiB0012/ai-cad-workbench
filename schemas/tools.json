@@ -154,6 +154,35 @@
       ],
       "type": "object"
     },
+    "MovedTarget": {
+      "additionalProperties": false,
+      "description": "A target that took the library's calibration.",
+      "properties": {
+        "fit_source": {
+          "description": "Where it comes from now (F-501).",
+          "type": "string"
+        },
+        "made_for": {
+          "description": "The printer, nozzle, material and plate, as a line of text.",
+          "type": "string"
+        },
+        "target": {
+          "description": "The target's name in targets.lock.",
+          "type": "string"
+        },
+        "was": {
+          "description": "Where the fit table came from before, such as\ndefault:bambu-lab-p1s/pla.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "made_for",
+        "was",
+        "fit_source"
+      ],
+      "type": "object"
+    },
     "NotChecked": {
       "additionalProperties": false,
       "description": "A check that did not run because the target lacks what it measures\nagainst, with the reason.",
@@ -190,6 +219,38 @@
       "required": [
         "check",
         "reason"
+      ],
+      "type": "object"
+    },
+    "SizeMeasure": {
+      "additionalProperties": false,
+      "description": "One number of a hole by kind, a pin's hole or a dovetail's slot that the\nnew table changed.",
+      "properties": {
+        "feature": {
+          "type": "string"
+        },
+        "now_mm": {
+          "format": "double",
+          "type": "number"
+        },
+        "part": {
+          "type": "string"
+        },
+        "size": {
+          "description": "The number's name in the rebuild, such as diameter_mm.",
+          "type": "string"
+        },
+        "was_mm": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "part",
+        "feature",
+        "size",
+        "was_mm",
+        "now_mm"
       ],
       "type": "object"
     },
@@ -3689,6 +3750,101 @@
       ],
       "risk": "safe",
       "summary": "Sweep a sketch along a path sketch.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {},
+        "measure": {
+          "parts": [
+            "motor_mount"
+          ],
+          "sizes": [
+            {
+              "feature": "inserts",
+              "now_mm": 4.217,
+              "part": "motor_mount",
+              "size": "diameter_mm",
+              "was_mm": 4.404
+            }
+          ],
+          "targets": [
+            {
+              "fit_source": "calibrated:bambu-lab-p1s/pla",
+              "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
+              "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla",
+              "was": "default:bambu-lab-p1s/pla"
+            }
+          ]
+        }
+      },
+      "executor": [
+        "core",
+        "rules"
+      ],
+      "fit_critical": false,
+      "group": "project",
+      "id": "apply_calibration@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "description": "The target to move, by its name in targets.lock. Leave it out to\nmove every target the project uses that the library holds a newer\ncalibration for.",
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `apply_calibration@1` reports.",
+        "properties": {
+          "parts": {
+            "description": "The parts whose numbers changed, in the model's order: they rebuild\nwith the new numbers.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sizes": {
+            "description": "Each number that changed.",
+            "items": {
+              "$ref": "#/$defs/SizeMeasure"
+            },
+            "type": "array"
+          },
+          "targets": {
+            "description": "Each target that moved, in the order of targets.lock.",
+            "items": {
+              "$ref": "#/$defs/MovedTarget"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "targets",
+          "parts",
+          "sizes"
+        ],
+        "type": "object"
+      },
+      "name": "apply_calibration",
+      "requirements": [
+        "F-501",
+        "AD-13"
+      ],
+      "risk": "confirm",
+      "summary": "Move the project to the user's newer calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes.",
       "version": 1
     },
     {

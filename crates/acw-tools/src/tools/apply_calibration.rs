@@ -1,0 +1,114 @@
+//! `apply_calibration@1`: move the project to the user's newer fit tables
+//! and list what that changes (F-501, AD-13; Appendix A, 2.17).
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::registry::{Example, Problem, Tool, Validate};
+use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
+use crate::tools::add_extrude::FEATURE_ERRORS;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ApplyCalibrationInput {
+    /// The target to move, by its name in targets.lock. Leave it out to
+    /// move every target the project uses that the library holds a newer
+    /// calibration for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("minLength" = 1))]
+    pub target: Option<String>,
+}
+
+impl Validate for ApplyCalibrationInput {
+    fn validate(&self) -> Result<(), Problem> {
+        if self.target.as_deref() == Some("") {
+            return Err(Problem::new("target", "name a target, or leave target out"));
+        }
+        Ok(())
+    }
+}
+
+/// What `apply_calibration@1` reports.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CalibrationMeasure {
+    /// Each target that moved, in the order of targets.lock.
+    pub targets: Vec<MovedTarget>,
+    /// The parts whose numbers changed, in the model's order: they rebuild
+    /// with the new numbers.
+    pub parts: Vec<String>,
+    /// Each number that changed.
+    pub sizes: Vec<SizeMeasure>,
+}
+
+/// A target that took the library's calibration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MovedTarget {
+    /// The target's name in targets.lock.
+    pub target: String,
+    /// The printer, nozzle, material and plate, as a line of text.
+    pub made_for: String,
+    /// Where the fit table came from before, such as
+    /// default:bambu-lab-p1s/pla.
+    pub was: String,
+    /// Where it comes from now (F-501).
+    pub fit_source: String,
+}
+
+/// One number of a hole by kind, a pin's hole or a dovetail's slot that the
+/// new table changed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SizeMeasure {
+    pub part: String,
+    pub feature: String,
+    /// The number's name in the rebuild, such as diameter_mm.
+    pub size: String,
+    pub was_mm: f64,
+    pub now_mm: f64,
+}
+
+pub struct ApplyCalibration;
+
+impl Tool for ApplyCalibration {
+    const SPEC: ToolSpec = ToolSpec {
+        name: "apply_calibration",
+        version: 1,
+        // A sibling of set_target: it changes what targets.lock pins, and
+        // takes no number (AD-04).
+        group: Group::Project,
+        effect: Effect::Propose,
+        risk: Risk::Confirm,
+        executor: &[Runs::Core, Runs::Rules],
+        fit_critical: false,
+        summary: "Move the project to the user's newer calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes.",
+        requirements: &["F-501", "AD-13"],
+        // A part whose numbers change rebuilds, so it can fail as any edit
+        // can.
+        errors: &FEATURE_ERRORS,
+    };
+    type Input = ApplyCalibrationInput;
+    type Measure = CalibrationMeasure;
+
+    fn example() -> Example {
+        Example {
+            input: json!({}),
+            measure: json!({
+                "targets": [{
+                    "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla",
+                    "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
+                    "was": "default:bambu-lab-p1s/pla",
+                    "fit_source": "calibrated:bambu-lab-p1s/pla"
+                }],
+                "parts": ["motor_mount"],
+                "sizes": [{
+                    "part": "motor_mount", "feature": "inserts", "size": "diameter_mm",
+                    "was_mm": 4.404, "now_mm": 4.217
+                }]
+            }),
+            warnings: vec![],
+        }
+    }
+}

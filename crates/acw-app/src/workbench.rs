@@ -2578,7 +2578,12 @@ impl Workbench {
             })
             .collect();
         self.checks = match &mut self.phase {
-            Phase::Open(open) => crate::checks::view(&mut open.path, &failed, run),
+            Phase::Open(open) => {
+                // A catalog is replaced whole, so one whose writer panicked
+                // is still whole.
+                let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+                crate::checks::view(&mut open.path, &failed, run, &catalog)
+            }
             _ => Vec::new(),
         };
     }
@@ -3203,6 +3208,7 @@ mod tests {
             not_checked: Vec::new(),
             worst: Some(acw_checks::Status::Warn),
             error: None,
+            fits: None,
         }];
         let summary = serde_json::json!({ "parts": [], "warnings": [] });
         let found = with_findings(summary, &checks, true);
@@ -3268,6 +3274,7 @@ mod tests {
             not_checked: Vec::new(),
             worst: Some(acw_checks::Status::Fail),
             error: None,
+            fits: None,
         }];
         let summary = serde_json::json!({ "parts": [], "warnings": [] });
         assert_eq!(
@@ -5164,6 +5171,115 @@ mod tests {
         let based_on = open.path.transactions().revision();
         let refused = open.path.preview(request, based_on).error.unwrap();
         assert!(refused.message.contains("user-red-pla"), "{refused:?}");
+    }
+
+    /// A project with the library open and a plate with two M3 heat
+    /// inserts, made for PLA on a P1S on its default fit table.
+    fn inserts(dir: &TempDir) -> Workbench {
+        let folder = dir.path().join("inserts");
+        let mut wb = Workbench::new();
+        wb.set_library(Ok(Library::in_memory().unwrap()));
+        wb.create(&folder, AT).unwrap();
+        wb.close().unwrap();
+        let part = serde_json::json!({
+            "schema_version": 1, "part": "plate", "bodies": ["main"], "aliases": {},
+            "features": [
+                { "type": "sketch", "id": "outline", "intent": "i-1", "on": { "plane": "XY" },
+                  "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "40 mm" } }] },
+                { "type": "extrude", "id": "body", "intent": "i-1", "profile": "outline",
+                  "distance": "10 mm", "operation": "new" },
+                { "type": "hole", "id": "inserts", "intent": "i-1", "on": { "face": "body.end" },
+                  "kind": "heat_insert", "size": "M3",
+                  "at": [{ "id": "a", "at": ["-8 mm", "0 mm"] }, { "id": "b", "at": ["8 mm", "0 mm"] }] }
+            ]
+        });
+        fs::write(
+            folder.join("parts/plate.feat.json"),
+            serde_json::to_string_pretty(&part).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            folder.join("intent.jsonl"),
+            r#"{"schema_version":1,"id":"i-1","part":"plate","text":"A plate with inserts","author":"user","at":"2026-12-22T00:00:00Z"}
+"#,
+        )
+        .unwrap();
+        wb.set_geometry(Arc::new(|_: &Path| Box::new(acw_tools::Unchecked)));
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        wb
+    }
+
+    fn fit_flag(wb: &Workbench) -> Option<crate::fit_flag::FitFlag> {
+        let checks = wb.snapshot().slices.checks;
+        checks.iter().find(|c| c.part == "plate")?.fits.clone()
+    }
+
+    /// F-501, AD-13: a part on default fits is flagged; after a calibration
+    /// one click moves the project, lists what changed, and one undo takes
+    /// it back.
+    #[test]
+    fn a_part_on_default_fits_moves_to_the_calibration_in_one_click() {
+        use acw_rules::fit::StepFit::{Loose, NoFit, Press, Sliding};
+        let dir = TempDir::new().unwrap();
+        let mut wb = inserts(&dir);
+        let flag = fit_flag(&wb).unwrap();
+        assert_eq!(flag.features, ["inserts"]);
+        assert_eq!(flag.fit_source, "default:bambu-lab-p1s/pla");
+        assert!(!flag.calibrated);
+        assert_eq!(flag.newer, None);
+        // Nothing to move to yet.
+        let refused = wb
+            .edit(
+                "apply_calibration",
+                &serde_json::json!({}),
+                "Use calibrated fits",
+                true,
+                shown_revision(&wb),
+                AT,
+            )
+            .unwrap();
+        assert!(!refused.ok);
+
+        let report = acw_rules::fit::CouponReport {
+            peg: vec![NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose],
+            steel: vec![NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose],
+        };
+        wb.calibrate("bambu-lab-p1s", "pla", &report).unwrap();
+        wb.publish();
+        // The library has it; the project does not until the user says so.
+        assert!(!default_target(&wb).fit_table.is_calibrated());
+        assert_eq!(
+            fit_flag(&wb).unwrap().newer.as_deref(),
+            Some("calibrated:bambu-lab-p1s/pla")
+        );
+
+        let moved = wb
+            .edit(
+                "apply_calibration",
+                &serde_json::json!({}),
+                "Use calibrated fits",
+                true,
+                shown_revision(&wb),
+                AT,
+            )
+            .unwrap();
+        assert!(moved.ok, "{:?}", moved.error);
+        assert_eq!(moved.measure["parts"], serde_json::json!(["plate"]));
+        let size = &moved.measure["sizes"][0];
+        assert_eq!(size["feature"], "inserts");
+        assert_eq!(size["size"], "diameter_mm");
+        assert_eq!(size["was_mm"], 4.404);
+        wb.publish();
+        assert!(default_target(&wb).fit_table.is_calibrated());
+        assert_eq!(fit_flag(&wb), None);
+        let shown = wb.snapshot().slices;
+        assert_eq!(shown.history.undo[0], "Use calibrated fits");
+
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        wb.publish();
+        assert!(!default_target(&wb).fit_table.is_calibrated());
+        assert!(fit_flag(&wb).unwrap().newer.is_some());
     }
 
     /// F-903, AD-14: the user's record shows on its part, turns outdated

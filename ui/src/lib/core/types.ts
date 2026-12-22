@@ -263,6 +263,46 @@ export interface PartChecks {
    * `check_failed` or `worker_failed`, with the core's own wording.
    */
   error: Failure | null;
+  /** A note, not a check: the part's fit-table numbers come from a default table or an older calibration (F-501). */
+  fits: FitFlag | null;
+}
+
+/** Why a part's fit-table numbers are flagged (F-501). */
+export interface FitFlag {
+  /** The features whose numbers came from the fit table, by id, in the part's order. */
+  features: string[];
+  /** Where they came from, such as `default:bambu-lab-p1s/pla`. */
+  fit_source: string;
+  /** The table was measured on the user's printer: the flag is then for a newer calibration. */
+  calibrated: boolean;
+  /** The calibration `apply_calibration` moves to, such as `calibrated:bambu-lab-p1s/pla`; `null` until there is one. */
+  newer: string | null;
+}
+
+/** One number `apply_calibration` changed, in mm (F-501). */
+export interface CalibrationSize {
+  part: string;
+  feature: string;
+  /** Such as `diameter_mm` or `neck_mm`. */
+  size: string;
+  was_mm: number;
+  now_mm: number;
+}
+
+/** A target `apply_calibration` moved, and the table it took. */
+export interface MovedTarget {
+  target: string;
+  /** The printer and material, as a person reads them. */
+  made_for: string;
+  was: string;
+  fit_source: string;
+}
+
+/** What `apply_calibration` measures: the targets it moved, the parts and the numbers it changed. */
+export interface CalibrationMeasure {
+  targets: MovedTarget[];
+  parts: string[];
+  sizes: CalibrationSize[];
 }
 
 /** A feature, by its part and id. */

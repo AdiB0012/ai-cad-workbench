@@ -3,6 +3,9 @@
   // its target, with green, yellow and red badges. A finding that names
   // faces has a Show button, which selects them and frames them in the
   // viewport. A check that could not run shows an empty badge and why.
+  // A part whose holes take their size from a default fit table, or an
+  // older calibration, shows a note with the one click that moves the
+  // project to the user's calibration (F-501).
   // The core checks; the panel only shows its checks slice.
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
@@ -15,12 +18,14 @@
     selectionOf,
     statusName,
   } from '../lib/checks';
-  import type { CheckResult, PartChecks } from '../lib/core';
+  import type { CalibrationMeasure, CheckResult, PartChecks } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
+  import { appliedLines, fitsDetail, fitsLabel } from '../lib/fits';
   import { t } from '../lib/i18n/index.svelte';
   import { madeForLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
+  import EditResultLine from './EditResultLine.svelte';
 
   const actions = getContext<Actions>('actions');
   const core = getContext<CoreState>('core');
@@ -42,6 +47,32 @@
       if (!(await core.selectTarget(target, add))) return;
     }
   }
+
+  /** The core's answer to the last move to a calibration, until the model changes. */
+  const calibration = $derived(core.answer?.tool === 'apply_calibration' ? core.answer.result : null);
+  const materialOf = (part: PartChecks) => part.made_for?.target?.material.name ?? '';
+
+  // The move to the calibration and the way to one are actions too (NF-20).
+  // The button is the user's click on a `confirm` tool (F-209), as the
+  // target picker's Change is; undo takes the move back.
+  $effect.pre(() => {
+    const removes = [
+      actions.register({
+        id: 'fits.apply',
+        label: () => 'fits.apply',
+        title: () => 'fits.applyTitle',
+        run: () => void core.edit('apply_calibration', {}, t('edit.applyCalibration'), true),
+        enabled: () => core.checks.some((part) => part.fits?.newer),
+      }),
+      actions.register({
+        id: 'fits.coupon',
+        label: () => 'fits.coupon',
+        title: () => 'fits.couponTitle',
+        run: () => view.openSettings('printers'),
+      }),
+    ];
+    return () => removes.forEach((remove) => remove());
+  });
 
   // Each Show button is an action, so the palette lists it (NF-20). It is
   // registered before the list draws the button, which looks it up.
@@ -65,6 +96,15 @@
 {#if core.checks.length === 0}
   <p class="empty">{t('checks.empty')}</p>
 {:else}
+  {#if calibration?.ok}
+    <ul class="applied" role="status" data-testid="calibration-applied">
+      {#each appliedLines(calibration.measure as unknown as CalibrationMeasure) as line, i (i)}
+        <li>{line}</li>
+      {/each}
+    </ul>
+  {:else if calibration}
+    <div class="applied"><EditResultLine result={calibration} /></div>
+  {/if}
   {#each core.checks as part (part.part)}
     <section class="part" aria-label={part.part} data-part={part.part} data-state={part.state}>
       <div class="head">
@@ -76,7 +116,7 @@
         {#if part.state === 'checking'}<span class="note" role="status">{t('checks.checking')}</span>{/if}
       </div>
       {#if part.error}<p class="error">{checksError(part.error)}</p>{/if}
-      {#if part.results.length > 0 || part.not_checked.length > 0}
+      {#if part.results.length > 0 || part.not_checked.length > 0 || part.fits}
         <ul>
           {#each part.results as result (result.check)}
             <li data-check={result.check} data-status={result.status}>
@@ -95,6 +135,15 @@
               <span class="status">{t('checks.status.notChecked')}</span>
             </li>
           {/each}
+          {#if part.fits}
+            <li data-check="fits" data-status="note">
+              <span class="badge none" aria-hidden="true"></span>
+              <span class="label">{fitsLabel(part.fits)}</span>
+              <span class="detail">{fitsDetail(part.fits, core.parts.find((p) => p.id === part.part), materialOf(part))}</span>
+              <ActionButton id={part.fits.newer ? 'fits.apply' : 'fits.coupon'} variant="text" />
+              <span class="status">{t('fits.status')}</span>
+            </li>
+          {/if}
         </ul>
       {/if}
     </section>
@@ -105,6 +154,21 @@
   .empty {
     color: var(--muted);
     margin: 10px 0;
+  }
+  .applied {
+    margin: 0;
+    padding: 6px 8px 6px 28px;
+    list-style: none;
+    font-size: 12px;
+    color: var(--muted);
+    border-bottom: 1px solid var(--divider);
+    overflow-wrap: anywhere;
+  }
+  .applied li {
+    padding: 1px 0;
+  }
+  .applied li:first-child {
+    color: var(--text);
   }
   .part + .part {
     border-top: 1px solid var(--divider);
@@ -136,7 +200,7 @@
     padding: 0 0 4px;
   }
   /* One row per check, as the mockup draws it: badge, label, detail, Show, status. */
-  li {
+  .part li {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -172,7 +236,7 @@
     color: var(--muted);
     overflow-wrap: anywhere;
   }
-  li :global(.tb) {
+  .part li :global(.tb) {
     padding: 4px 8px;
     color: var(--accent);
     font-weight: 500;
