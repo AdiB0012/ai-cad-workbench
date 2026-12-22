@@ -68,6 +68,15 @@ test('passing checks make a part Checked, its slicer file Print-ready, and a fin
   await page.getByRole('menu', { name: 'Export motor_mount' }).getByRole('menuitem', { name: /^For the slicer/ }).click();
   await expect(statuses(page)).toHaveText(['Print-ready', 'Checked']);
   await expect(statuses(page).first()).toHaveAttribute('title', 'Checked, and placed in a 3MF for the slicer.');
+  // The status stays beside the export button, and the lines that name the
+  // file keep the row's whole width.
+  const status = await statuses(page).first().boundingBox();
+  const button = await panel(page).getByRole('button', { name: 'Export motor_mount' }).boundingBox();
+  const saved = await panel(page).getByText(/^Saved exports\/motor_mount-/).boundingBox();
+  const parts = await panel(page).getByRole('region', { name: 'Parts' }).boundingBox();
+  if (!status || !button || !saved || !parts) throw new Error('a box is missing');
+  expect(Math.abs(status.y + status.height / 2 - (button.y + button.height / 2))).toBeLessThan(4);
+  expect(saved.width).toBeGreaterThan(parts.width * 0.8);
 
   // A geometry edit makes the file an earlier version's; undo brings it back.
   const base = panel(page).getByRole('list', { name: 'Parameters' }).getByRole('textbox', { name: 'Expression of base_t' });
