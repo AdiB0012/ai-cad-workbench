@@ -142,11 +142,17 @@ fn without_a_settings_folder_the_app_starts_in_local_only_mode() {
 fn switching_the_mode_keeps_the_rest_of_the_settings_file() {
     let dir = tempfile::TempDir::new().unwrap();
     let saved = json!({
-        "schema_version": 5,
+        "schema_version": 6,
         "local_only": true,
         "models": {
             "provider": "openai_compatible",
-            "anthropic": { "model": "claude-haiku-5-5" },
+            "anthropic": {
+                "model": "claude-haiku-5-5",
+                "prices": {
+                    "claude-haiku-5-5": { "input_usd_per_mtok": 0.2, "output_usd_per_mtok": 0.75 },
+                },
+                "monthly_budget_usd": 20.0,
+            },
             "claude_code": { "model": "claude-sonnet-5-5" },
             "openai_compatible": {
                 "base_url": "http://localhost:8000/v1",
