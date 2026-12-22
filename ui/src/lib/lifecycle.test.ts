@@ -1,0 +1,51 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Lifecycle, LifecycleStatus } from './core';
+import { setLocale, t } from './i18n/index.svelte';
+import { lifecycleLabel, lifecycleTitle } from './lifecycle';
+
+const life = (status: LifecycleStatus, more: Partial<Lifecycle> = {}): Lifecycle => ({
+  status,
+  warnings: 0,
+  failed: false,
+  outdated: false,
+  ...more,
+});
+
+describe('the lifecycle status beside a part (F-900)', () => {
+  afterEach(() => setLocale('en'));
+
+  it('names each step as spec section 4.9 does', () => {
+    const steps: LifecycleStatus[] = ['planned', 'modeled', 'checked', 'print_ready', 'printed', 'fit_confirmed'];
+    expect(steps.map((s) => lifecycleLabel(life(s), t))).toEqual([
+      'Planned',
+      'Modeled',
+      'Checked',
+      'Print-ready',
+      'Printed',
+      'Fit confirmed',
+    ]);
+  });
+
+  it('counts the findings that hold a part, as the mockup words them (AD-17)', () => {
+    expect(lifecycleLabel(life('modeled', { warnings: 1 }), t)).toBe('Modeled · 1 warning');
+    expect(lifecycleLabel(life('modeled', { warnings: 3 }), t)).toBe('Modeled · 3 warnings');
+    expect(lifecycleTitle(life('modeled', { warnings: 3 }), t)).toContain('hold the part at Modeled');
+  });
+
+  it('says when a part does not rebuild, and when its print is outdated', () => {
+    const failed = life('planned', { failed: true });
+    expect(lifecycleLabel(failed, t)).toBe('Planned · does not rebuild');
+    expect(lifecycleTitle(failed, t)).toBe('The part does not rebuild, so it has no geometry to build on.');
+    const edited = life('modeled', { outdated: true, warnings: 2 });
+    expect(lifecycleLabel(edited, t)).toBe('Modeled · 2 warnings · print outdated');
+    expect(lifecycleTitle(edited, t)).toContain('An earlier version was printed.');
+  });
+
+  it("words it in the window's language (NF-19)", () => {
+    setLocale('de');
+    expect(lifecycleLabel(life('modeled', { warnings: 2, outdated: true }), t)).toBe(
+      'Modelliert · 2 Warnungen · Druck veraltet',
+    );
+    expect(lifecycleLabel(life('fit_confirmed'), t)).toBe('Passung bestätigt');
+  });
+});

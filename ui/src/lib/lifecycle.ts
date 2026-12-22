@@ -1,0 +1,43 @@
+// What the project tree says beside each part: its lifecycle status, with
+// what holds it (F-900). The core derives the status (AD-14); the window
+// only words it, in the user's language (NF-19).
+import type { Lifecycle, LifecycleStatus } from './core/types';
+import type { MessageKey } from './i18n/index.svelte';
+
+type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
+
+const NAMES: Record<LifecycleStatus, MessageKey> = {
+  planned: 'lifecycle.planned',
+  modeled: 'lifecycle.modeled',
+  checked: 'lifecycle.checked',
+  print_ready: 'lifecycle.print_ready',
+  printed: 'lifecycle.printed',
+  fit_confirmed: 'lifecycle.fit_confirmed',
+};
+
+const MEANINGS: Record<LifecycleStatus, MessageKey> = {
+  planned: 'lifecycle.planned.title',
+  modeled: 'lifecycle.modeled.title',
+  checked: 'lifecycle.checked.title',
+  print_ready: 'lifecycle.print_ready.title',
+  printed: 'lifecycle.printed.title',
+  fit_confirmed: 'lifecycle.fit_confirmed.title',
+};
+
+/** The status and its notes, as the mockup words them: "Modeled · 1 warning". */
+export function lifecycleLabel(life: Lifecycle, t: Translate): string {
+  const parts = [t(NAMES[life.status])];
+  if (life.failed) parts.push(t('lifecycle.failed'));
+  if (life.warnings === 1) parts.push(t('lifecycle.warning'));
+  if (life.warnings > 1) parts.push(t('lifecycle.warnings', { count: life.warnings }));
+  if (life.outdated) parts.push(t('lifecycle.outdated'));
+  return parts.join(' · ');
+}
+
+/** What the status means, and what each note says, for the tooltip. */
+export function lifecycleTitle(life: Lifecycle, t: Translate): string {
+  const lines = [t(life.failed ? 'lifecycle.failed.title' : MEANINGS[life.status])];
+  if (life.warnings > 0) lines.push(t('lifecycle.warnings.title'));
+  if (life.outdated) lines.push(t('lifecycle.outdated.title'));
+  return lines.join(' ');
+}

@@ -35,6 +35,7 @@ use acw_agent::{
     AgentError, Cause, Confirm, Conversation, Depth, Finished, Host, Limits, Outcome, PlanInput,
     Verdict, Waiting,
 };
+use acw_core::lifecycle::{self as life, Lifecycle};
 use acw_core::{Author, ProjectState};
 use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
@@ -112,6 +113,9 @@ pub struct PartView {
     /// What the part is made for: its own target, or the project's
     /// default (F-800).
     pub made_for: Option<MadeFor>,
+    /// Where the part is in its lifecycle, derived for every patch and
+    /// never stored (F-900, AD-14).
+    pub lifecycle: Lifecycle,
     /// The part's short names for faces, such as `top`, and the face name
     /// each stands for (Appendix B, 5.1, rule 5).
     pub aliases: BTreeMap<String, String>,
@@ -2097,6 +2101,7 @@ impl Workbench {
                 let transactions = open.path.transactions();
                 let state = transactions.state();
                 let evaluation = state.params().evaluate();
+                let exports = crate::lifecycle::exports(open.root());
                 Slices {
                     project: Some(ProjectInfo {
                         name: open.session.project().manifest.name.clone(),
@@ -2114,6 +2119,13 @@ impl Workbench {
                         .map(|(id, made_for)| PartView {
                             id: id.to_string(),
                             made_for,
+                            lifecycle: crate::lifecycle::of(
+                                state,
+                                id,
+                                &evaluation,
+                                self.geometry_of(id),
+                                &exports,
+                            ),
                             aliases: aliases_of(state.part(id)),
                             features: features_of(state.part(id), state),
                         })
@@ -2148,6 +2160,23 @@ impl Workbench {
                     ),
                 }
             }
+        }
+    }
+
+    /// How `part`'s rebuild went, as the viewport shows it: the lifecycle
+    /// reads it (F-900). A part the viewport has not taken up yet is still
+    /// building.
+    fn geometry_of(&self, part: &str) -> life::Geometry {
+        let Some(viewed) = self.view.iter().find(|v| v.mesh.part == part) else {
+            return life::Geometry::Building;
+        };
+        match viewed.mesh.state {
+            MeshState::Building => life::Geometry::Building,
+            MeshState::Failed => life::Geometry::Failed,
+            MeshState::Ready if viewed.measured.is_some() || !viewed.mesh.bodies.is_empty() => {
+                life::Geometry::Built
+            }
+            MeshState::Ready => life::Geometry::None,
         }
     }
 
@@ -2709,6 +2738,80 @@ mod tests {
         assert!(shown.bodies.is_empty());
         assert_eq!(shown.error.as_deref(), Some("the extrude failed"));
         assert!(!wb.view_waiting());
+    }
+
+    fn lifecycle_of(wb: &Workbench, part: &str) -> Lifecycle {
+        let slices = wb.snapshot().slices;
+        let view = slices.parts.iter().find(|p| p.id == part).unwrap();
+        view.lifecycle.clone()
+    }
+
+    /// Each part shows where it is in its lifecycle (F-900): Modeled once
+    /// it builds a body, and already while its first rebuild runs, since
+    /// its version is known; Planned while it has no body.
+    #[test]
+    fn each_part_shows_its_lifecycle_status() {
+        use acw_core::lifecycle::Status;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        assert_eq!(mesh_of(&wb).state, MeshState::Building);
+        assert_eq!(lifecycle_of(&wb, "plate").status, Status::Modeled);
+        assert!(wb.build_view());
+        wb.publish();
+        let modeled = Lifecycle {
+            status: Status::Modeled,
+            warnings: 0,
+            failed: false,
+            outdated: false,
+        };
+        assert_eq!(lifecycle_of(&wb, "plate"), modeled);
+
+        // A new part has no body yet.
+        let based_on = shown_revision(&wb);
+        let made = wb
+            .edit(
+                "create_part",
+                &serde_json::json!({ "part": "lid" }),
+                "New part",
+                false,
+                based_on,
+                AT,
+            )
+            .unwrap();
+        assert!(made.ok, "{made:?}");
+        while wb.build_view() {}
+        wb.publish();
+        assert_eq!(
+            lifecycle_of(&wb, "lid"),
+            Lifecycle {
+                status: Status::Planned,
+                ..modeled.clone()
+            }
+        );
+        // The edit was elsewhere: the plate keeps its status.
+        assert_eq!(lifecycle_of(&wb, "plate"), modeled);
+    }
+
+    /// A part that does not rebuild has no geometry to build on: it is
+    /// Planned, and says why (F-900).
+    #[test]
+    fn a_part_that_does_not_rebuild_is_planned() {
+        use acw_core::lifecycle::Status;
+
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.fail.lock().unwrap() = Some(
+            ToolError::new(acw_tools::ErrorCode::KernelFailed, "the extrude failed")
+                .at_feature("body"),
+        );
+        let mut wb = meshed(&dir, geometry);
+        assert!(wb.build_view());
+        let patch = wb.publish().unwrap();
+        assert_eq!(keys(&patch), ["meshes", "parts"]);
+        let life = lifecycle_of(&wb, "plate");
+        assert_eq!(life.status, Status::Planned);
+        assert!(life.failed);
     }
 
     #[test]

@@ -44,6 +44,7 @@ import type {
   Verdict,
 } from './types';
 import { mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
+import { MOCK_MODELED, mockLifecycle, noLifecycleFacts, openingFacts } from './mock-lifecycle';
 import MENU_TOOLS from './mock-tools.json';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 import { mockCalibrate, mockFits } from './mock-fits';
@@ -81,6 +82,10 @@ export interface MockProject {
   before?: Record<string, ParameterView>;
   /** Set when a crash left edits that wait for the user (F-115). */
   recovery?: Pick<RecoveryView, 'edits' | 'damaged' | 'can_discard'>;
+  /** The parts with a print of the version they open with (F-903). */
+  printed?: string[];
+  /** The check findings of each part's version as it opens; 0 means its checks pass (F-504). */
+  findings?: Record<string, number>;
 }
 
 /** The model as the mocked core keeps it: what an edit changes and undo puts back. */
@@ -533,6 +538,7 @@ export function mockProjects(): Record<string, MockProject> {
       {
         id: 'motor_mount',
         made_for,
+        lifecycle: MOCK_MODELED,
         aliases: { top: 'base.end' },
         features: [
           feature('outline', 'sketch', {
@@ -568,6 +574,7 @@ export function mockProjects(): Record<string, MockProject> {
       {
         id: 'spur_gear',
         made_for,
+        lifecycle: MOCK_MODELED,
         aliases: {},
         features: [
           feature('gear_outline', 'sketch', {
@@ -641,6 +648,57 @@ export function mockProjects(): Record<string, MockProject> {
       name: 'no-target',
       made_for: null,
       parts: gearbox.parts.map((part) => ({ ...part, made_for: null })),
+    },
+    // Parts at several steps of their lifecycle (F-900): one with a check
+    // finding, one printed, one with no body yet.
+    '/projects/workshop': {
+      ...gearbox,
+      name: 'workshop',
+      history: { undo: [], redo: [] },
+      parts: [
+        ...gearbox.parts,
+        {
+          id: 'cover',
+          made_for,
+          lifecycle: MOCK_MODELED,
+          aliases: {},
+          features: [
+            feature('cover_outline', 'sketch', {
+              on: { plane: 'XY' },
+              entities: [{ id: 'r', rect: { centre_mm: [0, 0], w_mm: 50, h_mm: 30 } }],
+            }, 'Outline of the gear cover, still to be extruded', 'user'),
+          ],
+        },
+      ],
+      printed: ['spur_gear'],
+      findings: { motor_mount: 1 },
+    },
+    // A part that does not rebuild, as a project can open from disk (F-900).
+    '/projects/stuck': {
+      ...gearbox,
+      name: 'stuck',
+      history: { undo: [], redo: [] },
+      parts: [
+        ...gearbox.parts,
+        {
+          id: 'clip',
+          made_for,
+          lifecycle: MOCK_MODELED,
+          aliases: {},
+          features: [
+            feature('clip_outline', 'sketch', {
+              on: { plane: 'XY' },
+              entities: [{ id: 'r', rect: { centre_mm: [0, 0], w_mm: 12, h_mm: 6 } }],
+            }, 'Outline of the cable clip', 'user'),
+            feature(
+              'clip_body',
+              'extrude',
+              { profile: 'clip_outline', distance_mm: { expr: 'wall_t' }, operation: 'new' },
+              'As thick as the walls, whose parameter does not evaluate',
+            ),
+          ],
+        },
+      ],
     },
     '/projects/cut-off': {
       ...gearbox,
@@ -842,6 +900,8 @@ export function createMockCore(
   let modelRevision = 0;
   // Each open of a project starts from its files.
   let open: MockProject | null = null;
+  /** The open project's checks and prints, as the lifecycle reads them (F-900). */
+  let lifecycleFacts = noLifecycleFacts();
   /**
    * The model before each undo step and after each redo step, beside
    * `history`. A step from the project's files has none: undo and redo swap
@@ -1228,6 +1288,11 @@ export function createMockCore(
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
+    // F-900: each part's lifecycle, derived again for every patch, never kept.
+    state.parts = state.parts.map((part) => ({
+      ...part,
+      lifecycle: mockLifecycle(part, state.meshes.find((m) => m.part === part.id), state.parameters, lifecycleFacts),
+    }));
     // F-205: a build's change waits with its ghost and what it alters.
     state.preview =
       state.chat.waiting === 'review' && staged
@@ -1296,6 +1361,7 @@ export function createMockCore(
   }
 
   function showOpen(project: MockProject, at: string, saved: boolean): void {
+    lifecycleFacts = openingFacts(project.parts, project.parameters, project.printed, project.findings);
     steps = { undo: project.history.undo.map(() => null), redo: project.history.redo.map(() => null) };
     state = {
       project: {

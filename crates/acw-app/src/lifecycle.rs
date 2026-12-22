@@ -1,0 +1,135 @@
+//! Each part's lifecycle status, as the project tree shows it (F-900).
+//!
+//! The rules are in [`acw_core::lifecycle`]. This module gathers what they
+//! read for one part of the open project: its version (AD-14), how its
+//! rebuild went, the slicer 3MFs of it in `exports/` (F-509), its check
+//! results (F-504, F-802) and its print records (F-903). Nothing here is
+//! stored: the status is worked out again for every patch.
+
+use std::path::Path;
+
+use acw_core::ProjectState;
+use acw_core::lifecycle::{self, Check, Facts, Geometry, Lifecycle, Print};
+use acw_core::params::Evaluation;
+use acw_core::rebuild;
+use acw_store::layout;
+
+/// The number of a version's hex digits a file name in `exports/` carries
+/// (architecture, "Manufacturing, printer and part lifecycle").
+const NAME_DIGITS: usize = acw_tools::tools::export::VERSION_DIGITS;
+
+/// The names of the files in the project's `exports/`. A project without
+/// the folder, or one the app cannot read, has none: the parts then show
+/// no Print-ready.
+pub fn exports(root: &Path) -> Vec<String> {
+    std::fs::read_dir(root.join(layout::EXPORTS))
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The version digits of `part`'s slicer 3MFs among `files`: the names
+/// `export_slicer_3mf` gives, `<part>-<digits>-print.3mf` or
+/// `<part>-<digits>-print-<n>.3mf` when a slicer saved over the first.
+/// A part id has no hyphen, so `export`'s plain `<part>-<digits>.3mf`, and
+/// the files of a part whose id starts the same, never match.
+pub fn prepared<'a>(part: &str, files: &'a [String]) -> Vec<&'a str> {
+    files
+        .iter()
+        .filter_map(|name| {
+            let rest = name.strip_prefix(part)?.strip_prefix('-')?;
+            let rest = rest.strip_suffix(".3mf")?;
+            let (digits, tail) = rest.split_at_checked(NAME_DIGITS)?;
+            let copy = tail.strip_prefix("-print")?;
+            let numbered = copy.is_empty()
+                || copy
+                    .strip_prefix('-')
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+            let hex = digits
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+            (numbered && hex).then_some(digits)
+        })
+        .collect()
+}
+
+/// The lifecycle of `part` in `state`. `values` are the state's
+/// parameters, `geometry` how its rebuild went, and `files` the names in
+/// `exports/`.
+pub fn of(
+    state: &ProjectState,
+    part: &str,
+    values: &Evaluation,
+    geometry: Geometry,
+    files: &[String],
+) -> Lifecycle {
+    let version = rebuild::part_request(state, part, values)
+        .ok()
+        .flatten()
+        .map(|request| rebuild::version(&request));
+    // A target that cannot be used gets no check results.
+    let target = state
+        .target_of(part)
+        .filter(|name| acw_tools::target::pinned(state, name).is_ok());
+    // The checks (ACW-57) and print records (ACW-65) join here.
+    let required: &[&str] = &[];
+    let checks: &[Check<'_>] = &[];
+    let prints: &[Print<'_>] = &[];
+    let prepared = prepared(part, files);
+    lifecycle::derive(&Facts {
+        version: version.as_deref(),
+        target,
+        geometry,
+        required,
+        checks,
+        prepared: &prepared,
+        prints,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn only_the_slicer_3mfs_of_the_part_count() {
+        let files = names(&[
+            "bracket-0123abcd-print.3mf",
+            "bracket-89abcdef-print-2.3mf",
+            "bracket-0123abcd.3mf",
+            "bracket-0123abcd-2.3mf",
+            "bracket-0123abcd.step",
+            "bracket_left-fedcba98-print.3mf",
+            "bracket-0123ABCD-print.3mf",
+            "bracket-0123abc-print.3mf",
+            "bracket-0123abcd-print-.3mf",
+            "bracket-0123abcd-print-x.3mf",
+            "bracket-0123abcd-printed.3mf",
+            "bracket-0123abcd-print.3mf.tmp",
+        ]);
+        assert_eq!(prepared("bracket", &files), ["0123abcd", "89abcdef"]);
+        assert_eq!(prepared("bracket_left", &files), ["fedcba98"]);
+        assert!(prepared("brack", &files).is_empty());
+    }
+
+    #[test]
+    fn a_project_without_exports_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(exports(dir.path()).is_empty());
+
+        // Folders do not count, files do.
+        let folder = dir.path().join(layout::EXPORTS);
+        std::fs::create_dir_all(folder.join("sub-0123abcd-print.3mf")).unwrap();
+        std::fs::write(folder.join("bracket-0123abcd-print.3mf"), b"3mf").unwrap();
+        assert_eq!(exports(dir.path()), ["bracket-0123abcd-print.3mf"]);
+    }
+}

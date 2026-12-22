@@ -14,6 +14,7 @@ pub mod coupon;
 mod error;
 pub mod geometry;
 pub mod keys;
+pub mod lifecycle;
 pub mod materials;
 pub mod mesh;
 pub mod models;

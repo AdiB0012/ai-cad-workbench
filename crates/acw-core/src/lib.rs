@@ -15,12 +15,15 @@
 //! - [`rebuild`]: the `rebuild_part` request, with every quantity resolved.
 //! - [`state`]: the project state in memory, and change sets with exact
 //!   inverses.
+//! - [`lifecycle`]: each part's lifecycle status, derived from its version,
+//!   its checks and its prints (F-900).
 //! - [`transaction`]: the one writer: the staged workspace, commits, and
 //!   undo and redo (F-105).
 
 pub mod error;
 pub mod expr;
 pub mod graph;
+pub mod lifecycle;
 pub mod names;
 pub mod params;
 pub mod rebuild;
