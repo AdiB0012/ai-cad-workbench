@@ -158,6 +158,44 @@ def test_each_hole_kind_makes_its_own_faces(kind: str, size: str, role: str) -> 
     assert check(g).errors == []
 
 
+JOINTS = {
+    "pin": {"type": "pin", "at": [{"id": "a", "at": ["40 mm", "-34 mm"]}], "end": "pin",
+            "diameter": "3 mm", "length": "4 mm", "fit": "sliding"},
+    "alignment_pin": {"type": "alignment_pin", "at": [{"id": "a", "at": ["40 mm", "-34 mm"]}],
+                      "end": "hole", "diameter": "3 mm", "length": "4 mm", "fit": "press"},
+    "dovetail": {"type": "dovetail", "from": ["20 mm", "-34 mm"], "to": ["70 mm", "-34 mm"],
+                 "end": "tail", "depth": "1 mm", "fit": "sliding"},
+}
+
+
+@pytest.mark.parametrize(
+    ("joint", "role", "made"),
+    [
+        ("pin", "j[a].outer", True),
+        ("pin", "j[a].top", True),
+        ("pin", "j[a].wall", False),
+        ("pin", "j[a].chamfer", False),
+        ("pin", "j[b].top", False),
+        ("alignment_pin", "j[a].wall", True),
+        ("alignment_pin", "j[a].chamfer", True),
+        ("alignment_pin", "j[a].outer", False),
+        ("dovetail", "j.side[left]", True),
+        ("dovetail", "j.top", True),
+        ("dovetail", "j.floor", False),
+        ("dovetail", "j.side[up]", False),
+    ],
+)
+def test_each_joint_makes_its_own_faces(joint: str, role: str, made: bool) -> None:
+    # F-503: pins, alignment pins and dovetails (section 4.3).
+    g = copy.deepcopy(SAMPLE)
+    at = g["features"].index(feature(g, "insert_chamfer"))
+    g["features"].insert(at, {"id": "j", "intent": "i-0015", "on": {"face": "rail.end"},
+                              **JOINTS[joint]})
+    feature(g, "insert_chamfer")["edges"][0]["edge"][1] = role
+    errors = check(g).errors
+    assert (errors == []) == made, errors
+
+
 @pytest.mark.parametrize("case", list(RULE_CASES))
 def test_rules_refuse(case: str) -> None:
     g = copy.deepcopy(SAMPLE)

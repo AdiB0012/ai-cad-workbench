@@ -18,7 +18,7 @@
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
 
-  /** The longest note `record_print` takes (Appendix A, 2.15). */
+  /** The longest note `record_print` takes (Appendix A, 2.16). */
   const NOTE_MAX = 300;
 
   const core = getContext<CoreState>('core');

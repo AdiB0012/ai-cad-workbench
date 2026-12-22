@@ -1,5 +1,5 @@
-//! The fit table a part's holes by kind take their numbers from (F-503,
-//! AD-13), and what each hole took.
+//! The fit table a part's holes by kind, pin holes and dovetail slots take
+//! their numbers from (F-503, AD-13), and what each one took.
 //!
 //! A part builds with its manufacturing target: its own, or the project's
 //! default (F-800). `targets.lock` pins the target's fit table, values
@@ -19,7 +19,8 @@
 
 use acw_rules::Material;
 use acw_rules::fit::FitTable;
-use acw_rules::hole::HoleSize;
+use acw_rules::hole::{FitValue, HoleSize};
+use acw_rules::joint::{DovetailSize, PinSize};
 use serde::Deserialize as _;
 use serde_json::Value;
 
@@ -97,12 +98,12 @@ fn read_table(target: &Value) -> Result<FitTable, String> {
     Ok(table)
 }
 
-/// A hole whose numbers came from a fit table: what a flag on default
-/// fits (F-501), a re-check after a target change (F-805) and a fit
+/// A hole by kind, a pin's hole or a dovetail's slot whose numbers came
+/// from a fit table: what a flag on default fits (F-501), a re-check after a target change (F-805) and a fit
 /// correction (F-904) read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FitUse {
-    /// The hole feature's id.
+    /// The feature's id: a hole by kind, or a joint's hole or slot.
     pub feature: String,
     /// The target whose table it used, by its name in `targets.lock`.
     pub target: String,
@@ -111,7 +112,28 @@ pub struct FitUse {
     /// Whether the table was measured on the user's printer. A hole on a
     /// default table is flagged (F-501).
     pub calibrated: bool,
-    /// The kind, the standard part, the numbers and the values of the
-    /// table they used.
-    pub size: HoleSize,
+    /// The numbers, and the values of the table they used.
+    pub size: FitSize,
+}
+
+/// The numbers a feature took from a fit table (F-503).
+#[derive(Debug, Clone, PartialEq)]
+pub enum FitSize {
+    /// A hole by kind: its kind, its standard part and its numbers.
+    Hole(HoleSize),
+    /// A pin's or an alignment pin's hole.
+    Pin(PinSize),
+    /// A dovetail's slot.
+    Dovetail(DovetailSize),
+}
+
+impl FitSize {
+    /// The values of the fit table the numbers used.
+    pub fn uses(&self) -> &[FitValue] {
+        match self {
+            Self::Hole(size) => &size.uses,
+            Self::Pin(size) => &size.uses,
+            Self::Dovetail(size) => &size.uses,
+        }
+    }
 }

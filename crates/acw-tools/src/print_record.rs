@@ -1,5 +1,5 @@
 //! `record_print@1`: the user's word that a part was printed (F-903,
-//! F-900; Appendix A, 2.15).
+//! F-900; Appendix A, 2.16).
 //!
 //! The record holds the part's version as the model has it now, the
 //! target the part is made for with every value `targets.lock` pins, the

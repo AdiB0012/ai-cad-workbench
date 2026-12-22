@@ -31,8 +31,9 @@ use crate::policy::Context;
 use crate::registry::{Tool, read_input};
 use crate::tools::set_feature::SetFeatureInput;
 use crate::tools::{
-    AddExtrude, AddHole, add_boolean, add_chamfer, add_fillet, add_loft, add_mirror, add_pattern,
-    add_revolve, add_shell, add_sketch, add_standard_part, add_sweep,
+    AddExtrude, AddHole, add_alignment_pin, add_boolean, add_chamfer, add_dovetail, add_fillet,
+    add_loft, add_mirror, add_pattern, add_pin, add_revolve, add_shell, add_sketch,
+    add_standard_part, add_sweep,
 };
 
 /// `move_after` this, and the feature moves to the start of the part.
@@ -112,8 +113,8 @@ pub fn set_feature(
             },
         );
     }
-    // F-501: a hole by kind the edit sizes from a default fit table is
-    // flagged, as when it was added.
+    // F-501: a hole by kind, a pin's hole or a dovetail's slot the edit
+    // sizes from a default fit table is flagged, as when it was added.
     let warnings = crate::add::fit_warning(model, part, id, &change, &[id])
         .into_iter()
         .collect();
@@ -221,7 +222,7 @@ fn apply_set(part: &str, feature: &Value, set: &Map<String, Value>) -> Result<Va
 
 /// The feature types whose inputs `set` can change: every type with an add
 /// tool, which is every type of Appendix B, 4.3.
-pub const SETTABLE: [&str; 13] = [
+pub const SETTABLE: [&str; 16] = [
     "sketch",
     "extrude",
     "revolve",
@@ -235,6 +236,9 @@ pub const SETTABLE: [&str; 13] = [
     "mirror",
     "hole",
     "standard_part",
+    "pin",
+    "alignment_pin",
+    "dovetail",
 ];
 
 /// Read `input` with the add tool of a feature of type `kind`, and give it
@@ -260,6 +264,9 @@ fn read_as(kind: &str, input: &Value) -> Result<Value, ToolError> {
         "mirror" => read::<add_mirror::AddMirror>(input),
         "hole" => read::<AddHole>(input),
         "standard_part" => read::<add_standard_part::AddStandardPart>(input),
+        "pin" => read::<add_pin::AddPin>(input),
+        "alignment_pin" => read::<add_alignment_pin::AddAlignmentPin>(input),
+        "dovetail" => read::<add_dovetail::AddDovetail>(input),
         other => Err(invalid(
             "set",
             format!(
@@ -279,7 +286,7 @@ pub(crate) fn plain_name(key: &str) -> &str {
 
 /// Graph fields that hold a length, a point or a list of points, which the
 /// add tools name with `_mm`.
-const LENGTHS: [&str; 14] = [
+const LENGTHS: [&str; 15] = [
     "centre",
     "d",
     "depth",
@@ -294,6 +301,7 @@ const LENGTHS: [&str; 14] = [
     "thickness",
     "through",
     "to",
+    "width",
 ];
 
 /// A feature of the graph as its add tool's input: units into the names,

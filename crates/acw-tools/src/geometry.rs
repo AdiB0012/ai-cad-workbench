@@ -449,7 +449,7 @@ impl Gate {
     }
 
     /// Whether `part` of `state` rebuilds with a body, before `record_print`
-    /// records a print of it (F-903, Appendix A, 2.15). The part as the
+    /// records a print of it (F-903, Appendix A, 2.16). The part as the
     /// kernel cannot make it, or with no body, such as a new part or one of
     /// standard parts only, is not what was printed. The gate's kept result
     /// answers where it has one, as for the viewport's rebuilds. A missing
