@@ -2983,6 +2983,65 @@ mod tests {
         assert_eq!(lifecycle_of(&wb, "plate"), modeled);
     }
 
+    /// The rule of spec section 4.9, end to end: a print of the part's
+    /// version makes it Printed; an edit of its geometry returns it to
+    /// Modeled with its print outdated; undo makes the print count again;
+    /// an edit elsewhere leaves it alone (F-900, F-903).
+    #[test]
+    fn a_geometry_edit_outdates_a_print_and_undo_brings_it_back() {
+        use acw_core::lifecycle::Status;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        let version = {
+            let Phase::Open(open) = &wb.phase else {
+                panic!("the plate is open");
+            };
+            let state = open.path.transactions().state();
+            acw_core::rebuild::part_version(state, "plate", &state.params().evaluate())
+                .unwrap()
+                .unwrap()
+        };
+        wb.close().unwrap();
+        let line = serde_json::json!({ "schema_version": 1, "id": 1, "part": "plate",
+            "version": version, "target": "p1s", "pinned": {}, "result": "ok", "at": AT });
+        fs::write(folder.join("prints.jsonl"), format!("{line}\n")).unwrap();
+        wb.set_geometry(Arc::new(|_: &Path| Box::new(Meshes::default())));
+        wb.open(&folder, AT).unwrap();
+        while wb.build_view() {}
+        wb.publish();
+        let printed = Lifecycle {
+            status: Status::Printed,
+            warnings: 0,
+            failed: false,
+            outdated: false,
+        };
+        assert_eq!(lifecycle_of(&wb, "plate"), printed);
+
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        while wb.build_view() {}
+        wb.publish();
+        assert_eq!(
+            lifecycle_of(&wb, "plate"),
+            Lifecycle {
+                status: Status::Modeled,
+                outdated: true,
+                ..printed.clone()
+            }
+        );
+
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        while wb.build_view() {}
+        wb.publish();
+        assert_eq!(lifecycle_of(&wb, "plate"), printed);
+
+        // A parameter the plate does not use changes nothing of it.
+        assert!(wb.set_parameter("spare", "2 mm", AT));
+        wb.publish();
+        assert_eq!(lifecycle_of(&wb, "plate"), printed);
+    }
+
     /// A part that does not rebuild has no geometry to build on: it is
     /// Planned, and says why (F-900).
     #[test]

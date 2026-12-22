@@ -11,6 +11,7 @@ use std::path::Path;
 use acw_core::ProjectState;
 use acw_core::lifecycle::{self, Check, Facts, Geometry, Lifecycle, Print};
 use acw_core::params::Evaluation;
+use acw_core::prints::PrintResult;
 use acw_core::rebuild;
 use acw_store::layout;
 
@@ -68,18 +69,24 @@ pub fn of(
     geometry: Geometry,
     files: &[String],
 ) -> Lifecycle {
-    let version = rebuild::part_request(state, part, values)
-        .ok()
-        .flatten()
-        .map(|request| rebuild::version(&request));
+    let version = rebuild::part_version(state, part, values).ok().flatten();
     // A target that cannot be used gets no check results.
     let target = state
         .target_of(part)
         .filter(|name| acw_tools::target::pinned(state, name).is_ok());
-    // The checks (ACW-57) and print records (ACW-65) join here.
+    // The checks (ACW-57) join here.
     let required: &[&str] = &[];
     let checks: &[Check<'_>] = &[];
-    let prints: &[Print<'_>] = &[];
+    // F-903: every print of the part. Fit feedback (F-904) is not in the
+    // records yet, so no part is Fit confirmed.
+    let prints: Vec<Print<'_>> = state
+        .prints_of(part)
+        .map(|(_, record)| Print {
+            version: &record.version,
+            ok: record.result == PrintResult::Ok,
+            fit_confirmed: false,
+        })
+        .collect();
     let prepared = prepared(part, files);
     lifecycle::derive(&Facts {
         version: version.as_deref(),
@@ -88,7 +95,7 @@ pub fn of(
         required,
         checks,
         prepared: &prepared,
-        prints,
+        prints: &prints,
     })
 }
 
