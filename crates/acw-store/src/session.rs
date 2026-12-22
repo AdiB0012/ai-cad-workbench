@@ -55,13 +55,52 @@ struct IntentLine {
     intent: Intent,
 }
 
-/// One line of `prints.jsonl` (F-903, D-15).
-#[derive(Serialize, Deserialize)]
-struct PrintLine {
+/// One line of `prints.jsonl` as it is written (F-903, D-15). It is read
+/// by [`read_print`], since serde's `flatten` would let an unknown field
+/// through and the next save would drop it.
+#[derive(Serialize)]
+struct PrintLine<'a> {
     schema_version: u32,
     id: u64,
     #[serde(flatten)]
-    record: PrintRecord,
+    record: &'a PrintRecord,
+}
+
+/// Line `number` of `prints.jsonl` at `path`: the record's id and the
+/// record. The schema version comes first, so a line a newer app wrote is
+/// named as such (NF-22). An unknown field is refused, not dropped.
+fn read_print(path: &Path, number: usize, line: &str) -> Result<(u64, PrintRecord), Error> {
+    let bad = |message: String| Error::Json {
+        path: path.to_path_buf(),
+        message: format!("line {number}: {message}"),
+    };
+    let mut fields: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(line).map_err(|e| bad(e.to_string()))?;
+    let version = fields
+        .remove("schema_version")
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| bad("schema_version is missing or not a whole number".into()))?;
+    if version != u64::from(SCHEMA_VERSION) {
+        return Err(bad(format!(
+            "schema version {version} is not {SCHEMA_VERSION}, the version this app reads"
+        )));
+    }
+    let id = fields
+        .remove("id")
+        .and_then(|v| v.as_u64())
+        .filter(|id| acw_core::prints::is_id(*id))
+        .ok_or_else(|| {
+            bad(format!(
+                "id is missing or not a whole number from 1 to {}",
+                acw_core::prints::MAX_ID
+            ))
+        })?;
+    let record: PrintRecord = serde_json::from_value(serde_json::Value::Object(fields))
+        .map_err(|e| bad(format!("print record {id}: {e}")))?;
+    if let Some(reason) = record.problem() {
+        return Err(bad(format!("print record {id}: {reason}")));
+    }
+    Ok((id, record))
 }
 
 /// `.acw/session.json`: the revision the project files hold, and the one
@@ -200,25 +239,14 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
             if line.trim().is_empty() {
                 continue;
             }
-            let bad = |message: String| Error::Json {
-                path: prints.clone(),
-                message: format!("line {}: {message}", i + 1),
-            };
-            let line: PrintLine = serde_json::from_str(line).map_err(|e| bad(e.to_string()))?;
-            if line.schema_version != SCHEMA_VERSION {
-                return Err(Error::UnsupportedVersion {
+            let (id, record) = read_print(&prints, i + 1, line)?;
+            if change.prints.contains_key(&id) {
+                return Err(Error::Json {
                     path: prints.clone(),
-                    found: line.schema_version,
-                    supported: SCHEMA_VERSION,
+                    message: format!("line {}: a second print record {id}", i + 1),
                 });
             }
-            if change.prints.contains_key(&line.id) {
-                return Err(bad(format!("a second print record {}", line.id)));
-            }
-            if let Some(reason) = line.record.problem() {
-                return Err(bad(format!("print record {}: {reason}", line.id)));
-            }
-            change = change.add_print(line.id, line.record);
+            change = change.add_print(id, record);
         }
     }
     let mut state = ProjectState::new();
@@ -280,7 +308,7 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
         let line = PrintLine {
             schema_version: SCHEMA_VERSION,
             id,
-            record: record.clone(),
+            record,
         };
         let json = serde_json::to_string(&line).map_err(|e| Error::Json {
             path: path.clone(),

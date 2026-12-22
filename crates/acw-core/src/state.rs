@@ -349,6 +349,12 @@ impl ProjectState {
             }
         }
         for (id, record) in &change.prints {
+            if !crate::prints::is_id(*id) {
+                return Err(Error::BadPrint {
+                    id: *id,
+                    reason: "its id is not a whole number from 1 to 2^53 - 1",
+                });
+            }
             if let Some(reason) = record.as_ref().and_then(PrintRecord::problem) {
                 return Err(Error::BadPrint { id: *id, reason });
             }

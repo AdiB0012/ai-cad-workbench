@@ -25,6 +25,15 @@ use crate::state::ProjectState;
 /// How many hex digits a part's version has: a SHA-256 (AD-14).
 pub const VERSION_LEN: usize = 64;
 
+/// The highest record id: the largest whole number the window's
+/// JavaScript holds exactly, 2^53 - 1. Ids run from 1.
+pub const MAX_ID: u64 = (1 << 53) - 1;
+
+/// True for a record id: a whole number from 1 to [`MAX_ID`].
+pub fn is_id(id: u64) -> bool {
+    (1..=MAX_ID).contains(&id)
+}
+
 /// How the print came out, in the user's words (F-903).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -97,7 +106,8 @@ pub fn is_version(text: &str) -> bool {
 
 /// The id the next record takes: one above the highest so far, from 1. A
 /// record is never removed but by undo, so an id is never given twice in
-/// one history.
+/// one history. Ids stop at [`MAX_ID`], so this never overflows; a state
+/// that holds [`MAX_ID`] already gets an id it refuses.
 pub fn next_id(state: &ProjectState) -> u64 {
     state
         .prints()
@@ -239,5 +249,21 @@ mod tests {
             );
             assert_eq!(state, ProjectState::new());
         }
+    }
+
+    #[test]
+    fn an_id_runs_from_1_to_what_javascript_holds_exactly() {
+        assert!(is_id(1) && is_id(MAX_ID));
+        let mut state = ProjectState::new();
+        for id in [0, MAX_ID + 1, u64::MAX] {
+            let change = ChangeSet::default().add_print(id, record("lid", 'a', PrintResult::Ok));
+            let err = state.apply(&change).unwrap_err();
+            assert!(matches!(err, crate::Error::BadPrint { .. }), "{err:?}");
+        }
+        let last = ChangeSet::default().add_print(MAX_ID, record("lid", 'a', PrintResult::Ok));
+        state.apply(&last).unwrap();
+        // No overflow: the next id is one the state refuses.
+        assert_eq!(next_id(&state), MAX_ID + 1);
+        assert!(!is_id(next_id(&state)));
     }
 }

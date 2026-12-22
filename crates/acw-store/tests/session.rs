@@ -508,11 +508,33 @@ fn a_broken_print_record_is_refused_with_its_line() {
             "line 3",
         ),
         (second.replace("0123456789abcdef", "0123"), "version"),
-        (good.clone(), "a second print record 1"),
+        (good.clone(), "line 3: a second print record 1"),
         (
-            good.replace(r#""schema_version":1"#, r#""schema_version":9"#),
-            "9",
+            second.replace(r#""schema_version":1"#, r#""schema_version":9"#),
+            "line 3: schema version 9 is not 1",
         ),
+        // A newer app's line is named as such, even with values this app
+        // does not know.
+        (
+            second
+                .replace(r#""schema_version":1"#, r#""schema_version":2"#)
+                .replace(r#""result":"ok""#, r#""result":"partial""#),
+            "line 3: schema version 2 is not 1",
+        ),
+        // A field the record does not have is refused, not dropped.
+        (
+            second.replace(r#""result":"ok""#, r#""result":"ok","notes":"warped""#),
+            "unknown field `notes`",
+        ),
+        (
+            second.replace(r#""id":2"#, r#""id":0"#),
+            "line 3: id is missing",
+        ),
+        (
+            second.replace(r#""id":2"#, r#""id":"2""#),
+            "line 3: id is missing",
+        ),
+        ("[1, 2]".to_string(), "line 3"),
     ];
     for (line, expected) in cases {
         fs::write(root.join("prints.jsonl"), format!("{good}\n\n{line}\n")).unwrap();
