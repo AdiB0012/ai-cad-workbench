@@ -201,7 +201,8 @@ def export(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     kernel.wait()
     state, reason = kernel.status()
     if state != "ready":
-        data = {"code": "KERNEL_FAILED", "feature": None, "message": f"the kernel did not load: {reason}"}
+        # The worker's own failure, not a finding about the part or its file.
+        data = {"code": "WORKER_CRASHED", "feature": None, "message": f"the kernel did not load: {reason}"}
         return error(id_, REBUILD_FAILED, data["message"], data)
     from acw_geometry.errors import RebuildError  # noqa: PLC0415 - after the kernel
     from acw_geometry.export import export_part  # noqa: PLC0415 - after the kernel
@@ -216,7 +217,7 @@ def export(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
                 "message": f"the file could not be written: {err.strerror or type(err).__name__}"}
         return error(id_, REBUILD_FAILED, data["message"], data)
     except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
-        data = {"code": "KERNEL_FAILED", "feature": None,
+        data = {"code": "WORKER_CRASHED", "feature": None,
                 "message": f"the worker failed: {type(err).__name__}: {err}"}
         return error(id_, REBUILD_FAILED, data["message"], data)
 

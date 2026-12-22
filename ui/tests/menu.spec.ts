@@ -346,6 +346,8 @@ test('the palette lists the menu\'s entries for the selection (NF-20)', async ({
   ]);
   for (const at of [TOP, FRONT_EDGE]) {
     await menuAt(page, at);
+    // The menu opens once the core has named what was clicked.
+    await expect(menu(page)).toBeVisible();
     const ids = await entries(page).evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-action') ?? ''));
     expect(ids.length).toBeGreaterThan(3);
     await page.keyboard.press('Escape');

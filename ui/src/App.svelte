@@ -20,7 +20,7 @@
   import { locale, setLocale, systemLocale } from './lib/i18n/index.svelte';
   import { isTextField, runShortcut } from './lib/keyboard';
   import { EditMenu } from './lib/menu/edit-menu.svelte';
-  import { registerProjectActions } from './lib/project-actions';
+  import { registerExportActions, registerProjectActions } from './lib/project-actions';
   import { registerShellActions } from './lib/shell-actions';
   import { View, systemTheme } from './lib/view.svelte';
 
@@ -35,6 +35,13 @@
   setContext('actions', actions);
   setContext('core', coreState);
   setContext('menu', menu);
+
+  // The exports of each part belong to the window, not to the project panel,
+  // so the palette has them while the panel is closed (F-702, NF-20).
+  $effect.pre(() => {
+    const removes = coreState.parts.map((part) => registerExportActions(actions, coreState, view, part.id));
+    return () => removes.forEach((remove) => remove());
+  });
 
   let info = $state<AppInfo | null>(null);
 

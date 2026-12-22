@@ -11,6 +11,7 @@ import type {
   Core,
   CouponReport,
   EditResult,
+  ExportFormat,
   Failure,
   FeatureView,
   FitTableView,
@@ -140,6 +141,11 @@ export class CoreState {
    */
   tools = $state.raw<MenuTool[]>([]);
 
+  /** The part whose export is under way, if any (F-702). */
+  exporting = $state<string | null>(null);
+  /** The core's answer to the last export, for the part's row. It holds until the model or the project changes. */
+  exported = $state<{ part: string; result: EditResult } | null>(null);
+
   private readonly core: Core;
   /** The newest revision any patch or command has named. */
   private seen = 0;
@@ -262,6 +268,7 @@ export class CoreState {
       // that gave it arrives before it is kept (see `edit`).
       if (set.project?.folder !== before?.folder || set.project?.revision !== before?.revision) {
         this.answer = null;
+        this.exported = null;
       }
       this.project = set.project;
     }
@@ -640,6 +647,27 @@ export class CoreState {
         return await this.core.invoke('read_call', { tool, input });
       } catch {
         return null;
+      }
+    });
+  }
+
+  /**
+   * Writes `part` of the committed model to the project's `exports/`
+   * (F-702). `exported` holds the tool's result, which names the file or
+   * carries a refusal; a command that failed shows as `failure`.
+   */
+  async exportPart(part: string, format: ExportFormat, label: string): Promise<void> {
+    await this.send(async () => {
+      this.exporting = part;
+      this.exported = null;
+      try {
+        const result = await this.core.invoke('export_call', { tool: 'export', input: { part, format }, label });
+        this.failure = null;
+        this.exported = { part, result };
+      } catch (err) {
+        this.failed(err);
+      } finally {
+        this.exporting = null;
       }
     });
   }

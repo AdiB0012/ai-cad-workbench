@@ -13,6 +13,7 @@
   import { t } from '../lib/i18n/index.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import ActionButton from './ActionButton.svelte';
+  import ExportMenu from './ExportMenu.svelte';
   import FeatureProperties from './FeatureProperties.svelte';
   import ParameterEditor from './ParameterEditor.svelte';
 
@@ -118,9 +119,12 @@
         <ul class="parts">
           {#each core.parts as part (part.id)}
             <li>
-              <!-- The menu key reaches this from the button inside. -->
-              <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <span class="part" oncontextmenu={(event) => onpartmenu(event, part.id)}><ActionButton id={`selection.part.${part.id}`} variant="text">{part.id}</ActionButton></span>
+              <div class="row">
+                <!-- The menu key reaches this from the button inside. -->
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <span class="part" oncontextmenu={(event) => onpartmenu(event, part.id)}><ActionButton id={`selection.part.${part.id}`} variant="text">{part.id}</ActionButton></span>
+                <ExportMenu part={part.id} />
+              </div>
               {#if part.features.length > 0}
                 {@const ids = part.features.map((f) => f.id)}
                 <ul class="features" role="listbox" aria-label={t('project.featuresOf', { part: part.id })}>
@@ -199,6 +203,13 @@
   }
   .parts > li {
     padding: 3px 0;
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 6px;
   }
   .part :global(button) {
     font: inherit;
