@@ -81,8 +81,8 @@ pub fn pattern(
 
 /// `add_standard_part@1` (F-401): as [`feature`], with the size's name, its
 /// standard and its dimensions from the rules engine's tables (AD-04). The
-/// size is looked up before anything else, so a size there is no table for
-/// is refused at the call's own field, with the sizes there are.
+/// size and the length are looked up before anything else, so one the
+/// tables lack is refused at the call's own field, with what there is.
 pub fn standard_part(
     input: &AddStandardPartInput,
     ctx: &Context,
@@ -92,6 +92,22 @@ pub fn standard_part(
     let style = input.style.map(|style| style.in_graph());
     let size = standard::size(kind, style, input.size.as_str())
         .map_err(|err| invalid(err.field, err.message))?;
+    if let Some(length) = &input.length_mm {
+        let length = match &length.0 {
+            crate::types::Value::Number(n) => Some(*n),
+            // An expression that does not resolve is refused with the
+            // feature, which names what is wrong with it.
+            crate::types::Value::Expr(text) => model
+                .params()
+                .evaluate()
+                .resolve(text, acw_core::Dimension::LENGTH)
+                .ok(),
+        };
+        if let Some(length) = length {
+            size.nominal(Some(length))
+                .map_err(|err| invalid(format!("{}_mm", err.field), err.message))?;
+        }
+    }
     let added = added("standard_part", input, ctx, model)?;
     let nominal = resolved_feature(model, &added).and_then(|f| f.get("nominal").cloned());
     let mut outcome = rebuilt(added, false);
