@@ -28,7 +28,9 @@ use super::{
     read_stderr,
 };
 use crate::http::{self, clean};
-use crate::{ChatRequest, GatewayError, Part, Reply, Role, Sink, ToolCall, ToolDef, ToolResult};
+use crate::{
+    ChatRequest, GatewayError, Message, Part, Reply, Role, Sink, ToolCall, ToolDef, ToolResult,
+};
 
 /// How long a reply waits for the program to end after its result.
 const EXIT_WAIT: Duration = Duration::from_secs(2);
@@ -129,6 +131,8 @@ pub(super) struct Run {
     /// Reads the program's error output, so it never waits on a full pipe.
     errors: Task<String>,
     tools: Option<Tools>,
+    /// The conversation up to the last reply, as the agent loop has it.
+    conversation: Vec<Message>,
     /// The calls of the last reply, whose results the run waits for.
     asked: Vec<ToolCall>,
     /// The instructions and tools the run started with.
@@ -231,6 +235,7 @@ impl Run {
             _writing: writing,
             errors: Task::spawn(read_stderr(stderr)),
             tools,
+            conversation: request.messages.clone(),
             asked: Vec::new(),
             system: request.system.clone(),
             offered: request.tools.clone(),
@@ -238,10 +243,12 @@ impl Run {
         })
     }
 
-    /// The results `request` brings, if it goes on with this run: it says
-    /// nothing but what came of the last reply's calls, under the same
-    /// instructions and with the same tools. Any other request starts a run
-    /// of its own, and so does one whose program has ended meanwhile.
+    /// The results `request` brings, if it goes on with this run: after the
+    /// conversation the model knows and its last reply, it says nothing but
+    /// what came of that reply's calls, under the same instructions and with
+    /// the same tools. Any other request starts a run of its own, such as
+    /// one whose earlier messages were cut to fit the model's window, and so
+    /// does one whose program has ended meanwhile.
     pub(super) fn answered_by(
         &mut self,
         request: &ChatRequest,
@@ -253,7 +260,15 @@ impl Run {
         {
             return None;
         }
-        let last = request.messages.last().filter(|m| m.role == Role::User)?;
+        let (last, before) = request.messages.split_last()?;
+        let (step, known) = before.split_last()?;
+        let calls = step.parts.iter().filter_map(|part| match part {
+            Part::ToolCall(call) => Some(call),
+            _ => None,
+        });
+        if last.role != Role::User || known != self.conversation || !calls.eq(&self.asked) {
+            return None;
+        }
         let results: Vec<&ToolResult> = last
             .parts
             .iter()
@@ -277,13 +292,15 @@ impl Run {
     }
 
     /// Hands Claude Code the `results` of the last reply's calls, so the
-    /// model goes on. Its next request goes into the connection log as the
+    /// model goes on with `conversation`. Its next request goes into the connection log as the
     /// first one did; local-only mode that turned on meanwhile refuses it.
     pub(super) fn go_on(
         &mut self,
+        conversation: &[Message],
         results: Vec<(ToolCall, ToolResult)>,
     ) -> Result<(), GatewayError> {
         self.outside.started().map_err(http::net_failure)?;
+        self.conversation = conversation.to_vec();
         self.asked.clear();
         if let Some(tools) = &mut self.tools {
             tools.results = results;

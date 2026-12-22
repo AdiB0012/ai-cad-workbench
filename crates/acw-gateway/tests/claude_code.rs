@@ -809,8 +809,9 @@ async fn a_claude_code_without_the_app_s_tools_says_so_and_stops() {
     assert!(setup.left().is_empty());
 }
 
-/// The agent loop goes on with other tools, such as in the next phase, or
-/// with a message of the user's: a new Claude Code gets the conversation.
+/// The agent loop goes on with other tools, such as in the next phase, with
+/// a message of the user's, or with a conversation cut to fit the model's
+/// window: a new Claude Code gets the conversation.
 #[tokio::test]
 async fn a_request_that_is_not_the_waiting_step_s_starts_claude_code_anew() {
     let setup = Setup::new();
@@ -832,7 +833,9 @@ async fn a_request_that_is_not_the_waiting_step_s_starts_claude_code_anew() {
         .push(Part::Text("And the lid?".into()));
     let mut a_result_less = results.clone();
     a_result_less.messages[2].parts.pop();
-    for request in [other_tools, a_note_more, a_result_less] {
+    let mut cut_to_fit = results.clone();
+    cut_to_fit.messages[0].parts = vec![Part::Text("(Left out.)".into())];
+    for request in [other_tools, a_note_more, a_result_less, cut_to_fit] {
         let again = ask_for(&adapter, &request).await.result.unwrap();
         // The stand-in starts over with its recording.
         assert_eq!(again, one);

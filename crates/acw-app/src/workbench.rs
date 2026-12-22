@@ -1409,6 +1409,14 @@ impl Workbench {
         Ok(())
     }
 
+    /// Save and close the open project as the app ends. The AI turn ends
+    /// first, so nothing it started outlives the app, also when the save
+    /// fails (F-309).
+    pub fn close_for_good(&mut self) -> Result<(), Failure> {
+        self.new_conversation();
+        self.close()
+    }
+
     /// Write committed edits to the project files (NF-10). The autosave
     /// thread calls it; the agent loop will call it after every AI turn.
     pub fn autosave(&mut self) -> Result<(), Failure> {

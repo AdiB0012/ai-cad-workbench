@@ -914,7 +914,7 @@ fn claude_code_script(dir: &Path, signed_in: bool, frames: &[Value]) -> PathBuf 
          esac\n\
          head -n 1 > /dev/null\n\
          cat '{}'\n\
-         touch '{}'\n\
+         echo $$ > '{}'\n\
          sleep 30\n",
         reply.display(),
         dir.join("replying").display()
@@ -953,11 +953,10 @@ fn checking_again_finds_claude_code_once_it_is_installed() {
     assert_eq!(slices["models"]["error"], Value::Null);
 }
 
+/// An app with a project, an unsaved edit and a request on Claude's plan,
+/// whose stand-in Claude Code has printed the start of its reply and waits.
 #[cfg(unix)]
-#[test]
-fn turning_local_only_on_stops_claude_code_mid_reply() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let settings = dir.path().join("config");
+fn mid_reply(dir: &Path) -> Run {
     // Claude Code lists the app's tools when it starts (AD-23).
     let tools: Vec<String> = acw_agent::offered(acw_agent::Phase::Clarify)
         .iter()
@@ -969,11 +968,11 @@ fn turning_local_only_on_stops_claude_code_mid_reply() {
             "type": "content_block_delta", "index": 0,
             "delta": { "type": "text_delta", "text": "Hello" } } }),
     ];
-    let program = claude_code_script(dir.path(), true, &frames);
-    let run = start_with(&settings, Some(program));
+    let program = claude_code_script(dir, true, &frames);
+    let run = start_with(&dir.join("config"), Some(program));
     run.invoke(
         "project_create",
-        json!({ "folder": dir.path().join("gearbox").to_str().unwrap() }),
+        json!({ "folder": dir.join("gearbox").to_str().unwrap() }),
     )
     .unwrap();
     run.invoke(
@@ -981,14 +980,29 @@ fn turning_local_only_on_stops_claude_code_mid_reply() {
         json!({ "provider": "claude_code", "model": "claude-opus-5-5", "base_url": null }),
     )
     .unwrap();
+    // An edit the project's files do not hold yet.
+    run.invoke(
+        "edit_call",
+        json!({ "tool": "set_parameter", "input": { "name": "wall", "value": "2 mm" },
+                "label": "Wall", "based_on": 0 }),
+    )
+    .unwrap();
     run.invoke("chat_send", json!({ "text": "Hi" })).unwrap();
-    // The stand-in printed its frames and waits.
     let started = Instant::now();
-    while !dir.path().join("replying").exists() {
+    while !dir.join("replying").exists() {
         assert!(started.elapsed() < Duration::from_secs(10));
         std::thread::sleep(Duration::from_millis(10));
     }
     std::thread::sleep(Duration::from_millis(100));
+    run
+}
+
+#[cfg(unix)]
+#[test]
+fn turning_local_only_on_stops_claude_code_mid_reply() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = mid_reply(dir.path());
+    let started = Instant::now();
     run.invoke("privacy_set_local_only", json!({ "on": true }))
         .unwrap();
     let reply = loop {
@@ -1004,4 +1018,55 @@ fn turning_local_only_on_stops_claude_code_mid_reply() {
     assert_eq!(reply["error"]["code"], "model_unreachable", "{reply}");
     let log = &run.slices()["privacy"]["connections"];
     assert_eq!(log[0]["purpose"], "claude_code", "{log}");
+}
+
+/// Whether the stand-in Claude Code in `dir` ends within `wait`. A process
+/// that ended and was not collected yet counts as ended.
+#[cfg(target_os = "linux")]
+fn ends_within(dir: &Path, wait: Duration) -> bool {
+    let pid = std::fs::read_to_string(dir.join("replying")).unwrap();
+    let runs = || {
+        std::fs::read_to_string(format!("/proc/{}/stat", pid.trim())).is_ok_and(|stat| {
+            let state = stat.rsplit_once(')').map(|(_, rest)| rest.trim_start());
+            !state.is_some_and(|s| s.starts_with(['Z', 'X']))
+        })
+    };
+    let started = Instant::now();
+    while runs() {
+        if started.elapsed() > wait {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn closing_the_project_stops_claude_code_mid_reply() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = mid_reply(dir.path());
+    assert!(!ends_within(dir.path(), Duration::ZERO));
+    run.invoke("project_close", json!({})).unwrap();
+    assert!(ends_within(dir.path(), Duration::from_secs(5)));
+}
+
+/// The reply is gone when the app's end goes on, not some time later: the
+/// app's process may end right after (F-309).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_end_of_the_app_stops_claude_code_mid_reply_also_when_the_save_fails() {
+    for save_fails in [false, true] {
+        let dir = tempfile::TempDir::new().unwrap();
+        let run = mid_reply(dir.path());
+        if save_fails {
+            std::fs::remove_dir_all(dir.path().join("gearbox")).unwrap();
+        }
+        let closed = run.bench().close_for_good(run._app.handle());
+        assert_eq!(closed.is_err(), save_fails, "{closed:?}");
+        // The kill is sent; the system needs a moment to carry it out.
+        assert!(ends_within(dir.path(), Duration::from_millis(500)));
+        // No reply is left whose end would come back to the app.
+        assert_eq!(run.slices()["chat"]["turn"], Value::Null);
+    }
 }
