@@ -84,6 +84,10 @@ pub struct Outcome {
     /// Set when the measurements come from the rebuild: the command path
     /// fills them in once the change has passed the rebuild gate.
     pub measure_from: Option<FeatureAt>,
+    /// The result quotes text from outside: from an imported file, such as
+    /// a printer profile read from a slicer. Once a turn has such a result,
+    /// its `io` calls wait for the user's click (NF-12).
+    pub quotes_outside_text: bool,
 }
 
 impl Outcome {
@@ -123,6 +127,11 @@ pub struct Envelope {
     /// result a caller sees.
     #[serde(skip)]
     pub measure_from: Option<FeatureAt>,
+    /// The result, or its error, quotes text from outside (NF-12). The
+    /// command path holds the turn to the gate's rule for outside text from
+    /// here on; the caller never sees the flag.
+    #[serde(skip)]
+    pub quotes_outside_text: bool,
 }
 
 impl From<Result<Outcome, ToolError>> for Envelope {
@@ -140,6 +149,7 @@ impl From<Result<Outcome, ToolError>> for Envelope {
                     affected,
                     error: None,
                     measure_from: outcome.measure_from,
+                    quotes_outside_text: outcome.quotes_outside_text,
                 }
             }
             Err(error) => Self {
@@ -148,6 +158,7 @@ impl From<Result<Outcome, ToolError>> for Envelope {
                 measure: Map::new(),
                 warnings: Vec::new(),
                 affected: error.part.iter().cloned().collect(),
+                quotes_outside_text: error.quotes_outside_text,
                 error: Some(error),
                 measure_from: None,
             },
