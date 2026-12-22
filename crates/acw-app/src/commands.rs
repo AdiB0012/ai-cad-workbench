@@ -1028,6 +1028,8 @@ pub struct Edited {
 /// (F-107, F-902). It goes through the tool registry and the rebuild gate,
 /// lands in the action log and is one undo step. `label` names it in the
 /// history, in the UI's language. A refused call answers with its error.
+/// `confirmed` is the user's click on the window's confirmation dialog of
+/// a `confirm` tool (F-209); left out, it is false.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn edit_call<R: Runtime>(
     app: AppHandle<R>,
@@ -1035,11 +1037,15 @@ pub async fn edit_call<R: Runtime>(
     tool: String,
     input: Value,
     label: String,
+    confirmed: Option<bool>,
     based_on: u64,
 ) -> Result<Edited, Failure> {
     let bench = bench.inner().clone();
+    let confirmed = confirmed.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        bench.change_with(&app, |wb, at| wb.edit(&tool, &input, &label, based_on, at))
+        bench.change_with(&app, |wb, at| {
+            wb.edit(&tool, &input, &label, confirmed, based_on, at)
+        })
     })
     .await
     .map_err(|err| Failure::new("io", err.to_string()))?
@@ -1066,6 +1072,18 @@ pub async fn edit_preview<R: Runtime>(
     .await
     .map_err(|err| Failure::new("io", err.to_string()))?
     .map(|(result, _)| result)
+}
+
+/// The tools the right-click menu may offer, with their input schemas
+/// (F-120): the `propose` and `read` tools a model may call too. A tool
+/// version never changes, so the answer is the same for the whole run and
+/// the window asks once (AD-01). It needs no project.
+#[tauri::command]
+pub async fn tools_list() -> Vec<Value> {
+    static TOOLS: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
+    TOOLS
+        .get_or_init(|| acw_tools::catalogue::menu_tools(&acw_tools::Registry::new()))
+        .clone()
 }
 
 /// A read tool on the committed model, such as `measure` (F-109). It

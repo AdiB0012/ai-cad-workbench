@@ -832,3 +832,53 @@ fn rules_only_rust_can_check() {
         assert_eq!(err.field.as_deref(), Some(field), "{id}: {input} -> {err}");
     }
 }
+
+/// F-120, AC-23: the right-click menu may offer only tools a model may call
+/// too, and gets each with its input schema in place.
+#[test]
+fn the_menu_gets_the_propose_and_read_tools_a_model_may_call() {
+    use acw_tools::catalogue::menu_tools;
+    use acw_tools::{Phase, policy};
+    let registry = Registry::new();
+    let listed = menu_tools(&registry);
+    let ids: Vec<&str> = listed.iter().map(|t| t["id"].as_str().unwrap()).collect();
+    for id in [
+        "add_fillet@1",
+        "add_chamfer@1",
+        "add_hole@1",
+        "add_shell@1",
+        "set_feature@1",
+        "delete_feature@1",
+        "delete_part@1",
+        "measure@1",
+    ] {
+        assert!(ids.contains(&id), "{id} is missing from {ids:?}");
+    }
+    let mut sorted = ids.clone();
+    sorted.sort_unstable();
+    assert_eq!(ids, sorted, "in name order");
+    for tool in &listed {
+        let id = tool["id"].as_str().unwrap();
+        let spec = registry.find(id).unwrap().spec;
+        assert!(
+            tool["effect"] == "propose" || tool["effect"] == "read",
+            "{id}"
+        );
+        assert_ne!(tool["risk"], "never_ai", "{id}");
+        // A model in the act phase or the clarify phase may call it.
+        assert!(
+            policy::offered(spec, &Context::agent(Phase::Act))
+                || policy::offered(spec, &Context::agent(Phase::Clarify)),
+            "{id}"
+        );
+        assert!(!tool["input"].to_string().contains("$ref"), "{id}");
+        assert_eq!(tool["input"]["type"], "object", "{id}");
+    }
+    // No tool that only the user may call, and none that acts outside the
+    // model, such as export.
+    assert!(!ids.iter().any(|id| id.starts_with("export@")), "{ids:?}");
+    assert_eq!(
+        listed.iter().find(|t| t["id"] == "delete_part@1").unwrap()["risk"],
+        "confirm"
+    );
+}

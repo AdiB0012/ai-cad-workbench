@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::error::ErrorCode;
 use crate::registry::Registry;
+use crate::spec::{Effect, Risk};
 
 /// Where the catalogue lives, from the repository root.
 pub const PATH: &str = "schemas/tools.json";
@@ -145,6 +146,40 @@ fn inline(schema: &Value, defs: &Map<String, Value>, inside: &mut Vec<String>) -
             .map(Value::Array),
         other => Some(other.clone()),
     }
+}
+
+/// The tools the right-click menu may offer (F-120; architecture, "Talking
+/// to the core"): the `propose` and `read` tools a model may call too, in
+/// name order, latest version of each. A `never_ai` tool is the user's
+/// alone and an `io` tool acts outside the model, so neither is listed,
+/// and every entry is a tool the AI can call with the same input (AC-23).
+/// Each comes with its definition's fields and its input schema with the
+/// definitions in place ([`inlined_input`]), as a model's tool list has it.
+pub fn menu_tools(registry: &Registry) -> Vec<Value> {
+    let catalogue = generate(registry);
+    let latest: Vec<&'static crate::ToolSpec> = registry
+        .offered(&crate::Context::user())
+        .into_iter()
+        .filter(|spec| matches!(spec.effect, Effect::Propose | Effect::Read))
+        .filter(|spec| spec.risk != Risk::NeverAi)
+        .collect();
+    latest
+        .into_iter()
+        .filter_map(|spec| {
+            let id = spec.id();
+            let input = inlined_input(&catalogue, &id)?;
+            Some(json!({
+                "id": id,
+                "name": spec.name,
+                "version": spec.version,
+                "group": spec.group,
+                "effect": spec.effect,
+                "risk": spec.risk,
+                "summary": spec.summary,
+                "input": input,
+            }))
+        })
+        .collect()
 }
 
 /// [`input_document`] for a tool's measurements.
