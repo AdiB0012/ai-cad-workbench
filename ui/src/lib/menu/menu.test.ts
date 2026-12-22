@@ -17,21 +17,24 @@ const face = (name: string, part = 'plate'): Selected => ({ part, kind: 'face', 
 const edge = (a: string, b: string, part = 'plate'): Selected => ({ part, kind: 'edge', reference: { edge: [a, b] } });
 const whole: Selected = { part: 'plate', kind: 'part', reference: null };
 
-function mesh(bodies: Record<string, string[]>): PartMesh {
-  return {
-    part: 'plate',
-    state: 'ready',
-    error: null,
-    bodies: Object.entries(bodies).map(([body, names]) => ({
+function mesh(bodies: Record<string, string[]>, standard: Record<string, string[]> = {}): PartMesh {
+  const drawn = (shapes: Record<string, string[]>, standard_part: boolean) =>
+    Object.entries(shapes).map(([body, names]) => ({
       body,
       handle: body,
       triangles: 12,
       faces: names.map((name) => [name]),
       edges: [],
-    })),
-  };
+      standard_part,
+    }));
+  return { part: 'plate', state: 'ready', error: null, bodies: [...drawn(bodies, false), ...drawn(standard, true)] };
 }
-const MESHES = [mesh({ main: ['base.end', 'base.side[a]', 'base.side[b]'], cutter: ['pin.end', 'pin.side[c]'] })];
+const MESHES = [
+  mesh(
+    { main: ['base.end', 'base.side[a]', 'base.side[b]'], cutter: ['pin.end', 'pin.side[c]'] },
+    { axle_bearing: ['axle_bearing[c].outer', 'axle_bearing[c].end'] },
+  ),
+];
 const target = (...selection: Selected[]): Target => {
   const found = targetOf(selection, MESHES);
   if (!found) throw new Error('no target');
@@ -42,7 +45,7 @@ const names = (...selection: Selected[]) => formsFor(TOOLS, targetOf(selection, 
 function features(...ids: [string, string][]): FeatureView[] {
   return ids.map(([id, kind]) => ({ id, kind, suppressed: false, inputs: {}, settable: true, intent: null }));
 }
-const PART: PartView = { id: 'plate', aliases: { top: 'base.end' }, features: features(['outline', 'sketch'], ['base', 'extrude'], ['fillet_1', 'fillet']) };
+const PART: PartView = { id: 'plate', made_for: null, aliases: { top: 'base.end' }, features: features(['outline', 'sketch'], ['base', 'extrude'], ['fillet_1', 'fillet']) };
 
 describe('schema', () => {
   it('knows every keyword the tools use', () => {
@@ -101,6 +104,9 @@ describe('schema', () => {
     expect(insert.required).toContain('size');
     expect(insert.refused).toEqual(['diameter_mm', 'depth_mm']);
     expect(rulesOf(hole, { kind: 'clearance' }).refused).toEqual(['diameter_mm']);
+    expect(rulesOf(hole, { kind: 'clearance' }).words).toEqual({});
+    const standard = tool('add_standard_part').input;
+    expect(rulesOf(standard, { kind: 'nut' })).toMatchObject({ refused: ['length_mm'], words: { style: ['hex', 'thin'] } });
   });
 
   it('tells how a form asks for a field', () => {
@@ -128,7 +134,7 @@ describe('the menu for a selection', () => {
   it('offers the tools that take every selected thing', () => {
     expect(names(edge('base.end', 'base.side[a]'))).toEqual(['add_fillet', 'add_chamfer', 'add_revolve']);
     expect(names(edge('base.end', 'base.side[a]'), edge('base.end', 'base.side[b]'))).toEqual(['add_fillet', 'add_chamfer']);
-    expect(names(face('base.end'))).toEqual(['add_hole', 'add_shell', 'add_mirror', 'set_alias']);
+    expect(names(face('base.end'))).toEqual(['add_hole', 'add_standard_part', 'add_shell', 'add_mirror', 'set_alias']);
     expect(names(face('base.end'), face('base.side[a]'))).toEqual(['add_shell']);
     // A sketch needs entities, which a short form cannot ask for.
     expect(names(face('base.end'))).not.toContain('add_sketch');
@@ -156,6 +162,10 @@ describe('the menu for a selection', () => {
     expect(names(face('base.end'), face('pin.end'))).toEqual([]);
     // A part that waits for its first rebuild shows no bodies yet.
     expect(targetOf([face('base.end')], [{ part: 'plate', state: 'building', bodies: [], error: null }])?.body).toBe('main');
+    // A standard part is no body, so nothing changes it, but the next part may stand on it.
+    expect(target(face('axle_bearing[c].end')).body).toBeNull();
+    expect(names(face('axle_bearing[c].end'))).toEqual(['add_standard_part', 'set_alias']);
+    expect(targetOf([face('axle_bearing[c].end')], [mesh({}, { axle_bearing: ['axle_bearing[c].end'] })])?.body).toBeNull();
     const form = formFor(tool('add_fillet'), target(edge('pin.end', 'pin.side[c]')))!;
     expect(inputOf(form, { ...startValues(form, PART, 'Fillet'), radius_mm: '1' }, [])).toMatchObject({ body: 'cutter' });
   });
@@ -214,8 +224,37 @@ describe('a tool form', () => {
     expect(inputOf(form, { ...values, at: ['10', ''] }, [])).toBeNull();
   });
 
+  it('follows the kind of a standard part', () => {
+    const form = formFor(tool('add_standard_part'), target(face('base.end')))!;
+    const start = startValues(form, PART, 'Standard part');
+    const shown = (kind: string) => shownFields(form, { ...start, kind }).map((f) => `${f.name}${f.required ? '*' : ''}`);
+    const styles = (kind: string) => shownFields(form, { ...start, kind }).find((f) => f.name === 'style')?.kind;
+    expect(start.kind).toBe('screw');
+    expect(shown('screw')).toEqual(['kind*', 'size*', 'length_mm*', 'offset_mm', 'reverse', 'style', 'at*']);
+    expect(shown('nut')).toEqual(['kind*', 'size*', 'offset_mm', 'reverse', 'style', 'at*']);
+    expect(shown('bearing')).toEqual(['kind*', 'size*', 'offset_mm', 'reverse', 'at*']);
+    expect(styles('screw')).toEqual({ kind: 'choice', options: ['socket_head', 'button_head', 'countersunk'] });
+    expect(styles('nut')).toEqual({ kind: 'choice', options: ['hex', 'thin'] });
+    // A head picked for a screw is not sent for a nut, and neither is its length.
+    const values = { ...start, size: 'M3', length_mm: '10', style: 'countersunk', at: ['10', '-5.5'] };
+    expect(inputOf(form, values, [])).toMatchObject({ kind: 'screw', length_mm: 10, style: 'countersunk' });
+    const nut = inputOf(form, { ...values, kind: 'nut' }, []);
+    expect(nut).toEqual({
+      part: 'plate',
+      id: 'standard_part_1',
+      intent: 'Standard part',
+      on: { face: 'base.end' },
+      kind: 'nut',
+      size: 'M3',
+      reverse: false,
+      at: [{ id: 'p1', at_mm: [10, -5.5] }],
+    });
+    expect(holds(tool('add_standard_part').input, nut)).toBe(true);
+  });
+
   it('fills every tool it offers with a call the schema takes', () => {
     const typed = {
+      length_mm: '10',
       radius_mm: '1',
       distance_mm: '1',
       thickness_mm: '2',
@@ -251,6 +290,7 @@ describe('a tool form', () => {
     });
     const part: PartView = {
       id: 'plate',
+      made_for: null,
       aliases: {},
       features: [
         feature('outline', 'sketch'),
@@ -263,12 +303,14 @@ describe('a tool form', () => {
         feature('row', 'pattern'),
         feature('corners', 'fillet'),
         feature('hollow', 'shell'),
+        feature('bolts', 'standard_part'),
       ],
     };
     const mirror = formFor(tool('add_mirror'), target(face('base.end')))!;
-    expect(choicesOf('features', mirror, part)).toEqual(['base', 'screws', 'row']);
+    expect(choicesOf('features', mirror, part)).toEqual(['base', 'screws', 'row', 'bolts']);
     const onCutter = formFor(tool('add_mirror'), target(face('pin.end')))!;
-    expect(choicesOf('features', onCutter, part)).toEqual(['pin']);
+    // A standard part has no body, so a mirror on any body copies it.
+    expect(choicesOf('features', onCutter, part)).toEqual(['pin', 'bolts']);
     expect(choicesOf('sketch', mirror, part)).toEqual(['outline']);
     expect(choicesOf('sketch', mirror, undefined)).toEqual([]);
   });

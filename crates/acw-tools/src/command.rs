@@ -17,6 +17,11 @@
 //!   staged: the [`Gate`] rebuilds the parts it touches (F-104, AD-17). A
 //!   change that passes carries a `REF_MOVED` warning for each reference
 //!   that moved (F-106).
+//! - **A refused change starts guided recovery** (F-214). A hand edit
+//!   leaves a [`Search`] for its fixes, which the app runs step by step
+//!   ([`CommandPath::take_search`], [`CommandPath::search`]). A call of a
+//!   turn answers with the fixes in its error. A fix the user picked runs
+//!   in a workspace of its own ([`CommandPath::begin_recovery`]).
 
 use std::cell::RefCell;
 
@@ -29,6 +34,7 @@ use crate::error::ToolError;
 use crate::geometry::{Gate, Geometry, NoWorker, Shown};
 use crate::log::{ActionLog, Event, redact, was_redacted};
 use crate::policy::{Actor, Confirm, Context};
+use crate::recovery::{Bench, FixCall, Search};
 use crate::registry::{Confirmation, Executor, Registry};
 use crate::spec::Effect;
 use crate::tools::Call;
@@ -83,6 +89,66 @@ pub struct CommandPath {
     gate: Gate,
     transactions: Transactions,
     turn: Option<Turn>,
+    /// The search for the fixes of the last hand edit, when a part's
+    /// failure refused it (F-214).
+    search: Option<Search>,
+}
+
+/// A change a part's failure refused, before anything is done about it.
+struct Refused {
+    ctx: Context,
+    call: FixCall,
+    /// The change, when the executor could propose one.
+    change: Option<ChangeSet>,
+}
+
+/// The trials of a search run as the calls of a turn do: checked, run and
+/// gated one by one, on a copy of the model. Nothing is staged, journaled
+/// or logged.
+struct Trials<'a> {
+    registry: &'a Registry,
+    executor: &'a dyn Executor,
+    gate: &'a mut Gate,
+}
+
+impl Bench for Trials<'_> {
+    fn run(
+        &mut self,
+        ctx: &Context,
+        state: &ProjectState,
+        call: &FixCall,
+    ) -> Result<ProjectState, ToolError> {
+        let checked = self.registry.check(ctx, &call.tool, &call.input)?;
+        let routed = Routed {
+            core: self.executor,
+            gate: RefCell::new(&mut *self.gate),
+        };
+        let mut envelope = self.registry.dispatch(&checked, ctx, None, &routed, state);
+        if let Some(err) = envelope.error {
+            return Err(err);
+        }
+        // The copy is thrown away, so its records need no time (NF-09).
+        let Some(change) = CommandPath::change_of(&mut envelope, "")? else {
+            return Ok(state.clone());
+        };
+        let mut after = state.clone();
+        after.apply(&change).map_err(from_core)?;
+        self.gate.check(state, &after)?;
+        Ok(after)
+    }
+
+    fn rebuilt(&mut self, state: &ProjectState, part: &str) -> Result<Option<Value>, ToolError> {
+        self.gate.rebuilt(state, part)
+    }
+
+    fn query(
+        &mut self,
+        state: &ProjectState,
+        part: &str,
+        measure: Value,
+    ) -> Result<Value, ToolError> {
+        self.gate.query(state, part, measure)
+    }
 }
 
 impl CommandPath {
@@ -98,7 +164,56 @@ impl CommandPath {
             gate: Gate::new(geometry),
             transactions,
             turn: None,
+            search: None,
         }
+    }
+
+    /// The search for the fixes of the last hand edit, once, when a part's
+    /// failure refused that edit (F-214).
+    pub fn take_search(&mut self) -> Option<Search> {
+        self.search.take()
+    }
+
+    /// The search for the fixes of a part of the committed model that does
+    /// not rebuild, such as one that was broken when its project opened
+    /// (F-104, F-214). `None` when the part rebuilds, or is not there.
+    pub fn broken(&mut self, part: &str) -> Option<Search> {
+        let state = self.transactions.state();
+        let mut err = self.gate.rebuilt(state, part).err()?;
+        err.part.get_or_insert_with(|| part.to_string());
+        Some(Search::new(Context::user(), err, None, state.clone(), None))
+    }
+
+    /// Runs the next call of the fix `search` tries on a copy of the model,
+    /// and says whether there is more to do. A trial changes nothing and
+    /// lands in no log, like a preview.
+    pub fn search(&mut self, search: &mut Search) -> bool {
+        search.step(&mut Trials {
+            registry: &self.registry,
+            executor: self.executor.as_ref(),
+            gate: &mut self.gate,
+        });
+        search.is_searching()
+    }
+
+    /// The search a refused change starts, on `base`, the model it was
+    /// refused on.
+    fn search_for(refused: Refused, error: ToolError, base: &ProjectState) -> Search {
+        let after = refused.change.and_then(|change| {
+            let mut after = base.clone();
+            after.apply(&change).ok()?;
+            Some(after)
+        });
+        Search::new(refused.ctx, error, Some(refused.call), base.clone(), after)
+    }
+
+    /// Whether an executor's refusal is a part's failure at another
+    /// feature than the call's own, as when a deletion would leave a later
+    /// feature without its face (Appendix A, 2.7).
+    fn elsewhere(err: &ToolError, input: &Value) -> bool {
+        err.feature
+            .as_deref()
+            .is_some_and(|f| input.get("id").and_then(Value::as_str) != Some(f))
     }
 
     /// Refuse `change` if it breaks a part: on top of the committed state
@@ -288,9 +403,19 @@ impl CommandPath {
         based_on: u64,
         sinks: &mut Sinks<'_>,
     ) -> Envelope {
+        self.search = None;
         let (envelope, revision) = match self.propose_hand(request) {
-            (envelope, None) => (envelope, None),
-            (mut envelope, Some((change, warnings))) => {
+            (envelope, Proposed::Nothing) => (envelope, None),
+            (envelope, Proposed::Refused(refused)) => {
+                if let (Some(error), Ok(())) =
+                    (envelope.error.clone(), self.transactions.can_edit(based_on))
+                {
+                    let base = self.transactions.state();
+                    self.search = Some(Self::search_for(refused, error, base));
+                }
+                (envelope, None)
+            }
+            (mut envelope, Proposed::Change(change, warnings)) => {
                 match self
                     .transactions
                     .edit(Source::Hand, label, change, based_on, sinks.journal)
@@ -331,8 +456,8 @@ impl CommandPath {
             return Self::failed(&self.tool_id(request.tool), from_core(err));
         }
         match self.propose_hand(request) {
-            (envelope, None) => envelope,
-            (mut envelope, Some((_, warnings))) => {
+            (envelope, Proposed::Nothing | Proposed::Refused(_)) => envelope,
+            (mut envelope, Proposed::Change(_, warnings)) => {
                 envelope.warnings.extend(warnings);
                 envelope
             }
@@ -340,16 +465,12 @@ impl CommandPath {
     }
 
     /// A hand edit up to its commit: the user's call checked, run against
-    /// the committed model and gated. The change and its warnings come back
-    /// when the call proposes one that passes.
-    fn propose_hand(
-        &mut self,
-        request: Request<'_>,
-    ) -> (Envelope, Option<(ChangeSet, Vec<Warning>)>) {
+    /// the committed model and gated.
+    fn propose_hand(&mut self, request: Request<'_>) -> (Envelope, Proposed) {
         let ctx = Context::user();
         let checked = match self.registry.check(&ctx, request.tool, request.input) {
             Ok(checked) => checked,
-            Err(err) => return (Envelope::from(Err(err)), None),
+            Err(err) => return (Envelope::from(Err(err)), Proposed::Nothing),
         };
         let id = checked.spec().id();
         let routed = Routed {
@@ -363,15 +484,30 @@ impl CommandPath {
             &routed,
             self.transactions.state(),
         );
-        if !envelope.ok {
-            return (envelope, None);
+        let refused = |change| {
+            Proposed::Refused(Refused {
+                ctx,
+                call: FixCall {
+                    tool: request.tool.to_string(),
+                    input: request.input.clone(),
+                },
+                change,
+            })
+        };
+        if let Some(err) = &envelope.error {
+            let proposed = if Self::elsewhere(err, request.input) {
+                refused(None)
+            } else {
+                Proposed::Nothing
+            };
+            return (envelope, proposed);
         }
         match Self::change_of(&mut envelope, request.at) {
-            Err(err) => (Self::failed(&id, err), None),
-            Ok(None) => (envelope, None),
+            Err(err) => (Self::failed(&id, err), Proposed::Nothing),
+            Ok(None) => (envelope, Proposed::Nothing),
             Ok(Some(change)) => match self.gated(false, &change, &id, &mut envelope) {
-                Err(err) => (Self::failed(&id, err), None),
-                Ok(warnings) => (envelope, Some((change, warnings))),
+                Err(err) => (Self::failed(&id, err), refused(Some(change))),
+                Ok(warnings) => (envelope, Proposed::Change(change, warnings)),
             },
         }
     }
@@ -390,7 +526,30 @@ impl CommandPath {
                 "the user's edits are hand edits; they open no workspace",
             ));
         }
-        let source = source_of(ctx.actor);
+        self.open_workspace(ctx, source_of(ctx.actor), based_on, at, log)
+    }
+
+    /// Open the staged workspace for a fix the user picked in guided
+    /// recovery (F-214). The fix's calls run in it as the user's, each
+    /// with [`CommandPath::call`]; the user then accepts the preview as one
+    /// undo step, or rejects it and is back at the last good state.
+    pub fn begin_recovery(
+        &mut self,
+        based_on: u64,
+        at: &str,
+        log: &mut dyn ActionLog,
+    ) -> Result<(), ToolError> {
+        self.open_workspace(&Context::user(), Source::Recovery, based_on, at, log)
+    }
+
+    fn open_workspace(
+        &mut self,
+        ctx: &Context,
+        source: Source,
+        based_on: u64,
+        at: &str,
+        log: &mut dyn ActionLog,
+    ) -> Result<(), ToolError> {
         self.transactions
             .begin(source, based_on)
             .map_err(from_core)?;
@@ -410,7 +569,8 @@ impl CommandPath {
 
     /// A call inside the open workspace. It runs against the workspace, so
     /// it sees the turn's earlier calls, and its change is staged, not
-    /// committed.
+    /// committed. When a part's failure refuses a model's call, the error
+    /// carries the fixes the core tried on the workspace (F-214).
     pub fn call(
         &mut self,
         ctx: &Context,
@@ -467,7 +627,10 @@ impl CommandPath {
             &routed,
             self.transactions.view(),
         );
-        if !envelope.ok {
+        if let Some(err) = &envelope.error {
+            if Self::elsewhere(err, request.input) {
+                self.offer_fixes(ctx, request, None, &mut envelope);
+            }
             return envelope;
         }
         let change = match Self::change_of(&mut envelope, request.at) {
@@ -477,7 +640,11 @@ impl CommandPath {
         };
         let warnings = match self.gated(true, &change, &id, &mut envelope) {
             Ok(warnings) => warnings,
-            Err(err) => return Self::failed(&id, err),
+            Err(err) => {
+                let mut envelope = Self::failed(&id, err);
+                self.offer_fixes(ctx, request, Some(change), &mut envelope);
+                return envelope;
+            }
         };
         let savepoint = match self.transactions.savepoint() {
             Ok(savepoint) => savepoint,
@@ -491,6 +658,32 @@ impl CommandPath {
         }
         envelope.warnings.extend(warnings);
         envelope
+    }
+
+    /// Puts the fixes for a refused call of a model into its error. The
+    /// search runs to its end: the turn waits for the answer anyway. A
+    /// stopped turn stops the worker, which ends the search too (F-209).
+    fn offer_fixes(
+        &mut self,
+        ctx: &Context,
+        request: Request<'_>,
+        change: Option<ChangeSet>,
+        envelope: &mut Envelope,
+    ) {
+        let Some(error) = envelope.error.as_mut().filter(|_| ctx.actor.is_model()) else {
+            return;
+        };
+        let refused = Refused {
+            ctx: *ctx,
+            call: FixCall {
+                tool: request.tool.to_string(),
+                input: request.input.clone(),
+            },
+            change,
+        };
+        let mut search = Self::search_for(refused, error.clone(), self.transactions.view());
+        while self.search(&mut search) {}
+        error.fixes = search.fixes();
     }
 
     /// Drop the change of the last call that staged one (F-214). The
@@ -754,8 +947,12 @@ impl CommandPath {
                         phase: None,
                         read_outside_text: *read_outside_text,
                     };
-                    self.begin(&ctx, *based_on, at, sinks.log)
-                        .map_err(|e| diverged(e.to_string()))?;
+                    if *source == Source::Recovery {
+                        self.begin_recovery(*based_on, at, sinks.log)
+                    } else {
+                        self.begin(&ctx, *based_on, at, sinks.log)
+                    }
+                    .map_err(|e| diverged(e.to_string()))?;
                 }
                 Event::Call {
                     at,
@@ -848,6 +1045,16 @@ impl CommandPath {
     }
 }
 
+/// What a hand edit came to before its commit.
+enum Proposed {
+    /// No change: a refusal of the call itself, or a call without one.
+    Nothing,
+    /// A part's failure refused the change (F-214).
+    Refused(Refused),
+    /// A change that passed the gate, with its warnings.
+    Change(ChangeSet, Vec<Warning>),
+}
+
 /// Where a replay stopped matching its log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diverged {
@@ -877,12 +1084,20 @@ fn actor_of(source: Source) -> Actor {
 
 /// A replayed call must give the result the log holds: the same `ok`, the
 /// same change, measurements, warnings, affected parts and error. Both
-/// sides are compared with secrets replaced, as the log stores them.
+/// sides are compared with secrets replaced, as the log stores them. The
+/// fixes an error offers are left out: they are what the core proposed
+/// next, not what the call did, and a search that a crash or a stop ended
+/// early found fewer (F-214).
 fn same_outcome(envelope: &Envelope, logged: &Value) -> Result<(), String> {
     let mut now = serde_json::to_value(envelope).unwrap_or_default();
     redact(&mut now);
     let mut then = logged.clone();
     redact(&mut then);
+    for side in [&mut now, &mut then] {
+        if let Some(error) = side.get_mut("error").and_then(Value::as_object_mut) {
+            error.remove("fixes");
+        }
+    }
     if now == then {
         return Ok(());
     }

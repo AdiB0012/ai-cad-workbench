@@ -12,6 +12,7 @@ pub mod commands;
 pub mod costs;
 pub mod coupon;
 mod error;
+pub mod fixes;
 pub mod geometry;
 pub mod keys;
 pub mod materials;
@@ -156,6 +157,11 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::chat_approve,
             commands::chat_accept,
             commands::chat_reject,
+            commands::fix_search,
+            commands::fix_preview,
+            commands::fix_back,
+            commands::fix_accept,
+            commands::fix_dismiss,
             commands::chat_stop,
             commands::chat_confirm,
             commands::limits_set,
@@ -281,11 +287,11 @@ fn follow_month<R: Runtime>(app: &AppHandle<R>, bench: &Bench) -> Result<(), wor
 }
 
 /// Saves and closes the open project when the app ends, so its files hold
-/// every committed edit.
+/// every committed edit, and stops the AI turn under way.
 fn save_on_exit<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
     if let RunEvent::Exit = event
         && let Some(bench) = tauri::Manager::try_state::<Bench>(app)
-        && let Err(err) = bench.change(app, |wb, _| wb.close())
+        && let Err(err) = bench.close_for_good(app)
     {
         eprintln!("the project was not saved on exit: {}", err.detail);
     }

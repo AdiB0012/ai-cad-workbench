@@ -15,6 +15,8 @@
 //! - [`rebuild`]: the `rebuild_part` request, with every quantity resolved.
 //! - [`fits`]: the fit table a part's holes by kind take their numbers
 //!   from, and what each hole took (F-503).
+//! - [`standard`]: standard parts, from a size's name to finished numbers
+//!   (F-401).
 //! - [`state`]: the project state in memory, and change sets with exact
 //!   inverses.
 //! - [`transaction`]: the one writer: the staged workspace, commits, and
@@ -27,6 +29,7 @@ pub mod graph;
 pub mod names;
 pub mod params;
 pub mod rebuild;
+pub mod standard;
 pub mod state;
 pub mod transaction;
 pub mod units;

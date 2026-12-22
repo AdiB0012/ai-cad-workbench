@@ -12,11 +12,15 @@
 //!   holes from the rebuild: each hole the feature should make must be
 //!   there, and with a bound the kernel measures the diameter of every
 //!   hole's wall. `clearance` is the kernel's
-//!   shortest distance between two named faces.
+//!   shortest distance between two named faces. `fits_target` puts the
+//!   part's box in the usable volume of the printer its target pins
+//!   (F-802).
 //! - **What this version cannot check is said, not passed.** `checks_pass`
-//!   needs the print checks (F-504) and `fits_target` the check against
-//!   the usable volume of the part's target (F-802). Verify reports them
-//!   as not checked, so a plan that holds one is never shown as done.
+//!   needs the print checks (F-504), so Verify reports it as not checked.
+//!   So it does for `fits_target` on a part without a usable target, and
+//!   for a box that fits the usable volume but finds no place on the plate
+//!   clear of its exclusion zones: the box cannot say whether the part's
+//!   outline clears them. Each keeps a plan from being shown as done.
 //! - **After each step, only what is kept.** [`Depth::Quick`] reads the
 //!   rebuilds the gate kept and asks the kernel nothing, so it is cheap
 //!   enough to run after every call of a turn. What needs the kernel, and
@@ -27,7 +31,10 @@ use acw_core::ProjectState;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use acw_print::VolumeVerdict;
+
 use crate::geometry::{Gate, all_names, part_size};
+use crate::target::made_for;
 use crate::tools::submit_plan::{Assertion, AssertionKind, SubmitPlanInput};
 use crate::types::BaseAxis;
 
@@ -58,7 +65,8 @@ pub enum Status {
     /// It needs the kernel's measurement, or what it names is not built
     /// yet: both wait until the build is done ([`Depth::Quick`] only).
     Pending,
-    /// This version cannot check it.
+    /// This version cannot check it, or what it is checked against is
+    /// missing, such as the part's target.
     Unchecked,
 }
 
@@ -69,7 +77,8 @@ pub struct Check {
     pub id: String,
     pub status: Status,
     /// The length code measured, in mm: the extent for `size`, the
-    /// diameter for `hole`, the distance for `clearance`.
+    /// diameter for `hole`, the distance for `clearance`. `fits_target`
+    /// has none: its detail gives the excess along each axis.
     pub measured_mm: Option<f64>,
     /// Why it failed, waits or was not checked, in the core's words.
     pub detail: Option<String>,
@@ -152,15 +161,10 @@ fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> 
                 Some("the print checks (F-504) do not run in this version".into()),
             );
         }
-        AssertionKind::FitsTarget => {
-            return Check::new(
-                id,
-                Status::Unchecked,
-                None,
-                Some("this version has no check against the usable volume (F-802)".into()),
-            );
-        }
-        AssertionKind::Size | AssertionKind::Hole | AssertionKind::Clearance => {}
+        AssertionKind::Size
+        | AssertionKind::Hole
+        | AssertionKind::Clearance
+        | AssertionKind::FitsTarget => {}
     }
     // submit_plan made sure every assertion names its part.
     let Some(part) = a.part.as_ref().map(|p| p.as_str()) else {
@@ -179,6 +183,7 @@ fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> 
     };
     match a.kind {
         AssertionKind::Size => size(a, part, &result),
+        AssertionKind::FitsTarget => fits_target(id, part, state, &result),
         AssertionKind::Hole => hole(a, part, state, &result, gate, depth),
         _ => clearance(a, part, state, gate, depth),
     }
@@ -199,6 +204,44 @@ fn size(a: &Assertion, part: &str, result: &Value) -> Check {
         return Check::failed(id, None, format!("part {part:?} has no size along {axis}"));
     };
     bounded(id, extent, a, &format!("its extent along {axis}"))
+}
+
+/// Whether the part's box fits the usable volume of its target's printer
+/// (F-802). It reads the box of the kept rebuild, so it needs no kernel and
+/// holds after each step as after the build. A part without a usable
+/// target is not checked: a target is the user's choice (F-800), not
+/// something the model fixes by building.
+fn fits_target(id: &str, part: &str, state: &ProjectState, result: &Value) -> Check {
+    let unchecked = |detail: String| Check::new(id, Status::Unchecked, None, Some(detail));
+    let target = match made_for(state, part) {
+        Some((_, Ok(target))) => target,
+        Some((name, Err(err))) => {
+            return unchecked(format!(
+                "part {part:?} is made for the target {name:?}, which cannot be used until \
+                 it is set again: {err}"
+            ));
+        }
+        None => {
+            return unchecked(format!(
+                "part {part:?} has no manufacturing target: neither it nor the project names one"
+            ));
+        }
+    };
+    let Some((_, bbox)) = part_size(result) else {
+        return Check::failed(id, None, format!("part {part:?} has no body"));
+    };
+    let size = [0, 1, 2].map(|i| bbox["size"][i].as_f64().unwrap_or(f64::NAN));
+    let fit = target.printer.usable.fit(size);
+    let problem = || {
+        fit.problem()
+            .map(|p| format!("on the {}, {p}", target.printer.name))
+    };
+    match fit.verdict {
+        // A part that fits only once turned says so.
+        VolumeVerdict::Fits => Check::new(id, Status::Passed, None, fit.note()),
+        VolumeVerdict::TooBig => Check::new(id, Status::Failed, None, problem()),
+        VolumeVerdict::Zones => Check::new(id, Status::Unchecked, None, problem()),
+    }
 }
 
 fn hole(

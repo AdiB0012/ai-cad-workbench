@@ -26,6 +26,7 @@ import type {
   History,
   InputValue,
   Limits,
+  MadeFor,
   MenuTool,
   ParameterView,
   PartView,
@@ -39,6 +40,8 @@ import type {
   SliceName,
   Slices,
   Snapshot,
+  TargetChoices,
+  ToolError,
   Verdict,
 } from './types';
 import { mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
@@ -47,7 +50,9 @@ import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockMaterials } from './mock-materials';
+import { mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
 import { mockPreview } from './mock-preview';
+import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
 import {
   CAPABILITY_NAMES,
   fixedFor,
@@ -67,6 +72,8 @@ export interface MockCall {
 export interface MockProject {
   name: string;
   parts: PartView[];
+  /** The project's default target (F-800). */
+  made_for: MadeFor | null;
   parameters: ParameterView[];
   history: History;
   /**
@@ -82,10 +89,15 @@ export interface MockProject {
 interface Model {
   parts: PartView[];
   parameters: ParameterView[];
+  /** The project's default target. */
+  made_for: MadeFor | null;
 }
 
 /** What a hand edit makes of `model`: the new model, or none when the tool refuses. */
-type Proposed = { model: Model; result: EditResult } | { model: null; result: EditResult };
+type Proposed =
+  | { model: Model; result: EditResult }
+  /** `failed` is the model the change would have made, when a part of it did not rebuild. */
+  | { model: null; result: EditResult; failed?: Model };
 
 function refusal(
   tool: string,
@@ -100,17 +112,19 @@ function refusal(
 }
 
 /** The tools that add a feature the mocked core makes, as the menu's forms call them (F-120). */
-const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_shell', 'add_mirror', 'add_revolve'];
+const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve'];
 
 /** The tools the mocked core runs for a hand edit. */
-const EDITS = ['set_parameter', 'set_feature', 'set_alias', 'delete_feature', 'delete_part', ...ADDS];
+const EDITS = ['set_parameter', 'set_feature', 'set_target', 'set_alias', 'delete_feature', 'delete_part', ...ADDS];
 
-/** Runs a tool of `EDITS` on `model` the way the core answers it (Appendix A, 2.1 and 2.2). */
-function proposeEdit(tool: string, input: unknown, model: Model): Proposed {
+/** Runs a tool of `EDITS` on `model` the way the core answers it (Appendix A, 2.1, 2.2 and 2.9). */
+function proposeEdit(tool: string, input: unknown, model: Model, targets: TargetChoices): Proposed {
   const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
   switch (tool) {
     case 'set_parameter':
       return setParameter(args, model);
+    case 'set_target':
+      return setTarget(args, model, targets);
     case 'delete_feature':
       return deleteFeature(args, model);
     case 'delete_part':
@@ -125,7 +139,7 @@ function proposeEdit(tool: string, input: unknown, model: Model): Proposed {
 /** What changing `part` to have `features` gives: the new model with its volume, or why it does not rebuild. */
 function withFeatures(tool: string, part: PartView, features: FeatureView[], model: Model): Proposed {
   const changed = { ...part, features };
-  const next = { parts: model.parts.map((p) => (p.id === part.id ? changed : p)), parameters: model.parameters };
+  const next = { ...model, parts: model.parts.map((p) => (p.id === part.id ? changed : p)) };
   const failed = rebuilds(tool, next);
   if (failed) {
     return failed;
@@ -234,12 +248,28 @@ function deletePart(args: Record<string, unknown>, model: Model): Proposed {
   };
 }
 
+function setTarget(args: Record<string, unknown>, model: Model, targets: TargetChoices): Proposed {
+  const set = mockSetTarget(args, model, targets);
+  if ('why' in set) return refusal('set_target', 'INVALID_INPUT', set.why, { field: set.field });
+  return {
+    model: { ...model, ...set.model },
+    result: {
+      ok: true,
+      measure: { target: set.made.name },
+      // As the core says of every default fit table (F-501).
+      warnings: [{ code: 'FIT_UNCALIBRATED', message: 'the fit table is a default' }],
+      affected: [],
+      error: null,
+    },
+  };
+}
+
 function rebuilds(tool: string, model: Model): Proposed | null {
   for (const part of model.parts) {
     const broken = brokenInput(part, model.parameters);
     if (broken) {
       const [feature, field, message] = broken;
-      return refusal(tool, 'KERNEL_FAILED', message, { part: part.id, feature, field });
+      return { ...refusal(tool, 'KERNEL_FAILED', message, { part: part.id, feature, field }), model: null, failed: model };
     }
   }
   return null;
@@ -270,7 +300,7 @@ function setParameter(args: Record<string, unknown>, model: Model): Proposed {
       return refusal(tool, 'INVALID_INPUT', `${p.name} would fail: ${p.error}`, { field: 'value' });
     }
   }
-  const next = { parts: model.parts, parameters };
+  const next = { ...model, parameters };
   const failed = rebuilds(tool, next);
   if (failed) {
     return failed;
@@ -291,15 +321,6 @@ function setParameter(args: Record<string, unknown>, model: Model): Proposed {
       error: null,
     },
   };
-}
-
-/** Whether `feature` names feature `id` in its inputs, as `id` or `id.face`. */
-function uses(feature: FeatureView, id: string): boolean {
-  const named = (value: InputValue): boolean =>
-    typeof value === 'string'
-      ? value === id || value.startsWith(`${id}.`)
-      : typeof value === 'object' && value !== null && Object.values(value).some(named);
-  return Object.entries(feature.inputs).some(([field, value]) => field !== 'id' && named(value));
 }
 
 /** Fields `set` never takes: they name the feature, or say why it exists. */
@@ -415,6 +436,9 @@ export interface MockCore extends Core {
   saveCouponAs(answer: SavedCoupon | null | Failure): void;
 }
 
+/** A call of a scripted reply: a failed one may say where it failed and which fixes the model was offered (F-214). */
+export type ScriptedCall = Omit<ChatCall, 'place' | 'fixes'> & Partial<Pick<ChatCall, 'place' | 'fixes'>>;
+
 /** A scripted reply of the mocked model. */
 export interface MockReply {
   pieces: string[];
@@ -428,9 +452,9 @@ export interface MockReply {
    * turn goes on with its calls' results, unless an `ask_questions` or a
    * `submit_plan` call is `ok`: then the turn ends, and its questions wait
    * for answers (F-203) or its plan for approval (F-204). In a build, each
-   * `ok` call of `set_parameter` or `set_feature` changes the staged model.
+   * `ok` call of `set_parameter`, `set_feature` or `set_target` changes the staged model.
    */
-  calls?: ChatCall[];
+  calls?: ScriptedCall[];
   /**
    * The call of `calls`, by its id, that waits for the user's click before
    * it runs, and why (F-209, NF-12). The turn pauses there: the calls
@@ -452,8 +476,8 @@ export interface MockReply {
   usage?: MockUsage;
   /**
    * In a build, what Verify measures when this reply ends without a call.
-   * Default: every assertion holds, but `checks_pass` and `fits_target`,
-   * which this version does not check. A failed check sends the model back,
+   * Default: every assertion holds, but `checks_pass`, which this version
+   * does not check. A failed check sends the model back,
    * up to 3 rounds in all, as the core does (F-204, AD-18).
    */
   verdict?: Verdict;
@@ -486,12 +510,28 @@ export const MOCK_APP_INFO: AppInfo = {
 };
 
 /** The folders the mocked core can open. Every other folder is no project. */
+const LOST_TARGET: MadeFor = {
+  name: 'mine',
+  own: false,
+  target: null,
+  error: 'target mine: the plate "glass" is not one of its plates',
+  kept: {
+    printer: 'bambu-lab-p1s',
+    nozzle: { diameter_mm: 0.6, material: 'hardened_steel' },
+    plate: 'glass',
+    material: 'petg',
+  },
+};
+
 export function mockProjects(): Record<string, MockProject> {
+  const made_for = mockDefaultTarget();
   const gearbox: MockProject = {
     name: 'gearbox',
+    made_for,
     parts: [
       {
         id: 'motor_mount',
+        made_for,
         aliases: { top: 'base.end' },
         features: [
           feature('outline', 'sketch', {
@@ -526,6 +566,7 @@ export function mockProjects(): Record<string, MockProject> {
       },
       {
         id: 'spur_gear',
+        made_for,
         aliases: {},
         features: [
           feature('gear_outline', 'sketch', {
@@ -569,13 +610,53 @@ export function mockProjects(): Record<string, MockProject> {
       base_t: { name: 'base_t', expression: '3 mm', value: '3.00 mm', error: null },
     },
   };
+  // A plate that carries a bearing, which stands in the part for reference (F-401).
+  const axle: MockProject = {
+    name: 'axle',
+    made_for,
+    parts: [
+      {
+        id: 'axle_plate',
+        made_for,
+        aliases: {},
+        features: [
+          feature('outline', 'sketch', {
+            on: { plane: 'XY' },
+            entities: [{ id: 'r', rect: { centre_mm: [0, 0], w_mm: 60, h_mm: 40 } }],
+          }, 'Footprint of the plate', 'user'),
+          feature('plate', 'extrude', { profile: 'outline', distance_mm: 8, operation: 'new' }, 'Plate that carries the axle'),
+          feature('wheel_bearing', 'standard_part', {
+            kind: 'bearing',
+            size: '608',
+            on: { face: 'plate.end' },
+            at: [{ id: 'c', at_mm: [0, 0] }],
+          }, 'The axle runs in a 608 bearing'),
+        ],
+      },
+    ],
+    parameters: [],
+    history: { undo: [], redo: [] },
+    before: {},
+  };
   return {
     '/projects/gearbox': gearbox,
+    '/projects/axle': axle,
     '/projects/crashed': {
       ...gearbox,
       name: 'crashed',
       history: { undo: [], redo: [] },
       recovery: { edits: ['Set base_t', 'Set plate_h'], damaged: false, can_discard: true },
+    },
+    // A part that did not rebuild when the project opened (F-104, F-214).
+    '/projects/broken': {
+      ...gearbox,
+      name: 'broken',
+      parts: gearbox.parts.map((part) => ({
+        ...part,
+        features: part.features.map((f) =>
+          f.id === 'corners' ? { ...f, inputs: { ...f.inputs, radius_mm: 30 } } : f,
+        ),
+      })),
     },
     // intent.jsonl lost the record of why corners exists (F-207).
     '/projects/lost-reason': {
@@ -585,6 +666,20 @@ export function mockProjects(): Record<string, MockProject> {
         ...part,
         features: part.features.map((f) => (f.id === 'corners' ? { ...f, intent: null } : f)),
       })),
+    },
+    // targets.lock was edited by hand, and the target does not read (F-800).
+    '/projects/lost-target': {
+      ...gearbox,
+      name: 'lost-target',
+      made_for: LOST_TARGET,
+      parts: gearbox.parts.map((part) => ({ ...part, made_for: LOST_TARGET })),
+    },
+    // A project from before targets has none (F-800).
+    '/projects/no-target': {
+      ...gearbox,
+      name: 'no-target',
+      made_for: null,
+      parts: gearbox.parts.map((part) => ({ ...part, made_for: null })),
     },
     '/projects/cut-off': {
       ...gearbox,
@@ -670,10 +765,12 @@ function emptySlices(): Slices {
     keys: { providers: KEY_PROVIDERS.map((provider) => ({ provider, saved: false })), error: null },
     models: defaultModels(),
     preview: null,
+    fixes: null,
     fits: mockFits(new Map()),
     costs: new MockCosts().view(defaultModels(), null, null),
     // As in the core: the built-in materials, until the library opens.
     materials: { ...new MockMaterials().view(), editable: false },
+    targets: { printers: [], materials: [] },
   };
 }
 
@@ -923,6 +1020,22 @@ export function createMockCore(
   let chatIds = 1;
   /** The model a build changes, while its workspace is open (F-204): what Accept commits. */
   let staged: Model | null = null;
+  /**
+   * The last failure and the fixes found for it (F-214). Like the core, the
+   * mock finds them one after the other, after the refusal is out. A fix
+   * under preview is the staged model.
+   */
+  let failed: {
+    error: ToolError;
+    change: string | null;
+    revision: number;
+    /** Every fix the search finds; `shown` of them are out. */
+    found: MockFix[];
+    shown: number;
+    searching: boolean;
+    previewing: number | null;
+    timers: ReturnType<typeof setTimeout>[];
+  } | null = null;
   /** The limits of the next turn (F-209). */
   let limits: Limits = { ...DEFAULT_LIMITS };
   /** The turn that waits for the user's click on one of its calls (F-209). */
@@ -934,6 +1047,39 @@ export function createMockCore(
     script: MockReply;
     timers: ReturnType<typeof setTimeout>[];
   } | null = null;
+
+  /** Looks for the fixes of `error`, in place of the ones before. */
+  function searchFixes(error: ToolError, change: string | null, refused: MockRefused | null): void {
+    dropFixes();
+    const found = mockFixes(error, modelNow(), refused);
+    const search: NonNullable<typeof failed> = {
+      error,
+      change,
+      revision: modelRevision,
+      found,
+      shown: 0,
+      searching: true,
+      previewing: null,
+      timers: [],
+    };
+    failed = search;
+    for (let n = 1; n <= found.length + 1; n += 1) {
+      search.timers.push(
+        setTimeout(() => {
+          if (n <= found.length) search.shown = n;
+          else search.searching = false;
+          publish();
+        }, PIECE_MS * n),
+      );
+    }
+  }
+
+  /** Is done with the failure, and with the fix under preview. */
+  function dropFixes(): void {
+    for (const timer of failed?.timers ?? []) clearTimeout(timer);
+    if (failed && failed.previewing !== null) staged = null;
+    failed = null;
+  }
 
   /** Stops the reply under way without ending it. */
   function dropReply(): void {
@@ -965,8 +1111,8 @@ export function createMockCore(
   function defaultVerdict(plan: PlanInput): Verdict {
     return {
       checks: plan.assertions.map((a) =>
-        a.kind === 'checks_pass' || a.kind === 'fits_target'
-          ? { id: a.id, status: 'unchecked', measured_mm: null, detail: 'not checked in this version' }
+        a.kind === 'checks_pass'
+          ? { id: a.id, status: 'unchecked', measured_mm: null, detail: 'the print checks (F-504) do not run in this version' }
           : { id: a.id, status: 'passed', measured_mm: a.min_mm ?? null, detail: null },
       ),
     };
@@ -1049,8 +1195,8 @@ export function createMockCore(
     // F-204: each call of the build changes the staged model.
     if (plan && staged && ended === 'done') {
       for (const call of calls) {
-        if (call.state !== 'ok' || (call.tool !== 'set_parameter' && call.tool !== 'set_feature')) continue;
-        const { model: changed } = proposeEdit(call.tool, call.input, staged);
+        if (call.state !== 'ok' || !EDITS.includes(call.tool)) continue;
+        const { model: changed } = proposeEdit(call.tool, call.input, staged, state.targets);
         if (changed) staged = changed;
       }
     }
@@ -1144,7 +1290,7 @@ export function createMockCore(
           if (typeof end === 'object') {
             endReply(turn, 'failed', end.fail);
           } else {
-            endReply(turn, end, null, script.calls);
+            endReply(turn, end, null, script.calls?.map((call) => ({ place: null, fixes: [], ...call })));
           }
         },
         PIECE_MS * (script.pieces.length + first + 1),
@@ -1171,10 +1317,19 @@ export function createMockCore(
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
-    // F-205: a build's change waits with its ghost and what it alters.
+    // The fixes are for the model they were found on (F-214).
+    if (failed && failed.revision !== modelRevision) dropFixes();
+    state.fixes = failed && {
+      error: failed.error,
+      change: failed.change,
+      fixes: failed.found.slice(0, failed.shown).map((f) => f.fix),
+      searching: failed.searching,
+      previewing: failed.previewing,
+    };
+    // F-205: a change, a build's or a fix's, waits with its ghost and what it alters.
     state.preview =
-      state.chat.waiting === 'review' && staged
-        ? mockPreview(state, staged, partMeshes(staged.parts, staged.parameters, meshFiles, stagedBoxes), boxes, stagedBoxes)
+      (state.chat.waiting === 'review' || (failed && failed.previewing !== null)) && staged
+        ? mockPreview({ ...modelNow(), meshes: state.meshes }, staged, partMeshes(staged.parts, staged.parameters, meshFiles, stagedBoxes), boxes, stagedBoxes)
         : null;
     // As in the core: Claude has a price, and a server on this computer costs nothing.
     const priced = model !== null && (models.provider === null || costs.price(models, models.provider).state !== 'unknown');
@@ -1192,6 +1347,7 @@ export function createMockCore(
     state.privacy = structuredClone(privacy);
     state.keys = structuredClone(keys);
     state.materials = materials.view();
+    if (state.project) state.targets = mockTargets(state.materials, modelNow());
     models = withCapabilities(models);
     state.models = structuredClone(models);
     state.fits = mockFits(calibrated, fitsLibraryError());
@@ -1226,10 +1382,28 @@ export function createMockCore(
     return Promise.resolve({ revision });
   }
 
+  /** The committed model: what an edit starts from and undo keeps. */
+  function modelNow(): Model {
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null };
+  }
+
+  function showModel(model: Model): void {
+    state.parts = model.parts;
+    state.parameters = model.parameters;
+    if (state.project) state.project = { ...state.project, made_for: model.made_for };
+  }
+
   function showOpen(project: MockProject, at: string, saved: boolean): void {
     steps = { undo: project.history.undo.map(() => null), redo: project.history.redo.map(() => null) };
     state = {
-      project: { name: project.name, folder: at, revision: modelRevision, saved, save_error: null },
+      project: {
+        name: project.name,
+        folder: at,
+        revision: modelRevision,
+        saved,
+        save_error: null,
+        made_for: structuredClone(project.made_for),
+      },
       parts: structuredClone(project.parts),
       parameters: structuredClone(project.parameters),
       history: structuredClone(project.history),
@@ -1241,9 +1415,11 @@ export function createMockCore(
       keys: structuredClone(keys),
       models: structuredClone(models),
       preview: null,
+      fixes: null,
       fits: mockFits(calibrated, fitsLibraryError()),
       costs: costs.view(models, at, costsLibraryError()),
       materials: materials.view(),
+      targets: mockTargets(materials.view(), project),
     };
   }
 
@@ -1260,6 +1436,7 @@ export function createMockCore(
       state.project.saved = true;
     }
     dropReply();
+    dropFixes();
     costs.newSession();
     staged = null;
     folder = at;
@@ -1291,9 +1468,8 @@ export function createMockCore(
     state.history = { ...state.history, [from]: rest, [to]: [label, ...state.history[to]] } as History;
     const model = steps[from].shift() ?? null;
     if (model) {
-      steps[to].unshift({ parts: state.parts, parameters: state.parameters });
-      state.parts = model.parts;
-      state.parameters = model.parameters;
+      steps[to].unshift(modelNow());
+      showModel(model);
     } else {
       steps[to].unshift(null);
       const name = label.replace(/^Set /, '');
@@ -1327,7 +1503,7 @@ export function createMockCore(
         return fail('not_empty', `${at} is not empty`);
       }
       const name = at.split('/').filter(Boolean).pop() ?? 'project';
-      projects[at] = { name, parts: [], parameters: [], history: { undo: [], redo: [] } };
+      projects[at] = { name, made_for: mockDefaultTarget(), parts: [], parameters: [], history: { undo: [], redo: [] } };
       return openFolder(at);
     },
     project_open: ({ folder: at }) => openFolder(at),
@@ -1351,6 +1527,7 @@ export function createMockCore(
       folder = null;
       open = null;
       dropReply();
+      dropFixes();
       costs.newSession();
       staged = null;
       state = emptySlices();
@@ -1370,10 +1547,13 @@ export function createMockCore(
         return fail('empty_message', 'the message has no text and no image');
       }
       // F-305: a used-up budget starts no turn that costs money.
+      if (failed && failed.previewing !== null) return fail('fix_waiting', 'apply the previewed fix, or go back first');
       const held = costs.startTurn(models, limits);
       if (held) return Promise.reject(held);
       // F-302: the core detects what the model in use can do before its first turn.
       if (models.provider) detect(models.provider, false);
+      // The turn may change what the fixes are for (F-214).
+      dropFixes();
       const id = chatIds++;
       const turn = chatIds++;
       const user: ChatMessage = {
@@ -1416,8 +1596,11 @@ export function createMockCore(
           `the assistant asked ${questions.items.length} questions, and ${answers.length} answers came`,
         );
       }
+      if (failed && failed.previewing !== null) return fail('fix_waiting', 'apply the previewed fix, or go back first');
       const held = costs.startTurn(models, limits);
       if (held) return Promise.reject(held);
+      // The turn may change what the fixes are for (F-214).
+      dropFixes();
       const id = chatIds++;
       const turn = chatIds++;
       const user: ChatMessage = {
@@ -1461,11 +1644,14 @@ export function createMockCore(
       }
       const invalid = edited ? planInvalid(edited) : null;
       if (invalid) return fail('plan_invalid', invalid);
+      if (failed && failed.previewing !== null) return fail('fix_waiting', 'apply the previewed fix, or go back first');
       const held = costs.startTurn(models, limits);
       if (held) return Promise.reject(held);
       // An edit that changes nothing is no edit.
       const changed = edited !== null && JSON.stringify(edited) !== JSON.stringify(card.proposed);
       const approved = changed ? structuredClone(edited) : structuredClone(card.proposed);
+      // The turn may change what the fixes are for (F-214).
+      dropFixes();
       const id = chatIds++;
       const turn = chatIds++;
       const user: ChatMessage = {
@@ -1483,7 +1669,7 @@ export function createMockCore(
         limit: null,
         thought: false,
       };
-      staged = { parts: state.parts, parameters: state.parameters };
+      staged = modelNow();
       state.chat = {
         ...state.chat,
         messages: [...state.chat.messages, user, streaming(turn)],
@@ -1501,10 +1687,9 @@ export function createMockCore(
         return fail('no_review', 'no change of the assistant waits for a decision');
       }
       // One AI turn is one undo step (F-205).
-      steps = { undo: [{ parts: state.parts, parameters: state.parameters }, ...steps.undo], redo: [] };
+      steps = { undo: [modelNow(), ...steps.undo], redo: [] };
       state.history = { undo: [label, ...state.history.undo], redo: [] };
-      state.parts = staged.parts;
-      state.parameters = staged.parameters;
+      showModel(staged);
       staged = null;
       modelRevision += 1;
       state.project = { ...state.project, revision: modelRevision, saved: false };
@@ -1513,6 +1698,46 @@ export function createMockCore(
         plans: state.chat.plans.map((p) => (p.state === 'review' ? { ...p, state: 'accepted' } : p)),
         waiting: null,
       };
+      return applied();
+    },
+    fix_search: ({ part: id }) => {
+      if (state.recovery) return fail('recovery_waiting', 'decide about the recovered edits first');
+      if (!state.project) return fail('no_project', 'no project is open');
+      if (staged) return fail('refused', 'a change is waiting: accept or reject it first');
+      const part = state.parts.find((p) => p.id === id);
+      const broken = part && brokenInput(part, state.parameters);
+      if (!broken) return fail('no_failure', `part "${id}" rebuilds`);
+      const [feature, field, message] = broken;
+      searchFixes({ code: 'KERNEL_FAILED', message, part: id, feature, field, fixes: [] }, null, null);
+      return applied();
+    },
+    fix_preview: ({ index }) => {
+      const fix = failed?.found.slice(0, failed.shown)[index];
+      if (!failed || !fix) return fail('no_fix', 'that fix is not on offer');
+      staged = fix.model;
+      failed.previewing = index;
+      return applied();
+    },
+    fix_back: () => {
+      if (failed && failed.previewing !== null) {
+        staged = null;
+        failed.previewing = null;
+      }
+      return applied();
+    },
+    fix_accept: ({ label }) => {
+      if (!state.project) return fail('no_project', 'no project is open');
+      if (!failed || failed.previewing === null || !staged) return fail('no_fix', 'that fix is not on offer');
+      steps = { undo: [modelNow(), ...steps.undo], redo: [] };
+      state.history = { undo: [label, ...state.history.undo], redo: [] };
+      showModel(staged);
+      modelRevision += 1;
+      state.project = { ...state.project, revision: modelRevision, saved: false };
+      dropFixes();
+      return applied();
+    },
+    fix_dismiss: () => {
+      dropFixes();
       return applied();
     },
     chat_reject: () => {
@@ -1774,18 +1999,24 @@ export function createMockCore(
         const held = refusal(tool, 'DENIED', 'an AI turn holds the workspace: accept or reject its change first');
         return Promise.resolve({ revision, result: held.result });
       }
-      // A tool that deletes needs the user's click on its own dialog (F-209).
+      // A `confirm` tool needs the user's click on its own dialog (F-209).
       if (!confirmed && MENU_TOOLS.some((listed) => listed.name === tool && listed.risk === 'confirm')) {
         return Promise.resolve({ revision, result: refusal(tool, 'DENIED', `${tool} needs the user's OK first`).result });
       }
-      const { model, result } = proposeEdit(tool, input, { parts: state.parts, parameters: state.parameters });
+      const proposed = proposeEdit(tool, input, modelNow(), state.targets);
+      const { model, result } = proposed;
       if (!model || !state.project) {
+        // F-214: a part's failure starts the search for its fixes; another refusal ends the one before.
+        dropFixes();
+        if (!model && proposed.failed && result.error) {
+          searchFixes(result.error, label, { tool, input: input as Record<string, unknown>, after: proposed.failed });
+        }
+        publish();
         return Promise.resolve({ revision, result });
       }
-      steps = { undo: [{ parts: state.parts, parameters: state.parameters }, ...steps.undo], redo: [] };
+      steps = { undo: [modelNow(), ...steps.undo], redo: [] };
       state.history = { undo: [label, ...state.history.undo], redo: [] };
-      state.parts = model.parts;
-      state.parameters = model.parameters;
+      showModel(model);
       modelRevision += 1;
       state.project = { ...state.project, revision: modelRevision, saved: false };
       publish();
@@ -1853,7 +2084,7 @@ export function createMockCore(
     },
     edit_preview: ({ tool, input, based_on }) => {
       const refused = editable(tool, based_on);
-      return refused ?? Promise.resolve(proposeEdit(tool, input, { parts: state.parts, parameters: state.parameters }).result);
+      return refused ?? Promise.resolve(proposeEdit(tool, input, modelNow(), state.targets).result);
     },
   };
 

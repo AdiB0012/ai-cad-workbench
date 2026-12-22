@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.6, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.7, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -16,14 +16,28 @@ Dec 22, 2026
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
 
-### Changes in version 0.6
+### Changes in version 0.7
+
+Version 0.7 turns holes by kind into numbers and drills them (ACW-56, F-503).
 
 | Area | Change |
 | --- | --- |
-| 5.4 | A hole may start over a coaxial round hole of its face that it covers, such as a second bearing seat over the first one's opening. A copy that only covers holes already there may cut nothing new. |
 | 4.3 | The faces each hole kind makes (ACW-56, F-503). A captive nut's hole goes through, and its pocket's faces are `.nut`. A bearing seat's floor is `.seat`, the shoulder its bearing sits on, and the hole through the shoulder is the new role `.opening`. Which kinds take a depth, and what decides it for the others. |
 | 5.1 | The grammar takes the role `opening`. |
+| 5.4 | A hole may start over a coaxial round hole of its face that it covers, such as a second bearing seat over the first one's opening. A copy that only covers holes already there may cut nothing new. |
 | 8 | Point 3: pins, snap fits, dovetails and alignment pins are defined now, from published design rules (agent decision, not the owner's). |
+
+### Changes in version 0.6
+
+Version 0.6 adds the feature type `standard_part` (ACW-50, F-401).
+
+| Area | Change |
+| --- | --- |
+| 1 | A standard part stores its kind and size. The core takes its dimensions from the rules engine's tables. |
+| 4.3 | New type `standard_part`: screws, nuts, heat inserts, ball bearings and shafts as references beside the part's bodies. How each kind seats, and the names of its faces. Patterns and mirrors copy them. |
+| 5.1 | The roles of a standard part's faces. |
+| 6 | Rules 1 to 4 for standard parts, and new rule 8: where their faces can be used. |
+| 7 | The schema version stays 1: a new type leaves the files written before it as they are, and no release reads version 1 yet. |
 
 ### Changes in version 0.5
 
@@ -72,6 +86,7 @@ The file holds what the user and the AI decided:
 It never holds:
 
 - numbers from the fit table: a hole stores its kind and size, and the core takes the diameter from `targets.lock` (AD-04, AD-13, F-503);
+- a standard part's dimensions: it stores its kind and size, and the core takes them from the rules engine's tables (AD-04, F-401);
 - hashes, versions or lifecycle status: the core derives them (AD-14);
 - meshes, solids or kernel indexes of faces and edges (F-106).
 
@@ -94,7 +109,7 @@ The file is pretty-printed with stable key order, so a git diff shows only what 
 - **Quantities** are expression strings with units, such as `"6 mm"`, `"floor_t + 2 mm"` or `"90 deg"`. The core parses them, checks their units and resolves them to millimetres or degrees in double precision (F-102, NF-21). A length or angle without a unit is `INVALID_INPUT`. The expression grammar belongs to F-102 (ACW-25).
 - **Counts** are positive integers or expressions without a unit.
 - **Points** are `[x, y]` pairs of quantities in a sketch frame (section 4.2).
-- **Fit-critical sizes are not quantities.** A hole by kind stores the kind and a size name, such as `"M3"` or `"623"` for a bearing. The schema refuses a diameter on such a hole. Only a `plain` hole takes a diameter.
+- **Sizes with a name are not quantities.** A standard part stores its size's name, such as `"M3"` or `"608"`. A hole by kind stores the kind and a size name, such as `"M3"` or `"623"` for a bearing. The schema refuses a diameter on such a hole. Only a `plain` hole takes a diameter.
 
 ## 4. Features
 
@@ -106,7 +121,7 @@ The file is pretty-printed with stable key order, so a git diff shows only what 
 | `type` | One of the types in section 4.3 | Yes |
 | `intent` | The id of the feature's intent record in `intent.jsonl` (F-207) | Yes |
 | `suppressed` | `true` leaves the feature out of the rebuild (F-107). Its names then do not exist | No |
-| `body` | The body the feature works on. Default `main`. With `operation: new` it is the body the feature makes | No |
+| `body` | The body the feature works on. Default `main`. With `operation: new` it is the body the feature makes. A `standard_part` works on none and has no `body` | No |
 
 ### 4.2 Sketch frames
 
@@ -130,7 +145,7 @@ On a face, the frame is fixed by rules, never by the kernel:
 
 The frame follows the face when an upstream edit moves it. A face reference with `"expect": "all"` accepts every piece of a split face; the pieces must lie on one plane, and then give one frame.
 
-Hole positions use the same frame on the face they are drilled into.
+Hole positions use the same frame on the face they are drilled into. Standard parts use the frame of the base plane or the face they stand on.
 
 ### 4.3 Feature types
 
@@ -150,6 +165,7 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | `pattern` | `features` (earlier feature ids), and either `linear` (`direction`, `count`, `spacing`) or `polar` (`axis`, `count`, `angle`, default 360 deg). `count` includes the original | `f[i]/<name>` for copy `i` (1 to count − 1) of every name of the patterned features; the originals keep their names |
 | `mirror` | `features`, `plane` | `f[1]/<name>` for every name of the mirrored features |
 | `hole` | `on` (a face); `at`: a list of points, each with an `id`, or a sketch whose point entities give the points and their ids and lie on the face's plane, or an interface's hole points; `kind`; `size`, or `diameter` (only for `plain`); optional `depth` | `f[<id>].wall`, `f[<id>].floor` (blind holes but a bearing seat), `f[<id>].nut` (a captive nut's pocket: its sides and its floor), `f[<id>].seat` (a bearing seat's floor, the shoulder its bearing sits on), `f[<id>].opening` (the hole through a bearing seat's shoulder) |
+| `standard_part` | `on` (plane or face); `at`: a list of points, each with an `id`, or `{"sketch": id}`, whose point entities lie on the plane, or `{"hole": id}`, an earlier `hole` feature whose holes run square to the plane; `kind`; `size`; optional `style`; `length` (screws and shafts); optional `offset` along the plane's normal; optional `reverse` | `f[<id>].<role>`, with the roles in "Standard parts" below |
 
 `operation` on a profile feature is `new`, `add`, `cut` or `intersect`:
 
@@ -164,7 +180,7 @@ A fillet or chamfer blends each named edge together with the edges tangent to it
 
 A shell with no opened face would give no hollow, so `open` names one face at least. A shell's names stay on the outside of the part. Inward, the faces the shell leaves alone keep their names, and the face offset from a face named `n` is `f.inner[n]`. Outward, `n` moves to the face offset from it, and the original face, now inside, becomes `f.inner[n]`. The kernel cannot open a face that meets a kept face smoothly, as a rim rounded before the shell does. The rebuild then stops with `KERNEL_FAILED` and names both faces. Round such a rim after the shell.
 
-A pattern or a mirror copies what each listed feature added to or cut from its body, as that feature made it. It adds or cuts the copies in order: copy 1 of every listed feature, then copy 2, and so on. It copies extrudes, revolves, lofts, sweeps, holes, patterns and mirrors on its own body. A listed feature that intersects is refused. One that made the body with `new` is copied as an `add`. A listed pattern or mirror gives its copies, not the features it copied: to mirror a hole together with its pattern, list both.
+A pattern or a mirror copies what each listed feature added to or cut from its body, as that feature made it. It adds or cuts the copies in order: copy 1 of every listed feature, then copy 2, and so on. It copies extrudes, revolves, lofts, sweeps, holes, patterns and mirrors on its own body, and standard parts, whose copies stand beside the bodies too. A pattern or a mirror of standard parts alone needs no body. A listed feature that intersects is refused. One that made the body with `new` is copied as an `add`. A listed pattern or mirror gives its copies, not the features it copied: to mirror a hole together with its pattern, list both.
 
 A `linear` pattern moves copy `i` along its direction by `i` times `spacing`. A `polar` pattern turns copy `i` about its axis by `i` steps. With `angle` at 360 deg, the step is 360 deg / `count`, so the instances spread evenly round the turn. Below 360 deg, the step is `angle` / (`count` − 1), so the first and the last instance lie `angle` apart. A `count` of 1 makes no copies.
 
@@ -173,6 +189,27 @@ A hole is a cylinder drilled from its face into the part, against the face's out
 List entries that make faces carry ids: a hole's points, and a fillet's or chamfer's edge references. Names use these ids, never positions in a list. Deleting an entry therefore leaves the other names alone, and a reference to the deleted entry is `REF_NOT_FOUND`.
 
 Hole kinds follow F-503: `plain`, `clearance`, `heat_insert`, `tapped`, `captive_nut`, `bearing_seat`. Only `plain` and `clearance` take a `depth`; a missing one means through. The core takes the other kinds' depths from the standard part and the fit table of `targets.lock`, and refuses a `depth` on them. A heat insert's hole is as deep as its maker's hole, a tapped hole goes twice its thread's diameter deep, and a bearing seat is as deep as its bearing is wide. A captive nut's hole goes through, with a hexagonal pocket at its start as deep as the nut. A bearing seat leaves a shoulder under its bearing, with a smaller hole through it. A hole's centre may lie in a round hole of its face that the new hole covers, coaxial and no wider, so a part can hold a bearing seat on each side of one shoulder (section 5.4).
+
+**Standard parts** are screws, nuts, heat inserts, ball bearings and shafts (F-401). They are references that stand beside the part's bodies, so a clearance or a seat can be measured against them. They are in no body: no feature cuts them or joins them, and volume, mass, bounding box, checks and exports leave them out. They cut nothing either: a screw needs its own `hole`.
+
+The core takes the dimensions of the size from the rules engine's tables, each with its source, and gives the worker finished numbers. They are nominal. The part is the envelope that matters for a clearance: a thread is a plain cylinder at its nominal diameter, a nut has no chamfered corners, a heat insert is as wide as its knurls, a bearing is one ring whose chamfers stand for its corner radii, and a countersunk head runs out to its sharp edge. A button head's flat top is not in its standard; the worker gives it a radius of 0.75 of the hexagon's width across flats, which holds the whole hexagon.
+
+Each part stands on the plane `on` names, seen from the side its normal points to:
+
+| `kind` | `style` | Where it stands | Roles of its faces |
+| --- | --- | --- | --- |
+| `screw` | `socket_head` (default), `button_head` | The underside of the head lies on the plane. The shank goes in | `top`, `socket` (its six sides and its floor), `head`, `under`, `shank`, `bottom` |
+| `screw` | `countersunk` | The head's top is flush with the plane. The screw goes in | as above, without `under`: the cone is `head` |
+| `nut` | `hex` (default), `thin` | It stands on the plane | `top`, `bottom`, `flats` (all six), `bore` |
+| `heat_insert` | none | Its top is flush with the plane. It goes in | `top`, `bottom`, `outer`, `bore` |
+| `bearing` | none | It stands on the plane | `top`, `bottom`, `outer`, `bore`, `chamfer` (all four) |
+| `shaft` | none | Its top is flush with the plane. It goes in | `top`, `bottom`, `outer` |
+
+- **`length`** is a screw's nominal length, one of those it is sold in, or a shaft's length. The other kinds have the length their size gives. A countersunk screw's length includes its head.
+- **`offset`** moves the parts along the plane's outward normal, and a negative one into the surface. **`reverse`** turns each part round the frame's first axis at its point, before the offset. `top` stays the part's own top.
+- **A hexagon** has two corners on the frame's first axis, so two of its flats run along that axis.
+- **At holes**, each part stands where the axis of a hole meets the plane, and takes the id of the hole's point. The plane may be another face than the one the holes start from, such as the far side for a nut. The copies a pattern makes of a hole are not among its holes: copy the standard part with the same pattern instead.
+- A point need not lie inside the face `on` names: a screw stands over its hole.
 
 Section 8 lists the feature types that are not defined yet.
 
@@ -185,7 +222,7 @@ These rules held in every R0 reference test (ACW-17). They make AD-06 concrete.
 1. **Sketch entities keep their ids.** A tool that moves an entity, changes its length or trims it keeps the id. A new entity gets a new id, and so does an entity that is deleted and drawn again.
 2. **A feature names its faces when it makes them**, from what the operation itself reports. The names are the output names in section 4.3:
    - a side face takes the id of the sketch entity it was swept from;
-   - a hole takes the id of its point, and a fillet face the id of its edge reference;
+   - a hole or a standard part takes the id of its point, and a fillet face the id of its edge reference;
    - a pattern copy takes its step along the pattern.
 
    Neither the order in which the kernel lists faces nor a position in a list ever appears in a name.
@@ -200,7 +237,10 @@ Grammar of a face name:
 name     = feature, [ "[", key, "]" ], ( ".", role | "/", name )
 role     = "start" | "end" | "side[" identifier "]" | "face" | "face[" identifier "]"
          | "inner[" name "]" | "wall" | "floor" | "nut" | "seat" | "opening"
-key      = index | identifier      (an index for a pattern copy, an id for a hole)
+         | "top" | "bottom" | "outer" | "bore" | "flats" | "chamfer"
+         | "head" | "under" | "shank" | "socket"
+key      = index | identifier      (an index for a pattern copy, an id for a hole
+                                    or a standard part)
 feature  = identifier              index = digit, { digit }
 ```
 
@@ -266,19 +306,21 @@ The core compares the report with the part's last good rebuild. A reference that
 
 The JSON Schema checks the structure. The core then checks:
 
-1. **Unique ids.** Feature ids, body ids and aliases are unique. Ids are also unique within each sketch's entities, each hole's points and each fillet's or chamfer's edge references.
-2. **References.** Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). The key in a `side[...]`, `face[...]` or hole name is an id the feature has. A pattern copy's index lies below the pattern's count.
-3. **Targets.** `profile`, `profiles`, `path`, `features`, `tool` and a hole's `at.sketch` name earlier sketches, features or bodies of the right kind. A hole's sketch has point entities.
-4. **Bodies.** `new` makes a body that does not exist yet. Every other feature works on a body that an earlier feature made and no `boolean` has used up. A sketch on a face works on the body that carries the face. A `boolean` tool is such a body, other than the feature's own, and the `boolean` uses it up. An R1 part ends with exactly one body.
+1. **Unique ids.** Feature ids, body ids and aliases are unique. Ids are also unique within each sketch's entities, each hole's or standard part's points and each fillet's or chamfer's edge references.
+2. **References.** Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). The key in a `side[...]`, `face[...]`, hole or standard part name is an id the feature has. A pattern copy's index lies below the pattern's count.
+3. **Targets.** `profile`, `profiles`, `path`, `features`, `tool`, and the `at.sketch` or `at.hole` of a hole or a standard part name earlier sketches, features or bodies of the right kind. A sketch that `at` names has point entities. A hole that it names is not suppressed.
+4. **Bodies.** `new` makes a body that does not exist yet. Every other feature works on a body that an earlier feature made and no `boolean` has used up. A sketch on a face works on the body that carries the face; on a standard part's face it names a body itself, as on a base plane. A `boolean` tool is such a body, other than the feature's own, and the `boolean` uses it up. A `standard_part` works on no body, so it may come before the first one, and no rule counts it as one. An R1 part ends with exactly one body.
 5. **Aliases.** Every alias points at a face name that some feature makes.
 6. **Intent.** Every `intent` id exists in `intent.jsonl`.
 7. **R1.** In R1, a cross-part reference is `INVALID_INPUT` (section 5.3).
+8. **Standard parts.** The size exists in the tables, in its style and length. A standard part's faces may be measured, take an alias, and give the plane of a sketch, a mirror or another standard part. Everything else works on a body: a hole's face, a fillet's or chamfer's edges, a shell's open faces and an axis along an edge refuse them.
 
 A failed check is `INVALID_INPUT` and names the feature and the field.
 
 ## 7. Versions and migration
 
 - `schema_version` names this schema's version. A change to a feature type, a name or a reference form is a new schema version.
+- A new feature type that is only added, as `standard_part` was, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too.
 - On open, the core backs the project up and migrates the file through every version in order (NF-22).
 - A feature type's meaning never changes under one schema version. Tools may get new versions (`add_hole@2`) that write the same feature types.
 

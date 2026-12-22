@@ -44,6 +44,66 @@ pub enum Role {
     Seat,
     /// A bearing seat's opening through its shoulder (F-503).
     Opening,
+    /// The faces of a standard part (F-401).
+    Top,
+    Bottom,
+    Outer,
+    Bore,
+    Flats,
+    Chamfer,
+    Head,
+    Under,
+    Shank,
+    Socket,
+}
+
+/// The roles a name writes as one word, without a key.
+const WORDS: [Role; 17] = [
+    Role::Start,
+    Role::End,
+    Role::Wall,
+    Role::Floor,
+    Role::Nut,
+    Role::Seat,
+    Role::Opening,
+    Role::Top,
+    Role::Bottom,
+    Role::Outer,
+    Role::Bore,
+    Role::Flats,
+    Role::Chamfer,
+    Role::Head,
+    Role::Under,
+    Role::Shank,
+    Role::Socket,
+];
+
+impl Role {
+    /// The role as a name writes it, without its key.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::End => "end",
+            Self::Side(_) => "side",
+            Self::Face | Self::FaceOf(_) => "face",
+            Self::Inner(_) => "inner",
+            Self::Wall => "wall",
+            Self::Floor => "floor",
+            Self::Nut => "nut",
+            Self::Seat => "seat",
+            Self::Opening => "opening",
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+            Self::Outer => "outer",
+            Self::Bore => "bore",
+            Self::Flats => "flats",
+            Self::Chamfer => "chamfer",
+            Self::Head => "head",
+            Self::Under => "under",
+            Self::Shank => "shank",
+            Self::Socket => "socket",
+        }
+    }
 }
 
 /// Whether `text` matches `[a-z][a-z0-9_]*` (Appendix B, section 3).
@@ -159,13 +219,6 @@ impl<'t> Parser<'t> {
         let start = self.at;
         let word = self.word(|c| c.is_ascii_lowercase());
         let role = match word {
-            "start" => Role::Start,
-            "end" => Role::End,
-            "wall" => Role::Wall,
-            "floor" => Role::Floor,
-            "nut" => Role::Nut,
-            "seat" => Role::Seat,
-            "opening" => Role::Opening,
             "side" => {
                 self.expect("[")?;
                 let id = self.identifier()?;
@@ -184,12 +237,17 @@ impl<'t> Parser<'t> {
                 self.expect("]")?;
                 Role::Inner(Box::new(name))
             }
-            _ => {
-                self.at = start;
-                return Err(self.fail(
-                    "expected a role: start, end, side[..], face, face[..], inner[..], wall, floor, nut, seat or opening",
-                ));
-            }
+            word => match WORDS.iter().find(|role| role.word() == word) {
+                Some(role) => role.clone(),
+                None => {
+                    self.at = start;
+                    return Err(self.fail(
+                        "expected a role: start, end, side[..], face, face[..], inner[..], wall, \
+                         floor, nut, seat or opening, or a standard part's top, bottom, outer, \
+                         bore, flats, chamfer, head, under, shank or socket",
+                    ));
+                }
+            },
         };
         Ok(role)
     }
@@ -205,19 +263,14 @@ impl fmt::Display for FaceName {
         }
         match &self.tail {
             Tail::Copy(name) => write!(f, "/{name}"),
-            Tail::Role(role) => match role {
-                Role::Start => write!(f, ".start"),
-                Role::End => write!(f, ".end"),
-                Role::Side(id) => write!(f, ".side[{id}]"),
-                Role::Face => write!(f, ".face"),
-                Role::FaceOf(id) => write!(f, ".face[{id}]"),
-                Role::Inner(name) => write!(f, ".inner[{name}]"),
-                Role::Wall => write!(f, ".wall"),
-                Role::Floor => write!(f, ".floor"),
-                Role::Nut => write!(f, ".nut"),
-                Role::Seat => write!(f, ".seat"),
-                Role::Opening => write!(f, ".opening"),
-            },
+            Tail::Role(role) => {
+                write!(f, ".{}", role.word())?;
+                match role {
+                    Role::Side(id) | Role::FaceOf(id) => write!(f, "[{id}]"),
+                    Role::Inner(name) => write!(f, "[{name}]"),
+                    _ => Ok(()),
+                }
+            }
         }
     }
 }
@@ -242,6 +295,16 @@ mod tests {
             "nuts[n].nut",
             "bore[x].floor",
             "plate.start",
+            "screws[a].top",
+            "screws[a].head",
+            "screws[a].under",
+            "screws[a].shank",
+            "screws[a].bottom",
+            "screws[a].socket",
+            "row[1]/nuts[a].flats",
+            "wheel[b].outer",
+            "wheel[b].bore",
+            "wheel[b].chamfer",
         ] {
             let name = FaceName::parse(text).unwrap();
             assert_eq!(name.to_string(), text);
@@ -261,7 +324,7 @@ mod tests {
         for (text, says) in [
             ("top", "expected `.` and a role"),
             ("floor.", "expected a role"),
-            ("floor.top", "expected a role"),
+            ("floor.lid", "expected a role"),
             ("floor.side", "expected \"[\""),
             ("floor.side[]", "expected an id"),
             ("floor.side[a", "expected \"]\""),

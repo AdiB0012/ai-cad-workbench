@@ -177,6 +177,9 @@ export function namesIn(value: InputValue | undefined): string[] {
 /** The profile areas of the mocked sketches, in mm². */
 const AREA: Record<string, number> = { outline: 60 * 40, gear_outline: Math.PI * 20 * 20 };
 
+/** The largest radius the mocked kernel rounds an edge with: half the short side of the motor mount's plate. */
+export const MAX_FILLET_MM = 20;
+
 /**
  * The first input of `part` that cannot build, as `[feature, field, message]`,
  * or `null` when every one can.
@@ -195,6 +198,9 @@ export function brokenInput(part: PartView, parameters: ParameterView[]): [strin
         }
         if (n <= 0) {
           return [feature.id, field, `${field} must be more than 0 mm, not ${n} mm`];
+        }
+        if (feature.kind === 'fillet' && field === 'radius_mm' && n > MAX_FILLET_MM) {
+          return [feature.id, field, `the kernel could not round the edges with ${n} mm; try a smaller radius`];
         }
       }
     }

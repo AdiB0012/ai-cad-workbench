@@ -13,12 +13,16 @@
 // Tests may unwrap (.claude/rules/rust.md).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use acw_app::geometry::{WorkerGeometry, worker_spec};
+use acw_app::selection::{Target, resolve};
+use acw_app::workbench::{MeshState, PartMesh, Workbench};
 use acw_core::Transactions;
 use acw_core::transaction::NoJournal;
 use acw_store::session::load_state;
@@ -27,58 +31,11 @@ use acw_tools::{
     CommandPath, CoreExecutor, Envelope, ErrorCode, MemoryLog, Registry, Request, Sinks,
 };
 use acw_workers::Supervisor;
+use common::{copy_dir, golden, open};
 use serde_json::{Value, json};
 
 /// NF-02: a part with up to 50 features rebuilds in under 2 s.
 const BUDGET: Duration = Duration::from_secs(2);
-
-fn golden(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../golden")
-        .join(name)
-        .join("project")
-}
-
-/// Opening a project writes its folders, so the test opens a copy.
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_dir(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
-
-/// The golden project `name` with the real worker behind its gate, which
-/// writes meshes to the project's cache as the app's does.
-fn open(name: &str, scratch: &Path) -> CommandPath {
-    let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
-    let root = scratch.join(name);
-    copy_dir(&golden(name), &root);
-    let state = load_state(&Project::open(&root).unwrap()).unwrap();
-    let runtime = tauri::async_runtime::handle().inner().clone();
-    let supervisor = {
-        let _entered = runtime.enter();
-        let mut spec = worker_spec(PathBuf::from(python), None);
-        // The first rebuild waits for the kernel to load.
-        spec.call_limit = Duration::from_secs(180);
-        Supervisor::new([spec])
-    };
-    CommandPath::new(
-        Registry::new(),
-        Box::new(CoreExecutor),
-        Box::new(
-            WorkerGeometry::new(Arc::new(supervisor), runtime)
-                .with_meshes(&layout::mesh_dir(&root))
-                .with_exports(&root),
-        ),
-        Transactions::new(state, 1),
-    )
-}
 
 fn set(path: &mut CommandPath, name: &str, value: &str) -> (Envelope, Duration) {
     let input = json!({ "name": name, "value": value });
@@ -502,16 +459,12 @@ fn a_rebuild_writes_the_part_s_mesh_to_the_project_s_cache() {
     assert_eq!(files(), written);
 }
 
-#[test]
-#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
-fn an_opened_part_is_built_for_the_view_and_its_mesh_is_served() {
-    use acw_app::mesh;
-    use acw_app::workbench::{MeshState, Workbench};
-
+/// The golden project `name` opened as the app opens it, and what its
+/// viewport shows once every part is built.
+fn viewed(name: &str, scratch: &Path) -> (PathBuf, Vec<PartMesh>) {
     let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
-    let scratch = tempfile::tempdir().unwrap();
-    let root = scratch.path().join("fifty");
-    copy_dir(&golden("fifty"), &root);
+    let root = scratch.join(name);
+    copy_dir(&golden(name), &root);
     let runtime = tauri::async_runtime::handle().inner().clone();
     let supervisor = {
         let _entered = runtime.enter();
@@ -529,11 +482,68 @@ fn an_opened_part_is_built_for_the_view_and_its_mesh_is_served() {
     wb.open(&root, "2026-12-18T10:00:00Z").unwrap();
     wb.publish();
     assert!(wb.view_waiting());
-    assert!(wb.build_view());
+    while wb.build_view() {}
     wb.publish();
     let meshes = wb.snapshot().slices.meshes;
+    for part in &meshes {
+        assert_eq!(part.state, MeshState::Ready, "{:?}", part.error);
+    }
+    (root, meshes)
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn standard_parts_show_beside_the_bodies() {
+    let scratch = tempfile::tempdir().unwrap();
+    let (_, meshes) = viewed("standard-parts", scratch.path());
+    let plate = meshes.iter().find(|m| m.part == "axle_plate").unwrap();
+    assert_eq!(plate.error, None);
+    let shown: Vec<(&str, bool)> = plate
+        .bodies
+        .iter()
+        .map(|b| (b.body.as_str(), b.standard_part))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("main", false),
+            ("bearing", true),
+            ("bolts", true),
+            ("inserts", true),
+            ("nut", true),
+            ("screw", true),
+            ("shaft", true),
+        ]
+    );
+    // A click on the bearing names its face, as on a body (F-110).
+    let bearing = &plate.bodies[1];
+    let outer = bearing
+        .faces
+        .iter()
+        .position(|names| names.iter().any(|n| n == "bearing[c].outer"))
+        .unwrap();
+    let picked = resolve(
+        &Target::Face {
+            handle: bearing.handle.clone(),
+            face: outer,
+        },
+        &meshes,
+    )
+    .unwrap();
+    assert_eq!(
+        picked.reference,
+        Some(json!({ "face": "bearing[c].outer" }))
+    );
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn an_opened_part_is_built_for_the_view_and_its_mesh_is_served() {
+    use acw_app::mesh;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let (root, meshes) = viewed("fifty", scratch.path());
     assert_eq!(meshes.len(), 1);
-    assert_eq!(meshes[0].state, MeshState::Ready, "{:?}", meshes[0].error);
     let body = &meshes[0].bodies[0];
     assert!(body.triangles > 0);
     assert!(body.faces.iter().any(|names| !names.is_empty()));
@@ -578,6 +588,74 @@ fn a_part_is_measured_on_the_worker_from_its_named_faces() {
     assert_eq!(err.code, ErrorCode::InvalidInput);
     assert_eq!(err.reference.as_deref(), Some("plate.start"));
     assert_eq!(err.tool.as_deref(), Some("measure@1"));
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn standard_parts_give_the_clearances_of_their_holes_and_seats() {
+    use acw_tools::{Context, Phase};
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("standard-parts", scratch.path());
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, "2026-12-22T10:00:00Z", &mut log)
+        .unwrap();
+    let mut call = |tool: &str, input: Value| {
+        let envelope = path.call(
+            &agent,
+            Request {
+                tool,
+                input: &input,
+                confirmation: None,
+                at: "2026-12-22T10:00:00Z",
+            },
+            &mut log,
+        );
+        assert!(envelope.ok, "{tool}: {envelope:?}");
+        envelope.measure
+    };
+    // One more screw through the tool, at a point of its own.
+    let spare = call(
+        "add_standard_part",
+        json!({ "part": "axle_plate", "id": "spare", "kind": "screw", "style": "button_head",
+            "size": "M4", "length_mm": 10, "on": { "face": "top" },
+            "at": [{ "id": "s", "at_mm": [-24, -24] }],
+            "intent": "A spare screw to measure" }),
+    );
+    assert!(
+        spare["faces_made"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("spare[s].shank")),
+        "{spare:?}"
+    );
+    let shank = call(
+        "measure",
+        json!({ "part": "axle_plate", "what": "radius", "refs": [{ "face": "spare[s].shank" }] }),
+    );
+    assert!(
+        (shank["radius_mm"].as_f64().unwrap() - 2.0).abs() < 1e-6,
+        "{shank:?}"
+    );
+    for (a, b, want) in [
+        // The 608 bearing, 22 mm wide, stands on the floor of its 22.1 mm seat.
+        ("bearing[c].outer", "seat[c].wall", 0.05),
+        ("bearing[c].bottom", "seat[c].floor", 0.0),
+        // An M3 screw in a 3.4 mm hole, and its nut on the far side of the
+        // 12 mm plate.
+        ("screw[a].shank", "bolt[a].wall", 0.2),
+        ("screw[a].under", "nut[a].bottom", 12.0),
+        // ISO 7380-1: an M4 button head is 2.2 mm high.
+        ("spare[s].top", "plate.end", 2.2),
+    ] {
+        let got = call(
+            "measure",
+            json!({ "part": "axle_plate", "what": "distance",
+                "refs": [{ "face": a }, { "face": b }] }),
+        );
+        let mm = got["distance_mm"].as_f64().unwrap();
+        assert!((mm - want).abs() < 1e-6, "{a} to {b}: {mm} is not {want}");
+    }
 }
 
 /// The golden bracket project with an empty part `block` added, on the

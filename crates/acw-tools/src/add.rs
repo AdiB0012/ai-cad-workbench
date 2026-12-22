@@ -17,7 +17,7 @@
 //! sketch's, which the core takes from the sketch itself ([`sketch`]).
 
 use acw_core::fits::FitUse;
-use acw_core::{ChangeSet, Intent, ProjectState};
+use acw_core::{ChangeSet, Intent, ProjectState, standard};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -30,6 +30,7 @@ use crate::sketch;
 use crate::tools::AddHoleInput;
 use crate::tools::add_pattern::AddPatternInput;
 use crate::tools::add_sketch::AddSketchInput;
+use crate::tools::add_standard_part::AddStandardPartInput;
 use crate::tools::create_part::{CreatePartInput, PartMeasure};
 use crate::tools::edit_sketch::EditSketchInput;
 
@@ -188,6 +189,52 @@ pub fn hole(
         None => {
             measure.insert("fit_source".into(), json!(PLAIN_FIT_SOURCE));
         }
+    }
+    Ok(outcome)
+}
+
+/// `add_standard_part@1` (F-401): as [`feature`], with the size's name, its
+/// standard and its dimensions from the rules engine's tables (AD-04). The
+/// size and the length are looked up before anything else, so one the
+/// tables lack is refused at the call's own field, with what there is.
+pub fn standard_part(
+    input: &AddStandardPartInput,
+    ctx: &Context,
+    model: &ProjectState,
+) -> Result<Outcome, ToolError> {
+    let kind = input.kind.in_graph();
+    let style = input.style.map(|style| style.in_graph());
+    let size = standard::size(kind, style, input.size.as_str())
+        .map_err(|err| invalid(err.field, err.message))?;
+    if let Some(length) = &input.length_mm {
+        let length = match &length.0 {
+            crate::types::Value::Number(n) => Some(*n),
+            // An expression that does not resolve is refused with the
+            // feature, which names what is wrong with it.
+            crate::types::Value::Expr(text) => model
+                .params()
+                .evaluate()
+                .resolve(text, acw_core::Dimension::LENGTH)
+                .ok(),
+        };
+        if let Some(length) = length {
+            size.nominal(Some(length))
+                .map_err(|err| invalid(format!("{}_mm", err.field), err.message))?;
+        }
+    }
+    let added = added("standard_part", input, ctx, model)?;
+    let nominal = resolved_feature(model, &added).and_then(|f| f.get("nominal").cloned());
+    let mut outcome = rebuilt(added, false);
+    if let Some(at) = &mut outcome.measure_from {
+        at.faces_only = true;
+    }
+    outcome.measure.insert("size".into(), json!(size.name));
+    if let Some(standard) = size.standard {
+        outcome.measure.insert("standard".into(), json!(standard));
+    }
+    // Without a request to resolve, the gate says why there is none.
+    if let Some(nominal) = nominal {
+        outcome.measure.insert("nominal".into(), nominal);
     }
     Ok(outcome)
 }
@@ -361,6 +408,7 @@ fn rebuilt(added: Added, whole_part: bool) -> Outcome {
             part: added.part,
             feature: added.id,
             whole_part,
+            faces_only: false,
         }),
         ..Outcome::default()
     }

@@ -20,10 +20,10 @@ export const CAPABILITY_NAMES: CapabilityName[] = [
   'output_tokens',
 ];
 
-/** What each adapter decides itself, as the core's adapters do: Claude on the plan calls no tools (AD-22). */
+/** What each adapter decides itself, as the core's adapters do: Claude on the plan keeps to no schema (AD-22). */
 const FIXED: Record<ModelProvider, CapabilityValues> = {
   anthropic: { streaming: true },
-  claude_code: { tools: false, structured_output: false, streaming: true },
+  claude_code: { structured_output: false, streaming: true },
   openai_compatible: {},
 };
 
