@@ -250,17 +250,20 @@ impl Usable {
             return Vec::new();
         }
         // Every zone that takes a place the margins leave the box; a zone
-        // inside the margin takes none.
-        zones
-            .iter()
-            .filter(|zone| {
-                zone.x_min_mm - width_mm + SLACK_MM < x_max
-                    && zone.x_max_mm - SLACK_MM > margin
-                    && zone.y_min_mm - depth_mm + SLACK_MM < y_max
-                    && zone.y_max_mm - SLACK_MM > margin
-            })
-            .map(|zone| zone.name.clone())
-            .collect()
+        // inside the margin takes none. Each name once: an imported
+        // printer's zones share theirs.
+        let mut names: Vec<String> = Vec::new();
+        for zone in zones.iter().filter(|zone| {
+            zone.x_min_mm - width_mm + SLACK_MM < x_max
+                && zone.x_max_mm - SLACK_MM > margin
+                && zone.y_min_mm - depth_mm + SLACK_MM < y_max
+                && zone.y_max_mm - SLACK_MM > margin
+        }) {
+            if !names.contains(&zone.name) {
+                names.push(zone.name.clone());
+            }
+        }
+        names
     }
 }
 
@@ -529,6 +532,25 @@ mod tests {
         assert_eq!(
             fit.zones,
             vec!["left strip".to_string(), "right strip".to_string()]
+        );
+    }
+
+    #[test]
+    fn zones_that_share_a_name_are_named_once() {
+        // An imported printer names each of its zones after its slicer.
+        let mut usable = plain(256.0, 256.0, 250.0, 0.0);
+        let name = "Kept free in OrcaSlicer";
+        usable.exclusion_zones = vec![
+            zone(name, [0.0, 20.0], [0.0, 20.0]),
+            zone(name, [236.0, 256.0], [236.0, 256.0]),
+        ];
+        let fit = usable.fit([217.0, 256.0, 1.0]);
+        assert_eq!(fit.verdict, VolumeVerdict::Zones);
+        assert_eq!(fit.zones, vec![name.to_string()]);
+        assert!(
+            fit.problem()
+                .unwrap()
+                .contains("exclusion zone \"Kept free in OrcaSlicer\":")
         );
     }
 }

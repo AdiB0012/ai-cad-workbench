@@ -925,6 +925,8 @@ export function createMockCore(
   const materials = new MockMaterials();
   /** The printers, the slicers they come from, and the default one (F-500). They belong to the app too. */
   const printers = new MockPrinters();
+  /** A printer's usable volume, for the fit check (F-802). */
+  const usableOf = (id: string) => printers.view().printers.find((p) => p.id === id)?.profile?.usable;
   /** The ledger, the prices and the budgets (F-305). The library keeps the ledger. */
   const costs = new MockCosts();
   /** The models slice. Like the core's settings, it belongs to the app, not to a project. */
@@ -1337,7 +1339,7 @@ export function createMockCore(
     // the meshes are ready at once: no part waits as `building`.
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
     // F-504: the core checks each part after its rebuild; here at once.
-    state.checks = mockChecks(state.meshes, state.parts, found);
+    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found);
     // The fixes are for the model they were found on (F-214).
     if (failed && failed.revision !== modelRevision) dropFixes();
     state.fixes = failed && {

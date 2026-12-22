@@ -3749,7 +3749,33 @@
                   "type": "array",
                   "items": {
                     "type": "number"
-                  }
+                  },
+                  "description": "build_volume, on a fail: how far the part's box reaches past the usable volume along X, Y and Z, as modeled; 0 along an axis that fits"
+                },
+                "size_mm": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "description": "build_volume: the part's bounding box as modeled, along X, Y and Z"
+                },
+                "usable_mm": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "description": "build_volume: the usable volume of the target's printer along X, Y and Z"
+                },
+                "zones": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "build_volume, on a warning: the exclusion zones that leave the box no place on the plate"
+                },
+                "turned": {
+                  "type": "boolean",
+                  "description": "build_volume: true when the box fits only turned a quarter turn about Z"
                 }
               }
             }
@@ -3766,7 +3792,8 @@
         "input": {
           "part": "chassis",
           "checks": [
-            "overhang"
+            "overhang",
+            "build_volume"
           ]
         },
         "measure": {
@@ -3780,6 +3807,25 @@
               "limit_deg": 45.0,
               "faces": [
                 "bridge.start"
+              ]
+            },
+            {
+              "check": "build_volume",
+              "status": "fail",
+              "excess_mm": [
+                54.0,
+                0.0,
+                0.0
+              ],
+              "size_mm": [
+                310.0,
+                120.0,
+                45.0
+              ],
+              "usable_mm": [
+                256.0,
+                256.0,
+                250.0
               ]
             }
           ]
