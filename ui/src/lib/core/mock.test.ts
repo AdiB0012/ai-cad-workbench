@@ -109,7 +109,7 @@ describe('mocked core', () => {
     expect(slices.chat.abilities.images).toBe(true);
     expect(slices.models.openai_compatible.capabilities?.values[1]?.origin).toBe('set');
     await expect(
-      core.invoke('model_set_capability', { provider: 'claude_code', name: 'tools', value: true }),
+      core.invoke('model_set_capability', { provider: 'claude_code', name: 'structured_output', value: true }),
     ).rejects.toMatchObject({ code: 'model_invalid' });
     await expect(
       core.invoke('model_set_capability', { provider: 'openai_compatible', name: 'context_tokens', value: 0 }),
@@ -117,8 +117,13 @@ describe('mocked core', () => {
     await core.invoke('model_set_capability', { provider: 'openai_compatible', name: 'images', value: null });
     ({ slices } = await core.invoke('project_snapshot'));
     expect(slices.chat.abilities.images).toBe(false);
-    // Claude on the plan only talks (AD-22).
-    expect(slices.models.claude_code.capabilities?.values[0]).toMatchObject({ name: 'tools', value: false, origin: 'fixed' });
+    // Claude on the plan calls the app's tools (AD-23), but keeps to no schema (AD-22).
+    expect(slices.models.claude_code.capabilities?.values[0]).toMatchObject({ name: 'tools', value: true });
+    expect(slices.models.claude_code.capabilities?.values[2]).toMatchObject({
+      name: 'structured_output',
+      value: false,
+      origin: 'fixed',
+    });
   });
 
   it('uses Claude on the plan once Claude Code is found, and says whether it is signed in (F-313)', async () => {

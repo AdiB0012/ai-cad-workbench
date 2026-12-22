@@ -126,6 +126,10 @@ struct Streaming {
 /// window's commands are done.
 const GIVE_WAY: Duration = Duration::from_millis(1);
 
+/// How long the app's end waits for the reply it stopped. On Windows,
+/// ending Claude Code with what it started takes up to 5 s.
+const LAST_REPLY_WAIT: Duration = Duration::from_secs(6);
+
 /// How long a turn waits for detection of its model before it goes by
 /// what the app knows (F-302, NF-05).
 pub const DETECT_WAIT: Duration = Duration::from_secs(2);
@@ -577,6 +581,41 @@ impl Bench {
         {
             gone.task.abort();
         }
+    }
+
+    /// Saves and closes the open project as the app ends. It first stops the
+    /// AI turn, and waits until its reply is gone: what the reply started,
+    /// such as Claude Code, would go on after the app (F-309, AD-23).
+    pub fn close_for_good<R: Runtime>(&self, app: &AppHandle<R>) -> Result<(), Failure> {
+        let control = self
+            .control
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(control) = control {
+            // A call that runs in the worker ends now, so the change below
+            // does not wait for a rebuild.
+            control.stop(Cause::User);
+        }
+        let mut streaming = None;
+        let closed = self.change(app, |wb, _| {
+            streaming = self
+                .reply
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            wb.close_for_good()
+        });
+        if let Some(streaming) = streaming {
+            streaming.task.abort();
+            let gone = tauri::async_runtime::block_on(async {
+                tokio::time::timeout(LAST_REPLY_WAIT, streaming.task).await
+            });
+            if gone.is_err() {
+                eprintln!("the reply under way did not stop on exit");
+            }
+        }
+        closed.map(|_| ())
     }
 
     /// Keeps the record of the AI turn, and its clock, in step with the
