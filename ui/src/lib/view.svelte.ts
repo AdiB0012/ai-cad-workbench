@@ -63,8 +63,19 @@ export class View {
     checks: PANEL_SIZES.checks.initial,
   });
 
+  /**
+   * Faces the viewport frames next, by part and name: a click on a check's
+   * finding asks for them (F-504). `seq` makes each click a new request.
+   */
+  focus = $state<{ part: string; faces: string[]; seq: number } | null>(null);
+
   constructor(theme: Theme = 'light') {
     this.theme = theme;
+  }
+
+  /** Asks the viewport to frame the faces `faces` of `part`. */
+  frame(part: string, faces: string[]): void {
+    this.focus = { part, faces: [...faces], seq: (this.focus?.seq ?? 0) + 1 };
   }
 
   /** The header button: shows a hidden or minimized panel, hides an open one. */

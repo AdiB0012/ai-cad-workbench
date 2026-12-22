@@ -440,6 +440,9 @@ pub const REBUILD: &str = "rebuild_part";
 /// The worker's method that measures a part (`measure@1`, F-109).
 pub const QUERY: &str = "query";
 
+/// The worker's method that runs a part's print checks (F-504).
+pub const CHECK: &str = "check";
+
 /// Rebuilds parts on the geometry worker for the command path's gate
 /// (F-104). It waits for the worker's answer, so it runs off the async
 /// runtime: the app's commands run on Tauri's blocking threads (NF-05).
@@ -559,6 +562,13 @@ impl Geometry for WorkerGeometry {
     /// nothing a search for the crashing feature could find.
     fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
         self.call_method(QUERY, request.clone(), true)
+            .map_err(|err| tool_error(&err))
+    }
+
+    /// The checks write nothing. A crash is tried once more on a fresh
+    /// worker, as for a query.
+    fn check(&mut self, request: &Value) -> Result<Value, ToolError> {
+        self.call_method(CHECK, request.clone(), true)
             .map_err(|err| tool_error(&err))
     }
 
