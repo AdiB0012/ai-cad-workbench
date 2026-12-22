@@ -88,15 +88,57 @@ function volumeDetail(result: CheckResult): string {
   return t(result.turned ? 'checks.detail.volumeTurned' : 'checks.detail.volumePass', { size, usable });
 }
 
-/** The result's short label, such as "Overhang 62°" for one past its limit. */
+/** The result's short label, such as "Overhang 62°" or "Wall 0.60 mm" for one past its limit. */
 export function resultLabel(result: CheckResult): string {
-  if (result.check === 'overhang' && result.status !== 'pass' && result.angle_deg !== undefined) {
-    return t('checks.label.overhangAt', { deg: num(result.angle_deg) });
+  if (result.status !== 'pass') {
+    if (result.check === 'overhang' && result.angle_deg !== undefined) {
+      return t('checks.label.overhangAt', { deg: num(result.angle_deg) });
+    }
+    if (result.check === 'min_wall' && result.value_mm !== undefined) {
+      return t('checks.label.wallAt', { mm: mm(result.value_mm) });
+    }
+    if (result.check === 'smallest_feature' && result.value_mm !== undefined) {
+      return t('checks.label.detailAt', { mm: mm(result.value_mm) });
+    }
   }
   if (result.check === 'build_volume' && result.status === 'fail') {
     return t('checks.label.tooBig');
   }
   return checkName(result.check);
+}
+
+const WALLS: Record<'min_wall' | 'smallest_feature', Record<'pass' | 'none' | 'one' | 'many' | 'unnamed', MessageKey>> = {
+  min_wall: {
+    pass: 'checks.detail.wallPass',
+    none: 'checks.detail.wallNone',
+    one: 'checks.detail.wallFace',
+    many: 'checks.detail.wallFaces',
+    unnamed: 'checks.detail.wallUnnamed',
+  },
+  smallest_feature: {
+    pass: 'checks.detail.featurePass',
+    none: 'checks.detail.featureNone',
+    one: 'checks.detail.featureFace',
+    many: 'checks.detail.featureFaces',
+    unnamed: 'checks.detail.featureUnnamed',
+  },
+};
+
+/** A wall check's words: the thinnest wall against its limit, and the faces under it. */
+function wallDetail(result: CheckResult & { check: 'min_wall' | 'smallest_feature' }, limit: number): string {
+  const keys = WALLS[result.check];
+  // The core measured no wall: none stands upright, or each ray met a corner.
+  if (result.value_mm === undefined) return t(keys.none, { limit: mm(limit) });
+  const words = { value: mm(result.value_mm), limit: mm(limit) };
+  if (result.status === 'pass') return t(keys.pass, words);
+  const faces = result.faces ?? [];
+  if (faces.length === 0) return t(keys.unnamed, words);
+  return t(faces.length === 1 ? keys.one : keys.many, { ...words, faces: faces.join(', ') });
+}
+
+/** Why a check did not run, in the UI's language, with the core's reason. */
+export function notCheckedDetail(reason: string): string {
+  return t('checks.detail.notChecked', { reason });
 }
 
 /** What the result measured, against which limit. */
@@ -112,6 +154,9 @@ export function resultDetail(result: CheckResult): string {
     if (faces.length === 0) return t('checks.detail.overhangUnnamed', { limit });
     const key = faces.length === 1 ? 'checks.detail.overhangFace' : 'checks.detail.overhangFaces';
     return t(key, { faces: faces.join(', '), limit });
+  }
+  if ((result.check === 'min_wall' || result.check === 'smallest_feature') && result.limit_mm !== undefined) {
+    return wallDetail({ ...result, check: result.check }, result.limit_mm);
   }
   if (result.check === 'build_volume') {
     return volumeDetail(result);

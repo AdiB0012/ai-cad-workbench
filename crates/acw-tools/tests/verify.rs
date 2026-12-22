@@ -121,6 +121,20 @@ impl Geometry for Kernel {
         Ok(json!({ "part": request["part"], "bodies": bodies, "features": made, "references": [] }))
     }
 
+    /// Nothing hangs over, and the thinnest wall is as thick as the plate.
+    fn check(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let t = Self::thickness(request).unwrap();
+        let faces = if t < 0.84 {
+            json!(["base.end", "base.start"])
+        } else {
+            json!([])
+        };
+        let walls = json!({ "thinnest_mm": t, "faces": faces, "unnamed": 0 });
+        Ok(json!({ "part": request["part"],
+            "overhang": { "angle_deg": 0.0, "faces": [], "unnamed": 0 },
+            "min_wall": walls, "smallest_feature": walls }))
+    }
+
     fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
         self.queries
             .lock()
@@ -311,13 +325,14 @@ fn a_plan_may_name_what_its_steps_will_make() {
             ("holes", none),
             ("hole_b", none),
             ("top", none),
-            ("checks", Status::Unchecked),
+            ("checks", none),
         ]
     );
     assert_eq!(
         verdict.checks[0].detail.as_deref(),
         Some("there is no part \"plate\"")
     );
+    assert_eq!(verdict.checks[4].detail, verdict.checks[0].detail);
     assert!(verdict.failed() && !verdict.passed());
 }
 
@@ -355,6 +370,43 @@ fn a_feature_a_later_step_makes_is_pending_until_the_build_is_done() {
         full.checks[1].detail.as_deref(),
         Some("part \"plate\" has no feature \"holes\"")
     );
+}
+
+#[test]
+fn checks_pass_holds_only_when_every_print_check_passes() {
+    // F-504: the plate is checked against the P1S and PLA it is made for.
+    let kernel = Kernel::default();
+    let mut path = made_for_a_p1s(&kernel);
+    let mut log = MemoryLog::default();
+    path.begin(&Context::agent(Phase::Act), 1, AT, &mut log)
+        .unwrap();
+    build(&mut path, 4.0, 3.0);
+    let checks = |verdict: &Verdict| verdict.checks[4].clone();
+    // After a step nothing is asked of the worker: the checks wait.
+    let quick = path.verify(&typed(&plan()), Depth::Quick, None);
+    assert_eq!(checks(&quick).status, Status::Pending);
+    let full = path.verify(&typed(&plan()), Depth::Full, None);
+    assert_eq!(checks(&full).status, Status::Passed, "{:?}", checks(&full));
+    // Measured once, the next step reads what was kept.
+    let again = path.verify(&typed(&plan()), Depth::Quick, None);
+    assert_eq!(checks(&again).status, Status::Passed);
+
+    // A plate 0.6 mm thick is under PLA's two lines: a warning, which
+    // holds the part back from Checked too (AD-17).
+    let thin = Kernel::default();
+    let mut path = made_for_a_p1s(&thin);
+    path.begin(&Context::agent(Phase::Act), 1, AT, &mut log)
+        .unwrap();
+    build(&mut path, 0.6, 3.0);
+    let full = path.verify(&typed(&plan()), Depth::Full, None);
+    let found = checks(&full);
+    assert_eq!(found.status, Status::Failed);
+    let detail = found.detail.unwrap();
+    assert!(
+        detail.starts_with("min_wall warns: 0.60 mm, under 0.84 mm, on base.end, base.start"),
+        "{detail}"
+    );
+    assert!(!detail.contains("smallest_feature"), "{detail}");
 }
 
 #[test]
@@ -399,9 +451,10 @@ fn verify_measures_the_staged_build_with_the_kernel() {
     );
     assert_eq!(full.checks[1].measured_mm, Some(3.0));
     assert_eq!(full.checks[3].measured_mm, Some(4.0));
+    // The plate is made for no printer, which is the user's to pick.
     assert_eq!(
         full.checks[4].detail.as_deref(),
-        Some("the print checks (F-504) do not run in this version")
+        Some("part \"plate\" has no manufacturing target: neither it nor the project names one")
     );
     // Not done while one check cannot run, though nothing failed.
     assert!(!full.passed() && !full.failed());

@@ -1,14 +1,27 @@
 // The checks slice of the mocked core (F-504, F-802), as the core's
 // checks.rs gives it. Each part is checked against what the parts slice
 // says it is made for. A box stands on the plate with nothing hanging
-// over, so its overhang check passes; its fit in the printer's usable
-// volume is worked out as `acw_print::Usable::fit` does it. A test can
-// make a part's checks find something else.
+// over, and its walls are as thick as the gearbox's 4 mm base, so its
+// overhang and wall checks pass; its fit in the printer's usable volume is
+// worked out as `acw_print::Usable::fit` does it. A test can make a part's
+// checks find something else.
 import type { MockBox } from './mock-mesh';
-import type { CheckResult, PartChecks, PartMesh, PartView, PrinterProfile, PrintCheckStatus } from './types';
+import type { CheckResult, NotChecked, PartChecks, PartMesh, PartView, PrinterProfile, PrintCheckStatus } from './types';
 
 /** The overhang limit from the rules engine's data (crates/acw-rules/data/printability.toml). */
 export const OVERHANG_MAX_DEG = 45;
+/** PLA's two perimeters of the P1S's 0.42 mm line at its 0.4 mm nozzle. */
+export const MIN_WALL_MM = 0.84;
+/** One nozzle diameter. */
+export const SMALLEST_FEATURE_MM = 0.4;
+/** The mocked core measures no wall: each box reports the gearbox's 4 mm base. */
+const WALL_MM = 4;
+
+/** What a test made a part's checks find. */
+export interface Found {
+  results: CheckResult[];
+  not_checked: NotChecked[];
+}
 
 const ORDER: PrintCheckStatus[] = ['pass', 'warn', 'fail'];
 
@@ -87,7 +100,7 @@ export function mockChecks(
   parts: PartView[],
   boxes: Map<string, MockBox>,
   usableOf: (printer: string) => Usable | undefined,
-  found: Map<string, CheckResult[]>,
+  found: Map<string, Found>,
 ): PartChecks[] {
   return meshes.map((mesh) => {
     const made_for = parts.find((p) => p.id === mesh.part)?.made_for ?? null;
@@ -97,6 +110,7 @@ export function mockChecks(
         state: 'unchecked',
         made_for,
         results: [],
+        not_checked: [],
         worst: null,
         error: { code: 'no_target', detail: `${mesh.part} is made for no printer yet` },
       };
@@ -107,6 +121,7 @@ export function mockChecks(
         state: 'unchecked',
         made_for,
         results: [],
+        not_checked: [],
         worst: null,
         error: { code: 'not_built', detail: mesh.error ?? '' },
       };
@@ -118,17 +133,22 @@ export function mockChecks(
         state: 'checked',
         made_for,
         results: [],
+        not_checked: [],
         worst: null,
         error: { code: 'check_failed', detail: 'the part has no body to check' },
       };
     }
-    const flat: CheckResult[] = [{ check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: OVERHANG_MAX_DEG, faces: [] }];
+    const flat: CheckResult[] = [
+      { check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: OVERHANG_MAX_DEG, faces: [] },
+      { check: 'min_wall', status: 'pass', value_mm: WALL_MM, limit_mm: MIN_WALL_MM, faces: [] },
+      { check: 'smallest_feature', status: 'pass', value_mm: WALL_MM, limit_mm: SMALLEST_FEATURE_MM, faces: [] },
+    ];
     const box = boxes.get(mesh.part);
     const usable = made_for.target && usableOf(made_for.target.printer.id);
     if (box && usable) {
       flat.push(mockVolume(usable, box.max.map((high, i) => high - (box.min[i] ?? 0))));
     }
-    const results = structuredClone(found.get(mesh.part) ?? flat);
-    return { part: mesh.part, state: 'checked', made_for, results, worst: worstOf(results), error: null };
+    const { results, not_checked } = structuredClone(found.get(mesh.part) ?? { results: flat, not_checked: [] });
+    return { part: mesh.part, state: 'checked', made_for, results, not_checked, worst: worstOf(results), error: null };
   });
 }

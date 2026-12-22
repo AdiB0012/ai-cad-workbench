@@ -11,7 +11,7 @@ use crate::types::*;
 
 /// A printability check, its status and one result are `acw-checks`' own:
 /// the rebuild gate and the issues panel read the same type.
-pub use acw_checks::{Check as PrintCheck, CheckResult, Status as CheckStatus};
+pub use acw_checks::{Check as PrintCheck, CheckResult, NotChecked, Status as CheckStatus};
 
 /// Which way up the part is checked or exported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -67,6 +67,10 @@ pub struct Printability {
     pub version: String,
     /// One result for each check that ran, in the order of the check list.
     pub results: Vec<CheckResult>,
+    /// The checks asked for that could not run, because the target lacks
+    /// what they measure against, each with the reason.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_checked: Vec<NotChecked>,
 }
 
 pub struct CheckPrintability;
@@ -95,11 +99,7 @@ impl Tool for CheckPrintability {
     fn example() -> Example {
         Example {
             input: json!({
-                "part": "chassis",
-                "checks": [
-                    "overhang",
-                    "build_volume"
-                ]
+                "part": "chassis"
             }),
             measure: json!({
                 "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg",
@@ -113,6 +113,23 @@ impl Tool for CheckPrintability {
                         "faces": [
                             "bridge.start"
                         ]
+                    },
+                    {
+                        "check": "min_wall",
+                        "status": "warn",
+                        "value_mm": 0.6,
+                        "limit_mm": 0.84,
+                        "faces": [
+                            "rib.side[a]",
+                            "rib.side[c]"
+                        ]
+                    },
+                    {
+                        "check": "smallest_feature",
+                        "status": "pass",
+                        "value_mm": 0.6,
+                        "limit_mm": 0.4,
+                        "faces": []
                     },
                     {
                         "check": "build_volume",

@@ -19,6 +19,10 @@
 //! A part is checked as modeled: it prints along its +Z and stands on the
 //! plate at its lowest point, until orientations are scored (F-506).
 //!
+//! A check whose limit the target does not give, such as the minimum wall
+//! of a printer whose line width is not known, does not run: the part's
+//! checks name it with the reason, and it never passes on a guess.
+//!
 //! A finding never blocks a commit; only a failed rebuild does (AD-17).
 
 use std::collections::{BTreeMap, VecDeque};
@@ -89,7 +93,7 @@ impl fmt::Display for Check {
 pub const CORE: &[Check] = &[Check::BuildVolume];
 
 /// The checks the geometry worker measures.
-pub const WORKER: &[Check] = &[Check::Overhang];
+pub const WORKER: &[Check] = &[Check::Overhang, Check::MinWall, Check::SmallestFeature];
 
 /// How a check came out. The window shows pass green, warn yellow and fail
 /// red (spec section 7).
@@ -169,6 +173,15 @@ impl CheckResult {
     }
 }
 
+/// A check that did not run because the target lacks what it measures
+/// against, with the reason.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NotChecked {
+    pub check: Check,
+    pub reason: String,
+}
+
 /// A part's results against one target (D-10): which version of the part
 /// was checked, and against what.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -180,6 +193,9 @@ pub struct PartChecks {
     pub target: String,
     /// In the order of [`Check::ALL`].
     pub results: Vec<CheckResult>,
+    /// The checks asked for that could not run, in the same order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_checked: Vec<NotChecked>,
 }
 
 /// The worst status among `results`; `None` for none.
@@ -230,22 +246,56 @@ pub struct Limits {
     /// The steepest overhang that prints without support, from the
     /// vertical.
     pub overhang_max_deg: f64,
+    /// How far a face may lean from the vertical and still be a wall.
+    pub wall_max_lean_deg: f64,
+    /// The thinnest wall that prints well, in mm: the material's minimum
+    /// wall in perimeters, times the line width of the target's nozzle.
+    /// Why it is not known, where the target holds no line width.
+    pub min_wall_mm: Result<f64, String>,
+    /// The thinnest detail that prints at all, in mm, from the nozzle.
+    pub smallest_feature_mm: f64,
 }
 
 impl Limits {
     /// The limits for a part made for `target`.
-    pub fn of(_target: &Target, rules: &Printability) -> Self {
+    pub fn of(target: &Target, rules: &Printability) -> Self {
+        let perimeters = target.material.min_wall.perimeters;
+        let min_wall_mm = match target.print_defaults() {
+            Some(defaults) => Ok(f64::from(perimeters) * defaults.line_width_mm),
+            None => Err(format!(
+                "the line width of the {} with a {} mm nozzle is not known, so its minimum wall \
+                 of {perimeters} perimeters has no length: an imported printer holds no print \
+                 settings, and a target pinned before they shipped gets them with set_target \
+                 refresh",
+                target.printer.name, target.nozzle.diameter_mm
+            )),
+        };
         Self {
             overhang_max_deg: rules.overhang.max_deg,
+            wall_max_lean_deg: rules.walls.max_lean_deg,
+            min_wall_mm,
+            smallest_feature_mm: rules.smallest_feature.nozzles * target.nozzle.diameter_mm,
+        }
+    }
+
+    /// Why `check` cannot run against these limits, or `None`.
+    pub fn unknown(&self, check: Check) -> Option<&str> {
+        match (check, &self.min_wall_mm) {
+            (Check::MinWall, Err(why)) => Some(why),
+            _ => None,
         }
     }
 
     /// What the worker's `check` takes for `check`: its limits, or `None`
-    /// for a check the worker does not measure.
+    /// for a check the worker does not measure or that cannot run.
     pub fn for_worker(&self, check: Check) -> Option<Value> {
+        let wall =
+            |min_mm: f64| json!({ "min_mm": min_mm, "max_lean_deg": self.wall_max_lean_deg });
         match check {
             Check::Overhang => Some(json!({ "max_deg": self.overhang_max_deg })),
-            Check::MinWall | Check::SmallestFeature | Check::BuildVolume => None,
+            Check::MinWall => self.min_wall_mm.as_ref().ok().map(|&mm| wall(mm)),
+            Check::SmallestFeature => Some(wall(self.smallest_feature_mm)),
+            Check::BuildVolume => None,
         }
     }
 }
@@ -264,6 +314,10 @@ pub fn worker_request(limits: &Limits, wanted: &[Check]) -> Option<Value> {
 /// worker lists faces, so a 45 degree chamfer passes a 45 degree limit.
 pub const ANGLE_SLACK_DEG: f64 = 1e-6;
 
+/// A wall is thinner than its limit only by more than this, in mm, as the
+/// worker lists faces, so a wall drawn at the limit passes (NF-21).
+pub const LENGTH_SLACK_MM: f64 = 1e-6;
+
 /// The results of the worker checks among `wanted`, from the worker's
 /// answer to [`worker_request`]. The worker measured; the status is
 /// decided here.
@@ -279,7 +333,18 @@ pub fn read_answer(
             .ok_or_else(|| Error::Answer(format!("has no {check}")))?;
         results.push(match check {
             Check::Overhang => overhang(limits, measured)?,
-            Check::MinWall | Check::SmallestFeature | Check::BuildVolume => {
+            // A wall a little thinner than its perimeters prints, but weak.
+            Check::MinWall => {
+                let Ok(limit) = limits.min_wall_mm else {
+                    return Err(Error::Answer(format!("has {check}, which could not run")));
+                };
+                thinnest(check, limit, Status::Warn, measured)?
+            }
+            // A detail thinner than the nozzle does not print at all.
+            Check::SmallestFeature => {
+                thinnest(check, limits.smallest_feature_mm, Status::Fail, measured)?
+            }
+            Check::BuildVolume => {
                 return Err(Error::Answer(format!(
                     "has {check}, which no worker measures"
                 )));
@@ -308,6 +373,37 @@ fn overhang(limits: &Limits, measured: &Value) -> Result<CheckResult, Error> {
         limit_deg: Some(limits.overhang_max_deg),
         faces: Some(faces),
         ..CheckResult::new(Check::Overhang, status)
+    })
+}
+
+/// A wall check: the thinnest wall against `limit`, `below` when it is
+/// thinner. A part with no face that counts as a wall passes, with nothing
+/// measured.
+fn thinnest(
+    check: Check,
+    limit: f64,
+    below: Status,
+    measured: &Value,
+) -> Result<CheckResult, Error> {
+    let value = match measured.get("thinnest_mm") {
+        None => return Err(Error::Answer(format!("gives no {check} thinnest_mm"))),
+        Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_f64()
+                .filter(|t| t.is_finite() && *t >= 0.0)
+                .ok_or_else(|| Error::Answer(format!("gives no {check} thinnest_mm")))?,
+        ),
+    };
+    let faces = names(measured)?;
+    let status = match value {
+        Some(t) if t < limit - LENGTH_SLACK_MM => below,
+        _ => Status::Pass,
+    };
+    Ok(CheckResult {
+        value_mm: value,
+        limit_mm: Some(limit),
+        faces: Some(faces),
+        ..CheckResult::new(check, status)
     })
 }
 

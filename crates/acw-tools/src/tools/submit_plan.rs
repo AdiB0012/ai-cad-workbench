@@ -10,10 +10,8 @@ use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_hole::{HoleKind, Size};
 use crate::types::*;
 
-/// What an assertion checks. Verify measures `size`, `hole`, `clearance`
-/// and `fits_target`; `checks_pass` needs the print checks, which this
-/// version does not have, so Verify reports it as not checked (Appendix
-/// A, 2.8).
+/// What an assertion checks. Verify measures each kind (Appendix A, 2.8):
+/// `checks_pass` runs the part's print checks against its target (F-504).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
@@ -53,7 +51,8 @@ pub struct Assertion {
     /// `ref` to the face `to` is at least min_mm, and at most max_mm where
     /// given. fits_target: the part's bounding box, as modeled or turned a
     /// quarter turn about Z, fits the usable volume of its target's
-    /// printer. checks_pass: not checked in this version.
+    /// printer. checks_pass: every print check of the part passes against
+    /// its target.
     pub kind: AssertionKind,
     /// The part it is about, which may be one a step of the plan creates.
     #[serde(default, skip_serializing_if = "Option::is_none")]
