@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.15, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.16, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,14 +17,23 @@ Dec 22, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.15
+### Changes in version 0.16
 
-Version 0.15 says what `mass_properties` does beyond its schema, now that it runs, and adds to its answer (ACW-51, F-600, F-502).
+Version 0.16 says what `mass_properties` does beyond its schema, now that it runs, and adds to its answer (ACW-51, F-600, F-502).
 
 | Area | Change |
 | --- | --- |
-| 2.14 Mass properties | New: what the estimate assumes, where the density and the print settings come from, what standard parts weigh, and which errors the tool gives. |
+| 2.15 Mass properties | New: what the estimate assumes, where the density and the print settings come from, what standard parts weigh, and which errors the tool gives. |
 | `mass_properties@1` | The summary says the mass is an estimate. The answer gives the walls, the line width and the infill it assumed, and `material_source` names the material by its id. |
+
+### Changes in version 0.15
+
+Version 0.15 defines `export_slicer_3mf` in full, so a part goes to the slicer on its target's plate (ACW-58, F-509).
+
+| Area | Change |
+| --- | --- |
+| 2.14 Handing a part to the slicer | New: what the file holds, where the part sits, what it records of the target and the settings, and what the user still picks in the slicer. |
+| 3. Catalogue | `export_slicer_3mf` is full: 30 full definitions. |
 
 ### Changes in version 0.14
 
@@ -316,7 +325,19 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **The numbers follow the target.** A new target, a `refresh` after a calibration or an edit of a parameter changes them at the next rebuild, with the part's version (AD-14). Nothing in the graph changes.
 - **Faces.** Each hole names its faces by its point: `<id>[<point>].wall`, and `.floor` for a blind hole. A captive nut adds `.nut`, the faces of its pocket. A bearing seat names its floor `.seat`, the shoulder the bearing sits on, and the hole through it `.opening` (Appendix B, 5.1).
 
-### 2.14 Mass properties
+### 2.14 Handing a part to the slicer
+
+`export_slicer_3mf` writes one part as a 3MF for the slicer, on its target's plate, in the project's `exports/` folder (F-509). It names and keeps files as `export` does (2.10), and fails with the same errors.
+
+- **Name.** The file is `<part>-<version>-print.3mf`, so it never takes the name of the plain 3MF of the same version.
+- **Target.** The file is made for the target the part is made for (F-800). A part made for no target is `INVALID_INPUT`: the file would have no plate to go on. So is a target that breaks a rule (2.9); setting it again mends it.
+- **Plate and orientation.** The part goes out as modeled: its +Z is the build direction, and its lowest point sits on the plate. Its bodies keep their places to each other. The middle of their box sits over the middle of the printer's printable area, if the box lies there inside the edge margin and clear of every exclusion zone (F-802). Otherwise it sits over the free place nearest the middle, so a part that `fits_target` passes goes where the printer can print it. The part is not turned. The file holds that one plate. `best` is `INVALID_INPUT` until orientations are scored (F-506).
+- **A part that does not fit** goes on the middle of the plate all the same, with the warning `DOES_NOT_FIT` and the reason, as the fit check words it: too big along an axis, no place clear of an exclusion zone, or a fit only once turned a quarter turn about Z. The user can turn, scale or split it in the slicer. A finding never stops the export (AD-17).
+- **What the file records.** The file names this app as its maker and the part as its title. It records the target's printer, nozzle, plate and material, the filament the material is based on, the part's whole version, and the suggested settings, each as metadata under the app's own namespace.
+- **What the user picks.** Bambu Studio, OrcaSlicer and PrusaSlicer apply a printer, a filament, a plate type and print settings only from project files they wrote themselves. So they open the part where the file puts it, and the user picks the rest in the slicer, if it is not set already. The answer lists it: `made_for` names the printer, nozzle, material and plate, and `settings` the layer height, line width, walls, solid layers and infill.
+- **Settings.** They are the slicer's defaults for the target's printer and nozzle, from the printer profile the target pins (AD-13): layer height, line width, wall loops, top and bottom shell layers and sparse infill. A printer without them, such as an imported one, or a target pinned before profiles carried them, gives none, so `settings` is left out; for the latter, `set_target` with `refresh` takes them from the library.
+
+### 2.15 Mass properties
 
 `mass_properties` gives a part's volume, and an estimate of its mass, centre of mass and inertia as printed for the target it is made for (F-600). The numbers come from the kernel, the target and the rules engine, never from the model (AD-04).
 
@@ -328,7 +349,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 ## 3. Catalogue
 
-"Full" marks the 29 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, checks, standard parts and export. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 30 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, checks, standard parts, export and the file for the slicer. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -390,7 +411,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `export@1` | yes | io | safe | Write a part as STEP, STL or 3MF to exports/ (F-702). The file name carries the part's version hash, so an export never overwrites another version (AD-14, F-209). | F-702, F-509 |
-| `export_slicer_3mf@1` |  | io | safe | A 3MF with plates, orientation, material and suggested settings for OrcaSlicer, Bambu Studio or PrusaSlicer. | F-509 |
+| `export_slicer_3mf@1` | yes | io | safe | A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as modeled, on its target's plate clear of the no-go zones, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer. | F-509, F-800 |
 | `open_in_slicer@1` |  | io | confirm | Open the project's 3MF in the installed slicer. | F-509, section 4.8 |
 
 ### 3.7 Project and agent flow
