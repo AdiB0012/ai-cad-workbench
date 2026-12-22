@@ -6,7 +6,6 @@
 //! entries.
 
 pub mod add_alignment_pin;
-pub mod apply_calibration;
 pub mod add_boolean;
 pub mod add_chamfer;
 pub mod add_dovetail;
@@ -22,6 +21,7 @@ pub mod add_shell;
 pub mod add_sketch;
 pub mod add_standard_part;
 pub mod add_sweep;
+pub mod apply_calibration;
 pub mod ask_questions;
 pub mod check_printability;
 pub mod create_part;

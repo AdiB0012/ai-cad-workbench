@@ -188,10 +188,7 @@ mod tests {
         assert!(flags(&moved, &library).is_empty());
         let again = flags(&moved, &catalog(vec![calibration(0.12)]));
         assert!(again["plate"].calibrated);
-        assert_eq!(
-            again["plate"].fit_source,
-            "calibrated:bambu-lab-p1s/pla"
-        );
+        assert_eq!(again["plate"].fit_source, "calibrated:bambu-lab-p1s/pla");
         assert!(again["plate"].newer.is_some());
     }
 }

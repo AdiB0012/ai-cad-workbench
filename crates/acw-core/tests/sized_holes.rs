@@ -464,7 +464,10 @@ fn changes_lists_each_number_a_new_table_changes() {
     let changes = acw_core::fits::changes(&before, &after);
     assert_eq!(changes.len(), 1);
     let change = &changes[0];
-    assert_eq!((change.part.as_str(), change.now.feature.as_str()), ("plate", "h"));
+    assert_eq!(
+        (change.part.as_str(), change.now.feature.as_str()),
+        ("plate", "h")
+    );
     assert!(!change.was.calibrated && change.now.calibrated);
     assert_eq!(change.now.fit_source, "calibrated:bambu-lab-p1s/pla");
     // The insert's hole follows the hole shrink at 4 mm; its depth is the

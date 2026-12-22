@@ -96,9 +96,7 @@ pub fn apply_calibration(
     }
 
     let mut after = model.clone();
-    after
-        .apply(&change)
-        .map_err(|e| refuse(e.to_string()))?;
+    after.apply(&change).map_err(|e| refuse(e.to_string()))?;
     let changes = fits::changes(model, &after);
     // Every part made for a moved target, as set_target lists the parts
     // whose target's values changed.

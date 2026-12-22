@@ -327,7 +327,10 @@ fn a_project_moves_only_when_asked_and_only_once() {
     // Calibrating again offers the newer table.
     calibrate(&shared, vec![calibration("pla", 0.12)]);
     let again = ok(&mut path, "apply_calibration", json!({ "target": PLA }));
-    assert_eq!(again.measure["targets"][0]["was"], "calibrated:bambu-lab-p1s/pla");
+    assert_eq!(
+        again.measure["targets"][0]["was"],
+        "calibrated:bambu-lab-p1s/pla"
+    );
     assert_eq!(again.measure["sizes"][0]["was_mm"], 4.217);
 }
 
