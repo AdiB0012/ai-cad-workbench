@@ -4,11 +4,11 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.45, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.46, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.45
+### Changes in version 0.46
 
-Version 0.45 imports printer profiles from OrcaSlicer and PrusaSlicer (ACW-53, F-500).
+Version 0.46 imports printer profiles from OrcaSlicer and PrusaSlicer (ACW-53, F-500).
 
 | Area | Change |
 | --- | --- |
@@ -17,6 +17,16 @@ Version 0.45 imports printer profiles from OrcaSlicer and PrusaSlicer (ACW-53, F
 | Data and storage | The library's third table holds the imported printers. |
 | Files | `settings.json` schema 6 keeps the printer new projects start with. |
 | UI architecture | The printer commands and the printers slice. |
+
+### Changes in version 0.45
+
+Version 0.45 follows Appendix A version 0.7, which defines `delete_part` in full (ACW-78, F-120, F-209).
+
+| Area | Change |
+| --- | --- |
+| Executors | `delete_part` runs in the core and needs no rebuild. |
+| Talking to the core | The core makes a hand edit's confirmation only for a call that waits for one, so the action log says `confirmed` only where the user was asked. `tools_list` needs no open project, and leaves out the two tools only an AI turn can use and every tool without an executor. |
+| Layout, modes and languages | The menu may offer `delete_part@1`: its full definition is in Appendix A. |
 
 ### Changes in version 0.44
 
@@ -621,7 +631,7 @@ Every error names where it happened (part, feature, reference) and carries up to
 
 - **Feature tools** run in the core. The executor turns the input into the graph's form (Appendix A, 2.1), appends the feature to its part, declares the body a sketch or a `new` operation names, and writes the intent record. The rebuild gate then rebuilds the part, and the tool's measurements come from that rebuild, never from the executor.
 - **Sketches** have no solid, so the core measures them from the rebuild request: its loops, its open chains and the area they bound (Appendix A, 2.2).
-- **Edits of a part's graph** run in the core too: `set_feature`, `delete_feature`, `set_alias`, and `create_part` for a new part. The rebuild gate checks the part each one changes, so a deletion that a later feature depends on is refused at that feature, with its error (Appendix A, 2.7). A deletion is measured like an edit, over the whole part.
+- **Edits of a part's graph** run in the core too: `set_feature`, `delete_feature`, `set_alias`, and `create_part` for a new part. The rebuild gate checks the part each one changes, so a deletion that a later feature depends on is refused at that feature, with its error (Appendix A, 2.7). A deletion is measured like an edit, over the whole part. `delete_part` takes a whole part out, so nothing is left to rebuild; it reports the features the part held.
 - **`measure` and `find_faces`** go to the geometry worker's `query`, on the part as the caller sees it: the committed model for a read, the staged one inside a turn.
 - **A tool without an executor** is refused with `DENIED`, which names the tool. The registry validates its input first, so every tool in the catalogue keeps its schema, whether it runs or not.
 
@@ -1011,8 +1021,8 @@ The Svelte UI is a thin view. It renders state the core pushes, sends commands b
 ### Talking to the core
 
 - **Commands** (Tauri `invoke`) for requests: run a tool, accept or reject a preview, undo, send a chat message.
-- **Hand edits** go through `edit_call`, with the tool, its input, the label for the history and the model revision the window showed. The core takes only a tool whose effect is `propose`, runs it through the registry like any other call and answers with the tool's result; a refusal is the result's error, not a failed command. `edit_preview` answers the same for a live preview and commits nothing (F-107, F-902). For a tool whose risk is `confirm`, the window first shows a confirmation dialog and sends `confirmed: true` only after the user's click there. The core makes the call's confirmation from it (F-209). Without it, the registry refuses the tool with `DENIED`.
-- **Tools** go through `tools_list`. It answers with the tools the right-click menu may offer: the `propose` and `read` tools a model may call too. Each comes with its `name@version`, effect, risk and input schema (F-120). A tool version never changes (tool layer rule 3), so the window asks once at start and holds no model state by keeping the answer (AD-01).
+- **Hand edits** go through `edit_call`, with the tool, its input, the label for the history and the model revision the window showed. The core takes only a tool whose effect is `propose`, runs it through the registry like any other call and answers with the tool's result; a refusal is the result's error, not a failed command. `edit_preview` answers the same for a live preview and commits nothing (F-107, F-902). For a tool whose risk is `confirm`, the window first shows a confirmation dialog and sends `confirmed: true` only after the user's click there. The core makes the call's confirmation from it, bound to that tool and input, and only for a call that waits for one (F-209). Without it, the registry refuses the tool with `DENIED`.
+- **Tools** go through `tools_list`. It answers with the tools the right-click menu may offer: the `propose` and `read` tools a model may call too while it builds, so neither `ask_questions` nor `submit_plan`, which only a turn can use. A tool without an executor in this build is left out until it has one. Each comes with its `name@version`, effect, risk and input schema (F-120). A tool version never changes (tool layer rule 3), so the window asks once at start and holds no model state by keeping the answer (AD-01). It needs no open project.
 - **Selection** goes through `selection_set`, with what the window clicked: a face or an edge of a body's mesh, by the mesh's handle and its face numbers, or a part by its id, and whether to add it. The core names it from the meshes slice (F-110). `selection_clear` selects nothing.
 - **Chat** goes through `chat_send` with the message's text; the core adds the attached images and the selection (F-200). The answer comes once the message is in the conversation. The reply streams on the async runtime, apart from the command queue, so a rebuild never holds up a piece. Each piece goes out as an `agent:stream` event, `{turn, seq, text, thinking}`: `turn` is the reply's message id, and `seq` counts its pieces from 0. A piece with `thinking` and no text says the model has started to reason; text that follows ends it (F-302). Before a turn's first request, the core detects its model if detection has no answer for it yet, and waits 2 seconds for it at most. The reply's end comes as a patch. The reply starts in the same change that adds the message, so a stop or a project closing right after the message finds it. `chat_stop` stops the turn: the reply, keeping what it said and dropping the provider's call (F-309), a tool call or Verify that runs, or a wait for a click (F-209). `chat_confirm`, with `allow`, is the user's click on the call that waits; without one waiting it is `no_confirmation`, and a message while one waits is `confirmation_waiting`. `chat_approve` approves the plan card of a reply, with the user's edit of the plan or without one, and its build streams like a message's reply. `chat_accept`, with the label of the undo step in the window's language, and `chat_reject` decide on the build's change (F-204, F-205). `chat_attach_image` opens the system's file picker over the window, and `chat_detach_image` takes an image off the next message. Connecting a model is a change of its own, so the window's first snapshot names the model.
 - **Keys** go through `keys_save`, with the provider and the key, and `keys_remove`, with the provider (F-306). The core hands the key to the OS keychain on a blocking thread, outside the command queue, since the keychain may wait for the user to unlock it. The answer and the patch say only whether a key is saved.
@@ -1068,11 +1078,10 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - After a build, the app's own check ("The app checked the build: N of M hold") shows in a box of its own below the assistant's reply, green when every check holds, so it never reads as part of the reply (AD-18).
 - Every toolbar button and menu item is a registered action, so the Ctrl+K command palette lists them all (NF-20).
 - **Right-click menu** (F-120). A right-click on a face or an edge in the viewport, or on a part in the project tree, first selects it if it is not selected. It then opens a menu of the actions for the whole selection. A right-click on a feature in the project tree opens that feature's menu. Each entry is a registered action, so the palette lists the same entries for the current selection (NF-20).
-  - **Entries.** The menu offers a tool from `tools_list` when every item of the selection is a reference its input takes (Appendix A). A mixed selection of faces and edges therefore leaves only the entries that take both, such as measuring and "Ask the AI". Measuring is offered for one or two faces or edges of one part, as `measure@1` takes. A feature's menu offers edit, which opens its properties, suppress, through `set_feature@1`, and delete, through `delete_feature@1`. A part's menu offers delete through `delete_part@1`. "Ask the AI" puts the selection above the AI panel's message box (F-110); a feature's menu has no such entry, as the selection holds no features. `tools_list` holds no `never_ai` and no `io` tool, so every entry is a tool a model may call too, and `edit_call` or `read_call` takes it.
+  - **Entries.** The menu offers a tool from `tools_list` when every item of the selection is a reference its input takes (Appendix A). A part is no reference, so a tool that takes only a part, such as `check_printability@1`, is offered only where this list names it. A mixed selection of faces and edges therefore leaves only the entries that take both, such as measuring and "Ask the AI". Measuring is offered for one or two faces or edges of one part, as `measure@1` takes. A feature's menu offers edit, which opens its properties, suppress, through `set_feature@1`, and delete, through `delete_feature@1`. A part's menu offers delete through `delete_part@1`. "Ask the AI" puts the selection above the AI panel's message box (F-110); a feature's menu has no such entry, as the selection holds no features. `tools_list` holds no `never_ai` and no `io` tool, so every entry is a tool a model may call too, and `edit_call` or `read_call` takes it.
   - **Refused picks.** When the core refuses an edge pick with `edge_unnamed` (see "Open questions"), the menu does not open for it, and the refusal shows as for a left click. The menu decides nothing about edge references.
   - **Calls.** An entry that changes the model sends `edit_call` with its tool, like every hand edit. It lands in the action log and the undo history, and the agent can make the same call with the same input (F-902). An entry that only reads, such as measuring, sends `read_call`. A `confirm` tool, such as `delete_part@1`, opens its confirmation first.
   - **Forms.** An entry for a tool that adds a feature first opens a form built from the tool's input schema, with the selection in its reference fields. The form follows the schema's rules, so a field shows only where the schema takes it. A hole by kind asks for its size name, such as M3, and the rules engine takes its diameter, and for inserts, tapped holes, captive nuts and bearing seats its depth, from the fit table (AD-04). Only a `plain` hole asks for a diameter. A hole's position is typed in mm, in the frame of its face (Appendix B, 4.2). The form prefills the feature's `id` with the feature type and the lowest number no feature of the part uses, such as `fillet_1`, from the project tree slice. Feature ids are unique within a part (Appendix B, 6), so the core still refuses an `id` in use. The form prefills the reason with the entry's name and sends it as `intent` (F-207).
-  - **Before the build.** `delete_part@1` has only a catalogue entry in Appendix A. Its full definition comes before the menu offers it (ACW-78).
 - UI strings come from message files: English first, German from day one (NF-19). The window starts in the system language and theme. The status bar and the general settings switch the language; the general settings switch the theme.
 - First run follows section 7 of the spec: printer profile, model connection, a guided motor mount on default fits, then the fit coupon. Its 15-minute target is measured (NF-18, AC-16).
 

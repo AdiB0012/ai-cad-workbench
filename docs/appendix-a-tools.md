@@ -1,10 +1,10 @@
 # Appendix A – Tool catalogue
 
-Dec 19, 2026
+Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.6, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.7, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,15 @@ Dec 19, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.7
+
+Version 0.7 defines `delete_part` in full, so the right-click menu can offer it (ACW-78, F-120, F-209).
+
+| Area | Change |
+| --- | --- |
+| 2.7 Removing, naming and new parts | What `delete_part` does beyond its schema: it waits for the user's click from every caller, the records of its features stay, and why it went is a record of its own. |
+| 3. Catalogue | `delete_part` is full: 27 full definitions. |
 
 ### Changes in version 0.6
 
@@ -149,6 +158,10 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - Only what names the feature goes with it. An alias that points at one of its names is removed with an `ALIAS_REMOVED` warning, which names the alias's face. While a later feature still refers to such an alias, the deletion is refused at that feature (`INVALID_INPUT`), naming the alias. A body that no remaining feature works on, makes or uses as a tool leaves `bodies`.
   - Its intent record stays, since it says why the feature existed (F-207). The call's `intent`, when given, is an edit record beside it.
   - It reports like an edit, over the whole part: `faces_made` lists the names the part has again, such as faces a deleted cut had taken away.
+- **`delete_part`** removes a part and its file. It is `confirm`, so it waits for the user's click, whoever calls it: the AI's turn asks with an Allow card, and the right-click menu asks in a dialog first (F-209). The call fails with `DENIED` without that click, and with `INVALID_INPUT` for a part that does not exist.
+  - Parts meet only through the skeleton and named interfaces, never through each other's faces (architecture rule 9), so no other part stops the deletion.
+  - The intent records of its features stay, as a deleted feature's record does (F-207). The call's `intent`, when given, is a record of its own, `delete.<part>.<n>`, numbered from 1, since a part of the same id may be made and deleted again.
+  - It reports the part and the ids of the features it held, in their order. One undo brings the part back whole.
 - **`set_alias`** adds an alias, points it at another face name, or removes it when `face` is left out. It reports the face it points at and the one it pointed at before (`was`). An alias points at a face name some feature makes, never at another alias (Appendix B, 5.1). A reference that uses the alias follows it to its new face, so the part rebuilds. An alias a reference still uses cannot be removed (`INVALID_INPUT`).
 - **`create_part`** adds a part with no body and no feature. Its first feature declares its body. A part that exists already refuses the call. A part gets its own manufacturing target from `set_target`, as every part does (F-800). `create_part` is `safe` and `set_target` is `confirm`, so a new part cannot change a target without the user's click.
 - **`add_boolean`** never makes a body, so its `operation` has no `new`, and its `tool` is another body than the one it changes. It names no faces, so `faces_made` is empty.
@@ -170,7 +183,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 ## 3. Catalogue
 
-"Full" marks the 26 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, holes, checks and export. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 27 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part and removing one, holes, checks and export. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -245,7 +258,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | `set_target@1` |  | propose | confirm | Change the project's or a part's manufacturing target; every check runs again and the app lists what changed. | F-800, F-805 |
 | `record_print@1` |  | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
 | `report_fit@1` |  | propose | never_ai | The user reports for each hole, seat or joint: fits, too tight or too loose. | F-904 |
-| `delete_part@1` |  | propose | confirm | Remove a part file. | F-209 |
+| `delete_part@1` | yes | propose | confirm | Remove a part file. | F-209 |
 
 ## 4. Open points for the owner
 

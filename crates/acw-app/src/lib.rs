@@ -145,6 +145,7 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::edit_call,
             commands::edit_preview,
             commands::read_call,
+            commands::tools_list,
             commands::selection_set,
             commands::selection_clear,
             commands::chat_send,
