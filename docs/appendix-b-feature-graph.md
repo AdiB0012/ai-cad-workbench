@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.7, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.8, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,17 @@ Dec 22, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.8
+
+Version 0.8 adds the feature types `pin`, `alignment_pin` and `dovetail` (ACW-56, F-503).
+
+| Area | Change |
+| --- | --- |
+| 4.3 | New types `pin`, `alignment_pin` and `dovetail`: the two ends of a joint, each a feature of its own on its own part, with the same layout and fit class. The core sizes the female end from the fit table. The names of their faces. Patterns and mirrors copy them. |
+| 5.1 | A pin and a dovetail use the roles `outer`, `top` and `chamfer` that standard parts brought, and `side[left]` and `side[right]` for a dovetail's flanks. |
+| 7 | The schema version stays 1, as for `standard_part`. |
+| 8 | Point 3: pins, dovetails and alignment pins are defined; snap fits are still missing. |
 
 ### Changes in version 0.7
 
@@ -166,6 +177,9 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | `mirror` | `features`, `plane` | `f[1]/<name>` for every name of the mirrored features |
 | `hole` | `on` (a face); `at`: a list of points, each with an `id`, or a sketch whose point entities give the points and their ids and lie on the face's plane, or an interface's hole points; `kind`; `size`, or `diameter` (only for `plain`); optional `depth` | `f[<id>].wall`, `f[<id>].floor` (blind holes but a bearing seat), `f[<id>].nut` (a captive nut's pocket: its sides and its floor), `f[<id>].seat` (a bearing seat's floor, the shoulder its bearing sits on), `f[<id>].opening` (the hole through a bearing seat's shoulder) |
 | `standard_part` | `on` (plane or face); `at`: a list of points, each with an `id`, or `{"sketch": id}`, whose point entities lie on the plane, or `{"hole": id}`, an earlier `hole` feature whose holes run square to the plane; `kind`; `size`; optional `style`; `length` (screws and shafts); optional `offset` along the plane's normal; optional `reverse` | `f[<id>].<role>`, with the roles in "Standard parts" below |
+| `pin` | `on` (a face); `at` as for a `hole`; `end` (`pin` or `hole`); `diameter`; `length`; `fit` (`press`, `sliding` or `loose`) | `f[<id>].outer` and `f[<id>].top` (a pin's side and tip); `f[<id>].wall` and `f[<id>].floor` (its hole's) |
+| `alignment_pin` | as for a `pin`; `diameter` is a dowel pin size (ISO 8734) | as for a `pin`, and `f[<id>].chamfer` (at the pin's tip, or at the hole's mouth) |
+| `dovetail` | `on` (a face); `from` and `to` (points in the face's frame); `end` (`tail` or `slot`); `depth`; optional `width` at the face, by default 4 times the depth; `fit` | `f.side[left]` and `f.side[right]` (the flanks on each hand, walking from `from` to `to`); `f.top` (a tail's) or `f.floor` (a slot's); `f.start` and `f.end` (a slot's only where it stops inside the part) |
 
 `operation` on a profile feature is `new`, `add`, `cut` or `intersect`:
 
@@ -180,7 +194,7 @@ A fillet or chamfer blends each named edge together with the edges tangent to it
 
 A shell with no opened face would give no hollow, so `open` names one face at least. A shell's names stay on the outside of the part. Inward, the faces the shell leaves alone keep their names, and the face offset from a face named `n` is `f.inner[n]`. Outward, `n` moves to the face offset from it, and the original face, now inside, becomes `f.inner[n]`. The kernel cannot open a face that meets a kept face smoothly, as a rim rounded before the shell does. The rebuild then stops with `KERNEL_FAILED` and names both faces. Round such a rim after the shell.
 
-A pattern or a mirror copies what each listed feature added to or cut from its body, as that feature made it. It adds or cuts the copies in order: copy 1 of every listed feature, then copy 2, and so on. It copies extrudes, revolves, lofts, sweeps, holes, patterns and mirrors on its own body, and standard parts, whose copies stand beside the bodies too. A pattern or a mirror of standard parts alone needs no body. A listed feature that intersects is refused. One that made the body with `new` is copied as an `add`. A listed pattern or mirror gives its copies, not the features it copied: to mirror a hole together with its pattern, list both.
+A pattern or a mirror copies what each listed feature added to or cut from its body, as that feature made it. It adds or cuts the copies in order: copy 1 of every listed feature, then copy 2, and so on. It copies extrudes, revolves, lofts, sweeps, holes, pins, alignment pins, dovetails, patterns and mirrors on its own body, and standard parts, whose copies stand beside the bodies too. A pattern or a mirror of standard parts alone needs no body. A listed feature that intersects is refused. One that made the body with `new` is copied as an `add`. A listed pattern or mirror gives its copies, not the features it copied: to mirror a hole together with its pattern, list both.
 
 A `linear` pattern moves copy `i` along its direction by `i` times `spacing`. A `polar` pattern turns copy `i` about its axis by `i` steps. With `angle` at 360 deg, the step is 360 deg / `count`, so the instances spread evenly round the turn. Below 360 deg, the step is `angle` / (`count` − 1), so the first and the last instance lie `angle` apart. A `count` of 1 makes no copies.
 
@@ -211,6 +225,12 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 - **At holes**, each part stands where the axis of a hole meets the plane, and takes the id of the hole's point. The plane may be another face than the one the holes start from, such as the far side for a nut. The copies a pattern makes of a hole are not among its holes: copy the standard part with the same pattern instead.
 - A point need not lie inside the face `on` names: a screw stands over its hole.
 
+**Joints** follow F-503: a pin and the hole it goes into, an alignment pin and its socket, a dovetail's tail and the slot it slides into. Each end is a feature of its own, usually in another part, and both ends carry the same layout and `fit`. The male end, a pin or a tail, is built to the layout. The core grows the female end by the fit table's clearance for `fit`, from `targets.lock` (AD-04, AD-13), so a part with a female end needs a target, as a hole by kind does. The rules are in the architecture, "Rules engine".
+
+- **A pin** stands `length` out of the face, `diameter` wide, against the face's outward normal for its hole. Its hole is wider by twice the clearance and deeper by it, so the pin never bottoms out. Every point must lie inside the face.
+- **An alignment pin** takes one of the dowel pin diameters, from 2 to 20 mm, and the rules engine adds the size's chamfer, at 45 degrees, at the pin's tip and at the socket's mouth.
+- **A dovetail**'s cross-section is a trapezoid, `width` wide at the face, with flanks at 60 degrees to the face, so a tail is widest at its top and a slot at its floor. The slot keeps the clearance from the tail on its flanks and its floor, and runs the clearance past each end. The middle of the run must lie inside the face. A slot usually runs out of the part at one end or both, so the tail can slide in; it then has no `start` or `end` face there.
+
 Section 8 lists the feature types that are not defined yet.
 
 ## 5. Names and references
@@ -239,8 +259,8 @@ role     = "start" | "end" | "side[" identifier "]" | "face" | "face[" identifie
          | "inner[" name "]" | "wall" | "floor" | "nut" | "seat" | "opening"
          | "top" | "bottom" | "outer" | "bore" | "flats" | "chamfer"
          | "head" | "under" | "shank" | "socket"
-key      = index | identifier      (an index for a pattern copy, an id for a hole
-                                    or a standard part)
+key      = index | identifier      (an index for a pattern copy, an id for a hole,
+                                    a pin or a standard part)
 feature  = identifier              index = digit, { digit }
 ```
 
@@ -320,7 +340,7 @@ A failed check is `INVALID_INPUT` and names the feature and the field.
 ## 7. Versions and migration
 
 - `schema_version` names this schema's version. A change to a feature type, a name or a reference form is a new schema version.
-- A new feature type that is only added, as `standard_part` was, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too.
+- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin` and `dovetail` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too.
 - On open, the core backs the project up and migrates the file through every version in order (NF-22).
 - A feature type's meaning never changes under one schema version. Tools may get new versions (`add_hole@2`) that write the same feature types.
 
@@ -328,7 +348,7 @@ A failed check is `INVALID_INPUT` and names the feature and the field.
 
 1. **AD-06.** The naming rules in section 5.1 follow the R0 results. Confirming them would move AD-06 from "Confirm in R0" to Accepted. That would include rule 6: the signature only proposes a fix in recovery, and never resolves a reference during a rebuild.
 2. **Split entities.** When a sketch entity is split in two, which piece keeps the id? The draft proposes the piece that holds the entity's start point.
-3. **Pins, snap fits, dovetails and alignment pins** (F-503) are missing from section 4.3. They come with their tools in Appendix A, defined now from published design rules (ACW-56). This was an agent decision, not the owner's: the ACW-15 prints can still change them, and the owner can reverse it.
+3. **Pins, snap fits, dovetails and alignment pins** (F-503) are defined now from published design rules (ACW-56). This was an agent decision, not the owner's: the ACW-15 prints can still change them, and the owner can reverse it. Pins, alignment pins and dovetails are in section 4.3; snap fits are still missing and come with their tool in Appendix A.
 4. **Script features** (F-116, F-210, R3) get a type `script` with declared output names. They are left out of version 1.
 5. **Body patterns.** `pattern` and `mirror` copy features, not whole bodies. Copying a body would need its own form.
 6. **When the one-body rule holds.** Section 6, rule 4 says an R1 part ends with exactly one body. Checked before every rebuild, it would refuse a part right after `add_sketch@1` (no body yet) and right after a helper body is made (its `boolean` comes in a later call). The core checks the rest of rule 4 before each rebuild, and leaves this sentence out until it is decided. The draft proposes to check it when a turn's transaction commits, as a failed rebuild, so it blocks that commit (AD-17).

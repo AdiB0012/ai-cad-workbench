@@ -285,6 +285,22 @@ class Rules:
             allowed |= {"seat", "opening"} if f["kind"] == "bearing_seat" else set()
             if role in allowed:
                 return None
+        elif t in {"pin", "alignment_pin"}:
+            if self.no_point(f, key):
+                return f"{name!r}: {f['id']!r} has no point {key!r}"
+            # F-503: a pin's side and tip, or its hole's wall and floor; an
+            # alignment pin's chamfer at the tip or the mouth.
+            allowed = {"outer", "top"} if f["end"] == "pin" else {"wall", "floor"}
+            allowed |= {"chamfer"} if t == "alignment_pin" else set()
+            if role in allowed:
+                return None
+        elif t == "dovetail":
+            # F-503: the flanks on each hand, the tail's top or the slot's
+            # floor, and the ends.
+            allowed = {"side[left]", "side[right]", "start", "end"}
+            allowed |= {"top"} if f["end"] == "tail" else {"floor"}
+            if key is None and role in allowed:
+                return None
         elif t == "standard_part":
             if self.no_point(f, key):
                 return f"{name!r}: {f['id']!r} has no point {key!r}"
@@ -298,7 +314,7 @@ class Rules:
         return key is None or (keys is not None and key not in keys)
 
     def point_keys(self, f: dict[str, Any]) -> set[str] | None:
-        """The ids the names of a hole or a standard part may use, or None
+        """The ids the names of a hole, a pin or a standard part may use, or None
         when they come from an interface the checker cannot see."""
         at = f["at"]
         if isinstance(at, list):

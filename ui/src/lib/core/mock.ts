@@ -116,7 +116,7 @@ function refusal(
 }
 
 /** The tools that add a feature the mocked core makes, as the menu's forms call them (F-120). */
-const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve'];
+const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve'];
 
 /** The tools the mocked core runs for a hand edit. */
 const EDITS = ['set_parameter', 'set_feature', 'set_target', 'set_alias', 'delete_feature', 'delete_part', ...ADDS];
