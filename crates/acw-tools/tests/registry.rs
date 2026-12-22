@@ -268,26 +268,29 @@ fn plan_and_clarify_offer_only_read_tools() {
     assert_eq!(ids(&Context::agent(Phase::Clarify)), read);
     assert_eq!(ids(&Context::agent(Phase::Plan)), read[1..]);
     // Act adds the propose and io tools, and builds the approved plan
-    // without asking or planning again (F-204): every other tool.
+    // without asking or planning again (F-204): every other tool but
+    // record_print, which no model sees (never_ai, F-903).
     let all = registry.entries().count();
-    assert_eq!(all, 30);
+    assert_eq!(all, 31);
     let act = ids(&Context::agent(Phase::Act));
-    assert_eq!(act.len(), all - 2);
+    assert_eq!(act.len(), all - 3);
     assert!(!act.contains(&"ask_questions@1".to_string()));
     assert!(!act.contains(&"submit_plan@1".to_string()));
+    assert!(!act.contains(&"record_print@1".to_string()));
     let err = error_of(registry.check(&Context::agent(Phase::Plan), "add_extrude", &extrude()));
     assert_eq!(err.code, ErrorCode::Denied);
     assert_eq!(err.tool.as_deref(), Some("add_extrude@1"));
 
     // An agent without a phase fails closed; an MCP client has no phases
-    // and gets the full list, its changes staged like the agent's (F-902).
+    // and gets the full list but record_print, its changes staged like the
+    // agent's (F-902).
     let no_phase = Context {
         actor: Actor::Agent,
         phase: None,
         read_outside_text: false,
     };
     assert_eq!(ids(&no_phase), read);
-    assert_eq!(ids(&Context::mcp_client()).len(), all);
+    assert_eq!(ids(&Context::mcp_client()).len(), all - 1);
 }
 
 /// A change from a tool that does not propose is dropped, and measurements
