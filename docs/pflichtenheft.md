@@ -26,7 +26,7 @@ Version 0.13 records two owner decisions: a bearing seat follows published pract
 | Area | Change |
 | --- | --- |
 | Manufacturing intelligence | Section 4.5: a bearing seat is the outer diameter plus the measured hole shrink, less a press interference from published practice. The press value is measured between printed parts, and a printed peg comes out larger than designed while a metal bearing does not. |
-| Open decisions | The printer is a P1S. Whether an AMS is attached is still open. |
+| Assumptions, open decisions | The printer is a P1S. Whether an AMS is attached is still open. |
 
 ### Changes in version 0.12
 
@@ -820,7 +820,7 @@ The biggest risk is not the AI but stable references: if an upstream edit rename
 - One developer, 10–15 hours a week. Claude writes most of the code; the owner reviews, tests and prints.
 - Hobby use, FDM printing first.
 - The owner works on Windows or Linux.
-- The printer is the owner's Bambu Lab P1, with a 256 × 256 × 256 mm build volume. Whether it is a P1P or a P1S, and whether an AMS is attached, is still to confirm.
+- The printer is the owner's Bambu Lab P1S, with a 256 × 256 × 256 mm build volume. Whether an AMS is attached is still to confirm.
 - Cloud models are used during development. Local models are supported from R1 but are not the main path.
 - The owner owns or buys the components of the reference project and measures them for the starter library (F-414).
 - Hours are logged per phase, so every gate can estimate the rest again (section 9).

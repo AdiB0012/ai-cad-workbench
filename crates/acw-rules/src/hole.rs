@@ -30,6 +30,11 @@
 //! follow the same rule: the pocket so the nut slides in with no play, the
 //! opening so it comes out at the middle of the bearing's shoulder range.
 //!
+//! The hole shrink is the one at the hole's own size
+//! ([`FitTable::hole_shrink_at_mm`]): the table holds it for the coupon's
+//! 6 mm pin, and a larger hole shrinks less. On the P1S default, a 4 mm
+//! insert hole shrinks 0.202 mm per side and a 22 mm seat 0.088 mm.
+//!
 //! A bearing seat holds a metal bearing with a press fit. The coupon's
 //! steel-pin row measures the hole shrink as the step where a metal pin
 //! slides with no play, so a seat drawn at the outer diameter plus twice
@@ -59,26 +64,30 @@ use crate::standard::{NutStyle, StandardParts};
 /// read 2026-12-22).
 pub const TAPPED_ENGAGEMENT_D: f64 = 2.0;
 
-/// How much tighter than its bearing a seat prints, in mm per side: the
-/// interference of a press fit. Both guides below start a metal bearing in
-/// a printed seat at 0.05 to 0.10 mm per side, as printed, and prove it
-/// with a coupon. The rule takes the low end, since a printed seat cracks
-/// before it lets go, and a seat that is too loose can be glued:
+/// How much tighter than its bearing a seat is drawn, past the hole shrink
+/// at the seat's size, in mm per side: the interference of a press fit.
+/// The rule takes the low end of the published starting values, since a
+/// printed seat cracks before it lets go, and a seat that is too loose can
+/// be glued. The coupon reads the hole shrink in steps of 0.05 mm, so on a
+/// calibrated table the press the bearing gets lies within one step of it.
 ///
-/// - Sovol, "3D Printing Bearing Housings: How to Design and Fit Bearings
-///   in FDM Parts", 2026-10-21
-///   (<https://www.sovol3d.com/blogs/news/3d-printing-bearing-housings-how-to-design-and-fit-bearings-in-fdm-parts>,
-///   read 2026-12-22);
 /// - Creative3DP, "3D Print Press Fit Tolerance: The Numbers That Actually
-///   Fit", 2026-07-10, which gives the same range for a 608 in PLA
+///   Fit", 2026-07-10: a press fit, such as a bearing in a pocket, is drawn
+///   0.10 mm smaller on the diameter, and the printer's hole compensation is
+///   added to that; guides give 0.05 to 0.10 mm per side for a 608 in PLA
 ///   (<https://tools.creative3dp.com/blog/press-fit-tolerances-3d-printing/>,
+///   read 2026-12-22).
+/// - Sovol, "3D Printing Bearing Housings: How to Design and Fit Bearings
+///   in FDM Parts", 2026-10-21: an interference pocket starts at 0.05 to
+///   0.10 mm per side, proven with a coupon
+///   (<https://www.sovol3d.com/blogs/news/3d-printing-bearing-housings-how-to-design-and-fit-bearings-in-fdm-parts>,
 ///   read 2026-12-22).
 pub const SEAT_INTERFERENCE_MM: f64 = 0.05;
 
 /// The steps per mm a size is kept to: a micrometre, well below what a
 /// printer makes and above the rounding noise of adding table values
 /// (NF-21).
-const STEPS_PER_MM: f64 = 1e6;
+const STEPS_PER_MM: f64 = 1e3;
 
 /// The kinds of hole whose numbers come from the rules engine. A plain
 /// hole takes its diameter from the call and is not one of them.
@@ -175,7 +184,8 @@ pub fn hole(
     size: &str,
     table: &FitTable,
 ) -> Result<HoleSize, Error> {
-    let shrink = 2.0 * table.hole_shrink_mm;
+    // A metal part's hole grows by the hole shrink at its own size.
+    let grow = |d_mm: f64| d_mm + 2.0 * table.hole_shrink_at_mm(d_mm);
     let loose = 2.0 * table.loose_mm;
     let made = |part: &str, diameter_mm: f64, uses: Vec<FitValue>| HoleSize {
         kind,
@@ -195,7 +205,7 @@ pub fn hole(
             let (name, insert) = parts.insert(size)?;
             HoleSize {
                 depth_mm: Some(step(insert.hole_depth_mm)),
-                ..made(name, insert.hole_d_mm + shrink, vec![FitValue::HoleShrink])
+                ..made(name, grow(insert.hole_d_mm), vec![FitValue::HoleShrink])
             }
         }
         HoleKind::Tapped => {
@@ -204,7 +214,7 @@ pub fn hole(
                 depth_mm: Some(step(TAPPED_ENGAGEMENT_D * thread.d_mm)),
                 ..made(
                     name,
-                    tap_drill_mm(thread.d_mm, thread.pitch_mm) + shrink,
+                    grow(tap_drill_mm(thread.d_mm, thread.pitch_mm)),
                     vec![FitValue::HoleShrink],
                 )
             }
@@ -214,7 +224,7 @@ pub fn hole(
             let (_, nut) = parts.nut(NutStyle::Hex, name)?;
             HoleSize {
                 nut: Some(NutPocket {
-                    flats_mm: step(nut.flats_mm + shrink),
+                    flats_mm: step(grow(nut.flats_mm)),
                     depth_mm: step(nut.height_mm),
                 }),
                 ..made(
@@ -234,10 +244,10 @@ pub fn hole(
             // press fit (see the module's notes).
             HoleSize {
                 depth_mm: Some(step(bearing.width_mm)),
-                opening_d_mm: Some(step((shoulder.min + shoulder.max) / 2.0 + shrink)),
+                opening_d_mm: Some(step(grow((shoulder.min + shoulder.max) / 2.0))),
                 ..made(
                     name,
-                    bearing.outer_d_mm + shrink - 2.0 * SEAT_INTERFERENCE_MM,
+                    grow(bearing.outer_d_mm) - 2.0 * SEAT_INTERFERENCE_MM,
                     vec![FitValue::HoleShrink],
                 )
             }

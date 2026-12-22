@@ -60,19 +60,20 @@ fn a_clearance_hole_is_the_thread_plus_the_loose_fit() {
 #[test]
 fn a_heat_insert_hole_is_the_makers_hole_plus_the_hole_shrink() {
     // Spec section 4.5: the insert's spec plus the measured hole shrink.
-    // M3 stands for the CNC Kitchen M3x5.7: a 4.0 mm hole, 6.7 mm deep.
+    // M3 stands for the CNC Kitchen M3x5.7: a 4.0 mm hole, 6.7 mm deep. A
+    // 4 mm hole shrinks 0.186 x 0.20215 / 0.18615 = 0.202 mm per side.
     let h = size(HoleKind::HeatInsert, "M3", &pla());
     assert_eq!(h.part, "M3x5.7");
-    assert_eq!(h.diameter_mm, 4.372);
+    assert_eq!(h.diameter_mm, 4.404);
     assert_eq!(h.depth_mm, Some(6.7));
     assert_eq!(h.uses, [FitValue::HoleShrink]);
     // The short one by its full name: the same hole, 4.0 mm deep.
     let short = size(HoleKind::HeatInsert, "m3x3", &pla());
     assert_eq!(short.part, "M3x3");
-    assert_eq!(short.diameter_mm, 4.372);
+    assert_eq!(short.diameter_mm, 4.404);
     assert_eq!(short.depth_mm, Some(4.0));
     let m5 = size(HoleKind::HeatInsert, "M5", &calibrated());
-    assert_eq!((m5.diameter_mm, m5.depth_mm), (6.6, Some(10.5)));
+    assert_eq!((m5.diameter_mm, m5.depth_mm), (6.597, Some(10.5)));
 }
 
 #[test]
@@ -80,15 +81,15 @@ fn a_tapped_hole_is_the_tap_drill_plus_the_hole_shrink() {
     // M3 x 0.5: a 2.5 mm tap drill, 6 mm of thread.
     let h = size(HoleKind::Tapped, "M3", &pla());
     assert_eq!(h.part, "M3");
-    assert_eq!(h.diameter_mm, 2.872);
+    assert_eq!(h.diameter_mm, 2.928);
     assert_eq!(h.depth_mm, Some(6.0));
     assert_eq!(h.uses, [FitValue::HoleShrink]);
     // M2.5 x 0.45: 2.05 mm, 5 mm deep.
     let small = size(HoleKind::Tapped, "M2.5", &pla());
-    assert_eq!((small.diameter_mm, small.depth_mm), (2.422, Some(5.0)));
+    assert_eq!((small.diameter_mm, small.depth_mm), (2.485, Some(5.0)));
     // M8 x 1.25: 6.75 mm, 16 mm deep.
     let big = size(HoleKind::Tapped, "M8", &calibrated());
-    assert_eq!((big.diameter_mm, big.depth_mm), (6.95, Some(16.0)));
+    assert_eq!((big.diameter_mm, big.depth_mm), (6.944, Some(16.0)));
 }
 
 #[test]
@@ -107,7 +108,7 @@ fn a_captive_nut_has_a_clearance_hole_and_a_pocket_the_nut_slides_into() {
     assert_eq!(
         h.nut,
         Some(NutPocket {
-            flats_mm: 5.872,
+            flats_mm: 5.88,
             depth_mm: 2.4
         })
     );
@@ -117,7 +118,7 @@ fn a_captive_nut_has_a_clearance_hole_and_a_pocket_the_nut_slides_into() {
     assert_eq!(
         m6.nut,
         Some(NutPocket {
-            flats_mm: 10.2,
+            flats_mm: 10.166,
             depth_mm: 5.2
         })
     );
@@ -125,15 +126,15 @@ fn a_captive_nut_has_a_clearance_hole_and_a_pocket_the_nut_slides_into() {
 
 #[test]
 fn a_bearing_seat_is_pressed_by_the_interference_past_the_hole_shrink() {
-    // 22 mm plus the hole shrink, 0.186 mm per side, less the press
-    // interference, 0.05 mm per side: it prints 0.05 mm per side tighter
-    // than the bearing. The seat is as deep as the bearing is wide, and the
-    // opening comes out at the middle of the shoulder range, 19.2 to 20.0.
+    // 22 mm plus the hole shrink at 22 mm, 0.088 mm per side, less the
+    // press interference, 0.05 mm per side. The seat is as deep as the
+    // bearing is wide, and the opening comes out at the middle of the
+    // shoulder range, 19.2 to 20.0 mm, plus its own hole shrink.
     let h = size(HoleKind::BearingSeat, "608", &pla());
     assert_eq!(h.part, "608");
-    assert_eq!(h.diameter_mm, 22.272);
+    assert_eq!(h.diameter_mm, 22.076);
     assert_eq!(h.depth_mm, Some(7.0));
-    assert_eq!(h.opening_d_mm, Some(19.972));
+    assert_eq!(h.opening_d_mm, Some(19.776));
     assert_eq!(h.nut, None);
     assert_eq!(h.uses, [FitValue::HoleShrink]);
     // The press value plays no part: a table with another one gives the
@@ -142,11 +143,11 @@ fn a_bearing_seat_is_pressed_by_the_interference_past_the_hole_shrink() {
     other.press_mm = 0.02;
     assert_eq!(
         size(HoleKind::BearingSeat, "608", &other).diameter_mm,
-        22.272
+        22.076
     );
-    // A hole shrink of 0.1 mm gives 22 + 0.2 - 0.1.
+    // A hole shrink of 0.1 mm at 6 mm is 0.047 mm at 22 mm.
     let c = size(HoleKind::BearingSeat, "608", &calibrated());
-    assert_eq!((c.diameter_mm, c.opening_d_mm), (22.1, Some(19.8)));
+    assert_eq!((c.diameter_mm, c.opening_d_mm), (21.995, Some(19.695)));
 }
 
 #[test]
@@ -157,9 +158,9 @@ fn a_shielded_bearing_takes_the_seat_of_the_open_one() {
     // A thin-series bearing is listed under its full name.
     let thin = size(HoleKind::BearingSeat, "688ZZ", &pla());
     assert_eq!(thin.part, "688ZZ");
-    assert_eq!(thin.diameter_mm, 16.272);
+    assert_eq!(thin.diameter_mm, 16.112);
     assert_eq!(thin.depth_mm, Some(5.0));
-    assert_eq!(thin.opening_d_mm, Some(14.772));
+    assert_eq!(thin.opening_d_mm, Some(14.638));
 }
 
 #[test]
@@ -231,8 +232,10 @@ fn sizes_are_kept_to_the_micrometre() {
     let mut table = pla();
     table.loose_mm = 0.1 + 0.2;
     assert_eq!(size(HoleKind::Clearance, "M3", &table).diameter_mm, 3.6);
+    // A tap drill of 2.5 mm shrinks 0.1234567 x 0.21415 / 0.18615 mm per
+    // side: 2.784052 mm, kept as 2.784.
     table.hole_shrink_mm = 0.1234567;
-    assert_eq!(size(HoleKind::Tapped, "M3", &table).diameter_mm, 2.746913);
+    assert_eq!(size(HoleKind::Tapped, "M3", &table).diameter_mm, 2.784);
 }
 
 #[test]

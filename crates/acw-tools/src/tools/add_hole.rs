@@ -417,8 +417,8 @@ impl Tool for AddHole {
                 "size": "M3"
             }),
             measure: json!({
-                "volume_mm3": 61648.8,
-                "volume_change_mm3": -201.2,
+                "volume_mm3": 61645.9,
+                "volume_change_mm3": -204.1,
                 "bbox_mm": {
                     "min": [-120.0, -50.0, 0.0],
                     "max": [120.0, 50.0, 3.0],
@@ -428,7 +428,7 @@ impl Tool for AddHole {
                     "servo_inserts[rear].wall", "servo_inserts[rear].floor",
                     "servo_inserts[front].wall", "servo_inserts[front].floor"
                 ],
-                "hole_d_mm": 4.372,
+                "hole_d_mm": 4.404,
                 "hole_depth_mm": 6.7,
                 "fit_source": "default:bambu-lab-p1s/petg",
                 "holes": ["rear", "front"]
