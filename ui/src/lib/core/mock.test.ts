@@ -312,6 +312,89 @@ describe('mocked core', () => {
     expect((await chat()).limits).toEqual(limits);
   });
 
+  it('counts what replies cost, and stops a turn at its provider\'s budget (F-305)', async () => {
+    const core = createMockCore(undefined, undefined, undefined, 'Mock model');
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    await core.invoke('model_set', { provider: 'anthropic', model: 'claude-sonnet-5-5', base_url: null });
+    const slices = async () => (await core.invoke('project_snapshot')).slices;
+    const anthropic = async () => (await slices()).costs.providers[1];
+    expect((await anthropic())?.price).toMatchObject({ state: 'built_in', input_usd_per_mtok: 2, output_usd_per_mtok: 10 });
+    await expect(core.invoke('budget_set', { provider: 'anthropic', usd: 0 })).rejects.toMatchObject({
+      code: 'budget_invalid',
+    });
+    await expect(core.invoke('budget_set', { provider: 'claude_code', usd: 5 })).rejects.toMatchObject({
+      code: 'budget_invalid',
+    });
+    await core.invoke('budget_set', { provider: 'anthropic', usd: 1 });
+
+    const call = { id: 'c1', tool: 'measure', input: {}, state: 'ok', code: null, detail: null } as const;
+    // $0.85, then $0.20: the budget warns first, then stops the turn.
+    core.scriptReply({ pieces: ['Measuring.'], calls: [call], usage: { input_tokens: 25_000, output_tokens: 80_000 } });
+    core.scriptReply({ pieces: ['Again.'], calls: [call], usage: { input_tokens: 50_000, output_tokens: 10_000 } });
+    await core.invoke('chat_send', { text: 'Measure.' });
+    await expect.poll(async () => (await anthropic())?.budget?.state).toBe('near');
+    expect((await slices()).chat.turn).not.toBeNull();
+    await expect.poll(async () => (await slices()).chat.messages[2]?.state).toBe('limit');
+    const { chat, costs } = await slices();
+    expect(chat.turn).toBeNull();
+    expect(chat.messages[2]?.limit).toMatchObject({ limit: 'budget', allowed: 1 });
+    expect(chat.session).toMatchObject({ tokens: 165_000, unpriced_tokens: 0 });
+    expect(chat.session.cost_usd).toBeCloseTo(1.05);
+    expect(costs.project.cost_usd).toBeCloseTo(1.05);
+
+    // The next message starts no turn, and is not added, until there is budget again.
+    await expect(core.invoke('chat_send', { text: 'Go on.' })).rejects.toMatchObject({ code: 'budget_reached' });
+    expect((await slices()).chat.messages).toHaveLength(3);
+    // A model that costs nothing is not held.
+    await core.invoke('model_set', { provider: 'claude_code', model: 'claude-sonnet-5-5', base_url: null });
+    await core.invoke('chat_send', { text: 'Go on.' });
+    await expect.poll(async () => (await slices()).chat.turn).toBeNull();
+    // Another session of the same project keeps its cost.
+    await core.invoke('project_close');
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    expect((await slices()).chat.session.tokens).toBe(0);
+    expect((await slices()).costs.project.cost_usd).toBeCloseTo(1.05);
+  });
+
+  it('counts a model without a known price in tokens, until the user sets one (F-305)', async () => {
+    const core = createMockCore(undefined, undefined, undefined, 'Mock model');
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    await core.invoke('model_set', { provider: 'openai_compatible', model: 'big', base_url: 'https://models.example/v1' });
+    const slices = async () => (await core.invoke('project_snapshot')).slices;
+    const reply = async () => {
+      core.scriptReply({ pieces: ['Ok.'], usage: { input_tokens: 600_000, output_tokens: 250_000 } });
+      await core.invoke('chat_send', { text: 'Hi.' });
+      await expect.poll(async () => (await slices()).chat.turn).toBeNull();
+    };
+    expect((await slices()).chat.priced).toBe(false);
+    await reply();
+    expect((await slices()).chat.session).toEqual({ tokens: 850_000, cost_usd: 0, unpriced_tokens: 850_000 });
+
+    const price = { input_usd_per_mtok: 1, output_usd_per_mtok: 2 };
+    await expect(
+      core.invoke('price_set', { provider: 'openai_compatible', model: 'big', price: { ...price, input_usd_per_mtok: -1 } }),
+    ).rejects.toMatchObject({ code: 'price_invalid' });
+    await core.invoke('price_set', { provider: 'openai_compatible', model: 'big', price });
+    expect((await slices()).chat.priced).toBe(true);
+    await reply();
+    const { chat, costs } = await slices();
+    expect(chat.session).toEqual({ tokens: 1_700_000, cost_usd: 1.1, unpriced_tokens: 850_000 });
+    expect(chat.spent).toEqual({ tokens: 850_000, cost_usd: 1.1 });
+    // A turn that has ended warns about nothing.
+    expect(chat.nearing).toEqual([]);
+    expect(costs.providers[2]?.price.state).toBe('set');
+    await core.invoke('price_set', { provider: 'openai_compatible', model: 'big', price: null });
+    expect((await slices()).costs.providers[2]?.price.state).toBe('unknown');
+
+    // A used-up budget holds a model of unknown price, but not one the user set to zero.
+    await core.invoke('budget_set', { provider: 'openai_compatible', usd: 1 });
+    await expect(core.invoke('chat_send', { text: 'Hi.' })).rejects.toMatchObject({ code: 'budget_reached' });
+    const free = { input_usd_per_mtok: 0, output_usd_per_mtok: 0 };
+    await core.invoke('price_set', { provider: 'openai_compatible', model: 'big', price: free });
+    await reply();
+    expect((await slices()).chat.messages).toHaveLength(6);
+  });
+
   it('refuses a model pick that cannot work, and changes nothing', async () => {
     const core = createMockCore();
     const refused = [

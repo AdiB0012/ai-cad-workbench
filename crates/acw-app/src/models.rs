@@ -586,7 +586,7 @@ pub fn choose(
 /// A model's name: 1 to 256 characters, without spaces or control
 /// characters, not starting with a dash, such as `claude-opus-5-5`,
 /// `qwen3:8b` or `anthropic/claude-opus-5-5`.
-fn checked_model(model: &str) -> Result<String, Failure> {
+pub(crate) fn checked_model(model: &str) -> Result<String, Failure> {
     let model = model.trim();
     if model.is_empty() {
         return Err(Failure::new("model_invalid", "name the model"));

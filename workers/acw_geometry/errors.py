@@ -14,12 +14,15 @@ CODES = ("INVALID_INPUT", "REF_NOT_FOUND", "REF_AMBIGUOUS", "KERNEL_FAILED")
 
 
 class RebuildError(Exception):
-    """The rebuild stops at `feature` with `code`."""
+    """The rebuild stops at `feature` with `code`. With no feature, the part
+    rebuilt and what came after failed, such as writing its export."""
 
-    def __init__(self, code: str, feature: str, detail: str, reference: str | None = None) -> None:
+    def __init__(self, code: str, feature: str | None, detail: str,
+                 reference: str | None = None) -> None:
         if code not in CODES:
             raise ValueError(f"unknown error code {code!r}")
-        where = f"feature {feature!r}" + (f", reference {reference!r}" if reference else "")
+        where = ("the part" if feature is None else f"feature {feature!r}") \
+            + (f", reference {reference!r}" if reference else "")
         super().__init__(f"{code} in {where}: {detail}")
         self.code = code
         self.feature = feature
