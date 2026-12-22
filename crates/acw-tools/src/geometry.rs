@@ -448,6 +448,47 @@ impl Gate {
         Ok(outcome)
     }
 
+    /// Whether `part` of `state` rebuilds with a body, before `record_print`
+    /// records a print of it (F-903, Appendix A, 2.15). The part as the
+    /// kernel cannot make it, or with no body, such as a new part or one of
+    /// standard parts only, is not what was printed. The gate's kept result
+    /// answers where it has one, as for the viewport's rebuilds. A missing
+    /// part, and one whose features do not resolve, the core's executor
+    /// names.
+    pub fn printable(&mut self, state: &ProjectState, part: &str) -> Result<(), ToolError> {
+        let request = match Self::request(state, part, &state.params().evaluate()) {
+            Request::Made(request) => request,
+            Request::Absent | Request::Refused(_) => return Ok(()),
+        };
+        let rebuilt = self.rebuild(&request).map_err(|err| {
+            let mut refused = ToolError::invalid(
+                "part",
+                format!(
+                    "the part does not rebuild, so it is not what was printed: {}",
+                    err.message
+                ),
+            )
+            .in_part(part);
+            if let Some(feature) = &err.feature {
+                refused = refused.at_feature(feature);
+            }
+            refused
+        })?;
+        let has_body = rebuilt
+            .get("bodies")
+            .and_then(Value::as_object)
+            .is_some_and(|bodies| !bodies.is_empty());
+        if has_body {
+            Ok(())
+        } else {
+            Err(ToolError::invalid(
+                "part",
+                "the part has no body yet, so nothing of it was printed",
+            )
+            .in_part(part))
+        }
+    }
+
     /// `export_slicer_3mf@1` on the worker, on `input`'s part of `state`
     /// (F-509). The part goes out as modeled, as for `export@1`, onto the
     /// middle of the plate of the target it is made for. The core decides

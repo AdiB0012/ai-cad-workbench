@@ -12,8 +12,8 @@ use acw_core::rebuild::part_version;
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
 use acw_tools::{
-    Actor, CommandPath, Confirmation, Context, CoreExecutor, Envelope, ErrorCode, MemoryLog, Phase,
-    Registry, Request, Sinks, Unchecked,
+    Actor, CommandPath, Confirmation, Context, CoreExecutor, Envelope, ErrorCode, Geometry,
+    MemoryLog, Phase, Registry, Request, Sinks, ToolError,
 };
 use serde_json::{Value, json};
 
@@ -22,9 +22,38 @@ const LATER: &str = "2026-12-23T08:30:00Z";
 const PLA: &str = "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla";
 const PETG: &str = "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg";
 
+/// A stand-in for the worker: every part has a body but one with no
+/// features, and a plate 99 mm thick meets a kernel failure.
+struct Worker;
+
+impl Geometry for Worker {
+    fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let features = request["features"].as_array().cloned().unwrap_or_default();
+        if features
+            .iter()
+            .any(|f| f.get("distance_mm") == Some(&json!(99.0)))
+        {
+            return Err(
+                ToolError::new(ErrorCode::KernelFailed, "the extrude fails").at_feature("body")
+            );
+        }
+        let bodies = if features.is_empty() {
+            json!({})
+        } else {
+            json!({ "main": { "volume_mm3": 1256.6 } })
+        };
+        Ok(json!({ "part": request["part"], "bodies": bodies }))
+    }
+}
+
 /// A round plate `d` across, 20 mm, of thickness `t`, 4 mm, made for no
 /// printer yet. `target` is the part's own target, if any.
 fn project(target: Option<&str>) -> CommandPath {
+    project_with(target, "4 mm")
+}
+
+/// As [`project`], with the plate `thickness` thick.
+fn project_with(target: Option<&str>, thickness: &str) -> CommandPath {
     let mut graph = json!({
         "schema_version": 1, "part": "plate", "bodies": ["main"], "aliases": {},
         "features": [
@@ -48,7 +77,7 @@ fn project(target: Option<&str>) -> CommandPath {
     state
         .apply(
             &ChangeSet::default()
-                .set_parameter("t", "4 mm")
+                .set_parameter("t", thickness)
                 .set_parameter("d", "20 mm")
                 .set_part("plate", graph)
                 .add_intent("i-1", record),
@@ -57,14 +86,18 @@ fn project(target: Option<&str>) -> CommandPath {
     CommandPath::new(
         Registry::new(),
         Box::new(CoreExecutor),
-        Box::new(Unchecked),
+        Box::new(Worker),
         Transactions::new(state, 1),
     )
 }
 
 /// The plate, made for PLA on a P1S.
 fn made_for_pla() -> CommandPath {
-    let mut path = project(None);
+    pla(project(None))
+}
+
+/// `path`'s project, made for PLA on a P1S.
+fn pla(mut path: CommandPath) -> CommandPath {
     let set = hand(
         &mut path,
         "set_target",
@@ -339,5 +372,32 @@ fn an_unknown_part_and_a_bad_input_are_refused() {
         let envelope = record(&mut path, input.clone());
         assert_eq!(refused(&envelope).0, ErrorCode::InvalidInput, "{input}");
     }
+    assert_eq!(state(&path).prints().count(), 0);
+}
+
+#[test]
+fn a_part_that_does_not_rebuild_or_has_no_body_was_not_printed() {
+    // The kernel cannot make the plate 99 mm thick, though its features
+    // resolve and so it has a version.
+    let mut path = pla(project_with(None, "99 mm"));
+    let envelope = record(&mut path, json!({ "part": "plate", "result": "ok" }));
+    let (code, field, message) = refused(&envelope);
+    assert_eq!(code, ErrorCode::InvalidInput);
+    assert_eq!(field.as_deref(), Some("part"));
+    assert!(message.contains("does not rebuild"), "{message}");
+    assert!(message.contains("the extrude fails"), "{message}");
+    let err = envelope.error.unwrap();
+    assert_eq!(err.part.as_deref(), Some("plate"));
+    assert_eq!(err.feature.as_deref(), Some("body"));
+    assert_eq!(state(&path).prints().count(), 0);
+
+    // A new part has no body yet.
+    let mut path = made_for_pla();
+    let lid = hand(&mut path, "create_part", &json!({ "part": "lid" }), AT);
+    assert!(lid.ok, "{lid:?}");
+    let envelope = record(&mut path, json!({ "part": "lid", "result": "ok" }));
+    let (code, _, message) = refused(&envelope);
+    assert_eq!(code, ErrorCode::InvalidInput);
+    assert!(message.contains("no body"), "{message}");
     assert_eq!(state(&path).prints().count(), 0);
 }

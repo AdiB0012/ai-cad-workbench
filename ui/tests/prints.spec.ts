@@ -88,6 +88,19 @@ test('the palette marks a part, a failed print is kept, and the form closes with
   await expect(records(page, 'spur_gear').first()).toHaveAttribute('data-result', 'failed');
   await expect(records(page, 'spur_gear').first()).toContainText('Failed');
 
+  // Another part in view closes the form: its note never reaches that part.
+  await prints(page).getByRole('button', { name: 'Mark as printed…' }).click();
+  await form(page, 'spur_gear').getByRole('textbox', { name: /Note/ }).fill('Not for the mount');
+  await expect(form(page, 'spur_gear')).toContainText('This records the part as it is now');
+  await panel(page).getByRole('button', { name: 'motor_mount', exact: true }).click();
+  await expect(prints(page).getByRole('group')).toHaveCount(0);
+  await panel(page).getByRole('button', { name: 'spur_gear', exact: true }).click();
+  await expect(form(page, 'spur_gear')).toHaveCount(0);
+  await prints(page).getByRole('button', { name: 'Mark as printed…' }).click();
+  await expect(form(page, 'spur_gear').getByRole('textbox', { name: /Note/ })).toHaveValue('');
+  await expect(form(page, 'spur_gear').getByRole('radio', { name: 'Printed' })).toBeChecked();
+  await form(page, 'spur_gear').getByRole('button', { name: 'Cancel' }).click();
+
   // A second record comes first; Escape and Cancel close the form unsent.
   await prints(page).getByRole('button', { name: 'Mark as printed…' }).click();
   await page.keyboard.press('Escape');

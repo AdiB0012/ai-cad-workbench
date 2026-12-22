@@ -954,6 +954,7 @@
   "prints.mark": "Als gedruckt markieren…",
   "prints.markOf": "{part} als gedruckt markieren",
   "prints.formOf": "Einen Druck von {part} erfassen",
+  "prints.formHint": "Erfasst wird das Teil, wie es jetzt ist: Markieren Sie einen Druck, bevor Sie das Teil ändern.",
   "prints.result": "Ergebnis",
   "prints.note": "Notiz",
   "prints.notePlaceholder": "Etwa Fäden zwischen den Schraubendomen",

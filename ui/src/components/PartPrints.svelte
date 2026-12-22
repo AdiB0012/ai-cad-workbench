@@ -8,7 +8,7 @@
   // tool, and the right-click menu offers none a model may not (AC-23), so
   // the form lives here. The part in view is the one the viewport's line
   // names: the last thing selected, else the picked feature's part.
-  import { getContext, tick } from 'svelte';
+  import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { EditResult, PrintView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -29,8 +29,9 @@
     return core.parts.find((p) => p.id === id) ?? null;
   });
 
-  /** The part the form is open for, or `null`. */
+  /** The part the form is open for, or `null`, and the project it is in. */
   let formFor = $state<string | null>(null);
+  let formIn = $state('');
   let result = $state<'ok' | 'failed'>('ok');
   let note = $state('');
   let sending = $state(false);
@@ -40,11 +41,20 @@
 
   const open = $derived(formFor !== null && formFor === shown?.id);
 
+  // The form is for one part of one project: another part in view, or
+  // another project, closes it, so its note never reaches another part.
+  $effect(() => {
+    const id = shown?.id;
+    const folder = core.project?.folder ?? '';
+    if (formFor !== null && (id !== formFor || folder !== formIn)) untrack(close);
+  });
+
   async function start(part: string): Promise<void> {
     if (shown?.id !== part) {
       await core.selectTarget({ part: { part } }, false);
     }
     formFor = part;
+    formIn = core.project?.folder ?? '';
     result = 'ok';
     note = '';
     answer = null;
@@ -59,12 +69,15 @@
 
   async function record(): Promise<void> {
     const part = formFor;
+    const folder = formIn;
     if (part === null || sending) return;
     sending = true;
     const text = note.trim();
     const label = t(result === 'ok' ? 'prints.labelOk' : 'prints.labelFailed', { part });
     const done = await core.edit('record_print', { part, result, ...(text ? { note: text } : {}) }, label);
     sending = false;
+    // The answer is for the form that sent it, not one opened since.
+    if (formFor !== part || formIn !== folder) return;
     if (done?.ok) {
       close();
     } else {
@@ -151,6 +164,7 @@
             <label><input type="radio" name="print-result" value="ok" bind:group={result} /> {t('prints.ok')}</label>
             <label><input type="radio" name="print-result" value="failed" bind:group={result} /> {t('prints.failed')}</label>
           </fieldset>
+          <p class="hint">{t('prints.formHint')}</p>
           <label class="field" for="print-note">{t('prints.note')} <span class="optional">{t('form.optional')}</span></label>
           <textarea id="print-note" rows="2" maxlength={NOTE_MAX} placeholder={t('prints.notePlaceholder')} bind:value={note}></textarea>
           {#if answer}<EditResultLine result={answer} />{/if}
@@ -260,7 +274,8 @@
     margin: 0;
     accent-color: var(--accent);
   }
-  .field {
+  .field,
+  .hint {
     color: var(--muted);
   }
   .optional {

@@ -1184,7 +1184,8 @@ pub(crate) fn runs(call: &Call) -> bool {
 /// kernel's shapes, `measure`, `find_faces`, the exports and
 /// `check_printability`, run on the gate's
 /// worker (Appendix A: executor `worker`), for the user's window and for a
-/// turn alike; every other tool goes to the core's executor.
+/// turn alike; every other tool goes to the core's executor. `record_print`
+/// asks the gate first whether its part rebuilds with a body.
 struct Routed<'a> {
     core: &'a dyn Executor,
     gate: RefCell<&'a mut Gate>,
@@ -1199,6 +1200,14 @@ impl Executor for Routed<'_> {
             Call::ExportSlicer3mf(input) => self.gate.borrow_mut().export_slicer_part(model, input),
             Call::CheckPrintability(input) => {
                 self.gate.borrow_mut().check_printability(model, input)
+            }
+            // A print is recorded only of a part that rebuilds with a body
+            // (F-903); the record itself is the core's.
+            Call::RecordPrint(input) => {
+                self.gate
+                    .borrow_mut()
+                    .printable(model, input.part.as_str())?;
+                self.core.run(call, ctx, model)
             }
             other => self.core.run(other, ctx, model),
         }

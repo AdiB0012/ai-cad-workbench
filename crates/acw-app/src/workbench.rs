@@ -4851,7 +4851,8 @@ mod tests {
     #[test]
     fn a_print_record_shows_on_its_part_and_an_edit_makes_it_outdated() {
         let dir = TempDir::new().unwrap();
-        let mut wb = plate(&dir);
+        // A print needs a part that rebuilds with a body.
+        let mut wb = meshed(&dir, Meshes::default());
         let input =
             serde_json::json!({ "part": "plate", "result": "ok", "note": "Clean first layer" });
         let label = "Mark plate as printed";

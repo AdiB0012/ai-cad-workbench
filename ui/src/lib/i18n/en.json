@@ -954,6 +954,7 @@
   "prints.mark": "Mark as printed…",
   "prints.markOf": "Mark {part} as printed",
   "prints.formOf": "Record a print of {part}",
+  "prints.formHint": "This records the part as it is now, so mark a print before you change the part.",
   "prints.result": "Result",
   "prints.note": "Note",
   "prints.notePlaceholder": "Such as stringing between the screw bosses",
