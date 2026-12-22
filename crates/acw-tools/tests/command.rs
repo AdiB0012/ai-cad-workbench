@@ -311,48 +311,28 @@ fn a_turn_belongs_to_its_caller() {
 }
 
 #[test]
-fn tools_without_an_executor_are_refused_by_name() {
-    // Each tool gets its executor with its own ticket. Until then the menu
-    // leaves it out, and a call of it is refused by name.
+fn every_offered_tool_has_an_executor() {
+    // A model building in the act phase may call each `read` and `propose`
+    // tool it is offered, and the right-click menu offers the same tools
+    // (AC-23). The menu leaves out a tool without an executor, so each of
+    // them must be on it. The core's refusal of a tool without one is
+    // tested with the core's executor.
     let registry = Registry::new();
     let offered: Vec<String> = acw_tools::catalogue::menu_tools(&registry)
         .iter()
         .map(|tool| tool["id"].as_str().unwrap().to_string())
         .collect();
     let act = Context::agent(Phase::Act);
-    let waiting: Vec<_> = registry
+    let waiting: Vec<String> = registry
         .entries()
         .filter(|entry| {
             matches!(entry.spec.effect, Effect::Read | Effect::Propose)
                 && acw_tools::policy::offered(entry.spec, &act)
                 && !offered.contains(&entry.spec.id())
         })
+        .map(|entry| entry.spec.id())
         .collect();
-    for entry in waiting {
-        let id = entry.spec.id();
-        let input = entry.example().input;
-        let mut path = motor_mount();
-        let mut log = MemoryLog::default();
-        let envelope = match entry.spec.effect {
-            Effect::Read => path.read(request(entry.spec.name, &input), &mut log),
-            _ => path.hand(
-                request(entry.spec.name, &input),
-                "Try",
-                128,
-                &mut Sinks {
-                    journal: &mut NoJournal,
-                    log: &mut log,
-                },
-            ),
-        };
-        let err = envelope.error.unwrap();
-        assert_eq!(err.code, ErrorCode::Denied, "{id}");
-        assert!(
-            err.message.contains(&format!("{id} has no executor")),
-            "{id}: {}",
-            err.message
-        );
-    }
+    assert!(waiting.is_empty(), "no executor: {waiting:?}");
 }
 
 #[test]

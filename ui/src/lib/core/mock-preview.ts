@@ -54,14 +54,18 @@ export function mockPreview(
     const was = committed.parts.find((p) => p.id === part.id);
     const now = staged.parts.find((p) => p.id === part.id);
     const features = now ? featureChanges(was, now) : [];
-    if (!rebuilt.has(part.id) && features.length === 0 && was && now) continue;
+    const before = was ? measured(boxes.get(part.id), was, committed.parameters, materials) : null;
+    const after = now ? measured(stagedBoxes.get(part.id), now, staged.parameters, materials) : null;
+    // A new target, such as another material, changes the mass alone (F-600).
+    const reweighed = JSON.stringify(before?.weight ?? null) !== JSON.stringify(after?.weight ?? null);
+    if (!rebuilt.has(part.id) && features.length === 0 && !reweighed && was && now) continue;
     parts.push({
       part: part.id,
       change: !was ? 'added' : !now ? 'removed' : 'changed',
       fields: [],
       features,
-      before: was ? measured(boxes.get(part.id), was, committed.parameters, materials) : null,
-      after: now ? measured(stagedBoxes.get(part.id), now, staged.parameters, materials) : null,
+      before,
+      after,
     });
   }
   return {

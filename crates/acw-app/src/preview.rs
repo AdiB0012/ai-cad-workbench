@@ -218,7 +218,9 @@ pub struct FieldChange {
 /// The preview of the change from `committed` to `staged`. `ghost` holds
 /// the staged meshes of each part whose rebuild the change alters, which
 /// includes a part whose graph is the same but uses a changed parameter.
-/// `before` and `after` hold what the rebuilds measured, by part.
+/// `before` and `after` hold what the rebuilds measured, by part, each
+/// weighed for its own model's targets; a part whose mass alone changes is
+/// listed too.
 pub fn view(
     committed: &ProjectState,
     staged: &ProjectState,
@@ -232,7 +234,11 @@ pub fn view(
     let removed = committed.part_ids().filter(|id| staged.part(id).is_none());
     for id in staged.part_ids().chain(removed) {
         let (was, now) = (committed.part(id), staged.part(id));
-        if !change.parts.contains_key(id) && !rebuilt.contains(id) {
+        // A new target, such as another material, changes a part's mass
+        // without changing its file or its rebuild (F-600).
+        let weight = |side: &BTreeMap<String, Measured>| side.get(id).map(|m| m.weight.clone());
+        let reweighed = was.is_some() && now.is_some() && weight(before) != weight(after);
+        if !change.parts.contains_key(id) && !rebuilt.contains(id) && !reweighed {
             continue;
         }
         let kind = match (was, now) {
@@ -754,6 +760,42 @@ mod tests {
         let removed = &preview.parts[1];
         assert!(removed.features.is_empty());
         assert!(removed.before.is_some() && removed.after.is_none());
+    }
+
+    /// F-600: a new material changes a part's mass and nothing else, and
+    /// the part is still listed, with the mass on both sides. A part whose
+    /// mass stays is not.
+    #[test]
+    fn a_part_whose_mass_alone_changes_is_listed() {
+        let both = state(ChangeSet::default().set_part("plate", plate("4 mm", None)));
+        let weighed = |material: &str, mass_g: f64| Measured {
+            weight: Some(Weight {
+                volume_mm3: 800.0,
+                mass_g,
+                centre_of_mass_mm: [0.0, 0.0, 2.0],
+                inertia_g_mm2: [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+                material: material.into(),
+                material_source: format!("default:{}", material.to_lowercase()),
+                wall_loops: 2,
+                line_width_mm: 0.42,
+                infill_pct: 15.0,
+            }),
+            ..measured(4.0, 800.0)
+        };
+        let before = BTreeMap::from([("plate".to_string(), weighed("PLA", 0.99))]);
+        let after = BTreeMap::from([("plate".to_string(), weighed("PETG", 1.0))]);
+        let shown = view(&both, &both, Vec::new(), &before, &after);
+        assert_eq!(shown.parts.len(), 1);
+        let plate = &shown.parts[0];
+        assert!(plate.features.is_empty() && plate.fields.is_empty());
+        let material = |side: &Option<Measured>| {
+            let weight = side.as_ref().and_then(|m| m.weight.as_ref());
+            weight.map(|w| w.material.clone())
+        };
+        assert_eq!(material(&plate.before).as_deref(), Some("PLA"));
+        assert_eq!(material(&plate.after).as_deref(), Some("PETG"));
+        let same = view(&both, &both, Vec::new(), &before, &before);
+        assert!(same.parts.is_empty());
     }
 
     /// A rebuild's bodies are measured together: the box around them all

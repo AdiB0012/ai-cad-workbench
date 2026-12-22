@@ -287,6 +287,24 @@ test("the assistant's target shows in the preview, and the picker says why it mu
   await expect(treeLine(page, 'spur_gear')).toHaveText(PLA);
 });
 
+test("the preview weighs each part for the assistant's new material (F-600)", async ({ page }) => {
+  await openProject(page);
+  await page.evaluate(() => {
+    const call = (id: string, tool: string, input: unknown) => ({ id, tool, input, state: 'ok' as const, code: null, detail: null });
+    const plan = { summary: 'ASA project', steps: ['Set the target'], assertions: [] };
+    window.__acwMockCore?.scriptReply({ pieces: ['Plan.'], calls: [call('c1', 'submit_plan', plan)] });
+    window.__acwMockCore?.scriptReply({ pieces: ['Building.'], calls: [call('c2', 'set_target', { material: 'asa' })] });
+    window.__acwMockCore?.scriptReply({ pieces: ['Built.'] });
+  });
+  await page.getByRole('textbox', { name: 'Message to the assistant' }).fill('Make the project from ASA.');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Approve and build' }).click();
+  const preview = page.getByRole('region', { name: 'Preview' });
+  await expect(preview).toContainText('motor_mount: estimated mass');
+  await expect(preview.getByText(/^\d+(\.\d+)? g, PLA$/).first()).toBeVisible();
+  await expect(preview.getByText(/^\d+(\.\d+)? g, ASA$/).first()).toBeVisible();
+});
+
 test('the line and the picker speak German (NF-19)', async ({ page }) => {
   await openProject(page);
   await page.getByRole('button', { name: 'EN', exact: true }).click();

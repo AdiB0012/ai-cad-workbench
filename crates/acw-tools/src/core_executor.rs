@@ -395,6 +395,25 @@ pub fn from_core(err: acw_core::Error) -> ToolError {
 mod tests {
     use super::*;
 
+    /// A tool the core cannot run, such as one of the worker's, is refused
+    /// by name (architecture, "Executors"). Every tool of the registry has
+    /// an executor on the command path; the core's refusal is what a new
+    /// tool gets until its ticket adds one.
+    #[test]
+    fn a_tool_without_an_executor_is_refused_by_name() {
+        let input = serde_json::from_value(json!({ "part": "plate" })).unwrap();
+        let call = Call::MassProperties(input);
+        let err = CoreExecutor
+            .run(&call, &Context::user(), &ProjectState::new())
+            .err()
+            .unwrap();
+        assert_eq!(err.code, ErrorCode::Denied);
+        assert_eq!(
+            err.message,
+            "mass_properties@1 has no executor in this build"
+        );
+    }
+
     #[test]
     fn a_feature_error_names_its_place() {
         let err = from_core(acw_core::Error::Feature {
