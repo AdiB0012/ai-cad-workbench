@@ -117,7 +117,10 @@ fn a_hooks_arm_is_as_thick_as_the_materials_strain_limit_allows() {
     assert_eq!(hook["length_mm"], json!(15.0));
     assert_eq!(hook["width_mm"], json!(6.0));
     assert_eq!(hook["undercut_mm"], json!(1.2));
-    assert_eq!(hook["use"], "once");
+    // The use, the strain and the material are no geometry (AD-14).
+    for kept_out in ["use", "strain_pct", "material"] {
+        assert!(hook.get(kept_out).is_none(), "{kept_out}");
+    }
     assert_eq!(hook["points"].as_array().unwrap().len(), 2);
     // The fit table gives the hook nothing.
     assert!(build.fits.is_empty());
@@ -127,6 +130,28 @@ fn a_hooks_arm_is_as_thick_as_the_materials_strain_limit_allows() {
     // Parts that come apart often: 60 % of the limit.
     let often = built(snap(json!({ "use": "repeated" })), "pla");
     assert_eq!(often.request["features"][2]["thickness_mm"], json!(1.022));
+}
+
+#[test]
+fn a_copy_of_the_material_with_its_values_keeps_the_parts_version() {
+    // AD-14: the version is the geometry. A user's copy of PLA with PLA's
+    // values builds the same arm, so the part keeps its version and its
+    // prints stay current.
+    let mut copy = acw_rules::builtin_material("pla").unwrap().unwrap();
+    copy.id = "user-my-pla".into();
+    copy.name = "My PLA".into();
+    copy.fit_material = Some("pla".into());
+    let pinned = json!({ "printer": { "id": "bambu-lab-p1s" }, "material": copy,
+                         "fit_table": table("pla") });
+    let mine = state(graph(snap(json!({}))), Some(pinned));
+    let theirs = state(graph(snap(json!({}))), Some(target("pla", &table("pla"))));
+    let version = |state: &ProjectState| {
+        let values = state.params().evaluate();
+        acw_core::rebuild::part_version(state, "plate", &values)
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(version(&mine), version(&theirs));
 }
 
 #[test]

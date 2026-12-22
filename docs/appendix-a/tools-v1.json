@@ -4535,7 +4535,7 @@
           },
           "toward_deg": {
             "$ref": "#/$defs/angle_deg",
-            "description": "An angle in the face's frame: 0 along its x axis, 90 along its y axis. A hook: the way its barb points. A catch: the way the arm runs along the catch's face, which the pocket's length follows."
+            "description": "An angle in the face's frame: 0 along its x axis, 90 along its y axis. A hook: the way its barb points. A catch: the way the arm runs along the catch's face, from its root to its tip; the pocket is as long as the barb's lead that way."
           },
           "length_mm": {
             "$ref": "#/$defs/positive_length_mm",

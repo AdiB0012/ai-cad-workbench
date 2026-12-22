@@ -30,7 +30,7 @@ use crate::graph::{
     Count, Direction, Dovetail, DovetailEnd, Entity, Expect, Extrude, FaceRef, Feature, Fillet,
     FitClass, Hole, HoleAt, HoleKind, HolePoint, Loft, MAIN_BODY, Mirror, NamedEdgeRef, Operation,
     PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Revolve, SCHEMA_VERSION, Shell,
-    ShellDirection, Sketch, SnapEnd, SnapFit, SnapUse, StandardAt, StandardPart, Sweep,
+    ShellDirection, Sketch, SnapEnd, SnapFit, StandardAt, StandardPart, Sweep,
 };
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
@@ -500,13 +500,6 @@ fn snap_end(end: SnapEnd) -> &'static str {
     match end {
         SnapEnd::Hook => "hook",
         SnapEnd::Catch => "catch",
-    }
-}
-
-fn snap_use(use_: SnapUse) -> &'static str {
-    match use_ {
-        SnapUse::Once => "once",
-        SnapUse::Repeated => "repeated",
     }
 }
 
@@ -1857,16 +1850,15 @@ impl<'g> Resolver<'g> {
                     .map_err(|e| self.error(id, "end", e.to_string()))?;
                 let sized = snap::hook(length, width, undercut, f.use_, limit, &material.id)
                     .map_err(|e| self.error(id, "length", e.to_string()))?;
-                out["use"] = json!(snap_use(f.use_));
+                // Only the numbers the worker builds go out: the use, the
+                // strain and the material are no geometry, and the request
+                // hashes into the part's version (AD-14).
                 out["length_mm"] = json!(sized.length_mm);
                 out["width_mm"] = json!(sized.width_mm);
                 out["undercut_mm"] = json!(sized.undercut_mm);
                 out["thickness_mm"] = json!(sized.thickness_mm);
                 out["root_fillet_mm"] = json!(sized.root_fillet_mm);
                 out["lead_mm"] = json!(sized.lead_mm);
-                // The worker reads neither; the tool's measure gives both.
-                out["strain_pct"] = json!(sized.strain_pct);
-                out["material"] = json!(sized.material);
                 None
             }
             SnapEnd::Catch => {

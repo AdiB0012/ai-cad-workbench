@@ -590,8 +590,10 @@ fn a_snap_fits_hook_and_catch_are_built_as_their_rules_size_them() {
     );
     let deep = distance(&mut call, "keeper[p1].floor", "plate.end");
     assert!((deep - 1.4).abs() < 1e-6, "{deep}");
-    let long = distance(&mut call, "keeper[p1].side[right]", "keeper[p1].side[left]");
-    assert!((long - 6.4).abs() < 1e-6, "{long}");
+    let wide = distance(&mut call, "keeper[p1].side[right]", "keeper[p1].side[left]");
+    assert!((wide - 6.4).abs() < 1e-6, "{wide}");
+    let long = distance(&mut call, "keeper[p1].side[front]", "keeper[p1].side[back]");
+    assert!((long - 2.478).abs() < 1e-6, "{long}");
 }
 
 #[test]

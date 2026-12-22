@@ -233,7 +233,9 @@ pub fn builtin() -> Result<SnapFitRules, Error> {
 ///
 /// The arm is as thick as the strain limit allows, rounded down to the
 /// micrometre so it never passes it. An arm that would come out thicker
-/// than it is long is no cantilever, and is refused.
+/// than it is long is no cantilever, and one thinner than a micrometre
+/// cannot be built: both are refused. An arm that is merely too thin to
+/// print is left to the print checks, which flag it (F-504, AD-17).
 pub fn hook(
     length_mm: f64,
     width_mm: f64,
@@ -247,15 +249,31 @@ pub fn hook(
         SnapUse::Repeated => REPEATED_SHARE * limit,
     };
     let thickness = down(CANTILEVER_FACTOR * strain * length_mm * length_mm / undercut_mm);
+    let bends = || {
+        format!(
+            "an arm {} mm long that bends {} mm within the strain limit of {material} ({} %)",
+            step(length_mm),
+            step(undercut_mm),
+            pct(strain)
+        )
+    };
+    // h / l = 0.67 ε l / y: a shorter arm or a larger undercut brings it
+    // down, a longer arm or a smaller undercut up.
     if thickness > length_mm {
         return Err(Error::Joint {
             message: format!(
-                "an arm {} mm long that bends {} mm within the strain limit of {material} \
-                 ({} %) would be {thickness} mm thick, thicker than it is long; a longer arm \
-                 or a larger undercut makes a cantilever",
-                step(length_mm),
-                step(undercut_mm),
-                pct(strain)
+                "{} would be {thickness} mm thick, thicker than it is long; a shorter arm or \
+                 a larger undercut makes a cantilever",
+                bends()
+            ),
+        });
+    }
+    if thickness <= 0.0 {
+        return Err(Error::Joint {
+            message: format!(
+                "{} would be thinner than a micrometre; a longer arm or a smaller undercut \
+                 makes it thicker",
+                bends()
             ),
         });
     }

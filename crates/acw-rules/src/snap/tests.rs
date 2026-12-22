@@ -102,6 +102,26 @@ fn an_arm_thicker_than_it_is_long_is_refused() {
     let text = err.to_string();
     assert!(text.contains("thicker than it is long"), "{text}");
     assert!(text.contains("1.357 %"), "{text}");
+    // A longer arm is relatively thicker still; a shorter one helps.
+    assert!(
+        text.contains("a shorter arm or a larger undercut"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_arm_thinner_than_a_micrometre_is_refused() {
+    // 0.67 x 1.357 % x 1² / 100 is 0.09 µm, which rounds down to nothing.
+    let err = hook(1.0, 6.0, 100.0, SnapUse::Once, 35.0 / 2580.0, "pla").unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains("thinner than a micrometre"), "{text}");
+    assert!(
+        text.contains("a longer arm or a smaller undercut"),
+        "{text}"
+    );
+    // One micrometre is the thinnest arm made; the print checks judge it.
+    let thin = hook(1.0, 6.0, 9.0, SnapUse::Once, 35.0 / 2580.0, "pla").unwrap();
+    assert_eq!(thin.thickness_mm, 0.001);
 }
 
 #[test]

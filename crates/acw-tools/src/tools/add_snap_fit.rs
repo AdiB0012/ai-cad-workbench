@@ -42,7 +42,8 @@ pub struct AddSnapFitInput {
     pub end: SnapEnd,
     /// An angle in the face's frame: 0 along its x axis, 90 along its y
     /// axis. A hook: the way its barb points. A catch: the way the arm
-    /// runs along the catch's face, which the pocket's length follows.
+    /// runs along the catch's face, from its root to its tip; the pocket
+    /// is as long as the barb's lead that way.
     pub toward_deg: Angle,
     /// How far the barb's square underside stands from the face: the
     /// length of arm that bends. The lead runs on past it to the arm's
