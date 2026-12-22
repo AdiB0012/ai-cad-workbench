@@ -4108,6 +4108,7 @@ mod tests {
         workshop.usable.cite.clear();
         workshop.usable.exclusion_zones.clear();
         workshop.enclosure = None;
+        workshop.print_defaults.clear();
         workshop.sources.clear();
         workshop.fit_printer = Some("bambu-lab-p1p".into());
         workshop.imported = Some(acw_print::Imported {

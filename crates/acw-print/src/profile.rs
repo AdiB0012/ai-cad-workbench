@@ -1,5 +1,6 @@
 //! A printer profile (D-07): build volume, usable area, nozzles with their
-//! layer heights, and plates.
+//! layer heights, plates, and the slicer's default print settings for each
+//! nozzle.
 //!
 //! A profile is built in or imported from a slicer (F-500):
 //!
@@ -53,6 +54,11 @@ pub struct PrinterProfile {
     pub enclosure: Option<Enclosure>,
     pub nozzles: Vec<Nozzle>,
     pub plates: Vec<Plate>,
+    /// The vendor slicer's default print settings for each nozzle
+    /// diameter the printer takes. An imported profile has none: a
+    /// slicer's machine preset holds no print settings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub print_defaults: Vec<PrintDefaults>,
     /// The slicer preset the profile was imported from (F-500); None for a
     /// built-in printer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -193,6 +199,34 @@ pub struct Plate {
     pub cite: Vec<String>,
 }
 
+/// The print settings the vendor's slicer starts from for one nozzle
+/// diameter: Bambu Studio's process preset for the printer and nozzle,
+/// such as `0.20mm Standard @BBL X1C` for a P1S with a 0.4 mm nozzle. The
+/// mass estimate reads the walls and the infill from them (F-600), and a
+/// wall check the line width.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrintDefaults {
+    /// The nozzle diameter the settings are for. Nozzles of one diameter
+    /// share them, whatever they are made of.
+    pub nozzle_mm: f64,
+    pub layer_height_mm: f64,
+    /// The width of an extruded line, which decides how wide a wall's
+    /// perimeter is.
+    pub line_width_mm: f64,
+    /// The perimeters of each wall.
+    pub wall_loops: u32,
+    pub top_shell_layers: u32,
+    pub bottom_shell_layers: u32,
+    /// How much of the inside the infill fills, from 0 to 100.
+    pub sparse_infill_pct: f64,
+    pub cite: Vec<String>,
+}
+
+/// The most perimeters, or top or bottom layers, print defaults may name.
+/// No slicer preset asks for more; the bound catches a typing error.
+pub const MAX_LOOPS: u32 = 50;
+
 impl PrinterProfile {
     /// Read a profile from its TOML text and check it. `label` names the
     /// profile in errors, such as its file name.
@@ -232,12 +266,16 @@ impl PrinterProfile {
     /// - nozzles and plates are listed once each, and exactly one of each
     ///   ships with the printer;
     /// - a nozzle's thinnest layer is no thicker than its thickest one;
+    /// - print defaults are each for a diameter of the printer's nozzles,
+    ///   once, with lengths above zero, at least one wall loop and an
+    ///   infill from 0 to 100 %;
     /// - in a built-in profile the enclosure and every nozzle's material
     ///   are known, every group of values cites at least one source, every
     ///   cited source is listed, and every listed source is cited;
     /// - an imported profile has an id that starts with `user-`, which no
     ///   built-in one does, names its preset and the built-in printer whose
-    ///   default fit tables it builds with, and cites nothing.
+    ///   default fit tables it builds with, has no print defaults, and
+    ///   cites nothing.
     pub fn validate(&self) -> Result<(), Error> {
         let invalid = |message: String| Error::Invalid {
             profile: self.id.clone(),
@@ -375,6 +413,49 @@ impl PrinterProfile {
             )));
         }
 
+        for (i, d) in self.print_defaults.iter().enumerate() {
+            positive("print_defaults.nozzle_mm", d.nozzle_mm).map_err(invalid)?;
+            if !self.nozzles.iter().any(|n| n.diameter_mm == d.nozzle_mm) {
+                return Err(invalid(format!(
+                    "print defaults for a {} mm nozzle, which the printer does not take",
+                    d.nozzle_mm
+                )));
+            }
+            if self.print_defaults[..i]
+                .iter()
+                .any(|e| e.nozzle_mm == d.nozzle_mm)
+            {
+                return Err(invalid(format!(
+                    "the print defaults for the {} mm nozzle are listed twice",
+                    d.nozzle_mm
+                )));
+            }
+            positive("print_defaults.layer_height_mm", d.layer_height_mm).map_err(invalid)?;
+            positive("print_defaults.line_width_mm", d.line_width_mm).map_err(invalid)?;
+            if !(1..=MAX_LOOPS).contains(&d.wall_loops) {
+                return Err(invalid(format!(
+                    "print_defaults.wall_loops must be 1 to {MAX_LOOPS}, not {}",
+                    d.wall_loops
+                )));
+            }
+            for (field, layers) in [
+                ("top_shell_layers", d.top_shell_layers),
+                ("bottom_shell_layers", d.bottom_shell_layers),
+            ] {
+                if layers > MAX_LOOPS {
+                    return Err(invalid(format!(
+                        "print_defaults.{field} must be at most {MAX_LOOPS}, not {layers}"
+                    )));
+                }
+            }
+            if !(0.0..=100.0).contains(&d.sparse_infill_pct) {
+                return Err(invalid(format!(
+                    "print_defaults.sparse_infill_pct must be 0 to 100, not {}",
+                    d.sparse_infill_pct
+                )));
+            }
+        }
+
         match &self.imported {
             Some(imported) => self.validate_imported(imported),
             None => self.validate_builtin(),
@@ -424,10 +505,23 @@ impl PrinterProfile {
             }
             Some(_) => {}
         }
+        if !self.print_defaults.is_empty() {
+            return Err(
+                "an imported printer has no print defaults: a machine preset holds none".into(),
+            );
+        }
         if !self.sources.is_empty() || self.citations().iter().any(|(_, cite)| !cite.is_empty()) {
             return Err("an imported printer cites no source".into());
         }
         Ok(())
+    }
+
+    /// The slicer's default print settings for a nozzle of this diameter,
+    /// if the profile has them.
+    pub fn print_defaults(&self, nozzle_mm: f64) -> Option<&PrintDefaults> {
+        self.print_defaults
+            .iter()
+            .find(|d| d.nozzle_mm == nozzle_mm)
     }
 
     /// The nozzle that ships with the printer. A valid profile has one.
@@ -472,6 +566,12 @@ impl PrinterProfile {
         }
         for p in &self.plates {
             all.push((format!("plate {:?}", p.id), &p.cite));
+        }
+        for d in &self.print_defaults {
+            all.push((
+                format!("the print defaults for the {} mm nozzle", d.nozzle_mm),
+                &d.cite,
+            ));
         }
         all
     }
@@ -559,6 +659,81 @@ mod tests {
         assert_eq!(nozzle.diameter_mm, 0.4);
         assert_eq!(nozzle.material, NozzleMaterial::StainlessSteel);
         assert_eq!(p.included_plate().unwrap().id, "textured_pei");
+    }
+
+    #[test]
+    fn looks_up_print_defaults_by_diameter() {
+        let p = p1s();
+        assert_eq!(p.print_defaults(0.6).unwrap().line_width_mm, 0.62);
+        assert!(p.print_defaults(0.5).is_none());
+    }
+
+    #[test]
+    fn a_profile_may_have_no_print_defaults() {
+        let mut p = p1s();
+        p.print_defaults.clear();
+        p.sources.retain(|key, _| !key.starts_with("bambu-studio-"));
+        assert_eq!(p.validate(), Ok(()));
+        assert!(p.print_defaults(0.4).is_none());
+        // And it writes none, so it reads back the same.
+        let text = toml::to_string(&p).unwrap();
+        assert!(!text.contains("print_defaults"), "{text}");
+        assert_eq!(PrinterProfile::parse("p1s", &text), Ok(p));
+    }
+
+    #[test]
+    fn print_defaults_keep_their_rules() {
+        let check = |change: &dyn Fn(&mut PrintDefaults), expected: &str| {
+            let mut p = p1s();
+            change(&mut p.print_defaults[0]);
+            let message = message(&p);
+            assert!(message.contains(expected), "{message}");
+        };
+        check(
+            &|d| d.nozzle_mm = 0.5,
+            "a 0.5 mm nozzle, which the printer does not take",
+        );
+        check(&|d| d.nozzle_mm = 0.2, "the 0.2 mm nozzle are listed twice");
+        check(
+            &|d| d.nozzle_mm = f64::NAN,
+            "nozzle_mm must be a number above zero",
+        );
+        check(
+            &|d| d.layer_height_mm = 0.0,
+            "layer_height_mm must be a number above zero",
+        );
+        check(
+            &|d| d.line_width_mm = -0.4,
+            "line_width_mm must be a number above zero",
+        );
+        check(&|d| d.wall_loops = 0, "wall_loops must be 1 to 50, not 0");
+        check(&|d| d.wall_loops = 51, "wall_loops must be 1 to 50, not 51");
+        check(
+            &|d| d.top_shell_layers = 51,
+            "top_shell_layers must be at most 50",
+        );
+        check(
+            &|d| d.bottom_shell_layers = 51,
+            "bottom_shell_layers must be at most 50",
+        );
+        check(
+            &|d| d.sparse_infill_pct = 100.5,
+            "sparse_infill_pct must be 0 to 100",
+        );
+        check(
+            &|d| d.sparse_infill_pct = f64::NAN,
+            "sparse_infill_pct must be 0 to 100",
+        );
+        check(
+            &|d| d.cite.clear(),
+            "the print defaults for the 0.4 mm nozzle cites no source",
+        );
+        // Shells may be left out, and the infill may be empty or solid.
+        let mut p = p1s();
+        p.print_defaults[0].top_shell_layers = 0;
+        p.print_defaults[0].sparse_infill_pct = 0.0;
+        p.print_defaults[1].sparse_infill_pct = 100.0;
+        assert_eq!(p.validate(), Ok(()));
     }
 
     #[test]
@@ -759,6 +934,7 @@ mod tests {
         p.nozzles[0].cite.clear();
         p.plates.truncate(1);
         p.plates[0].cite.clear();
+        p.print_defaults.clear();
         p.sources.clear();
         p
     }
@@ -790,6 +966,14 @@ mod tests {
         let mut p = imported();
         p.sources = p1s().sources;
         assert!(message(&p).contains("cites no source"));
+
+        let mut p = imported();
+        p.print_defaults = p1s().print_defaults;
+        for d in &mut p.print_defaults {
+            d.cite.clear();
+        }
+        p.print_defaults.truncate(1);
+        assert!(message(&p).contains("has no print defaults"));
     }
 
     #[test]
