@@ -22,6 +22,7 @@ use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
 use crate::policy::{Actor, Context};
 use crate::registry::Executor;
+use crate::target;
 use crate::tools::submit_plan::SubmitPlanInput;
 use crate::tools::{Call, Detail, GetModelSummaryInput, SetParameterInput};
 
@@ -30,6 +31,9 @@ use crate::tools::{Call, Detail, GetModelSummaryInput, SetParameterInput};
 /// 3.3 that have full definitions. The measurements of `set_feature` and
 /// of every tool that adds a feature, but a sketch, come from the rebuild
 /// that checks its change (`Outcome::measure_from`).
+///
+/// It has no library, so `set_target` pins built-in data alone. The app
+/// runs the same tools through a [`target::LibraryExecutor`].
 pub struct CoreExecutor;
 
 impl Executor for CoreExecutor {
@@ -57,6 +61,12 @@ impl Executor for CoreExecutor {
             Call::DeleteFeature(input) => delete::delete_feature(input, ctx, model),
             Call::SetAlias(input) => alias::set_alias(input, model),
             Call::CreatePart(input) => add::create_part(input, model),
+            // Manufacturing targets (F-800), from the built-in data alone.
+            Call::SetTarget(input) => {
+                let catalog =
+                    acw_print::Catalog::builtin().map_err(|e| ToolError::denied(e.to_string()))?;
+                target::set_target(input, model, &catalog)
+            }
             Call::DeletePart(input) => delete::delete_part(input, ctx, model),
             other => Err(no_executor(other)),
         }
@@ -248,9 +258,28 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
         None => model.part_ids().collect(),
     };
     let mut out_parts = Vec::new();
+    let mut warnings: Vec<Value> = Vec::new();
+    // What the parts are made for (F-800): the project's default, and the
+    // target of each part that has its own.
+    let mut line = |name: &str| match target::pinned(model, name) {
+        Ok(target) => Some(target.made_for()),
+        Err(err) => {
+            let warning = json!({
+                "code": "TARGET_UNREADABLE", "target": name, "message": err.to_string()
+            });
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+            None
+        }
+    };
+    let made_for = model.default_target().and_then(&mut line);
     for part in parts {
         let mut entry = Map::new();
         entry.insert("part".into(), json!(part));
+        if let Some(made_for) = model.own_target(part).and_then(&mut line) {
+            entry.insert("made_for".into(), json!(made_for));
+        }
         if detail != Detail::Outline {
             let features: Vec<Value> = model
                 .part(part)
@@ -272,13 +301,15 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
             .collect()
     };
     let evaluation = params.evaluate();
-    let mut warnings: Vec<Value> = evaluation
-        .errors
-        .iter()
-        .map(|(name, err)| {
-            json!({ "code": "PARAMETER_ERROR", "parameter": name, "message": err.to_string() })
-        })
-        .collect();
+    warnings.extend(evaluation.errors.iter().map(|(name, err)| {
+        json!({ "code": "PARAMETER_ERROR", "parameter": name, "message": err.to_string() })
+    }));
+    if model.default_target().is_none() {
+        warnings.push(json!({
+            "code": "NO_TARGET",
+            "message": "the project has no default manufacturing target; set_target gives it one"
+        }));
+    }
     // Face names and a part's lifecycle status come from the rebuild and
     // the lifecycle (F-106, F-900), which this build does not run yet. The
     // summary says so instead of leaving them out silently.
@@ -288,11 +319,15 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
             "message": "face names come from the rebuild, which this build does not run yet"
         }));
     }
-    Ok(Outcome::measured(&json!({
+    let mut measure = json!({
         "parts": out_parts,
         "parameters": parameters,
         "warnings": warnings,
-    })))
+    });
+    if let Some(made_for) = made_for {
+        measure["made_for"] = json!(made_for);
+    }
+    Ok(Outcome::measured(&measure))
 }
 
 /// The plan card's id: from the plan itself, so the same plan always gets
