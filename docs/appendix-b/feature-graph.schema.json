@@ -408,7 +408,10 @@
             "pattern",
             "mirror",
             "hole",
-            "standard_part"
+            "standard_part",
+            "pin",
+            "alignment_pin",
+            "dovetail"
           ]
         }
       },
@@ -567,6 +570,42 @@
           },
           "then": {
             "$ref": "#/$defs/standard_part"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "pin"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/pin"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "alignment_pin"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/alignment_pin"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "dovetail"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/dovetail"
           }
         }
       ]
@@ -1203,6 +1242,213 @@
         },
         "reverse": {
           "type": "boolean"
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "pin": {
+      "description": "Pin joints (F-503): pins standing out of a planar face, or the holes they go into. The core sizes a hole from the fit table (AD-04).",
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "on",
+        "at",
+        "end",
+        "diameter",
+        "length",
+        "fit"
+      ],
+      "properties": {
+        "on": {
+          "$ref": "#/$defs/face_ref"
+        },
+        "at": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "at"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "at": {
+                    "$ref": "#/$defs/point"
+                  }
+                }
+              },
+              "minItems": 1
+            },
+            {
+              "type": "object",
+              "required": [
+                "sketch"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "sketch": {
+                  "$ref": "#/$defs/id"
+                }
+              }
+            },
+            {
+              "$ref": "#/$defs/cross_part_ref"
+            }
+          ]
+        },
+        "end": {
+          "enum": [
+            "pin",
+            "hole"
+          ]
+        },
+        "diameter": {
+          "$ref": "#/$defs/quantity"
+        },
+        "length": {
+          "$ref": "#/$defs/quantity"
+        },
+        "fit": {
+          "enum": [
+            "press",
+            "sliding",
+            "loose"
+          ]
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "alignment_pin": {
+      "description": "Alignment pins (F-503): as a pin, with a dowel pin's diameter (ISO 8734) and a chamfer from the rules engine.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "on",
+        "at",
+        "end",
+        "diameter",
+        "length",
+        "fit"
+      ],
+      "properties": {
+        "on": {
+          "$ref": "#/$defs/face_ref"
+        },
+        "at": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "at"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "at": {
+                    "$ref": "#/$defs/point"
+                  }
+                }
+              },
+              "minItems": 1
+            },
+            {
+              "type": "object",
+              "required": [
+                "sketch"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "sketch": {
+                  "$ref": "#/$defs/id"
+                }
+              }
+            },
+            {
+              "$ref": "#/$defs/cross_part_ref"
+            }
+          ]
+        },
+        "end": {
+          "enum": [
+            "pin",
+            "hole"
+          ]
+        },
+        "diameter": {
+          "$ref": "#/$defs/quantity"
+        },
+        "length": {
+          "$ref": "#/$defs/quantity"
+        },
+        "fit": {
+          "enum": [
+            "press",
+            "sliding",
+            "loose"
+          ]
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "dovetail": {
+      "description": "A dovetail (F-503): a tail standing on a planar face, or the slot it slides into, from `from` to `to` in the face's frame. The core sizes a slot from the fit table (AD-04).",
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        }
+      ],
+      "required": [
+        "on",
+        "from",
+        "to",
+        "end",
+        "depth",
+        "fit"
+      ],
+      "properties": {
+        "on": {
+          "$ref": "#/$defs/face_ref"
+        },
+        "from": {
+          "$ref": "#/$defs/point"
+        },
+        "to": {
+          "$ref": "#/$defs/point"
+        },
+        "end": {
+          "enum": [
+            "tail",
+            "slot"
+          ]
+        },
+        "depth": {
+          "$ref": "#/$defs/quantity"
+        },
+        "width": {
+          "$ref": "#/$defs/quantity"
+        },
+        "fit": {
+          "enum": [
+            "press",
+            "sliding",
+            "loose"
+          ]
         }
       },
       "unevaluatedProperties": false

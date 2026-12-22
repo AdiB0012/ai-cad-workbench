@@ -5,11 +5,11 @@
 // Test helpers sit outside #[test] functions, where clippy allows unwrap.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use acw_core::fits::Fits;
+use acw_core::fits::{FitSize, FitUse, Fits};
 use acw_core::rebuild::{Build, part_build, part_request};
 use acw_core::{ChangeSet, Error, Intent, ProjectState};
 use acw_rules::fit::{Calibration, FitTable, default_table};
-use acw_rules::hole::{FitValue, HoleKind};
+use acw_rules::hole::{FitValue, HoleKind, HoleSize};
 use serde_json::{Value, json};
 
 const TARGET: &str = "bambu_lab_p1s_pla";
@@ -95,6 +95,14 @@ fn built(hole: Value, table: &FitTable) -> Build {
     part_build(&state, "plate", &values).unwrap().unwrap()
 }
 
+/// The numbers a hole by kind took from the table.
+fn hole_size(fit: &FitUse) -> &HoleSize {
+    match &fit.size {
+        FitSize::Hole(size) => size,
+        other => panic!("not a hole by kind: {other:?}"),
+    }
+}
+
 fn hole_request(build: &Build) -> &Value {
     &build.request["features"][2]
 }
@@ -130,9 +138,9 @@ fn a_heat_insert_takes_the_inserts_hole_plus_the_hole_shrink() {
     assert_eq!(fit.target, TARGET);
     assert_eq!(fit.fit_source, "default:bambu-lab-p1s/pla");
     assert!(!fit.calibrated);
-    assert_eq!(fit.size.kind, HoleKind::HeatInsert);
-    assert_eq!(fit.size.part, "M3x5.7");
-    assert_eq!(fit.size.uses, [FitValue::HoleShrink]);
+    assert_eq!(hole_size(fit).kind, HoleKind::HeatInsert);
+    assert_eq!(hole_size(fit).part, "M3x5.7");
+    assert_eq!(fit.size.uses(), [FitValue::HoleShrink]);
 }
 
 #[test]
@@ -190,8 +198,8 @@ fn every_kind_sends_its_finished_numbers() {
     assert_eq!(h["depth_mm"], json!(7.0));
     assert_eq!(h["through"], json!(false));
     assert_eq!(h["opening_d_mm"], json!(19.776));
-    assert_eq!(seat.fits[0].size.part, "608");
-    assert_eq!(seat.fits[0].size.uses, [FitValue::HoleShrink]);
+    assert_eq!(hole_size(&seat.fits[0]).part, "608");
+    assert_eq!(seat.fits[0].size.uses(), [FitValue::HoleShrink]);
 }
 
 #[test]

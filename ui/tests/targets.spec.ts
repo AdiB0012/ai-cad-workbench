@@ -45,6 +45,23 @@ test('each part says what it is made for, and the line over the model follows th
   expect(outside).toEqual([]);
 });
 
+test('each part shows its estimated mass for its target, and another material changes it (F-600)', async ({ page }) => {
+  const { errors } = await openProject(page);
+  const mass = (part: string) => panel(page).locator(`[data-mass="${part}"]`);
+  await expect(mass('motor_mount')).toHaveText(/^≈ \d+\.\d g · PLA, 2 walls, 15 % infill$/);
+  await expect(mass('motor_mount')).toHaveAttribute('title', /^Estimated mass of the printed part, for its target\. Volume 9\.47 cm³, centre of mass /);
+  const pla = await mass('spur_gear').textContent();
+  await treeLine(page, 'spur_gear').click();
+  await picker(page).getByLabel('Material').selectOption('ASA');
+  await change(page).click();
+  await expect(mass('spur_gear')).toContainText('ASA');
+  // ASA is lighter than PLA: the same part weighs less.
+  const grams = (text: string | null) => Number(/≈ ([\d.]+) g/.exec(text ?? '')?.[1]);
+  expect(grams(await mass('spur_gear').textContent())).toBeLessThan(grams(pla));
+  await expect(mass('motor_mount')).toContainText('PLA');
+  expect(errors).toEqual([]);
+});
+
 test('a part gets a target of its own, as one undo step, and follows the project again', async ({ page }) => {
   const { errors } = await openProject(page);
   await treeLine(page, 'motor_mount').click();
@@ -268,6 +285,24 @@ test("the assistant's target shows in the preview, and the picker says why it mu
   await page.getByRole('list', { name: 'Conversation' }).getByRole('button', { name: 'Accept' }).click();
   await expect(treeLine(page, 'motor_mount')).toHaveText(PETG);
   await expect(treeLine(page, 'spur_gear')).toHaveText(PLA);
+});
+
+test("the preview weighs each part for the assistant's new material (F-600)", async ({ page }) => {
+  await openProject(page);
+  await page.evaluate(() => {
+    const call = (id: string, tool: string, input: unknown) => ({ id, tool, input, state: 'ok' as const, code: null, detail: null });
+    const plan = { summary: 'ASA project', steps: ['Set the target'], assertions: [] };
+    window.__acwMockCore?.scriptReply({ pieces: ['Plan.'], calls: [call('c1', 'submit_plan', plan)] });
+    window.__acwMockCore?.scriptReply({ pieces: ['Building.'], calls: [call('c2', 'set_target', { material: 'asa' })] });
+    window.__acwMockCore?.scriptReply({ pieces: ['Built.'] });
+  });
+  await page.getByRole('textbox', { name: 'Message to the assistant' }).fill('Make the project from ASA.');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Approve and build' }).click();
+  const preview = page.getByRole('region', { name: 'Preview' });
+  await expect(preview).toContainText('motor_mount: estimated mass');
+  await expect(preview.getByText(/^\d+(\.\d+)? g, PLA$/).first()).toBeVisible();
+  await expect(preview.getByText(/^\d+(\.\d+)? g, ASA$/).first()).toBeVisible();
 });
 
 test('the line and the picker speak German (NF-19)', async ({ page }) => {

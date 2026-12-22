@@ -71,11 +71,32 @@ export interface PartView {
   id: string;
   /** What the part is made for: its own target, or the project's default (F-800). */
   made_for: MadeFor | null;
+  /** The saved model's estimated mass for that target (F-600); `null` until the rebuild is known, and without a target or a body. */
+  weight: Weight | null;
   /** Where the part is in its lifecycle (F-900). */
   lifecycle: Lifecycle;
   /** The part's short names for faces, such as `top`, and the face name each stands for. */
   aliases: Record<string, string>;
   features: FeatureView[];
+  /** The part's print records, newest first (F-903). */
+  prints: PrintView[];
+}
+
+/** A print of a part version that the user recorded (F-903). */
+export interface PrintView {
+  id: number;
+  /** The part version it was printed from, by its first 8 digits, as exported file names show it. */
+  version: string;
+  /** When the user recorded it, in UTC as the core stamped it. */
+  at: string;
+  result: 'ok' | 'failed';
+  note: string | null;
+  /** The target's name in `targets.lock` when it was recorded. */
+  target: string;
+  /** What it was printed with, or `null` when the record's values do not read as a target. */
+  printed_with: TargetView | null;
+  /** The part has changed since: its version now is another one (AD-14). */
+  outdated: boolean;
 }
 
 export interface ParameterView {
@@ -337,6 +358,28 @@ export interface Measured {
   /** The box around the bodies along X, Y and Z, in mm. */
   size_mm: [number, number, number];
   volume_mm3: number;
+  /** The estimated mass for the part's target in that model (F-600); `null` without a target or a body. */
+  weight: Weight | null;
+}
+
+/**
+ * A part's mass properties for its target (F-600): an estimate, with what
+ * it assumed. Standard parts are references and weigh nothing.
+ */
+export interface Weight {
+  /** The volume of the bodies as modeled, solid. */
+  volume_mm3: number;
+  mass_g: number;
+  centre_of_mass_mm: [number, number, number];
+  /** Ixx, Iyy, Izz, Ixy, Ixz, Iyz about the centre of mass. */
+  inertia_g_mm2: [number, number, number, number, number, number];
+  /** The material's name, such as `PETG`. */
+  material: string;
+  /** `default:<id>` for a published density, `edited:<id>` for one the user entered. */
+  material_source: string;
+  wall_count: number;
+  line_width_mm: number;
+  infill_pct: number;
 }
 
 /** A part the change adds, removes or alters. */

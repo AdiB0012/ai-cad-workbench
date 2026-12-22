@@ -28,7 +28,9 @@ use crate::error::ToolError;
 use crate::policy::Context;
 use crate::sketch;
 use crate::tools::AddHoleInput;
+use crate::tools::add_dovetail::AddDovetailInput;
 use crate::tools::add_pattern::AddPatternInput;
+use crate::tools::add_pin::AddPinInput;
 use crate::tools::add_sketch::AddSketchInput;
 use crate::tools::add_standard_part::AddStandardPartInput;
 use crate::tools::create_part::{CreatePartInput, PartMeasure};
@@ -65,8 +67,8 @@ pub fn feature<I: Serialize>(
 }
 
 /// `FIT_UNCALIBRATED` for a pattern or a mirror whose copies include a
-/// hole by kind sized from a default fit table (F-501): the copies are
-/// drilled with the same numbers.
+/// hole by kind, a pin's hole or a dovetail's slot sized from a default fit
+/// table (F-501): the copies are cut with the same numbers.
 fn copies_on_default_fits<I: Serialize>(
     model: &ProjectState,
     added: &Added,
@@ -83,8 +85,8 @@ fn copies_on_default_fits<I: Serialize>(
 }
 
 /// `FIT_UNCALIBRATED` at feature `at` of `part` when, after `change`, one
-/// of the holes by kind `holes` takes its numbers from a default fit table
-/// (F-501). None when every one is calibrated, or the part's request
+/// of the features `holes` takes its numbers from a default fit table
+/// (F-501): a hole by kind, a pin's hole or a dovetail's slot. None when every one is calibrated, or the part's request
 /// cannot be made: the gate then says why.
 pub(crate) fn fit_warning(
     model: &ProjectState,
@@ -104,15 +106,15 @@ pub(crate) fn fit_warning(
     Some(uncalibrated(part, at, &fit.target))
 }
 
-/// The warning that a hole's numbers come from target `target`'s default
-/// fit table, not one measured on the user's printer (F-501).
+/// The warning that the numbers of `feature` come from target `target`'s
+/// default fit table, not one measured on the user's printer (F-501).
 fn uncalibrated(part: &str, feature: &str, target: &str) -> Warning {
     Warning::new("FIT_UNCALIBRATED")
         .in_part(part)
         .at_feature(feature)
         .saying(format!(
-            "the hole's numbers come from target {target:?}, whose fit table is a default, \
-             not measured on the user's printer (F-501)"
+            "the numbers of {feature:?} come from target {target:?}, whose fit table is a \
+             default, not measured on the user's printer (F-501)"
         ))
 }
 
@@ -174,22 +176,94 @@ pub fn hole(
         }
     }
     measure.insert("holes".into(), json!(point_ids(&request, &hole)));
-    let fit = fits.iter().find(|f| f.feature == input.id.as_str());
-    match fit {
+    // A plain hole's diameter is the call's own.
+    fit_measure(&mut outcome, &fits, input.id.as_str());
+    Ok(outcome)
+}
+
+/// `fit_source` for feature `id`: the fit table's, with `FIT_UNCALIBRATED`
+/// when the table is a default (F-501), or `input` when its numbers are
+/// the call's own, as a plain hole's, a pin's or a tail's are.
+fn fit_measure(outcome: &mut Outcome, fits: &[FitUse], id: &str) {
+    match fits.iter().find(|f| f.feature == id) {
         Some(fit) => {
-            measure.insert("fit_source".into(), json!(fit.fit_source));
+            outcome
+                .measure
+                .insert("fit_source".into(), json!(fit.fit_source));
             if !fit.calibrated {
                 let part = outcome.affected.first().cloned().unwrap_or_default();
-                outcome
-                    .warnings
-                    .push(uncalibrated(&part, input.id.as_str(), &fit.target));
+                outcome.warnings.push(uncalibrated(&part, id, &fit.target));
             }
         }
-        // A plain hole's diameter is the call's own.
         None => {
-            measure.insert("fit_source".into(), json!(PLAIN_FIT_SOURCE));
+            outcome
+                .measure
+                .insert("fit_source".into(), json!(PLAIN_FIT_SOURCE));
         }
     }
+}
+
+/// `add_pin@1` and `add_alignment_pin@1`, which add a feature of type
+/// `kind` (F-503). The rules engine sizes a hole from the part's fit table,
+/// and an alignment pin's chamfer, as the rebuild request does (AD-04,
+/// AD-13). The measurements give those numbers beside the rebuild's: the
+/// diameter and length built, the chamfer, where the numbers came from,
+/// and the ids of the points. A hole sized from a default table carries
+/// `FIT_UNCALIBRATED` (F-501).
+pub fn pin(
+    kind: &str,
+    input: &AddPinInput,
+    ctx: &Context,
+    model: &ProjectState,
+) -> Result<Outcome, ToolError> {
+    let added = added(kind, input, ctx, model)?;
+    let built = built(model, &added);
+    let mut outcome = rebuilt(added, false);
+    // Without a request, the gate refuses the change and says why.
+    let Some((request, fits)) = built else {
+        return Ok(outcome);
+    };
+    let Some(Value::Object(pin)) = feature_in(&request, input.id.as_str()) else {
+        return Ok(outcome);
+    };
+    let measure = &mut outcome.measure;
+    for (key, name) in [
+        ("diameter_mm", "d_mm"),
+        ("length_mm", "length_mm"),
+        ("chamfer_mm", "chamfer_mm"),
+    ] {
+        if let Some(value) = pin.get(key) {
+            measure.insert(name.into(), value.clone());
+        }
+    }
+    measure.insert("pins".into(), json!(point_ids(&request, &pin)));
+    fit_measure(&mut outcome, &fits, input.id.as_str());
+    Ok(outcome)
+}
+
+/// `add_dovetail@1` (F-503): as [`pin`], with a dovetail's numbers: the
+/// widths at the face and at the far side, the depth, and how far a slot
+/// runs past the tail's ends.
+pub fn dovetail(
+    input: &AddDovetailInput,
+    ctx: &Context,
+    model: &ProjectState,
+) -> Result<Outcome, ToolError> {
+    let added = added("dovetail", input, ctx, model)?;
+    let built = built(model, &added);
+    let mut outcome = rebuilt(added, false);
+    let Some((request, fits)) = built else {
+        return Ok(outcome);
+    };
+    let Some(Value::Object(dovetail)) = feature_in(&request, input.id.as_str()) else {
+        return Ok(outcome);
+    };
+    for key in ["neck_mm", "wide_mm", "depth_mm", "extend_mm"] {
+        if let Some(value) = dovetail.get(key) {
+            outcome.measure.insert(key.into(), value.clone());
+        }
+    }
+    fit_measure(&mut outcome, &fits, input.id.as_str());
     Ok(outcome)
 }
 
@@ -239,7 +313,8 @@ pub fn standard_part(
     Ok(outcome)
 }
 
-/// The `fit_source` of a plain hole, whose diameter the call gives.
+/// The `fit_source` of numbers the call gives: a plain hole's diameter, a
+/// pin's or a tail's.
 const PLAIN_FIT_SOURCE: &str = "input";
 
 /// The ids of the points a resolved hole is drilled at: its own, or its

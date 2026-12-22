@@ -3,6 +3,7 @@
 // committed one. The mock keeps no part fields and has no tool that sets
 // an alias or moves a feature, so its preview has no such rows;
 // src/lib/preview.test.ts covers their wording.
+import { mockWeight } from './mock-mass';
 import type { MockBox } from './mock-mesh';
 import { evaluated, volume } from './mock-model';
 import { mockTargetChanges } from './mock-targets';
@@ -11,6 +12,7 @@ import type {
   FieldChange,
   InputValue,
   MadeFor,
+  MaterialsView,
   Measured,
   ParameterChange,
   ParameterView,
@@ -39,6 +41,7 @@ export function mockPreview(
   ghost: PartMesh[],
   boxes: Map<string, MockBox>,
   stagedBoxes: Map<string, MockBox>,
+  materials: MaterialsView,
 ): PreviewView {
   const handles = (mesh: PartMesh | undefined) => JSON.stringify(mesh?.bodies.map((b) => b.handle) ?? null);
   const meshes = ghost.filter(
@@ -51,14 +54,18 @@ export function mockPreview(
     const was = committed.parts.find((p) => p.id === part.id);
     const now = staged.parts.find((p) => p.id === part.id);
     const features = now ? featureChanges(was, now) : [];
-    if (!rebuilt.has(part.id) && features.length === 0 && was && now) continue;
+    const before = was ? measured(boxes.get(part.id), was, committed.parameters, materials) : null;
+    const after = now ? measured(stagedBoxes.get(part.id), now, staged.parameters, materials) : null;
+    // A new target, such as another material, changes the mass alone (F-600).
+    const reweighed = JSON.stringify(before?.weight ?? null) !== JSON.stringify(after?.weight ?? null);
+    if (!rebuilt.has(part.id) && features.length === 0 && !reweighed && was && now) continue;
     parts.push({
       part: part.id,
       change: !was ? 'added' : !now ? 'removed' : 'changed',
       fields: [],
       features,
-      before: was ? measured(boxes.get(part.id), was, committed.parameters) : null,
-      after: now ? measured(stagedBoxes.get(part.id), now, staged.parameters) : null,
+      before,
+      after,
     });
   }
   return {
@@ -69,11 +76,14 @@ export function mockPreview(
   };
 }
 
-function measured(box: MockBox | undefined, part: PartView, parameters: ParameterView[]): Measured | null {
+function measured(box: MockBox | undefined, part: PartView, parameters: ParameterView[], materials: MaterialsView): Measured | null {
   if (!box) return null;
+  const solid = volume(part, parameters);
   return {
     size_mm: [box.max[0] - box.min[0], box.max[1] - box.min[1], box.max[2] - box.min[2]],
-    volume_mm3: volume(part, parameters),
+    volume_mm3: solid,
+    // Each side weighs for the target of its own model (F-600).
+    weight: mockWeight(part, solid, box, materials),
   };
 }
 

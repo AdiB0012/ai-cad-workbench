@@ -202,6 +202,80 @@ fn a_hand_edit_of_a_feature_is_measured_on_the_worker_s_rebuild() {
     assert_eq!(graph["features"][3]["distance"], "3 mm");
 }
 
+/// A golden project made for PETG on a P1S, as `set_target` pins it.
+fn made_for_petg(name: &str, scratch: &Path) -> (CommandPath, f64) {
+    let catalog = acw_print::Catalog::builtin().unwrap();
+    let mut selection = catalog.default_selection("bambu-lab-p1s").unwrap();
+    selection.material = "petg".into();
+    let target = catalog.resolve(&selection).unwrap();
+    let density = target.material.density.g_per_cm3;
+    let change = acw_core::ChangeSet::default()
+        .set_target(&target.name(), serde_json::to_value(&target).unwrap())
+        .set_default_target(Some(&target.name()));
+    (common::open_with(name, scratch, &change), density)
+}
+
+fn weigh(path: &mut CommandPath, input: Value) -> Envelope {
+    let envelope = path.read(
+        Request {
+            tool: "mass_properties",
+            input: &input,
+            confirmation: None,
+            at: "2026-12-22T10:00:00Z",
+        },
+        &mut MemoryLog::default(),
+    );
+    assert!(envelope.ok, "{envelope:?}");
+    envelope
+}
+
+/// ACW-51, "Done when": `mass_properties` weighs a part on the worker's
+/// rebuild, with the material's density and the infill, and standard parts
+/// weigh nothing (F-600, F-401).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_part_is_weighed_on_the_worker_s_rebuild() {
+    let scratch = tempfile::tempdir().unwrap();
+    let (mut path, density) = made_for_petg("split", scratch.path());
+    let number = |e: &Envelope, key: &str| e.measure[key].as_f64().unwrap();
+    // The golden plate with its slot and chamfer: 14161 mm³, 60 × 40 × 6 mm.
+    let solid = weigh(&mut path, json!({ "part": "grooved", "infill_pct": 100 }));
+    let volume = number(&solid, "volume_mm3");
+    assert!((volume - 14_161.0).abs() <= 14_161.0 * 1e-4, "{volume}");
+    assert!((number(&solid, "mass_g") - density * volume * 1e-3).abs() < 1e-9);
+    let centre = &solid.measure["centre_of_mass_mm"];
+    // The slot and the chamfer take a little from the front and the top.
+    for (axis, middle) in [(0, 30.0), (1, 20.0), (2, 3.0)] {
+        let got = centre[axis].as_f64().unwrap();
+        assert!((got - middle).abs() < 1.0, "{centre}");
+    }
+    // The plate's inertia about its own centre: close to a solid box's.
+    let izz = solid.measure["inertia_g_mm2"][2].as_f64().unwrap();
+    let mass = number(&solid, "mass_g");
+    let box_izz = mass * (60.0_f64.powi(2) + 40.0_f64.powi(2)) / 12.0;
+    assert!(
+        (izz - box_izz).abs() < box_izz * 0.02,
+        "{izz} against {box_izz}"
+    );
+    // With the profile's walls and infill it weighs less, and says what it
+    // assumed.
+    let printed = weigh(&mut path, json!({ "part": "grooved" }));
+    assert!(number(&printed, "mass_g") < mass);
+    assert_eq!(printed.measure["wall_count"], 2);
+    assert_eq!(printed.measure["infill_pct"], 15.0);
+    assert_eq!(printed.measure["material_source"], "default:petg");
+
+    // Screws, nuts, inserts and a bearing stand in the axle plate as
+    // references: the volume is the plate's alone.
+    let (mut path, _) = made_for_petg("standard-parts", scratch.path());
+    let plate = weigh(
+        &mut path,
+        json!({ "part": "axle_plate", "infill_pct": 100 }),
+    );
+    let volume = number(&plate, "volume_mm3");
+    assert!((volume - 39_319.575).abs() <= 39_319.575 * 1e-4, "{volume}");
+}
+
 /// ACW-52, "Done when": exports land in the project's `exports/`, through
 /// the same path as the window's command and the agent's call (F-702).
 #[test]
@@ -285,15 +359,11 @@ fn the_menu_and_the_ai_make_the_same_fillet_and_chamfer() {
     }
 }
 
-#[test]
-#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
-fn the_menu_and_the_ai_make_the_same_insert_hole() {
-    // AC-23 for add_hole (ACW-56): an M3 heat insert at a typed position on
-    // the plate's top, with the input the menu's form sends. The plate is
-    // made for PLA on a P1S, whose fit table gives the numbers, and is made
-    // 8 mm thick, so the 6.7 mm deep insert hole has a floor.
-    let scratch = tempfile::tempdir().unwrap();
-    let mut path = open("bracket", scratch.path());
+/// The golden bracket made for PLA on a P1S, whose default fit table gives
+/// the numbers (sliding 0.2 mm), with its plate 8 mm thick, so holes and
+/// slots a few millimetres deep have a floor.
+fn bracket_for_pla(scratch: &Path) -> CommandPath {
+    let mut path = open("bracket", scratch);
     let target = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
     let confirmation = path
         .registry()
@@ -318,6 +388,138 @@ fn the_menu_and_the_ai_make_the_same_insert_hole() {
     assert!(targeted.ok, "{targeted:?}");
     let (thicker, _) = set(&mut path, "plate_t", "8 mm");
     assert!(thicker.ok, "{thicker:?}");
+    path
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_menu_and_the_ai_make_the_same_pin_hole() {
+    // AC-23 for add_pin (ACW-56, F-503): the hole for a 3 mm pin, 5 mm long,
+    // with a sliding fit, as the menu's form sends it. The fit table makes
+    // it 0.2 mm wider on each side and 0.2 mm deeper.
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = bracket_for_pla(scratch.path());
+    let input = |id: &str, why: &str| {
+        json!({ "part": "base_plate", "id": id, "intent": why,
+                "on": { "face": "plate.end" }, "end": "hole", "fit": "sliding",
+                "diameter_mm": 3, "length_mm": 5,
+                "at": [{ "id": "p1", "at_mm": [20, 14] }] })
+    };
+    let measure = same_by_hand_and_by_ai(&mut path, "add_pin", &input, "[p1].wall");
+    assert_eq!(measure["d_mm"], json!(3.4));
+    assert_eq!(measure["length_mm"], json!(5.2));
+    assert_eq!(measure["fit_source"], json!("default:bambu-lab-p1s/pla"));
+    let cylinder = PI / 4.0 * 3.4_f64.powi(2) * 5.2;
+    let change = -measure["volume_change_mm3"].as_f64().unwrap();
+    assert!(
+        (change - cylinder).abs() < cylinder * 1e-4,
+        "{change} vs {cylinder}"
+    );
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn an_alignment_pin_and_a_dovetail_slot_are_built_as_their_rules_size_them() {
+    // F-503: an ISO 8734 pin of 4 mm with its 0.63 mm chamfer stands on the
+    // plate's top, and a dovetail slot for a tail 2 mm deep runs 20 mm along
+    // it, clear of the pocket, the slot and the boss.
+    use acw_tools::{Context, Phase};
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = bracket_for_pla(scratch.path());
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    let at = "2026-12-22T10:00:00Z";
+    path.begin(&agent, path.transactions().revision(), at, &mut log)
+        .unwrap();
+    let mut call = |tool: &str, input: Value| {
+        let envelope = path.call(
+            &agent,
+            Request {
+                tool,
+                input: &input,
+                confirmation: None,
+                at,
+            },
+            &mut log,
+        );
+        assert!(envelope.ok, "{tool}: {envelope:?}");
+        envelope.measure
+    };
+    let measured =
+        |measure: &serde_json::Map<String, Value>, what: &str| measure[what].as_f64().unwrap();
+
+    let pin = call(
+        "add_alignment_pin",
+        json!({ "part": "base_plate", "id": "locator", "intent": "Locates the cover",
+            "on": { "face": "plate.end" }, "end": "pin", "fit": "sliding",
+            "diameter_mm": 4, "length_mm": 5, "at": [{ "id": "p1", "at_mm": [-25, 15] }] }),
+    );
+    assert_eq!(pin["chamfer_mm"], json!(0.63));
+    assert_eq!(pin["fit_source"], json!("input"));
+    // A cylinder up to the chamfer, then a 45 degree cone cut short.
+    let (r, c) = (2.0_f64, 0.63_f64);
+    let tip = r - c;
+    let solid = PI * r * r * (5.0 - c) + PI * c / 3.0 * (r * r + r * tip + tip * tip);
+    let added = measured(&pin, "volume_change_mm3");
+    assert!((added - solid).abs() < solid * 1e-4, "{added} vs {solid}");
+    let radius = call(
+        "measure",
+        json!({ "part": "base_plate", "what": "radius", "refs": [{ "face": "locator[p1].outer" }] }),
+    );
+    assert!(
+        (measured(&radius, "radius_mm") - r).abs() < 1e-6,
+        "{radius:?}"
+    );
+    // The pin stands 5 mm on the 8 mm plate. The plate's top has a hole
+    // under the pin, so the height is taken from the plate's bottom.
+    let high = call(
+        "measure",
+        json!({ "part": "base_plate", "what": "distance",
+            "refs": [{ "face": "locator[p1].top" }, { "face": "plate.start" }] }),
+    );
+    assert!(
+        (measured(&high, "distance_mm") - 13.0).abs() < 1e-6,
+        "{high:?}"
+    );
+
+    let slot = call(
+        "add_dovetail",
+        json!({ "part": "base_plate", "id": "rail", "intent": "Takes the cover's tail",
+            "on": { "face": "plate.end" }, "end": "slot", "fit": "sliding",
+            "from_mm": [0, -14], "to_mm": [20, -14], "depth_mm": 2 }),
+    );
+    // The neck grows by 2 c / sin 60 and the depth by c; the flanks lean at
+    // 60 degrees; the slot runs c past each end.
+    assert_eq!(slot["neck_mm"], json!(8.462));
+    assert_eq!(slot["depth_mm"], json!(2.2));
+    assert_eq!(slot["wide_mm"], json!(11.002));
+    assert_eq!(slot["extend_mm"], json!(0.2));
+    assert_eq!(slot["fit_source"], json!("default:bambu-lab-p1s/pla"));
+    let prism = (8.462 + 11.002) / 2.0 * 2.2 * (20.0 + 2.0 * 0.2);
+    let removed = -measured(&slot, "volume_change_mm3");
+    assert!(
+        (removed - prism).abs() < prism * 1e-4,
+        "{removed} vs {prism}"
+    );
+    let deep = call(
+        "measure",
+        json!({ "part": "base_plate", "what": "distance",
+            "refs": [{ "face": "rail.floor" }, { "face": "plate.end" }] }),
+    );
+    assert!(
+        (measured(&deep, "distance_mm") - 2.2).abs() < 1e-6,
+        "{deep:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_menu_and_the_ai_make_the_same_insert_hole() {
+    // AC-23 for add_hole (ACW-56): an M3 heat insert at a typed position on
+    // the plate's top, with the input the menu's form sends. The 6.7 mm deep
+    // insert hole has a floor in the 8 mm plate.
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = bracket_for_pla(scratch.path());
     let input = |id: &str, why: &str| {
         json!({ "part": "base_plate", "id": id, "intent": why,
                 "on": { "face": "plate.end" }, "kind": "heat_insert", "size": "M3",

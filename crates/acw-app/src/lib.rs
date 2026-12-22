@@ -23,6 +23,7 @@ pub mod models;
 pub mod navigation;
 pub mod preview;
 pub mod printers;
+pub mod prints;
 pub mod privacy;
 pub mod report;
 pub mod selection;

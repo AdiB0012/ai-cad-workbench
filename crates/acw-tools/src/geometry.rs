@@ -45,6 +45,7 @@ use crate::tools::check_printability::Orientation;
 use crate::tools::export::{ExportInput, Exported, Format, VERSION_DIGITS};
 use crate::tools::export_slicer_3mf::{self, ExportSlicer3mfInput, ExportedForSlicer};
 use crate::tools::find_faces::{FindFacesInput, FoundFace, FoundFaces, Normal};
+use crate::tools::mass_properties::{MassMeasure, MassPropertiesInput};
 use crate::tools::measure::MeasureInput;
 
 mod checks;
@@ -408,6 +409,63 @@ impl Gate {
         Ok(outcome)
     }
 
+    /// `mass_properties@1` on `input`'s part of `state` (F-600): the
+    /// kernel's measurements of the part's bodies, kept from its rebuild or
+    /// made now, weighed for the target the part is made for
+    /// ([`crate::mass`]). A part without a target, or whose target cannot
+    /// be used, has no material, so its mass is not known: the error says
+    /// so and how to set one. Its error list has no kernel failure, so a
+    /// part that does not rebuild is reported as invalid input.
+    pub fn mass_properties(
+        &mut self,
+        state: &ProjectState,
+        input: &MassPropertiesInput,
+    ) -> Result<Envelope, ToolError> {
+        let part = input.part.as_str();
+        if state.part(part).is_none() {
+            return Err(ToolError::invalid(
+                "part",
+                format!("there is no part {part:?}"),
+            ));
+        }
+        let unknown = |message: String| ToolError::invalid("part", message).in_part(part);
+        let target = match crate::target::made_for(state, part) {
+            None => {
+                return Err(unknown(format!(
+                    "{part} is made for no target, so its material is not known: set one with set_target"
+                )));
+            }
+            Some((name, Err(err))) => {
+                return Err(unknown(format!(
+                    "{part} is made for {name}, which cannot be used, so its material is not known: {err}"
+                )));
+            }
+            Some((_, Ok(target))) => target,
+        };
+        let result = match self.rebuilt(state, part) {
+            Ok(Some(result)) => result,
+            Ok(None) => {
+                return Err(ToolError::invalid(
+                    "part",
+                    format!("there is no part {part:?}"),
+                ));
+            }
+            Err(err) => return Err(weigh_error(part, err)),
+        };
+        let weight =
+            crate::mass::weigh(&result, &target, input.infill_pct.map(|p| p.0)).map_err(|why| {
+                match why {
+                    crate::mass::Unweighed::NoBody => unknown(format!("{part} {why}")),
+                    crate::mass::Unweighed::Refused(why) => {
+                        unknown(format!("{part} cannot be weighed: {why}"))
+                    }
+                }
+            })?;
+        let mut outcome = Envelope::measured(&MassMeasure::from(weight));
+        outcome.affected = vec![part.to_string()];
+        Ok(outcome)
+    }
+
     /// `export@1` on the worker, on `input`'s part of `state` (F-702). The
     /// version in the file's name is the part's own in `state` (AD-14), so
     /// an export from a turn's workspace is named after what the turn
@@ -446,6 +504,47 @@ impl Gate {
         let mut outcome = Envelope::measured(&exported);
         outcome.affected = vec![part.to_string()];
         Ok(outcome)
+    }
+
+    /// Whether `part` of `state` rebuilds with a body, before `record_print`
+    /// records a print of it (F-903, Appendix A, 2.16). The part as the
+    /// kernel cannot make it, or with no body, such as a new part or one of
+    /// standard parts only, is not what was printed. The gate's kept result
+    /// answers where it has one, as for the viewport's rebuilds. A missing
+    /// part, and one whose features do not resolve, the core's executor
+    /// names.
+    pub fn printable(&mut self, state: &ProjectState, part: &str) -> Result<(), ToolError> {
+        let request = match Self::request(state, part, &state.params().evaluate()) {
+            Request::Made(request) => request,
+            Request::Absent | Request::Refused(_) => return Ok(()),
+        };
+        let rebuilt = self.rebuild(&request).map_err(|err| {
+            let mut refused = ToolError::invalid(
+                "part",
+                format!(
+                    "the part does not rebuild, so it is not what was printed: {}",
+                    err.message
+                ),
+            )
+            .in_part(part);
+            if let Some(feature) = &err.feature {
+                refused = refused.at_feature(feature);
+            }
+            refused
+        })?;
+        let has_body = rebuilt
+            .get("bodies")
+            .and_then(Value::as_object)
+            .is_some_and(|bodies| !bodies.is_empty());
+        if has_body {
+            Ok(())
+        } else {
+            Err(ToolError::invalid(
+                "part",
+                "the part has no body yet, so nothing of it was printed",
+            )
+            .in_part(part))
+        }
     }
 
     /// `export_slicer_3mf@1` on the worker, on `input`'s part of `state`
@@ -1172,6 +1271,30 @@ fn export_error(part: &str, err: ToolError) -> ToolError {
         }
         _ => {}
     }
+    out
+}
+
+/// A failure of the part's rebuild as `mass_properties@1` reports it, in
+/// the codes its error list has: a part that does not rebuild is
+/// `INVALID_INPUT`, at its feature. The worker's own failures, a crash or a
+/// time limit, stay as they are.
+fn weigh_error(part: &str, err: ToolError) -> ToolError {
+    match err.code {
+        ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded => return err,
+        ErrorCode::InvalidInput if err.feature.is_none() => return err.in_part(part),
+        _ => {}
+    }
+    let message = match &err.feature {
+        Some(_) => format!(
+            "{part} does not rebuild, so it cannot be weighed: {}",
+            err.message
+        ),
+        None => format!("the kernel could not rebuild {part}: {}", err.message),
+    };
+    let mut out = ToolError::new(ErrorCode::InvalidInput, message);
+    out.part = Some(part.to_string());
+    out.feature = err.feature.clone();
+    out.reference = err.reference.clone();
     out
 }
 

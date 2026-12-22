@@ -1,20 +1,19 @@
 // The mocked core's part lifecycle (F-900): the rules of
 // crates/acw-core/src/lifecycle.rs, on a stand-in for the part's version.
 // The check results come from the mock's checks slice, which holds those of
-// the model as it is. The prints and the slicer 3MFs are kept by version, as
-// the project's records and file names keep them.
-import type { CheckName, InputValue, Lifecycle, ParameterView, PartChecks, PartMesh, PartView } from './types';
+// the model as it is. The prints are the part's own records (F-903), and the
+// slicer 3MFs are kept by version, as their file names keep them.
+import { mockHandle } from './mock-mesh';
+import type { CheckName, InputValue, Lifecycle, MadeFor, ParameterView, PartChecks, PartMesh, PartView, PrintView } from './types';
 
-/** What the mocked core knows of a project's prints and slicer files, by part and version. */
+/** What the mocked core knows of a project's slicer files, by part and version. */
 export interface MockLifecycleFacts {
-  /** The versions of each part that have a print recorded (F-903). */
-  prints: Map<string, Set<string>>;
   /** The versions of each part that a slicer 3MF holds (F-509). */
   prepared: Map<string, Set<string>>;
 }
 
 export function noLifecycleFacts(): MockLifecycleFacts {
-  return { prints: new Map(), prepared: new Map() };
+  return { prepared: new Map() };
 }
 
 /** What every part starts with until the mocked core derives its own. */
@@ -44,17 +43,37 @@ export function mockVersion(part: PartView, parameters: ParameterView[]): string
   return JSON.stringify([part.id, features]);
 }
 
+/** The part's version by its first 8 digits, as a print record and a file name carry it. */
+export function mockPartVersion(part: PartView, parameters: ParameterView[]): string {
+  return mockHandle(mockVersion(part, parameters)).slice(0, 8);
+}
+
 function add(by: Map<string, Set<string>>, part: string, version: string): void {
   by.set(part, new Set([...(by.get(part) ?? []), version]));
 }
 
-/** The facts a mock project starts with: `printed` parts have a print of the version they open with. */
-export function openingFacts(parts: PartView[], parameters: ParameterView[], printed: string[] = []): MockLifecycleFacts {
-  const facts = noLifecycleFacts();
-  for (const part of parts) {
-    if (printed.includes(part.id)) add(facts.prints, part.id, mockVersion(part, parameters));
-  }
-  return facts;
+/** A print of `part` as it is now, recorded `at`, as `record_print` keeps it. */
+export function mockPrint(part: PartView, made: MadeFor, parameters: ParameterView[], id: number, at: string): PrintView {
+  return {
+    id,
+    version: mockPartVersion(part, parameters),
+    at,
+    result: 'ok',
+    note: null,
+    target: made.name,
+    printed_with: structuredClone(made.target),
+    outdated: false,
+  };
+}
+
+/** The parts a mock project opens with: `printed` parts have a print of the version they open with. */
+export function openingPrints(parts: PartView[], parameters: ParameterView[], printed: string[] = [], at = ''): PartView[] {
+  let id = 0;
+  return parts.map((part) => {
+    if (!printed.includes(part.id) || !part.made_for) return part;
+    id += 1;
+    return { ...part, prints: [mockPrint(part, part.made_for, parameters, id, at)] };
+  });
 }
 
 /** Note that a slicer 3MF now holds the part's version, as `export_slicer_3mf` writes it. */
@@ -71,8 +90,10 @@ export function mockLifecycle(
   facts: MockLifecycleFacts,
 ): Lifecycle {
   const version = mockVersion(part, parameters);
-  const prints = facts.prints.get(part.id) ?? new Set<string>();
-  const printed = prints.has(version);
+  // F-903: only a print that came out counts, and only of this version.
+  const short = mockPartVersion(part, parameters);
+  const came = part.prints.filter((p) => p.result === 'ok');
+  const printed = came.some((p) => p.version === short);
   const results = checks?.results ?? [];
   const warnings = results.filter((r) => r.status !== 'pass').length;
   // A check the target cannot measure does not hold the part.
@@ -91,5 +112,5 @@ export function mockLifecycle(
         : prepared
           ? 'print_ready'
           : 'checked';
-  return { status, warnings, failed, outdated: !printed && prints.size > 0 };
+  return { status, warnings, failed, outdated: !printed && came.length > 0 };
 }
