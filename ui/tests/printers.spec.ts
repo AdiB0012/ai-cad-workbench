@@ -55,7 +55,9 @@ test('a printer is imported from a slicer and starts with default fit tables', a
 
   await settings(page).getByLabel('Printer', { exact: true }).selectOption({ label: 'Workshop Ender' });
   await expect(fits(page)).toContainText('Default, not calibrated');
-  await expect(fits(page)).toContainText('It builds with the defaults of the Bambu Lab P1S until you calibrate it.');
+  await expect(fits(page)).toContainText(
+    'With PLA, this printer uses the default fit table of the Bambu Lab P1S until you calibrate it.',
+  );
   await expect(fits(page).getByRole('row', { name: 'Sliding' })).toContainText('0.20 mm per side');
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
@@ -137,6 +139,19 @@ test('a new project starts with the picked printer, and an open one can be made 
   expect(errors).toEqual([]);
 });
 
+test('a removal under way cannot be cancelled', async ({ page }) => {
+  await open(page);
+  await openImport(page);
+  await preset(page, 'Workshop Ender').getByRole('button', { name: 'Import' }).click();
+  await importer(page).getByRole('button', { name: 'Close' }).click();
+  await page.evaluate(() => window.__acwMockCore?.slow('printers_remove', 400));
+  const mine = row(page, 'Workshop Ender');
+  await mine.getByRole('button', { name: 'Remove…' }).click();
+  await mine.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(mine.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await expect(mine).toHaveCount(0);
+});
+
 test('without a slicer the import says so and can look again', async ({ page }) => {
   const { errors } = await open(page);
   await page.evaluate(() => window.__acwMockCore?.installSlicers([]));
@@ -158,8 +173,13 @@ test('a preset that is gone by the time of the import says why', async ({ page }
   await openImport(page);
   await page.evaluate(() => window.__acwMockCore?.installSlicers([]));
   await preset(page, 'Workshop Ender').getByRole('button', { name: 'Import' }).click();
-  await expect(settings(page).getByRole('alert')).toContainText('The slicer is no longer on this computer. Look again.');
+  // It says so where the click was, and until the next look.
+  await expect(preset(page, 'Workshop Ender').getByRole('alert')).toContainText(
+    'The slicer is no longer on this computer. Look again.',
+  );
   await expect(list(page).getByRole('listitem')).toHaveCount(2);
+  await importer(page).getByRole('button', { name: 'Look again' }).click();
+  await expect(settings(page).getByRole('alert')).toHaveCount(0);
 });
 
 test('a printer that cannot be read shows why and can only be removed', async ({ page }) => {

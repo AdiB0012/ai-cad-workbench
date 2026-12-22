@@ -263,7 +263,7 @@
       {/if}
       {#if !table.calibrated}
         {#if table.default_of}
-          <p class="note">{t('calibration.defaultOf', { printer: table.default_of })}</p>
+          <p class="note">{t('calibration.defaultOf', { printer: table.default_of, material: materialName })}</p>
         {/if}
         <p class="note">{t('calibration.defaultNote')}</p>
         <h5>{t('calibration.sources')}</h5>

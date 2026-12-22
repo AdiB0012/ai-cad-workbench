@@ -391,7 +391,7 @@
   "printers.refusal.missingParent": "Nicht importierbar: Er baut auf der Voreinstellung {parent} auf, die fehlt.",
   "printers.refusal.unreadable": "Nicht importierbar: {detail}",
   "calibration.title": "Passungstabellen",
-  "calibration.defaultOf": "Dieser Drucker hat noch keine eigene Passungstabelle. Bis Sie ihn kalibrieren, gelten die Standardwerte des {printer}.",
+  "calibration.defaultOf": "Bis Sie diesen Drucker mit {material} kalibrieren, gilt für ihn die Standardtabelle des {printer}.",
   "calibration.printer": "Drucker",
   "calibration.material": "Material",
   "calibration.table": "Passungstabelle",

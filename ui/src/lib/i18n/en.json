@@ -391,7 +391,7 @@
   "printers.refusal.missingParent": "Cannot be imported: it builds on the preset {parent}, which is not there.",
   "printers.refusal.unreadable": "Cannot be imported: {detail}",
   "calibration.title": "Fit tables",
-  "calibration.defaultOf": "This printer has no fit table of its own yet. It builds with the defaults of the {printer} until you calibrate it.",
+  "calibration.defaultOf": "With {material}, this printer uses the default fit table of the {printer} until you calibrate it.",
   "calibration.printer": "Printer",
   "calibration.material": "Material",
   "calibration.table": "Fit table",

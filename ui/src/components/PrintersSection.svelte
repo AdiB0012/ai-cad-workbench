@@ -25,8 +25,11 @@
   let slicers = $state<SlicerView[]>([]);
   let scanFailure = $state<Failure | null>(null);
   let busy = $state(false);
-  /** Why the core refused the last command, until the next one works. */
-  let refused = $state<Failure | null>(null);
+  /**
+   * Why the core refused the last command, and the row it was for, where
+   * it shows. It goes with the next command or look.
+   */
+  let refused = $state<{ row: string; failure: Failure } | null>(null);
   /** The printer whose removal waits for the user's OK. */
   let asking = $state<string | null>(null);
 
@@ -88,6 +91,7 @@
   let asked = 0;
   async function look(): Promise<void> {
     const ask = ++asked;
+    refused = null;
     importing = true;
     looking = true;
     const found = await core.scanSlicers();
@@ -99,17 +103,24 @@
 
   function close(): void {
     asked += 1;
+    refused = null;
     importing = false;
     looking = false;
     slicers = [];
     scanFailure = null;
   }
 
-  /** Runs a command, and keeps why it was refused. */
-  async function run(command: () => Promise<unknown>): Promise<void> {
+  /** The row of a printer, and of a preset in the import. */
+  const printerRow = (id: string) => `printer ${id}`;
+  const presetRow = (slicer: Slicer, preset: string) => `${slicer} ${preset}`;
+
+  /** Runs a command for a row, and keeps why it was refused. */
+  async function run(row: string, command: () => Promise<unknown>): Promise<void> {
     busy = true;
+    refused = null;
     try {
-      refused = (await command()) ? null : core.failure;
+      const done = await command();
+      if (!done && core.failure) refused = { row, failure: core.failure };
     } finally {
       busy = false;
     }
@@ -145,14 +156,15 @@
         run: () => {
           const id = asking;
           if (id === null) return;
-          void run(() => core.removePrinter(id)).then(() => (asking = null));
+          void run(printerRow(id), () => core.removePrinter(id)).then(() => (asking = null));
         },
       }),
       actions.register({
         id: 'printers.cancel',
         label: () => 'printers.cancel',
         palette: false,
-        enabled: () => asking !== null,
+        // A removal under way cannot be taken back.
+        enabled: () => asking !== null && !busy,
         run: () => (asking = null),
       }),
     ];
@@ -170,7 +182,7 @@
         params: () => ({ name: nameOf(id) }),
         palette: false,
         enabled: () => !busy && core.printers.default !== id && printerOf(id)?.profile != null,
-        run: () => void run(() => core.setDefaultPrinter(id)),
+        run: () => void run(printerRow(id), () => core.setDefaultPrinter(id)),
       }),
       ...(origin === 'imported'
         ? [
@@ -206,13 +218,19 @@
             params: () => ({ name: preset, slicer: SLICERS[slicer] }),
             palette: false,
             enabled: () => core.printers.editable && !busy && now() !== 'same',
-            run: () => void run(() => core.importPrinter(slicer, preset)),
+            run: () => void run(presetRow(slicer, preset), () => core.importPrinter(slicer, preset)),
           });
         }),
     );
     return () => removes.forEach((remove) => remove());
   });
 </script>
+
+{#snippet refusal(row: string)}
+  {#if refused?.row === row}
+    <p class="bad refused" role="alert">{failureMessage(refused.failure.code)} {refused.failure.detail}</p>
+  {/if}
+{/snippet}
 
 {#snippet presets(slicer: Slicer, list: PresetView[])}
   <ul class="rows">
@@ -231,6 +249,7 @@
             <ActionButton id={`printers.import.${slicer}.${found.preset}`} variant="text" tone="secondary" />
           {/if}
         {/if}
+        {@render refusal(presetRow(slicer, found.preset))}
       </li>
     {/each}
   </ul>
@@ -251,9 +270,6 @@
     </p>
   {:else if !core.printers.editable}
     <p class="note">{t('printers.opening')}</p>
-  {/if}
-  {#if refused}
-    <p class="bad" role="alert">{failureMessage(refused.code)} {refused.detail}</p>
   {/if}
   {#if importing}
     <section class="card import" aria-labelledby="import-title">
@@ -331,6 +347,7 @@
             <ActionButton id="printers.cancel" variant="text" tone="secondary" />
           </div>
         {/if}
+        {@render refusal(printerRow(p.id))}
       </li>
     {/each}
   </ul>
@@ -450,5 +467,10 @@
     margin: 0 0 8px;
     font-size: 12px;
     color: var(--bad);
+  }
+  .refused {
+    flex-basis: 100%;
+    margin: 0;
+    overflow-wrap: anywhere;
   }
 </style>
