@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { MadeFor } from './core';
+import type { MadeFor, NozzleMaterial } from './core';
 import { setLocale, t } from './i18n/index.svelte';
 import { madeForLine } from './target';
 
@@ -28,6 +28,13 @@ describe('the "made for" line (F-800)', () => {
     setLocale('de');
     const hardened: MadeFor = { ...P1S, target: { ...P1S.target!, nozzle_material: 'hardened_steel' } };
     expect(madeForLine(hardened, t)).toContain('0,4-mm-Düse aus gehärtetem Stahl');
+  });
+
+  it('names what an imported nozzle is made of, where the slicer says it (F-500)', () => {
+    const nozzle = (nozzle_material: NozzleMaterial): MadeFor => ({ ...P1S, target: { ...P1S.target!, nozzle_material } });
+    expect(madeForLine(nozzle('brass'), t)).toContain(' · 0.4 mm brass nozzle · ');
+    expect(madeForLine(nozzle('tungsten_carbide'), t)).toContain(' · 0.4 mm tungsten carbide nozzle · ');
+    expect(madeForLine(nozzle('unknown'), t)).toContain(' · 0.4 mm nozzle · ');
   });
 
   it('names a target that cannot be read', () => {

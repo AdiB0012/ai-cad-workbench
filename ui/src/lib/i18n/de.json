@@ -182,6 +182,8 @@
   "preview.targetDefault": "folgt dem Projekt",
   "target.nozzle": "{mm}-mm-Düse",
   "target.nozzleHardened": "{mm}-mm-Düse aus gehärtetem Stahl",
+  "target.nozzleBrass": "{mm}-mm-Düse aus Messing",
+  "target.nozzleCarbide": "{mm}-mm-Düse aus Wolframcarbid",
   "target.unreadable": "Ziel {name}, das nicht lesbar ist",
   "fix.card": "Geführte Wiederherstellung",
   "fix.title": "Die Änderung hat nicht funktioniert",
