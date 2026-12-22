@@ -24,12 +24,13 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::error::Error;
-use crate::fits::{FitUse, Fits};
+use crate::fits::{FitSize, FitUse, Fits};
 use crate::graph::{
-    AxisRef, BaseAxis, BasePlane, BasePlaneRef, Boolean, BooleanOperation, Chamfer, Count,
-    Direction, Entity, Expect, Extrude, FaceRef, Feature, Fillet, Hole, HoleAt, HoleKind,
-    HolePoint, Loft, MAIN_BODY, Mirror, NamedEdgeRef, Operation, PartGraph, Pattern, PlaneRef,
-    Point, Revolve, SCHEMA_VERSION, Shell, ShellDirection, Sketch, StandardAt, StandardPart, Sweep,
+    AlignmentPin, AxisRef, BaseAxis, BasePlane, BasePlaneRef, Boolean, BooleanOperation, Chamfer,
+    Count, Direction, Dovetail, DovetailEnd, Entity, Expect, Extrude, FaceRef, Feature, Fillet,
+    FitClass, Hole, HoleAt, HoleKind, HolePoint, Loft, MAIN_BODY, Mirror, NamedEdgeRef, Operation,
+    PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Revolve, SCHEMA_VERSION, Shell,
+    ShellDirection, Sketch, StandardAt, StandardPart, Sweep,
 };
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
@@ -37,6 +38,7 @@ use crate::standard;
 use crate::state::ProjectState;
 use crate::units::Dimension;
 use acw_rules::hole;
+use acw_rules::joint::{self, PinKind};
 
 /// A revolve's default angle, and the most it may turn.
 const FULL_TURN_DEG: f64 = 360.0;
@@ -73,8 +75,8 @@ fn norm(a: [f64; 3]) -> f64 {
 
 /// The `rebuild_part` parameters for `graph`, with `values` from the
 /// project's parameters. Outside a project the part has no manufacturing
-/// target, so a hole by kind is refused; [`part_request`] gives a project's
-/// part its fit table.
+/// target, so a hole by kind, a pin's hole or a dovetail's slot is refused;
+/// [`part_request`] gives a project's part its fit table.
 pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
     let fits = Fits::Missing(
         "the request is made outside a project, so the part has no manufacturing target".into(),
@@ -82,8 +84,8 @@ pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
     build(graph, values, &fits).map(|b| b.request)
 }
 
-/// A part's `rebuild_part` request, and the holes whose numbers came from
-/// its fit table, in the order of the features.
+/// A part's `rebuild_part` request, and the features whose numbers came
+/// from its fit table, in the order of the features.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Build {
     pub request: Value,
@@ -91,7 +93,8 @@ pub struct Build {
 }
 
 /// The `rebuild_part` parameters for `graph`, with `values` from the
-/// project's parameters and `fits` for its holes by kind (F-503).
+/// project's parameters and `fits` for the features that take their
+/// numbers from the fit table (F-503).
 pub fn build(graph: &PartGraph, values: &Evaluation, fits: &Fits) -> Result<Build, Error> {
     let mut r = Resolver::new(graph, values, fits)?;
     let mut features = Vec::new();
@@ -115,6 +118,9 @@ pub fn build(graph: &PartGraph, values: &Evaluation, fits: &Fits) -> Result<Buil
             Feature::Mirror(f) => r.mirror(f)?,
             Feature::Hole(f) => r.hole(f)?,
             Feature::StandardPart(f) => r.standard_part(f)?,
+            Feature::Pin(f) => r.pin(&PinView::joint(f))?,
+            Feature::AlignmentPin(f) => r.pin(&PinView::alignment(f))?,
+            Feature::Dovetail(f) => r.dovetail(f)?,
         };
         let hash = hash(&resolved);
         if let Value::Object(map) = &mut resolved {
@@ -162,12 +168,14 @@ pub fn part_build(
         field: String::new(),
         message: format!("the feature graph does not read: {e}"),
     })?;
-    // Reading the target costs a little, so only a part with a hole by
-    // kind reads it.
+    // Reading the target costs a little, so only a part with a feature
+    // that takes the fit table reads it.
     let fits = if graph.features.iter().any(takes_fits) {
         Fits::of_part(state, id)
     } else {
-        Fits::Missing(format!("part {id:?} has no hole by kind"))
+        Fits::Missing(format!(
+            "part {id:?} has no hole by kind, pin hole or dovetail slot"
+        ))
     };
     let built = build(&graph, values, &fits)?;
     // Rule 6, after rules 1 to 5: a broken reference is reported before a
@@ -190,9 +198,16 @@ pub fn part_build(
     Ok(Some(built))
 }
 
-/// Whether `feature` is a hole that takes its numbers from the fit table.
+/// Whether `feature` takes its numbers from the fit table: a hole by kind,
+/// a pin's hole or a dovetail's slot.
 fn takes_fits(feature: &Feature) -> bool {
-    matches!(feature, Feature::Hole(h) if h.kind != HoleKind::Plain && !h.suppressed)
+    match feature {
+        Feature::Hole(h) => h.kind != HoleKind::Plain && !h.suppressed,
+        Feature::Pin(p) => p.end == PinEnd::Hole && !p.suppressed,
+        Feature::AlignmentPin(p) => p.end == PinEnd::Hole && !p.suppressed,
+        Feature::Dovetail(d) => d.end == DovetailEnd::Slot && !d.suppressed,
+        _ => false,
+    }
 }
 
 /// What a request's rebuild depends on, as one string: the part and the
@@ -462,6 +477,82 @@ fn ids(points: &[HolePoint]) -> Vec<&str> {
     points.iter().map(|p| p.id.as_str()).collect()
 }
 
+fn pin_end(end: PinEnd) -> &'static str {
+    match end {
+        PinEnd::Pin => "pin",
+        PinEnd::Hole => "hole",
+    }
+}
+
+fn dovetail_end(end: DovetailEnd) -> &'static str {
+    match end {
+        DovetailEnd::Tail => "tail",
+        DovetailEnd::Slot => "slot",
+    }
+}
+
+/// A pin or an alignment pin, which the core resolves alike (F-503): the
+/// two types have the same fields, and the rules engine sizes them by
+/// their kind.
+struct PinView<'g> {
+    id: &'g str,
+    body: Option<&'g str>,
+    on: &'g FaceRef,
+    at: &'g HoleAt,
+    end: PinEnd,
+    diameter: &'g str,
+    length: &'g str,
+    fit: FitClass,
+    kind: PinKind,
+}
+
+impl<'g> PinView<'g> {
+    fn joint(f: &'g Pin) -> Self {
+        Self {
+            id: &f.id,
+            body: f.body.as_deref(),
+            on: &f.on,
+            at: &f.at,
+            end: f.end,
+            diameter: &f.diameter,
+            length: &f.length,
+            fit: f.fit,
+            kind: PinKind::Joint,
+        }
+    }
+
+    fn alignment(f: &'g AlignmentPin) -> Self {
+        Self {
+            id: &f.id,
+            body: f.body.as_deref(),
+            on: &f.on,
+            at: &f.at,
+            end: f.end,
+            diameter: &f.diameter,
+            length: &f.length,
+            fit: f.fit,
+            kind: PinKind::Alignment,
+        }
+    }
+
+    fn type_name(&self) -> &'static str {
+        match self.kind {
+            PinKind::Joint => "pin",
+            PinKind::Alignment => "alignment_pin",
+        }
+    }
+
+    /// What the feature makes, for a message.
+    fn what(&self) -> &'static str {
+        match (self.kind, self.end) {
+            (PinKind::Joint, PinEnd::Pin) => "a pin",
+            (PinKind::Joint, PinEnd::Hole) => "a pin's hole",
+            (PinKind::Alignment, PinEnd::Pin) => "an alignment pin",
+            (PinKind::Alignment, PinEnd::Hole) => "an alignment pin's hole",
+        }
+    }
+}
+
 struct Resolver<'g> {
     graph: &'g PartGraph,
     values: &'g Evaluation,
@@ -476,9 +567,10 @@ struct Resolver<'g> {
     faces_on: BTreeMap<&'g str, &'g str>,
     /// Bodies a boolean used up, with that boolean's id (rule 4).
     used: BTreeMap<&'g str, &'g str>,
-    /// Where holes by kind take their numbers from.
+    /// Where holes by kind, pin holes and dovetail slots take their
+    /// numbers from.
     fits: &'g Fits,
-    /// The holes that took numbers from the fit table, in order.
+    /// The features that took numbers from the fit table, in order.
     fit_uses: Vec<FitUse>,
     /// The features resolved so far that place standard parts and nothing
     /// else ([`standard_features`]). They work on no body.
@@ -677,6 +769,9 @@ impl<'g> Resolver<'g> {
             Feature::Mirror(f) => return self.copy_faces(feature, &f.features, Some(1), name),
             Feature::Hole(f) => return self.hole_faces(f, name),
             Feature::StandardPart(f) => return self.standard_faces(f, name),
+            Feature::Pin(f) => return self.pin_faces(&PinView::joint(f), name),
+            Feature::AlignmentPin(f) => return self.pin_faces(&PinView::alignment(f), name),
+            Feature::Dovetail(f) => return Self::dovetail_faces(f, name),
         };
         let role = match (&name.key, &name.tail) {
             (None, Tail::Role(role)) => role,
@@ -955,11 +1050,75 @@ impl<'g> Resolver<'g> {
 
     /// The ids of a hole's points, when the part itself lists them.
     fn hole_points(&self, f: &'g Hole) -> Option<Vec<&'g str>> {
-        match &f.at {
+        self.at_points(&f.at)
+    }
+
+    /// The ids of the points a hole or a pin is placed at, when the part
+    /// itself lists them.
+    fn at_points(&self, at: &'g HoleAt) -> Option<Vec<&'g str>> {
+        match at {
             HoleAt::Points(points) => Some(ids(points)),
             HoleAt::Sketch { sketch } => self.sketch_points(sketch),
             HoleAt::CrossPart(_) => None,
         }
+    }
+
+    /// A pin's names: `f[<point>].outer` and `.top` for a pin,
+    /// `f[<point>].wall` and `.floor` for its hole, and `.chamfer` for both
+    /// ends of an alignment pin (Appendix B, 4.3).
+    fn pin_faces(&self, p: &PinView<'g>, name: &FaceName) -> Result<(), String> {
+        let chamfered = p.kind == PinKind::Alignment;
+        let roles = match (p.end, chamfered) {
+            (PinEnd::Pin, false) => "a pin makes [<point id>].outer and .top",
+            (PinEnd::Pin, true) => "an alignment pin makes [<point id>].outer, .top and .chamfer",
+            (PinEnd::Hole, false) => "a pin's hole makes [<point id>].wall and .floor",
+            (PinEnd::Hole, true) => {
+                "an alignment pin's hole makes [<point id>].wall, .floor and .chamfer"
+            }
+        };
+        let (Some(Key::Id(point)), Tail::Role(role)) = (&name.key, &name.tail) else {
+            return Err(roles.into());
+        };
+        if let Some(points) = self.at_points(p.at)
+            && !points.contains(&point.as_str())
+        {
+            return Err(format!("it has no point {point:?}"));
+        }
+        let made = match (p.end, role) {
+            (PinEnd::Pin, Role::Outer | Role::Top) | (PinEnd::Hole, Role::Wall | Role::Floor) => {
+                true
+            }
+            (_, Role::Chamfer) => chamfered,
+            _ => false,
+        };
+        if made { Ok(()) } else { Err(roles.into()) }
+    }
+
+    /// A dovetail's names: `f.side[left]` and `f.side[right]`, its flanks
+    /// as seen walking from `from` to `to`; `f.top` of a tail and
+    /// `f.floor` of a slot; and `f.start` and `f.end`, a tail's ends, and a
+    /// slot's where it stops inside the part (Appendix B, 4.3).
+    fn dovetail_faces(f: &Dovetail, name: &FaceName) -> Result<(), String> {
+        let roles = match f.end {
+            DovetailEnd::Tail => {
+                "a dovetail's tail makes top, side[left], side[right], start and end"
+            }
+            DovetailEnd::Slot => {
+                "a dovetail's slot makes floor, side[left] and side[right], and start and end \
+                 where it stops inside the part"
+            }
+        };
+        let (None, Tail::Role(role)) = (&name.key, &name.tail) else {
+            return Err(roles.into());
+        };
+        let made = match role {
+            Role::Side(side) => side == "left" || side == "right",
+            Role::Start | Role::End => true,
+            Role::Top => f.end == DovetailEnd::Tail,
+            Role::Floor => f.end == DovetailEnd::Slot,
+            _ => false,
+        };
+        if made { Ok(()) } else { Err(roles.into()) }
     }
 
     /// The ids of a sketch's point entities, when there is such a sketch.
@@ -1511,14 +1670,134 @@ impl<'g> Resolver<'g> {
         if let Some(opening) = sized.opening_d_mm {
             out["opening_d_mm"] = json!(opening);
         }
+        self.took(id, target, table, FitSize::Hole(sized));
+        Ok(())
+    }
+
+    /// The part's fit table, for a feature `what` whose numbers come from
+    /// it, with its target's name.
+    fn table(
+        &self,
+        id: &str,
+        field: &str,
+        what: &str,
+    ) -> Result<(&'g String, &'g acw_rules::fit::FitTable), Error> {
+        match self.fits {
+            Fits::Table { target, table } => Ok((target, table)),
+            Fits::Missing(reason) => Err(self.error(
+                id,
+                field,
+                format!("{what} takes its numbers from the part's fit table, and {reason}"),
+            )),
+        }
+    }
+
+    /// Note that feature `id` took `size` from `target`'s fit table.
+    fn took(&mut self, id: &str, target: &str, table: &acw_rules::fit::FitTable, size: FitSize) {
         self.fit_uses.push(FitUse {
             feature: id.to_string(),
-            target: target.clone(),
+            target: target.to_string(),
             fit_source: table.fit_source(),
             calibrated: table.is_calibrated(),
-            size: sized,
+            size,
         });
-        Ok(())
+    }
+
+    /// One end of a pin joint or of an alignment pin (F-503): pins standing
+    /// out of a planar face, built as the graph gives them, or the holes
+    /// they go into, which the rules engine sizes from the part's fit table
+    /// (AD-04, AD-13). An alignment pin's diameter is a dowel pin's, and
+    /// the rules engine adds the chamfer.
+    fn pin(&mut self, p: &PinView<'g>) -> Result<Value, Error> {
+        let id = p.id;
+        let on = self.face(id, "on.face", p.on)?;
+        let body = self.worked_on(id, p.body)?;
+        self.lies_on(id, "on.face", &on["face"], body)?;
+        let diameter = self.positive(id, "diameter", p.diameter)?;
+        let length = self.positive(id, "length", p.length)?;
+        let table = match p.end {
+            PinEnd::Pin => None,
+            PinEnd::Hole => Some(self.table(id, "end", p.what())?),
+        };
+        let sized = joint::pin(
+            p.kind,
+            p.end,
+            diameter,
+            length,
+            p.fit,
+            table.map(|(_, t)| t),
+        )
+        .map_err(|e| {
+            let field = match e {
+                acw_rules::Error::UnknownSize { .. } => "diameter",
+                _ => "length",
+            };
+            self.error(id, field, e.to_string())
+        })?;
+        let mut out = json!({
+            "id": id, "type": p.type_name(), "body": body, "on": on, "end": pin_end(p.end),
+            "diameter_mm": sized.diameter_mm, "length_mm": sized.length_mm,
+        });
+        if let Some(chamfer) = sized.chamfer_mm {
+            out["chamfer_mm"] = json!(chamfer);
+        }
+        match p.at {
+            HoleAt::Points(points) => out["points"] = self.listed_points(id, p.what(), points)?,
+            HoleAt::Sketch { sketch } => out["sketch"] = self.point_sketch(id, sketch)?,
+            HoleAt::CrossPart(_) => {
+                return Err(self.error(
+                    id,
+                    "at",
+                    "pins at an interface's points come in R2 (Appendix B, 5.3)",
+                ));
+            }
+        }
+        if let Some((target, table)) = table {
+            self.took(id, target, table, FitSize::Pin(sized));
+        }
+        self.faces_on.insert(id, body);
+        Ok(out)
+    }
+
+    /// One end of a dovetail (F-503): a tail standing on a planar face,
+    /// built as the graph gives it, or the slot it slides into, which the
+    /// rules engine sizes from the part's fit table (AD-04, AD-13). Both
+    /// run from `from` to `to` in the face's frame.
+    fn dovetail(&mut self, f: &'g Dovetail) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        let on = self.face(id, "on.face", &f.on)?;
+        let body = self.worked_on(id, f.body.as_deref())?;
+        self.lies_on(id, "on.face", &on["face"], body)?;
+        let from = self.point(id, "from", &f.from)?;
+        let to = self.point(id, "to", &f.to)?;
+        if from == to {
+            return Err(self.error(
+                id,
+                "to",
+                "a dovetail runs from one point to another, and from and to are the same point",
+            ));
+        }
+        let depth = self.positive(id, "depth", &f.depth)?;
+        let width = match &f.width {
+            Some(width) => Some(self.positive(id, "width", width)?),
+            None => None,
+        };
+        let table = match f.end {
+            DovetailEnd::Tail => None,
+            DovetailEnd::Slot => Some(self.table(id, "end", "a dovetail's slot")?),
+        };
+        let sized = joint::dovetail(f.end, depth, width, f.fit, table.map(|(_, t)| t))
+            .map_err(|e| self.error(id, "depth", e.to_string()))?;
+        let out = json!({
+            "id": id, "type": "dovetail", "body": body, "on": on, "end": dovetail_end(f.end),
+            "from_mm": from, "to_mm": to, "neck_mm": sized.neck_mm, "wide_mm": sized.wide_mm,
+            "depth_mm": sized.depth_mm, "extend_mm": sized.extend_mm,
+        });
+        if let Some((target, table)) = table {
+            self.took(id, target, table, FitSize::Dovetail(sized));
+        }
+        self.faces_on.insert(id, body);
+        Ok(out)
     }
 
     /// The points a feature lists, each with an id of its own (rule 1).
@@ -1672,6 +1951,7 @@ impl<'g> Resolver<'g> {
                 Feature::Loft(x) => Some(x.operation),
                 Feature::Sweep(x) => Some(x.operation),
                 Feature::Hole(_) | Feature::Pattern(_) | Feature::Mirror(_) => None,
+                Feature::Pin(_) | Feature::AlignmentPin(_) | Feature::Dovetail(_) => None,
                 Feature::StandardPart(_) => None,
                 other => {
                     return Err(self.error(
@@ -1679,7 +1959,7 @@ impl<'g> Resolver<'g> {
                         &field,
                         format!(
                             "{target:?} is {}; {what} copies extrudes, revolves, lofts, sweeps, \
-                             holes, standard parts, patterns and mirrors",
+                             holes, standard parts, pins, dovetails, patterns and mirrors",
                             kind(other)
                         ),
                     ));

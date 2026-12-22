@@ -22,6 +22,7 @@ pub mod mesh;
 pub mod models;
 pub mod preview;
 pub mod printers;
+pub mod prints;
 pub mod privacy;
 pub mod selection;
 pub mod settings;

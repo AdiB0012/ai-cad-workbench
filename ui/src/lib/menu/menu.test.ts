@@ -46,7 +46,14 @@ const names = (...selection: Selected[]) => formsFor(TOOLS, targetOf(selection, 
 function features(...ids: [string, string][]): FeatureView[] {
   return ids.map(([id, kind]) => ({ id, kind, suppressed: false, inputs: {}, settable: true, intent: null }));
 }
-const PART: PartView = { id: 'plate', made_for: null, lifecycle: MODELED, aliases: { top: 'base.end' }, features: features(['outline', 'sketch'], ['base', 'extrude'], ['fillet_1', 'fillet']) };
+const PART: PartView = {
+  id: 'plate',
+  made_for: null,
+  lifecycle: MODELED,
+  aliases: { top: 'base.end' },
+  features: features(['outline', 'sketch'], ['base', 'extrude'], ['fillet_1', 'fillet']),
+  prints: [],
+};
 
 describe('schema', () => {
   it('knows every keyword the tools use', () => {
@@ -135,10 +142,11 @@ describe('the menu for a selection', () => {
   it('offers the tools that take every selected thing', () => {
     expect(names(edge('base.end', 'base.side[a]'))).toEqual(['add_fillet', 'add_chamfer', 'add_revolve']);
     expect(names(edge('base.end', 'base.side[a]'), edge('base.end', 'base.side[b]'))).toEqual(['add_fillet', 'add_chamfer']);
-    expect(names(face('base.end'))).toEqual(['add_hole', 'add_standard_part', 'add_shell', 'add_mirror', 'set_alias']);
+    expect(names(face('base.end'))).toEqual(['add_hole', 'add_pin', 'add_alignment_pin', 'add_standard_part', 'add_shell', 'add_mirror', 'set_alias']);
     expect(names(face('base.end'), face('base.side[a]'))).toEqual(['add_shell']);
-    // A sketch needs entities, which a short form cannot ask for.
+    // A sketch needs entities, and a dovetail two points, which a short form cannot ask for.
     expect(names(face('base.end'))).not.toContain('add_sketch');
+    expect(names(face('base.end'))).not.toContain('add_dovetail');
     expect(names(face('base.end'), edge('base.end', 'base.side[a]'))).toEqual([]);
     expect(names(whole)).toEqual([]);
     expect(names(face('base.end'), face('hub.end', 'gear'))).toEqual([]);
@@ -262,6 +270,8 @@ describe('a tool form', () => {
       size: 'M3',
       diameter_mm: '3',
       depth_mm: 'through',
+      end: 'hole',
+      fit: 'sliding',
       at: ['1', '2'],
       features: ['base'],
       profile: 'outline',
@@ -294,6 +304,7 @@ describe('a tool form', () => {
       made_for: null,
       lifecycle: MODELED,
       aliases: {},
+      prints: [],
       features: [
         feature('outline', 'sketch'),
         feature('old_outline', 'sketch', { suppressed: true }),

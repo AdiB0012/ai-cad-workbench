@@ -5,14 +5,17 @@
 //! [`Call`], the typed call an executor receives, and the registry's
 //! entries.
 
+pub mod add_alignment_pin;
 pub mod add_boolean;
 pub mod add_chamfer;
+pub mod add_dovetail;
 mod add_extrude;
 pub mod add_fillet;
 mod add_hole;
 pub mod add_loft;
 pub mod add_mirror;
 pub mod add_pattern;
+pub mod add_pin;
 pub mod add_revolve;
 pub mod add_shell;
 pub mod add_sketch;
@@ -30,6 +33,7 @@ pub mod find_faces;
 mod get_model_summary;
 pub mod mass_properties;
 pub mod measure;
+pub mod record_print;
 pub mod set_alias;
 pub mod set_feature;
 mod set_parameter;
@@ -117,6 +121,7 @@ catalogue! {
     CreatePart => create_part::CreatePart,
     SetTarget => set_target::SetTarget,
     DeletePart => delete_part::DeletePart,
+    RecordPrint => record_print::RecordPrint,
     // Modeling
     SetParameter => SetParameter,
     SetFeature => set_feature::SetFeature,
@@ -136,6 +141,9 @@ catalogue! {
     SetAlias => set_alias::SetAlias,
     // Manufacturing
     AddHole => AddHole,
+    AddPin => add_pin::AddPin,
+    AddDovetail => add_dovetail::AddDovetail,
+    AddAlignmentPin => add_alignment_pin::AddAlignmentPin,
     CheckPrintability => check_printability::CheckPrintability,
     // Component
     AddStandardPart => add_standard_part::AddStandardPart,

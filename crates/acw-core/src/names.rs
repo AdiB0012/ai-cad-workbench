@@ -44,7 +44,9 @@ pub enum Role {
     Seat,
     /// A bearing seat's opening through its shoulder (F-503).
     Opening,
-    /// The faces of a standard part (F-401).
+    /// The faces of a standard part (F-401). A pin names its sides
+    /// `outer` and its tip `top`, an alignment pin and its hole their
+    /// chamfer `chamfer`, and a dovetail's tail its top `top` (F-503).
     Top,
     Bottom,
     Outer,
@@ -243,8 +245,9 @@ impl<'t> Parser<'t> {
                     self.at = start;
                     return Err(self.fail(
                         "expected a role: start, end, side[..], face, face[..], inner[..], wall, \
-                         floor, nut, seat or opening, or a standard part's top, bottom, outer, \
-                         bore, flats, chamfer, head, under, shank or socket",
+                         floor, nut, seat or opening; top, outer or chamfer, as pins and \
+                         dovetails name them; or a standard part's top, bottom, outer, bore, \
+                         flats, chamfer, head, under, shank or socket",
                     ));
                 }
             },

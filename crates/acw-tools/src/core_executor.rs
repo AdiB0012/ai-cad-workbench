@@ -27,9 +27,10 @@ use crate::target;
 use crate::tools::submit_plan::SubmitPlanInput;
 use crate::tools::{Call, Detail, GetModelSummaryInput, SetParameterInput};
 
-/// Runs `get_model_summary`, `set_parameter`, `set_feature`,
-/// `ask_questions`, `submit_plan` and the modeling tools of Appendix A,
-/// 3.3 that have full definitions. The measurements of `set_feature` and
+/// Runs `get_model_summary`, `set_parameter`, `set_feature`, `record_print`,
+/// `ask_questions`, `submit_plan`, the modeling tools of Appendix A, 3.3
+/// that have full definitions, and the manufacturing tools that add a
+/// feature. The measurements of `set_feature` and
 /// of every tool that adds a feature, but a sketch, come from the rebuild
 /// that checks its change (`Outcome::measure_from`).
 ///
@@ -56,6 +57,9 @@ impl Executor for CoreExecutor {
             Call::AddShell(input) => add::feature("shell", input, ctx, model),
             Call::AddPattern(input) => add::pattern(input, ctx, model),
             Call::AddHole(input) => add::hole(input, ctx, model),
+            Call::AddPin(input) => add::pin("pin", input, ctx, model),
+            Call::AddAlignmentPin(input) => add::pin("alignment_pin", input, ctx, model),
+            Call::AddDovetail(input) => add::dovetail(input, ctx, model),
             Call::AddMirror(input) => add::feature("mirror", input, ctx, model),
             Call::AddLoft(input) => add::feature("loft", input, ctx, model),
             Call::AddSweep(input) => add::feature("sweep", input, ctx, model),
@@ -72,6 +76,8 @@ impl Executor for CoreExecutor {
                 target::set_target(input, model, &catalog)
             }
             Call::DeletePart(input) => delete::delete_part(input, ctx, model),
+            // The user's word that a part was printed (F-903).
+            Call::RecordPrint(input) => crate::print_record::record_print(input, model),
             other => Err(no_executor(other)),
         }
     }

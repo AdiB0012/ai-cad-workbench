@@ -10,7 +10,8 @@ What it checks, per definition in docs/appendix-a/tools-v1.json:
 - .claude/rules/tools.md: every numeric field, in any form and behind any
   $ref, carries its unit in its name; sizes use the bounded definitions;
   and a fit-critical tool refuses every diameter or depth field, wherever
-  it sits in the input, for the kinds whose numbers come from targets.lock;
+  it sits in the input, for the kinds whose numbers come from targets.lock,
+  or, for a joint, takes a fit class and no clearance or female-end size;
 - error lists: a tool whose input can reach a face or edge reference, through
   any $ref, can fail with REF_NOT_FOUND and REF_AMBIGUOUS, and a tool the
   worker runs can fail with KERNEL_FAILED;
@@ -73,14 +74,23 @@ FEATURE_TYPES = [
     "mirror",
     "hole",
     "standard_part",
+    "pin",
+    "alignment_pin",
+    "dovetail",
 ]
 UNIT_SUFFIX = re.compile(r"_(mm|mm2|mm3|deg|g|g_mm2|pct|unit)$")
-# Integers are counts. Their names must say so.
+# Integers are counts. Their names must say so. `version` and `record` are
+# the two that number rather than count: a tool's version, and a print
+# record's id in prints.jsonl.
 COUNT_NAMES = re.compile(
-    r"^(count|copies|bytes|triangles|closed_loops|open_chains|version)$|_count$"
+    r"^(count|copies|bytes|triangles|closed_loops|open_chains|version|record)$|_count$"
 )
 # Fields that would carry a fit-critical size, wherever they sit in the input.
 FIT_FIELD = re.compile(r"(^|_)(d|diameter|depth|bore_d|hole_d)_mm$")
+# Fields that would carry a joint's clearance, or the size of its female end
+# (F-503): the rules engine takes both from the fit class.
+JOINT_FIELD = re.compile(r"(^|_)(hole_d|slot|socket|clearance|gap|fit)(_[a-z]+)?_mm$")
+FIT_CLASSES = ["press", "sliding", "loose"]
 # Sizes that must be greater than zero.
 SIZE_FIELD = re.compile(
     r"^(radius|thickness|distance|distance2|spacing|diameter|depth|d|length)_mm$"
@@ -92,7 +102,7 @@ REFERENCE_DEFS = {"face_ref", "face_name", "edge_pair", "named_edge_ref"}
 LATER_REFERENCES = {"submit_plan"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 30
+FULL_COUNT = 34
 
 
 def load() -> dict[str, Any]:
@@ -373,7 +383,10 @@ def raw_sizes(t: dict[str, Any], defs: dict[str, Any]) -> list[str]:
     Each probe is the tool's own example with one field set, so no unknown
     key can make it fail for the wrong reason."""
     n = t["name"]
-    if "kind" not in t["input"].get("properties", {}):
+    properties = t["input"].get("properties", {})
+    if "kind" not in properties and "fit" in properties:
+        return joint_sizes(t, defs)
+    if "kind" not in properties:
         return [f"{n}: fit-critical, but has no kind to say where its sizes come from"]
     v = validator(t["input"], defs)
     problems = []
@@ -391,6 +404,22 @@ def raw_sizes(t: dict[str, Any], defs: dict[str, Any]) -> list[str]:
             if v.is_valid(probe):
                 problems.append(f"{n}: takes a raw {'/'.join(path)} for the kind {kind}")
                 break
+    return problems
+
+
+def joint_sizes(t: dict[str, Any], defs: dict[str, Any]) -> list[str]:
+    """A joint (F-503): both ends take the layout, such as a pin's nominal
+    diameter, and a required fit class, and the rules engine sizes the
+    female end from the fit table. So the fit is one of the table's
+    classes, and no field gives a clearance or the female end's size."""
+    n = t["name"]
+    problems = []
+    fit = resolve(t["input"]["properties"]["fit"], defs)
+    if "fit" not in t["input"].get("required", []) or fit.get("enum") != FIT_CLASSES:
+        problems.append(f"{n}: a joint needs fit, one of {', '.join(FIT_CLASSES)}")
+    for path in sorted(set(field_paths(t["input"], defs))):
+        if JOINT_FIELD.search(path[-1]):
+            problems.append(f"{n}: takes a raw {'/'.join(path)}; the fit class sizes it")
     return problems
 
 
