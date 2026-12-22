@@ -186,15 +186,12 @@ fn every_kind_sends_its_finished_numbers() {
 
     let seat = built(json!({ "kind": "bearing_seat", "size": "608ZZ" }), &table);
     let h = hole_request(&seat);
-    assert_eq!(h["diameter_mm"], json!(22.2));
+    assert_eq!(h["diameter_mm"], json!(22.272));
     assert_eq!(h["depth_mm"], json!(7.0));
     assert_eq!(h["through"], json!(false));
     assert_eq!(h["opening_d_mm"], json!(19.972));
     assert_eq!(seat.fits[0].size.part, "608");
-    assert_eq!(
-        seat.fits[0].size.uses,
-        [FitValue::Press, FitValue::HoleShrink]
-    );
+    assert_eq!(seat.fits[0].size.uses, [FitValue::HoleShrink]);
 }
 
 #[test]

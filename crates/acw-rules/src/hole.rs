@@ -19,22 +19,26 @@
 //! | heat insert | the maker's hole + 2 x hole shrink | the maker's hole depth |
 //! | tapped in plastic | tap drill (thread - pitch) + 2 x hole shrink | 2 x thread |
 //! | captive nut | as clearance, through | pocket: nut flats + 2 x hole shrink, as deep as the nut |
-//! | bearing seat | outer diameter + 2 x press | the bearing's width; then an opening through |
+//! | bearing seat | outer diameter + 2 x (hole shrink - press interference) | the bearing's width; then an opening through |
 //!
-//! A clearance hole and a bearing seat follow the spec's table in section
-//! 4.5, with their fit value alone: neither adds the hole shrink. A heat
-//! insert's hole and a tap drill hold a metal part in the size its maker
-//! or standard gives, and a printed hole comes out smaller than designed by
-//! the hole shrink, so their designed size adds it (owner decision on
-//! ACW-54). A captive nut's pocket and a bearing seat's opening follow the
-//! same rule: the pocket so the nut slides in with no play, the opening so
-//! it comes out at the middle of the bearing's shoulder range.
+//! A clearance hole follows the spec's table in section 4.5, with the loose
+//! value alone: it adds no hole shrink, since a screw only needs room. A
+//! heat insert's hole and a tap drill hold a metal part in the size its
+//! maker or standard gives, and a printed hole comes out smaller than
+//! designed by the hole shrink, so their designed size adds it (owner
+//! decision on ACW-54). A captive nut's pocket and a bearing seat's opening
+//! follow the same rule: the pocket so the nut slides in with no play, the
+//! opening so it comes out at the middle of the bearing's shoulder range.
 //!
-//! A bearing is metal too, but its seat follows the spec: outer diameter
-//! plus the press value, which is measured between printed parts. With the
-//! P1S default for PLA, a 608 seat is drawn 22.2 mm; if it shrinks by the
-//! table's hole shrink, it prints about 21.83 mm. Whether a seat should take the hole shrink into account is an
-//! open question for the owner (docs/architecture.md, "Open questions").
+//! A bearing seat holds a metal bearing with a press fit. The coupon's
+//! steel-pin row measures the hole shrink as the step where a metal pin
+//! slides with no play, so a seat drawn at the outer diameter plus twice
+//! the hole shrink holds the bearing with no play and no press. The seat
+//! takes [`SEAT_INTERFERENCE_MM`] off each side of that, the press that
+//! published practice gives for a metal bearing in a printed seat. It does
+//! not use the press value: that one is measured between a printed peg and
+//! a printed hole, and a printed peg comes out larger than designed while a
+//! bearing does not (the owner asked for published practice on ACW-56).
 //!
 //! The result lists which values of the table it used ([`HoleSize::uses`]),
 //! so a flag on default fits (F-501), a re-check after a target change
@@ -54,6 +58,22 @@ use crate::standard::{NutStyle, StandardParts};
 /// <https://trfastenings.com/knowledge-base/fasteners-for-plastic/plas-tech-30-20-technical-information>,
 /// read 2026-12-22).
 pub const TAPPED_ENGAGEMENT_D: f64 = 2.0;
+
+/// How much tighter than its bearing a seat prints, in mm per side: the
+/// interference of a press fit. Both guides below start a metal bearing in
+/// a printed seat at 0.05 to 0.10 mm per side, as printed, and prove it
+/// with a coupon. The rule takes the low end, since a printed seat cracks
+/// before it lets go, and a seat that is too loose can be glued:
+///
+/// - Sovol, "3D Printing Bearing Housings: How to Design and Fit Bearings
+///   in FDM Parts", 2026-10-21
+///   (<https://www.sovol3d.com/blogs/news/3d-printing-bearing-housings-how-to-design-and-fit-bearings-in-fdm-parts>,
+///   read 2026-12-22);
+/// - Creative3DP, "3D Print Press Fit Tolerance: The Numbers That Actually
+///   Fit", 2026-07-10, which gives the same range for a 608 in PLA
+///   (<https://tools.creative3dp.com/blog/press-fit-tolerances-3d-printing/>,
+///   read 2026-12-22).
+pub const SEAT_INTERFERENCE_MM: f64 = 0.05;
 
 /// The steps per mm a size is kept to: a micrometre, well below what a
 /// printer makes and above the rounding noise of adding table values
@@ -210,15 +230,15 @@ pub fn hole(
                 bearing: name.to_string(),
                 seated: seated(parts),
             })?;
-            // Spec 4.5: the outer diameter plus the press value, and no
-            // hole shrink (see the module's notes).
+            // F-503: no play at the hole shrink, less the interference of a
+            // press fit (see the module's notes).
             HoleSize {
                 depth_mm: Some(step(bearing.width_mm)),
                 opening_d_mm: Some(step((shoulder.min + shoulder.max) / 2.0 + shrink)),
                 ..made(
                     name,
-                    bearing.outer_d_mm + 2.0 * table.press_mm,
-                    vec![FitValue::Press, FitValue::HoleShrink],
+                    bearing.outer_d_mm + shrink - 2.0 * SEAT_INTERFERENCE_MM,
+                    vec![FitValue::HoleShrink],
                 )
             }
         }

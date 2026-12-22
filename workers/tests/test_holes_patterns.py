@@ -252,16 +252,16 @@ def block() -> list[dict[str, Any]]:
 
 
 def seat(depth_mm: float = 7.0) -> dict[str, Any]:
-    """A 608 bearing seat: 22.2 mm wide and 7 mm deep, with a 19.972 mm
+    """A 608 bearing seat: 22.272 mm wide and 7 mm deep, with a 19.972 mm
     opening through its shoulder."""
-    return sized("bearing_seat", "b", [("a", 0.0, 0.0)], 22.2, depth_mm, opening_d_mm=19.972)
+    return sized("bearing_seat", "b", [("a", 0.0, 0.0)], 22.272, depth_mm, opening_d_mm=19.972)
 
 
 def test_a_bearing_seat_has_a_shoulder_and_an_opening_through_it() -> None:
     params = part(*block(), seat())
     result = rebuild_part(params)
     body = main(result)
-    expected = 40 * 40 * 10 - drilled(11.1, 7) - drilled(19.972 / 2, 3)
+    expected = 40 * 40 * 10 - drilled(11.136, 7) - drilled(19.972 / 2, 3)
     assert body["volume_mm3"] == pytest.approx(expected)
     assert body["names"]["b[a].wall"] == 1
     assert body["names"]["b[a].seat"] == 1
@@ -271,7 +271,7 @@ def test_a_bearing_seat_has_a_shoulder_and_an_opening_through_it() -> None:
         "id": "b", "faces_made": ["b[a].opening", "b[a].seat", "b[a].wall"]}
     # The bearing sits 7 mm down, on a ring between the opening and the seat.
     assert box_of(faces_named(params, "b[a].seat")) == pytest.approx(
-        (-11.1, -11.1, 3.0, 11.1, 11.1, 3.0), abs=1e-3)
+        (-11.136, -11.136, 3.0, 11.136, 11.136, 3.0), abs=1e-3)
 
 
 def test_a_bearing_seat_deeper_than_the_part_is_refused() -> None:
@@ -288,7 +288,7 @@ def hub() -> list[dict[str, Any]]:
 
 def two_seats_mm3() -> float:
     """The hub less a 608 seat on each side and the opening between them."""
-    return 40 * 40 * 20 - 2 * drilled(11.1, 7) - drilled(19.972 / 2, 6)
+    return 40 * 40 * 20 - 2 * drilled(11.136, 7) - drilled(19.972 / 2, 6)
 
 
 def test_a_second_seat_on_the_far_side_covers_the_first_one_s_opening() -> None:
@@ -305,7 +305,7 @@ def test_a_second_seat_on_the_far_side_covers_the_first_one_s_opening() -> None:
     assert body["names"]["b2[a].seat"] == 1
     assert body["names"]["b2[a].wall"] == 1
     assert box_of(faces_named(params, "b2[a].seat")) == pytest.approx(
-        (-11.1, -11.1, 7.0, 11.1, 11.1, 7.0), abs=1e-3)
+        (-11.136, -11.136, 7.0, 11.136, 11.136, 7.0), abs=1e-3)
     # Both openings are the one wall between the shoulders.
     state, _ = replay(params)
     named = state.bodies["main"].names.faces
@@ -319,13 +319,13 @@ def test_a_mirrored_seat_covers_the_opening_of_the_one_it_copies() -> None:
     assert body["volume_mm3"] == pytest.approx(two_seats_mm3())
     assert body["names"]["flip[1]/b[a].seat"] == 1
     assert box_of(faces_named(params, "flip[1]/b[a].seat")) == pytest.approx(
-        (-11.1, -11.1, 7.0, 11.1, 11.1, 7.0), abs=1e-3)
+        (-11.136, -11.136, 7.0, 11.136, 11.136, 7.0), abs=1e-3)
 
 
 def test_a_seat_may_start_round_a_narrower_screw_hole() -> None:
     params = part(*block(), hole("screw", [("a", 0.0, 0.0)], 3.8), seat())
     body = main(rebuild_part(params))
-    expected = 40 * 40 * 10 - drilled(11.1, 7) - drilled(19.972 / 2, 3)
+    expected = 40 * 40 * 10 - drilled(11.136, 7) - drilled(19.972 / 2, 3)
     assert body["volume_mm3"] == pytest.approx(expected)
 
 
@@ -341,7 +341,7 @@ def test_a_seat_over_a_wider_hole_is_refused() -> None:
 
 def test_a_seat_opening_must_leave_a_shoulder() -> None:
     bad = seat()
-    bad["opening_d_mm"] = 22.2
+    bad["opening_d_mm"] = 22.272
     stopped = stops(part(*block(), bad))
     assert "the opening must be narrower than the seat" in stopped.detail
 

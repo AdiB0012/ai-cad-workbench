@@ -124,17 +124,27 @@ fn a_captive_nut_has_a_clearance_hole_and_a_pocket_the_nut_slides_into() {
 }
 
 #[test]
-fn a_bearing_seat_is_the_outer_diameter_plus_the_press_fit() {
-    // Spec section 4.5: 22 mm plus the press fit, 0.10 mm per side. The
-    // seat is as deep as the bearing is wide, and the opening comes out at
-    // the middle of the shoulder range, 19.2 to 20.0 mm.
+fn a_bearing_seat_is_pressed_by_the_interference_past_the_hole_shrink() {
+    // 22 mm plus the hole shrink, 0.186 mm per side, less the press
+    // interference, 0.05 mm per side: it prints 0.05 mm per side tighter
+    // than the bearing. The seat is as deep as the bearing is wide, and the
+    // opening comes out at the middle of the shoulder range, 19.2 to 20.0.
     let h = size(HoleKind::BearingSeat, "608", &pla());
     assert_eq!(h.part, "608");
-    assert_eq!(h.diameter_mm, 22.2);
+    assert_eq!(h.diameter_mm, 22.272);
     assert_eq!(h.depth_mm, Some(7.0));
     assert_eq!(h.opening_d_mm, Some(19.972));
     assert_eq!(h.nut, None);
-    assert_eq!(h.uses, [FitValue::Press, FitValue::HoleShrink]);
+    assert_eq!(h.uses, [FitValue::HoleShrink]);
+    // The press value plays no part: a table with another one gives the
+    // same seat.
+    let mut other = pla();
+    other.press_mm = 0.02;
+    assert_eq!(
+        size(HoleKind::BearingSeat, "608", &other).diameter_mm,
+        22.272
+    );
+    // A hole shrink of 0.1 mm gives 22 + 0.2 - 0.1.
     let c = size(HoleKind::BearingSeat, "608", &calibrated());
     assert_eq!((c.diameter_mm, c.opening_d_mm), (22.1, Some(19.8)));
 }
@@ -147,7 +157,7 @@ fn a_shielded_bearing_takes_the_seat_of_the_open_one() {
     // A thin-series bearing is listed under its full name.
     let thin = size(HoleKind::BearingSeat, "688ZZ", &pla());
     assert_eq!(thin.part, "688ZZ");
-    assert_eq!(thin.diameter_mm, 16.2);
+    assert_eq!(thin.diameter_mm, 16.272);
     assert_eq!(thin.depth_mm, Some(5.0));
     assert_eq!(thin.opening_d_mm, Some(14.772));
 }

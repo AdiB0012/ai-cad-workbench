@@ -374,9 +374,10 @@ fn a_bearing_seat_at_a_sketch_s_points_reports_its_opening() {
                 "on": { "face": "plate.end" }, "at": { "sketch": "marks" },
                 "kind": "bearing_seat", "size": "608ZZ" }),
     );
-    // 608: outer 22 + 2 x 0.10 press, as deep as it is wide (7 mm), the
-    // opening at the shoulder's middle, 19.6, plus 2 x 0.186.
-    assert_eq!(seat.measure["hole_d_mm"], json!(22.2));
+    // 608: outer 22 + 2 x (0.186 hole shrink - 0.05 press), as deep as it
+    // is wide (7 mm), the opening at the shoulder's middle, 19.6, plus
+    // 2 x 0.186.
+    assert_eq!(seat.measure["hole_d_mm"], json!(22.272));
     assert_eq!(seat.measure["hole_depth_mm"], json!(7.0));
     assert_eq!(seat.measure["opening_d_mm"], json!(19.972));
     assert_eq!(seat.measure["holes"], json!(["left", "right"]));
