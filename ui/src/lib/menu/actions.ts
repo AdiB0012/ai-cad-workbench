@@ -1,0 +1,154 @@
+// The right-click menu's entries as registered actions, so the palette lists
+// the same ones for the current selection (F-120, NF-20). An entry that
+// changes the model sends `edit_call` with a tool a model may call too
+// (F-902); one that only reads sends `read_call`.
+import { tick } from 'svelte';
+import type { Action, Actions } from '../actions';
+import type { CoreState } from '../core-state.svelte';
+import { isMessageKey, t } from '../i18n/index.svelte';
+import type { View } from '../view.svelte';
+import type { EditMenu } from './edit-menu.svelte';
+import { formsFor, takesReferences, targetOf } from './forms';
+
+/** What the entries act on. */
+export interface MenuContext {
+  actions: Actions;
+  core: CoreState;
+  view: View;
+  menu: EditMenu;
+}
+
+/** The menu's name for a tool, or its own name in words when the app has none for it. */
+export function toolName(tool: string): string {
+  const key: string = `tool.${tool}`;
+  return isMessageKey(key) ? t(key) : tool.replaceAll('_', ' ').replace(/^add /, '');
+}
+
+/** The entries for a feature, by the ids of their actions. */
+export const FEATURE_ENTRIES = ['feature.edit', 'feature.suppress', 'feature.delete'];
+
+/** Registers the entries for the picked feature: edit and delete. `feature.suppress` is a project action. */
+export function registerFeatureEntries({ actions, core, view }: MenuContext): () => void {
+  const picked = () => (core.recovery === null ? core.selection : null);
+  const offers = (tool: string) => core.tools.some((offered) => offered.name === tool);
+  const removes = [
+    actions.register({
+      id: 'feature.edit',
+      label: () => 'feature.edit',
+      title: () => 'feature.edit.title',
+      enabled: () => picked() !== null,
+      run: () => {
+        view.expand('project');
+        // Once the panel shows, and the menu or palette has given its focus back.
+        void tick().then(() => actions.has('properties.focus') && actions.run('properties.focus'));
+      },
+    }),
+    actions.register({
+      id: 'feature.delete',
+      label: () => 'feature.delete',
+      title: () => 'feature.delete.title',
+      enabled: () => picked() !== null && offers('delete_feature'),
+      run: () => {
+        const sel = picked();
+        if (sel) {
+          const label = t('edit.delete', { feature: `${sel.part}.${sel.feature.id}` });
+          void core.edit('delete_feature', { part: sel.part, id: sel.feature.id }, label);
+        }
+      },
+    }),
+  ];
+  return () => removes.forEach((remove) => remove());
+}
+
+/** An entry of the selection's menu. Each group stands apart from the one before. */
+export interface Entry {
+  group: 'tools' | 'ask' | 'delete';
+  action: Action;
+}
+
+/** The entries for the current selection: empty when nothing is selected. */
+export function selectionEntries({ actions, core, view, menu }: MenuContext): Entry[] {
+  const selection = core.selectedRefs;
+  const [first] = selection;
+  if (!first || core.recovery) {
+    return [];
+  }
+  const target = targetOf(selection, core.meshes);
+  const entries: Entry[] = formsFor(core.tools, target).map((form) => ({
+    group: 'tools',
+    action: {
+      id: `selection.${form.tool.name}`,
+      label: () => 'menu.tool',
+      title: () => 'menu.toolTitle',
+      params: () => ({ tool: toolName(form.tool.name) }),
+      run: () => {
+        menu.form = form;
+        view.dialog = 'tool';
+      },
+    },
+  }));
+  const offered = (name: string) => core.tools.find((tool) => tool.name === name);
+  if (target && takesReferences(offered('measure'), target)) {
+    entries.push({
+      group: 'ask',
+      action: {
+        id: 'selection.measure',
+        label: () => 'menu.measure',
+        title: () => 'menu.measureTitle',
+        run: () => {
+          // The selection's panel shows the result; it hides while measuring by clicks.
+          if (actions.has('viewport.select')) actions.run('viewport.select');
+          void menu.measure(core, target);
+        },
+      },
+    });
+  }
+  entries.push({
+    group: 'ask',
+    action: {
+      id: 'selection.ask',
+      label: () => 'menu.ask',
+      title: () => 'menu.askTitle',
+      run: () => {
+        view.expand('assistant');
+        void tick().then(() => actions.has('chat.focus') && actions.run('chat.focus'));
+      },
+    },
+  });
+  if (selection.length === 1 && first.kind === 'part' && offered('delete_part')) {
+    entries.push({
+      group: 'delete',
+      action: {
+        id: 'selection.delete_part',
+        label: () => 'menu.deletePart',
+        title: () => 'menu.deletePartTitle',
+        params: () => ({ part: first.part }),
+        run: () => {
+          const features = core.parts.find((part) => part.id === first.part)?.features.length ?? 0;
+          menu.question = {
+            tool: 'delete_part',
+            input: { part: first.part },
+            label: t('edit.deletePart', { part: first.part }),
+            title: t('confirm.deletePart', { part: first.part }),
+            text: t('confirm.deletePartText', { count: features }),
+            yes: 'confirm.delete',
+          };
+          view.dialog = 'confirm';
+        },
+      },
+    });
+  }
+  return entries;
+}
+
+/** The name of a field in a tool's form, or its own name when the app has none for it. */
+export function fieldName(field: string): string {
+  const key: string = `field.${field}`;
+  return isMessageKey(key) ? t(key) : field;
+}
+
+/** A word a choice offers, such as `heat_insert`, as the form shows it. */
+export function optionName(word: string): string {
+  const key: string = `option.${word}`;
+  return isMessageKey(key) ? t(key) : word;
+}

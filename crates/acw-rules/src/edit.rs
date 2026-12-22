@@ -228,6 +228,13 @@ pub fn copied(source: &Material, id: String, name: &str) -> Result<Material, Err
 /// end when `taken` says the id is in use. German letters are spelled out
 /// (`ä` as `ae`, `ß` as `ss`); other letters outside a to z end a word.
 pub fn new_id(name: &str, taken: impl Fn(&str) -> bool) -> String {
+    new_id_or(name, "material", taken)
+}
+
+/// [`new_id`] for anything else the user brings in, such as an imported
+/// printer (F-500): `otherwise` is the word the id takes when the name
+/// has no letter or digit from a to z.
+pub fn new_id_or(name: &str, otherwise: &str, taken: impl Fn(&str) -> bool) -> String {
     let mut words = String::new();
     for c in name.to_lowercase().chars() {
         let spelled = match c {
@@ -255,7 +262,7 @@ pub fn new_id(name: &str, taken: impl Fn(&str) -> bool) -> String {
     }
     let words = words.trim_matches('-');
     let base = if words.is_empty() {
-        format!("{USER_ID_PREFIX}material")
+        format!("{USER_ID_PREFIX}{otherwise}")
     } else {
         format!("{USER_ID_PREFIX}{words}")
     };
@@ -478,6 +485,7 @@ mod tests {
         );
         assert_eq!(new_id("  --  ", free), "user-material");
         assert_eq!(new_id("日本", free), "user-material");
+        assert_eq!(new_id_or("日本", "printer", free), "user-printer");
         let long = new_id(&"a".repeat(100), free);
         assert_eq!(long.len(), USER_ID_PREFIX.len() + MAX_ID_WORDS_LEN);
         assert_eq!(new_id("ab-cd", free), "user-ab-cd");

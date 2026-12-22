@@ -5,7 +5,7 @@
 # coordinates start at the plate's front-left corner, with X to the right
 # and Y to the back, as in Bambu Studio.
 
-schema_version = 1
+schema_version = 2
 id = "bambu-lab-p1p"
 name = "Bambu Lab P1P"
 vendor = "Bambu Lab"
@@ -41,35 +41,46 @@ cite = ["print-volume"]
 enclosed = false
 cite = ["filament-guide"]
 
+# Layer heights are the range Bambu Studio allows each nozzle size.
 [[nozzles]]
 diameter_mm = 0.4
 material = "stainless_steel"
+min_layer_mm = 0.08
+max_layer_mm = 0.28
 included = true
-cite = ["p1p-box"]
+cite = ["p1p-box", "bambu-studio"]
 
 [[nozzles]]
 diameter_mm = 0.2
 material = "stainless_steel"
+min_layer_mm = 0.04
+max_layer_mm = 0.14
 included = false
-cite = ["p1-hotend"]
+cite = ["p1-hotend", "bambu-studio"]
 
 [[nozzles]]
 diameter_mm = 0.4
 material = "hardened_steel"
+min_layer_mm = 0.08
+max_layer_mm = 0.28
 included = false
-cite = ["p1-hotend"]
+cite = ["p1-hotend", "bambu-studio"]
 
 [[nozzles]]
 diameter_mm = 0.6
 material = "hardened_steel"
+min_layer_mm = 0.12
+max_layer_mm = 0.42
 included = false
-cite = ["p1-hotend"]
+cite = ["p1-hotend", "bambu-studio"]
 
 [[nozzles]]
 diameter_mm = 0.8
 material = "hardened_steel"
+min_layer_mm = 0.16
+max_layer_mm = 0.56
 included = false
-cite = ["p1-hotend"]
+cite = ["p1-hotend", "bambu-studio"]
 
 # The P1P and the P1S share one heatbed, so they take the same plates.
 [[plates]]
@@ -136,3 +147,8 @@ checked = "2026-12-19"
 title = "Bambu Cool Plate SuperTack, section Compatible Models (Bambu Lab Wiki)"
 url = "https://wiki.bambulab.com/en/filament-acc/acc/bambu-cool-plate-supertack"
 checked = "2026-12-19"
+
+[sources.bambu-studio]
+title = "Bambu Studio printer presets, min_layer_height and max_layer_height: Bambu Lab P1P 0.2, 0.6 and 0.8 nozzle.json, and fdm_machine_common.json for 0.4 mm (GitHub)"
+url = "https://github.com/bambulab/BambuStudio/tree/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/machine"
+checked = "2026-12-22"
