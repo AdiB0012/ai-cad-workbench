@@ -21,7 +21,7 @@ use crate::Shell;
 use crate::chat::{AGENT_STREAM, Piece};
 use crate::clock;
 use crate::selection::Target;
-use crate::settings::LimitSettings;
+use crate::settings::{LimitSettings, PriceSettings};
 use crate::startup::SmokeReport;
 use crate::turn::TurnControl;
 use crate::workbench::{Applied, ChatTurn, EditResult, Failure, MakeGeometry, Snapshot, Workbench};
@@ -244,8 +244,10 @@ impl Bench {
             if let Err(failure) = &opened {
                 eprintln!("the library database did not open: {}", failure.detail);
             }
-            let _ = bench.change(&app, move |wb, _| {
+            let _ = bench.change(&app, move |wb, at| {
                 wb.set_library(opened);
+                // F-305: the same file keeps the cost ledger.
+                wb.refresh_costs(at);
                 Ok(())
             });
         });
@@ -1252,6 +1254,34 @@ pub async fn limits_set<R: Runtime>(
     limits: LimitSettings,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| wb.set_limits(limits)).await
+}
+
+/// Sets what a million tokens of `provider`'s model `model` cost, in US
+/// dollars, or goes back to the built-in price without `price` (F-305).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn price_set<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    provider: String,
+    model: String,
+    price: Option<PriceSettings>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| {
+        wb.set_model_price(&provider, &model, price)
+    })
+    .await
+}
+
+/// Sets what `provider`'s replies may cost in a month, in US dollars, or no
+/// budget without `usd` (F-305).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn budget_set<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    provider: String,
+    usd: Option<f64>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| wb.set_budget(&provider, usd)).await
 }
 
 /// The system's file picker for an image, over the window. The core reads

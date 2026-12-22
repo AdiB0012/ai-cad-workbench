@@ -76,6 +76,9 @@ pub struct Slices {
     /// The built-in materials, the user's edits and the materials the
     /// user added (F-502).
     pub materials: MaterialsView,
+    /// What the assistant's replies cost, per provider and project, with
+    /// the budgets and prices (F-305).
+    pub costs: crate::costs::CostsView,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -539,6 +542,8 @@ pub struct Workbench {
     /// The materials, and the library database that keeps the user's
     /// (F-502).
     materials: Materials,
+    /// What the assistant's replies cost (F-305).
+    costs: crate::costs::Costs,
 }
 
 /// How many servers' answers the models slice keeps.
@@ -562,6 +567,8 @@ pub struct ChatTurn {
 #[derive(Clone)]
 struct LiveTurn {
     provider: Arc<dyn Provider>,
+    /// The adapter's name, for the ledger (F-305).
+    adapter: &'static str,
     control: Arc<TurnControl>,
 }
 
@@ -615,6 +622,7 @@ impl Workbench {
             calibrated: crate::calibration::Calibrated::new(),
             fits: crate::calibration::FitsView::default(),
             materials: Materials::new(),
+            costs: crate::costs::Costs::default(),
         }
     }
 
@@ -671,6 +679,96 @@ impl Workbench {
             Err(failure) => Some(failure),
         };
         self.fits = crate::calibration::view(&self.calibrated, library_error);
+    }
+
+    /// Adds up the ledger again: what the month of `at` and the open project
+    /// have cost (F-305). Until the app has opened the library there is
+    /// nothing to add up; opening it comes back here.
+    pub fn refresh_costs(&mut self, at: &str) {
+        if !self.materials.library_answered() {
+            return;
+        }
+        let project = self.project_folder();
+        self.costs
+            .refresh(self.materials.shared_library(), project.as_deref(), at);
+    }
+
+    /// The open project's folder, as the ledger names the project.
+    fn project_folder(&self) -> Option<String> {
+        match &self.phase {
+            Phase::Open(open) => Some(open.root().display().to_string()),
+            Phase::Closed | Phase::Recovering(_) => None,
+        }
+    }
+
+    /// Sets the price of `provider`'s model `model`, or goes back to the
+    /// built-in one with `None`, and keeps it in the settings file (F-305).
+    /// It counts from the next turn on, even when the file cannot be
+    /// written. What the ledger holds keeps the cost it was counted at.
+    pub fn set_model_price(
+        &mut self,
+        provider: &str,
+        model: &str,
+        price: Option<crate::settings::PriceSettings>,
+    ) -> Result<(), Failure> {
+        let models = crate::costs::set_price(&self.settings.models, provider, model, price)?;
+        let saved = self.keep_models(models);
+        self.set_price(crate::turn::price_of(&self.settings.models));
+        saved
+    }
+
+    /// Sets what `provider`'s replies may cost in a month, or no budget
+    /// with `None`, and keeps it in the settings file (F-305). It holds
+    /// from the next turn on, even when the file cannot be written.
+    pub fn set_budget(&mut self, provider: &str, usd: Option<f64>) -> Result<(), Failure> {
+        let models = crate::costs::set_budget(&self.settings.models, provider, usd)?;
+        self.keep_models(models)
+    }
+
+    /// Takes `models` into the settings and saves them.
+    fn keep_models(&mut self, models: crate::settings::ModelSettings) -> Result<(), Failure> {
+        let settings = AppSettings {
+            models,
+            ..self.settings.clone()
+        };
+        let saved = self.save_settings(&settings);
+        self.settings = settings;
+        self.settings_error = saved.as_ref().err().map(|f| f.detail.clone());
+        saved
+    }
+
+    /// Adds a reply of `turn` to the ledger and to the session's log
+    /// (F-305, D-11). A reply whose provider reported no tokens adds
+    /// nothing.
+    fn record_usage(&mut self, turn: &LiveTurn, usage: acw_gateway::Usage, at: &str) {
+        let Phase::Open(open) = &mut self.phase else {
+            return;
+        };
+        if usage == acw_gateway::Usage::default() {
+            return;
+        }
+        let cost_usd = self.chat.turn_price().map(|price| price.cost_usd(usage));
+        let model = turn.provider.model();
+        open.log.record(&acw_tools::Event::Usage {
+            at: at.to_owned(),
+            provider: turn.adapter.to_owned(),
+            model: model.to_owned(),
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cost_usd,
+        });
+        self.costs.record(
+            self.materials.shared_library(),
+            acw_store::LedgerRow {
+                at: at.to_owned(),
+                provider: turn.adapter.to_owned(),
+                model: model.to_owned(),
+                project: open.root().display().to_string(),
+                input_tokens: usage.input_tokens,
+                output_tokens: usage.output_tokens,
+                cost_usd,
+            },
+        );
     }
 
     /// Saves the user's values for the material `id` in the library
@@ -1127,6 +1225,8 @@ impl Workbench {
             }
             Opening::Recover(recovery) => Phase::Recovering(Box::new(recovery)),
         };
+        // F-305: what this project has cost so far.
+        self.refresh_costs(at);
     }
 
     /// A recovery waits for the user's answer before anything else
@@ -1471,6 +1571,22 @@ impl Workbench {
             }
             _ => {}
         }
+        // F-305: a month whose budget is used up starts no turn that costs
+        // money. A turn that runs stops at the budget as at a limit.
+        self.refresh_costs(at);
+        let budget = self.costs.budget(&self.settings.models, self.price);
+        if let Some(budget) = budget
+            && budget.used_usd >= budget.allowed_usd
+        {
+            return Err(Failure::new(
+                "budget_reached",
+                format!(
+                    "this month's replies cost {:.2} of {:.2} US dollars",
+                    budget.used_usd, budget.allowed_usd
+                ),
+            ));
+        }
+        self.chat.set_budget(budget);
         let selection = self.selection.iter().map(to_agent).collect();
         // F-302: the turn goes by what the model in use can do.
         let abilities = self.abilities();
@@ -1489,6 +1605,11 @@ impl Workbench {
                 let control = TurnControl::new(self.halt.clone());
                 self.live = Some(LiveTurn {
                     provider: Arc::clone(&provider),
+                    adapter: self
+                        .settings
+                        .models
+                        .provider
+                        .map_or("unknown", ProviderKind::name),
                     control: Arc::clone(&control),
                 });
                 Ok(ChatTurn {
@@ -1525,6 +1646,13 @@ impl Workbench {
         at: &str,
     ) -> Option<NextReply> {
         let ctx = self.chat.context();
+        // F-305: the reply's tokens go in the ledger before its calls run.
+        if self.chat.turn() == Some(turn)
+            && let Outcome::Ended(reply) = &outcome
+            && let Some(live) = self.live.clone()
+        {
+            self.record_usage(&live, reply.usage, at);
+        }
         let control = self.live.as_ref().map(|t| Arc::clone(&t.control));
         let Phase::Open(open) = &mut self.phase else {
             // A turn ends with its project.
@@ -1722,6 +1850,9 @@ impl Workbench {
             &self.detected,
         );
         slices.fits = self.fits.clone();
+        slices.costs = self
+            .costs
+            .view(&self.settings.models, self.project_folder().as_deref());
         slices
     }
 
@@ -1782,6 +1913,7 @@ impl Workbench {
                     materials: MaterialsView::default(),
                     preview: self.pending(open),
                     fits: crate::calibration::FitsView::default(),
+                    costs: crate::costs::CostsView::default(),
                 }
             }
         }
@@ -3108,6 +3240,150 @@ mod tests {
         wb.chat_stop(turn.id, String::new(), never, Cause::User, AT);
         assert_eq!(wb.chat_turn(), Some(new.id));
         assert!(staging(&wb));
+    }
+
+    /// ACW-46, "Done when": the session's cost shows in the panel and per
+    /// provider, and a budget first warns, then stops the turn cleanly.
+    /// The next turn does not start until the budget is raised (F-305).
+    #[test]
+    fn a_budget_warns_first_then_stops_the_turn_and_holds_the_next() {
+        use acw_gateway::testing::Scripted;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        let settings = AppSettings {
+            models: crate::settings::ModelSettings {
+                provider: Some(ProviderKind::Anthropic),
+                ..crate::settings::ModelSettings::default()
+            },
+            ..AppSettings::default()
+        };
+        wb.set_net(None, Some(dir.path().join("config")), settings, None);
+        wb.set_library(Ok(Library::in_memory().unwrap()));
+        wb.set_provider(Some(Arc::new(Scripted::new("claude-sonnet-5-5", []))));
+        let price = crate::settings::PriceSettings {
+            input_usd_per_mtok: 2.0,
+            output_usd_per_mtok: 10.0,
+        };
+        wb.set_model_price("anthropic", "claude-sonnet-5-5", Some(price))
+            .unwrap();
+        wb.set_budget("anthropic", Some(1.0)).unwrap();
+        let costs = |wb: &mut Workbench| {
+            wb.publish();
+            let slices = wb.snapshot().slices;
+            let chat = serde_json::to_value(&slices.chat).unwrap();
+            let costs = serde_json::to_value(&slices.costs).unwrap();
+            (
+                chat,
+                costs["providers"][1].clone(),
+                costs["project"].clone(),
+            )
+        };
+        let using = |outcome: Outcome, output_tokens: u64| {
+            let Outcome::Ended(mut reply) = outcome else {
+                unreachable!()
+            };
+            reply.usage.output_tokens = output_tokens;
+            Outcome::Ended(reply)
+        };
+
+        let turn = wb.chat_send("Look.", AT).unwrap();
+        let looking = || replied("Looking.", &["get_model_summary"]);
+        let next = wb
+            .chat_finish(turn.id, String::new(), using(looking(), 80_000), AT)
+            .expect("80% of the budget: the turn goes on");
+        let (chat, anthropic, _) = costs(&mut wb);
+        assert_eq!(anthropic["budget"]["state"], "near");
+        assert_eq!(chat["turn"], next.id);
+        assert!(
+            wb.chat_finish(next.id, String::new(), using(looking(), 20_000), AT)
+                .is_none()
+        );
+        let (chat, anthropic, of_project) = costs(&mut wb);
+        assert_eq!(anthropic["budget"]["state"], "reached");
+        assert!(chat["turn"].is_null());
+        assert!(!staging(&wb), "the turn ended cleanly");
+        let last = chat["messages"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(last["state"], "limit");
+        assert_eq!(last["limit"]["limit"], "budget");
+        for cost in [
+            &chat["session"]["cost_usd"],
+            &chat["spent"]["cost_usd"],
+            &anthropic["month"]["cost_usd"],
+            &anthropic["since_start"]["cost_usd"],
+            &of_project["cost_usd"],
+        ] {
+            assert!((cost.as_f64().unwrap() - 1.0).abs() < 1e-9, "{cost}");
+        }
+
+        // No message starts a turn now, and none is added.
+        let refused = wb.chat_send("More.", AT).err().unwrap();
+        assert_eq!(refused.code, "budget_reached");
+        assert_eq!(wb.chat.entries().len(), 3);
+        assert!(!staging(&wb));
+        wb.set_budget("anthropic", Some(5.0)).unwrap();
+        let turn = wb.chat_send("More.", AT).unwrap();
+        // A reply that is stopped reports no tokens.
+        wb.chat_stop(turn.id, String::new(), |_| String::new(), Cause::User, AT);
+        assert_eq!(costs(&mut wb).2, of_project);
+
+        // D-11: the session's log holds each reply's tokens and cost.
+        let logs = std::fs::read_dir(folder.join("logs").join("agent")).unwrap();
+        let used: Vec<acw_tools::Event> = logs
+            .flat_map(|f| FileActionLog::open(&f.unwrap().path()).read().unwrap())
+            .filter(|e| matches!(e, acw_tools::Event::Usage { .. }))
+            .collect();
+        assert_eq!(used.len(), 2, "{used:?}");
+
+        // Opened again, the project keeps its cost; the session starts over.
+        wb.close().unwrap();
+        wb.open(&folder, AT).unwrap();
+        let (chat, _, again) = costs(&mut wb);
+        assert_eq!(again, of_project);
+        assert_eq!(chat["session"]["tokens"], 0);
+    }
+
+    /// F-305: a used-up budget does not hold a model that costs nothing.
+    #[test]
+    fn a_used_up_budget_leaves_a_free_model_alone() {
+        use acw_gateway::testing::Scripted;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let mut models = crate::settings::ModelSettings {
+            provider: Some(ProviderKind::OpenaiCompatible),
+            ..crate::settings::ModelSettings::default()
+        };
+        models.openai_compatible.model = "qwen3:8b".into();
+        let settings = AppSettings {
+            models,
+            ..AppSettings::default()
+        };
+        wb.set_net(None, Some(dir.path().join("config")), settings, None);
+        let library = Library::in_memory().unwrap();
+        library
+            .add_ledger_row(&acw_store::LedgerRow {
+                at: AT.into(),
+                provider: "openai_compatible".into(),
+                model: "a-hosted-model".into(),
+                project: "/another".into(),
+                input_tokens: 1,
+                output_tokens: 1,
+                cost_usd: Some(9.0),
+            })
+            .unwrap();
+        wb.set_library(Ok(library));
+        wb.set_provider(Some(Arc::new(Scripted::new("qwen3:8b", []))));
+        wb.set_budget("openai_compatible", Some(5.0)).unwrap();
+        // A price the app does not know may cost money: no turn starts.
+        assert_eq!(
+            wb.chat_send("Hi", AT).err().map(|f| f.code),
+            Some("budget_reached")
+        );
+        // On this computer the model is free.
+        wb.set_price(Some(Price::FREE));
+        assert!(wb.chat_send("Hi", AT).is_ok());
     }
 
     /// A turn that read an image, at its call to `export`: the call waits

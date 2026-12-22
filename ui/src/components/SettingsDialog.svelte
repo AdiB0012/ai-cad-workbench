@@ -11,8 +11,9 @@
   // provider's API key in the OS keychain. A key goes to the core once and
   // is not kept here; the window only learns whether the keychain holds
   // one. F-302: each card shows what its model can do, and the user can
-  // set each value by hand. F-502: the materials section edits and adds
-  // materials (MaterialsSettings).
+  // set each value by hand. F-305: each card shows what its replies cost,
+  // with the monthly budget and the model's price (CostsSection). F-502:
+  // the materials section edits and adds materials (MaterialsSettings).
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { Failure, Limits, ModelProvider } from '../lib/core';
@@ -24,6 +25,7 @@
   import ActionButton from './ActionButton.svelte';
   import CalibrationSection from './CalibrationSection.svelte';
   import CapabilitiesTable from './CapabilitiesTable.svelte';
+  import CostsSection from './CostsSection.svelte';
   import MaterialsSettings from './MaterialsSettings.svelte';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
@@ -417,6 +419,7 @@
                 </div>
               {/if}
               <CapabilitiesTable {provider} />
+              <CostsSection {provider} />
             </div>
           {/each}
           <p class="note">{t('keys.where')}</p>

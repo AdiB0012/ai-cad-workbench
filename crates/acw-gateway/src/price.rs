@@ -1,12 +1,13 @@
-//! What a model's tokens cost, so a turn can stop at its cost limit
-//! (F-209, F-305; docs/architecture.md, "Guardrails").
+//! What a model's tokens cost, so a turn can stop at its cost limit and
+//! the ledger can count it (F-209, F-305; docs/architecture.md,
+//! "Gateway" and "Guardrails").
 //!
-//! The prices are the provider's list prices in US dollars per million
-//! tokens, as its pricing page gave them on the date [`SOURCE`] names.
-//! Usage comes from the provider's own report of each reply ([`Usage`]).
-//! A model without a price here has no known cost: its turns keep their
-//! other limits. The price table that the user edits, and the ledger per
-//! project and provider, come with F-305.
+//! The built-in prices are the provider's list prices in US dollars per
+//! million tokens, as its pricing page gave them on the date [`SOURCE`]
+//! names. Usage comes from the provider's own report of each reply
+//! ([`Usage`]). The user's own price for a model, from Settings, goes over
+//! the built-in one; the app keeps those. A model with neither has no
+//! known cost: its turns keep their other limits.
 
 use crate::Usage;
 
@@ -38,7 +39,9 @@ impl Price {
     /// own computer.
     pub const FREE: Self = Self::flat(0.0, 0.0);
 
-    const fn flat(input_usd_per_mtok: f64, output_usd_per_mtok: f64) -> Self {
+    /// One input and one output price for every request, such as a price
+    /// the user sets.
+    pub const fn flat(input_usd_per_mtok: f64, output_usd_per_mtok: f64) -> Self {
         Self {
             input_usd_per_mtok,
             output_usd_per_mtok,
