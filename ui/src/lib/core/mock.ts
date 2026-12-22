@@ -723,6 +723,7 @@ export function mockProjects(): Record<string, MockProject> {
           id: 'cover',
           made_for,
           lifecycle: MOCK_MODELED,
+          weight: null,
           aliases: {},
           features: [
             feature('cover_outline', 'sketch', {
@@ -750,6 +751,7 @@ export function mockProjects(): Record<string, MockProject> {
           id: 'clip',
           made_for,
           lifecycle: MOCK_MODELED,
+          weight: null,
           aliases: {},
           features: [
             feature('clip_outline', 'sketch', {
