@@ -3548,20 +3548,35 @@
             "description": "Names the feature made (Appendix B, 5.1)"
           },
           "hole_d_mm": {
-            "type": "number"
+            "type": "number",
+            "description": "The diameter drilled: a plain hole's own, or the rules engine's from the fit table"
           },
           "hole_depth_mm": {
-            "type": "number"
+            "type": "number",
+            "description": "How deep a blind hole goes; none for a through hole"
+          },
+          "nut_flats_mm": {
+            "type": "number",
+            "description": "A captive nut's pocket: across its flats"
+          },
+          "nut_depth_mm": {
+            "type": "number",
+            "description": "A captive nut's pocket: how deep it goes"
+          },
+          "opening_d_mm": {
+            "type": "number",
+            "description": "A bearing seat's opening through its shoulder"
           },
           "fit_source": {
             "type": "string",
-            "description": "Where the numbers came from, such as default:P1S/PETG or calibrated:P1S/PETG/2026-12-20"
+            "description": "Where the numbers came from, such as default:bambu-lab-p1s/petg; input for a plain hole, whose diameter the call gives"
           },
           "holes": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "The ids of the points the holes are drilled at"
           }
         }
       },
@@ -3604,8 +3619,8 @@
           "size": "M3"
         },
         "measure": {
-          "volume_mm3": 61740.0,
-          "volume_change_mm3": -110.0,
+          "volume_mm3": 61648.8,
+          "volume_change_mm3": -201.2,
           "bbox_mm": {
             "min": [
               -120.0,
@@ -3629,9 +3644,9 @@
             "servo_inserts[front].wall",
             "servo_inserts[front].floor"
           ],
-          "hole_d_mm": 4.1,
-          "hole_depth_mm": 5.7,
-          "fit_source": "default:P1S/PETG",
+          "hole_d_mm": 4.372,
+          "hole_depth_mm": 6.7,
+          "fit_source": "default:bambu-lab-p1s/petg",
           "holes": [
             "rear",
             "front"
@@ -3695,24 +3710,37 @@
         "type": "object",
         "required": [
           "results",
-          "target"
+          "target",
+          "version"
         ],
         "additionalProperties": false,
         "properties": {
           "target": {
-            "type": "string"
+            "type": "string",
+            "description": "The target the part was checked against."
+          },
+          "version": {
+            "type": "string",
+            "description": "The version of the part that was checked: its geometry hash (AD-14)."
           },
           "results": {
             "type": "array",
+            "description": "One result for each check that ran, in the order of the check list.",
             "items": {
               "type": "object",
               "required": [
                 "check",
                 "status"
               ],
+              "additionalProperties": false,
               "properties": {
                 "check": {
-                  "type": "string"
+                  "enum": [
+                    "overhang",
+                    "min_wall",
+                    "smallest_feature",
+                    "build_volume"
+                  ]
                 },
                 "status": {
                   "enum": [
@@ -3728,13 +3756,19 @@
                   "type": "number"
                 },
                 "angle_deg": {
-                  "type": "number"
+                  "type": "number",
+                  "description": "overhang: the steepest overhang, from the vertical"
+                },
+                "limit_deg": {
+                  "type": "number",
+                  "description": "overhang: the limit, from the vertical"
                 },
                 "faces": {
                   "type": "array",
                   "items": {
                     "type": "string"
-                  }
+                  },
+                  "description": "The faces past the limit, by name, sorted"
                 },
                 "excess_mm": {
                   "type": "array",
@@ -3757,26 +3791,20 @@
         "input": {
           "part": "chassis",
           "checks": [
-            "min_wall",
-            "build_volume"
+            "overhang"
           ]
         },
         "measure": {
-          "target": "P1S/0.4/PETG",
+          "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg",
+          "version": "3f9a1c2e7b4d8f6a0c5e9b1d3a7f2c8e4b6d0a9f1e3c5b7d9f2a4c6e8b0d1f3a",
           "results": [
             {
-              "check": "min_wall",
-              "status": "pass",
-              "value_mm": 1.6,
-              "limit_mm": 0.8
-            },
-            {
-              "check": "build_volume",
-              "status": "pass",
-              "excess_mm": [
-                0.0,
-                0.0,
-                0.0
+              "check": "overhang",
+              "status": "warn",
+              "angle_deg": 90.0,
+              "limit_deg": 45.0,
+              "faces": [
+                "bridge.start"
               ]
             }
           ]

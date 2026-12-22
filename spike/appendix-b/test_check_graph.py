@@ -110,6 +110,17 @@ def _floor_of_a_through_hole(g: dict[str, Any]) -> None:
     feature(g, "nose_round")["edges"][0]["edge"][0] = "vent[a].floor"
 
 
+def _floor_of_a_captive_nut(g: dict[str, Any]) -> None:
+    feature(g, "servo_inserts")["kind"] = "captive_nut"
+    feature(g, "insert_chamfer")["edges"][0]["edge"][0] = "servo_inserts[rear].floor"
+
+
+def _floor_of_a_bearing_seat(g: dict[str, Any]) -> None:
+    feature(g, "servo_inserts")["kind"] = "bearing_seat"
+    feature(g, "servo_inserts")["size"] = "608"
+    feature(g, "insert_chamfer")["edges"][0]["edge"][0] = "servo_inserts[rear].floor"
+
+
 RULE_CASES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "a reference to a later feature": (_forward_reference, "later feature"),
     "a side named after no sketch entity": (_unknown_entity, "no entity 'e_tail'"),
@@ -120,7 +131,31 @@ RULE_CASES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "a profile that is not a sketch": (_profile_not_a_sketch, "is a extrude"),
     "an alias that does not exist": (_unknown_alias, "is no alias"),
     "the floor of a through hole": (_floor_of_a_through_hole, "makes no face 'floor'"),
+    "the floor of a captive nut, which goes through": (
+        _floor_of_a_captive_nut,
+        "makes no face 'floor'",
+    ),
+    "the floor of a bearing seat, which is its seat": (
+        _floor_of_a_bearing_seat,
+        "makes no face 'floor'",
+    ),
 }
+
+
+@pytest.mark.parametrize(
+    ("kind", "size", "role"),
+    [
+        ("captive_nut", "M3", "nut"),
+        ("bearing_seat", "608", "seat"),
+        ("bearing_seat", "608", "opening"),
+        ("tapped", "M3", "floor"),
+    ],
+)
+def test_each_hole_kind_makes_its_own_faces(kind: str, size: str, role: str) -> None:
+    g = copy.deepcopy(SAMPLE)
+    feature(g, "servo_inserts").update({"kind": kind, "size": size})
+    feature(g, "insert_chamfer")["edges"][0]["edge"][1] = f"servo_inserts[front].{role}"
+    assert check(g).errors == []
 
 
 @pytest.mark.parametrize("case", list(RULE_CASES))
