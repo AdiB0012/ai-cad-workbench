@@ -3,7 +3,6 @@
 //! `ui/src/lib/core/types.ts`; `ui/src/lib/core/mock.ts` answers them in
 //! UI tests.
 
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -246,7 +245,7 @@ impl Bench {
                 )),
             };
             if let Err(failure) = &opened {
-                eprintln!("the library database did not open: {}", failure.detail);
+                crate::report!("the library database did not open: {}", failure.detail);
             }
             let _ = bench.change(&app, move |wb, at| {
                 wb.set_library(opened);
@@ -291,7 +290,7 @@ impl Bench {
                 Some(Arc::new(net))
             }
             Err(err) => {
-                eprintln!("nothing can go online in this session: {err}");
+                crate::report!("nothing can go online in this session: {err}");
                 None
             }
         };
@@ -423,7 +422,7 @@ impl Bench {
         let (bench, app) = (self.clone(), app.clone());
         tauri::async_runtime::spawn(async move {
             if let Err(err) = bench.detect_capabilities(&app, None, false).await {
-                eprintln!("the model's capabilities were not detected: {}", err.detail);
+                crate::report!("the model's capabilities were not detected: {}", err.detail);
             }
         })
     }
@@ -524,7 +523,7 @@ impl Bench {
             // A patch that does not arrive leaves a gap; the UI then asks
             // for a snapshot.
             if let Err(err) = app.emit(STATE_PATCH, &patch) {
-                eprintln!("state:patch {} not sent: {err}", patch.revision);
+                crate::report!("state:patch {} not sent: {err}", patch.revision);
             }
         }
         let waiting = bench.view_waiting() || bench.checks_waiting();
@@ -572,7 +571,7 @@ impl Bench {
             });
         if let Err(err) = spawned {
             self.viewing.store(false, Ordering::Release);
-            eprintln!("the view's parts are not built: no thread: {err}");
+            crate::report!("the view's parts are not built: no thread: {err}");
         }
     }
 
@@ -616,7 +615,7 @@ impl Bench {
                 tokio::time::timeout(LAST_REPLY_WAIT, streaming.task).await
             });
             if gone.is_err() {
-                eprintln!("the reply under way did not stop on exit");
+                crate::report!("the reply under way did not stop on exit");
             }
         }
         closed.map(|_| ())
@@ -675,7 +674,7 @@ impl Bench {
                     .halt(&app, Some(control), Cause::Limit(Limit::Time))
                     .await
             {
-                eprintln!("the turn did not stop at its time limit: {}", err.detail);
+                crate::report!("the turn did not stop at its time limit: {}", err.detail);
             }
         });
     }
@@ -713,7 +712,7 @@ impl Bench {
                     // A piece that does not arrive leaves a gap; the window
                     // then shows the reply when it ends.
                     if let Err(err) = app.emit(AGENT_STREAM, &piece) {
-                        eprintln!("agent:stream {id}/{} not sent: {err}", piece.seq);
+                        crate::report!("agent:stream {id}/{} not sent: {err}", piece.seq);
                     }
                 };
                 let outcome = match turn.provider.chat(&turn.request, &mut sink).await {
@@ -746,7 +745,7 @@ impl Bench {
                     })
                 });
                 if let Err(err) = ended.await {
-                    eprintln!("the reply {id} did not end: {err}");
+                    crate::report!("the reply {id} did not end: {err}");
                 }
             })
         };
@@ -1793,9 +1792,7 @@ async fn keys_change<R: Runtime>(
 /// the exit code still carries the result, so a failed write is ignored.
 pub(crate) fn print_report(report: &SmokeReport) {
     if let Ok(line) = serde_json::to_string(report) {
-        let mut out = std::io::stdout().lock();
-        let _ = writeln!(out, "{line}");
-        let _ = out.flush();
+        crate::report::say(&line);
     }
 }
 
