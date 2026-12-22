@@ -1,0 +1,241 @@
+<script lang="ts">
+  // The right-click menu (F-120; docs/architecture.md, "Right-click menu"):
+  // a small desktop menu at the pointer with the actions for the selection,
+  // or for the feature picked in the project tree. Its entries are registered
+  // actions, also while the menu is closed, so the palette lists the same
+  // ones for the current selection (NF-20).
+  import { getContext, tick, untrack } from 'svelte';
+  import type { Actions } from '../lib/actions';
+  import type { CoreState } from '../lib/core-state.svelte';
+  import { t } from '../lib/i18n/index.svelte';
+  import { FEATURE_ENTRIES, registerFeatureEntries, selectionEntries } from '../lib/menu/actions';
+  import type { EditMenu } from '../lib/menu/edit-menu.svelte';
+  import { selectionLabel } from '../lib/selection-label';
+  import type { View } from '../lib/view.svelte';
+  import Icon from './Icon.svelte';
+
+  const actions = getContext<Actions>('actions');
+  const core = getContext<CoreState>('core');
+  const view = getContext<View>('view');
+  const menu = getContext<EditMenu>('menu');
+  const context = { actions, core, view, menu };
+
+  const entries = $derived(selectionEntries(context));
+  $effect.pre(() => registerFeatureEntries(context));
+  $effect.pre(() => {
+    const removes = entries.map(({ action }) => actions.register(action));
+    return () => removes.forEach((remove) => remove());
+  });
+
+  /** The entries of the open menu, with a line before each new group. */
+  const rows = $derived.by(() => {
+    if (menu.open?.about === 'feature') {
+      return FEATURE_ENTRIES.map((id) => ({ action: actions.get(id), apart: id === 'feature.delete' }));
+    }
+    return entries.map(({ action, group }, i) => ({ action, apart: i > 0 && entries[i - 1]?.group !== group }));
+  });
+
+  /** What the menu is about, as its first line says. */
+  const about = $derived.by(() => {
+    const picked = core.selection;
+    if (menu.open?.about === 'feature') {
+      return picked ? `${picked.part}.${picked.feature.id} · ${picked.feature.kind}` : '';
+    }
+    const [first, ...others] = core.selectedRefs;
+    if (!first) return '';
+    return others.length === 0 ? selectionLabel(first) : t('menu.selected', { count: core.selectedRefs.length });
+  });
+
+  let box = $state<HTMLElement>();
+  let place = $state({ left: 0, top: 0 });
+  /** What had the focus before the menu opened. */
+  let opener: Element | null = null;
+
+  /** The gap between the window's edge and the menu. */
+  const EDGE = 4;
+
+  /** Puts the menu at the pointer, or to its left or above it for want of room. */
+  function placeAt(x: number, y: number): void {
+    const width = box?.offsetWidth ?? 0;
+    const height = box?.offsetHeight ?? 0;
+    const left = x + width > window.innerWidth - EDGE ? x - width : x;
+    const top = y + height > window.innerHeight - EDGE ? y - height : y;
+    place = { left: Math.max(EDGE, left), top: Math.max(EDGE, top) };
+  }
+
+  $effect.pre(() => {
+    const open = menu.open;
+    if (!open) return;
+    untrack(() => {
+      if (!box?.contains(document.activeElement)) opener = document.activeElement;
+      placeAt(open.x, open.y);
+    });
+    void tick().then(() => {
+      placeAt(open.x, open.y);
+      items()[0]?.focus();
+    });
+  });
+
+  // What the menu was about is gone, such as a selection the model dropped,
+  // or a dialog came over it.
+  $effect(() => {
+    if (menu.open && (about === '' || rows.length === 0 || view.dialog !== null)) menu.hide();
+  });
+
+  function items(): HTMLElement[] {
+    return [...(box?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])') ?? [])];
+  }
+
+  /** Closes the menu and gives the focus back. */
+  function close(): void {
+    menu.hide();
+    if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+  }
+
+  function run(id: string): void {
+    // The menu goes first, so the action acts on the window and a dialog it
+    // opens gives the focus back to where it was before the menu.
+    close();
+    actions.run(id);
+  }
+
+  function onkeydown(event: KeyboardEvent): void {
+    // A key with Ctrl or Alt is a shortcut of the window; the rest are the menu's.
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    event.stopPropagation();
+    const list = items();
+    const at = list.indexOf(document.activeElement as HTMLElement);
+    const to = {
+      ArrowDown: at + 1,
+      ArrowUp: at < 0 ? list.length - 1 : at - 1,
+      Home: 0,
+      End: list.length - 1,
+    }[event.key];
+    if (to !== undefined && list.length > 0) {
+      event.preventDefault();
+      list[(to + list.length) % list.length]?.focus();
+    } else if (event.key === 'Escape' || event.key === 'Tab') {
+      event.preventDefault();
+      close();
+    }
+  }
+
+  // A press outside the menu, or the focus going elsewhere, closes it.
+  function onoutside(event: Event): void {
+    if (menu.open && !box?.contains(event.target as Node | null)) menu.hide();
+  }
+</script>
+
+<svelte:document onpointerdowncapture={onoutside} onfocusin={onoutside} />
+<svelte:window onresize={() => menu.hide()} onblur={() => menu.hide()} />
+
+{#if menu.open}
+  <div
+    bind:this={box}
+    class="menu"
+    role="menu"
+    tabindex="-1"
+    aria-label={t('menu.label', { about })}
+    style:left={`${place.left}px`}
+    style:top={`${place.top}px`}
+    {onkeydown}
+    oncontextmenu={(event) => event.preventDefault()}
+  >
+    <div class="head" role="none" title={about}>{about}</div>
+    {#each rows as { action, apart } (action.id)}
+      {@const pressed = action.pressed?.()}
+      {#if apart}<div class="rule" role="separator"></div>{/if}
+      <button
+        type="button"
+        role={pressed === undefined ? 'menuitem' : 'menuitemcheckbox'}
+        class="item"
+        data-action={action.id}
+        aria-checked={pressed}
+        title={t((action.title ?? action.label)(), action.params?.())}
+        disabled={!(action.enabled?.() ?? true)}
+        tabindex="-1"
+        onclick={() => run(action.id)}
+        onpointermove={(event) => event.currentTarget.focus()}
+      >
+        <span class="label">{t(action.label(), action.params?.())}</span>
+        {#if pressed}<Icon name="check" size={14} />{/if}
+      </button>
+    {/each}
+  </div>
+{/if}
+
+<style>
+  /* A desktop menu at the pointer, over everything but a dialog. It looks as
+     the model menu does. */
+  .menu {
+    position: fixed;
+    z-index: 30;
+    width: max-content;
+    min-width: 200px;
+    max-width: 320px;
+    max-height: calc(100vh - 8px);
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--card-line);
+    border-radius: 10px;
+    background: var(--card);
+    box-shadow:
+      var(--elev-2),
+      0 10px 30px var(--shadow);
+    display: flex;
+    flex-direction: column;
+  }
+  .menu:focus {
+    outline: none;
+  }
+  .head {
+    padding: 6px 10px 4px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .rule {
+    height: 1px;
+    flex: none;
+    margin: 4px 6px;
+    background: var(--divider);
+  }
+  .item {
+    width: 100%;
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 30px;
+    padding: 4px 10px;
+    border: none;
+    border-radius: 6px;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+  }
+  /* On a card, --hover is too close to the card in the dark theme: the row
+     under the pointer or the focus takes the accent tint. */
+  .item:hover:not([disabled]),
+  .item:focus {
+    background: var(--accent-soft);
+    outline: none;
+  }
+  .item[disabled] {
+    color: var(--muted);
+    cursor: default;
+  }
+  .label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+</style>

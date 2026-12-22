@@ -23,6 +23,7 @@ import type {
   Limits,
   MaterialsView,
   MaterialValues,
+  MenuTool,
   ModelProvider,
   ModelsView,
   PartView,
@@ -132,6 +133,12 @@ export class CoreState {
    * It holds until the model or the project changes.
    */
   answer = $state<{ tool: string; input: unknown; result: EditResult } | null>(null);
+  /**
+   * The tools the right-click menu may offer (F-120), asked for once: a
+   * tool's version never changes while the app runs. Empty until the core
+   * has answered.
+   */
+  tools = $state.raw<MenuTool[]>([]);
 
   private readonly core: Core;
   /** The newest revision any patch or command has named. */
@@ -155,6 +162,15 @@ export class CoreState {
       stop();
       stopPieces();
     };
+  }
+
+  /** Asks the core which tools the right-click menu may offer (F-120). Without an answer the menu offers no tool. */
+  async loadTools(): Promise<void> {
+    try {
+      this.tools = await this.core.invoke('tools_list');
+    } catch (err) {
+      console.error('tools_list failed:', err);
+    }
   }
 
   /** Adds a piece of the reply under way, in order (F-309). */
@@ -382,15 +398,18 @@ export class CoreState {
    * step, in the action log. It is sent like {@link run}, based on the model
    * revision the commands before it left, and waits for its patch. Resolves
    * to the tool's result, which carries a refusal as its error, or to `null`
-   * when the command failed; that shows as `failure`.
+   * when the command failed; that shows as `failure`. `confirmed` is the
+   * user's click in the tool's own dialog, which a `confirm` tool needs
+   * (F-209).
    */
-  edit(tool: string, input: unknown, label: string): Promise<EditResult | null> {
+  edit(tool: string, input: unknown, label: string, confirmed = false): Promise<EditResult | null> {
     return this.send(async () => {
       try {
         const edited = await this.core.invoke('edit_call', {
           tool,
           input,
           label,
+          ...(confirmed ? { confirmed } : {}),
           based_on: this.project?.revision ?? 0,
         });
         this.failure = null;

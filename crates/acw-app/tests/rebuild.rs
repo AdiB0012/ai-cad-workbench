@@ -241,6 +241,111 @@ fn a_hand_edit_of_a_feature_is_measured_on_the_worker_s_rebuild() {
 
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_menu_and_the_ai_make_the_same_fillet_and_chamfer() {
+    // AC-23: a fillet and a chamfer, once by hand with the input the
+    // right-click menu's form sends and once in an AI turn, on edges whose
+    // two faces have names of their own. The insert hole joins them once
+    // `add_hole@1` runs (ACW-56).
+    use acw_tools::{Actor, Context, Phase};
+    let at = "2026-12-22T10:00:00Z";
+    let part = "base_plate";
+    for (tool, field, value, side) in [
+        ("add_fillet", "radius_mm", json!(1), "plate.side[e_front]"),
+        (
+            "add_chamfer",
+            "distance_mm",
+            json!(0.5),
+            "plate.side[e_back]",
+        ),
+    ] {
+        let scratch = tempfile::tempdir().unwrap();
+        let mut path = open("bracket", scratch.path());
+        let input = |id: &str, why: &str| {
+            json!({ "part": part, "id": id, "intent": why, field: value,
+                    "edges": [{ "id": "e1", "edge": ["plate.start", side] }] })
+        };
+        let made = |path: &CommandPath, id: &str| {
+            let graph = path.transactions().state().part(part).unwrap().clone();
+            let mut feature = graph["features"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()
+                .clone();
+            assert_eq!(feature["id"], id);
+            feature["id"] = Value::Null;
+            feature["intent"] = Value::Null;
+            feature
+        };
+        let measured = |envelope: &Envelope, id: &str| {
+            assert!(envelope.ok, "{tool}: {envelope:?}");
+            let faces = envelope.measure["faces_made"].to_string();
+            assert!(faces.contains(&format!("{id}.face")), "{faces}");
+            assert!(envelope.measure["volume_change_mm3"].as_f64().unwrap() < -0.1);
+            let text = json!(envelope.measure).to_string().replace(id, "<id>");
+            serde_json::from_str::<Value>(&text).unwrap()
+        };
+        let mut log = MemoryLog::default();
+        let based_on = path.transactions().revision();
+        let by_hand = path.hand(
+            Request {
+                tool,
+                input: &input("by_hand_1", "By hand"),
+                confirmation: None,
+                at,
+            },
+            "Add base_plate.by_hand_1",
+            based_on,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut log,
+            },
+        );
+        let hand_measure = measured(&by_hand, "by_hand_1");
+        let hand_feature = made(&path, "by_hand_1");
+        let revision = path.transactions().revision();
+        path.undo(
+            Actor::User,
+            revision,
+            at,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut log,
+            },
+        )
+        .unwrap();
+
+        let agent = Context::agent(Phase::Act);
+        path.begin(&agent, path.transactions().revision(), at, &mut log)
+            .unwrap();
+        let by_ai = path.call(
+            &agent,
+            Request {
+                tool,
+                input: &input("by_ai", "The user asked for it"),
+                confirmation: None,
+                at,
+            },
+            &mut log,
+        );
+        let ai_measure = measured(&by_ai, "by_ai");
+        path.accept(
+            &Context::user(),
+            "The AI's",
+            at,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut log,
+            },
+        )
+        .unwrap();
+        assert_eq!(hand_feature, made(&path, "by_ai"), "{tool}");
+        assert_eq!(hand_measure, ai_measure, "{tool}");
+    }
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn a_rebuild_writes_the_part_s_mesh_to_the_project_s_cache() {
     let scratch = tempfile::tempdir().unwrap();
     let mut path = open("fifty", scratch.path());
