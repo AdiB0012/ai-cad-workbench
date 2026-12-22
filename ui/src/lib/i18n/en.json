@@ -50,6 +50,8 @@
   "checks.detail.volumeTurned": "The part measures {size} mm and fits the printer’s {usable} mm once turned a quarter turn on the plate.",
   "checks.detail.volumeZone": "The part measures {size} mm and fits the printer’s {usable} mm, but finds no place on the plate clear of the exclusion zone {zones}. It fits only if its outline clears it.",
   "checks.detail.volumeZones": "The part measures {size} mm and fits the printer’s {usable} mm, but finds no place on the plate clear of the exclusion zones {zones}. It fits only if its outline clears them.",
+  "checks.detail.volumeZoneTurned": "The part measures {size} mm and fits the printer’s {usable} mm once turned a quarter turn on the plate, but then finds no place clear of the exclusion zone {zones}. It fits only if its outline clears it.",
+  "checks.detail.volumeZonesTurned": "The part measures {size} mm and fits the printer’s {usable} mm once turned a quarter turn on the plate, but then finds no place clear of the exclusion zones {zones}. It fits only if its outline clears them.",
   "checks.quote": "“{name}”",
   "checks.detail.length": "{value} mm, at least {limit} mm needed.",
   "checks.against": "Checked against {target}",

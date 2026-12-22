@@ -75,7 +75,14 @@ function volumeDetail(result: CheckResult): string {
   if (!size || !usable) return '';
   if (result.status === 'warn') {
     const zones = (result.zones ?? []).map((name) => t('checks.quote', { name }));
-    const key = zones.length === 1 ? 'checks.detail.volumeZone' : 'checks.detail.volumeZones';
+    // Too big as modeled, a box may meet only a zone once turned.
+    const key = result.turned
+      ? zones.length === 1
+        ? 'checks.detail.volumeZoneTurned'
+        : 'checks.detail.volumeZonesTurned'
+      : zones.length === 1
+        ? 'checks.detail.volumeZone'
+        : 'checks.detail.volumeZones';
     return t(key, { size, usable, zones: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(zones) });
   }
   return t(result.turned ? 'checks.detail.volumeTurned' : 'checks.detail.volumePass', { size, usable });

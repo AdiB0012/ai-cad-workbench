@@ -122,10 +122,13 @@ impl Gate {
                 // A part with no body is refused as the worker refuses it
                 // for its checks. The worker would find no more, so it is
                 // not asked.
-                Err(err) => {
+                Err(err @ acw_checks::Error::NoBody) => {
                     checked.failed = Some(core_error(part, &err));
                     return Ok(checked);
                 }
+                // A rebuild result without a box keeps only the core check
+                // from running: the worker checks go on.
+                Err(err) => checked.failed = Some(core_error(part, &err)),
             },
             Some(Err(err)) => {
                 // A failure the gate keeps with its rebuilds comes back from

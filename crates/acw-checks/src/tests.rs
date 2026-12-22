@@ -184,6 +184,17 @@ fn a_box_that_fits_only_turned_passes_and_says_so() {
     assert_eq!(result.status, Status::Pass);
     assert_eq!(result.turned, Some(true));
     assert_eq!(result.usable_mm, Some(vec![300.0, 256.0, 250.0]));
+    // Too big as modeled, turned it meets only the cutter corner.
+    let mut long = target();
+    long.printer.usable.x_mm = 300.0;
+    let result = fit(&long, [250.0, 290.0, 10.0]);
+    assert_eq!(result.status, Status::Warn);
+    assert_eq!(result.turned, Some(true));
+    assert_eq!(
+        result.zones,
+        Some(vec!["Filament cutter stopper".to_string()])
+    );
+    assert_eq!(result.excess_mm, None);
     // Too big either way round, the excess is given as modeled.
     let result = fit(&wide, [200.0, 310.0, 10.0]);
     assert_eq!(result.status, Status::Fail);

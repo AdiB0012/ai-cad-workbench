@@ -937,7 +937,11 @@ export function createMockCore(
   const materials = new MockMaterials();
   /** The printers, the slicers they come from, and the default one (F-500). They belong to the app too. */
   const printers = new MockPrinters();
-  /** A printer's usable volume, for the fit check (F-802). */
+  /**
+   * A printer's usable volume, for the fit check (F-802). The core reads
+   * the values `targets.lock` pins; the mock reads the library's, so a part
+   * made for a printer the library no longer has gets no fit result here.
+   */
   const usableOf = (id: string) => printers.view().printers.find((p) => p.id === id)?.profile?.usable;
   /** The ledger, the prices and the budgets (F-305). The library keeps the ledger. */
   const costs = new MockCosts();

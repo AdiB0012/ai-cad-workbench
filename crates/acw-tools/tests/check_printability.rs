@@ -23,7 +23,8 @@ const PLA: &str = "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla";
 
 /// A stand-in for the worker: it notes each check it is asked for, and
 /// answers with `answer`. A plate 99 mm thick does not rebuild; one 98 mm
-/// thick meets a kernel that did not load; one 97 mm thick has no body.
+/// thick meets a kernel that did not load; one 97 mm thick has no body;
+/// one 96 mm thick has a body without its box.
 #[derive(Clone)]
 struct Worker {
     asked: Arc<Mutex<Vec<Value>>>,
@@ -85,6 +86,8 @@ impl Geometry for Worker {
         let t = extrude.unwrap()["distance_mm"].as_f64().unwrap();
         let bodies = if t == 97.0 {
             json!({})
+        } else if t == 96.0 {
+            json!({ "main": { "volume_mm3": 1.0 } })
         } else {
             let r = d / 2.0;
             json!({ "main": { "volume_mm3": std::f64::consts::PI * r * r * t,
@@ -548,4 +551,20 @@ fn a_part_with_no_body_cannot_be_checked() {
     let checked = path.part_checks("plate", &Check::ALL, false).unwrap();
     assert!(checked.checks.results.is_empty() && checked.waiting.is_empty());
     assert_eq!(checked.failed.unwrap().code, ErrorCode::InvalidInput);
+}
+
+#[test]
+fn a_rebuild_without_a_box_keeps_only_the_core_check_from_running() {
+    let worker = Worker::new();
+    let mut path = plate_of(&worker, "96 mm");
+    let checked = path.part_checks("plate", &Check::ALL, true).unwrap();
+    let err = checked.failed.unwrap();
+    assert_eq!(err.code, ErrorCode::CheckFailed);
+    assert!(err.message.contains("no bbox_mm"), "{}", err.message);
+    // The worker's checks still run.
+    let checks: Vec<Check> = checked.checks.results.iter().map(|r| r.check).collect();
+    assert_eq!(checks, [Check::Overhang]);
+    assert_eq!(worker.asked().len(), 1);
+    let envelope = check(&mut path, &plate());
+    assert_eq!(error_of(&envelope).0, ErrorCode::CheckFailed);
 }

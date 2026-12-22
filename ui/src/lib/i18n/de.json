@@ -50,6 +50,8 @@
   "checks.detail.volumeTurned": "Das Teil misst {size} mm und passt in die {usable} mm des Druckers, wenn es auf der Platte um eine Vierteldrehung gedreht wird.",
   "checks.detail.volumeZone": "Das Teil misst {size} mm und passt in die {usable} mm des Druckers, findet auf der Platte aber keinen Platz außerhalb des Sperrbereichs {zones}. Es passt nur, wenn sein Umriss den Bereich frei lässt.",
   "checks.detail.volumeZones": "Das Teil misst {size} mm und passt in die {usable} mm des Druckers, findet auf der Platte aber keinen Platz außerhalb der Sperrbereiche {zones}. Es passt nur, wenn sein Umriss die Bereiche frei lässt.",
+  "checks.detail.volumeZoneTurned": "Das Teil misst {size} mm und passt in die {usable} mm des Druckers, wenn es auf der Platte um eine Vierteldrehung gedreht wird, findet dann aber keinen Platz außerhalb des Sperrbereichs {zones}. Es passt nur, wenn sein Umriss den Bereich frei lässt.",
+  "checks.detail.volumeZonesTurned": "Das Teil misst {size} mm und passt in die {usable} mm des Druckers, wenn es auf der Platte um eine Vierteldrehung gedreht wird, findet dann aber keinen Platz außerhalb der Sperrbereiche {zones}. Es passt nur, wenn sein Umriss die Bereiche frei lässt.",
   "checks.quote": "„{name}“",
   "checks.detail.length": "{value} mm, mindestens {limit} mm nötig.",
   "checks.against": "Geprüft für {target}",
