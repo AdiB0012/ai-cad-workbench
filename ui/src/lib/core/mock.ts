@@ -677,6 +677,20 @@ function feature(
 }
 
 /** The limits of an AI turn until the user sets others, as in the core (F-209). */
+/** What the mock's `export_slicer_3mf` answers beyond the file: the new project's default target (F-509, F-800). */
+export const MOCK_SLICER = {
+  target: 'bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla',
+  made_for: 'Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate',
+  settings: {
+    layer_height_mm: 0.2,
+    line_width_mm: 0.42,
+    wall_count: 2,
+    top_layer_count: 5,
+    bottom_layer_count: 3,
+    sparse_infill_pct: 15,
+  },
+};
+
 export const DEFAULT_LIMITS: Limits = { tool_calls: 50, minutes: 15, tokens: 1_000_000, cost_usd: 2 };
 
 /** Each limit's range, as the core checks it (F-209). */
@@ -2041,16 +2055,21 @@ export function createMockCore(
       if (!state.project) {
         return fail('no_project', 'no project is open');
       }
-      if (tool !== 'export') {
+      if (tool !== 'export' && tool !== 'export_slicer_3mf') {
         return fail('not_an_export', `${tool} is not an export`);
       }
-      const { part, format } = input as { part: string; format: string };
+      const { part, format } = input as { part: string; format?: string };
       if (!state.parts.some((p) => p.id === part)) {
         return Promise.resolve(refusal(tool, 'INVALID_INPUT', `there is no part "${part}"`, { field: 'part' }).result);
       }
       // The core's version is a hash; the model's revision stands in for it.
       const version = modelRevision.toString(16).padStart(8, '0');
-      const measure = { file: `exports/${part}-${version}.${format}`, version, bytes: 48_213 };
+      // F-509: the slicer's 3MF names the target the part is made for and
+      // the settings it suggests, as the core's answer does.
+      const measure =
+        tool === 'export_slicer_3mf'
+          ? { file: `exports/${part}-${version}-print.3mf`, version, bytes: 48_213, ...MOCK_SLICER }
+          : { file: `exports/${part}-${version}.${format}`, version, bytes: 48_213 };
       return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], error: null });
     },
     edit_preview: ({ tool, input, based_on }) => {
