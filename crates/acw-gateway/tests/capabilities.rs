@@ -424,8 +424,8 @@ fn the_fixed_values_say_what_each_adapter_decides() {
     assert_eq!(plan.source, Some(Source::ClaudeList));
     assert_eq!(
         plan.found.tools,
-        Some(false),
-        "Claude Code calls no tools here"
+        Some(true),
+        "Claude Code calls the app's tools (AD-23)"
     );
     assert_eq!(plan.found.structured_output, Some(false));
     assert_eq!(plan.found.images, Some(true));

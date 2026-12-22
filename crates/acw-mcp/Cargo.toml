@@ -1,0 +1,31 @@
+[package]
+name = "acw-mcp"
+description = "The app's MCP server: offers a caller's tools on loopback, behind a token, and hands each call back to the caller (docs/architecture.md, F-310, NF-15)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The official Rust SDK for MCP (Apache 2.0), which spec section 8 names:
+# the protocol and its HTTP transport, for the server side only.
+rmcp = { version = "3.16.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+# Already in the tree through acw-net (MIT); serves the transport's HTTP/1.1
+# on loopback. acw-net guards what goes out; this only takes calls in.
+hyper = { version = "1.13.1", features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+# Already in the tree through acw-net (MIT); the body of a refusal.
+http-body-util = "0.1.5"
+serde_json = "1.0.157"
+# Already in the tree through acw-net (MIT or Apache 2.0); the token comes
+# from the system's random numbers.
+getrandom = "0.4.4"
+tokio = { version = "1.54.2", features = ["macros", "net", "rt", "sync", "time"] }
+# Already in the tree through acw-net; wipes the token when the server ends.
+zeroize = "1.9.2"
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["io-util", "macros", "net", "rt-multi-thread", "time"] }

@@ -205,7 +205,7 @@ jobs:
           ACW_PYTHON: ${{ github.workspace }}/target/python-runtime/python/bin/python3
         run: |
           set -eu -o pipefail
-          cargo test -p acw-app --test rebuild --locked -- --ignored --nocapture 2>&1 | tee rebuild.log
+          cargo test -p acw-app --test rebuild --test recovery --locked -- --ignored --nocapture 2>&1 | tee rebuild.log
           { echo "### Rebuild through the core (Linux)"; echo; grep "^NF-02" rebuild.log; } >> "$GITHUB_STEP_SUMMARY"
       - name: Install and start (Windows)
         if: runner.os == 'Windows'

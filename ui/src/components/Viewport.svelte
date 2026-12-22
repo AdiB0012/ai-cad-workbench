@@ -21,6 +21,7 @@
   import { selectionLabel } from '../lib/selection-label';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
+  import TargetLine from './TargetLine.svelte';
 
   let { theme }: { theme: Theme } = $props();
 
@@ -52,6 +53,16 @@
   let asked = 0;
   /** Which button went down where, to tell a click from a turn or a move of the view. */
   let down: { button: number; x: number; y: number } | null = null;
+
+  /**
+   * The part whose target the "made for" line shows (F-800): the one
+   * selected last, else the picked feature's; without one, the line shows
+   * the project's.
+   */
+  const shownPart = $derived.by(() => {
+    const id = core.selectedRefs.at(-1)?.part ?? core.selection?.part;
+    return core.parts.find((p) => p.id === id);
+  });
 
   /** How many faces and edges the selection marks in the scene, for tests. */
   let marked = $state(0);
@@ -225,6 +236,22 @@
     ...core.meshes.filter((m) => m.error !== null).map((m): [string, string] => [m.part, m.error ?? '']),
     ...unloaded,
   ]);
+  /** Parts that do not rebuild, as after opening a project: the core looks for their fixes on request (F-214). */
+  const broken = $derived(new Set(core.meshes.filter((m) => m.state === 'failed').map((m) => m.part)));
+  $effect.pre(() => {
+    const removes = [...broken].map((part) =>
+      actions.register({
+        id: `fix.search.${part}`,
+        label: () => 'fix.search',
+        title: () => 'fix.searchTitle',
+        params: () => ({ part }),
+        // While a change waits as a preview, the search has no model of its own.
+        enabled: () => core.pendingChange === null && core.chat.turn === null,
+        run: () => void core.searchFixes(part),
+      }),
+    );
+    return () => removes.forEach((remove) => remove());
+  });
   /** Parts of the ghost the view cannot show, with why. */
   const ghostNotShown = $derived<[string, string][]>([
     ...(core.pendingChange?.meshes ?? [])
@@ -579,7 +606,8 @@
         <ActionButton id="selection.clear" variant="text" />
       </section>
     {/if}
-    {#if ghosted > 0}
+    <!-- The legend names the assistant's change; a fix's card names its preview itself (F-214). -->
+    {#if ghosted > 0 && core.fixes === null}
       <p class="legend"><span class="dash" aria-hidden="true"></span>{t('viewport.legendPreview')}</p>
     {/if}
     {#if waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
@@ -591,7 +619,10 @@
           <li>{t('viewport.buildingPreview', { count: ghostWaiting })}</li>
         {/if}
         {#each notShown as [part, why], i (i)}
-          <li class="not-shown">{t('viewport.notShown', { part, reason: why })}</li>
+          <li class="not-shown">
+            <span>{t('viewport.notShown', { part, reason: why })}</span>
+            {#if broken.has(part)}<ActionButton id={`fix.search.${part}`} variant="text" tone="secondary" />{/if}
+          </li>
         {/each}
         {#each ghostNotShown as [part, why], i (i)}
           <li class="not-shown">{t('viewport.notShownPreview', { part, reason: why })}</li>
@@ -600,6 +631,9 @@
     {/if}
   {:else}
     <p class="no-webgl" role="alert">{t('viewport.noWebgl')}</p>
+  {/if}
+  {#if core.project}
+    <TargetLine part={shownPart?.id ?? null} made={(shownPart ?? core.project).made_for} place="viewport" />
   {/if}
 </div>
 
@@ -695,7 +729,7 @@
   .measure {
     position: absolute;
     right: 12px;
-    bottom: 12px;
+    bottom: 40px;
     max-width: min(360px, calc(100% - 24px));
     padding: 8px 10px;
     background: var(--panel);
@@ -724,10 +758,11 @@
     color: var(--bad);
     overflow-wrap: anywhere;
   }
+  /* Above the "made for" line. */
   .status {
     position: absolute;
     left: 12px;
-    bottom: 12px;
+    bottom: 40px;
     max-width: min(480px, calc(100% - 24px));
     margin: 0;
     padding: 6px 10px;
@@ -740,8 +775,19 @@
     box-shadow: var(--elev-2);
   }
   .not-shown {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     color: var(--bad);
     overflow-wrap: anywhere;
+  }
+  .not-shown span {
+    flex: 1;
+    min-width: 0;
+  }
+  .not-shown :global(.btn) {
+    flex: none;
+    color: var(--text);
   }
   .legend {
     position: absolute;
