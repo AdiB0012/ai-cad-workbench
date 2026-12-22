@@ -56,6 +56,7 @@ import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockMaterials } from './mock-materials';
 import { mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
+import { mockWeight } from './mock-mass';
 import { MockPrinters } from './mock-printers';
 import { mockPreview } from './mock-preview';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
@@ -614,6 +615,7 @@ export function mockProjects(): Record<string, MockProject> {
       {
         id: 'motor_mount',
         made_for,
+        weight: null,
         lifecycle: MOCK_MODELED,
         aliases: { top: 'base.end' },
         prints: [],
@@ -651,6 +653,7 @@ export function mockProjects(): Record<string, MockProject> {
       {
         id: 'spur_gear',
         made_for,
+        weight: null,
         lifecycle: MOCK_MODELED,
         aliases: {},
         prints: [],
@@ -704,6 +707,7 @@ export function mockProjects(): Record<string, MockProject> {
       {
         id: 'axle_plate',
         made_for,
+        weight: null,
         lifecycle: MOCK_MODELED,
         aliases: {},
         prints: [],
@@ -781,6 +785,7 @@ export function mockProjects(): Record<string, MockProject> {
           id: 'cover',
           made_for,
           lifecycle: MOCK_MODELED,
+          weight: null,
           aliases: {},
           prints: [],
           features: [
@@ -809,6 +814,7 @@ export function mockProjects(): Record<string, MockProject> {
           id: 'clip',
           made_for,
           lifecycle: MOCK_MODELED,
+          weight: null,
           aliases: {},
           prints: [],
           features: [
@@ -1493,9 +1499,12 @@ export function createMockCore(
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
     // F-504: the core checks each part after its rebuild; here at once.
     state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found);
-    // F-900: each part's lifecycle, derived again for every patch, never kept.
+    // F-600, F-900: each part's mass, from the rebuild the viewport shows,
+    // and its lifecycle, derived again for every patch, never kept.
+    const library = materials.view();
     state.parts = state.parts.map((part) => ({
       ...part,
+      weight: mockWeight(part, volume(part, state.parameters), boxes.get(part.id), library),
       lifecycle: mockLifecycle(
         part,
         state.meshes.find((m) => m.part === part.id),
@@ -1516,7 +1525,7 @@ export function createMockCore(
     // F-205: a change, a build's or a fix's, waits with its ghost and what it alters.
     state.preview =
       (state.chat.waiting === 'review' || (failed && failed.previewing !== null)) && staged
-        ? mockPreview({ ...modelNow(), meshes: state.meshes }, staged, partMeshes(staged.parts, staged.parameters, meshFiles, stagedBoxes), boxes, stagedBoxes)
+        ? mockPreview({ ...modelNow(), meshes: state.meshes }, staged, partMeshes(staged.parts, staged.parameters, meshFiles, stagedBoxes), boxes, stagedBoxes, library)
         : null;
     // As in the core: Claude has a price, and a server on this computer costs nothing.
     const priced = model !== null && (models.provider === null || costs.price(models, models.provider).state !== 'unknown');

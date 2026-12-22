@@ -215,12 +215,12 @@ fn an_imported_printer_is_kept_and_brought_up_to_date() {
 
     let before = run.invoke("project_snapshot", json!({})).unwrap()["revision"].clone();
     let imported = run.import("orcaslicer", "Workshop 0.4").unwrap();
-    assert_eq!(imported["id"], "user-workshop-0-4");
+    assert_eq!(imported["id"], "user-orcaslicer");
     assert_eq!(
         imported["revision"].as_u64().unwrap(),
         before.as_u64().unwrap() + 1
     );
-    let shown = run.printer("user-workshop-0-4");
+    let shown = run.printer("user-orcaslicer");
     assert_eq!(shown["origin"], "imported");
     assert_eq!(shown["error"], Value::Null);
     let profile = &shown["profile"];
@@ -235,21 +235,21 @@ fn an_imported_printer_is_kept_and_brought_up_to_date() {
     // The window compares the two to say whether the slicer's values are
     // newer, so only the id may differ.
     let mut scanned = mine["profile"].clone();
-    scanned["id"] = json!("user-workshop-0-4");
+    scanned["id"] = json!("user-orcaslicer");
     assert_eq!(profile, &scanned);
 
     // The preset changes in the slicer, and importing it again takes the
     // change without a second printer.
     workshop(dir.path(), "300");
     let again = run.import("orcaslicer", "Workshop 0.4").unwrap();
-    assert_eq!(again["id"], "user-workshop-0-4");
+    assert_eq!(again["id"], "user-orcaslicer");
     assert_eq!(run.ids().len(), 3);
     drop(run);
 
     // A second start reads it from the library; the slicer may be gone.
     std::fs::remove_dir_all(dir.path().join("slicers")).unwrap();
     let run = app(dir.path());
-    let shown = run.printer("user-workshop-0-4");
+    let shown = run.printer("user-orcaslicer");
     assert_eq!(shown["profile"]["build_volume"]["z_mm"], 300.0);
 }
 
@@ -271,7 +271,7 @@ fn the_default_printer_is_kept_until_it_is_removed() {
     let dir = tempfile::TempDir::new().unwrap();
     workshop(dir.path(), "250");
     let run = app(dir.path());
-    let id = "user-workshop-0-4";
+    let id = "user-orcaslicer";
     let err = run
         .invoke("printers_set_default", json!({ "id": id }))
         .unwrap_err();

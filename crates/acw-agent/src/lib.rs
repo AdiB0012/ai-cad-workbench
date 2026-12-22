@@ -455,10 +455,11 @@ impl Plan {
 /// call waits for the user's click, and whether the turn was stopped from
 /// outside its replies (F-209).
 pub trait Host {
-    /// Runs `call` under `ctx` and answers its envelope as JSON. With
-    /// `confirmed`, the user clicked to allow this very call. `None`: the
-    /// turn was stopped before the call could start, so it did not run.
-    fn run(&mut self, ctx: &Context, call: &ToolCall, confirmed: bool) -> Option<Value>;
+    /// Runs `call` under `ctx` and answers its envelope as JSON, and
+    /// whether it quotes outside text. With `confirmed`, the user clicked
+    /// to allow this very call. `None`: the turn was stopped before the
+    /// call could start, so it did not run.
+    fn run(&mut self, ctx: &Context, call: &ToolCall, confirmed: bool) -> Option<Answered>;
     /// Measures `plan`'s assertions; with `parts`, only those about them
     /// (AD-18).
     fn verify(&mut self, plan: &PlanInput, depth: Depth, parts: Option<&[String]>) -> Verdict;
@@ -470,6 +471,28 @@ pub trait Host {
     /// Why the turn was stopped from outside: the user's Stop, or its time
     /// limit. `None` while it runs.
     fn stopped(&self) -> Option<Cause>;
+}
+
+/// What the app answers for a call that ran.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answered {
+    /// The command path's envelope as JSON (Appendix A, "Result
+    /// envelope").
+    pub envelope: Value,
+    /// The result quotes text from outside, such as an imported printer's
+    /// name. The model sees it from here on, so the rest of the
+    /// conversation counts as having read outside text (NF-12).
+    pub quotes_outside_text: bool,
+}
+
+impl Answered {
+    /// An envelope that quotes nothing from outside.
+    pub fn plain(envelope: Value) -> Self {
+        Self {
+            envelope,
+            quotes_outside_text: false,
+        }
+    }
 }
 
 /// A tool call that waits for the user's click before it runs (F-209,
@@ -509,6 +532,8 @@ pub struct Called {
     /// How the plan's assertions stood after the call changed the model,
     /// as the core measured it without the kernel (F-204).
     pub check: Option<Verdict>,
+    /// Its result quotes text from outside (NF-12).
+    pub quotes_outside_text: bool,
 }
 
 /// What came of a tool call.
@@ -1034,13 +1059,18 @@ impl Conversation {
     }
 
     /// The gate's view of the turn's calls. Every image the conversation
-    /// carries is outside content, so a conversation with one counts as
-    /// having read outside text (NF-12).
+    /// carries is outside content, and so is a tool result that quotes an
+    /// imported file. The model sees both for as long as the conversation
+    /// lasts, so a conversation with one counts as having read outside
+    /// text, in this turn and every later one (NF-12).
     pub fn context(&self) -> Context {
         Context {
             actor: Actor::Agent,
             phase: Some(self.phase),
-            read_outside_text: self.entries.iter().any(|e| !e.images.is_empty()),
+            read_outside_text: self
+                .entries
+                .iter()
+                .any(|e| !e.images.is_empty() || e.calls.iter().any(|c| c.quotes_outside_text)),
         }
     }
 
@@ -1369,6 +1399,7 @@ impl Conversation {
                         "The reply reached its token limit, so this call did not run.".into(),
                     ),
                     check: None,
+                    quotes_outside_text: false,
                 })
                 .collect();
             self.spend(reply.usage);
@@ -1432,6 +1463,7 @@ impl Conversation {
                     call,
                     ran: Ran::NotRun(why.clone()),
                     check: None,
+                    quotes_outside_text: false,
                 }));
         }
         self.halt(pending.reply, cause);
@@ -1458,7 +1490,7 @@ impl Conversation {
         mut click: Option<bool>,
         host: &mut impl Host,
     ) -> Finished {
-        let context = self.context();
+        let mut context = self.context();
         let plan = self.building_plan();
         let mut halted = None;
         let mut calls = calls.into_iter();
@@ -1477,6 +1509,7 @@ impl Conversation {
                         call,
                         ran: Ran::NotRun(why),
                         check: None,
+                        quotes_outside_text: false,
                     });
                 }
                 continue;
@@ -1519,19 +1552,28 @@ impl Conversation {
                     Ok(false)
                 }
             };
-            let ran = match confirmed {
-                Err(why) => Ran::NotRun(why),
+            let (ran, quotes_outside_text) = match confirmed {
+                Err(why) => (Ran::NotRun(why), false),
                 Ok(confirmed) => match host.run(&context, &call, confirmed) {
-                    Some(envelope) => Ran::Answered(envelope),
+                    Some(answered) => (
+                        Ran::Answered(answered.envelope),
+                        answered.quotes_outside_text,
+                    ),
                     // A stop came between the check above and the call.
-                    None => Ran::NotRun(self.not_run_text(host.stopped().unwrap_or(Cause::User))),
+                    None => (
+                        Ran::NotRun(self.not_run_text(host.stopped().unwrap_or(Cause::User))),
+                        false,
+                    ),
                 },
             };
+            // NF-12: the reply's later calls, too, come after outside text.
+            context.read_outside_text |= quotes_outside_text;
             self.spent.tool_calls += 1;
             let mut called = Called {
                 ran,
                 call,
                 check: None,
+                quotes_outside_text,
             };
             if called.ok() {
                 match name {
@@ -2584,8 +2626,8 @@ mod tests {
 
     /// A runner of calls is a host for the phases that build nothing.
     impl<F: FnMut(&Context, &ToolCall) -> Value> Host for F {
-        fn run(&mut self, ctx: &Context, call: &ToolCall, _: bool) -> Option<Value> {
-            Some(self(ctx, call))
+        fn run(&mut self, ctx: &Context, call: &ToolCall, _: bool) -> Option<Answered> {
+            Some(Answered::plain(self(ctx, call)))
         }
         fn verify(&mut self, _: &PlanInput, _: Depth, _: Option<&[String]>) -> Verdict {
             panic!("no plan is built here")
@@ -3581,13 +3623,13 @@ mod tests {
     }
 
     impl Host for Stopping {
-        fn run(&mut self, _: &Context, call: &ToolCall, confirmed: bool) -> Option<Value> {
+        fn run(&mut self, _: &Context, call: &ToolCall, confirmed: bool) -> Option<Answered> {
             self.ran.push(call.name.clone());
             self.confirmed.push(confirmed);
-            Some(
+            Some(Answered::plain(
                 json!({ "ok": true, "measure": {}, "warnings": [], "affected": ["plate"],
                     "change": { "ops": [] } }),
-            )
+            ))
         }
         fn verify(&mut self, _: &PlanInput, _: Depth, _: Option<&[String]>) -> Verdict {
             verdict(&[("thick", Status::Passed)])
@@ -3883,12 +3925,12 @@ mod tests {
     }
 
     impl Host for Builder {
-        fn run(&mut self, ctx: &Context, call: &ToolCall, _: bool) -> Option<Value> {
+        fn run(&mut self, ctx: &Context, call: &ToolCall, _: bool) -> Option<Answered> {
             self.ran.push((*ctx, call.name.clone()));
-            Some(
+            Some(Answered::plain(
                 json!({ "ok": true, "measure": {}, "warnings": [], "affected": ["plate"],
                     "change": { "ops": [] } }),
-            )
+            ))
         }
 
         fn confirm(&mut self, _: &Context, _: &ToolCall) -> Option<Confirm> {

@@ -267,7 +267,10 @@ impl Limits {
                  of {perimeters} perimeters has no length: an imported printer holds no print \
                  settings, and a target pinned before they shipped gets them with set_target \
                  refresh",
-                target.printer.name, target.nozzle.diameter_mm
+                // NF-12: an imported printer's name came from a slicer's
+                // file, and this reason reaches the model.
+                target.printer.label(),
+                target.nozzle.diameter_mm
             )),
         };
         Self {

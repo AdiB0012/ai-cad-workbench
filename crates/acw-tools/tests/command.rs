@@ -7,6 +7,7 @@
 
 use acw_core::transaction::NoJournal;
 use acw_core::{Author, ChangeSet, Journal, JournalEntry, ProjectState, Source, Transactions};
+use acw_tools::spec::Effect;
 use acw_tools::{
     Actor, CommandPath, Context, CoreExecutor, ErrorCode, Event, MemoryLog, Phase, Registry,
     Request, Sinks, Unchecked,
@@ -310,27 +311,28 @@ fn a_turn_belongs_to_its_caller() {
 }
 
 #[test]
-fn tools_without_an_executor_are_refused_by_name() {
-    let mut path = motor_mount();
-    let mut log = MemoryLog::default();
-    // Mass properties come with F-600.
-    let input = json!({ "part": "motor_mount" });
-    let envelope = path.hand(
-        request("mass_properties", &input),
-        "Weigh",
-        128,
-        &mut Sinks {
-            journal: &mut NoJournal,
-            log: &mut log,
-        },
-    );
-    let err = envelope.error.unwrap();
-    assert_eq!(err.code, ErrorCode::Denied);
-    assert!(
-        err.message.contains("mass_properties@1 has no executor"),
-        "{}",
-        err.message
-    );
+fn every_offered_tool_has_an_executor() {
+    // A model building in the act phase may call each `read` and `propose`
+    // tool it is offered, and the right-click menu offers the same tools
+    // (AC-23). The menu leaves out a tool without an executor, so each of
+    // them must be on it. The core's refusal of a tool without one is
+    // tested with the core's executor.
+    let registry = Registry::new();
+    let offered: Vec<String> = acw_tools::catalogue::menu_tools(&registry)
+        .iter()
+        .map(|tool| tool["id"].as_str().unwrap().to_string())
+        .collect();
+    let act = Context::agent(Phase::Act);
+    let waiting: Vec<String> = registry
+        .entries()
+        .filter(|entry| {
+            matches!(entry.spec.effect, Effect::Read | Effect::Propose)
+                && acw_tools::policy::offered(entry.spec, &act)
+                && !offered.contains(&entry.spec.id())
+        })
+        .map(|entry| entry.spec.id())
+        .collect();
+    assert!(waiting.is_empty(), "no executor: {waiting:?}");
 }
 
 #[test]

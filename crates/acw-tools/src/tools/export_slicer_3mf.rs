@@ -122,7 +122,8 @@ pub fn placement(target: &Target, size_mm: Option<[f64; 3]>) -> Placement {
             .problem()
             .or_else(|| fit.note().map(|n| format!("{n}; turn it in the slicer")))
             .unwrap_or_else(|| "it finds no place on the plate".to_owned());
-        Some(format!("on the {}, {why}", target.printer.name))
+        // NF-12: an imported printer's name came from a slicer's file.
+        Some(format!("on the {}, {why}", target.printer.label()))
     };
     Placement {
         plate_center_mm: spot.unwrap_or(middle),

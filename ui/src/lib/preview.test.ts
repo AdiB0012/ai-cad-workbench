@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { MadeFor, PreviewView } from './core';
+import type { MadeFor, PreviewView, Weight } from './core';
 import type { MessageKey } from './i18n/index.svelte';
 import { previewRows } from './preview';
 
@@ -8,6 +8,20 @@ const t = (key: MessageKey, params: Record<string, string | number> = {}) =>
   Object.keys(params).length === 0 ? key : `${key}(${Object.values(params).join(',')})`;
 
 const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], meshes: [] };
+
+function weight(mass_g: number, material = 'PETG'): Weight {
+  return {
+    volume_mm3: 9600,
+    mass_g,
+    centre_of_mass_mm: [30, 20, 2],
+    inertia_g_mm2: [1, 2, 3, 0, 0, 0],
+    material,
+    material_source: `default:${material.toLowerCase()}`,
+    wall_count: 2,
+    line_width_mm: 0.42,
+    infill_pct: 15,
+  };
+}
 
 function madeFor(material: string, own = false): MadeFor {
   return {
@@ -83,8 +97,8 @@ describe('the preview list (F-205)', () => {
             change: 'changed',
             fields: [],
             features: [],
-            before: { size_mm: [60, 40, 4], volume_mm3: 9600 },
-            after: { size_mm: [60, 40.001, 7], volume_mm3: 16800 },
+            before: { size_mm: [60, 40, 4], volume_mm3: 9600, weight: null },
+            after: { size_mm: [60, 40.001, 7], volume_mm3: 16800, weight: null },
           },
           // The volume alone changes: a hole.
           {
@@ -92,8 +106,8 @@ describe('the preview list (F-205)', () => {
             change: 'changed',
             fields: [],
             features: [],
-            before: { size_mm: [40, 40, 8], volume_mm3: 10000 },
-            after: { size_mm: [40, 40, 8], volume_mm3: 9900 },
+            before: { size_mm: [40, 40, 8], volume_mm3: 10000, weight: null },
+            after: { size_mm: [40, 40, 8], volume_mm3: 9900, weight: null },
           },
         ],
       },
@@ -171,14 +185,14 @@ describe('the preview list (F-205)', () => {
             fields: [],
             features: [{ id: 'lid', kind: 'extrude', change: 'added', moved: false, fields: [] }],
             before: null,
-            after: { size_mm: [20, 10, 2], volume_mm3: 400 },
+            after: { size_mm: [20, 10, 2], volume_mm3: 400, weight: null },
           },
           {
             part: 'old',
             change: 'removed',
             fields: [],
             features: [],
-            before: { size_mm: [1, 1, 1], volume_mm3: 1 },
+            before: { size_mm: [1, 1, 1], volume_mm3: 1, weight: null },
             after: null,
           },
         ],
@@ -191,6 +205,31 @@ describe('the preview list (F-205)', () => {
       { label: 'preview.volume(cover)', before: null, after: 'preview.cm3(0.40)', note: null },
       { label: 'cover.lid', before: null, after: 'extrude', note: 'preview.new' },
       { label: 'old', before: null, after: null, note: 'preview.removedPart' },
+    ]);
+  });
+  it('shows the estimated mass where it changes to 0.1 g, with the material (F-600)', () => {
+    const box = { size_mm: [60, 40, 4] as [number, number, number], volume_mm3: 9600 };
+    const rows = previewRows(
+      {
+        ...EMPTY,
+        parts: [
+          { part: 'plate', change: 'changed', fields: [], features: [], before: { ...box, weight: weight(18.43) }, after: { ...box, weight: weight(24.1) } },
+          // Less than 0.05 g apart: no row.
+          { part: 'gear', change: 'changed', fields: [], features: [], before: { ...box, weight: weight(5.01) }, after: { ...box, weight: weight(5.04) } },
+          // Another material: each value names its own.
+          { part: 'lid', change: 'changed', fields: [], features: [], before: { ...box, weight: weight(10, 'PLA') }, after: { ...box, weight: weight(10.2) } },
+          // No target before, a new part: the mass after alone.
+          { part: 'clip', change: 'changed', fields: [], features: [], before: { ...box, weight: null }, after: { ...box, weight: weight(1) } },
+          // No mass after, as without a target: no row.
+          { part: 'tag', change: 'changed', fields: [], features: [], before: { ...box, weight: weight(1) }, after: { ...box, weight: null } },
+        ],
+      },
+      t,
+    );
+    expect(rows).toEqual([
+      { label: 'preview.mass(plate,PETG)', before: 'preview.g(18.4)', after: 'preview.g(24.1)', note: null },
+      { label: 'preview.massOnly(lid)', before: 'preview.gOf(10.0,PLA)', after: 'preview.gOf(10.2,PETG)', note: null },
+      { label: 'preview.mass(clip,PETG)', before: null, after: 'preview.g(1.0)', note: null },
     ]);
   });
 });

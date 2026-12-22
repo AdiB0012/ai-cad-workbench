@@ -7,11 +7,16 @@
 //! parts see-through over the committed model.
 //!
 //! Every value comes from the two states and their rebuilds, never from
-//! the language model (AD-04, AD-18).
+//! the language model (AD-04, AD-18). A part's mass is the estimate of
+//! F-600 for the target the part is made for in each state
+//! ([`acw_tools::mass`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::{Evaluation, ProjectState};
+use acw_print::Target;
+use acw_rules::mass::BodyGeometry;
+use acw_tools::mass::Weight;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -86,18 +91,26 @@ pub struct PartChange {
 }
 
 /// What a rebuild measured of a part: its bodies together.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Measured {
     /// The size of the box around the bodies along X, Y and Z, in mm.
     pub size_mm: [f64; 3],
     /// The volume of the bodies, in mm³.
     pub volume_mm3: f64,
+    /// The estimated mass for the target the part is made for (F-600):
+    /// `None` until [`Measured::weighed`], and for a part without a target
+    /// or a body to weigh.
+    pub weight: Option<Weight>,
+    /// What the kernel measured of each body for the estimate. The window
+    /// does not get it.
+    #[serde(skip)]
+    pub bodies: Vec<BodyGeometry>,
 }
 
 impl Measured {
     /// What the worker's rebuild result says of its bodies (architecture,
     /// "Worker API"): the box around them all and their volume. `None`
-    /// when no body has a box.
+    /// when no body has a box. Standard parts are not bodies (F-401).
     pub fn of(result: &Value) -> Option<Self> {
         let bodies = result.get("bodies")?.as_object()?;
         let mut low = [f64::INFINITY; 3];
@@ -129,7 +142,49 @@ impl Measured {
         boxed.then(|| Self {
             size_mm: [high[0] - low[0], high[1] - low[1], high[2] - low[2]],
             volume_mm3: volume,
+            weight: None,
+            bodies: acw_tools::mass::bodies_of(result).unwrap_or_default(),
         })
+    }
+
+    /// The same, with the mass of `part` for the target it is made for in
+    /// `weigher`'s model.
+    pub fn weighed(mut self, weigher: &mut Weigher<'_>, part: &str) -> Self {
+        self.weight = weigher.weigh(part, &self.bodies);
+        self
+    }
+}
+
+/// Weighs the parts of one model for the targets they are made for
+/// (F-600), reading each target from `targets.lock` once.
+pub struct Weigher<'a> {
+    model: &'a ProjectState,
+    targets: BTreeMap<String, Option<Target>>,
+}
+
+impl<'a> Weigher<'a> {
+    pub fn new(model: &'a ProjectState) -> Self {
+        Self {
+            model,
+            targets: BTreeMap::new(),
+        }
+    }
+
+    /// The mass of `part`'s bodies, `None` when the part has no body to
+    /// weigh, no target, or one that cannot be used. The window shows no
+    /// mass then; `mass_properties@1` says why.
+    pub fn weigh(&mut self, part: &str, bodies: &[BodyGeometry]) -> Option<Weight> {
+        if bodies.is_empty() {
+            return None;
+        }
+        let model = self.model;
+        let name = model.target_of(part)?;
+        let target = self
+            .targets
+            .entry(name.to_string())
+            .or_insert_with(|| acw_tools::target::pinned(model, name).ok())
+            .as_ref()?;
+        acw_tools::mass::weigh_bodies(bodies, target, None).ok()
     }
 }
 
@@ -163,7 +218,9 @@ pub struct FieldChange {
 /// The preview of the change from `committed` to `staged`. `ghost` holds
 /// the staged meshes of each part whose rebuild the change alters, which
 /// includes a part whose graph is the same but uses a changed parameter.
-/// `before` and `after` hold what the rebuilds measured, by part.
+/// `before` and `after` hold what the rebuilds measured, by part, each
+/// weighed for its own model's targets; a part whose mass alone changes is
+/// listed too.
 pub fn view(
     committed: &ProjectState,
     staged: &ProjectState,
@@ -177,7 +234,11 @@ pub fn view(
     let removed = committed.part_ids().filter(|id| staged.part(id).is_none());
     for id in staged.part_ids().chain(removed) {
         let (was, now) = (committed.part(id), staged.part(id));
-        if !change.parts.contains_key(id) && !rebuilt.contains(id) {
+        // A new target, such as another material, changes a part's mass
+        // without changing its file or its rebuild (F-600).
+        let weight = |side: &BTreeMap<String, Measured>| side.get(id).map(|m| m.weight.clone());
+        let reweighed = was.is_some() && now.is_some() && weight(before) != weight(after);
+        if !change.parts.contains_key(id) && !rebuilt.contains(id) && !reweighed {
             continue;
         }
         let kind = match (was, now) {
@@ -197,8 +258,8 @@ pub fn view(
             change: kind,
             fields,
             features,
-            before: before.get(id).copied().filter(|_| was.is_some()),
-            after: after.get(id).copied().filter(|_| now.is_some()),
+            before: before.get(id).cloned().filter(|_| was.is_some()),
+            after: after.get(id).cloned().filter(|_| now.is_some()),
         });
     }
     PreviewView {
@@ -438,6 +499,8 @@ mod tests {
         Measured {
             size_mm: [20.0, 10.0, z],
             volume_mm3: volume,
+            weight: None,
+            bodies: Vec::new(),
         }
     }
 
@@ -483,8 +546,8 @@ mod tests {
         let plate = &preview.parts[0];
         assert_eq!(plate.change, Change::Changed);
         assert!(plate.features.is_empty() && plate.fields.is_empty());
-        assert_eq!(plate.before.unwrap().size_mm[2], 4.0);
-        assert_eq!(plate.after.unwrap().volume_mm3, 1400.0);
+        assert_eq!(plate.before.as_ref().unwrap().size_mm[2], 4.0);
+        assert_eq!(plate.after.as_ref().unwrap().volume_mm3, 1400.0);
         assert_eq!(preview.meshes.len(), 1);
     }
 
@@ -697,6 +760,42 @@ mod tests {
         let removed = &preview.parts[1];
         assert!(removed.features.is_empty());
         assert!(removed.before.is_some() && removed.after.is_none());
+    }
+
+    /// F-600: a new material changes a part's mass and nothing else, and
+    /// the part is still listed, with the mass on both sides. A part whose
+    /// mass stays is not.
+    #[test]
+    fn a_part_whose_mass_alone_changes_is_listed() {
+        let both = state(ChangeSet::default().set_part("plate", plate("4 mm", None)));
+        let weighed = |material: &str, mass_g: f64| Measured {
+            weight: Some(Weight {
+                volume_mm3: 800.0,
+                mass_g,
+                centre_of_mass_mm: [0.0, 0.0, 2.0],
+                inertia_g_mm2: [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+                material: material.into(),
+                material_source: format!("default:{}", material.to_lowercase()),
+                wall_count: 2,
+                line_width_mm: 0.42,
+                infill_pct: 15.0,
+            }),
+            ..measured(4.0, 800.0)
+        };
+        let before = BTreeMap::from([("plate".to_string(), weighed("PLA", 0.99))]);
+        let after = BTreeMap::from([("plate".to_string(), weighed("PETG", 1.0))]);
+        let shown = view(&both, &both, Vec::new(), &before, &after);
+        assert_eq!(shown.parts.len(), 1);
+        let plate = &shown.parts[0];
+        assert!(plate.features.is_empty() && plate.fields.is_empty());
+        let material = |side: &Option<Measured>| {
+            let weight = side.as_ref().and_then(|m| m.weight.as_ref());
+            weight.map(|w| w.material.clone())
+        };
+        assert_eq!(material(&plate.before).as_deref(), Some("PLA"));
+        assert_eq!(material(&plate.after).as_deref(), Some("PETG"));
+        let same = view(&both, &both, Vec::new(), &before, &before);
+        assert!(same.parts.is_empty());
     }
 
     /// A rebuild's bodies are measured together: the box around them all

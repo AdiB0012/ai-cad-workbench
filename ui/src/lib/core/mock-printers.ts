@@ -125,7 +125,8 @@ export class MockPrinters {
     const before = this.imported.find(
       (p) => p.profile?.imported?.slicer === slicer && p.profile.imported.preset === preset,
     );
-    const id = before?.id ?? this.newId(preset);
+    // NF-12: as in the core, a new id names the slicer, never the preset.
+    const id = before?.id ?? this.newId(installed.name);
     this.imported = [
       ...this.imported.filter((p) => p.id !== id),
       { id, origin: 'imported', profile: { ...structuredClone(found.profile), id }, error: null },

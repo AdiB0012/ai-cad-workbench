@@ -26,6 +26,9 @@
 //!   class and the call's layout to the numbers of each end.
 //! - [`printability`]: the limits of the printability checks (F-504),
 //!   such as the steepest overhang that prints without support.
+//! - [`mass`]: a printed part's mass, centre of mass and inertia from the
+//!   kernel's measurements, the material's density and the print
+//!   settings, as an estimate (F-600).
 //!
 //! A project pins the material it builds with in `targets.lock`, values
 //! included (AD-13). The materials the user edits and adds live in the
@@ -38,6 +41,7 @@ pub mod error;
 pub mod fit;
 pub mod hole;
 pub mod joint;
+pub mod mass;
 pub mod material;
 pub mod printability;
 pub mod source;
