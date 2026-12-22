@@ -35,7 +35,7 @@
           ]
         },
         "excess_mm": {
-          "description": "By how much the part exceeds the usable volume along X, Y and Z.",
+          "description": "build_volume, on a fail: how far the part's box reaches past the\nusable volume along X, Y and Z, as modeled; 0 along an axis that\nfits.",
           "items": {
             "format": "double",
             "type": "number"
@@ -58,6 +58,14 @@
           "format": "double",
           "type": "number"
         },
+        "size_mm": {
+          "description": "build_volume: the part's bounding box as modeled, along X, Y and Z.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        },
         "status": {
           "description": "How a check came out. The window shows pass green, warn yellow and fail\nred (spec section 7).",
           "oneOf": [
@@ -79,9 +87,28 @@
             }
           ]
         },
+        "turned": {
+          "description": "build_volume: true when the box fits only turned a quarter turn\nabout Z, as the slicer may turn it on the plate.",
+          "type": "boolean"
+        },
+        "usable_mm": {
+          "description": "build_volume: the usable volume of the target's printer along X, Y\nand Z: the plate less its edge margin, and the printable height.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        },
         "value_mm": {
           "format": "double",
           "type": "number"
+        },
+        "zones": {
+          "description": "build_volume, on a warning: the exclusion zones of the plate that\nleave the box no place, by name. The part fits only if its outline\nclears them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -124,6 +151,50 @@
         "name",
         "surface",
         "area_mm2"
+      ],
+      "type": "object"
+    },
+    "SlicerSettings": {
+      "additionalProperties": false,
+      "description": "The print settings the target suggests for its nozzle, as the\nprinter's slicer sets them by default.",
+      "properties": {
+        "bottom_layer_count": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "layer_height_mm": {
+          "format": "double",
+          "type": "number"
+        },
+        "line_width_mm": {
+          "format": "double",
+          "type": "number"
+        },
+        "sparse_infill_pct": {
+          "format": "double",
+          "type": "number"
+        },
+        "top_layer_count": {
+          "description": "Solid layers at the top and at the bottom.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "wall_count": {
+          "description": "Perimeters around each layer.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "layer_height_mm",
+        "line_width_mm",
+        "wall_count",
+        "top_layer_count",
+        "bottom_layer_count",
+        "sparse_infill_pct"
       ],
       "type": "object"
     },
@@ -3663,7 +3734,8 @@
       "example": {
         "input": {
           "checks": [
-            "overhang"
+            "overhang",
+            "build_volume"
           ],
           "part": "chassis"
         },
@@ -3677,6 +3749,25 @@
               ],
               "limit_deg": 45.0,
               "status": "warn"
+            },
+            {
+              "check": "build_volume",
+              "excess_mm": [
+                54.0,
+                0.0,
+                0.0
+              ],
+              "size_mm": [
+                310.0,
+                120.0,
+                45.0
+              ],
+              "status": "fail",
+              "usable_mm": [
+                256.0,
+                256.0,
+                250.0
+              ]
             }
           ],
           "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg",
@@ -4261,6 +4352,127 @@
       ],
       "risk": "safe",
       "summary": "Write a part as STEP, STL or 3MF to exports/ (F-702). The file name carries the part's version hash, so an export never overwrites another version (AD-14, F-209).",
+      "version": 1
+    },
+    {
+      "effect": "io",
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "CHECK_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "motor_mount"
+        },
+        "measure": {
+          "bytes": 96211,
+          "file": "exports/motor_mount-3f9a2c1e-print.3mf",
+          "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
+          "settings": {
+            "bottom_layer_count": 3,
+            "layer_height_mm": 0.2,
+            "line_width_mm": 0.42,
+            "sparse_infill_pct": 15.0,
+            "top_layer_count": 5,
+            "wall_count": 2
+          },
+          "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla",
+          "triangles": 4380,
+          "version": "3f9a2c1e",
+          "volume_mm3": 18420.5
+        }
+      },
+      "executor": [
+        "worker",
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "export",
+      "id": "export_slicer_3mf@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "orientation": {
+            "description": "Default: as_modeled. best is refused until orientations are scored (F-506).",
+            "oneOf": [
+              {
+                "enum": [
+                  "as_modeled"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "best",
+                "description": "The orientation the check scores best.",
+                "type": "string"
+              }
+            ]
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "required": [
+          "part"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "file": {
+            "description": "The file, from the project folder.",
+            "type": "string"
+          },
+          "made_for": {
+            "description": "Printer, nozzle, material and plate: what to pick in the slicer.",
+            "type": "string"
+          },
+          "settings": {
+            "$ref": "#/$defs/SlicerSettings",
+            "description": "The settings to pick in the slicer. Left out when the target pins none."
+          },
+          "target": {
+            "description": "The name of the target the file is made for (F-800).",
+            "type": "string"
+          },
+          "triangles": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "description": "The part's version: the first digits of its geometry hash (AD-14).",
+            "type": "string"
+          },
+          "volume_mm3": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "file",
+          "version",
+          "bytes",
+          "target",
+          "made_for"
+        ],
+        "type": "object"
+      },
+      "name": "export_slicer_3mf",
+      "requirements": [
+        "F-509",
+        "F-800"
+      ],
+      "risk": "safe",
+      "summary": "A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as modeled, on its target's plate clear of the no-go zones, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer.",
       "version": 1
     },
     {

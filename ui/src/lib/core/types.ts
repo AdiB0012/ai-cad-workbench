@@ -191,8 +191,16 @@ export interface CheckResult {
   limit_deg?: number;
   /** The faces past the limit, by name, sorted. Shown as text (F-810). */
   faces?: string[];
-  /** By how much the part exceeds the usable volume along X, Y and Z. */
+  /** build_volume, on a fail: how far the part's box reaches past the usable volume along X, Y and Z, as modeled. */
   excess_mm?: number[];
+  /** build_volume: the part's bounding box as modeled, along X, Y and Z. */
+  size_mm?: number[];
+  /** build_volume: the usable volume of the target's printer along X, Y and Z. */
+  usable_mm?: number[];
+  /** build_volume, on a warning: the exclusion zones that leave the box no place on the plate. Shown as text (F-810). */
+  zones?: string[];
+  /** build_volume: true when the box fits only turned a quarter turn about Z. */
+  turned?: boolean;
 }
 
 /** How far a part's checks have come. */
@@ -563,7 +571,8 @@ export interface PrinterProfile {
   /** The built-in printer whose default fit tables an imported one builds with. */
   fit_printer?: string;
   build_volume: { x_mm: number; y_mm: number; z_mm: number };
-  usable: { x_mm: number; y_mm: number; height_mm: number };
+  /** The plate and height parts may use (D-07, F-802): the plate less `edge_margin_mm` on each side, and its exclusion zones. */
+  usable: { x_mm: number; y_mm: number; height_mm: number; edge_margin_mm: number; exclusion_zones: ExclusionZone[] };
   /** Left out when the slicer does not say. */
   enclosure?: { enclosed: boolean };
   nozzles: {
@@ -577,6 +586,15 @@ export interface PrinterProfile {
   plates: { id: string; name: string; included: boolean }[];
   /** The preset an imported printer comes from. */
   imported?: { slicer: Slicer; preset: string };
+}
+
+/** A rectangle of the plate the tool head must not print on, from the printable area's front-left corner. */
+export interface ExclusionZone {
+  name: string;
+  x_min_mm: number;
+  y_min_mm: number;
+  x_max_mm: number;
+  y_max_mm: number;
 }
 
 /** One printer (F-500). */
@@ -1128,6 +1146,19 @@ export interface MenuTool {
 
 /** The formats `export@1` writes (F-702). */
 export type ExportFormat = 'step' | 'stl' | '3mf';
+
+/** What the export menu offers: a format of `export@1`, or the 3MF for the slicer of `export_slicer_3mf@1` (F-509). */
+export type ExportKind = ExportFormat | 'slicer';
+
+/** The settings `export_slicer_3mf@1` suggests for the part's target (F-509). */
+export interface SlicerSettings {
+  layer_height_mm: number;
+  line_width_mm: number;
+  wall_count: number;
+  top_layer_count: number;
+  bottom_layer_count: number;
+  sparse_infill_pct: number;
+}
 
 /** Why a command did not work. `code` picks the message the UI shows. */
 export interface Failure {

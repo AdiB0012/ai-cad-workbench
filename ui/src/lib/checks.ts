@@ -44,10 +44,57 @@ export function statusName(status: PrintCheckStatus): string {
   return t(STATUS[status]);
 }
 
+/** A box's size along X, Y and Z, such as "268 × 80 × 255.5": to 0.01 mm, without trailing zeros. */
+function box(values: readonly number[]): string {
+  const format = new Intl.NumberFormat(locale(), { maximumFractionDigits: 2 });
+  return values.map((v) => format.format(v)).join(' × ');
+}
+
+const AXES = ['X', 'Y', 'Z'] as const;
+
+/** By how much a part's box reaches past the usable volume, along each axis that does not fit (F-802, AC-14). */
+function excess(values: readonly number[]): string {
+  const past = AXES.flatMap((axis, i) => {
+    const e = values[i] ?? 0;
+    if (!(e > 0)) return [];
+    // Shown to 0.01 mm (NF-21): an excess below that still does not fit.
+    return [e < 0.005 ? t('checks.detail.excessTiny', { axis }) : t('checks.detail.excessAxis', { mm: mm(e), axis })];
+  });
+  return new Intl.ListFormat(locale(), { type: 'conjunction' }).format(past);
+}
+
+/** The words of a build_volume result: the excess per axis on a fail, the zones in the way on a warning. */
+function volumeDetail(result: CheckResult): string {
+  const size = result.size_mm && box(result.size_mm);
+  const usable = result.usable_mm && box(result.usable_mm);
+  if (result.status === 'fail') {
+    const past = result.excess_mm?.some((e) => e > 0) ? t('checks.detail.excess', { excess: excess(result.excess_mm) }) : '';
+    const measured = size && usable ? t('checks.detail.volumeBox', { size, usable }) : '';
+    return [past, measured].filter(Boolean).join(' ');
+  }
+  if (!size || !usable) return '';
+  if (result.status === 'warn') {
+    const zones = (result.zones ?? []).map((name) => t('checks.quote', { name }));
+    // Too big as modeled, a box may meet only a zone once turned.
+    const key = result.turned
+      ? zones.length === 1
+        ? 'checks.detail.volumeZoneTurned'
+        : 'checks.detail.volumeZonesTurned'
+      : zones.length === 1
+        ? 'checks.detail.volumeZone'
+        : 'checks.detail.volumeZones';
+    return t(key, { size, usable, zones: new Intl.ListFormat(locale(), { type: 'conjunction' }).format(zones) });
+  }
+  return t(result.turned ? 'checks.detail.volumeTurned' : 'checks.detail.volumePass', { size, usable });
+}
+
 /** The result's short label, such as "Overhang 62°" for one past its limit. */
 export function resultLabel(result: CheckResult): string {
   if (result.check === 'overhang' && result.status !== 'pass' && result.angle_deg !== undefined) {
     return t('checks.label.overhangAt', { deg: num(result.angle_deg) });
+  }
+  if (result.check === 'build_volume' && result.status === 'fail') {
+    return t('checks.label.tooBig');
   }
   return checkName(result.check);
 }
@@ -66,8 +113,8 @@ export function resultDetail(result: CheckResult): string {
     const key = faces.length === 1 ? 'checks.detail.overhangFace' : 'checks.detail.overhangFaces';
     return t(key, { faces: faces.join(', '), limit });
   }
-  if (result.excess_mm?.some((e) => e > 0)) {
-    return t('checks.detail.excess', { x: mm(result.excess_mm[0] ?? 0), y: mm(result.excess_mm[1] ?? 0), z: mm(result.excess_mm[2] ?? 0) });
+  if (result.check === 'build_volume') {
+    return volumeDetail(result);
   }
   if (result.value_mm !== undefined && result.limit_mm !== undefined) {
     return t('checks.detail.length', { value: mm(result.value_mm), limit: mm(result.limit_mm) });

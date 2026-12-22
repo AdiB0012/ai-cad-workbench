@@ -409,6 +409,8 @@ export interface MockCore extends Core {
   dropPatches(count: number): void;
   /** Makes the open project's autosave fail with `failure`, or work again with `null`. */
   failSaves(failure: Failure | null): void;
+  /** Makes the slicer's 3MF of every part come with `DOES_NOT_FIT` and `reason`, or fit again with `null` (F-802). */
+  misfit(reason: string | null): void;
   /** Connects the model the assistant talks to, or none with `null` (F-300). */
   connectModel(model: string | null): void;
   /** The next reply: its pieces, then how it ends. Without a script, a reply repeats the message. */
@@ -717,6 +719,16 @@ function feature(
   return { id, kind, suppressed: false, inputs: { id, ...inputs }, settable: true, intent };
 }
 
+/** The settings the mock's `export_slicer_3mf` suggests: Bambu Studio's for a 0.4 mm nozzle (F-509). */
+export const MOCK_SLICER_SETTINGS = {
+  layer_height_mm: 0.2,
+  line_width_mm: 0.42,
+  wall_count: 2,
+  top_layer_count: 5,
+  bottom_layer_count: 3,
+  sparse_infill_pct: 15,
+};
+
 /** The limits of an AI turn until the user sets others, as in the core (F-209). */
 export const DEFAULT_LIMITS: Limits = { tool_calls: 50, minutes: 15, tokens: 1_000_000, cost_usd: 2 };
 
@@ -925,6 +937,12 @@ export function createMockCore(
   const materials = new MockMaterials();
   /** The printers, the slicers they come from, and the default one (F-500). They belong to the app too. */
   const printers = new MockPrinters();
+  /**
+   * A printer's usable volume, for the fit check (F-802). The core reads
+   * the values `targets.lock` pins; the mock reads the library's, so a part
+   * made for a printer the library no longer has gets no fit result here.
+   */
+  const usableOf = (id: string) => printers.view().printers.find((p) => p.id === id)?.profile?.usable;
   /** The ledger, the prices and the budgets (F-305). The library keeps the ledger. */
   const costs = new MockCosts();
   /** The models slice. Like the core's settings, it belongs to the app, not to a project. */
@@ -1056,6 +1074,8 @@ export function createMockCore(
   } | null = null;
   /** The limits of the next turn (F-209). */
   let limits: Limits = { ...DEFAULT_LIMITS };
+  /** Why the slicer's 3MF does not fit the plate, as the core says it; `null` when it fits (F-802). */
+  let misfitReason: string | null = null;
   /** The turn that waits for the user's click on one of its calls (F-209). */
   let waitingCall: { turn: number; said: string; script: MockReply; calls: ChatCall[]; at: number } | null = null;
   /** The reply under way. */
@@ -1337,7 +1357,7 @@ export function createMockCore(
     // the meshes are ready at once: no part waits as `building`.
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
     // F-504: the core checks each part after its rebuild; here at once.
-    state.checks = mockChecks(state.meshes, state.parts, found);
+    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found);
     // The fixes are for the model they were found on (F-214).
     if (failed && failed.revision !== modelRevision) dropFixes();
     state.fixes = failed && {
@@ -2115,17 +2135,41 @@ export function createMockCore(
       if (!state.project) {
         return fail('no_project', 'no project is open');
       }
-      if (tool !== 'export') {
+      if (tool !== 'export' && tool !== 'export_slicer_3mf') {
         return fail('not_an_export', `${tool} is not an export`);
       }
-      const { part, format } = input as { part: string; format: string };
+      const { part, format } = input as { part: string; format?: string };
       if (!state.parts.some((p) => p.id === part)) {
         return Promise.resolve(refusal(tool, 'INVALID_INPUT', `there is no part "${part}"`, { field: 'part' }).result);
       }
       // The core's version is a hash; the model's revision stands in for it.
       const version = modelRevision.toString(16).padStart(8, '0');
-      const measure = { file: `exports/${part}-${version}.${format}`, version, bytes: 48_213 };
-      return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], error: null });
+      if (tool === 'export') {
+        const measure = { file: `exports/${part}-${version}.${format}`, version, bytes: 48_213 };
+        return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], error: null });
+      }
+      // F-509: the slicer's 3MF goes on the plate of the part's target, and
+      // the answer names the target and the settings it suggests.
+      const made = state.parts.find((p) => p.id === part)?.made_for ?? null;
+      if (!made) {
+        const why = `${part} is made for no printer, so the file has no plate to go on; set the project's target with set_target`;
+        return Promise.resolve(refusal(tool, 'INVALID_INPUT', why, { field: 'part' }).result);
+      }
+      if (!made.target) {
+        const why = `the target ${made.name} that ${part} is made for cannot be used: ${made.error ?? 'it does not read'}; set it again with set_target`;
+        return Promise.resolve(refusal(tool, 'INVALID_INPUT', why, { field: 'part' }).result);
+      }
+      const { printer, nozzle_mm, material, plate } = made.target;
+      const measure = {
+        file: `exports/${part}-${version}-print.3mf`,
+        version,
+        bytes: 48_213,
+        target: made.name,
+        made_for: [printer.name, `${nozzle_mm} mm nozzle`, material.name, plate.name].join(' · '),
+        settings: MOCK_SLICER_SETTINGS,
+      };
+      const warnings = misfitReason ? [{ code: 'DOES_NOT_FIT', part, message: misfitReason }] : [];
+      return Promise.resolve({ ok: true, measure, warnings, affected: [part], error: null });
     },
     edit_preview: ({ tool, input, based_on }) => {
       const refused = editable(tool, based_on);
@@ -2226,6 +2270,9 @@ export function createMockCore(
     dropConnections(count) {
       privacy = { ...privacy, dropped: privacy.dropped + count };
       publish();
+    },
+    misfit(reason) {
+      misfitReason = reason;
     },
     failSaves(failure) {
       if (state.project) {

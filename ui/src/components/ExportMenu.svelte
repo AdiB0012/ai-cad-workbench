@@ -1,13 +1,18 @@
 <script lang="ts">
   // A part's export (F-702): the button in its row of the project tree opens
-  // a small menu with the formats. A pick writes the part to the project's
-  // exports/ folder, and a line under the row names the file or says why
-  // there is none. The core names the file and picks no other place.
+  // a small menu with the formats, and the 3MF for the slicer on its
+  // target's plate (F-509). A pick writes the part to the project's exports/
+  // folder, and a line under the row names the file or says why there is
+  // none. The core names the file and picks no other place. For the slicer,
+  // the line also says what the user picks there, since the file carries no
+  // slicer project.
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { t } from '../lib/i18n/index.svelte';
-  import { EXPORT_FORMATS } from '../lib/project-actions';
+  import type { SlicerSettings } from '../lib/core';
+  import { locale, t } from '../lib/i18n/index.svelte';
+  import { EXPORT_KINDS } from '../lib/project-actions';
+  import { madeForLine } from '../lib/target';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
   import Icon from './Icon.svelte';
@@ -29,6 +34,34 @@
   const exported = $derived(core.exported?.part === part ? core.exported.result : null);
   const file = $derived(exported?.ok && typeof exported.measure.file === 'string' ? exported.measure.file : null);
   const size = $derived(typeof exported?.measure.bytes === 'number' ? exported.measure.bytes : 0);
+  // What the file is made for, such as "Bambu Lab P1S · 0.4 mm nozzle ·
+  // PLA · …". The line goes with any change of the model, a new target
+  // included, so the part's own "made for" words it in the user's language
+  // (NF-19); the core's line stands in if the two name different targets.
+  // Names from the project's files show as text (F-810).
+  const madeFor = $derived.by(() => {
+    if (!file || typeof exported?.measure.made_for !== 'string') return null;
+    const made = core.parts.find((p) => p.id === part)?.made_for;
+    return made?.target && made.name === exported.measure.target ? madeForLine(made, t) : exported.measure.made_for;
+  });
+  const settings = $derived(file ? ((exported?.measure.settings as SlicerSettings | undefined) ?? null) : null);
+  // F-802: the core wrote the file, but the part does not fit the plate as
+  // modeled. The window words it; the core's reason, in English, is the
+  // tooltip (NF-19).
+  const misfit = $derived(file ? (exported?.warnings.find((w) => w.code === 'DOES_NOT_FIT') ?? null) : null);
+
+  /** The suggested settings in the user's language. */
+  function settingsLine(s: SlicerSettings): string {
+    const number = new Intl.NumberFormat(locale(), { maximumFractionDigits: 2 });
+    return t('export.settings', {
+      layer: number.format(s.layer_height_mm),
+      line: number.format(s.line_width_mm),
+      walls: s.wall_count,
+      top: s.top_layer_count,
+      bottom: s.bottom_layer_count,
+      infill: number.format(s.sparse_infill_pct),
+    });
+  }
 
   function items(): HTMLElement[] {
     return [...(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? [])];
@@ -132,16 +165,16 @@
       style:top={`${place.top}px`}
       {onkeydown}
     >
-      {#each EXPORT_FORMATS as format (format.id)}
+      {#each EXPORT_KINDS as kind (kind.id)}
         <button
           type="button"
           role="menuitem"
           class="item"
           tabindex="-1"
-          data-action={`export.${format.id}.${part}`}
-          onclick={() => pick(format.id)}
+          data-action={`export.${kind.id}.${part}`}
+          onclick={() => pick(kind.id)}
         >
-          <span>{format.name}</span><span class="use">{t(format.use)}</span>
+          <span>{t(kind.name)}</span><span class="use">{t(kind.use)}</span>
         </button>
       {/each}
     </div>
@@ -153,6 +186,15 @@
   <p class="said" role="status" title={core.project ? `${core.project.folder}/${file}` : undefined}>
     {t('export.saved', { file, size: String(Math.max(1, Math.round(size / 1000))) })}
   </p>
+  {#if madeFor}
+    <p class="said">{t('export.madeFor', { target: madeFor })}</p>
+  {/if}
+  {#if settings}
+    <p class="said">{settingsLine(settings)}</p>
+  {/if}
+  {#if misfit}
+    <p class="said misfit" title={misfit.message ?? undefined}>{t('export.doesNotFit')}</p>
+  {/if}
 {:else if exported}
   <div class="said"><EditResultLine result={exported} /></div>
 {/if}
@@ -209,6 +251,9 @@
   .use {
     font-size: 12px;
     color: var(--muted);
+  }
+  .misfit {
+    color: var(--warn);
   }
   .said {
     flex-basis: 100%;
