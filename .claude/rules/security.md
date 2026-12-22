@@ -20,7 +20,7 @@ This repository is public. Treat every commit as published.
 - `start_print` is a `never_ai` tool: no model sees or calls it. A print starts only from the print dialog after the user clicks Start (F-810).
 - Deleting parts, overwriting versions and leaving the project need the user's confirmation (`risk: confirm`, F-209).
 - AI-written scripts run only in the sandbox: own process, no network, files limited to a temp folder, CPU, memory and time limits (NF-11, R3).
-- The MCP server listens on localhost only and needs a per-session token (NF-15, R3).
+- The MCP server listens on localhost only and needs a per-session token (NF-15).
 
 ## Licences
 

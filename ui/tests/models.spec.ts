@@ -447,16 +447,20 @@ test("a model that reads no images gets none, and the settings show what each mo
   await expect(
     table.getByRole("spinbutton", { name: "Context size" }),
   ).toHaveAttribute("placeholder", "Auto (32,768 tokens)");
-  // What the adapter decides is not a choice: Claude on the plan only talks.
+  // What the adapter decides is not a choice: Claude on the plan calls the
+  // app's tools, but keeps to no schema.
   const plan = (await card(page, "Claude with your plan")).getByRole("group", {
     name: "What claude-sonnet-5-5 can do",
   });
-  await expect(plan.locator('tr[data-capability="tools"]')).toHaveText(
-    /Tool calling\s*No\s*set by the app/,
-  );
-  await expect(plan.getByRole("combobox", { name: "Tool calling" })).toHaveCount(
-    0,
-  );
+  await expect(
+    plan.getByRole("combobox", { name: "Tool calling" }),
+  ).toHaveValue("auto");
+  await expect(
+    plan.locator('tr[data-capability="structured_output"]'),
+  ).toHaveText(/Structured output\s*No\s*set by the app/);
+  await expect(
+    plan.getByRole("combobox", { name: "Structured output" }),
+  ).toHaveCount(0);
   await page.keyboard.press("Escape");
 
   // The paperclip is off, and a note says the images stay behind.

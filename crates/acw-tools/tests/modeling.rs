@@ -388,11 +388,14 @@ fn every_modeling_tool_writes_what_set_feature_reads_back() {
     let ctx = Context::agent(Phase::Act);
     let adds: Vec<_> = registry
         .entries()
-        .filter(|e| e.spec.group == Group::Modeling && e.spec.name.starts_with("add_"))
+        .filter(|e| {
+            matches!(e.spec.group, Group::Modeling | Group::Component)
+                && e.spec.name.starts_with("add_")
+        })
         .collect();
     assert_eq!(
         adds.len(),
-        11,
+        12,
         "{:?}",
         adds.iter().map(|e| e.spec.name).collect::<Vec<_>>()
     );

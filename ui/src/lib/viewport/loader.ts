@@ -40,12 +40,17 @@ export class MeshLoader {
   async view(meshes: PartMesh[]): Promise<LoadedView | null> {
     const ticket = (this.asked += 1);
     const wanted = meshes.flatMap((part) =>
-      part.bodies.map((body) => ({ part: part.part, handle: body.handle, waiting: part.state === 'building' })),
+      part.bodies.map((body) => ({
+        part: part.part,
+        handle: body.handle,
+        waiting: part.state === 'building',
+        standard: body.standard_part,
+      })),
     );
     const loaded = await Promise.all(
-      wanted.map(async ({ part, handle, waiting }) => {
+      wanted.map(async ({ part, handle, waiting, standard }) => {
         try {
-          return { body: { handle, waiting, mesh: await this.load(handle) } };
+          return { body: { handle, waiting, standard, mesh: await this.load(handle) } };
         } catch (err) {
           return { failed: [part, err instanceof Error ? err.message : String(err)] as [string, string] };
         }

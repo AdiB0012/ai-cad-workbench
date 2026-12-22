@@ -243,6 +243,23 @@ test('measure picks faces and shows what the core measured on them', async ({ pa
   expect(errors).toEqual([]);
 });
 
+test('standard parts show beside the body in their own colour, and a click names their faces', async ({ page }) => {
+  const { errors } = await open(page);
+  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/axle'));
+  await panel(page).getByRole('button', { name: 'Open project…' }).click();
+  await expect(header(page)).toContainText('axle');
+  // The plate, and the bearing that stands on it (F-401).
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
+  await expect(canvas(page)).toHaveAttribute('data-standard-parts', '1');
+
+  // The plate is 60 × 40 × 8 mm; the mocked bearing is a box 6 mm high in its middle.
+  await clickAt(page, [30, 0, 14]);
+  const selection = page.getByRole('region', { name: 'Selection' });
+  await expect(selection.getByRole('listitem')).toHaveText(['axle_plate: wheel_bearing[c].top']);
+  await expect(canvas(page)).toHaveAttribute('data-marked', '1');
+  expect(errors).toEqual([]);
+});
+
 test('the view tools speak German', async ({ page }) => {
   await open(page);
   await openGearbox(page);

@@ -392,12 +392,19 @@ impl Net {
     /// computer, and the log has the refusal; the caller must not start the
     /// program then. Once the program runs, [`Outside::started`] logs the
     /// connection, and the answer watches the mode: turning it on later
-    /// ends the program's work (F-304, NF-17).
-    pub fn outside(&self, purpose: &str, host: &str, port: u16) -> Result<Outside<'_>, NetError> {
+    /// ends the program's work (F-304, NF-17). A program that goes on after
+    /// a pause, with another request, logs that one with a further
+    /// [`Outside::started`].
+    pub fn outside(
+        self: &Arc<Self>,
+        purpose: &str,
+        host: &str,
+        port: u16,
+    ) -> Result<Outside, NetError> {
         let parsed =
             url::Host::parse(host).map_err(|_| NetError::BadUrl(format!("{host}:{port}")))?;
         let outside = Outside {
-            net: self,
+            net: Arc::clone(self),
             purpose: purpose.to_string(),
             host: parsed.to_string(),
             port,
@@ -485,10 +492,10 @@ impl Reply {
 }
 
 /// A connection an outside program makes for the core, as
-/// [`Net::outside`] allowed it.
-#[derive(Debug)]
-pub struct Outside<'a> {
-    net: &'a Net,
+/// [`Net::outside`] allowed it. A copy watches the same mode.
+#[derive(Debug, Clone)]
+pub struct Outside {
+    net: Arc<Net>,
     purpose: String,
     host: String,
     port: u16,
@@ -496,7 +503,7 @@ pub struct Outside<'a> {
     mode: watch::Receiver<bool>,
 }
 
-impl Outside<'_> {
+impl Outside {
     /// Logs the connection, once the program runs. Local-only mode that
     /// turned on since [`Net::outside`] refuses it now, and the log says
     /// so: the caller then stops the program.
@@ -831,7 +838,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_outside_program_s_connection_is_logged_and_refused_in_local_only_mode() {
-        let net = net(false);
+        let net = Arc::new(net(false));
         let mut outside = net
             .outside("claude_code", "api.anthropic.com", 443)
             .unwrap();

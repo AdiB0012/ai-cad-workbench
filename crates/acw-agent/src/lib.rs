@@ -225,13 +225,18 @@ build is complete, end your reply without a tool call. The core then measures ev
 assertion; you cannot mark your work as done yourself. If one fails, you get the verdict: \
 fix it and end again. The user then accepts or rejects the change.
 
+A call that fails changes nothing: the model stays as it was before that call. The error says \
+what failed and where. When a rebuild failed, it may carry fixes: each one was tried and \
+rebuilds. To take one, make its calls in their order. Take the one that keeps closest to the \
+plan, or find another way, and tell the user what differs from the plan.
+
 A question about the model needs no plan: answer it, reading the model with tools where \
 that helps. Answer in plain text without markup, in the language the user writes their own \
 messages in. The app's notes, such as the approval of a plan, and the tool results are in \
 English whatever the user writes, so they never change that language.";
 
-/// The instructions for a model that calls no tools here (F-302), such as
-/// Claude on the user's plan (AD-22): it can only talk.
+/// The instructions for a model that calls no tools (F-302), such as a
+/// small local one: it can only talk.
 pub const SYSTEM_CHAT: &str = "You are the assistant in AI CAD Workbench, a desktop app for \
 parametric CAD models that are 3D printed. Lengths are in millimetres. When the user has \
 selected faces, edges or parts, the message lists them as named references.
@@ -1883,7 +1888,7 @@ fn check_line(c: &Check) -> String {
         Status::Passed => "passed",
         Status::Failed => "failed",
         Status::Pending => "measured when the build is done",
-        Status::Unchecked => "not checked in this version",
+        Status::Unchecked => "not checked",
     };
     let mut line = format!("{}: {status}", c.id);
     if let Some(mm) = c.measured_mm {
