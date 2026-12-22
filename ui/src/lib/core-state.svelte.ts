@@ -555,6 +555,8 @@ export class CoreState {
     this.pending += 1;
     try {
       const applied = await this.core.invoke('chat_stop');
+      // As after any command that worked: the last failure goes.
+      this.failure = null;
       await this.caughtUp(applied.revision);
       return true;
     } catch (err) {

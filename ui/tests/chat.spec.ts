@@ -558,46 +558,53 @@ test('the window answers within 100 ms while a long reply streams fast, and Stop
 }) => {
   const { errors } = await open(page);
   await openGearbox(page);
-  // 600 pieces of 80 characters, one every 4 ms: about 48,000 characters
-  // in under 3 s, faster than a cloud model writes.
+  // 2,000 pieces of 80 characters, one every 4 ms: 160,000 characters in
+  // 8 s, faster than a cloud model writes. The test is done long before.
+  const LAST = 'Piece 1999';
   await page.evaluate(() =>
     window.__acwMockCore?.scriptReply({
-      pieces: Array.from({ length: 600 }, (_, n) => `Piece ${String(n).padStart(3, '0')} of the long reply. `.padEnd(80, '.')),
+      pieces: Array.from({ length: 2000 }, (_, n) => `Piece ${String(n).padStart(4, '0')} of the long reply. `.padEnd(80, '.')),
       pieceMs: 4,
       end: 'hang',
     }),
   );
   await box(page).fill('Explain the whole gearbox.');
   await box(page).press('Enter');
-  await expect(messages(page).nth(1)).toContainText('Piece 150');
+  await expect(messages(page).nth(1)).toContainText('Piece 0150');
 
   // Measured in the page, from the key event to the frame that shows the
-  // palette, while the pieces still come in.
+  // palette. The reply's text grows in between: the pieces still come in.
   const palette = await page.evaluate(
     () =>
-      new Promise<number>((resolve) => {
+      new Promise<{ ms: number; before: number; after: number }>((resolve) => {
+        const said = () => document.querySelector('li.message[data-state="streaming"] .text')?.textContent?.length ?? 0;
+        const before = said();
         const start = performance.now();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
         const check = () => {
-          if (document.querySelector('dialog[open]')) resolve(performance.now() - start);
+          if (document.querySelector('dialog[open]')) resolve({ ms: performance.now() - start, before, after: said() });
           else requestAnimationFrame(check);
         };
         requestAnimationFrame(check);
       }),
   );
-  console.log(`NF-05 while a reply streams: palette shown after ${palette.toFixed(1)} ms`);
-  expect(palette).toBeLessThan(100);
+  console.log(`NF-05 while a reply streams: palette shown after ${palette.ms.toFixed(1)} ms`);
+  expect(palette.ms).toBeLessThan(100);
+  expect(palette.after).toBeGreaterThan(palette.before);
   await page.keyboard.press('Escape');
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'streaming');
+  await expect(messages(page).nth(1)).not.toContainText(LAST);
 
   const stopped = await clickAndTime(page, 'chat.stop', 'li.message[data-state="stopped"]');
   console.log(`NF-05 while a reply streams: stopped after ${stopped.toFixed(1)} ms`);
   expect(stopped).toBeLessThan(100);
-  // What streamed until the stop stays; nothing comes after it.
+  // What streamed until the stop stays, cut off in the middle; nothing
+  // comes after it.
   const kept = await messages(page).nth(1).locator('.text').textContent();
-  expect(kept).toContain('Piece 000');
-  expect(kept).toContain('Piece 150');
+  expect(kept).toContain('Piece 0000');
+  expect(kept).toContain('Piece 0150');
+  expect(kept).not.toContain(LAST);
   await page.waitForTimeout(200);
   expect(await messages(page).nth(1).locator('.text').textContent()).toBe(kept);
   await expect(assistant(page).getByRole('button', { name: 'Send' })).toBeVisible();

@@ -212,12 +212,15 @@ describe('core state', () => {
     core.slow('chat_stop', 40);
     const selecting = state.run('selection_set', { target: { part: { part: 'motor_mount' } }, add: false });
     await vi.waitFor(() => expect(core.calls.at(-1)?.command).toBe('selection_set'));
+    state.failure = { code: 'io', detail: 'an earlier command failed' };
     const stopping = state.stopReply();
     expect(state.stopping).toBe(true);
     // A second click while the first is under way sends nothing.
     expect(await state.stopReply()).toBe(false);
     expect(await stopping).toBe(true);
     expect(state.stopping).toBe(false);
+    // As after any command that worked, the last failure goes.
+    expect(state.failure).toBeNull();
     expect(state.chat.turn).toBeNull();
     expect(state.chat.messages.at(-1)?.state).toBe('stopped');
     // The selection is still under way: the stop did not wait for it.
@@ -229,11 +232,14 @@ describe('core state', () => {
     expect(state.pending).toBe(0);
   });
 
-  it('shows a failed stop and lets the user stop again', async () => {
+  it('shows a failed stop, and the user can stop again', async () => {
+    let stops = 0;
     const core: Core = {
       async invoke(command) {
         if (command === 'project_snapshot') return { revision: 0, slices: EMPTY } as never;
-        throw { code: 'io', detail: 'the stop did not arrive' };
+        stops += 1;
+        if (stops === 1) throw { code: 'io', detail: 'the stop did not arrive' };
+        return { revision: 0 } as never;
       },
       mesh: () => Promise.reject(new Error('no meshes here')),
       listen: () => Promise.resolve(() => {}),
@@ -244,6 +250,10 @@ describe('core state', () => {
     expect(state.failure).toEqual({ code: 'io', detail: 'the stop did not arrive' });
     expect(state.stopping).toBe(false);
     expect(state.pending).toBe(0);
+    // Stop is not left disabled: the next click goes to the core.
+    expect(await state.stopReply()).toBe(true);
+    expect(stops).toBe(2);
+    expect(state.failure).toBeNull();
   });
 
   it('opens nothing when the folder picker is cancelled', async () => {

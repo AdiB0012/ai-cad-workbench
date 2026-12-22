@@ -8,11 +8,12 @@
 //! one whose feature list holds `slow_boss`. It writes a marker file when
 //! that rebuild starts and then waits two minutes, so the stop lands while
 //! the call runs, every time. The test needs the worker's Python in
-//! `ACW_PYTHON` (tests/rebuild.rs says how to get it), so it is ignored in
-//! the normal run:
+//! `ACW_PYTHON` (tests/rebuild.rs says how to get it), as an absolute path:
+//! cargo runs the test in the crate's folder. So it is ignored in the
+//! normal run. From the repository's folder:
 //!
 //! ```text
-//! ACW_PYTHON=target/python-runtime/python/bin/python3 \
+//! ACW_PYTHON=$PWD/target/python-runtime/python/bin/python3 \
 //!     cargo test -p acw-app --test stop -- --ignored --nocapture
 //! ```
 
@@ -25,13 +26,12 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use acw_app::commands::Bench;
-use acw_app::geometry::{WorkerGeometry, worker_spec};
+use acw_app::geometry::worker_spec;
 use acw_app::startup::StartClock;
 use acw_app::{Options, Shell};
 use acw_gateway::testing::{Script, Scripted};
 use acw_gateway::{ChatRequest, Part};
 use acw_store::layout;
-use acw_workers::Supervisor;
 use serde_json::{Value, json};
 use tauri::ipc::{CallbackFn, InvokeBody};
 use tauri::test::{
@@ -97,27 +97,16 @@ fn start(dir: &Path, model: Arc<Scripted>, marker: &Path) -> Session {
             let _ = tx.send(patch["set"]["chat"].clone());
         }
     });
-    let runtime = tauri::async_runtime::handle().inner().clone();
-    let supervisor = {
-        let _entered = runtime.enter();
-        let mut spec = worker_spec(PathBuf::from(python), None);
-        spec.args = vec!["-I".into(), "-c".into(), slow_worker(marker)];
-        // The first rebuild waits for the kernel to load, and the slow one
-        // must outlast the stop, not its time limit.
-        spec.call_limit = Duration::from_secs(SLOW_S + 60);
-        Arc::new(Supervisor::new([spec]))
-    };
-    // As the app's own geometry (geometry::start): a stopped turn's halt
-    // reaches the worker's running call.
+    let mut spec = worker_spec(PathBuf::from(python), None);
+    spec.args = vec!["-I".into(), "-c".into(), slow_worker(marker)];
+    // The first rebuild waits for the kernel to load, and the slow one must
+    // outlast the stop, not its time limit.
+    spec.call_limit = Duration::from_secs(SLOW_S + 60);
+    // The app's own wiring (geometry::start): the turn's halt is connected
+    // to this worker's supervisor, and each call watches it too.
     let bench = app.state::<Bench>();
-    let halt = bench.worker_halt();
-    bench.set_geometry(Arc::new(move |project: &Path| {
-        Box::new(
-            WorkerGeometry::new(Arc::clone(&supervisor), runtime.clone())
-                .with_halt(halt.clone())
-                .with_meshes(&layout::mesh_dir(project)),
-        )
-    }));
+    let (_, make) = acw_app::geometry::session(spec, bench.worker_halt());
+    bench.set_geometry(make);
     let window = WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .unwrap();

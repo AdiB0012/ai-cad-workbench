@@ -174,18 +174,20 @@
         enabled: () => locked && !deciding,
         run: () => void decide(false),
       }),
+      // While the turn stops, its wait for a click ends: a click now
+      // would find nothing waiting (F-209).
       actions.register({
         id: 'chat.allow',
         label: () => 'chat.allow',
         title: () => 'chat.allowTitle',
-        enabled: () => confirming !== null && !clicking,
+        enabled: () => confirming !== null && !clicking && !core.stopping,
         run: () => void confirm(true),
       }),
       actions.register({
         id: 'chat.decline',
         label: () => 'chat.decline',
         title: () => 'chat.declineTitle',
-        enabled: () => confirming !== null && !clicking,
+        enabled: () => confirming !== null && !clicking && !core.stopping,
         run: () => void confirm(false),
       }),
       actions.register({
@@ -242,12 +244,19 @@
   }
 
   // The list follows the reply as it grows, unless the user scrolled up.
+  // NF-05: at most once a frame. Reading the list's height lays the whole
+  // conversation out, and a fast model sends many pieces in one frame.
+  let follow = 0;
   $effect(() => {
     void chat.messages.length;
     void core.streamed?.text;
-    if (!following) return;
-    void tick().then(() => list?.scrollTo({ top: list.scrollHeight }));
+    if (!following || follow !== 0) return;
+    follow = requestAnimationFrame(() => {
+      follow = 0;
+      list?.scrollTo({ top: list.scrollHeight });
+    });
   });
+  $effect(() => () => cancelAnimationFrame(follow));
 
   function size(image: ChatImage): string {
     const kb = image.bytes / 1024;
