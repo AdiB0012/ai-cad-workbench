@@ -133,9 +133,19 @@ impl Gate {
             self.kept(&request_key(&request))
         };
         match rebuilt {
-            Some(Ok(rebuilt)) => {
-                checked.checks.results = acw_checks::core_results(&target, &rebuilt, &wanted);
-            }
+            Some(Ok(rebuilt)) => match acw_checks::core_results(&target, &rebuilt, &wanted) {
+                Ok(results) => checked.checks.results = results,
+                // A part with no body is refused as the worker refuses it
+                // for its checks. The worker would find no more, so it is
+                // not asked.
+                Err(err @ acw_checks::Error::NoBody) => {
+                    checked.failed = Some(core_error(part, &err));
+                    return Ok(checked);
+                }
+                // A rebuild result without a box keeps only the core check
+                // from running: the worker checks go on.
+                Err(err) => checked.failed = Some(core_error(part, &err)),
+            },
             Some(Err(err)) => {
                 // A failure the gate keeps with its rebuilds comes back from
                 // there. Any other, such as a crash or a kernel that did not
@@ -188,10 +198,9 @@ impl Gate {
                 checked.waiting.extend(missing);
             }
         }
-        checked
-            .checks
-            .results
-            .sort_by_key(|r| Check::ALL.iter().position(|&c| c == r.check));
+        let order = |check: Check| Check::ALL.iter().position(|&c| c == check);
+        checked.checks.results.sort_by_key(|r| order(r.check));
+        checked.waiting.sort_by_key(|&c| order(c));
         Ok(checked)
     }
 
@@ -305,6 +314,17 @@ fn not_built(part: &str, err: ToolError) -> ToolError {
         _ => {}
     }
     out
+}
+
+/// Why a core check has no result: a part with no body is `INVALID_INPUT`,
+/// as the worker's checks refuse it; a rebuild result that lacks what the
+/// check reads is `CHECK_FAILED`.
+fn core_error(part: &str, err: &acw_checks::Error) -> ToolError {
+    let code = match err {
+        acw_checks::Error::NoBody => ErrorCode::InvalidInput,
+        _ => ErrorCode::CheckFailed,
+    };
+    ToolError::new(code, err.to_string()).in_part(part)
 }
 
 /// A worker check's failure, in the codes `check_printability@1` lists. A

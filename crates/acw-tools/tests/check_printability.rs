@@ -23,7 +23,8 @@ const PLA: &str = "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla";
 
 /// A stand-in for the worker: it notes each check it is asked for, and
 /// answers with `answer`. A plate 99 mm thick does not rebuild; one 98 mm
-/// thick meets a kernel that did not load.
+/// thick meets a kernel that did not load; one 97 mm thick has no body;
+/// one 96 mm thick has a body without its box.
 #[derive(Clone)]
 struct Worker {
     asked: Arc<Mutex<Vec<Value>>>,
@@ -78,7 +79,23 @@ impl Geometry for Worker {
                 "the kernel did not load: ImportError",
             ));
         }
-        Ok(json!({ "bodies": {}, "features": [] }))
+        // The round plate: as wide as its circle, as thick as the extrude.
+        // A plate 97 mm thick has no body, as a part of standard parts only.
+        let d = request
+            .pointer("/features/0/entities/0/circle/d_mm")
+            .and_then(Value::as_f64)
+            .unwrap();
+        let t = extrude.unwrap()["distance_mm"].as_f64().unwrap();
+        let bodies = if t == 97.0 {
+            json!({})
+        } else if t == 96.0 {
+            json!({ "main": { "volume_mm3": 1.0 } })
+        } else {
+            let r = d / 2.0;
+            json!({ "main": { "volume_mm3": std::f64::consts::PI * r * r * t,
+                "bbox_mm": { "min": [-r, -r, 0.0], "max": [r, r, t] } } })
+        };
+        Ok(json!({ "bodies": bodies, "features": [] }))
     }
 
     fn check(&mut self, request: &Value) -> Result<Value, ToolError> {
@@ -91,13 +108,14 @@ fn builtin() -> SharedCatalog {
     Arc::new(RwLock::new(Catalog::builtin().unwrap()))
 }
 
-/// A round plate of thickness `t`, 4 mm, made for no printer yet.
+/// A round plate `d` across, 20 mm, of thickness `t`, 4 mm, made for no
+/// printer yet.
 fn project(worker: &Worker) -> CommandPath {
     let graph = json!({
         "schema_version": 1, "part": "plate", "bodies": ["main"], "aliases": {},
         "features": [
             { "type": "sketch", "id": "outline", "intent": "i-1", "on": { "plane": "XY" },
-              "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "20 mm" } }] },
+              "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "d" } }] },
             { "type": "extrude", "id": "body", "intent": "i-1", "profile": "outline",
               "distance": "t", "operation": "new" },
         ]
@@ -114,6 +132,7 @@ fn project(worker: &Worker) -> CommandPath {
         .apply(
             &ChangeSet::default()
                 .set_parameter("t", "4 mm")
+                .set_parameter("d", "20 mm")
                 .set_part("plate", graph)
                 .add_intent("i-1", record),
         )
@@ -212,7 +231,17 @@ fn an_overhang_past_the_limit_warns_and_names_its_face() {
     assert_eq!(results[1]["value_mm"], 4.0);
     assert_eq!(results[2]["check"], "smallest_feature");
     assert_eq!(results[2]["limit_mm"], 0.4);
-    assert_eq!(results.len(), 3);
+    // The fit in the usable volume reads the kept rebuild's box (F-802).
+    assert_eq!(
+        results[3],
+        json!({
+            "check": "build_volume",
+            "status": "pass",
+            "size_mm": [20.0, 20.0, 4.0],
+            "usable_mm": [256.0, 256.0, 250.0]
+        })
+    );
+    assert_eq!(results.len(), 4);
     assert!(envelope.measure.get("not_checked").is_none());
     assert_eq!(envelope.affected, ["plate"]);
 
@@ -309,18 +338,26 @@ fn orientations_are_not_scored_yet() {
 }
 
 #[test]
-fn a_check_this_version_does_not_run_is_named() {
+fn the_checks_named_run_in_the_order_of_the_check_list() {
     let worker = Worker::new();
+    worker.answers(Ok(ledge(0.0)));
     let mut path = made_for_pla(&worker);
     let envelope = check(
         &mut path,
-        &json!({ "part": "plate", "checks": ["overhang", "build_volume"] }),
+        &json!({ "part": "plate", "checks": ["build_volume", "min_wall"] }),
     );
-    assert_eq!(
-        error_of(&envelope),
-        (ErrorCode::InvalidInput, Some("checks[1]".into()))
-    );
-    assert!(worker.asked().is_empty());
+    assert!(envelope.ok, "{envelope:?}");
+    let checks: Vec<&str> = envelope.measure["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["check"].as_str().unwrap())
+        .collect();
+    assert_eq!(checks, ["min_wall", "build_volume"]);
+    // The worker is asked only for the worker check named.
+    let asked = worker.asked();
+    let sent: Vec<&String> = asked[0]["checks"].as_object().unwrap().keys().collect();
+    assert_eq!(sent, ["min_wall"]);
 }
 
 /// `path` with the plate's target pinned without print settings, as an
@@ -369,7 +406,7 @@ fn a_minimum_wall_the_target_cannot_measure_is_named_with_why() {
         .iter()
         .map(|r| r["check"].as_str().unwrap())
         .collect();
-    assert_eq!(checks, ["overhang", "smallest_feature"]);
+    assert_eq!(checks, ["overhang", "smallest_feature", "build_volume"]);
     let not_checked = &envelope.measure["not_checked"];
     assert_eq!(not_checked[0]["check"], "min_wall");
     let reason = not_checked[0]["reason"].as_str().unwrap();
@@ -448,7 +485,15 @@ fn a_rebuild_the_worker_failed_is_reported_until_a_call_runs_it_again() {
     let worker = Worker::new();
     let mut path = plate_of(&worker, "98 mm");
     let waiting = path.part_checks("plate", &Check::ALL, false).unwrap();
-    assert_eq!(waiting.waiting.len(), 3);
+    assert_eq!(
+        waiting.waiting,
+        [
+            Check::Overhang,
+            Check::MinWall,
+            Check::SmallestFeature,
+            Check::BuildVolume
+        ]
+    );
 
     // A kernel that did not load is the worker's failure, not the part's.
     let err = path.part_checks("plate", &Check::ALL, true).unwrap_err();
@@ -475,14 +520,20 @@ fn checks_that_are_not_kept_wait_unless_they_are_run() {
     assert!(waiting.checks.results.is_empty());
     assert_eq!(
         waiting.waiting,
-        [Check::Overhang, Check::MinWall, Check::SmallestFeature]
+        [
+            Check::Overhang,
+            Check::MinWall,
+            Check::SmallestFeature,
+            Check::BuildVolume
+        ]
     );
     assert!(worker.asked().is_empty());
 
     let run = path.part_checks("plate", &Check::ALL, true).unwrap();
     assert!(run.waiting.is_empty());
-    assert_eq!(run.checks.results.len(), 3);
+    assert_eq!(run.checks.results.len(), 4);
     assert_eq!(run.checks.results[0].status, Status::Warn);
+    assert_eq!(run.checks.results[3].check, Check::BuildVolume);
     assert_eq!(run.checks.version, waiting.checks.version);
 
     let kept = path.part_checks("plate", &Check::ALL, false).unwrap();
@@ -511,4 +562,124 @@ fn a_crash_is_reported_until_a_call_runs_the_check_again() {
     assert_eq!(again.failed, None);
     assert_eq!(again.checks.results[0].status, Status::Pass);
     assert_eq!(worker.asked().len(), 2);
+}
+
+/// The plate's build_volume result as `check_printability@1` gives it.
+fn volume_of(path: &mut CommandPath) -> Value {
+    let envelope = check(
+        path,
+        &json!({ "part": "plate", "checks": ["build_volume"] }),
+    );
+    assert!(envelope.ok, "{envelope:?}");
+    let [result] = envelope.measure["results"]
+        .as_array()
+        .unwrap()
+        .clone()
+        .try_into()
+        .unwrap();
+    result
+}
+
+#[test]
+fn a_part_that_grows_past_the_plate_is_flagged_at_once_with_the_excess_per_axis() {
+    // AC-14 (F-802): the fit is a core check. It reads the box of the
+    // rebuild the commit kept, so it shows right after the change, without
+    // the worker, as the issues panel reads it.
+    let worker = Worker::new();
+    let mut path = made_for_pla(&worker);
+    assert_eq!(volume_of(&mut path)["status"], "pass");
+
+    let grown = hand(
+        &mut path,
+        "set_parameter",
+        &json!({ "name": "d", "value": "268 mm" }),
+    );
+    assert!(
+        grown.ok,
+        "a check finding never blocks a change (AD-17): {grown:?}"
+    );
+    let live = path.part_checks("plate", &Check::ALL, false).unwrap();
+    let [result] = live.checks.results.try_into().unwrap();
+    assert_eq!(result.check, Check::BuildVolume);
+    assert_eq!(result.status, Status::Fail);
+    assert_eq!(result.excess_mm, Some(vec![12.0, 12.0, 0.0]));
+    assert_eq!(
+        live.waiting,
+        [Check::Overhang, Check::MinWall, Check::SmallestFeature]
+    );
+    assert!(worker.asked().is_empty(), "the worker measures no box");
+
+    assert_eq!(
+        volume_of(&mut path),
+        json!({ "check": "build_volume", "status": "fail", "excess_mm": [12.0, 12.0, 0.0],
+                "size_mm": [268.0, 268.0, 4.0], "usable_mm": [256.0, 256.0, 250.0] })
+    );
+    assert!(worker.asked().is_empty());
+
+    // Too tall: the excess is along Z alone.
+    let tall = hand(
+        &mut path,
+        "set_parameter",
+        &json!({ "name": "d", "value": "20 mm" }),
+    );
+    assert!(tall.ok, "{tall:?}");
+    let tall = hand(
+        &mut path,
+        "set_parameter",
+        &json!({ "name": "t", "value": "255.5 mm" }),
+    );
+    assert!(tall.ok, "{tall:?}");
+    assert_eq!(volume_of(&mut path)["excess_mm"], json!([0.0, 0.0, 5.5]));
+}
+
+#[test]
+fn a_box_with_no_place_clear_of_the_cutter_corner_warns_with_the_zone() {
+    let worker = Worker::new();
+    let mut path = made_for_pla(&worker);
+    let wide = hand(
+        &mut path,
+        "set_parameter",
+        &json!({ "name": "d", "value": "250 mm" }),
+    );
+    assert!(wide.ok, "{wide:?}");
+    let result = volume_of(&mut path);
+    assert_eq!(result["status"], "warn");
+    assert_eq!(result["zones"], json!(["Filament cutter stopper"]));
+    assert!(result.get("excess_mm").is_none(), "{result}");
+}
+
+#[test]
+fn a_part_with_no_body_cannot_be_checked() {
+    let worker = Worker::new();
+    let mut path = plate_of(&worker, "97 mm");
+    let envelope = check(&mut path, &plate());
+    let err = envelope.error.as_ref().unwrap();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(err.message, "the part has no body to check");
+    assert_eq!(err.part.as_deref(), Some("plate"));
+    // The worker would find no more, so it is not asked.
+    assert!(worker.asked().is_empty());
+
+    let checked = path.part_checks("plate", &Check::ALL, false).unwrap();
+    assert!(checked.checks.results.is_empty() && checked.waiting.is_empty());
+    assert_eq!(checked.failed.unwrap().code, ErrorCode::InvalidInput);
+}
+
+#[test]
+fn a_rebuild_without_a_box_keeps_only_the_core_check_from_running() {
+    let worker = Worker::new();
+    let mut path = plate_of(&worker, "96 mm");
+    let checked = path.part_checks("plate", &Check::ALL, true).unwrap();
+    let err = checked.failed.unwrap();
+    assert_eq!(err.code, ErrorCode::CheckFailed);
+    assert!(err.message.contains("no bbox_mm"), "{}", err.message);
+    // The worker's checks still run.
+    let checks: Vec<Check> = checked.checks.results.iter().map(|r| r.check).collect();
+    assert_eq!(
+        checks,
+        [Check::Overhang, Check::MinWall, Check::SmallestFeature]
+    );
+    assert_eq!(worker.asked().len(), 1);
+    let envelope = check(&mut path, &plate());
+    assert_eq!(error_of(&envelope).0, ErrorCode::CheckFailed);
 }

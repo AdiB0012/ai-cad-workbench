@@ -121,8 +121,8 @@ test('a failure shows red', async ({ page }) => {
   );
   const fail = part(page, 'spur_gear').locator('li[data-check="build_volume"]');
   await expect(fail).toHaveAttribute('data-status', 'fail');
-  await expect(fail).toContainText('Fits the printer');
-  await expect(fail).toContainText('Too big by 12.00 × 0.00 × 5.00 mm.');
+  await expect(fail).toContainText('Too big for the printer');
+  await expect(fail).toContainText('Too big by 12.00 mm along X and 5.00 mm along Z.');
   await expect(fail).toContainText('Fail');
   expect(await badge(page, 'spur_gear', 'build_volume')).toBe(await token(page, '--bad'));
   await expect(part(page, 'spur_gear').locator('li[data-check="overhang"]')).toContainText(
@@ -202,5 +202,34 @@ test('a check the target cannot measure shows an empty badge and why', async ({ 
   );
   await expect(part(page, 'spur_gear').locator('li[data-check="overhang"]')).toHaveAttribute('data-status', 'warn');
   expect(await head.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await token(page, '--warn'));
+  expect(errors).toEqual([]);
+});
+
+test('a part that grows past the printer turns red at once, with the excess per axis (F-802, AC-14)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  const row = part(page, 'motor_mount').locator('li[data-check="build_volume"]');
+  await expect(row).toHaveAttribute('data-status', 'pass');
+  await expect(row).toContainText('Fits the printer');
+  await expect(row).toContainText('The part measures 60 × 40 × 4 mm and fits the printer’s 256 × 256 × 250 mm.');
+  expect(await badge(page, 'motor_mount', 'build_volume')).toBe(await token(page, '--ok'));
+
+  // The plate grows to 260 mm, past the P1S's 250 mm of height.
+  const project = page.getByRole('complementary', { name: 'Project', exact: true });
+  const expression = project.getByRole('group', { name: 'base_t' }).getByRole('textbox', { name: 'Expression of base_t' });
+  await expression.fill('260 mm');
+  await expression.press('Enter');
+  await expect(row).toHaveAttribute('data-status', 'fail');
+  await expect(row).toContainText('Too big for the printer');
+  await expect(row).toContainText('Too big by 10.00 mm along Z. The part measures 60 × 40 × 260 mm; the printer takes 256 × 256 × 250 mm.');
+  await expect(row).toContainText('Fail');
+  expect(await badge(page, 'motor_mount', 'build_volume')).toBe(await token(page, '--bad'));
+  // The change stands: a finding never blocks it (AD-17).
+  await expect(expression).toHaveValue('260 mm');
+  // The other part still fits.
+  await expect(part(page, 'spur_gear').locator('li[data-check="build_volume"]')).toHaveAttribute('data-status', 'pass');
+
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(row).toHaveAttribute('data-status', 'pass');
   expect(errors).toEqual([]);
 });

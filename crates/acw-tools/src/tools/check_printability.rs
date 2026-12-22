@@ -130,6 +130,13 @@ impl Tool for CheckPrintability {
                         "value_mm": 0.6,
                         "limit_mm": 0.4,
                         "faces": []
+                    },
+                    {
+                        "check": "build_volume",
+                        "status": "fail",
+                        "excess_mm": [54.0, 0.0, 0.0],
+                        "size_mm": [310.0, 120.0, 45.0],
+                        "usable_mm": [256.0, 256.0, 250.0]
                     }
                 ]
             }),

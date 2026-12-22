@@ -1,9 +1,12 @@
-// The checks slice of the mocked core (F-504), as the core's checks.rs
-// gives it. Each part is checked against what the parts slice says it is
-// made for. A box stands on the plate with nothing hanging over, and its
-// walls are as thick as the gearbox's 4 mm base, so its checks pass; a
-// test can make a part's checks find something else.
-import type { CheckResult, NotChecked, PartChecks, PartMesh, PartView, PrintCheckStatus } from './types';
+// The checks slice of the mocked core (F-504, F-802), as the core's
+// checks.rs gives it. Each part is checked against what the parts slice
+// says it is made for. A box stands on the plate with nothing hanging
+// over, and its walls are as thick as the gearbox's 4 mm base, so its
+// overhang and wall checks pass; its fit in the printer's usable volume is
+// worked out as `acw_print::Usable::fit` does it. A test can make a part's
+// checks find something else.
+import type { MockBox } from './mock-mesh';
+import type { CheckResult, NotChecked, PartChecks, PartMesh, PartView, PrinterProfile, PrintCheckStatus } from './types';
 
 /** The overhang limit from the rules engine's data (crates/acw-rules/data/printability.toml). */
 export const OVERHANG_MAX_DEG = 45;
@@ -30,11 +33,75 @@ export function worstOf(results: CheckResult[]): PrintCheckStatus | null {
   );
 }
 
+type Usable = PrinterProfile['usable'];
+
+/** Lengths closer than this, in mm, are equal (crates/acw-print/src/volume.rs). */
+const SLACK_MM = 1e-6;
+
+/** How far `size` reaches past `limit`: 0 within the slack, infinite for a length that is no number or below zero. */
+function excessOf(size: number, limit: number): number {
+  if (!Number.isFinite(size) || size < 0) return Infinity;
+  return size <= limit + SLACK_MM ? 0 : size - limit;
+}
+
+/** The zones that leave a box of `w` by `d` no place on the plate inside the margin, each name once; none when it has one. */
+function zonesInTheWay(usable: Usable, w: number, d: number): string[] {
+  const margin = usable.edge_margin_mm;
+  const zones = usable.exclusion_zones;
+  const xMax = Math.max(usable.x_mm - margin - w, margin);
+  const yMax = Math.max(usable.y_mm - margin - d, margin);
+  const takes = (z: Usable['exclusion_zones'][number], x: number, y: number) =>
+    x > z.x_min_mm - w + SLACK_MM && x < z.x_max_mm - SLACK_MM && y > z.y_min_mm - d + SLACK_MM && y < z.y_max_mm - SLACK_MM;
+  const xs = [margin, ...zones.map((z) => Math.max(z.x_max_mm, margin))].filter((x) => x <= xMax + SLACK_MM);
+  const ys = [margin, ...zones.map((z) => Math.max(z.y_max_mm, margin))].filter((y) => y <= yMax + SLACK_MM);
+  if (xs.some((x) => ys.some((y) => !zones.some((z) => takes(z, x, y))))) return [];
+  const names = zones
+    .filter((z) => z.x_min_mm - w + SLACK_MM < xMax && z.x_max_mm - SLACK_MM > margin && z.y_min_mm - d + SLACK_MM < yMax && z.y_max_mm - SLACK_MM > margin)
+    .map((z) => z.name);
+  return [...new Set(names)];
+}
+
+/** 0 fits, 1 only past exclusion zones, 2 too big: the core's verdicts, best first. */
+type Verdict = 0 | 1 | 2;
+
+function place(usable: Usable, size: number[], limit: number[]): { excess: number[]; verdict: Verdict; zones: string[] } {
+  const excess = limit.map((l, i) => excessOf(size[i] ?? NaN, l));
+  if (excess.some((e) => e > 0)) return { excess, verdict: 2, zones: [] };
+  const zones = zonesInTheWay(usable, size[0] ?? 0, size[1] ?? 0);
+  return { excess, verdict: zones.length > 0 ? 1 : 0, zones };
+}
+
+/** The build_volume result of a box of `size` on a printer's usable volume, as modeled or turned a quarter turn about Z. */
+export function mockVolume(usable: Usable, size: number[]): CheckResult {
+  const limit = [usable.x_mm - 2 * usable.edge_margin_mm, usable.y_mm - 2 * usable.edge_margin_mm, usable.height_mm];
+  const modeled = place(usable, size, limit);
+  const turnedAround = place(usable, [size[1] ?? 0, size[0] ?? 0, size[2] ?? 0], limit);
+  const turned = turnedAround.verdict < modeled.verdict;
+  const best = turned ? turnedAround : modeled;
+  const status: PrintCheckStatus = (['pass', 'warn', 'fail'] as const)[best.verdict];
+  return {
+    check: 'build_volume',
+    status,
+    ...(status === 'fail' ? { excess_mm: modeled.excess } : {}),
+    size_mm: size,
+    usable_mm: limit,
+    ...(status === 'warn' ? { zones: best.zones } : {}),
+    ...(turned ? { turned: true } : {}),
+  };
+}
+
 /**
- * Each part's checks, from its meshes and what `parts` says it is made
- * for. `found` holds what a test made a part's checks find, by part.
+ * Each part's checks, from its meshes, its box and what `parts` says it is
+ * made for. `usableOf` gives a printer's usable volume by id. `found`
+ * holds what a test made a part's checks find, by part.
  */
-export function mockChecks(meshes: PartMesh[], parts: PartView[], found: Map<string, Found>): PartChecks[] {
+export function mockChecks(
+  meshes: PartMesh[],
+  parts: PartView[],
+  boxes: Map<string, MockBox>,
+  usableOf: (printer: string) => Usable | undefined,
+  found: Map<string, Found>,
+): PartChecks[] {
   return meshes.map((mesh) => {
     const made_for = parts.find((p) => p.id === mesh.part)?.made_for ?? null;
     if (!made_for) {
@@ -71,15 +138,17 @@ export function mockChecks(meshes: PartMesh[], parts: PartView[], found: Map<str
         error: { code: 'check_failed', detail: 'the part has no body to check' },
       };
     }
-    const box: Found = {
-      results: [
-        { check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: OVERHANG_MAX_DEG, faces: [] },
-        { check: 'min_wall', status: 'pass', value_mm: WALL_MM, limit_mm: MIN_WALL_MM, faces: [] },
-        { check: 'smallest_feature', status: 'pass', value_mm: WALL_MM, limit_mm: SMALLEST_FEATURE_MM, faces: [] },
-      ],
-      not_checked: [],
-    };
-    const { results, not_checked } = structuredClone(found.get(mesh.part) ?? box);
+    const flat: CheckResult[] = [
+      { check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: OVERHANG_MAX_DEG, faces: [] },
+      { check: 'min_wall', status: 'pass', value_mm: WALL_MM, limit_mm: MIN_WALL_MM, faces: [] },
+      { check: 'smallest_feature', status: 'pass', value_mm: WALL_MM, limit_mm: SMALLEST_FEATURE_MM, faces: [] },
+    ];
+    const box = boxes.get(mesh.part);
+    const usable = made_for.target && usableOf(made_for.target.printer.id);
+    if (box && usable) {
+      flat.push(mockVolume(usable, box.max.map((high, i) => high - (box.min[i] ?? 0))));
+    }
+    const { results, not_checked } = structuredClone(found.get(mesh.part) ?? { results: flat, not_checked: [] });
     return { part: mesh.part, state: 'checked', made_for, results, not_checked, worst: worstOf(results), error: null };
   });
 }

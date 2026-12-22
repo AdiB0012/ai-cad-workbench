@@ -35,7 +35,7 @@
           ]
         },
         "excess_mm": {
-          "description": "By how much the part exceeds the usable volume along X, Y and Z.",
+          "description": "build_volume, on a fail: how far the part's box reaches past the\nusable volume along X, Y and Z, as modeled; 0 along an axis that\nfits.",
           "items": {
             "format": "double",
             "type": "number"
@@ -58,6 +58,14 @@
           "format": "double",
           "type": "number"
         },
+        "size_mm": {
+          "description": "build_volume: the part's bounding box as modeled, along X, Y and Z.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        },
         "status": {
           "description": "How a check came out. The window shows pass green, warn yellow and fail\nred (spec section 7).",
           "oneOf": [
@@ -79,9 +87,28 @@
             }
           ]
         },
+        "turned": {
+          "description": "build_volume: true when the box fits only turned a quarter turn\nabout Z, as the slicer may turn it on the plate.",
+          "type": "boolean"
+        },
+        "usable_mm": {
+          "description": "build_volume: the usable volume of the target's printer along X, Y\nand Z: the plate less its edge margin, and the printable height.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "type": "array"
+        },
         "value_mm": {
           "format": "double",
           "type": "number"
+        },
+        "zones": {
+          "description": "build_volume, on a warning: the exclusion zones of the plate that\nleave the box no place, by name. The part fits only if its outline\nclears them.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -3022,6 +3049,25 @@
               "limit_mm": 0.4,
               "status": "pass",
               "value_mm": 0.6
+            },
+            {
+              "check": "build_volume",
+              "excess_mm": [
+                54.0,
+                0.0,
+                0.0
+              ],
+              "size_mm": [
+                310.0,
+                120.0,
+                45.0
+              ],
+              "status": "fail",
+              "usable_mm": [
+                256.0,
+                256.0,
+                250.0
+              ]
             }
           ],
           "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg",
