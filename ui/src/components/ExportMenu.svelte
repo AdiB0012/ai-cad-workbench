@@ -5,8 +5,10 @@
   // folder, and a line under the row names the file or says why there is
   // none. The core names the file and picks no other place. For the slicer,
   // the line also says what the user picks there, since the file carries no
-  // slicer project.
-  import { getContext, tick } from 'svelte';
+  // slicer project. `lead` goes right before the button, such as the part's
+  // lifecycle status, so the two stay side by side when the row wraps; the
+  // lines under the row keep the row's whole width.
+  import { getContext, tick, type Snippet } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import type { SlicerSettings } from '../lib/core';
@@ -17,7 +19,7 @@
   import EditResultLine from './EditResultLine.svelte';
   import Icon from './Icon.svelte';
 
-  let { part }: { part: string } = $props();
+  let { part, lead }: { part: string; lead?: Snippet } = $props();
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
@@ -152,33 +154,36 @@
 />
 <svelte:window onresize={() => open && placeMenu()} />
 
-<span class="picker" bind:this={picker}>
-  <ActionButton id={menuId} popup={open}><Icon name="export" size={14} /></ActionButton>
-  {#if open}
-    <div
-      bind:this={menu}
-      class="menu"
-      role="menu"
-      tabindex="-1"
-      aria-label={t('export.menu', { part })}
-      style:left={`${place.left}px`}
-      style:top={`${place.top}px`}
-      {onkeydown}
-    >
-      {#each EXPORT_KINDS as kind (kind.id)}
-        <button
-          type="button"
-          role="menuitem"
-          class="item"
-          tabindex="-1"
-          data-action={`export.${kind.id}.${part}`}
-          onclick={() => pick(kind.id)}
-        >
-          <span>{t(kind.name)}</span><span class="use">{t(kind.use)}</span>
-        </button>
-      {/each}
-    </div>
-  {/if}
+<span class="end">
+  {@render lead?.()}
+  <span class="picker" bind:this={picker}>
+    <ActionButton id={menuId} popup={open}><Icon name="export" size={14} /></ActionButton>
+    {#if open}
+      <div
+        bind:this={menu}
+        class="menu"
+        role="menu"
+        tabindex="-1"
+        aria-label={t('export.menu', { part })}
+        style:left={`${place.left}px`}
+        style:top={`${place.top}px`}
+        {onkeydown}
+      >
+        {#each EXPORT_KINDS as kind (kind.id)}
+          <button
+            type="button"
+            role="menuitem"
+            class="item"
+            tabindex="-1"
+            data-action={`export.${kind.id}.${part}`}
+            onclick={() => pick(kind.id)}
+          >
+            <span>{t(kind.name)}</span><span class="use">{t(kind.use)}</span>
+          </button>
+        {/each}
+      </div>
+    {/if}
+  </span>
 </span>
 {#if running}
   <p class="said" role="status">{t('export.running')}</p>
@@ -200,6 +205,14 @@
 {/if}
 
 <style>
+  /* The lead and the button, side by side at the end of the row. */
+  .end {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+  }
   .picker {
     flex: none;
   }
