@@ -69,6 +69,11 @@ pub enum Error {
         id: String,
         reason: &'static str,
     },
+    /// A manufacturing target of `targets.lock` is not allowed (F-800).
+    BadTarget {
+        name: String,
+        reason: &'static str,
+    },
     /// There is no open workspace to stage into, accept or reject.
     NoWorkspace,
     /// The command was based on an older revision than the current one.
@@ -145,6 +150,7 @@ impl fmt::Display for Error {
                 )
             }
             Self::BadPart { id, reason } => write!(f, "part {id:?}: {reason}"),
+            Self::BadTarget { name, reason } => write!(f, "target {name:?}: {reason}"),
             Self::NoWorkspace => write!(f, "nothing is staged"),
             Self::Stale { based_on, current } => write!(
                 f,
