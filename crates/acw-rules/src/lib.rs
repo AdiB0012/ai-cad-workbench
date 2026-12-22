@@ -24,6 +24,9 @@
 //!   table to the diameters and depths a hole is drilled with.
 //! - [`joint`]: pins, alignment pins and dovetails (F-503), from a fit
 //!   class and the call's layout to the numbers of each end.
+//! - [`snap`]: cantilever snap fits (F-503), from the call's layout, the
+//!   material's strain limit and the fit table to the numbers of the hook
+//!   and its catch.
 //! - [`printability`]: the limits of the printability checks (F-504),
 //!   such as the steepest overhang that prints without support.
 //!
@@ -40,6 +43,7 @@ pub mod hole;
 pub mod joint;
 pub mod material;
 pub mod printability;
+pub mod snap;
 pub mod source;
 pub mod standard;
 

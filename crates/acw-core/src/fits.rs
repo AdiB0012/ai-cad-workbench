@@ -1,5 +1,7 @@
-//! The fit table a part's holes by kind, pin holes and dovetail slots take
-//! their numbers from (F-503, AD-13), and what each one took.
+//! The fit table a part's holes by kind, pin holes, dovetail slots and
+//! snap-fit catches take their numbers from (F-503, AD-13), and what each
+//! one took. A snap fit's arm takes the strength of the target's material,
+//! which the table comes with.
 //!
 //! A part builds with its manufacturing target: its own, or the project's
 //! default (F-800). `targets.lock` pins the target's fit table, values
@@ -21,6 +23,7 @@ use acw_rules::Material;
 use acw_rules::fit::FitTable;
 use acw_rules::hole::{FitValue, HoleSize};
 use acw_rules::joint::{DovetailSize, PinSize};
+use acw_rules::snap::CatchSize;
 use serde::Deserialize as _;
 use serde_json::Value;
 
@@ -30,8 +33,13 @@ use crate::state::ProjectState;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Fits {
     /// The fit table of the part's target, by the target's name in
-    /// `targets.lock`.
-    Table { target: String, table: FitTable },
+    /// `targets.lock`, with the target's material, whose strength a snap
+    /// fit's arm takes.
+    Table {
+        target: String,
+        table: FitTable,
+        material: Box<Material>,
+    },
     /// Why the part has no fit table to use, as the end of a sentence:
     /// such as "part \"plate\" has no manufacturing target".
     Missing(String),
@@ -53,9 +61,10 @@ impl Fits {
             ));
         };
         match read_table(value) {
-            Ok(table) => Self::Table {
+            Ok((table, material)) => Self::Table {
                 target: name.to_string(),
                 table,
+                material: Box::new(material),
             },
             Err(reason) => Self::Missing(format!(
                 "target {name:?} in targets.lock breaks a rule ({reason}); set_target sets it again"
@@ -65,8 +74,8 @@ impl Fits {
 }
 
 /// The fit table a target pins, when it keeps its rules and is the table
-/// of the target's printer and material.
-fn read_table(target: &Value) -> Result<FitTable, String> {
+/// of the target's printer and material, with that material.
+fn read_table(target: &Value) -> Result<(FitTable, Material), String> {
     let table = target
         .get("fit_table")
         .ok_or_else(|| "it has no fit_table".to_string())
@@ -95,7 +104,7 @@ fn read_table(target: &Value) -> Result<FitTable, String> {
             material.fit_key()
         ));
     }
-    Ok(table)
+    Ok((table, material))
 }
 
 /// A hole by kind, a pin's hole or a dovetail's slot whose numbers came
@@ -125,6 +134,8 @@ pub enum FitSize {
     Pin(PinSize),
     /// A dovetail's slot.
     Dovetail(DovetailSize),
+    /// A snap fit's catch.
+    SnapCatch(CatchSize),
 }
 
 impl FitSize {
@@ -134,6 +145,7 @@ impl FitSize {
             Self::Hole(size) => &size.uses,
             Self::Pin(size) => &size.uses,
             Self::Dovetail(size) => &size.uses,
+            Self::SnapCatch(size) => &size.uses,
         }
     }
 }

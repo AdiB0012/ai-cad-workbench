@@ -21,6 +21,9 @@ pub enum Error {
     /// The rules of the printability checks do not parse, or hold a value
     /// that is not allowed.
     Printability { file: String, message: String },
+    /// The data of the snap fits' strain limits does not parse, or holds a
+    /// value that is not allowed.
+    SnapFit { file: String, message: String },
     /// No standard part of this kind has this size. `known` lists the
     /// sizes there are.
     UnknownSize {
@@ -31,10 +34,12 @@ pub enum Error {
     /// The tables give no shoulder for this bearing, so it has no seat.
     /// `seated` lists the bearings that have one.
     NoSeat { bearing: String, seated: String },
-    /// A joint's female end grows by a fit table's clearance, and none was
-    /// given. `what` names the end, such as a pin's hole.
+    /// A joint's female end, or a snap fit's catch, grows by a fit table's
+    /// clearance, and none was given. `what` names the end, such as a pin's
+    /// hole.
     NoFitTable { what: String },
-    /// A joint's layout cannot be built: the message says why.
+    /// A joint's or a snap fit's layout cannot be built: the message says
+    /// why.
     Joint { message: String },
 }
 
@@ -55,6 +60,7 @@ impl fmt::Display for Error {
             Self::Printability { file, message } => {
                 write!(f, "printability rules {file}: {message}")
             }
+            Self::SnapFit { file, message } => write!(f, "snap fit data {file}: {message}"),
             Self::UnknownSize { kind, size, known } => {
                 write!(f, "there is no {kind} {size:?}; the sizes are {known}")
             }

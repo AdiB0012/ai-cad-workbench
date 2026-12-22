@@ -165,6 +165,12 @@ JOINTS = {
                       "end": "hole", "diameter": "3 mm", "length": "4 mm", "fit": "press"},
     "dovetail": {"type": "dovetail", "from": ["20 mm", "-34 mm"], "to": ["70 mm", "-34 mm"],
                  "end": "tail", "depth": "1 mm", "fit": "sliding"},
+    "hook": {"type": "snap_fit", "at": [{"id": "a", "at": ["40 mm", "-34 mm"]}], "end": "hook",
+             "toward": "90 deg", "length": "8 mm", "width": "5 mm", "undercut": "0.8 mm",
+             "use": "once", "fit": "loose"},
+    "catch": {"type": "snap_fit", "at": [{"id": "a", "at": ["40 mm", "-34 mm"]}],
+              "end": "catch", "toward": "0 deg", "length": "8 mm", "width": "5 mm",
+              "undercut": "0.8 mm", "use": "once", "fit": "loose"},
 }
 
 
@@ -183,10 +189,19 @@ JOINTS = {
         ("dovetail", "j.top", True),
         ("dovetail", "j.floor", False),
         ("dovetail", "j.side[up]", False),
+        ("hook", "j[a].side[front]", True),
+        ("hook", "j[a].chamfer", True),
+        ("hook", "j[a].under", True),
+        ("hook", "j[a].face[back]", True),
+        ("hook", "j[a].floor", False),
+        ("hook", "j.top", False),
+        ("catch", "j[a].floor", True),
+        ("catch", "j[a].side[left]", True),
+        ("catch", "j[a].under", False),
     ],
 )
 def test_each_joint_makes_its_own_faces(joint: str, role: str, made: bool) -> None:
-    # F-503: pins, alignment pins and dovetails (section 4.3).
+    # F-503: pins, alignment pins, dovetails and snap fits (section 4.3).
     g = copy.deepcopy(SAMPLE)
     at = g["features"].index(feature(g, "insert_chamfer"))
     g["features"].insert(at, {"id": "j", "intent": "i-0015", "on": {"face": "rail.end"},

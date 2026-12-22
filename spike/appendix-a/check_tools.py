@@ -77,6 +77,7 @@ FEATURE_TYPES = [
     "pin",
     "alignment_pin",
     "dovetail",
+    "snap_fit",
 ]
 UNIT_SUFFIX = re.compile(r"_(mm|mm2|mm3|deg|g|g_mm2|pct|unit)$")
 # Integers are counts. Their names must say so.
@@ -86,8 +87,11 @@ COUNT_NAMES = re.compile(
 # Fields that would carry a fit-critical size, wherever they sit in the input.
 FIT_FIELD = re.compile(r"(^|_)(d|diameter|depth|bore_d|hole_d)_mm$")
 # Fields that would carry a joint's clearance, or the size of its female end
-# (F-503): the rules engine takes both from the fit class.
-JOINT_FIELD = re.compile(r"(^|_)(hole_d|slot|socket|clearance|gap|fit)(_[a-z]+)?_mm$")
+# (F-503): the rules engine takes both from the fit class. A snap fit's arm
+# thickness comes from the material's strain limit, never from the call.
+JOINT_FIELD = re.compile(
+    r"(^|_)(hole_d|slot|socket|clearance|gap|fit|thickness)(_[a-z]+)?_mm$"
+)
 FIT_CLASSES = ["press", "sliding", "loose"]
 # Sizes that must be greater than zero.
 SIZE_FIELD = re.compile(
@@ -100,7 +104,7 @@ REFERENCE_DEFS = {"face_ref", "face_name", "edge_pair", "named_edge_ref"}
 LATER_REFERENCES = {"submit_plan"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 33
+FULL_COUNT = 34
 
 
 def load() -> dict[str, Any]:

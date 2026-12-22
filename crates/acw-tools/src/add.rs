@@ -32,6 +32,7 @@ use crate::tools::add_dovetail::AddDovetailInput;
 use crate::tools::add_pattern::AddPatternInput;
 use crate::tools::add_pin::AddPinInput;
 use crate::tools::add_sketch::AddSketchInput;
+use crate::tools::add_snap_fit::AddSnapFitInput;
 use crate::tools::add_standard_part::AddStandardPartInput;
 use crate::tools::create_part::{CreatePartInput, PartMeasure};
 use crate::tools::edit_sketch::EditSketchInput;
@@ -264,6 +265,51 @@ pub fn dovetail(
         }
     }
     fit_measure(&mut outcome, &fits, input.id.as_str());
+    Ok(outcome)
+}
+
+/// `add_snap_fit@1` (F-503): as [`pin`], with a snap fit's numbers. A
+/// hook gives the arm's thickness, its root fillet, its lead and the
+/// strain it bends to, which the rules engine takes from the part's
+/// material; a catch gives its pocket's width, length and depth, which it
+/// takes from the part's fit table, with `FIT_UNCALIBRATED` on a default
+/// table (F-501).
+pub fn snap_fit(
+    input: &AddSnapFitInput,
+    ctx: &Context,
+    model: &ProjectState,
+) -> Result<Outcome, ToolError> {
+    let added = added("snap_fit", input, ctx, model)?;
+    let built = built(model, &added);
+    let mut outcome = rebuilt(added, false);
+    let Some((request, fits)) = built else {
+        return Ok(outcome);
+    };
+    let Some(Value::Object(snap)) = feature_in(&request, input.id.as_str()) else {
+        return Ok(outcome);
+    };
+    let keys: &[&str] = if snap.get("end").and_then(Value::as_str) == Some("hook") {
+        &["thickness_mm", "root_fillet_mm", "lead_mm", "strain_pct"]
+    } else {
+        &["width_mm", "length_mm", "depth_mm"]
+    };
+    for key in keys {
+        if let Some(value) = snap.get(*key) {
+            outcome.measure.insert((*key).into(), value.clone());
+        }
+    }
+    outcome
+        .measure
+        .insert("snaps".into(), json!(point_ids(&request, &snap)));
+    match snap.get("material").and_then(Value::as_str) {
+        // A hook's numbers come from the material, not a fit table.
+        Some(material) => {
+            outcome
+                .measure
+                .insert("fit_source".into(), json!(format!("material:{material}")));
+        }
+        None => fit_measure(&mut outcome, &fits, input.id.as_str()),
+    }
     Ok(outcome)
 }
 
