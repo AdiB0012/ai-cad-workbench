@@ -740,7 +740,8 @@ export interface PlanAssertion {
 
 /**
  * How one assertion stood when the core measured it. `pending`: it is
- * measured once the build is done. `unchecked`: this version cannot check it.
+ * measured once the build is done. `unchecked`: not checked, for the
+ * reason `detail` gives, such as a check this version does not have.
  */
 export type CheckStatus = 'passed' | 'failed' | 'pending' | 'unchecked';
 
