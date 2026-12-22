@@ -157,8 +157,8 @@ impl acw_core::Journal for FileJournal {
     }
 }
 
-/// Read the project's state from its files: parameters, parts and intent
-/// records.
+/// Read the project's state from its files: parameters, parts, targets and
+/// intent records.
 pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
     let mut change = ChangeSet::default();
     for (name, expression) in &project.params.parameters {
@@ -168,6 +168,10 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
         let graph = project.read_part(&id)?;
         change = change.set_part(&id, graph);
     }
+    for (name, target) in project.read_targets()? {
+        change = change.set_target(&name, target);
+    }
+    change = change.set_default_target(project.manifest.target.as_deref());
     let intents = project.root().join(layout::INTENT);
     if intents.is_file() {
         for (i, line) in read_text(&intents)?.lines().enumerate() {
@@ -200,6 +204,13 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
             .filter_map(|n| params.source(n).map(|s| (n.to_string(), s.to_string())))
             .collect(),
     };
+    project.manifest.target = state.default_target().map(str::to_string);
+    project.write_targets(
+        state
+            .targets()
+            .map(|(name, target)| (name.to_string(), target.clone()))
+            .collect(),
+    )?;
     project.save()?;
     let kept: Vec<&str> = state.part_ids().collect();
     for id in project.part_ids()? {

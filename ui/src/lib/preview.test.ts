@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { PreviewView } from './core';
+import type { MadeFor, PreviewView } from './core';
 import type { MessageKey } from './i18n/index.svelte';
 import { previewRows } from './preview';
 
@@ -7,7 +7,23 @@ import { previewRows } from './preview';
 const t = (key: MessageKey, params: Record<string, string | number> = {}) =>
   Object.keys(params).length === 0 ? key : `${key}(${Object.values(params).join(',')})`;
 
-const EMPTY: PreviewView = { parameters: [], parts: [], meshes: [] };
+const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], meshes: [] };
+
+function madeFor(material: string, own = false): MadeFor {
+  return {
+    name: `p1s_${material.toLowerCase()}`,
+    own,
+    target: {
+      printer: { id: 'bambu-lab-p1s', name: 'P1S' },
+      nozzle_mm: 0.4,
+      nozzle_material: 'stainless_steel',
+      plate: { id: 'textured_pei', name: 'Textured PEI' },
+      material: { id: material.toLowerCase(), name: material },
+      calibrated: false,
+    },
+    error: null,
+  };
+}
 
 describe('the preview list (F-205)', () => {
   it('lists each parameter with its value before and after, and new and removed ones', () => {
@@ -29,6 +45,30 @@ describe('the preview list (F-205)', () => {
       { label: 'gap', before: '1 mm', after: '0.5 mm * 2', note: null },
       { label: 'rib_t', before: null, after: '3.50 mm', note: 'preview.new' },
       { label: 'old', before: 'nope + 1', after: null, note: 'preview.removed' },
+    ]);
+  });
+
+  it('lists what the project and a part are made for, before and after (F-800)', () => {
+    const line = (material: string) => `P1S · target.nozzle(0.4) · ${material} · Textured PEI`;
+    const rows = previewRows(
+      {
+        ...EMPTY,
+        targets: [
+          { part: null, before: madeFor('PLA'), after: madeFor('PETG') },
+          { part: 'tyre', before: null, after: madeFor('TPU', true) },
+          { part: 'lid', before: madeFor('PLA'), after: madeFor('PLA', true) },
+          { part: 'wing', before: madeFor('PLA', true), after: madeFor('PLA') },
+          { part: 'nose', before: madeFor('PLA', true), after: madeFor('PLA', true) },
+        ],
+      },
+      t,
+    );
+    expect(rows).toEqual([
+      { label: 'preview.target', before: line('PLA'), after: line('PETG'), note: null },
+      { label: 'preview.targetOf(tyre)', before: null, after: line('TPU'), note: null },
+      { label: 'preview.targetOf(lid)', before: null, after: line('PLA'), note: 'preview.targetOwn' },
+      { label: 'preview.targetOf(wing)', before: null, after: line('PLA'), note: 'preview.targetDefault' },
+      { label: 'preview.targetOf(nose)', before: null, after: line('PLA'), note: 'preview.targetValues' },
     ]);
   });
 

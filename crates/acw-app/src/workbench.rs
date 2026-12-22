@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use acw_rules::Values;
 use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
@@ -35,10 +35,11 @@ use acw_agent::{
 use acw_core::{Author, ProjectState};
 use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
+use acw_print::Catalog;
 use acw_tools::spec::Effect;
 use acw_tools::{
-    ActionLog, Actor, CommandPath, Context, CoreExecutor, Envelope, FileActionLog, Geometry,
-    NoWorker, Registry, Request, Shown, Sinks, ToolError, Warning,
+    ActionLog, Actor, CommandPath, Context, Envelope, FileActionLog, Geometry, LibraryExecutor,
+    NoWorker, Registry, Request, SharedCatalog, Shown, Sinks, ToolError, Warning,
 };
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -442,13 +443,18 @@ struct Open {
 }
 
 impl Open {
-    fn new(opened: Opened, at: &str, geometry: Box<dyn Geometry + Send>) -> Self {
+    fn new(
+        opened: Opened,
+        at: &str,
+        geometry: Box<dyn Geometry + Send>,
+        catalog: SharedCatalog,
+    ) -> Self {
         // One action log per session, named after the time it started.
         let log = FileActionLog::create(opened.session.project().root(), &at.replace(':', "-"));
         Self {
             path: CommandPath::new(
                 Registry::new(),
-                Box::new(CoreExecutor),
+                Box::new(LibraryExecutor::new(catalog)),
                 geometry,
                 opened.transactions,
             ),
@@ -539,7 +545,15 @@ pub struct Workbench {
     /// The materials, and the library database that keeps the user's
     /// (F-502).
     materials: Materials,
+    /// What `set_target` pins from: the printers, materials and calibrated
+    /// fit tables above, shared with the open project's tools (F-800).
+    catalog: SharedCatalog,
 }
+
+/// The printer a new project is made for until the user sets another: the
+/// one in the spec's own example of a target (section 4.8). Whether the
+/// owner's P1 is a P1P or a P1S is still open there (section 11).
+const DEFAULT_PRINTER: &str = "bambu-lab-p1s";
 
 /// How many servers' answers the models slice keeps.
 const MAX_FOUND: usize = 8;
@@ -584,7 +598,7 @@ impl Workbench {
     /// A workbench without a geometry worker: no part can change until
     /// [`Workbench::set_geometry`] gives it one (F-104).
     pub fn new() -> Self {
-        Self {
+        let bench = Self {
             phase: Phase::Closed,
             revision: 0,
             shown: Slices::default(),
@@ -615,7 +629,39 @@ impl Workbench {
             calibrated: crate::calibration::Calibrated::new(),
             fits: crate::calibration::FitsView::default(),
             materials: Materials::new(),
-        }
+            catalog: SharedCatalog::default(),
+        };
+        bench.restock();
+        bench
+    }
+
+    /// Writes the catalog again from the printers, the materials and the
+    /// calibrations, after any of them changed. A row that cannot be read
+    /// is left out: Settings shows why, and nothing is pinned from it.
+    fn restock(&self) {
+        let calibrated = self.calibrated.values().flatten().cloned().collect();
+        let catalog = Catalog::new(self.printers(), self.materials.readable(), calibrated);
+        // Replaced whole, so a panic elsewhere leaves nothing half written.
+        *self.catalog.write().unwrap_or_else(PoisonError::into_inner) = catalog;
+    }
+
+    /// The printers a target can take (F-801). A built-in profile that
+    /// does not read is a broken build, which the tests rule out.
+    fn printers(&self) -> Vec<acw_print::PrinterProfile> {
+        acw_print::builtin().unwrap_or_default()
+    }
+
+    /// The target a new project starts with: [`DEFAULT_PRINTER`] with the
+    /// nozzle and plate it ships with, and PLA. When the library's row for
+    /// one of them cannot be read, the built-in values stand in, so a new
+    /// project always has a target.
+    fn default_target(&self) -> Option<acw_print::Target> {
+        let pin = |catalog: &Catalog| {
+            let selection = catalog.default_selection(DEFAULT_PRINTER).ok()?;
+            catalog.resolve(&selection).ok()
+        };
+        let library = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+        pin(&library).or_else(|| pin(&Catalog::builtin().ok()?))
     }
 
     /// The egress guard, the settings folder it was set up from, and why
@@ -671,24 +717,31 @@ impl Workbench {
             Err(failure) => Some(failure),
         };
         self.fits = crate::calibration::view(&self.calibrated, library_error);
+        self.restock();
     }
 
     /// Saves the user's values for the material `id` in the library
     /// (F-502). The rules engine decides which values still cite a source.
     pub fn material_save(&mut self, id: &str, values: Values) -> Result<(), Failure> {
-        self.materials.save(id, values)
+        let saved = self.materials.save(id, values);
+        self.restock();
+        saved
     }
 
     /// Adds a copy of the material `from` under `name`, and answers its id
     /// (F-502).
     pub fn material_add(&mut self, from: &str, name: &str) -> Result<String, Failure> {
-        self.materials.add(from, name)
+        let added = self.materials.add(from, name);
+        self.restock();
+        added
     }
 
     /// Removes the user's edit of a built-in material, or a material the
     /// user added (F-502).
     pub fn material_remove(&mut self, id: &str) -> Result<(), Failure> {
-        self.materials.remove(id)
+        let removed = self.materials.remove(id);
+        self.restock();
+        removed
     }
 
     /// What stops the geometry worker's calls of a stopped turn; the
@@ -776,6 +829,7 @@ impl Workbench {
         self.calibrated
             .insert((printer.to_owned(), material.to_owned()), Ok(table));
         self.fits = crate::calibration::view(&self.calibrated, self.fits.library_error.clone());
+        self.restock();
         Ok(())
     }
 
@@ -1084,8 +1138,9 @@ impl Workbench {
     }
 
     /// Make a new project in an empty or new folder, and open it. It is
-    /// named after the folder. The open project is saved first, so a
-    /// failed save leaves no new project behind.
+    /// named after the folder and made for the default target (F-800). The
+    /// open project is saved first, so a failed save leaves no new project
+    /// behind.
     pub fn create(&mut self, folder: &Path, at: &str) -> Result<(), Failure> {
         let name = folder
             .file_name()
@@ -1094,7 +1149,13 @@ impl Workbench {
             .ok_or_else(|| Failure::new("not_empty", "a project needs a folder of its own"))?;
         self.no_recovery_waiting()?;
         self.save_open()?;
-        Project::create(folder, &name)?;
+        let target = self
+            .default_target()
+            .and_then(|target| Some((target.name(), serde_json::to_value(&target).ok()?)));
+        let target = target
+            .as_ref()
+            .map(|(name, value)| (&**name, value.clone()));
+        Project::create_for(folder, &name, target)?;
         self.open(folder, at)
     }
 
@@ -1123,7 +1184,8 @@ impl Workbench {
         self.phase = match opening {
             Opening::Ready(opened) => {
                 let geometry = (self.geometry)(opened.session.project().root());
-                Phase::Open(Box::new(Open::new(opened, at, geometry)))
+                let catalog = Arc::clone(&self.catalog);
+                Phase::Open(Box::new(Open::new(opened, at, geometry, catalog)))
             }
             Opening::Recover(recovery) => Phase::Recovering(Box::new(recovery)),
         };
@@ -3412,6 +3474,129 @@ mod tests {
         wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
         wb.chat_send("Hi", AT).unwrap();
         assert_eq!(wb.turn_limits(), Limits::from(limits));
+    }
+
+    /// `set_target` as the user's, with their click on its confirmation
+    /// (F-209), and the target the project is then made for.
+    fn retarget(wb: &mut Workbench, input: Value) -> acw_print::Target {
+        let Phase::Open(open) = &mut wb.phase else {
+            panic!("no project is open");
+        };
+        let Open { session, path, log } = &mut **open;
+        let click = path.user_clicked(&Context::user(), "set_target", &input);
+        let request = Request {
+            tool: "set_target",
+            input: &input,
+            confirmation: click.as_ref(),
+            at: AT,
+        };
+        let based_on = path.transactions().revision();
+        let mut sinks = Sinks {
+            journal: session.journal(),
+            log,
+        };
+        let done = path.hand(request, "Target", based_on, &mut sinks);
+        assert!(done.ok, "{done:?}");
+        default_target(wb)
+    }
+
+    fn default_target(wb: &Workbench) -> acw_print::Target {
+        let Phase::Open(open) = &wb.phase else {
+            panic!("no project is open");
+        };
+        let state = open.path.transactions().state();
+        acw_tools::target::pinned(state, state.default_target().unwrap()).unwrap()
+    }
+
+    /// F-800, AD-13: a new project is made for something, and its folder
+    /// holds the values.
+    #[test]
+    fn a_new_project_is_made_for_the_default_target() {
+        let dir = TempDir::new().unwrap();
+        let folder = dir.path().join("gearbox");
+        let mut wb = Workbench::new();
+        wb.create(&folder, AT).unwrap();
+        assert_eq!(
+            default_target(&wb).made_for(),
+            "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate"
+        );
+        let lock = fs::read_to_string(folder.join("targets.lock")).unwrap();
+        assert!(lock.contains("bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla"));
+        // Making the project is no edit: there is nothing to undo or save.
+        wb.publish();
+        assert!(project(&wb.snapshot().slices).saved);
+        assert!(wb.snapshot().slices.history.undo.is_empty());
+    }
+
+    /// A library row that cannot be read leaves no new project without a
+    /// target.
+    #[test]
+    fn a_broken_library_row_still_gives_a_new_project_its_target() {
+        let dir = TempDir::new().unwrap();
+        let library = Library::in_memory().unwrap();
+        library
+            .save_material(&acw_store::library::MaterialRow {
+                id: "pla".into(),
+                toml: "broken".into(),
+            })
+            .unwrap();
+        let mut wb = Workbench::new();
+        wb.set_library(Ok(library));
+        wb.create(&dir.path().join("gearbox"), AT).unwrap();
+        let builtin = acw_rules::builtin_material("pla").unwrap().unwrap();
+        assert_eq!(default_target(&wb).material, builtin);
+    }
+
+    /// F-501, F-502, AD-13: a target takes the user's calibrations and
+    /// materials from the library, and a project moves to newer ones only
+    /// when the user says so.
+    #[test]
+    fn a_target_pins_what_the_library_holds() {
+        use acw_rules::fit::StepFit::{Loose, NoFit, Press, Sliding};
+        let dir = TempDir::new().unwrap();
+        let mut wb = Workbench::new();
+        wb.set_library(Ok(Library::in_memory().unwrap()));
+        wb.create(&dir.path().join("gearbox"), AT).unwrap();
+        assert!(!default_target(&wb).fit_table.is_calibrated());
+
+        let report = acw_rules::fit::CouponReport {
+            peg: vec![NoFit, NoFit, Press, Press, Sliding, Sliding, Loose, Loose],
+            steel: vec![NoFit, NoFit, NoFit, Press, Sliding, Sliding, Loose, Loose],
+        };
+        wb.calibrate("bambu-lab-p1s", "pla", &report).unwrap();
+        assert!(!default_target(&wb).fit_table.is_calibrated());
+        let fresh = retarget(&mut wb, serde_json::json!({ "refresh": true }));
+        assert!(fresh.fit_table.is_calibrated());
+
+        // A material the user added builds with the tables of the one it
+        // was copied from, calibrated ones too.
+        let id = wb.material_add("pla", "Red PLA").unwrap();
+        let red = retarget(&mut wb, serde_json::json!({ "material": id }));
+        assert_eq!(red.material.name, "Red PLA");
+        assert_eq!(red.fit_table, fresh.fit_table);
+
+        // Without it in the library, the project keeps what it pinned, and
+        // takes nothing newer.
+        wb.material_remove(&id).unwrap();
+        assert_eq!(default_target(&wb), red);
+        let wider = retarget(&mut wb, serde_json::json!({ "nozzle_mm": 0.6 }));
+        assert_eq!(wider.material, red.material);
+        let refresh = serde_json::json!({ "refresh": true });
+        let Phase::Open(open) = &mut wb.phase else {
+            panic!("no project is open");
+        };
+        let click = open
+            .path
+            .user_clicked(&Context::user(), "set_target", &refresh);
+        let request = Request {
+            tool: "set_target",
+            input: &refresh,
+            confirmation: click.as_ref(),
+            at: AT,
+        };
+        let based_on = open.path.transactions().revision();
+        let refused = open.path.preview(request, based_on).error.unwrap();
+        assert!(refused.message.contains("user-red-pla"), "{refused:?}");
     }
 
     #[test]

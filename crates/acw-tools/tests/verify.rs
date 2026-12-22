@@ -480,7 +480,7 @@ fn a_check_that_fails_says_what_was_measured_and_wanted() {
         detail("fits"),
         (
             Status::Unchecked,
-            "parts have no manufacturing target (F-800) in this version".into()
+            "this version has no check against the usable volume (F-802)".into()
         )
     );
     assert_eq!(verdict.checks[0].measured_mm, Some(5.0));
