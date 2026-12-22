@@ -16,6 +16,8 @@
 //! - [`target`]: manufacturing targets (F-800, D-12): the printer, nozzle,
 //!   plate, material and fit table a part is made for, pinned with their
 //!   values in `targets.lock` (AD-13).
+//! - [`volume`]: whether a part's box fits a printer's usable volume, and
+//!   by how much it reaches past it along each axis (F-802).
 //!
 //! The default fit table each built-in profile ships per material (F-501,
 //! D-07) lives in `acw-rules`, keyed by the profile's id and the
@@ -30,6 +32,7 @@ pub mod library;
 pub mod profile;
 pub mod slicer;
 pub mod target;
+pub mod volume;
 
 pub use error::Error;
 pub use library::{Entry, Origin, printers};
@@ -38,6 +41,7 @@ pub use profile::{
     Slicer, Source, Usable,
 };
 pub use target::{Catalog, Connection, NozzleChoice, Selection, SelectionChange, Target};
+pub use volume::{VolumeFit, VolumeVerdict};
 
 /// The built-in profiles, by id, with the text of their files.
 const BUILTIN: [(&str, &str); 2] = [

@@ -4,11 +4,11 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.53, draft. It implements Pflichtenheft version 0.12. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.54, draft. It implements Pflichtenheft version 0.12. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.53
+### Changes in version 0.54
 
-Version 0.53 shows the printers in the window and imports, picks and removes them there (ACW-53, F-500, F-501).
+Version 0.54 shows the printers in the window and imports, picks and removes them there (ACW-53, F-500, F-501).
 
 | Area | Change |
 | --- | --- |
@@ -16,6 +16,14 @@ Version 0.53 shows the printers in the window and imports, picks and removes the
 | Checks and targets | A preset name counts once in a slicer, and the user's own preset goes first. |
 | Layout, modes and languages | What Settings, Printers and calibration shows, how the import panel works, and when the wizard closes on its own. |
 | State in the UI | The fits slice covers every readable printer and names the built-in printer whose defaults an imported one shows. |
+
+### Changes in version 0.53
+
+Version 0.53 says how a part's fit in its target's usable volume is measured, and lets Verify measure `fits_target` (ACW-61, F-802; Appendix A version 0.11).
+
+| Area | Change |
+| --- | --- |
+| Checks and targets | The fit check puts the part's box, as modeled or turned a quarter turn about Z, in the usable volume: the excess along each axis, and the exclusion zones that leave the box no place on the plate. |
 
 ### Changes in version 0.52
 
@@ -1108,6 +1116,10 @@ The next step for a part is derived the same way, from its status, its open warn
   - What a slicer does not say stays unknown: the enclosure, and the nozzle's material where the preset leaves it open. A check that needs it says so. The one plate of an imported printer stands for the plate the user sets in the slicer. An imported profile cites nothing; it names its slicer and preset.
   - A resin printer, and a bed that is no rectangle, such as a delta printer's, are refused with the reason, since the size and fit checks need a rectangle. So is a preset that builds on one the slicer does not have, or whose values make no sense. A file that does not read is named, and the other printers are still listed. So is a preset that says neither what it holds nor which printer it is for.
 - After each committed rebuild, `acw-checks` runs the live fit check against the usable volume (F-802) and the R1 printability checks: overhangs, minimum wall, smallest feature (F-504).
+- **The fit in the usable volume** (F-802) is measured on the part's bounding box as modeled: X and Y lie on the plate and Z points up. R1 keeps no print orientation (F-506 is R2), so the excess is given along the axes the user models in. A quarter turn about Z is tried too, since the slicer turns a part on the plate freely and the turn changes nothing about how it prints. A part that fits only once turned fits, and the check says so. The math is `acw_print::Usable::fit`.
+  - The limits are the printable area less the edge margin on both sides, and the printable height. Where the box sits in model space does not matter, since the slicer places it on the plate.
+  - The excess is how far the box reaches past each limit, in mm. A length within 1e-6 mm of its limit fits, so a 256 mm part fits the P1's plate in spite of the kernel's rounding.
+  - A box that fits every limit is placed on the plate, inside the margin, clear of the exclusion zones, such as the P1's filament-cutter corner. Where every place reaches into a zone, the check names the zones in its way and warns: the box cannot say whether the part's outline clears them, as a round part's may.
 - A failed rebuild blocks the commit; a check finding never does. It holds the part at Modeled and shows as a warning, so unfinished work can always be saved.
 - Check results are keyed by part hash and target, so an unchanged part is never checked twice. An AI turn runs the same checks on its staged revision before the preview, and the size check reads the bounding box that the rebuild returns, so an oversized part is flagged at once (F-802).
 - A result is stored per part version and target, so changing the target re-runs everything and lists what changed (F-805).
