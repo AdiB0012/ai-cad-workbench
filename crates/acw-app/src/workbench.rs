@@ -190,16 +190,23 @@ pub enum MeshState {
 pub struct PartMesh {
     pub part: String,
     pub state: MeshState,
-    /// Each body that has a mesh, by body name.
+    /// Each body that has a mesh, by body name, then each feature that
+    /// places standard parts and has one (F-401).
     pub bodies: Vec<BodyMesh>,
     /// Why the part failed, or why a body has no mesh.
     pub error: Option<String>,
 }
 
-/// One body's mesh (architecture, "Caches and meshes").
+/// One body's mesh, or the mesh of a feature's standard parts
+/// (architecture, "Caches and meshes").
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BodyMesh {
+    /// The body's name, or the id of the feature that places the standard
+    /// parts.
     pub body: String,
+    /// Whether it shows standard parts: bought parts that stand in the
+    /// part for reference and are not made with it (F-401).
+    pub standard_part: bool,
     /// The SHA-256 that names the file. The UI loads it from
     /// `mesh://localhost/<handle>`, never through JSON (AD-05).
     pub handle: String,
@@ -230,55 +237,21 @@ impl PartMesh {
         }
     }
 
-    /// The meshes a rebuild result names (architecture, "Worker API"). A
-    /// body without a mesh says why in `error`, if the worker said.
+    /// The meshes a rebuild result names (architecture, "Worker API"): its
+    /// bodies, then its standard parts. One without a mesh says why in
+    /// `error`, if the worker said.
     fn built(part: String, result: &Value) -> Self {
         let mut bodies = Vec::new();
         let mut errors = Vec::new();
-        let listed = result.get("bodies").and_then(Value::as_object);
-        for (body, fields) in listed.into_iter().flatten() {
-            if let Some(why) = fields.get("mesh_error").and_then(Value::as_str) {
-                errors.push(format!("{body}: {why}"));
-            }
-            let Some(mesh) = fields.get("mesh") else {
-                continue;
-            };
-            let faces = mesh
-                .get("faces")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .map(|names| {
-                    names
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
-                .collect();
-            let edges = mesh
-                .get("edges")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|pair| {
-                    let pair = pair.as_array()?;
-                    let face = |i: usize| -> Option<usize> {
-                        usize::try_from(pair.get(i)?.as_u64()?).ok()
-                    };
-                    Some([face(0)?, face(1)?])
-                })
-                .collect();
-            if let Some(handle) = mesh.get("handle").and_then(Value::as_str) {
-                bodies.push(BodyMesh {
-                    body: body.clone(),
-                    handle: handle.to_string(),
-                    triangles: mesh.get("triangles").and_then(Value::as_u64).unwrap_or(0),
-                    faces,
-                    edges,
-                });
+        for (key, standard_part) in [("bodies", false), ("standard_parts", true)] {
+            let listed = result.get(key).and_then(Value::as_object);
+            for (body, fields) in listed.into_iter().flatten() {
+                if let Some(why) = fields.get("mesh_error").and_then(Value::as_str) {
+                    errors.push(format!("{body}: {why}"));
+                }
+                if let Some(mesh) = fields.get("mesh") {
+                    bodies.extend(BodyMesh::read(body, standard_part, mesh));
+                }
             }
         }
         Self {
@@ -287,6 +260,48 @@ impl PartMesh {
             bodies,
             error: (!errors.is_empty()).then(|| errors.join("; ")),
         }
+    }
+}
+
+impl BodyMesh {
+    /// The mesh of `body` as a rebuild result describes it. `None` without
+    /// a handle.
+    fn read(body: &str, standard_part: bool, mesh: &Value) -> Option<Self> {
+        let faces = mesh
+            .get("faces")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|names| {
+                names
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .collect();
+        let edges = mesh
+            .get("edges")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|pair| {
+                let pair = pair.as_array()?;
+                let face =
+                    |i: usize| -> Option<usize> { usize::try_from(pair.get(i)?.as_u64()?).ok() };
+                Some([face(0)?, face(1)?])
+            })
+            .collect();
+        Some(Self {
+            body: body.to_string(),
+            standard_part,
+            handle: mesh.get("handle")?.as_str()?.to_string(),
+            triangles: mesh.get("triangles").and_then(Value::as_u64).unwrap_or(0),
+            faces,
+            edges,
+        })
     }
 }
 
@@ -4501,6 +4516,29 @@ mod tests {
             .code,
             "no_project"
         );
+    }
+
+    #[test]
+    fn standard_parts_show_after_the_bodies_and_say_so() {
+        let mesh = |handle: &str, face: &str| serde_json::json!({ "mesh": { "handle": handle, "triangles": 4, "faces": [[face]], "edges": [[0, 0]] } });
+        let shown = PartMesh::built(
+            "plate".into(),
+            &serde_json::json!({
+                "bodies": { "main": mesh("h1", "plate.end") },
+                "standard_parts": {
+                    "axle": mesh("h2", "axle[c].outer"),
+                    "bolt": { "mesh_error": "the disk is full" },
+                },
+            }),
+        );
+        let bodies: Vec<_> = shown
+            .bodies
+            .iter()
+            .map(|b| (b.body.as_str(), b.standard_part, b.handle.as_str()))
+            .collect();
+        assert_eq!(bodies, [("main", false, "h1"), ("axle", true, "h2")]);
+        assert_eq!(shown.bodies[1].faces, [["axle[c].outer"]]);
+        assert_eq!(shown.error.as_deref(), Some("bolt: the disk is full"));
     }
 
     #[test]

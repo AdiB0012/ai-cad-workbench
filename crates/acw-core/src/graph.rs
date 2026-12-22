@@ -88,6 +88,7 @@ pub enum Feature {
     Pattern(Pattern),
     Mirror(Mirror),
     Hole(Hole),
+    StandardPart(StandardPart),
 }
 
 impl Feature {
@@ -106,6 +107,7 @@ impl Feature {
             Self::Pattern(_) => "pattern",
             Self::Mirror(_) => "mirror",
             Self::Hole(_) => "hole",
+            Self::StandardPart(_) => "standard_part",
         }
     }
 
@@ -134,6 +136,7 @@ impl Feature {
             Self::Pattern(f) => common!(f),
             Self::Mirror(f) => common!(f),
             Self::Hole(f) => common!(f),
+            Self::StandardPart(f) => common!(f),
         }
     }
 }
@@ -554,6 +557,78 @@ feature_type!(
     }
 );
 
+/// The kinds of standard part (F-401).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StandardKind {
+    Screw,
+    Nut,
+    HeatInsert,
+    Bearing,
+    Shaft,
+}
+
+/// The shapes a screw or a nut comes in. A screw without one has a socket
+/// head, and a nut without one is the regular hexagon nut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StandardStyle {
+    SocketHead,
+    ButtonHead,
+    Countersunk,
+    Hex,
+    Thin,
+}
+
+/// A sketch whose point entities place something.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AtSketch {
+    pub sketch: String,
+}
+
+/// A hole feature whose holes place something.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AtHole {
+    pub hole: String,
+}
+
+/// Where standard parts stand: listed points, a sketch's point entities,
+/// or the centres of a hole feature's holes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum StandardAt {
+    Points(Vec<HolePoint>),
+    Sketch(AtSketch),
+    Hole(AtHole),
+}
+
+feature_type!(
+    /// Screws, nuts, heat inserts, bearings or shafts from the built-in
+    /// tables (F-401). They are references: they stand beside the part's
+    /// bodies and never become part of one.
+    StandardPart {
+        pub on: PlaneRef,
+        pub at: StandardAt,
+        pub kind: StandardKind,
+        /// The size's name, such as `M3` or `608`. The core takes the
+        /// dimensions from the rules engine's tables (AD-04).
+        pub size: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub style: Option<StandardStyle>,
+        /// Only for a screw, which comes in the lengths sold, and a shaft.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub length: Option<Quantity>,
+        /// How far the parts stand off the plane, along its normal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub offset: Option<Quantity>,
+        /// `true` turns the parts round, to point the other way.
+        #[serde(default, skip_serializing_if = "is_false")]
+        pub reverse: bool,
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -594,6 +669,10 @@ mod tests {
         let kind = r#"{"schema_version":1,"part":"p","bodies":["main"],"features":[
             {"type":"script","id":"x","intent":"i-1"}]}"#;
         assert!(serde_json::from_str::<PartGraph>(kind).is_err());
+        let at = r#"{"schema_version":1,"part":"p","bodies":["main"],"features":[
+            {"type":"standard_part","id":"x","intent":"i-1","on":{"plane":"XY"},
+             "at":{"sketch":"s","hole":"h"},"kind":"nut","size":"M3"}]}"#;
+        assert!(serde_json::from_str::<PartGraph>(at).is_err());
         let entity = r#"{"schema_version":1,"part":"p","bodies":["main"],"features":[
             {"type":"sketch","id":"s","intent":"i-1","on":{"plane":"XY"},
              "entities":[{"id":"e","line":{"from":["0 mm","0 mm"],"to":["1 mm","0 mm"]},

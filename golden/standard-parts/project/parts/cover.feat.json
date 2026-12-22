@@ -1,0 +1,192 @@
+{
+  "aliases": {
+    "bearing_top": "small[c].top"
+  },
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from": [
+              "-plate_w / 2",
+              "-40 mm / 2"
+            ],
+            "to": [
+              "plate_w / 2",
+              "-40 mm / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from": [
+              "plate_w / 2",
+              "-40 mm / 2"
+            ],
+            "to": [
+              "plate_w / 2",
+              "40 mm / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from": [
+              "plate_w / 2",
+              "40 mm / 2"
+            ],
+            "to": [
+              "-plate_w / 2",
+              "40 mm / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from": [
+              "-plate_w / 2",
+              "40 mm / 2"
+            ],
+            "to": [
+              "-plate_w / 2",
+              "-40 mm / 2"
+            ]
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "c1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "cover_t",
+      "id": "cover",
+      "intent": "c1",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "-20 mm",
+            "10 mm"
+          ],
+          "id": "l"
+        }
+      ],
+      "id": "flush",
+      "intent": "c2",
+      "kind": "screw",
+      "length": "12 mm",
+      "on": {
+        "face": "cover.end"
+      },
+      "size": "M4",
+      "style": "countersunk",
+      "type": "standard_part"
+    },
+    {
+      "features": [
+        "flush"
+      ],
+      "id": "mirrored",
+      "intent": "c2",
+      "plane": {
+        "plane": "YZ"
+      },
+      "type": "mirror"
+    },
+    {
+      "entities": [
+        {
+          "id": "p_left",
+          "point": {
+            "at": [
+              "-20 mm",
+              "-10 mm"
+            ]
+          }
+        },
+        {
+          "id": "p_right",
+          "point": {
+            "at": [
+              "20 mm",
+              "-10 mm"
+            ]
+          }
+        }
+      ],
+      "id": "points",
+      "intent": "c3",
+      "on": {
+        "face": "cover.end"
+      },
+      "type": "sketch"
+    },
+    {
+      "at": {
+        "sketch": "points"
+      },
+      "id": "buttons",
+      "intent": "c3",
+      "kind": "screw",
+      "length": "10 mm",
+      "on": {
+        "face": "cover.end"
+      },
+      "size": "M5",
+      "style": "button_head",
+      "type": "standard_part"
+    },
+    {
+      "at": {
+        "sketch": "points"
+      },
+      "id": "locknut",
+      "intent": "c3",
+      "kind": "nut",
+      "offset": "-cover_t",
+      "on": {
+        "face": "cover.end"
+      },
+      "reverse": true,
+      "size": "M5",
+      "style": "thin",
+      "type": "standard_part"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "0 mm",
+            "0 mm"
+          ],
+          "id": "c"
+        }
+      ],
+      "id": "small",
+      "intent": "c4",
+      "kind": "bearing",
+      "on": {
+        "plane": "XY"
+      },
+      "size": "MR115ZZ",
+      "type": "standard_part"
+    }
+  ],
+  "part": "cover",
+  "schema_version": 1
+}

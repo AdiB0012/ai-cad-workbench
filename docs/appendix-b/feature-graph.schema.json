@@ -407,7 +407,8 @@
             "boolean",
             "pattern",
             "mirror",
-            "hole"
+            "hole",
+            "standard_part"
           ]
         }
       },
@@ -554,6 +555,18 @@
           },
           "then": {
             "$ref": "#/$defs/hole"
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "standard_part"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/standard_part"
           }
         }
       ]
@@ -1004,6 +1017,192 @@
               "$ref": "#/$defs/quantity"
             }
           ]
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "standard_part": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/common"
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "screw",
+                  "shaft"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "length"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "length"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "screw"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "style": {
+                "enum": [
+                  "socket_head",
+                  "button_head",
+                  "countersunk"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "nut"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "style": {
+                "enum": [
+                  "hex",
+                  "thin"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "heat_insert",
+                  "bearing",
+                  "shaft"
+                ]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "style"
+              ]
+            }
+          }
+        }
+      ],
+      "required": [
+        "on",
+        "at",
+        "kind",
+        "size"
+      ],
+      "not": {
+        "required": [
+          "body"
+        ]
+      },
+      "properties": {
+        "on": {
+          "$ref": "#/$defs/plane_ref"
+        },
+        "at": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "at"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/id"
+                  },
+                  "at": {
+                    "$ref": "#/$defs/point"
+                  }
+                }
+              },
+              "minItems": 1
+            },
+            {
+              "type": "object",
+              "required": [
+                "sketch"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "sketch": {
+                  "$ref": "#/$defs/id"
+                }
+              }
+            },
+            {
+              "type": "object",
+              "required": [
+                "hole"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "hole": {
+                  "$ref": "#/$defs/id"
+                }
+              }
+            }
+          ]
+        },
+        "kind": {
+          "enum": [
+            "screw",
+            "nut",
+            "heat_insert",
+            "bearing",
+            "shaft"
+          ]
+        },
+        "size": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$"
+        },
+        "style": {
+          "enum": [
+            "socket_head",
+            "button_head",
+            "countersunk",
+            "hex",
+            "thin"
+          ]
+        },
+        "length": {
+          "$ref": "#/$defs/quantity"
+        },
+        "offset": {
+          "$ref": "#/$defs/quantity"
+        },
+        "reverse": {
+          "type": "boolean"
         }
       },
       "unevaluatedProperties": false

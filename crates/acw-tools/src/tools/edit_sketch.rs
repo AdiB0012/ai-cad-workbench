@@ -77,7 +77,7 @@ impl Tool for EditSketch {
         ],
     };
     type Input = EditSketchInput;
-    type Measure = FeatureMeasure;
+    type Measure = EditMeasure;
 
     fn example() -> Example {
         Example {

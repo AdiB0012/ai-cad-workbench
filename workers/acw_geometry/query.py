@@ -35,6 +35,11 @@ all face one way, that way, as the reference report gives them; their area;
 and with `near_mm`, how far the faces lie from that point. The core filters
 the list and adds the aliases. A face no feature named is not listed: no
 reference can name it.
+
+Standard parts are references beside the part's bodies (F-401). A reference
+may name their faces, so a clearance to a screw or a bearing is a distance,
+and `faces` lists them with `"standard_part": true`. A measurement of the
+whole part leaves them out.
 """
 
 from __future__ import annotations
@@ -154,7 +159,7 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
         return {"faces": _faces(state, spec.get("near_mm"))}
     refs = [_resolve(state, ref) for ref in spec.get("refs") or []]
     whole = [body.shape for _, body in sorted(state.bodies.items())]
-    if not whole:
+    if not whole and not refs:
         raise QueryError("INVALID_INPUT", "the part has no body to measure")
     if what == "bbox":
         return {"bbox_mm": _bbox(refs[0].shapes if refs else whole)}
@@ -171,19 +176,23 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
 
 
 def _faces(state: Replay, near: list[float] | None) -> list[dict[str, Any]]:
-    """Every face name of the part's bodies, sorted by name, with what its
-    faces are together, and with `near` how far they lie from it."""
+    """Every face name of the part's bodies and standard parts, sorted by
+    name, with what its faces are together, and with `near` how far they lie
+    from it."""
     point = None if near is None else BRepBuilderAPI_MakeVertex(gp_Pnt(*near)).Vertex()
     named: dict[str, list[TopoDS_Face]] = {}
-    for _, body in sorted(state.bodies.items()):
+    for body in state.solids():
         for name, faces in body.names.faces.items():
             named.setdefault(name, []).extend(faces)
+    standard = {name for held in state.standard.values() for name in held.names.faces}
     listed = []
     for name, faces in sorted(named.items()):
         if not faces:
             continue
         entry: dict[str, Any] = {"name": name, **_report(faces),
                                  "area_mm2": _area(faces, None)}
+        if name in standard:
+            entry["standard_part"] = True
         if point is not None:
             entry["distance_mm"] = min(_point_distance(point, face, name) for face in faces)
         listed.append(entry)
@@ -198,7 +207,8 @@ def _point_distance(point: TopoDS_Shape, face: TopoDS_Face, name: str) -> float:
 
 
 def _resolve(state: Replay, ref: dict[str, Any]) -> Ref:
-    """The faces or edges a reference names, in whichever body carries them."""
+    """The faces or edges a reference names, in whichever body or standard
+    part carries them."""
     try:
         return _resolved(state, ref)
     except RebuildError as err:
@@ -217,8 +227,8 @@ def _resolved(state: Replay, ref: dict[str, Any]) -> Ref:
 
 
 def _body_of(state: Replay, face: TopoDS_Face) -> TopoDS_Shape:
-    """The body `face` lies in."""
-    for _, body in sorted(state.bodies.items()):
+    """The body `face` lies in, or the standard parts it is one of."""
+    for body in state.solids():
         if any(face.IsSame(mine) for mine in faces_of(body.shape)):
             return body.shape
     raise QueryError("KERNEL_FAILED", "a named face lies in no body")
@@ -379,11 +389,13 @@ def _thickness(ref: Ref | None, whole: list[TopoDS_Shape]) -> float:
     if ref is not None:
         if not ref.faces:
             raise QueryError("INVALID_INPUT", "a thickness is measured from a face", ref.label)
-        loaded: dict[int, IntCurvesFace_ShapeIntersector] = {}
+        loaded: list[tuple[TopoDS_Shape, IntCurvesFace_ShapeIntersector]] = []
         found = []
         for face, body in zip(ref.faces, ref.bodies, strict=True):
-            index = next(i for i, shape in enumerate(whole) if shape.IsSame(body))
-            hits = loaded.setdefault(index, _intersector(body))
+            hits = next((held for shape, held in loaded if shape.IsSame(body)), None)
+            if hits is None:
+                hits = _intersector(body)
+                loaded.append((body, hits))
             if (depth := _depth(face, hits)) is not None:
                 found.append(depth)
         if not found:
