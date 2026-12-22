@@ -5,10 +5,11 @@ name: CI
 
 on:
   pull_request:
-    paths-ignore: ["**.md"]
   push:
     branches: [main]
-    paths-ignore: ["**.md"]
+  # A manual run (Actions, CI, Run workflow) checks a branch and builds its
+  # installers.
+  workflow_dispatch:
   # A release runs every layer first (release.yml).
   workflow_call:
     inputs:
@@ -70,11 +71,19 @@ jobs:
           { echo "### Times through the core ($RUNNER_OS)"; echo; grep -E "^(NF-02|F-309)" kernel.log || true; } >> "$GITHUB_STEP_SUMMARY"
 
   ui:
-    name: UI
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    name: UI (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows too in a release.
+        os: ${{ inputs.release && fromJSON('["ubuntu-24.04", "windows-2025"]') || fromJSON('["ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -85,10 +94,11 @@ jobs:
         run: npm ci
       - name: Browser for the UI flows
         working-directory: ui
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
       # The type check, the unit tests and the flows against the mocked core.
       - name: UI suites
-        run: python3 tools/run_tests.py $LAYERS --kind ui
+        shell: bash
+        run: python tools/run_tests.py $LAYERS --kind ui
 
   python:
     name: Python worker (${{ matrix.os }})
@@ -114,8 +124,8 @@ jobs:
     name: Installer (${{ matrix.os }})
     needs: [rust, ui, python]
     # The installers take the longest, so a pull request leaves them to
-    # main and to a release, unless it carries the label "installer".
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'installer')
+    # main, to a manual run and to a release.
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:

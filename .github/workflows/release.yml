@@ -1,9 +1,9 @@
 # A release: every test layer on Windows and Linux, then the installers on a
 # draft GitHub release (spec section 10, NF-23; docs/architecture.md,
 # "Tests"). A layer that fails, or is not built yet, stops the release before
-# anything is published. Push a tag such as v0.1.0 to release; a manual run
-# checks a branch the same way and keeps its installers as the run's
-# artifacts.
+# anything is published. Push a tag of the app's version, such as v0.1.0, to
+# release; a manual run checks a branch the same way and keeps its
+# installers as the run's artifacts.
 name: Release
 
 on:
@@ -19,17 +19,9 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Every layer CI runs, with the kernel suites on both systems, and the
-  # installers built, installed and started.
-  ci:
-    name: Layers and installers
-    uses: ./.github/workflows/ci.yml
-    with:
-      release: true
-
-  # A layer that is not built yet stops the release here: the injection set
-  # and the secret scan (ACW-76) and the agent evaluation suite (ACW-74).
-  # The evaluation suite needs a model and its key, so ACW-74 runs it here.
+  # First, so a release that cannot pass spends no build minutes: a layer
+  # that is not built yet, such as the Print feedback flow (ACW-66) or the
+  # agent evaluation suite (ACW-74), or a tag that is not the app's version.
   gate:
     name: Release gate
     runs-on: ubuntu-24.04
@@ -38,10 +30,57 @@ jobs:
       - uses: actions/checkout@v5
       - name: Every layer of a release is built
         run: python3 tools/run_tests.py release --check
+      # The installers take their version from the workspace's Cargo.toml.
+      - name: The tag is the app's version
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          version="$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml', 'rb'))['workspace']['package']['version'])")"
+          if [ "$TAG" != "v$version" ]; then
+            echo "The tag $TAG is not the app's version v$version (Cargo.toml, [workspace.package])."
+            exit 1
+          fi
+
+  # Every layer CI runs, with the kernel and UI suites on both systems, and
+  # the installers built, installed and started.
+  ci:
+    name: Layers and installers
+    needs: gate
+    uses: ./.github/workflows/ci.yml
+    with:
+      release: true
+
+  # The agent evaluation suite against a real model (AC-01): the suites of
+  # kind `model`, which run nowhere else. They spend API credits, so only
+  # this job gets the key.
+  eval:
+    name: Agent evaluation
+    needs: gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      # The packages ci.yml installs for the app's crate.
+      - name: Linux packages
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: uv
+        run: python -m pip install --require-hashes --only-binary=":all:" -r workers/build-tools.txt
+      - name: Model suites
+        env:
+          ACW_LIVE_ANTHROPIC_KEY: ${{ secrets.ACW_LIVE_ANTHROPIC_KEY }}
+        run: python tools/run_tests.py release --kind model
 
   draft:
     name: Draft release
-    needs: [ci, gate]
+    needs: [gate, ci, eval]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -65,6 +104,12 @@ jobs:
           find installers -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*-setup.exe' \) \
             -exec cp {} upload/ \;
           cd upload
+          # GitHub turns the spaces in an asset's name into periods; the
+          # checksums name the files as they will be downloaded.
+          for f in *' '*; do
+            [ -e "$f" ] || continue
+            mv -- "$f" "${f// /.}"
+          done
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \

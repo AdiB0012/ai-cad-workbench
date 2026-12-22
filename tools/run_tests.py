@@ -13,9 +13,11 @@ when CI runs it.
                                             any layer of the set is not built yet
 
 Each suite has a kind: `rust` (cargo), `kernel` (cargo with the geometry
-worker's Python), `python` (the worker's pytest, through uv) and `ui` (npm in
-ui/). `--kind rust,kernel` runs only those, as CI's jobs do. A kernel suite
-takes the Python that ACW_PYTHON names, or the runtime in
+worker's Python), `python` (the worker's pytest, through uv), `ui` (npm in
+ui/) and `model` (with the worker's Python and a real model, whose key it
+needs and whose use costs money). `--kind rust,kernel` runs only those, as
+CI's jobs do; only the release's evaluation job runs `model`. Kernel and model
+suites take the Python that ACW_PYTHON names, or the runtime in
 target/python-runtime. It stages that runtime with workers/stage_runtime.py
 when there is none, or when the worker's code or locked packages changed
 since it was staged, as the installer would ship them.
@@ -40,6 +42,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -57,10 +60,18 @@ STAMP = "staged-from.txt"
 # Set in the tests' environment once the worker's Python is checked.
 PYTHON_SET = "ACW_TEST_PYTHON_CHECKED"
 
-KINDS = ("rust", "kernel", "python", "ui")
+KINDS = ("rust", "kernel", "python", "ui", "model")
+# The kinds that run with the geometry worker's Python.
+WITH_WORKER = ("kernel", "model")
 COMMIT, RELEASE, WEEKLY = "commit", "release", "weekly"
 # What each set holds, by the `when` of its layers.
 SETS = {COMMIT: (COMMIT,), RELEASE: (COMMIT, RELEASE)}
+
+# An ignored test: `#[ignore]`, or `#[cfg_attr(..., ignore)]`, which leaves
+# it out on some systems or builds.
+IGNORE_ATTR = re.compile(r"#!?\[\s*(?:cfg_attr\([^\]]*?,\s*)?ignore\b")
+# The suite of the UI's flows in a browser.
+UI_FLOWS = "ui-flows"
 
 # Targets with ignored tests, by name, and what those tests need:
 #   kernel  the geometry worker's Python; the layer that names the target
@@ -74,7 +85,6 @@ IGNORED = {
     "recovery": "kernel",
     "workflow": "kernel",
     "stop": "kernel",
-    "injection": "kernel",
     "live": "live",
     # Claude Code signed in with a Claude plan, or on this computer.
     "live_claude_code": "manual",
@@ -161,7 +171,7 @@ LAYERS: tuple[Layer, ...] = (
     ),
     Layer(
         "workflow",
-        "The flows of spec section 2 in this release, end to end with a scripted model",
+        "The Single part flow of spec section 2, end to end with a scripted model and the real worker",
         COMMIT,
         rust=("workflow",),
     ),
@@ -169,14 +179,25 @@ LAYERS: tuple[Layer, ...] = (
         "ui",
         "The UI's flows in a browser against the mocked core",
         COMMIT,
-        extra=(("ui-flows", "ui", UI, ("npm", "run", "test:ui")),),
+        extra=((UI_FLOWS, "ui", UI, ("npm", "run", "test:ui")),),
+    ),
+    # Spec section 10 runs each flow "on the reference project, including
+    # one round of fit feedback". The workflow target runs Single part on a
+    # part of its own, since the reference project's parts wait on ACW-14.
+    # ACW-66 builds the Print feedback flow (UC-09) with its round of fit
+    # feedback as a target named `feedback`; until then a release stops here.
+    Layer(
+        "feedback",
+        "The Print feedback flow of spec section 2, with one round of fit feedback (UC-09, F-904)",
+        COMMIT,
+        rust=("feedback",),
+        pending="ACW-66",
     ),
     Layer(
         "secrets",
         "No secret in a tracked file, or in the files and logs of a session (NF-13)",
         COMMIT,
         rust=("secrets",),
-        pending="ACW-76",
     ),
     # Spec section 10 asks for injection, recovery and workflow tests every
     # release. They need no model, so they run on every commit.
@@ -185,8 +206,8 @@ LAYERS: tuple[Layer, ...] = (
         "Hostile text in imported files, datasheets and images triggers no tool (NF-12)",
         COMMIT,
         rust=("injection",),
-        pending="ACW-76",
     ),
+    # Suites of kind `model`: the release's evaluation job gives them the key.
     Layer(
         "eval",
         "The agent evaluation suite against each configured model (AC-01, AC-02)",
@@ -249,7 +270,7 @@ class Repo:
 def has_ignored(path: Path) -> bool:
     """Whether `path`, or the module folder a `main.rs` heads, has an ignored test."""
     files = sorted(path.parent.rglob("*.rs")) if path.name == "main.rs" else [path]
-    return any("#[ignore" in f.read_text(encoding="utf-8") for f in files)
+    return any(IGNORE_ATTR.search(f.read_text(encoding="utf-8")) for f in files)
 
 
 def read_repo(rust: bool = True) -> Repo:
@@ -274,7 +295,7 @@ def read_repo(rust: bool = True) -> Repo:
     elsewhere = [
         f
         for f in sorted((ROOT / "crates").glob("*/src/**/*.rs"))
-        if "#[ignore" in f.read_text(encoding="utf-8")
+        if IGNORE_ATTR.search(f.read_text(encoding="utf-8"))
     ]
     return Repo(sorted(targets, key=lambda t: (t.name, t.crate)), pytest_files, elsewhere)
 
@@ -322,6 +343,13 @@ def check(layers: Sequence[Layer], repo: Repo) -> list[str]:
             problems.append(f"{where} has kernel tests, but no layer names the target {target.name}")
         elif need == "live" and not any(target.name in layer.ignored for layer in layers):
             problems.append(f"{where} has live tests, but no layer runs the target {target.name}")
+    if repo.rust_read:
+        with_ignored = {t.name for t in repo.targets if t.ignored}
+        for name in sorted(set(IGNORED) - with_ignored):
+            problems.append(
+                f"IGNORED in tools/run_tests.py names {name!r}, but no test target of that name has ignored "
+                "tests: remove it"
+            )
     for path in repo.ignored_elsewhere:
         problems.append(
             f"{path.relative_to(ROOT).as_posix()} has an ignored test outside an integration test target, "
@@ -359,7 +387,8 @@ def suites(layer: Layer, layers: Sequence[Layer], repo: Repo) -> list[Suite]:
     if present:
         test_args = tuple(a for n in present for a in ("--test", n))
         out.append(Suite(layer.name, f"rust-{layer.name}", "rust", ROOT, ((*CARGO_TEST, *test_args),)))
-        kernel = [n for n in present if IGNORED.get(n) == "kernel"]
+        with_ignored = {t.name for t in repo.targets if t.ignored}
+        kernel = [n for n in present if IGNORED.get(n) == "kernel" and n in with_ignored]
         if kernel:
             kernel_args = tuple(a for n in kernel for a in ("--test", n))
             out.append(
@@ -382,8 +411,12 @@ def suites(layer: Layer, layers: Sequence[Layer], repo: Repo) -> list[Suite]:
             Suite(layer.name, f"python-{layer.name}", "python", WORKERS, (("uv", "run", "--frozen", "pytest", "-q", *files),))
         )
     for name, kind, folder, command in layer.extra:
+        if name == UI_FLOWS and platform.system() == "Windows" and os.environ.get("ACW_CHROMIUM"):
+            # memory.md: with an installed Chrome, more than two windows at
+            # once time out while loading.
+            command = (*command, "--", "--workers=2")
         out.append(Suite(layer.name, name, kind, folder, (command,)))
-    order = {"rust": 0, "python": 1, "ui": 2, "kernel": 3}
+    order = {"rust": 0, "python": 1, "ui": 2, "kernel": 3, "model": 4}
     return sorted(out, key=lambda s: order[s.kind])
 
 
@@ -425,8 +458,14 @@ def worker_python() -> Path:
     else:
         staged = RUNTIME / "python" / "bin" / "python3"
     named = os.environ.get("ACW_PYTHON")
-    if named and Path(named).resolve() != staged.resolve():
-        return Path(named)
+    if named:
+        path = Path(named)
+        # cargo test runs in each crate's folder, so a relative path is made
+        # absolute here; a bare name stays a name the tests find on PATH.
+        if path.parent != Path("."):
+            path = path.absolute()
+        if path.resolve() != staged.resolve():
+            return path
     stamp = RUNTIME / STAMP
     wanted = staged_from()
     current = stamp.read_text(encoding="utf-8").strip() if stamp.exists() else ""
@@ -509,7 +548,7 @@ def prepare(suite: Suite, env: dict[str, str]) -> Optional[Result]:
         if suite.kind == "ui" and not (UI / "node_modules").is_dir():
             print("\n== installing the UI's packages: npm ci", flush=True)
             subprocess.run(program(("npm", "ci")), cwd=UI, check=True)
-        if suite.kind == "kernel" and PYTHON_SET not in env:
+        if suite.kind in WITH_WORKER and PYTHON_SET not in env:
             env["ACW_PYTHON"] = str(worker_python())
             env[PYTHON_SET] = "1"
     except (subprocess.CalledProcessError, FileNotFoundError) as err:

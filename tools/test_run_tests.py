@@ -4,6 +4,7 @@ layer fails a run. They read no repository and run no suite:
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -30,28 +31,39 @@ LAYERS = (
     Layer("eval", "eval", RELEASE, pending="ACW-74"),
     Layer("live", "live", "weekly", ignored=("live",)),
 )
+# What the targets of these tests need, in place of the repository's own.
+FAKE_IGNORED = {"rebuild": "kernel", "live": "live"}
 
 
-class Check(unittest.TestCase):
+class FakeIgnored(unittest.TestCase):
+    def setUp(self) -> None:
+        patch = mock.patch.dict(run_tests.IGNORED, FAKE_IGNORED, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+
+class Check(FakeIgnored):
     def test_the_layers_fit_a_repository_that_has_what_they_name(self) -> None:
         found = repo(target("golden"), target("rebuild", ignored=True), target("live", ignored=True))
         self.assertEqual(run_tests.check(LAYERS, found), [])
 
     def test_ignored_tests_that_no_layer_runs_stop_the_run(self) -> None:
-        found = repo(target("golden"), target("rebuild"), target("live"), target("orphan", ignored=True))
+        found = repo(
+            target("golden"), target("rebuild", ignored=True), target("live", ignored=True), target("orphan", ignored=True)
+        )
         problems = run_tests.check(LAYERS, found)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("crates/acw-app/tests/orphan.rs has ignored tests that no layer runs", problems[0])
 
     def test_kernel_tests_need_a_layer_that_names_their_target(self) -> None:
-        layers = (Layer("golden", "golden", COMMIT, rust=("golden",)),)
-        found = repo(target("golden"), target("rebuild", ignored=True))
+        layers = (Layer("golden", "golden", COMMIT, rust=("golden",)), LAYERS[-1])
+        found = repo(target("golden"), target("rebuild", ignored=True), target("live", ignored=True))
         problems = run_tests.check(layers, found)
         self.assertEqual(problems, ["crates/acw-app/tests/rebuild.rs has kernel tests, but no layer names the target rebuild"])
 
     def test_live_tests_need_the_layer_that_runs_them(self) -> None:
         layers = LAYERS[:2]
-        found = repo(target("golden"), target("rebuild"), target("live", ignored=True))
+        found = repo(target("golden"), target("rebuild", ignored=True), target("live", ignored=True))
         problems = run_tests.check(layers, found)
         self.assertEqual(problems, ["crates/acw-app/tests/live.rs has live tests, but no layer runs the target live"])
 
@@ -74,11 +86,21 @@ class Check(unittest.TestCase):
         )
 
     def test_an_ignored_test_outside_an_integration_target_stops_the_run(self) -> None:
-        found = repo(target("golden"), target("rebuild"), target("live"))
+        found = repo(target("golden"), target("rebuild", ignored=True), target("live", ignored=True))
         found.ignored_elsewhere = [ROOT / "crates" / "acw-core" / "src" / "lib.rs"]
         problems = run_tests.check(LAYERS, found)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn("crates/acw-core/src/lib.rs has an ignored test outside", problems[0])
+
+    def test_ignored_names_only_targets_that_have_ignored_tests(self) -> None:
+        found = repo(target("golden"), target("rebuild"), target("live", ignored=True))
+        self.assertEqual(
+            run_tests.check(LAYERS, found),
+            [
+                "IGNORED in tools/run_tests.py names 'rebuild', but no test target of that name has ignored tests: "
+                "remove it"
+            ],
+        )
 
     def test_without_the_rust_targets_only_python_is_checked(self) -> None:
         found = Repo([], ["test_golden.py"], rust_read=False)
@@ -113,7 +135,7 @@ class Pending(unittest.TestCase):
             run_tests.pick(["nightly"])
 
 
-class Suites(unittest.TestCase):
+class Suites(FakeIgnored):
     def suites(self, name: str, found: Repo) -> dict[str, run_tests.Suite]:
         layer = next(layer for layer in LAYERS if layer.name == name)
         return {s.name: s for s in run_tests.suites(layer, LAYERS, found)}
@@ -141,6 +163,24 @@ class Suites(unittest.TestCase):
         )
         self.assertEqual(suites["python-golden"].commands[0][-1], "tests/test_golden.py")
 
+    def test_a_kernel_target_without_ignored_tests_gets_no_kernel_suite(self) -> None:
+        suites = self.suites("golden", repo(target("golden"), target("rebuild")))
+        self.assertIn("rust-golden", suites)
+        self.assertNotIn("kernel-golden", suites)
+
+    def test_the_ui_flows_take_two_windows_at_once_with_an_installed_chrome_on_windows(self) -> None:
+        ui = (Layer("ui", "ui", COMMIT, extra=((run_tests.UI_FLOWS, "ui", run_tests.UI, ("npm", "run", "test:ui")),)),)
+
+        def command(system: str, env: dict[str, str]) -> tuple[str, ...]:
+            with mock.patch.object(run_tests.platform, "system", return_value=system), mock.patch.dict(
+                os.environ, env, clear=True
+            ):
+                return run_tests.suites(ui[0], ui, repo())[0].commands[0]
+
+        self.assertEqual(command("Windows", {"ACW_CHROMIUM": "chrome.exe"}), ("npm", "run", "test:ui", "--", "--workers=2"))
+        self.assertEqual(command("Windows", {}), ("npm", "run", "test:ui"))
+        self.assertEqual(command("Linux", {"ACW_CHROMIUM": "/opt/chromium"}), ("npm", "run", "test:ui"))
+
     def test_the_live_layer_runs_only_ignored_tests(self) -> None:
         found = repo(target("live", ignored=True))
         self.assertEqual(
@@ -166,6 +206,32 @@ class Files(unittest.TestCase):
             plain = Path(tmp) / "plain.rs"
             plain.write_text("#[test]\nfn quick() {}\n", encoding="utf-8")
             self.assertFalse(run_tests.has_ignored(plain))
+
+    def test_an_ignore_under_cfg_attr_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            some = Path(tmp) / "some.rs"
+            for attr in (
+                "#[ignore]",
+                '#[ignore = "slow"]',
+                "#[cfg_attr(windows, ignore)]",
+                '#[cfg_attr(not(feature = "kernel"), ignore = "needs the kernel")]',
+                "#[ cfg_attr(any(a, b), ignore) ]",
+            ):
+                some.write_text(f"#[test]\n{attr}\nfn slow() {{}}\n", encoding="utf-8")
+                self.assertTrue(run_tests.has_ignored(some), attr)
+            for text in (
+                '#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]',
+                "// cargo test -- --include-ignored",
+                "#[cfg_attr(test, derive(Debug))]\nstruct Ignored;",
+            ):
+                some.write_text(text, encoding="utf-8")
+                self.assertFalse(run_tests.has_ignored(some), text)
+
+    def test_a_relative_acw_python_reaches_the_tests_absolute(self) -> None:
+        with mock.patch.dict(os.environ, {"ACW_PYTHON": os.path.join("venv", "bin", "python3")}):
+            self.assertEqual(run_tests.worker_python(), Path("venv", "bin", "python3").absolute())
+        with mock.patch.dict(os.environ, {"ACW_PYTHON": "python3"}):
+            self.assertEqual(run_tests.worker_python(), Path("python3"))
 
     def test_the_staged_runtime_is_out_of_date_once_a_worker_file_changes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

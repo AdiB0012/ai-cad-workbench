@@ -307,7 +307,9 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
     );
     assert_eq!(status(&run, "mount")["status"], "checked");
 
-    // Print: a 3MF for the slicer, on the target's plate (F-509, AC-04).
+    // Print: a 3MF for the slicer (F-509). Only that a zip was written is
+    // checked here; the worker's tests check where the part sits, and the
+    // slicers open it by hand (AC-04).
     let exported = run
         .invoke(
             "export_call",
