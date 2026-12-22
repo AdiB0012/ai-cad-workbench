@@ -20,6 +20,8 @@
 //!   a fit-test coupon report into a measured table.
 //! - [`standard`]: the nominal sizes of standard parts (F-401): screws,
 //!   nuts, heat-set inserts, ball bearings and shafts.
+//! - [`hole`]: holes by kind (F-503), from a size's name and the fit
+//!   table to the diameters and depths a hole is drilled with.
 //! - [`printability`]: the limits of the printability checks (F-504),
 //!   such as the steepest overhang that prints without support.
 //!
@@ -32,6 +34,7 @@ pub mod catalog;
 pub mod edit;
 pub mod error;
 pub mod fit;
+pub mod hole;
 pub mod material;
 pub mod printability;
 pub mod source;

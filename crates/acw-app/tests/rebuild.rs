@@ -262,11 +262,7 @@ fn a_part_exports_to_the_project_in_every_format() {
 fn the_menu_and_the_ai_make_the_same_fillet_and_chamfer() {
     // AC-23: a fillet and a chamfer, once by hand with the input the
     // right-click menu's form sends and once in an AI turn, on edges whose
-    // two faces have names of their own. The insert hole joins them once
-    // `add_hole@1` runs (ACW-56).
-    use acw_tools::{Actor, Context, Phase};
-    let at = "2026-12-22T10:00:00Z";
-    let part = "base_plate";
+    // two faces have names of their own.
     for (tool, field, value, side) in [
         ("add_fillet", "radius_mm", json!(1), "plate.side[e_front]"),
         (
@@ -279,87 +275,156 @@ fn the_menu_and_the_ai_make_the_same_fillet_and_chamfer() {
         let scratch = tempfile::tempdir().unwrap();
         let mut path = open("bracket", scratch.path());
         let input = |id: &str, why: &str| {
-            json!({ "part": part, "id": id, "intent": why, field: value,
+            json!({ "part": "base_plate", "id": id, "intent": why, field: value,
                     "edges": [{ "id": "e1", "edge": ["plate.start", side] }] })
         };
-        let made = |path: &CommandPath, id: &str| {
-            let graph = path.transactions().state().part(part).unwrap().clone();
-            let mut feature = graph["features"]
-                .as_array()
-                .unwrap()
-                .last()
-                .unwrap()
-                .clone();
-            assert_eq!(feature["id"], id);
-            feature["id"] = Value::Null;
-            feature["intent"] = Value::Null;
-            feature
-        };
-        let measured = |envelope: &Envelope, id: &str| {
-            assert!(envelope.ok, "{tool}: {envelope:?}");
-            let faces = envelope.measure["faces_made"].to_string();
-            assert!(faces.contains(&format!("{id}.face")), "{faces}");
-            assert!(envelope.measure["volume_change_mm3"].as_f64().unwrap() < -0.1);
-            let text = json!(envelope.measure).to_string().replace(id, "<id>");
-            serde_json::from_str::<Value>(&text).unwrap()
-        };
-        let mut log = MemoryLog::default();
-        let based_on = path.transactions().revision();
-        let by_hand = path.hand(
-            Request {
-                tool,
-                input: &input("by_hand_1", "By hand"),
-                confirmation: None,
-                at,
-            },
-            "Add base_plate.by_hand_1",
-            based_on,
-            &mut Sinks {
-                journal: &mut NoJournal,
-                log: &mut log,
-            },
-        );
-        let hand_measure = measured(&by_hand, "by_hand_1");
-        let hand_feature = made(&path, "by_hand_1");
-        let revision = path.transactions().revision();
-        path.undo(
-            Actor::User,
-            revision,
-            at,
-            &mut Sinks {
-                journal: &mut NoJournal,
-                log: &mut log,
-            },
-        )
-        .unwrap();
-
-        let agent = Context::agent(Phase::Act);
-        path.begin(&agent, path.transactions().revision(), at, &mut log)
-            .unwrap();
-        let by_ai = path.call(
-            &agent,
-            Request {
-                tool,
-                input: &input("by_ai", "The user asked for it"),
-                confirmation: None,
-                at,
-            },
-            &mut log,
-        );
-        let ai_measure = measured(&by_ai, "by_ai");
-        path.accept(
-            &Context::user(),
-            "The AI's",
-            at,
-            &mut Sinks {
-                journal: &mut NoJournal,
-                log: &mut log,
-            },
-        )
-        .unwrap();
-        assert_eq!(hand_feature, made(&path, "by_ai"), "{tool}");
-        assert_eq!(hand_measure, ai_measure, "{tool}");
+        same_by_hand_and_by_ai(&mut path, tool, &input, ".face");
     }
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_menu_and_the_ai_make_the_same_insert_hole() {
+    // AC-23 for add_hole (ACW-56): an M3 heat insert at a typed position on
+    // the plate's top, with the input the menu's form sends. The plate is
+    // made for PLA on a P1S, whose fit table gives the numbers, and is made
+    // 8 mm thick, so the 6.7 mm deep insert hole has a floor.
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("bracket", scratch.path());
+    let target = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
+    let confirmation = path
+        .registry()
+        .check(&acw_tools::Context::user(), "set_target", &target)
+        .ok()
+        .map(|checked| acw_tools::Confirmation::user_clicked(&checked));
+    let based_on = path.transactions().revision();
+    let targeted = path.hand(
+        Request {
+            tool: "set_target",
+            input: &target,
+            confirmation: confirmation.as_ref(),
+            at: "2026-12-22T10:00:00Z",
+        },
+        "Target",
+        based_on,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    );
+    assert!(targeted.ok, "{targeted:?}");
+    let (thicker, _) = set(&mut path, "plate_t", "8 mm");
+    assert!(thicker.ok, "{thicker:?}");
+    let input = |id: &str, why: &str| {
+        json!({ "part": "base_plate", "id": id, "intent": why,
+                "on": { "face": "plate.end" }, "kind": "heat_insert", "size": "M3",
+                "at": [{ "id": "p1", "at_mm": [20, 14] }] })
+    };
+    let measure = same_by_hand_and_by_ai(&mut path, "add_hole", &input, "[p1].wall");
+    assert_eq!(measure["hole_d_mm"], json!(4.372));
+    assert_eq!(measure["hole_depth_mm"], json!(6.7));
+    assert_eq!(measure["fit_source"], json!("default:bambu-lab-p1s/pla"));
+    // The kernel's volume: a cylinder of the hole's diameter and depth.
+    let cylinder = PI / 4.0 * 4.372_f64.powi(2) * 6.7;
+    let change = -measure["volume_change_mm3"].as_f64().unwrap();
+    assert!(
+        (change - cylinder).abs() < cylinder * 1e-4,
+        "{change} vs {cylinder}"
+    );
+}
+
+/// Calls `tool` once by hand and once in an AI turn, on `path` as it is,
+/// and checks that both make the same feature and the same measurements,
+/// apart from the feature's id and reason. Each makes the face
+/// `<id><made>` and takes material away. Returns the measurements, with
+/// `<id>` for the feature's id.
+fn same_by_hand_and_by_ai(
+    path: &mut CommandPath,
+    tool: &str,
+    input: &dyn Fn(&str, &str) -> Value,
+    made: &str,
+) -> Value {
+    use acw_tools::{Actor, Context, Phase};
+    let at = "2026-12-22T10:00:00Z";
+    let part = input("x", "x")["part"].as_str().unwrap().to_string();
+    let feature = |path: &CommandPath, id: &str| {
+        let graph = path.transactions().state().part(&part).unwrap().clone();
+        let mut feature = graph["features"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone();
+        assert_eq!(feature["id"], id);
+        feature["id"] = Value::Null;
+        feature["intent"] = Value::Null;
+        feature
+    };
+    let measured = |envelope: &Envelope, id: &str| {
+        assert!(envelope.ok, "{tool}: {envelope:?}");
+        let faces = envelope.measure["faces_made"].to_string();
+        assert!(faces.contains(&format!("{id}{made}")), "{faces}");
+        assert!(envelope.measure["volume_change_mm3"].as_f64().unwrap() < -0.1);
+        let text = json!(envelope.measure).to_string().replace(id, "<id>");
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    let mut log = MemoryLog::default();
+    let based_on = path.transactions().revision();
+    let by_hand = path.hand(
+        Request {
+            tool,
+            input: &input("by_hand_1", "By hand"),
+            confirmation: None,
+            at,
+        },
+        &format!("Add {part}.by_hand_1"),
+        based_on,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut log,
+        },
+    );
+    let hand_measure = measured(&by_hand, "by_hand_1");
+    let hand_feature = feature(path, "by_hand_1");
+    let revision = path.transactions().revision();
+    path.undo(
+        Actor::User,
+        revision,
+        at,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut log,
+        },
+    )
+    .unwrap();
+
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, path.transactions().revision(), at, &mut log)
+        .unwrap();
+    let by_ai = path.call(
+        &agent,
+        Request {
+            tool,
+            input: &input("by_ai", "The user asked for it"),
+            confirmation: None,
+            at,
+        },
+        &mut log,
+    );
+    let ai_measure = measured(&by_ai, "by_ai");
+    path.accept(
+        &Context::user(),
+        "The AI's",
+        at,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut log,
+        },
+    )
+    .unwrap();
+    assert_eq!(hand_feature, feature(path, "by_ai"), "{tool}");
+    assert_eq!(hand_measure, ai_measure, "{tool}");
+    hand_measure
 }
 
 #[test]
