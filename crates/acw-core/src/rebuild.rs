@@ -167,6 +167,17 @@ pub fn request_key(request: &Value) -> String {
     key
 }
 
+/// A part's version: the SHA-256 of its request key, as lowercase hex
+/// (AD-14). The key holds the part and the hash of each feature's resolved
+/// inputs in order, fit values included, so the version follows what the
+/// geometry is built from and nothing else: undoing back to an earlier
+/// state gives that state's version again, and renaming an alias or
+/// rewording an intent changes nothing (architecture, "Manufacturing,
+/// printer and part lifecycle").
+pub fn version(request: &Value) -> String {
+    sha256_hex(request_key(request).as_bytes())
+}
+
 /// The SHA-256 of a resolved feature, as lowercase hex, over its JSON with
 /// keys in sorted order. The order is fixed here, not left to `serde_json`:
 /// its maps would keep insertion order if any crate in a build turned on its
@@ -174,7 +185,12 @@ pub fn request_key(request: &Value) -> String {
 fn hash(feature: &Value) -> String {
     let mut text = String::new();
     canonical(feature, &mut text);
-    let digest = Sha256::digest(text.as_bytes());
+    sha256_hex(text.as_bytes())
+}
+
+/// The SHA-256 of `bytes` as lowercase hex.
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
     let mut hex = String::with_capacity(64);
     for byte in digest {
         // Writing to a String cannot fail.
@@ -2886,5 +2902,33 @@ mod tests {
         assert_eq!(pa[1], pb[1]);
         assert_ne!(pa[2], pb[2]);
         assert_ne!(ka, kb);
+    }
+
+    #[test]
+    fn a_part_s_version_follows_its_geometry_inputs_only() {
+        let state = plate_state();
+        let a = part_request(&state, "plate", &ok()).unwrap().unwrap();
+        let first = version(&a);
+        assert_eq!(first.len(), 64);
+        assert!(
+            first
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
+        assert_eq!(version(&a), first);
+        // A value the geometry is built from gives another version...
+        let thicker = values(&[("w", "40 mm"), ("t", "4 mm")]);
+        let b = part_request(&state, "plate", &thicker).unwrap().unwrap();
+        assert_ne!(version(&b), first);
+        // ...an alias does not, since no rebuild reads it (AD-14).
+        let graph = json!({
+            "schema_version": 1, "part": "plate", "bodies": ["main"],
+            "aliases": { "lid": "plate.end" },
+            "features": with(plate(), on_face("plate.end")),
+        });
+        let aliased = part_request(&state_with(graph, &["i-1", "i-2"]), "plate", &ok())
+            .unwrap()
+            .unwrap();
+        assert_eq!(version(&aliased), first);
     }
 }

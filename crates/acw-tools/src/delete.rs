@@ -25,7 +25,8 @@
 //! refers to a part's faces (architecture rule 9), so nothing else stops
 //! it. The records of its features stay, as a deleted feature's do; the
 //! reason for the deletion, when given, is a record of its own,
-//! `delete.<part>.<n>`.
+//! `delete.<part>.<n>`. The part's own manufacturing target leaves
+//! `targets.lock` when nothing else is made for it (F-800).
 
 use acw_core::{ChangeSet, Intent, ProjectState};
 use serde_json::Value;
@@ -36,6 +37,7 @@ use crate::envelope::{FeatureAt, Outcome, Warning};
 use crate::error::ToolError;
 use crate::geometry::feature_of;
 use crate::policy::Context;
+use crate::target::without_unused;
 use crate::tools::delete_feature::DeleteFeatureInput;
 use crate::tools::delete_part::{DeletePartInput, DeletedPartMeasure};
 
@@ -162,6 +164,13 @@ pub fn delete_part(
         })
         .unwrap_or_default();
     let mut change = ChangeSet::default().remove_part(part);
+    // F-800: a target of its own goes with it, unless another part is made
+    // for it too.
+    let mut after = model.clone();
+    after
+        .apply(&change)
+        .map_err(|e| ToolError::invalid("part", e.to_string()))?;
+    change = without_unused(change, model, &after);
     if let Some(intent) = &input.intent {
         change = change.add_intent(
             &delete_record(model, part),

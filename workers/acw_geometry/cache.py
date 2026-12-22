@@ -16,7 +16,7 @@ MESH = "mesh"
 EXPORT = "export"
 CACHE = ".cache"
 # The formats `export` writes, by their file extension.
-EXPORT_FORMATS = ("3mf", "stl")
+EXPORT_FORMATS = ("step", "3mf", "stl")
 # The file every project folder holds (spec section 5).
 PROJECT_FILE = "project.toml"
 

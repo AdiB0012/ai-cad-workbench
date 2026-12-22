@@ -1,12 +1,14 @@
-"""`export`: a part's bodies as one 3MF or STL in a cache folder (F-702):
-the file under its handle, the same bytes every time (NF-09), one closed
-object per body (AC-04), and the folders the worker may write to."""
+"""`export`: a part's bodies as one STEP, 3MF or STL in a cache folder
+(F-702): the file under its handle, the same bytes every time (NF-09), one
+closed object per body (AC-04), a STEP file that reads back at its size, and
+the folders the worker may write to."""
 
 from __future__ import annotations
 
 import hashlib
 import io
 import math
+import re
 import struct
 import sys
 import xml.etree.ElementTree as ET
@@ -21,7 +23,7 @@ import pytest
 from acw_geometry import cache, server
 from acw_geometry.cache import export_folder
 from acw_geometry.errors import RebuildError
-from acw_geometry.export import ANGULAR_DEG, export_part, triangles
+from acw_geometry.export import ANGULAR_DEG, STEP_TIME_STAMP, export_part, triangles
 from acw_geometry.rebuild import replay
 
 from test_rebuild import extrude, part, plate, rect, sketch
@@ -104,7 +106,39 @@ def test_an_stl_holds_every_body_in_one_binary_file(tmp_path: Path) -> None:
     assert len(data) == 84 + 50 * count
 
 
-@pytest.mark.parametrize("file_format", ["3mf", "stl"])
+def test_a_step_file_reads_back_with_each_body_at_its_size(tmp_path: Path) -> None:
+    from build123d import import_step  # noqa: PLC0415 - after the kernel
+
+    folder = project(tmp_path)
+    result = export_part({**two_bodies(), "format": "step", "out_dir": str(folder)})
+    path = folder / result["file"]
+    data = path.read_bytes()
+    assert result["file"] == hashlib.sha256(data).hexdigest() + ".step"
+    assert result["bytes"] == len(data)
+    # The exact solids, not a mesh: no triangles to count.
+    assert "triangles" not in result
+    assert all(set(body) == {"volume_mm3"} for body in result["bodies"].values())
+    text = data.decode("ascii")
+    assert text.startswith("ISO-10303-21;")
+    assert f"'{STEP_TIME_STAMP}'" in text.split("ENDSEC;")[0]
+    assert "SI_UNIT(.MILLI.,.METRE.)" in text
+    # Each body's place in the product is numbered from 1 in each file,
+    # whatever this worker wrote before.
+    assert re.findall(r"NEXT_ASSEMBLY_USAGE_OCCURRENCE\('(\d+)'", text) == ["1", "2"]
+    # Another reader of the file finds the part, its bodies by name, and
+    # their sizes as built (ACW-52, "Done when").
+    back = import_step(str(path))
+    assert back.label == "test"
+    found = {child.label: child for child in back.children}
+    assert set(found) == {"main", "cube"}
+    for name, child in found.items():
+        assert child.volume == pytest.approx(result["bodies"][name]["volume_mm3"], rel=1e-9)
+    box = back.bounding_box()
+    assert (box.min.X, box.min.Y, box.min.Z) == pytest.approx((-20.0, -10.0, 0.0), abs=1e-6)
+    assert (box.max.X, box.max.Y, box.max.Z) == pytest.approx((40.0, 10.0, 10.0), abs=1e-6)
+
+
+@pytest.mark.parametrize("file_format", ["step", "3mf", "stl"])
 def test_the_same_part_gives_the_same_bytes(tmp_path: Path, file_format: str) -> None:
     folder = project(tmp_path)
     first = export_part({**two_bodies(), "format": file_format, "out_dir": str(folder)})
@@ -182,7 +216,9 @@ def test_the_server_exports_and_refuses_what_it_cannot_write(tmp_path: Path) -> 
     good = {**part(*plate()), "format": "3mf", "out_dir": str(folder)}
     result = server.export(3, good, ready_kernel())["result"]
     assert (folder / result["file"]).is_file()
-    for params in [None, {**good, "part": 1}, {**good, "format": "step"},
+    stepped = server.export(8, {**good, "format": "step"}, ready_kernel())["result"]
+    assert (folder / stepped["file"]).read_bytes().startswith(b"ISO-10303-21;")
+    for params in [None, {**good, "part": 1}, {**good, "format": "obj"},
                    {**good, "out_dir": str(tmp_path / "plate")}, {**good, "out_dir": None}]:
         reply = server.export(4, params, ready_kernel())
         assert reply["error"]["code"] == server.INVALID_PARAMS, params
@@ -192,7 +228,20 @@ def test_the_server_exports_and_refuses_what_it_cannot_write(tmp_path: Path) -> 
     assert stopped["data"]["code"] == "INVALID_INPUT"
     failed = kernel("failed", "ImportError: no OCP")
     failed._ready.set()
-    assert server.export(6, good, failed)["error"]["data"]["code"] == "KERNEL_FAILED"
+    # The worker's own failure, not a finding about the file.
+    assert server.export(6, good, failed)["error"]["data"]["code"] == "WORKER_CRASHED"
+
+
+def test_a_fault_of_the_worker_is_no_finding_about_the_part(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(_params: object) -> None:
+        raise TypeError("a bug")
+
+    monkeypatch.setattr("acw_geometry.export.export_part", broken)
+    params = {**part(*plate()), "format": "stl", "out_dir": str(project(tmp_path))}
+    data = server.export(9, params, ready_kernel())["error"]["data"]
+    assert data["code"] == "WORKER_CRASHED"
+    assert data["feature"] is None
 
 
 def test_a_file_that_cannot_be_written_names_no_path(tmp_path: Path) -> None:

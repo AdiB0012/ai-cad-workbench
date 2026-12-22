@@ -118,6 +118,15 @@ impl Materials {
         materials
     }
 
+    /// Every material that can be read, with the user's values: what a
+    /// manufacturing target can take (F-800).
+    pub fn readable(&self) -> Vec<Material> {
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.material.clone().ok())
+            .collect()
+    }
+
     /// Takes in the library the app opened, or why it could not.
     pub fn set_library(&mut self, opened: Result<Library, Failure>) {
         match opened {

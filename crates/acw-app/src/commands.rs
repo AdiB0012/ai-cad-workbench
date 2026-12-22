@@ -1108,6 +1108,27 @@ pub async fn read_call<R: Runtime>(
     .map(|(result, _)| result)
 }
 
+/// An export tool on the committed model, such as `export` (F-702): it
+/// writes a file to the project's `exports/`. The answer names the file. It
+/// rebuilds the part, so it runs on a blocking thread, as [`edit_call`]
+/// does.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn export_call<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    tool: String,
+    input: Value,
+    label: String,
+) -> Result<EditResult, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change_with(&app, |wb, at| wb.export(&tool, &input, &label, at))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+    .map(|(result, _)| result)
+}
+
 /// Selects a face, an edge or a part (F-110): `target` names what the
 /// window clicked, and the core turns it into named references. With
 /// `add`, it joins the selection, or leaves it when it was there.
