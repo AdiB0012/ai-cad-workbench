@@ -151,6 +151,8 @@ fn two_nozzles_of_one_size_need_a_choice_when_none_ships() {
     profile.nozzles.push(Nozzle {
         diameter_mm: 0.6,
         material: NozzleMaterial::StainlessSteel,
+        min_layer_mm: 0.12,
+        max_layer_mm: 0.42,
         included: false,
         cite: vec!["p1-hotend".into()],
     });
