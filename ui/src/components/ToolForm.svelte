@@ -6,18 +6,20 @@
   // (F-902, AC-23). A refusal shows here and the form stays open.
   import { getContext, onMount, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { EditResult, FeatureView } from '../lib/core';
+  import type { EditResult } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { fieldName, optionName, toolName } from '../lib/menu/actions';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
-  import { choicesOf, inputOf, shownFields, startValues, type ShownField, type ToolForm } from '../lib/menu/forms';
+  import { choicesOf, inputOf, movedFrom, shownFields, startValues, type ShownField, type ToolForm } from '../lib/menu/forms';
+  import type { FieldKind } from '../lib/menu/schema';
   import { selectionLabel } from '../lib/selection-label';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
   import Modal from './Modal.svelte';
   import Notice from './Notice.svelte';
+  import Working from './Working.svelte';
 
   let { form }: { form: ToolForm } = $props();
 
@@ -28,10 +30,11 @@
 
   const name = $derived(toolName(form.tool.name));
   const part = $derived(core.parts.find((p) => p.id === form.target.part));
-  const features = $derived<FeatureView[]>(part?.features ?? []);
   // The dialog is made for one form: a new form is a new dialog.
   let values = $state(untrack(() => startValues(form, part, name)));
   const fields = $derived(shownFields(form, values));
+  const copied = $derived(choicesOf('features', form, part));
+  const moved = $derived(movedFrom(form, values, part));
   const input = $derived(inputOf(form, values, core.parameters.map((p) => p.name)));
   const own = $derived((form.tool.input.properties ?? {}) as Record<string, unknown>);
   let sending = $state(false);
@@ -62,15 +65,27 @@
     return Array.isArray(value) ? value : [];
   }
 
+  /** What the line under a field says, if it has one: the words a number field also takes, or that a name moves. */
+  function hintFor(field: string, kind: FieldKind): string | null {
+    if (kind.kind === 'quantity' && kind.words.length > 0) return t('form.words', { words: kind.words.join(', ') });
+    return field === 'alias' && moved !== null ? t('form.aliasMoves', { alias: text(field).trim(), face: moved }) : null;
+  }
+
   function set(field: string, value: string | boolean | string[]): void {
     values = { ...values, [field]: value };
     refused = null;
     failed = false;
   }
 
+  /** Leaves the dialog, unless another one has taken its place. */
   function close(): void {
-    view.closeDialog();
+    if (view.dialog === 'tool') view.closeDialog();
     menu.form = null;
+  }
+
+  /** The user's way out. A call under way can no longer be taken back, so the form waits for its answer. */
+  function cancel(): void {
+    if (!sending) close();
   }
 
   async function apply(): Promise<void> {
@@ -105,7 +120,7 @@
         enabled: () => input !== null && !sending,
         run: () => void apply(),
       }),
-      actions.register({ id: 'tool.cancel', label: () => 'form.cancel', palette: false, run: close }),
+      actions.register({ id: 'tool.cancel', label: () => 'form.cancel', palette: false, enabled: () => !sending, run: cancel }),
     ];
     return () => removes.forEach((remove) => remove());
   });
@@ -133,16 +148,18 @@
     <fieldset class="field features">
       <legend>{fieldName(field)}</legend>
       <div class="ticks">
-        {#each choicesOf('features', features) as id (id)}
+        {#each copied as id (id)}
           <label class="tick">
             <input
               type="checkbox"
               checked={list(field).includes(id)}
               onchange={(event) =>
-                set(field, choicesOf('features', features).filter((f) => (f === id ? event.currentTarget.checked : list(field).includes(f))))}
+                set(field, copied.filter((f) => (f === id ? event.currentTarget.checked : list(field).includes(f))))}
             />
             {id}
           </label>
+        {:else}
+          <p class="hint">{t('form.noFeatures')}</p>
         {/each}
       </div>
     </fieldset>
@@ -158,22 +175,24 @@
             autocomplete="off"
             placeholder={axis}
             aria-label={t('form.axis', { field: fieldName(field), axis })}
+            aria-describedby={`tool-${field}-hint`}
             value={list(field)[i] ?? ''}
             oninput={(event) => set(field, list(field).map((was, j) => (j === i ? event.currentTarget.value : was)))}
           />
         {/each}
         <span class="unit">mm</span>
       </div>
-      <p class="hint">{t('form.positionHint')}</p>
+      <p class="hint" id={`tool-${field}-hint`}>{t('form.positionHint')}</p>
     </div>
   {:else}
+    {@const hint = hintFor(field, kind)}
     <div class="field">
       {@render label(field, !required)}
       <div class="value">
         {#if kind.kind === 'choice' || kind.kind === 'sketch'}
           <select id={`tool-${field}`} value={text(field)} onchange={(event) => set(field, event.currentTarget.value)}>
             {#if text(field) === '' || !required}<option value="">{t(required ? 'form.choose' : 'form.default')}</option>{/if}
-            {#each kind.kind === 'choice' ? kind.options : choicesOf('sketch', features) as option (option)}
+            {#each kind.kind === 'choice' ? kind.options : choicesOf('sketch', form, part) as option (option)}
               <option value={option}>{kind.kind === 'choice' ? optionName(option) : option}</option>
             {/each}
           </select>
@@ -192,20 +211,19 @@
             spellcheck="false"
             autocomplete="off"
             title={kind.kind === 'quantity' ? t('form.quantityTitle') : undefined}
+            aria-describedby={hint ? `tool-${field}-hint` : undefined}
             value={text(field)}
             oninput={(event) => set(field, event.currentTarget.value)}
           />
           {#if unit(field)}<span class="unit">{unit(field)}</span>{/if}
         {/if}
       </div>
-      {#if kind.kind === 'quantity' && kind.words.length > 0}
-        <p class="hint">{t('form.words', { words: kind.words.join(', ') })}</p>
-      {/if}
+      {#if hint}<p class="hint" id={`tool-${field}-hint`}>{hint}</p>{/if}
     </div>
   {/if}
 {/snippet}
 
-<Modal labelledby="tool-title" onclose={close} class="tool">
+<Modal labelledby="tool-title" onclose={cancel} class="tool">
   <!-- Enter in a field sends the form, as its button does. -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="frame" bind:this={frame} {onkeydown}>
@@ -236,6 +254,7 @@
     {#if refused}<EditResultLine result={refused} />{/if}
     {#if failed && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
     <div class="choices">
+      <Working busy={sending} />
       <ActionButton id="tool.cancel" variant="text" tone="secondary" />
       <ActionButton id="tool.apply" variant="text" tone="primary" />
     </div>

@@ -22,13 +22,16 @@
   const rows = $derived(selection ? propertyRows(selection.feature.inputs) : []);
   /** Whether a row is shown as text only: lists, and anything else the panel cannot edit as one line. */
   const fixed = (row: PropertyRow) => !selection?.feature.settable || !isScalar(row.value);
-  /** The core's answer to the last edit, if it was made on this feature, or made the feature (F-120). */
+  /**
+   * The core's answer to the last edit, if it was made on this feature, or
+   * made the feature (F-120). A refused `add_` made none: its form says why,
+   * also when it asked for this feature's id.
+   */
   const last = $derived.by(() => {
     const answer = core.answer;
     const input = answer?.input as { part?: unknown; id?: unknown } | undefined;
-    return answer && selection && input?.part === selection.part && input.id === selection.feature.id
-      ? answer.result
-      : null;
+    if (!answer || !selection || input?.part !== selection.part || input.id !== selection.feature.id) return null;
+    return answer.result.ok || !answer.tool.startsWith('add_') ? answer.result : null;
   });
   let panel = $state<HTMLElement>();
 

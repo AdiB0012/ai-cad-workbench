@@ -124,9 +124,19 @@
   function onoutside(event: Event): void {
     if (menu.open && !box?.contains(event.target as Node | null)) menu.hide();
   }
+
+  // A press or a key while a menu waits for the core drops it.
+  function onnext(): void {
+    if (!menu.open) menu.hide();
+  }
+
+  function onpress(event: Event): void {
+    onoutside(event);
+    onnext();
+  }
 </script>
 
-<svelte:document onpointerdowncapture={onoutside} onfocusin={onoutside} />
+<svelte:document onpointerdowncapture={onpress} onkeydowncapture={onnext} onfocusin={onoutside} />
 <svelte:window onresize={() => menu.hide()} onblur={() => menu.hide()} />
 
 {#if menu.open}

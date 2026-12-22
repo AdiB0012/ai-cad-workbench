@@ -155,6 +155,7 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
 test('a refusal shows in the form, which keeps what was typed', async ({ page }) => {
   await open(page);
   await openGearbox(page);
+  await feature(page, 'motor_mount.corners').click();
   await menuAt(page, FRONT_EDGE);
   await entries(page).filter({ hasText: 'Fillet…' }).click();
   const form = page.getByRole('dialog', { name: 'Fillet' });
@@ -162,6 +163,8 @@ test('a refusal shows in the form, which keeps what was typed', async ({ page })
   await form.getByLabel('Name').fill('corners');
   await form.getByRole('button', { name: 'Add' }).click();
   await expect(form.getByRole('status')).toContainText('motor_mount has a feature corners already');
+  // It is the form's, not the properties' of the feature with that name.
+  await expect(panel(page).locator('.result, [role="status"]').filter({ hasText: 'already' })).toHaveCount(0);
   await form.getByLabel('Name').fill('nose');
   // The refusal was about the call before.
   await expect(form.getByRole('status')).toHaveCount(0);
@@ -183,6 +186,97 @@ test('a refusal shows in the form, which keeps what was typed', async ({ page })
   await form.getByRole('button', { name: 'Cancel' }).click();
   await expect(form).toHaveCount(0);
   await expect(feature(page, 'motor_mount.nose')).toHaveCount(0);
+});
+
+test('a form waits for its answer: Cancel and Escape take back no call under way', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  await page.evaluate(() => window.__acwMockCore?.slow('edit_call', 900));
+  await menuAt(page, FRONT_EDGE);
+  await entries(page).filter({ hasText: 'Fillet…' }).click();
+  const form = page.getByRole('dialog', { name: 'Fillet' });
+  await form.getByLabel('Radius').fill('1');
+  await page.keyboard.press('Enter');
+  await expect(form.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(form.getByRole('status')).toHaveText('Working on it…');
+  await expect(form).toHaveCount(0);
+  await expect(feature(page, 'motor_mount.fillet_1')).toHaveCount(1);
+
+  // So does the question before a deletion.
+  await panel(page).getByRole('button', { name: 'spur_gear', exact: true }).click({ button: 'right' });
+  await entries(page).filter({ hasText: 'Delete part…' }).click();
+  const question = page.getByRole('dialog', { name: 'Delete part spur_gear?' });
+  await question.getByRole('button', { name: 'Delete' }).click();
+  await expect(question.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(question.getByRole('status')).toHaveText('Working on it…');
+  await expect(question).toHaveCount(0);
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '1');
+});
+
+test('a form offers only what its tool can use', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  // A mirror copies what adds or cuts material, so no fillet.
+  await menuAt(page, TOP);
+  await entries(page).filter({ hasText: 'Mirror…' }).click();
+  const mirror = page.getByRole('dialog', { name: 'Mirror' });
+  await expect(mirror.getByRole('checkbox')).toHaveCount(2);
+  await expect(mirror.getByRole('group', { name: 'Features' })).toContainText(/base\s+bolt_holes/);
+  await page.keyboard.press('Escape');
+
+  // The selected edge lies on a body, so a revolve makes no new one.
+  await menuAt(page, FRONT_EDGE);
+  await entries(page).filter({ hasText: 'Revolve…' }).click();
+  const revolve = page.getByRole('dialog', { name: 'Revolve' });
+  await expect(revolve.getByLabel('Operation').getByRole('option')).toHaveText([
+    'Choose…',
+    'Add to the body',
+    'Cut from the body',
+    'Keep the overlap',
+  ]);
+  await page.keyboard.press('Escape');
+
+  // A name in use moves to the selected face, and the form says so first.
+  await menuAt(page, [30, -20, 2]);
+  await entries(page).filter({ hasText: 'Name the face…' }).click();
+  const naming = page.getByRole('dialog', { name: 'Name the face' });
+  const alias = naming.getByLabel('New name');
+  await alias.fill('front');
+  await expect(alias).toHaveAccessibleDescription('');
+  await alias.fill('top');
+  await expect(alias).toHaveAccessibleDescription(
+    'top names base.end now. The name moves to this face, with every feature that uses it.',
+  );
+  await page.keyboard.press('Escape');
+
+  // The lines under a field belong to it.
+  await menuAt(page, TOP);
+  await entries(page).filter({ hasText: 'Hole…' }).click();
+  const hole = page.getByRole('dialog', { name: 'Hole' });
+  await expect(hole.getByLabel('Depth')).toHaveAccessibleDescription('Also takes: through');
+  await expect(hole.getByLabel('Position X')).toHaveAccessibleDescription("From the part's origin, in the plane of the face");
+});
+
+test('a menu that waits for the core gives way to the next click or key', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  await page.evaluate(() => window.__acwMockCore?.slow('selection_set', 500));
+  const selection = page.getByRole('region', { name: 'Selection' });
+  const message = page.getByRole('textbox', { name: 'Message to the assistant' });
+  await menuAt(page, FRONT_EDGE);
+  await message.click();
+  await expect(selection).toBeVisible();
+  await expect(menu(page)).toHaveCount(0);
+  await expect(message).toBeFocused();
+  await panel(page).getByRole('button', { name: 'spur_gear', exact: true }).click({ button: 'right' });
+  await page.keyboard.press('Shift');
+  await expect(selection).toContainText('spur_gear');
+  await expect(menu(page)).toHaveCount(0);
+  // Left alone, it opens as soon as the core has answered.
+  await menuAt(page, FRONT_EDGE);
+  await expect(menu(page)).toBeVisible();
 });
 
 test('a feature opens its own menu, which edits, suppresses and deletes it', async ({ page }) => {

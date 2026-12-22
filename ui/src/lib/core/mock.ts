@@ -116,8 +116,7 @@ function proposeEdit(tool: string, input: unknown, model: Model): Proposed {
     case 'delete_part':
       return deletePart(args, model);
     case 'set_alias':
-      // The window shows no aliases, so naming a face changes nothing here.
-      return { model, result: { ok: true, measure: {}, warnings: [], affected: [String(args.part)], error: null } };
+      return setAlias(args, model);
     default:
       return ADDS.includes(tool) ? addFeature(tool, args, model) : setFeature(args, model);
   }
@@ -187,6 +186,20 @@ function addFeature(tool: string, args: Record<string, unknown>, model: Model): 
     intent: { text: String(intent), author: 'user', at: WRITTEN_AT },
   };
   return withFeatures(tool, part, [...part.features, added], model);
+}
+
+function setAlias(args: Record<string, unknown>, model: Model): Proposed {
+  const part = model.parts.find((p) => p.id === args.part);
+  const [alias, face] = [String(args.alias), String(args.face)];
+  if (!part) {
+    return refusal('set_alias', 'INVALID_INPUT', `no part ${String(args.part)}`, { field: 'part' });
+  }
+  const { [alias]: was, ...others } = part.aliases;
+  const named = { ...part, aliases: { ...others, [alias]: face } };
+  return {
+    model: { ...model, parts: model.parts.map((p) => (p === part ? named : p)) },
+    result: { ok: true, measure: { alias, face, ...(was ? { was } : {}) }, warnings: [], affected: [part.id], error: null },
+  };
 }
 
 function deleteFeature(args: Record<string, unknown>, model: Model): Proposed {
@@ -479,6 +492,7 @@ export function mockProjects(): Record<string, MockProject> {
     parts: [
       {
         id: 'motor_mount',
+        aliases: { top: 'base.end' },
         features: [
           feature('outline', 'sketch', {
             on: { plane: 'XY' },
@@ -512,6 +526,7 @@ export function mockProjects(): Record<string, MockProject> {
       },
       {
         id: 'spur_gear',
+        aliases: {},
         features: [
           feature('gear_outline', 'sketch', {
             on: { plane: 'XY' },

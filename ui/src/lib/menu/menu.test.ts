@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import MENU_TOOLS from '../core/mock-tools.json';
 import type { FeatureView, MenuTool, PartMesh, PartView, Selected } from '../core/types';
-import { formFor, formsFor, freeId, inputOf, shownFields, startValues, takesReferences, targetOf, type Target } from './forms';
+import { choicesOf, formFor, formsFor, freeId, inputOf, movedFrom, shownFields, startValues, takesReferences, targetOf, type Target } from './forms';
 import { fieldKind, holds, KEYWORDS, rulesOf, type Schema } from './schema';
 
 // The tools as the core lists them: `mock-tools.json` is written from the
@@ -42,7 +42,7 @@ const names = (...selection: Selected[]) => formsFor(TOOLS, targetOf(selection, 
 function features(...ids: [string, string][]): FeatureView[] {
   return ids.map(([id, kind]) => ({ id, kind, suppressed: false, inputs: {}, settable: true, intent: null }));
 }
-const PART: PartView = { id: 'plate', features: features(['outline', 'sketch'], ['base', 'extrude'], ['fillet_1', 'fillet']) };
+const PART: PartView = { id: 'plate', aliases: { top: 'base.end' }, features: features(['outline', 'sketch'], ['base', 'extrude'], ['fillet_1', 'fillet']) };
 
 describe('schema', () => {
   it('knows every keyword the tools use', () => {
@@ -236,6 +236,51 @@ describe('a tool form', () => {
         expect(holds(form.tool.input, input), `${form.tool.name}: ${JSON.stringify(input)}`).toBe(true);
       }
     }
+  });
+
+  it('offers no new body, as the selection lies on one', () => {
+    const form = formFor(tool('add_revolve'), target(edge('base.end', 'base.side[a]')))!;
+    const operation = form.asks.find((ask) => ask.name === 'operation')!;
+    expect(operation.kind).toEqual({ kind: 'choice', options: ['add', 'cut', 'intersect'] });
+  });
+
+  it('offers the features a mirror copies, and the sketches in use', () => {
+    const feature = (id: string, kind: string, more: Partial<FeatureView> = {}): FeatureView => ({
+      ...features([id, kind])[0]!,
+      ...more,
+    });
+    const part: PartView = {
+      id: 'plate',
+      aliases: {},
+      features: [
+        feature('outline', 'sketch'),
+        feature('old_outline', 'sketch', { suppressed: true }),
+        feature('base', 'extrude', { inputs: { operation: 'new' } }),
+        feature('trim', 'extrude', { inputs: { operation: 'intersect' } }),
+        feature('pin', 'extrude', { inputs: { operation: 'new', body: 'cutter' } }),
+        feature('slot', 'extrude', { suppressed: true }),
+        feature('screws', 'hole'),
+        feature('row', 'pattern'),
+        feature('corners', 'fillet'),
+        feature('hollow', 'shell'),
+      ],
+    };
+    const mirror = formFor(tool('add_mirror'), target(face('base.end')))!;
+    expect(choicesOf('features', mirror, part)).toEqual(['base', 'screws', 'row']);
+    const onCutter = formFor(tool('add_mirror'), target(face('pin.end')))!;
+    expect(choicesOf('features', onCutter, part)).toEqual(['pin']);
+    expect(choicesOf('sketch', mirror, part)).toEqual(['outline']);
+    expect(choicesOf('sketch', mirror, undefined)).toEqual([]);
+  });
+
+  it('says when a name in use would move to the selected face', () => {
+    const name = (selected: Selected, alias: string) =>
+      movedFrom(formFor(tool('set_alias'), target(selected))!, { alias }, PART);
+    expect(name(face('base.side[a]'), ' top ')).toBe('base.end');
+    expect(name(face('base.side[a]'), 'left')).toBeNull();
+    expect(name(face('base.side[a]'), 'constructor')).toBeNull();
+    // The face has the name already.
+    expect(name(face('base.end'), 'top')).toBeNull();
   });
 
   it('numbers a feature by its type', () => {

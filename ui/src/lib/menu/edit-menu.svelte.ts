@@ -35,13 +35,30 @@ export class EditMenu {
   measured = $state.raw<Line[]>([]);
   /** Counts what was asked, so only the newest answer shows. */
   private asked = 0;
+  /** Counts what a menu that waits for the core must not outlive. */
+  private waiting = 0;
 
   /** Opens the menu at a point of the window. */
   show(about: OpenMenu['about'], x: number, y: number): void {
     this.open = { about, x, y };
   }
 
+  /**
+   * Opens the menu once `ready` says that the core selected what was
+   * clicked. The core may answer late, after a rebuild: a press, a key or
+   * another menu in between drops this one, so it never comes up under a
+   * later action.
+   */
+  async showOnce(ready: Promise<boolean>, about: OpenMenu['about'], x: number, y: number): Promise<void> {
+    const ticket = (this.waiting += 1);
+    if ((await ready) && ticket === this.waiting) {
+      this.show(about, x, y);
+    }
+  }
+
+  /** Closes the menu, and drops one that waits for the core. */
   hide(): void {
+    this.waiting += 1;
     this.open = null;
   }
 

@@ -53,6 +53,8 @@ export interface IntentView {
 
 export interface PartView {
   id: string;
+  /** The part's short names for faces, such as `top`, and the face name each stands for. */
+  aliases: Record<string, string>;
   features: FeatureView[];
 }
 

@@ -124,6 +124,10 @@ export function formFor(tool: MenuTool, target: Target): ToolForm | null {
   const asks: AskedField[] = [];
   for (const name of others.filter((name) => name !== field)) {
     const kind = fieldKind(name, fields[name]!);
+    if (kind?.kind === 'choice' && name === 'operation' && 'body' in fields) {
+      // The selection lies on a body, so the feature makes no new one (Appendix B, 6, rule 4).
+      kind.options = kind.options.filter((word) => word !== 'new');
+    }
     if (kind) {
       asks.push({ name, kind });
     } else if (needed.includes(name)) {
@@ -151,9 +155,31 @@ export function formsFor(tools: MenuTool[], target: Target | null): ToolForm[] {
 /** What the user has typed, by field. A position is its X and Y, `features` the ticked ids. */
 export type Values = Record<string, string | boolean | string[]>;
 
-/** The part's sketches, or its other features, by id: what a field that names one offers. */
-export function choicesOf(kind: 'sketch' | 'features', features: FeatureView[]): string[] {
-  return features.filter((f) => (f.kind === 'sketch') === (kind === 'sketch')).map((f) => f.id);
+/** The feature types a mirror copies (Appendix B, 4.3). */
+const COPIED = ['extrude', 'revolve', 'loft', 'sweep', 'hole', 'pattern', 'mirror'];
+
+/**
+ * The features of `part` that a field naming one offers, by id: the
+ * sketches, or what a mirror on the form's body copies. A suppressed one
+ * makes nothing to use or copy (F-107).
+ */
+export function choicesOf(kind: 'sketch' | 'features', form: ToolForm, part: PartView | undefined): string[] {
+  const copied = (f: FeatureView) =>
+    COPIED.includes(f.kind) && f.inputs.operation !== 'intersect' && (f.inputs.body ?? MAIN_BODY) === form.target.body;
+  return (part?.features ?? [])
+    .filter((f) => !f.suppressed && (kind === 'sketch' ? f.kind === 'sketch' : copied(f)))
+    .map((f) => f.id);
+}
+
+/**
+ * The face the typed alias stands for now, when that is not the selected
+ * one: `set_alias` then moves the name, and with it every feature that uses
+ * it. `null` when the name is free.
+ */
+export function movedFrom(form: ToolForm, values: Values, part: PartView | undefined): string | null {
+  const alias = String(values.alias ?? '').trim();
+  const face = Object.entries(part?.aliases ?? {}).find(([name]) => name === alias)?.[1];
+  return face !== undefined && face !== form.value ? face : null;
 }
 
 /** The type of the feature `tool` adds, such as `fillet`. */

@@ -12,6 +12,7 @@
   import EditResultLine from './EditResultLine.svelte';
   import Modal from './Modal.svelte';
   import Notice from './Notice.svelte';
+  import Working from './Working.svelte';
 
   let { question }: { question: Question } = $props();
 
@@ -25,9 +26,15 @@
   /** The call did not reach the tool; `core.failure` says why. */
   let failed = $state(false);
 
+  /** Leaves the dialog, unless another one has taken its place. */
   function close(): void {
-    view.closeDialog();
+    if (view.dialog === 'confirm') view.closeDialog();
     menu.question = null;
+  }
+
+  /** The user's way out. A call under way can no longer be taken back, so the dialog waits for its answer. */
+  function cancel(): void {
+    if (!sending) close();
   }
 
   async function yes(): Promise<void> {
@@ -51,19 +58,20 @@
         enabled: () => !sending,
         run: () => void yes(),
       }),
-      actions.register({ id: 'confirm.no', label: () => 'form.cancel', palette: false, run: close }),
+      actions.register({ id: 'confirm.no', label: () => 'form.cancel', palette: false, enabled: () => !sending, run: cancel }),
     ];
     return () => removes.forEach((remove) => remove());
   });
 </script>
 
-<Modal labelledby="confirm-title" onclose={close} class="confirm">
+<Modal labelledby="confirm-title" onclose={cancel} class="confirm">
   <div class="frame">
     <h2 id="confirm-title">{question.title}</h2>
     <p>{question.text}</p>
     {#if refused}<EditResultLine result={refused} />{/if}
     {#if failed && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
     <div class="choices">
+      <Working busy={sending} />
       <ActionButton id="confirm.no" variant="text" tone="secondary" />
       <ActionButton id="confirm.yes" variant="text" tone="primary" />
     </div>

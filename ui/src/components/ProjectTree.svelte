@@ -87,9 +87,8 @@
   async function onpartmenu(event: MouseEvent, part: string): Promise<void> {
     event.preventDefault();
     const at = menuPoint(event);
-    if (isSelected(part) || (await core.selectTarget({ part: { part } }, false))) {
-      menu.show('selection', ...at);
-    }
+    const ready = isSelected(part) ? Promise.resolve(true) : core.selectTarget({ part: { part } }, false);
+    await menu.showOnce(ready, 'selection', ...at);
   }
 
   function onkeydown(event: KeyboardEvent, part: string, ids: string[], index: number): void {

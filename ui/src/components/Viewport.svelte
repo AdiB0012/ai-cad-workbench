@@ -99,8 +99,9 @@
   async function menuAt(event: PointerEvent): Promise<void> {
     const at = scene?.pickEdgeOrFace(event.offsetX, event.offsetY);
     const { clientX, clientY } = event;
-    if (at && (isSelected(at) || (await core.selectTarget(targetAt(at), false)))) {
-      menu.show('selection', clientX, clientY);
+    if (at) {
+      const ready = isSelected(at) ? Promise.resolve(true) : core.selectTarget(targetAt(at), false);
+      await menu.showOnce(ready, 'selection', clientX, clientY);
     }
   }
 
