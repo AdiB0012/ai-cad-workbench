@@ -1,0 +1,152 @@
+import { expect, test, type Page } from '@playwright/test';
+import { open } from './app';
+
+// The issues panel shows each part's print checks against its target with
+// green, yellow and red badges, and a finding's Show button selects its
+// faces and frames them in the viewport (F-504, F-802). The mocked core
+// checks a box as the core would: nothing hangs over.
+
+const panel = (page: Page) => page.getByRole('region', { name: 'Checks and history' });
+const part = (page: Page, id: string) => panel(page).getByRole('region', { name: id, exact: true });
+const canvas = (page: Page) => page.getByRole('main').locator('canvas');
+
+async function openGearbox(page: Page) {
+  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/gearbox'));
+  await page.getByRole('complementary', { name: 'Project', exact: true }).getByRole('button', { name: 'Open project…' }).click();
+  await expect(page.getByRole('banner')).toContainText('gearbox');
+}
+
+/** The background colour of a row's badge. */
+function badge(page: Page, id: string, check: string) {
+  return part(page, id)
+    .locator(`li[data-check="${check}"] .badge`)
+    .evaluate((el) => getComputedStyle(el).backgroundColor);
+}
+
+/** A CSS colour token of the page, as the browser computes it. */
+function token(page: Page, name: string) {
+  return page.evaluate((name) => {
+    const probe = document.createElement('span');
+    probe.style.background = `var(${name})`;
+    document.body.append(probe);
+    const colour = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return colour;
+  }, name);
+}
+
+test('each part shows its checks against its target with a green badge', async ({ page }) => {
+  const { errors, outside } = await open(page);
+  await expect(panel(page)).toContainText('No checks have run yet.');
+  await openGearbox(page);
+
+  for (const id of ['motor_mount', 'spur_gear']) {
+    await expect(part(page, id)).toContainText('Checked against Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate');
+    const row = part(page, id).locator('li[data-check="overhang"]');
+    await expect(row).toHaveAttribute('data-status', 'pass');
+    await expect(row).toContainText('Overhangs');
+    await expect(row).toContainText('Nothing hangs over more than 45° from vertical.');
+    await expect(row).toContainText('Pass');
+    // A passing check names no faces, so it has nothing to show.
+    await expect(row.getByRole('button')).toHaveCount(0);
+  }
+  expect(await badge(page, 'motor_mount', 'overhang')).toBe(await token(page, '--ok'));
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('a warning shows yellow, and Show selects its face and frames it (F-504)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
+  await page.evaluate(() =>
+    window.__acwMockCore?.checkAs('motor_mount', [
+      { check: 'overhang', status: 'warn', angle_deg: 90, limit_deg: 45, faces: ['base.side[front]'] },
+    ]),
+  );
+  const row = part(page, 'motor_mount').locator('li[data-check="overhang"]');
+  await expect(row).toHaveAttribute('data-status', 'warn');
+  await expect(row).toContainText('Overhang 90°');
+  await expect(row).toContainText('base.side[front] hangs over more than 45° from vertical and may need support.');
+  await expect(row).toContainText('Warning');
+  expect(await badge(page, 'motor_mount', 'overhang')).toBe(await token(page, '--warn'));
+
+  // The motor mount's front face runs along y = -20 mm, from x 0 to 60.
+  const centre: [number, number, number] = [30, -20, 2];
+  const before = await page.evaluate((at) => window.__acwScene?.screenPoint(at), centre);
+  await row.getByRole('button', { name: 'Show' }).click();
+  const selection = page.getByRole('region', { name: 'Selection' });
+  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.side[front]']);
+  const sent = await page.evaluate(
+    () => window.__acwMockCore?.calls.filter((c) => c.command === 'selection_set').map((c) => c.args) ?? [],
+  );
+  expect(sent).toEqual([{ target: { face: { handle: expect.stringMatching(/^[0-9a-f]{64}$/), face: 2 } }, add: false }]);
+  // The view turned to the face: its middle is now in the middle of the canvas.
+  const box = (await canvas(page).boundingBox())!;
+  const after = (await page.evaluate((at) => window.__acwScene?.screenPoint(at), centre))!;
+  expect(after).not.toEqual(before);
+  expect(Math.abs(after[0] - box.width / 2)).toBeLessThan(2);
+  expect(Math.abs(after[1] - box.height / 2)).toBeLessThan(2);
+
+  // The palette lists the Show button too (NF-20).
+  await page.evaluate(() => window.__acwMockCore?.invoke('selection_clear'));
+  await expect(selection).toHaveCount(0);
+  await page.keyboard.press('Control+K');
+  await page
+    .getByRole('dialog', { name: 'Command palette' })
+    .getByRole('combobox')
+    .fill('Show the faces of motor_mount that the Overhangs check names');
+  await page.keyboard.press('Enter');
+  await expect(selection.getByRole('listitem')).toHaveText(['motor_mount: base.side[front]']);
+  expect(errors).toEqual([]);
+});
+
+test('a failure shows red', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  await page.evaluate(() =>
+    window.__acwMockCore?.checkAs('spur_gear', [
+      { check: 'overhang', status: 'pass', angle_deg: 30, limit_deg: 45, faces: [] },
+      { check: 'build_volume', status: 'fail', excess_mm: [12, 0, 5] },
+    ]),
+  );
+  const fail = part(page, 'spur_gear').locator('li[data-check="build_volume"]');
+  await expect(fail).toHaveAttribute('data-status', 'fail');
+  await expect(fail).toContainText('Too big for the printer');
+  await expect(fail).toContainText('Too big by 12.00 mm along X and 5.00 mm along Z.');
+  await expect(fail).toContainText('Fail');
+  expect(await badge(page, 'spur_gear', 'build_volume')).toBe(await token(page, '--bad'));
+  await expect(part(page, 'spur_gear').locator('li[data-check="overhang"]')).toContainText(
+    'The steepest overhang is 30° from vertical; up to 45° prints without support.',
+  );
+});
+
+
+test('a part that grows past the printer turns red at once, with the excess per axis (F-802, AC-14)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  const row = part(page, 'motor_mount').locator('li[data-check="build_volume"]');
+  await expect(row).toHaveAttribute('data-status', 'pass');
+  await expect(row).toContainText('Fits the printer');
+  await expect(row).toContainText('The part measures 60 × 40 × 4 mm and fits the printer’s 256 × 256 × 250 mm.');
+  expect(await badge(page, 'motor_mount', 'build_volume')).toBe(await token(page, '--ok'));
+
+  // The plate grows to 260 mm, past the P1S's 250 mm of height.
+  const project = page.getByRole('complementary', { name: 'Project', exact: true });
+  const expression = project.getByRole('group', { name: 'base_t' }).getByRole('textbox', { name: 'Expression of base_t' });
+  await expression.fill('260 mm');
+  await expression.press('Enter');
+  await expect(row).toHaveAttribute('data-status', 'fail');
+  await expect(row).toContainText('Too big for the printer');
+  await expect(row).toContainText('Too big by 10.00 mm along Z. The part measures 60 × 40 × 260 mm; the printer takes 256 × 256 × 250 mm.');
+  await expect(row).toContainText('Fail');
+  expect(await badge(page, 'motor_mount', 'build_volume')).toBe(await token(page, '--bad'));
+  // The change stands: a finding never blocks it (AD-17).
+  await expect(expression).toHaveValue('260 mm');
+  // The other part still fits.
+  await expect(part(page, 'spur_gear').locator('li[data-check="build_volume"]')).toHaveAttribute('data-status', 'pass');
+
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(row).toHaveAttribute('data-status', 'pass');
+  expect(errors).toEqual([]);
+});

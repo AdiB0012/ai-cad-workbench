@@ -25,6 +25,7 @@ pub mod delete_feature;
 pub mod delete_part;
 pub mod edit_sketch;
 pub mod export;
+pub mod export_slicer_3mf;
 pub mod find_faces;
 mod get_model_summary;
 pub mod mass_properties;
@@ -142,4 +143,5 @@ catalogue! {
     AddStandardPart => add_standard_part::AddStandardPart,
     // Export
     Export => export::Export,
+    ExportSlicer3mf => export_slicer_3mf::ExportSlicer3mf,
 }

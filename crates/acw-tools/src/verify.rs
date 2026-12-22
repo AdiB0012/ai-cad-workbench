@@ -479,8 +479,7 @@ fn clearance(
 /// 5.1). Whether each was built is for the caller to see in the part's
 /// names. Points that come from elsewhere, such as an interface, are known
 /// only by the names the rebuild carries. `None` for a feature that makes
-/// no holes. Holes come from extrudes too, because this version's
-/// `add_hole` waits for the fit table (F-503).
+/// no holes. A plain hole may also be an extrude that cuts circles.
 fn holes_of(
     state: &ProjectState,
     part: &str,

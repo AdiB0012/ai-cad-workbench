@@ -114,6 +114,20 @@ mod tests {
     }
 
     #[test]
+    fn every_builtin_printer_has_print_defaults_for_each_nozzle() {
+        for printer in builtin().unwrap() {
+            for nozzle in &printer.nozzles {
+                assert!(
+                    printer.print_defaults(nozzle.diameter_mm).is_some(),
+                    "{} lacks print defaults for its {} mm nozzle",
+                    printer.id,
+                    nozzle.diameter_mm
+                );
+            }
+        }
+    }
+
+    #[test]
     fn ids_match_the_profiles_in_order() {
         let ids: Vec<String> = builtin().unwrap().into_iter().map(|p| p.id).collect();
         assert_eq!(ids, builtin_ids().collect::<Vec<_>>());

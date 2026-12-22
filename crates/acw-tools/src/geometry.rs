@@ -43,8 +43,13 @@ use crate::envelope::{FeatureAt, Outcome as Envelope, Warning};
 use crate::error::{ErrorCode, ToolError};
 use crate::tools::check_printability::Orientation;
 use crate::tools::export::{ExportInput, Exported, Format, VERSION_DIGITS};
+use crate::tools::export_slicer_3mf::{self, ExportSlicer3mfInput, ExportedForSlicer};
 use crate::tools::find_faces::{FindFacesInput, FoundFace, FoundFaces, Normal};
 use crate::tools::measure::MeasureInput;
+
+mod checks;
+
+pub use checks::PartChecked;
 
 /// Rebuilds a part from its `rebuild_part` request (architecture, "Worker
 /// API"). The app's geometry worker in a session; a stand-in in tests.
@@ -77,6 +82,33 @@ pub trait Geometry {
         Err(ToolError::new(
             ErrorCode::WorkerCrashed,
             "this session has no geometry worker, so nothing can be exported",
+        ))
+    }
+
+    /// The worker's `export` of a 3MF for a slicer (`export_slicer_3mf@1`,
+    /// F-509): as [`Geometry::export`], with `layout` as the request's
+    /// `print` field, in a file named `<part>-<version>-print.3mf`. A
+    /// geometry that cannot export refuses.
+    fn export_for_slicer(
+        &mut self,
+        _request: &Value,
+        _layout: &Value,
+        _version: &str,
+    ) -> Result<Exported, ToolError> {
+        Err(ToolError::new(
+            ErrorCode::WorkerCrashed,
+            "this session has no geometry worker, so nothing can be exported",
+        ))
+    }
+
+    /// The worker's `check`: the print checks of the part `request`
+    /// carries, as [`Geometry::rebuild_part`] takes it, with its `checks`
+    /// added: each check by name with its finished limits (F-504, AD-04).
+    /// A geometry that cannot check refuses.
+    fn check(&mut self, _request: &Value) -> Result<Value, ToolError> {
+        Err(ToolError::new(
+            ErrorCode::WorkerCrashed,
+            "this session has no geometry worker, so nothing can be checked",
         ))
     }
 }
@@ -118,6 +150,8 @@ pub struct Gate {
     order: VecDeque<String>,
     /// How many results `kept` holds at most.
     room: usize,
+    /// The worker checks' results, by part version, check and limits.
+    checks: acw_checks::Kept<checks::Failed>,
 }
 
 /// What the part as it was before a change came to.
@@ -165,6 +199,7 @@ impl Gate {
             kept: BTreeMap::new(),
             order: VecDeque::new(),
             room: KEPT,
+            checks: acw_checks::Kept::default(),
         }
     }
 
@@ -409,6 +444,100 @@ impl Gate {
             .export(&request, input.format, &version)
             .map_err(|err| export_error(part, err))?;
         let mut outcome = Envelope::measured(&exported);
+        outcome.affected = vec![part.to_string()];
+        Ok(outcome)
+    }
+
+    /// `export_slicer_3mf@1` on the worker, on `input`'s part of `state`
+    /// (F-509). The part goes out as modeled, as for `export@1`, onto the
+    /// middle of the plate of the target it is made for. The core decides
+    /// the placement and every word of the file's metadata from the values
+    /// `targets.lock` pins (AD-04, AD-13); the worker writes the file.
+    pub fn export_slicer_part(
+        &mut self,
+        state: &ProjectState,
+        input: &ExportSlicer3mfInput,
+    ) -> Result<Envelope, ToolError> {
+        let part = input.part.as_str();
+        if input.orientation == Some(Orientation::Best) {
+            return Err(ToolError::invalid(
+                "orientation",
+                "this version does not score orientations (F-506); export the part as_modeled",
+            )
+            .in_part(part));
+        }
+        let request = match Self::request(state, part, &state.params().evaluate()) {
+            Request::Made(request) => request,
+            Request::Absent => {
+                return Err(ToolError::invalid(
+                    "part",
+                    format!("there is no part {part:?}"),
+                ));
+            }
+            Request::Refused(err) => return Err(export_error(part, err)),
+        };
+        let (name, target) = match crate::target::made_for(state, part) {
+            Some((name, Ok(target))) => (name, target),
+            Some((name, Err(err))) => {
+                return Err(ToolError::invalid(
+                    "part",
+                    format!(
+                        "the target {name} that {part} is made for cannot be used: {err}; \
+                         set it again with set_target"
+                    ),
+                )
+                .in_part(part));
+            }
+            None => {
+                return Err(ToolError::invalid(
+                    "part",
+                    format!(
+                        "{part} is made for no printer, so the file has no plate to go on; \
+                         set the project's target with set_target"
+                    ),
+                )
+                .in_part(part));
+            }
+        };
+        let full = version(&request);
+        let mut short = full.clone();
+        short.truncate(VERSION_DIGITS);
+        // F-802: the part's box, from the kept rebuild, picks its place on
+        // the plate clear of the exclusion zones, or says why it has none.
+        let size = self
+            .rebuild(&request)
+            .map_err(|err| export_error(part, err))?;
+        let size = part_size(&size)
+            .map(|(_, bbox)| [0, 1, 2].map(|i| bbox["size"][i].as_f64().unwrap_or(f64::NAN)));
+        let placed = export_slicer_3mf::placement(&target, size);
+        let settings = export_slicer_3mf::settings(&target);
+        let layout = export_slicer_3mf::layout(
+            part,
+            &full,
+            &name,
+            &target,
+            settings.as_ref(),
+            placed.plate_center_mm,
+        );
+        let exported = self
+            .geometry
+            .export_for_slicer(&request, &layout, &short)
+            .map_err(|err| export_error(part, err))?;
+        let mut outcome = Envelope::measured(&ExportedForSlicer {
+            file: exported.file,
+            version: exported.version,
+            bytes: exported.bytes,
+            triangles: exported.triangles,
+            volume_mm3: exported.volume_mm3,
+            target: name,
+            made_for: target.made_for(),
+            settings,
+        });
+        if let Some(problem) = placed.problem {
+            outcome
+                .warnings
+                .push(Warning::new("DOES_NOT_FIT").in_part(part).saying(problem));
+        }
         outcome.affected = vec![part.to_string()];
         Ok(outcome)
     }

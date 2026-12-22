@@ -7,6 +7,7 @@
   import ActionButton from './ActionButton.svelte';
   import HistoryList from './HistoryList.svelte';
   import Icon from './Icon.svelte';
+  import IssuesList from './IssuesList.svelte';
   import ResizeGrip from './ResizeGrip.svelte';
 
   let { state, tab }: { state: PanelState; tab: BottomTab } = $props();
@@ -34,7 +35,7 @@
     {#if state === 'open'}
       <div class="list" role="tabpanel" style:height={`${height}px`}>
         {#if tab === 'checks'}
-          <p class="empty">{t('checks.empty')}</p>
+          <IssuesList />
         {:else}
           <HistoryList />
         {/if}
@@ -81,11 +82,7 @@
   .list {
     box-sizing: border-box;
     border-top: 1px solid var(--input-border);
-    padding: 2px 16px 8px;
+    padding: 2px 8px 8px;
     overflow: auto;
-  }
-  .empty {
-    color: var(--muted);
-    margin: 10px 0;
   }
 </style>

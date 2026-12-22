@@ -9,16 +9,9 @@ use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::types::*;
 
-/// A printability check.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-#[schemars(inline)]
-pub enum PrintCheck {
-    Overhang,
-    MinWall,
-    SmallestFeature,
-    BuildVolume,
-}
+/// A printability check, its status and one result are `acw-checks`' own:
+/// the rebuild gate and the issues panel read the same type.
+pub use acw_checks::{Check as PrintCheck, CheckResult, Status as CheckStatus};
 
 /// Which way up the part is checked or exported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -65,38 +58,14 @@ impl Validate for CheckPrintabilityInput {
     }
 }
 
-/// How a check came out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-#[schemars(inline)]
-pub enum CheckStatus {
-    Pass,
-    Warn,
-    Fail,
-}
-
-/// One check's result.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct CheckResult {
-    pub check: String,
-    pub status: CheckStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub value_mm: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limit_mm: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub angle_deg: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub faces: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub excess_mm: Option<Vec<f64>>,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Printability {
     /// The target the part was checked against.
     pub target: String,
+    /// The version of the part that was checked: its geometry hash (AD-14).
+    pub version: String,
+    /// One result for each check that ran, in the order of the check list.
     pub results: Vec<CheckResult>,
 }
 
@@ -128,27 +97,29 @@ impl Tool for CheckPrintability {
             input: json!({
                 "part": "chassis",
                 "checks": [
-                    "min_wall",
+                    "overhang",
                     "build_volume"
                 ]
             }),
             measure: json!({
-                "target": "P1S/0.4/PETG",
+                "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg",
+                "version": "3f9a1c2e7b4d8f6a0c5e9b1d3a7f2c8e4b6d0a9f1e3c5b7d9f2a4c6e8b0d1f3a",
                 "results": [
                     {
-                        "check": "min_wall",
-                        "status": "pass",
-                        "value_mm": 1.6,
-                        "limit_mm": 0.8
+                        "check": "overhang",
+                        "status": "warn",
+                        "angle_deg": 90.0,
+                        "limit_deg": 45.0,
+                        "faces": [
+                            "bridge.start"
+                        ]
                     },
                     {
                         "check": "build_volume",
-                        "status": "pass",
-                        "excess_mm": [
-                            0.0,
-                            0.0,
-                            0.0
-                        ]
+                        "status": "fail",
+                        "excess_mm": [54.0, 0.0, 0.0],
+                        "size_mm": [310.0, 120.0, 45.0],
+                        "usable_mm": [256.0, 256.0, 250.0]
                     }
                 ]
             }),

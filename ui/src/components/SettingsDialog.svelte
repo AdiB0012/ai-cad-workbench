@@ -14,6 +14,8 @@
   // set each value by hand. F-305: each card shows what its replies cost,
   // with the monthly budget and the model's price (CostsSection). F-502:
   // the materials section edits and adds materials (MaterialsSettings).
+  // F-500: the printers section lists the printers and imports them from a
+  // slicer (PrintersSection), above their fit tables (CalibrationSection).
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { Failure, Limits, ModelProvider } from '../lib/core';
@@ -29,6 +31,7 @@
   import MaterialsSettings from './MaterialsSettings.svelte';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
+  import PrintersSection from './PrintersSection.svelte';
 
   const view = getContext<View>('view');
   const core = getContext<CoreState>('core');
@@ -507,6 +510,7 @@
           {/if}
           <p class="note">{t('privacy.outside')}</p>
         {:else if section === 'printers'}
+          <PrintersSection />
           <CalibrationSection />
         {:else}
           <p class="empty">{t(`settings.${section}.empty`)}</p>

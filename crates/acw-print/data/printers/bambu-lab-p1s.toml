@@ -111,6 +111,52 @@ name = "Bambu Cool Plate SuperTack"
 included = false
 cite = ["supertack"]
 
+# Bambu Studio's default print settings for each nozzle diameter: the
+# process preset it picks for the P1S with that nozzle. Each preset
+# inherits its values from the files cited, and changes none of these.
+# Nozzles of one diameter share them, whatever they are made of. The mass
+# estimate reads the walls and the infill from them (F-600).
+
+[[print_defaults]]
+nozzle_mm = 0.4
+layer_height_mm = 0.2
+line_width_mm = 0.42
+wall_loops = 2
+top_shell_layers = 5
+bottom_shell_layers = 3
+sparse_infill_pct = 15.0
+cite = ["bambu-studio-machine-0-4", "bambu-studio-process-0-20", "bambu-studio-process-common"]
+
+[[print_defaults]]
+nozzle_mm = 0.2
+layer_height_mm = 0.1
+line_width_mm = 0.22
+wall_loops = 4
+top_shell_layers = 7
+bottom_shell_layers = 5
+sparse_infill_pct = 15.0
+cite = ["bambu-studio-machine-0-2", "bambu-studio-process-0-2-nozzle", "bambu-studio-process-common"]
+
+[[print_defaults]]
+nozzle_mm = 0.6
+layer_height_mm = 0.3
+line_width_mm = 0.62
+wall_loops = 2
+top_shell_layers = 3
+bottom_shell_layers = 3
+sparse_infill_pct = 15.0
+cite = ["bambu-studio-machine-0-6", "bambu-studio-process-0-6-nozzle", "bambu-studio-process-common"]
+
+[[print_defaults]]
+nozzle_mm = 0.8
+layer_height_mm = 0.4
+line_width_mm = 0.82
+wall_loops = 2
+top_shell_layers = 3
+bottom_shell_layers = 3
+sparse_infill_pct = 15.0
+cite = ["bambu-studio-machine-0-8", "bambu-studio-process-0-8-nozzle", "bambu-studio-process-common"]
+
 [sources.p1s-specs]
 title = "Unboxing P1S, section P1S Specifications (Bambu Lab Wiki)"
 url = "https://wiki.bambulab.com/en/p1/manual/unboxing-p1s"
@@ -139,4 +185,49 @@ checked = "2026-12-19"
 [sources.bambu-studio]
 title = "Bambu Studio printer presets, min_layer_height and max_layer_height: Bambu Lab P1S 0.2, 0.6 and 0.8 nozzle.json, and fdm_machine_common.json for 0.4 mm (GitHub)"
 url = "https://github.com/bambulab/BambuStudio/tree/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/machine"
+checked = "2026-12-22"
+
+[sources.bambu-studio-machine-0-2]
+title = "Bambu Studio, machine preset Bambu Lab P1S 0.2 nozzle: default_print_profile \"0.10mm Standard @BBL X1C 0.2 nozzle\", which inherits fdm_process_single_0.10_nozzle_0.2"
+url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/machine/Bambu%20Lab%20P1S%200.2%20nozzle.json"
+checked = "2026-12-22"
+
+[sources.bambu-studio-machine-0-4]
+title = "Bambu Studio, machine preset Bambu Lab P1S 0.4 nozzle: default_print_profile \"0.20mm Standard @BBL X1C\", which inherits fdm_process_single_0.20"
+url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/machine/Bambu%20Lab%20P1S%200.4%20nozzle.json"
+checked = "2026-12-22"
+
+[sources.bambu-studio-machine-0-6]
+title = "Bambu Studio, machine preset Bambu Lab P1S 0.6 nozzle: default_print_profile \"0.30mm Standard @BBL X1C 0.6 nozzle\", which inherits fdm_process_single_0.30_nozzle_0.6"
+url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/machine/Bambu%20Lab%20P1S%200.6%20nozzle.json"
+checked = "2026-12-22"
+
+[sources.bambu-studio-machine-0-8]
+title = "Bambu Studio, machine preset Bambu Lab P1S 0.8 nozzle: default_print_profile \"0.40mm Standard @BBL X1C 0.8 nozzle\", which inherits fdm_process_single_0.40_nozzle_0.8"
+url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/machine/Bambu%20Lab%20P1S%200.8%20nozzle.json"
+checked = "2026-12-22"
+
+[sources.bambu-studio-process-common]
+title = "Bambu Studio, process defaults (fdm_process_common.json): layer_height 0.2, line_width 0.42, wall_loops 2, top_shell_layers 3, bottom_shell_layers 3, sparse_infill_density 15%"
+url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_common.json"
+checked = "2026-12-22"
+
+[sources.bambu-studio-process-0-20]
+title = "Bambu Studio, process preset fdm_process_single_0.20: top_shell_layers 5"
+url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_single_0.20.json"
+checked = "2026-12-22"
+
+[sources.bambu-studio-process-0-2-nozzle]
+title = "Bambu Studio, process preset fdm_process_single_0.10_nozzle_0.2: layer_height 0.1, line_width 0.22, wall_loops 4, top_shell_layers 7, bottom_shell_layers 5"
+url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_single_0.10_nozzle_0.2.json"
+checked = "2026-12-22"
+
+[sources.bambu-studio-process-0-6-nozzle]
+title = "Bambu Studio, process preset fdm_process_single_0.30_nozzle_0.6: layer_height 0.3, line_width 0.62"
+url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_single_0.30_nozzle_0.6.json"
+checked = "2026-12-22"
+
+[sources.bambu-studio-process-0-8-nozzle]
+title = "Bambu Studio, process preset fdm_process_single_0.40_nozzle_0.8: layer_height 0.4, line_width 0.82"
+url = "https://github.com/bambulab/BambuStudio/blob/e80c5de18619d4a242c687fe2684c53fe4501ed9/resources/profiles/BBL/process/fdm_process_single_0.40_nozzle_0.8.json"
 checked = "2026-12-22"
