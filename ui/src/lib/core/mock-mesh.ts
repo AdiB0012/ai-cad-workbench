@@ -168,14 +168,18 @@ export function partMeshes(
     const max: Vec3 = [x + w, h / 2, depth];
     x += w + GAP_MM;
     boxes.set(part.id, { feature: extrude.id, min, max });
-    const box = (body: string, low: Vec3, high: Vec3, faces: string[][], standard_part: boolean): BodyMesh => {
-      const handle = mockHandle(JSON.stringify([part.id, low, high]));
+    const box = (body: string, low: Vec3, high: Vec3, faces: string[][], standard_part: boolean, shape?: unknown): BodyMesh => {
+      const handle = mockHandle(JSON.stringify([part.id, low, high, shape]));
       if (!files.has(handle)) {
         files.set(handle, boxMesh(low, high));
       }
       return { body, standard_part, handle, triangles: 12, faces, edges: boxEdges() };
     };
-    const bodies = [box('main', min, max, boxFaceNames(extrude.id), false)];
+    // The box shows no rounding, but the shape is another one, as in the core.
+    const rounding = part.features
+      .filter((f) => f.kind === 'fillet' && !f.suppressed)
+      .map((f) => resolve(f.inputs.radius_mm, parameters));
+    const bodies = [box('main', min, max, boxFaceNames(extrude.id), false, rounding)];
     for (const placed of part.features.filter((f) => f.kind === 'standard_part' && !f.suppressed)) {
       const at = firstPoint(placed.inputs.at);
       if (at) {

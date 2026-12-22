@@ -93,7 +93,12 @@
         label: () => 'chat.approve',
         title: () => 'chat.approveTitle',
         enabled: () =>
-          approvable && !busy && chat.turn === null && chat.model !== null && (!editing || (draft !== null && keepsRules(draft))),
+          approvable &&
+          !busy &&
+          chat.turn === null &&
+          chat.model !== null &&
+          !core.fixPreviewed &&
+          (!editing || (draft !== null && keepsRules(draft))),
         run: () => void approve(),
       }),
       actions.register({

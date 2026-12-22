@@ -250,6 +250,19 @@ pub struct CallView {
     pub code: Option<String>,
     /// Why the call failed or did not run.
     pub detail: Option<String>,
+    /// Where the call failed, when the error says (F-214).
+    pub place: Option<PlaceView>,
+    /// The fixes the model was offered with the error (F-214): each as
+    /// data, which the window words in the user's language (NF-19).
+    pub fixes: Vec<Value>,
+}
+
+/// Where a call failed: the part, and the feature or reference in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlaceView {
+    pub part: Option<String>,
+    pub feature: Option<String>,
+    pub reference: Option<String>,
 }
 
 /// An attached image: the window shows its name, not its pixels.
@@ -440,6 +453,25 @@ fn call(called: &Called) -> CallView {
         ),
         Ran::NotRun(why) => ("not_run", None, Some(why.clone())),
     };
+    let error = match &called.ran {
+        Ran::Answered(envelope) if !called.ok() => &envelope["error"],
+        _ => &Value::Null,
+    };
+    let named = |key: &str| error[key].as_str().map(str::to_string);
+    let place = PlaceView {
+        part: named("part"),
+        feature: named("feature"),
+        reference: named("reference"),
+    };
+    let fixes = error["fixes"].as_array().into_iter().flatten().map(|fix| {
+        let mut fix = fix.clone();
+        // The calls are the model's to make; the window names the fix.
+        if let Some(fields) = fix.as_object_mut() {
+            fields.remove("calls");
+            fields.remove("label");
+        }
+        fix
+    });
     CallView {
         id: called.call.id.clone(),
         tool: called.call.name.clone(),
@@ -447,6 +479,8 @@ fn call(called: &Called) -> CallView {
         state,
         code,
         detail,
+        place: (place.part.is_some() || place.feature.is_some()).then_some(place),
+        fixes: fixes.collect(),
     }
 }
 
@@ -456,5 +490,59 @@ fn image(attached: &Attached) -> ImageView {
         name: attached.name.clone(),
         media_type: attached.image.media_type.mime(),
         bytes: attached.image.bytes.len(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use acw_gateway::ToolCall;
+    use serde_json::json;
+
+    use super::*;
+
+    fn called(envelope: Value) -> CallView {
+        call(&Called {
+            call: ToolCall {
+                id: "a".into(),
+                name: "set_feature".into(),
+                input: json!({}),
+            },
+            ran: Ran::Answered(envelope),
+            check: None,
+        })
+    }
+
+    #[test]
+    fn a_failed_call_shows_its_place_and_the_fixes_as_data() {
+        let sizes = json!([{ "part": "box", "feature": "rounds", "field": "radius",
+                             "was_mm": 20.0, "value_mm": 11.5 }]);
+        let view = called(json!({ "ok": false, "error": {
+            "code": "KERNEL_FAILED", "message": "too large", "part": "box", "feature": "rounds",
+            "fixes": [{
+                "label": "Set rounds's radius to 11.5 mm instead of 20 mm",
+                "kind": "smaller", "sizes": sizes, "change": "corrected",
+                "calls": [{ "tool": "set_feature", "input": {} }],
+            }],
+        }}));
+        let place = view.place.unwrap();
+        assert_eq!(place.part.as_deref(), Some("box"));
+        assert_eq!(place.feature.as_deref(), Some("rounds"));
+        assert_eq!(place.reference, None);
+        // The window words the fix, and only the model makes its calls.
+        assert_eq!(
+            view.fixes,
+            [json!({ "kind": "smaller", "sizes": sizes, "change": "corrected" })]
+        );
+    }
+
+    #[test]
+    fn a_call_that_worked_or_names_no_part_has_no_place() {
+        for envelope in [
+            json!({ "ok": true, "measure": {} }),
+            json!({ "ok": false, "error": { "code": "DENIED", "message": "no", "fixes": [] } }),
+        ] {
+            let view = called(envelope);
+            assert!(view.place.is_none() && view.fixes.is_empty(), "{view:?}");
+        }
     }
 }

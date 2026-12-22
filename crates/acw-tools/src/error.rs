@@ -4,7 +4,8 @@
 use std::fmt;
 
 use serde::Serialize;
-use serde_json::Value;
+
+use crate::recovery::Fix;
 
 /// The failure codes every tool shares. No tool invents its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -82,21 +83,13 @@ impl fmt::Display for ErrorCode {
     }
 }
 
-/// One suggested fix for guided recovery (F-214): a label for the user, and
-/// the corrected input when the fix is another call.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Fix {
-    pub label: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub input: Option<Value>,
-}
-
 /// The most fixes an error carries (F-214).
 pub const MAX_FIXES: usize = 3;
 
 /// A failed call. It names where it happened and carries up to
 /// [`MAX_FIXES`] fixes. The details sit behind one box, so a `Result` that
-/// carries a `ToolError` stays small.
+/// carries a `ToolError` stays small. The fixes come from the core's own
+/// trials ([`crate::recovery`]), never from the tool that failed.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct ToolError(Box<ErrorDetail>);

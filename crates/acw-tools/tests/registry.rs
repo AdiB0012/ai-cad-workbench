@@ -12,9 +12,22 @@ use acw_core::ProjectState;
 use acw_tools::tools::{HoleKind, SetParameterInput};
 use acw_tools::types::Value as Quantity;
 use acw_tools::{
-    Actor, Call, Context, ErrorCode, Executor, Fix, Outcome, Phase, Registry, ToolError, Warning,
+    Actor, Call, Context, ErrorCode, Executor, Fix, FixAction, Outcome, Phase, Registry, ToolError,
+    Warning,
 };
 use serde_json::{Value, json};
+
+/// A fix with this label.
+fn remove(label: &str) -> Fix {
+    Fix {
+        label: label.into(),
+        action: FixAction::Remove {
+            features: Vec::new(),
+        },
+        change: None,
+        calls: Vec::new(),
+    }
+}
 
 /// Records the calls it gets and answers with a fixed outcome.
 #[derive(Default)]
@@ -52,22 +65,10 @@ impl Executor for Failing {
         Err(ToolError::new(ErrorCode::KernelFailed, "fillet failed")
             .in_part("chassis")
             .at_feature("edge_round")
-            .with_fix(Fix {
-                label: "Smaller radius".into(),
-                input: Some(json!({"radius_mm": 1})),
-            })
-            .with_fix(Fix {
-                label: "Move the fillet last".into(),
-                input: None,
-            })
-            .with_fix(Fix {
-                label: "Remove the fillet".into(),
-                input: None,
-            })
-            .with_fix(Fix {
-                label: "A fourth fix".into(),
-                input: None,
-            }))
+            .with_fix(remove("Smaller radius"))
+            .with_fix(remove("Move the fillet last"))
+            .with_fix(remove("Remove the fillet"))
+            .with_fix(remove("A fourth fix")))
     }
 }
 
