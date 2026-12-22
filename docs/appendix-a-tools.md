@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.8, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.9, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,14 @@ Dec 22, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.9
+
+Version 0.9 says what `export` does beyond its schema (ACW-52, F-702).
+
+| Area | Change |
+| --- | --- |
+| 2.10 Exporting a part | New: the version in the file's name, when a file is kept, what `orientation` takes until F-506, and which errors an export gives. |
 
 ### Changes in version 0.8
 
@@ -206,6 +214,17 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **The result** gives the "made for" line before and after, where the fit table comes from, and the parts whose target or whose values changed. A part the change rebuilds differently rebuilds in the gate, as after any edit. A default fit table carries the `FIT_UNCALIBRATED` warning (F-501).
 - **`get_model_summary`** gives the project's line, and a line for each part with a target of its own. `NO_TARGET` warns of a project without a default, and `TARGET_UNREADABLE` of a target that is missing from `targets.lock` or breaks a rule.
 - `set_target` is `confirm`: a model's call waits for the user's click (F-209).
+
+### 2.10 Exporting a part
+
+`export` writes one part, with all its bodies, to the project's `exports/` folder (F-702).
+
+- **Name.** The file is `<part>-<version>.<format>`. `<version>` is the first 8 digits of the part's version, its geometry hash (AD-14), in the name and in the answer.
+- **No overwriting** (F-209). An export never replaces a file that differs. If such a file has the name, the export takes the next free one, `<part>-<version>-2.<format>`, and `file` says so. Exporting the same version again gives the same bytes and the same file.
+- **What is exported.** A call by hand exports the committed model. A call inside a turn exports the turn's workspace, and its file stays when the user rejects the change.
+- **Orientation.** The part goes out as modeled. `best` is `INVALID_INPUT` until orientations are scored (F-506).
+- **Measurements.** `volume_mm3` is the exact volume of the bodies. `triangles` is there for STL and 3MF only: a STEP file holds exact surfaces.
+- **Errors.** A part that does not rebuild is `INVALID_INPUT` and names the feature. A file that cannot be made or written is `CHECK_FAILED`. A failure of the worker itself is `WORKER_CRASHED`.
 
 ## 3. Catalogue
 

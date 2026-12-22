@@ -40,6 +40,7 @@ Only the owner changes this section. An agent proposes a change and waits (`CLAU
 - ACW-40: in the app on Windows with the geometry worker, stop a build while a part rebuilds (the turn ends at once and keeps nothing), and allow or decline an `export` after attaching an image.
 - ACW-54: in the app on Windows with the geometry worker, Settings > Printers and calibration: save the coupon and open it in Bambu Studio, enter a report and save it, then start the app again and see the table kept.
 - ACW-55: in the app on Windows, Settings > Materials: edit a value of PLA, add a copy of ASA, close and start the app again and see both kept, then restore PLA and delete the copy.
+- ACW-52: in the app on Windows with the geometry worker, export a part as 3MF, STEP and STL from its row in the project tree. Open the 3MF in Bambu Studio or OrcaSlicer (no repair message) and the STEP in another CAD tool (right size).
 - ACW-80: whether release builds offer Claude on the plan, and how the app's tools reach it. Both questions are in spec section 11.
 - ACW-44: where detected capabilities live across sessions, and whether the values an adapter decides itself may be set by hand, as F-302 says. Both questions are in `docs/architecture.md`, "Open questions".
 - Two proposals for the F1 body, not decided: a deviation check of a part against a reference mesh, and loft sections sliced from a mesh. Both would extend F-704; the second feeds the lofts of F-101. Priority and release are the owner's call.

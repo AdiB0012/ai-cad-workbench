@@ -36,7 +36,7 @@ use acw_core::{Author, ProjectState};
 use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
-use acw_tools::spec::Effect;
+use acw_tools::spec::{Effect, Group};
 use acw_tools::{
     ActionLog, Actor, CommandPath, Context, Envelope, FileActionLog, Geometry, LibraryExecutor,
     NoWorker, Registry, Request, SharedCatalog, Shown, Sinks, ToolError, Warning,
@@ -1400,6 +1400,34 @@ impl Workbench {
         Ok(path.read(request, log).into())
     }
 
+    /// An export tool the user picked, such as `export`, on the committed
+    /// model (F-702). It writes to the project's `exports/` and changes
+    /// nothing in the model, so it makes no undo step; the action log keeps
+    /// it as the user's call (F-213). `label` names it there, in the UI's
+    /// language. A refused call is an answer, as for [`Workbench::edit`].
+    pub fn export(
+        &mut self,
+        tool: &str,
+        input: &Value,
+        label: &str,
+        at: &str,
+    ) -> Result<EditResult, Failure> {
+        let Open { session, path, log } = self.open_mut()?;
+        an_export(path, tool)?;
+        let based_on = path.transactions().revision();
+        let request = Request {
+            tool,
+            input,
+            confirmation: None,
+            at,
+        };
+        let mut sinks = Sinks {
+            journal: session.journal(),
+            log,
+        };
+        Ok(path.hand(request, label, based_on, &mut sinks).into())
+    }
+
     /// Select what `target` names, in place of the selection, or, with
     /// `add`, as well: a thing already selected is then taken out (F-110).
     pub fn select(&mut self, target: &Target, add: bool) -> Result<(), Failure> {
@@ -2036,6 +2064,24 @@ fn an_edit(path: &CommandPath, tool: &str) -> Result<(), Failure> {
         )),
         None => Err(Failure::new(
             "not_an_edit",
+            format!("there is no tool {tool:?}"),
+        )),
+    }
+}
+
+/// Refuse a tool that is not an export: the window's export command writes
+/// files to the project and does nothing else outside the model.
+fn an_export(path: &CommandPath, tool: &str) -> Result<(), Failure> {
+    match path.registry().find(tool) {
+        Some(entry) if entry.spec.effect == Effect::Io && entry.spec.group == Group::Export => {
+            Ok(())
+        }
+        Some(_) => Err(Failure::new(
+            "not_an_export",
+            format!("{tool} is not an export"),
+        )),
+        None => Err(Failure::new(
+            "not_an_export",
             format!("there is no tool {tool:?}"),
         )),
     }
@@ -3990,6 +4036,28 @@ mod tests {
             .preview("set_parameter", &input, based_on + 1, AT)
             .unwrap_err();
         assert_eq!(err.code, "stale");
+    }
+
+    /// F-702: the window's export command runs export tools and nothing
+    /// else, and leaves the model and its history alone.
+    #[test]
+    fn the_export_command_takes_only_exports() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let based_on = shown_revision(&wb);
+        let input = serde_json::json!({ "part": "plate", "format": "step" });
+        for tool in ["set_parameter", "measure", "start_print", "nothing"] {
+            let err = wb.export(tool, &input, "x", AT).unwrap_err();
+            assert_eq!(err.code, "not_an_export", "{tool}");
+        }
+        // This session has no worker, which the tool's own answer says.
+        let answer = wb.export("export", &input, "Export", AT).unwrap();
+        assert_eq!(
+            answer.error.as_ref().map(|e| e.code),
+            Some(acw_tools::ErrorCode::WorkerCrashed)
+        );
+        assert_eq!(wb.publish(), None);
+        assert_eq!(shown_revision(&wb), based_on);
     }
 
     #[test]

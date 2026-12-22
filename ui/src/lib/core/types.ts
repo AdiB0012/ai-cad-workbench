@@ -813,6 +813,9 @@ export interface Edited {
   result: EditResult;
 }
 
+/** The formats `export@1` writes (F-702). */
+export type ExportFormat = 'step' | 'stl' | '3mf';
+
 /** Why a command did not work. `code` picks the message the UI shows. */
 export interface Failure {
   code: string;
@@ -844,6 +847,8 @@ export interface Commands {
   selection_clear: { args: NoArgs; result: Applied };
   /** A read tool on the committed model, such as `measure` (F-109); it changes nothing. */
   read_call: { args: { tool: string; input: unknown }; result: EditResult };
+  /** An export tool, such as `export`, on the committed model: it writes a file to the project's `exports/` and names it (F-702). `label` names the call in the action log. */
+  export_call: { args: { tool: string; input: unknown; label: string }; result: EditResult };
   /** Sends a message with the attached images and the selection (F-200); the reply streams as `agent:stream`. */
   chat_send: { args: { text: string }; result: Applied };
   /** Answers the assistant's questions, one each in order; `null` takes the default. The turn plans from them (F-203). */

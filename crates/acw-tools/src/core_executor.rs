@@ -6,8 +6,9 @@
 //! sketch or create a part ([`crate::add`]), delete a feature or a part
 //! ([`crate::delete`]) or set an alias ([`crate::alias`]). The core
 //! proposes the change, and the rebuild gate builds it on the geometry
-//! worker and measures it. The query tools that read the kernel's shapes,
-//! `measure` and `find_faces`, go to the worker from the command path.
+//! worker and measures it. The tools that read the kernel's shapes,
+//! `measure`, `find_faces` and `export`, go to the worker from the command
+//! path.
 //! A tool without an executor is refused with `DENIED`, naming the tool.
 
 use std::collections::{BTreeMap, BTreeSet};
