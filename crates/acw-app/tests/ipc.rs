@@ -97,6 +97,25 @@ fn app_info_answers_before_and_after_ready() {
     );
 }
 
+/// F-120: the window asks for the right-click menu's tools once at start,
+/// before any project is open.
+#[test]
+fn the_menu_s_tools_come_with_their_schemas_without_a_project() {
+    let (_app, window) = app(Instant::now());
+    let tools = invoke(&window, "tools_list").unwrap();
+    let tools = tools.as_array().unwrap();
+    let named = |id: &str| tools.iter().find(|t| t["id"] == id);
+    let fillet = named("add_fillet@1").unwrap();
+    assert_eq!(fillet["effect"], "propose");
+    assert_eq!(fillet["risk"], "safe");
+    let edge = &fillet["input"]["properties"]["edges"]["items"];
+    assert!(edge["properties"]["edge"].is_object(), "{edge}");
+    assert_eq!(named("delete_part@1").unwrap()["risk"], "confirm");
+    assert_eq!(named("measure@1").unwrap()["effect"], "read");
+    // Writing a file is no menu entry.
+    assert!(named("export@1").is_none());
+}
+
 #[test]
 fn unknown_command_is_refused() {
     let (_app, window) = app(Instant::now());

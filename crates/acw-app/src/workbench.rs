@@ -1263,21 +1263,35 @@ impl Workbench {
     /// at once as one undo step (F-107, F-902). `label` names it in the
     /// history, in the UI's language. A refused call is an answer, not a
     /// failure: its error comes back in the result.
+    ///
+    /// `confirmed` is the user's click on the window's confirmation dialog
+    /// for a `confirm` tool, such as `delete_part` (F-209). The core makes
+    /// the call's confirmation from it, bound to this tool and input, and
+    /// only for a call that waits for one, so the action log says
+    /// `confirmed` only where a click was asked for. Without it, the
+    /// registry refuses such a tool with `DENIED`.
     pub fn edit(
         &mut self,
         tool: &str,
         input: &Value,
         label: &str,
+        confirmed: bool,
         based_on: u64,
         at: &str,
     ) -> Result<EditResult, Failure> {
         let Open { session, path, log } = self.open_mut()?;
         an_edit(path, tool)?;
         check_base(path, based_on)?;
+        let user = Context::user();
+        let confirmation = if confirmed && path.confirm_needed(&user, tool, input).is_some() {
+            path.user_clicked(&user, tool, input)
+        } else {
+            None
+        };
         let request = Request {
             tool,
             input,
-            confirmation: None,
+            confirmation: confirmation.as_ref(),
             at,
         };
         let mut sinks = Sinks {
@@ -1674,7 +1688,7 @@ impl Workbench {
         };
         let based_on = open.path.transactions().revision();
         let input = serde_json::json!({ "name": name, "value": value });
-        self.edit("set_parameter", &input, "Hand edit", based_on, at)
+        self.edit("set_parameter", &input, "Hand edit", false, based_on, at)
             .is_ok_and(|r| r.ok)
     }
 
@@ -3556,7 +3570,7 @@ mod tests {
         let input = serde_json::json!({ "part": "plate", "id": "boss", "profile": "outline",
             "intent": "A boss for the cover screw", "distance_mm": 2, "operation": "add" });
         let added = wb
-            .edit("add_extrude", &input, "Add boss", based_on, AT)
+            .edit("add_extrude", &input, "Add boss", false, based_on, AT)
             .unwrap();
         assert!(added.ok, "{:?}", added.error);
         wb.publish();
@@ -3607,7 +3621,7 @@ mod tests {
         };
         let edit = |wb: &mut Workbench, tool: &str, input: serde_json::Value| {
             let based_on = shown_revision(wb);
-            let done = wb.edit(tool, &input, tool, based_on, AT).unwrap();
+            let done = wb.edit(tool, &input, tool, false, based_on, AT).unwrap();
             assert!(done.ok, "{:?}", done.error);
             wb.publish();
         };
@@ -3670,7 +3684,7 @@ mod tests {
         let based_on = shown_revision(&wb);
         let input = serde_json::json!({ "part": "plate", "id": "body", "suppressed": true });
         let edited = wb
-            .edit("set_feature", &input, "Suppress body", based_on, AT)
+            .edit("set_feature", &input, "Suppress body", false, based_on, AT)
             .unwrap();
         assert!(edited.ok, "{:?}", edited.error);
         let patch = wb.publish().unwrap();
@@ -3678,6 +3692,76 @@ mod tests {
         let shown = wb.snapshot().slices;
         assert!(shown.parts[0].features[1].suppressed);
         assert_eq!(shown.history.undo[0], "Suppress body");
+    }
+
+    /// Whether the user confirmed each hand edit, as the action log says.
+    fn confirmed_edits(wb: &Workbench) -> Vec<bool> {
+        let Phase::Open(open) = &wb.phase else {
+            panic!("no project is open");
+        };
+        open.log
+            .read()
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| match event {
+                acw_tools::Event::Edit { confirmed, .. } => Some(confirmed),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// F-209, F-902: deleting a part by hand waits for the user's click on
+    /// the window's dialog, and the click is one undo step like any edit.
+    #[test]
+    fn a_confirm_tool_by_hand_needs_the_click_on_its_dialog() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let input = serde_json::json!({ "part": "plate" });
+        let based_on = shown_revision(&wb);
+        let refused = wb
+            .edit("delete_part", &input, "Delete plate", false, based_on, AT)
+            .unwrap();
+        assert_eq!(
+            refused.error.as_ref().map(|e| e.code),
+            Some(acw_tools::ErrorCode::Denied)
+        );
+        assert_eq!(wb.publish(), None);
+
+        // A click sent with a call that waits for none leaves no trace of a
+        // confirmation in the log: a replay stops at a confirmed call.
+        let set = serde_json::json!({ "name": "base_t", "value": "5 mm" });
+        let safe = wb
+            .edit("set_parameter", &set, "Thicker", true, based_on, AT)
+            .unwrap();
+        assert!(safe.ok, "{:?}", safe.error);
+        wb.publish();
+
+        let based_on = shown_revision(&wb);
+        let deleted = wb
+            .edit("delete_part", &input, "Delete plate", true, based_on, AT)
+            .unwrap();
+        assert!(deleted.ok, "{:?}", deleted.error);
+        assert_eq!(
+            deleted.measure["features_removed"],
+            serde_json::json!(["outline", "body"])
+        );
+        wb.publish();
+        let shown = wb.snapshot().slices;
+        assert!(shown.parts.is_empty());
+        assert!(shown.meshes.is_empty());
+        assert_eq!(shown.history.undo[0], "Delete plate");
+        assert_eq!(confirmed_edits(&wb), [false, false, true]);
+
+        // The file goes with the save, and an undo brings the part back.
+        let folder = PathBuf::from(&project(&shown).folder);
+        let file = folder.join("parts/plate.feat.json");
+        wb.autosave().unwrap();
+        assert!(!file.exists());
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        wb.publish();
+        assert_eq!(wb.snapshot().slices.parts[0].features.len(), 2);
+        wb.autosave().unwrap();
+        assert!(file.is_file());
     }
 
     #[test]
@@ -3707,14 +3791,14 @@ mod tests {
         let based_on = shown_revision(&wb);
         let input = serde_json::json!({});
         for tool in ["get_model_summary", "start_print"] {
-            let err = wb.edit(tool, &input, "x", based_on, AT).unwrap_err();
+            let err = wb.edit(tool, &input, "x", false, based_on, AT).unwrap_err();
             assert_eq!(err.code, "not_an_edit", "{tool}");
             let err = wb.preview(tool, &input, based_on, AT).unwrap_err();
             assert_eq!(err.code, "not_an_edit", "{tool}");
         }
         let input = serde_json::json!({ "name": "base_t", "value": "5 mm" });
         let err = wb
-            .edit("set_parameter", &input, "x", based_on + 1, AT)
+            .edit("set_parameter", &input, "x", false, based_on + 1, AT)
             .unwrap_err();
         assert_eq!(err.code, "stale");
         let err = wb
