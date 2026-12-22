@@ -8,6 +8,7 @@
 use std::sync::{Arc, Mutex};
 
 use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
+use acw_print::Catalog;
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{Depth, Status, Verdict};
 use acw_tools::{
@@ -17,8 +18,9 @@ use serde_json::{Value, json};
 
 const AT: &str = "2026-12-19T10:00:00Z";
 
-/// A stand-in for the worker. The first extrude makes a body 10 × 10 mm
-/// and as thick as its distance, with `<id>.start` and `<id>.end`; an
+/// A stand-in for the worker. The first extrude makes a body as wide and
+/// deep as the lines of its profile reach from the origin, and as thick
+/// as its distance, with `<id>.start` and `<id>.end`; an
 /// extrude that cuts makes `<id>.side[<circle>]` for each circle of its
 /// profile; a hole makes `<id>[<point>].wall` for each point. Its `query`
 /// measures a hole's radius from its circle or the hole's diameter, and
@@ -36,6 +38,28 @@ impl Kernel {
             .iter()
             .find(|f| f["type"] == "extrude" && f["operation"] == "new")?["distance_mm"]
             .as_f64()
+    }
+
+    /// How far the lines of the first extrude's profile reach along X and
+    /// Y.
+    fn extent(request: &Value) -> [f64; 2] {
+        let features = request["features"].as_array().unwrap();
+        let extrude = features
+            .iter()
+            .find(|f| f["type"] == "extrude" && f["operation"] == "new")
+            .unwrap();
+        let profile = Self::feature(request, extrude["profile"].as_str().unwrap());
+        let mut reach = [0.0_f64; 2];
+        for entity in profile["entities"].as_array().unwrap() {
+            for end in ["from_mm", "to_mm"] {
+                for (axis, value) in reach.iter_mut().enumerate() {
+                    if let Some(v) = entity["line"][end][axis].as_f64() {
+                        *value = value.max(v);
+                    }
+                }
+            }
+        }
+        reach
     }
 
     fn feature<'a>(request: &'a Value, id: &str) -> &'a Value {
@@ -85,8 +109,11 @@ impl Geometry for Kernel {
             made.push(json!({ "id": id, "faces_made": faces }));
         }
         let bodies = match Self::thickness(request) {
-            Some(t) => json!({ "main": { "volume_mm3": 100.0 * t, "names": names, "bbox_mm": {
-                "min": [0.0, 0.0, 0.0], "max": [10.0, 10.0, t], "size": [10.0, 10.0, t] } } }),
+            Some(t) => {
+                let [w, d] = Self::extent(request);
+                json!({ "main": { "volume_mm3": w * d * t, "names": names, "bbox_mm": {
+                    "min": [0.0, 0.0, 0.0], "max": [w, d, t], "size": [w, d, t] } } })
+            }
             None => json!({}),
         };
         Ok(json!({ "part": request["part"], "bodies": bodies, "features": made, "references": [] }))
@@ -145,12 +172,33 @@ impl Geometry for Kernel {
 }
 
 fn project(kernel: &Kernel) -> CommandPath {
+    on(kernel, ProjectState::new())
+}
+
+fn on(kernel: &Kernel, state: ProjectState) -> CommandPath {
     CommandPath::new(
         Registry::new(),
         Box::new(CoreExecutor),
         Box::new(kernel.clone()),
-        Transactions::new(ProjectState::new(), 1),
+        Transactions::new(state, 1),
     )
+}
+
+/// A project made for PLA on a Bambu Lab P1S, as a new project is.
+fn made_for_a_p1s(kernel: &Kernel) -> CommandPath {
+    let catalog = Catalog::builtin().unwrap();
+    let selection = catalog.default_selection("bambu-lab-p1s").unwrap();
+    let target = catalog.resolve(&selection).unwrap();
+    let name = target.name();
+    let mut state = ProjectState::new();
+    state
+        .apply(
+            &ChangeSet::default()
+                .set_target(&name, serde_json::to_value(&target).unwrap())
+                .set_default_target(Some(&name)),
+        )
+        .unwrap();
+    on(kernel, state)
 }
 
 fn request<'a>(tool: &'a str, input: &'a Value) -> Request<'a> {
@@ -476,11 +524,13 @@ fn a_check_that_fails_says_what_was_measured_and_wanted() {
     let (status, why) = detail("guess");
     assert_eq!(status, Status::Failed);
     assert!(why.contains("holes.wall"), "{why}");
+    // A target is the user's choice, not the model's to fix.
     assert_eq!(
         detail("fits"),
         (
             Status::Unchecked,
-            "this version has no check against the usable volume (F-802)".into()
+            "part \"plate\" has no manufacturing target: neither it nor the project names one"
+                .into()
         )
     );
     assert_eq!(verdict.checks[0].measured_mm, Some(5.0));
@@ -669,4 +719,143 @@ fn every_hole_of_a_feature_is_built_and_measured() {
             "feature \"missed\" made no hole at point \"r\"".into()
         )
     );
+}
+
+/// A box `w` by `d` mm and `t` mm thick, built in an open turn.
+fn build_box(path: &mut CommandPath, w: f64, d: f64, t: f64) {
+    let agent = Context::agent(Phase::Act);
+    let mut log = MemoryLog::default();
+    let line = |e: &str, a: [f64; 2], b: [f64; 2]| json!({ "id": e, "line": { "from_mm": a, "to_mm": b } });
+    let calls = [
+        ("create_part", json!({ "part": "plate" })),
+        (
+            "add_sketch",
+            json!({ "part": "plate", "id": "outline", "intent": "The outline", "on": { "plane": "XY" },
+                "entities": [
+                    line("e_front", [0.0, 0.0], [w, 0.0]),
+                    line("e_right", [w, 0.0], [w, d]),
+                    line("e_back", [w, d], [0.0, d]),
+                    line("e_left", [0.0, d], [0.0, 0.0]),
+                ] }),
+        ),
+        (
+            "add_extrude",
+            json!({ "part": "plate", "id": "base", "intent": "The plate", "profile": "outline",
+                "distance_mm": t, "operation": "new" }),
+        ),
+    ];
+    for (tool, input) in calls {
+        let done = path.call(&agent, request(tool, &input), &mut log);
+        assert!(done.ok, "{tool}: {done:?}");
+    }
+}
+
+fn fits() -> SubmitPlanInput {
+    typed(&json!({
+        "steps": ["A plate"],
+        "assertions": [{ "id": "fits", "kind": "fits_target", "part": "plate" }]
+    }))
+}
+
+// F-802, AC-14: a part that grows past the P1's limit fails fits_target,
+// with the excess per axis, after the step that grew it and in Verify.
+#[test]
+fn fits_target_puts_the_box_in_the_usable_volume_of_the_target() {
+    let kernel = Kernel::default();
+    let mut path = made_for_a_p1s(&kernel);
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    build_box(&mut path, 120.0, 80.0, 30.0);
+    let plate = ["plate".to_string()];
+    let fit = path.verify(&fits(), Depth::Quick, Some(&plate));
+    assert_eq!(statuses(&fit), [("fits", Status::Passed)]);
+    assert!(fit.passed());
+
+    // 268 x 80 x 255: past the plate along X and past the printable height.
+    let grow = json!({ "part": "plate", "id": "base", "set": { "distance_mm": 255 },
+        "intent": "Taller" });
+    assert!(
+        path.call(&agent, request("set_feature", &grow), &mut log)
+            .ok
+    );
+    let wider = json!({ "part": "plate", "id": "outline", "intent": "Wider",
+        "upsert": [
+            { "id": "e_front", "line": { "from_mm": [0, 0], "to_mm": [268, 0] } },
+            { "id": "e_right", "line": { "from_mm": [268, 0], "to_mm": [268, 80] } },
+            { "id": "e_back", "line": { "from_mm": [268, 80], "to_mm": [0, 80] } }
+        ] });
+    let edited = path.call(&agent, request("edit_sketch", &wider), &mut log);
+    assert!(edited.ok, "{edited:?}");
+    let want = (
+        Status::Failed,
+        Some(
+            "on the Bambu Lab P1S, its box of 268 x 80 x 255 mm reaches past the usable \
+             256 x 256 x 250 mm by 12 mm along X and 5 mm along Z"
+                .to_string(),
+        ),
+    );
+    for depth in [Depth::Quick, Depth::Full] {
+        let verdict = path.verify(&fits(), depth, Some(&plate));
+        let check = &verdict.checks[0];
+        assert_eq!((check.status, check.detail.clone()), want, "{depth:?}");
+        assert_eq!(check.measured_mm, None);
+        assert!(verdict.failed());
+    }
+    // The box is the rebuild's: the kernel was asked nothing.
+    assert!(kernel.queries.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_box_that_meets_the_cutter_corner_cannot_be_checked_by_its_box() {
+    // 256 x 256 fits the P1S's limits, but every place on the plate reaches
+    // into the filament cutter's corner. Whether the part's outline does,
+    // only its shape can say: not checked, so never done.
+    let kernel = Kernel::default();
+    let mut path = made_for_a_p1s(&kernel);
+    let mut log = MemoryLog::default();
+    path.begin(&Context::agent(Phase::Act), 1, AT, &mut log)
+        .unwrap();
+    build_box(&mut path, 256.0, 256.0, 2.0);
+    let verdict = path.verify(&fits(), Depth::Full, None);
+    let check = &verdict.checks[0];
+    assert_eq!(check.status, Status::Unchecked);
+    assert_eq!(
+        check.detail.as_deref(),
+        Some(
+            "on the Bambu Lab P1S, its box of 256 x 256 x 2 mm fits the usable 256 x 256 x 250 \
+             mm, but finds no place on the plate clear of the exclusion zone \"Filament cutter \
+             stopper\": the part fits only if its outline clears it"
+        )
+    );
+    assert!(!verdict.passed() && !verdict.failed());
+}
+
+#[test]
+fn a_target_that_breaks_a_rule_leaves_fits_target_unchecked_with_the_reason() {
+    let kernel = Kernel::default();
+    let mut state = made_for_a_p1s(&kernel).transactions().state().clone();
+    let name = state.default_target().unwrap().to_string();
+    let mut broken = state.target(&name).unwrap().clone();
+    broken["printer"]["usable"]["height_mm"] = json!(-1.0);
+    state
+        .apply(&ChangeSet::default().set_target(&name, broken))
+        .unwrap();
+    let mut path = on(&kernel, state);
+    let mut log = MemoryLog::default();
+    path.begin(&Context::agent(Phase::Act), 1, AT, &mut log)
+        .unwrap();
+    build_box(&mut path, 20.0, 20.0, 2.0);
+    let verdict = path.verify(&fits(), Depth::Full, None);
+    let check = &verdict.checks[0];
+    assert_eq!(check.status, Status::Unchecked);
+    let detail = check.detail.clone().unwrap();
+    assert!(
+        detail.starts_with(&format!(
+            "part \"plate\" is made for the target {name:?}, which cannot be used until it is \
+             set again: "
+        )),
+        "{detail}"
+    );
+    assert!(detail.contains("usable.height_mm"), "{detail}");
 }

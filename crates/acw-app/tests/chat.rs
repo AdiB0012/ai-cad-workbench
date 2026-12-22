@@ -271,12 +271,14 @@ fn a_reply_calls_a_tool_and_the_turn_goes_on_with_its_result() {
     assert_eq!(kinds, ["begin", "call", "call", "reject"], "{log}");
 }
 
-/// A plan as the model submits it with `submit_plan`.
+/// A plan as the model submits it with `submit_plan`. Its one assertion
+/// is one this version does not check, so the build waits for the user
+/// whatever the stand-in kernel builds.
 fn plan() -> Value {
     json!({
         "summary": "A motor mount",
         "steps": ["Base plate", "Motor face with screw holes"],
-        "assertions": [{ "id": "fits", "kind": "fits_target", "part": "mount" }]
+        "assertions": [{ "id": "checks", "kind": "checks_pass", "part": "mount" }]
     })
 }
 
@@ -646,7 +648,7 @@ fn an_approved_plan_is_built_measured_and_accepted_as_one_step() {
     assert_eq!(card["state"], "review");
     assert_eq!(card["rounds"], 1);
     assert_eq!(card["ended"], built["messages"][4]["id"]);
-    assert_eq!(card["verdict"]["checks"][0]["id"], "fits");
+    assert_eq!(card["verdict"]["checks"][0]["id"], "checks");
     assert_eq!(card["verdict"]["checks"][0]["status"], "unchecked");
     assert_eq!(built["messages"][4]["verdict"], card["verdict"]);
 

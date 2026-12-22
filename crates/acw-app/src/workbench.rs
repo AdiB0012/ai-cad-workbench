@@ -2741,7 +2741,9 @@ mod tests {
         let plan = serde_json::json!({
             "summary": "A thicker plate",
             "steps": ["Set the base to 5 mm"],
-            "assertions": [{ "id": "fits", "kind": "fits_target", "part": "plate" }]
+            // Not checked in this version: the stand-in kernel builds no
+            // body, and the build still waits for the user.
+            "assertions": [{ "id": "checks", "kind": "checks_pass", "part": "plate" }]
         });
         let turn = wb.chat_send("Make the plate thicker.", AT).unwrap();
         let planned = calling("Here is the plan.", &[("submit_plan", plan)]);
@@ -3199,7 +3201,9 @@ mod tests {
         let plan = serde_json::json!({
             "summary": "The plate as STEP",
             "steps": ["Export the plate"],
-            "assertions": [{ "id": "fits", "kind": "fits_target", "part": "plate" }]
+            // Not checked in this version: the stand-in kernel builds no
+            // body, and the build still waits for the user.
+            "assertions": [{ "id": "checks", "kind": "checks_pass", "part": "plate" }]
         });
         let planned = calling("Here is the plan.", &[("submit_plan", plan)]);
         assert!(
