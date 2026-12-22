@@ -192,6 +192,19 @@ fn line(id: &str, from: [f64; 2], to: [f64; 2]) -> Value {
     json!({ "id": id, "line": { "from_mm": from, "to_mm": to } })
 }
 
+/// The status of `part` in the project tree (F-900).
+fn status(run: &Run, part: &str) -> Value {
+    let parts = run.slices()["parts"].clone();
+    let view = parts
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == part)
+        .unwrap_or_else(|| panic!("no part {part}: {parts}"))
+        .clone();
+    view["lifecycle"].clone()
+}
+
 /// The flow "Single part" (spec section 2, R1; UC-01): a description in
 /// words, then clarify, plan, build, check, print and report the fit. The
 /// part is a motor mount, as the reference project's first spike part.
@@ -203,21 +216,22 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
         { "question": "Which motor does the mount hold?", "default": "a 28 mm can, M3 screws on 16 and 19 mm" },
     ]});
     let plan = json!({
-        "summary": "A motor mount: a 4 mm plate with the shaft hole and four screw holes",
+        "summary": "A motor mount: a 4 mm plate with the shaft's hole and four screw holes",
         "steps": [
             "Create the part mount",
             "A 50 x 40 mm plate, 4 mm thick",
-            "A 10 mm hole for the shaft's boss",
-            "Four 3.4 mm holes for the motor's screws",
+            "A 7 mm hole for the shaft's boss",
+            "Four M3 clearance holes for the motor's screws",
         ],
         "assertions": [
             { "id": "thick", "kind": "size", "part": "mount", "axis": "Z", "min_mm": 3.95, "max_mm": 4.05 },
             { "id": "long", "kind": "size", "part": "mount", "axis": "X", "min_mm": 49.9, "max_mm": 50.1 },
-            { "id": "boss", "kind": "hole", "part": "mount", "feature": "boss", "min_mm": 9.9, "max_mm": 10.1 },
-            { "id": "screws", "kind": "hole", "part": "mount", "feature": "screws", "min_mm": 3.3, "max_mm": 3.5 },
+            { "id": "boss", "kind": "hole", "part": "mount", "feature": "boss", "hole_kind": "plain",
+              "min_mm": 6.9, "max_mm": 7.1 },
+            { "id": "screws", "kind": "hole", "part": "mount", "feature": "screws",
+              "hole_kind": "clearance", "size": "M3" },
             { "id": "fits", "kind": "fits_target", "part": "mount" },
-            // ACW-57: once the print checks run (F-504), the plan asserts
-            // { "kind": "checks_pass" } and the check passes here.
+            { "id": "checks", "kind": "checks_pass", "part": "mount" },
         ]
     });
     let outline = json!({ "part": "mount", "id": "outline", "intent": "The plate's outline",
@@ -230,21 +244,16 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
         ] });
     let plate = json!({ "part": "mount", "id": "plate", "intent": "The base plate the motor sits on",
         "profile": "outline", "distance_mm": 4, "operation": "new" });
-    let circles = |id: &str, why: &str, d: f64, centres: &[[f64; 2]]| {
-        let entities: Vec<Value> = centres
-            .iter()
-            .enumerate()
-            .map(|(i, c)| json!({ "id": format!("c{}", i + 1), "circle": { "centre_mm": c, "d_mm": d } }))
-            .collect();
-        json!({ "part": "mount", "id": id, "intent": why, "on": { "face": "plate.end" }, "entities": entities })
-    };
-    let cut = |id: &str, profile: &str, why: &str| {
-        json!({ "part": "mount", "id": id, "intent": why, "profile": profile,
-                "distance_mm": 4, "direction": "reverse", "operation": "cut" })
-    };
-    // ACW-56: once add_hole@1 runs, the screw holes are holes of a kind,
-    // and the fit table gives their size, not the script.
-    let screws = [[8.0, 0.0], [-8.0, 0.0], [0.0, 9.5], [0.0, -9.5]];
+    let boss = json!({ "part": "mount", "id": "boss", "intent": "The shaft's boss passes through",
+        "on": { "face": "plate.end" }, "kind": "plain", "diameter_mm": 7, "depth_mm": "through",
+        "at": [{ "id": "shaft", "at_mm": [0, 0] }] });
+    // The fit table gives the screw holes their size, not the model (F-503).
+    let screws = json!({ "part": "mount", "id": "screws", "intent": "The motor's M3 screws pass through",
+        "on": { "face": "plate.end" }, "kind": "clearance", "size": "M3", "depth_mm": "through",
+        "at": [
+            { "id": "s1", "at_mm": [8, 0] }, { "id": "s2", "at_mm": [-8, 0] },
+            { "id": "s3", "at_mm": [0, 9.5] }, { "id": "s4", "at_mm": [0, -9.5] },
+        ] });
     let model = Arc::new(Scripted::new(
         "scripted model",
         [
@@ -258,16 +267,8 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
                 .calling("add_sketch", outline)
                 .calling("add_extrude", plate),
             Script::reply(&["Now the holes."])
-                .calling(
-                    "add_sketch",
-                    circles("boss_circle", "The shaft's boss", 10.0, &[[0.0, 0.0]]),
-                )
-                .calling("add_extrude", cut("boss", "boss_circle", "The shaft's boss passes through"))
-                .calling(
-                    "add_sketch",
-                    circles("screw_circles", "The motor's screws", 3.4, &screws),
-                )
-                .calling("add_extrude", cut("screws", "screw_circles", "The motor's screws pass through")),
+                .calling("add_hole", boss)
+                .calling("add_hole", screws),
             Script::reply(&["The mount is built."]),
         ],
     ));
@@ -275,7 +276,10 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
     let run = start(dir.path(), Arc::clone(&model));
 
     // Clarify: missing dimensions bring questions (F-203).
-    let asked = run.turn("chat_send", json!({ "text": "Make a motor mount for my car." }));
+    let asked = run.turn(
+        "chat_send",
+        json!({ "text": "Make a motor mount for my car." }),
+    );
     assert_eq!(asked["waiting"], "answers", "{asked}");
 
     // Plan: the defaults bring the plan card (F-204).
@@ -284,13 +288,13 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
     let reply = planned["plans"].as_array().unwrap().last().unwrap()["reply"].clone();
 
     // Build and check: the approved plan is built, and Verify measures its
-    // assertions on the kernel's solid (AD-18).
+    // assertions on the kernel's solid, the print checks included (AD-18).
     let built = run.turn("chat_approve", json!({ "plan": reply, "edited": null }));
     assert_eq!(built["waiting"], "review", "{built}");
     let passed = |id: &str| (id.to_string(), "passed".to_string());
     assert_eq!(
         verdict(&built),
-        ["thick", "long", "boss", "screws", "fits"].map(passed),
+        ["thick", "long", "boss", "screws", "fits", "checks"].map(passed),
         "{built}"
     );
     assert_eq!(run.undo(), json!([]), "nothing is kept before Accept");
@@ -301,30 +305,25 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
         json!(["Assistant: motor mount"]),
         "one turn, one undo step (AC-05)"
     );
+    assert_eq!(status(&run, "mount")["status"], "checked");
 
-    // Print: the part goes to the project's exports as a 3MF (F-702).
-    // ACW-58: the 3MF for the slicer, oriented, with its target's settings.
+    // Print: a 3MF for the slicer, on the target's plate (F-509, AC-04).
     let exported = run
         .invoke(
             "export_call",
-            json!({ "tool": "export", "input": { "part": "mount", "format": "3mf" }, "label": "Export" }),
+            json!({ "tool": "export_slicer_3mf", "input": { "part": "mount" }, "label": "For the slicer" }),
         )
         .unwrap();
     assert_eq!(exported["ok"], true, "{exported}");
-    let measure = &exported["measure"];
-    let file = run.project.join(measure["file"].as_str().unwrap());
+    let file = run
+        .project
+        .join(exported["measure"]["file"].as_str().unwrap());
     let data = std::fs::read(&file).unwrap();
     assert!(data.starts_with(b"PK\x03\x04"), "a 3MF is a zip");
-    // 50 x 40 x 4 mm, less a 10 mm and four 3.4 mm holes.
-    let holes = std::f64::consts::PI / 4.0 * (100.0 + 4.0 * 3.4 * 3.4) * 4.0;
-    let volume = measure["volume_mm3"].as_f64().unwrap();
-    assert!(
-        (volume - (8000.0 - holes)).abs() < 0.01,
-        "{volume} mm³ exported"
-    );
+    assert_eq!(status(&run, "mount")["status"], "print_ready");
     // ACW-65: the user marks the part as printed, and the print record
-    //   keeps its version, target and material (F-903).
-    // ACW-63: the part's status goes from Modeled to Printed (F-900).
+    //   keeps its version, target and material (F-903). The part's status
+    //   is then Printed (F-900).
 
     // Report the fit: the fit coupon's report calibrates the fit table of
     // the project's printer and material (F-501).
@@ -334,8 +333,9 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
         .block_on(run.app.state::<Coupons>().save(coupon.clone()))
         .unwrap();
     assert_eq!(saved.bytes, std::fs::metadata(&coupon).unwrap().len());
-    let target = &run.slices()["project"]["target"];
-    let (printer, material) = (target["printer"].clone(), target["material"].clone());
+    let target = run.slices()["project"]["made_for"]["target"].clone();
+    let printer = target["printer"]["id"].clone();
+    let material = target["material"]["id"].clone();
     let report = json!({
         "peg": ["no_fit", "press", "press", "sliding", "sliding", "loose", "loose", "loose"],
         "steel": ["no_fit", "no_fit", "sliding", "sliding", "loose", "loose", "loose", "loose"],
@@ -351,7 +351,8 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
         .unwrap()
         .iter()
         .find(|t| t["printer"] == printer && t["material"] == material)
-        .unwrap();
+        .unwrap_or_else(|| panic!("no table for {printer} and {material}: {tables}"))
+        .clone();
     assert_eq!(table["calibrated"], true, "{table}");
     // ACW-66: the user reports a screw hole as too tight; the app proposes
     //   a correction and lists the parts it changes (F-904, AC-17).
@@ -367,9 +368,25 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
     )
     .unwrap();
     let parts = run.slices()["parts"].clone();
-    assert!(parts.to_string().contains("\"mount\""), "{parts}");
+    let features: Vec<&str> = parts[0]["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(features, ["outline", "plate", "boss", "screws"], "{parts}");
 
-    let asked = model.requests();
-    assert_eq!(asked.len(), 5, "one request for each scripted reply");
+    assert_eq!(
+        model.requests().len(),
+        5,
+        "one request for each scripted reply"
+    );
     runtime.block_on(run.supervisor.shutdown());
 }
+
+// The flow "Print feedback" (spec section 2, R1; UC-09) goes here once its
+// steps exist: a printed part that does not fit (ACW-65's print record),
+// the user's fit report and the app's correction of the fit table or the
+// part (ACW-66, AC-17), and the reprint of what is outdated (ACW-63). Its
+// test starts from the single part above, printed, and ends with the part
+// rebuilt on the corrected fit and its old print outdated.

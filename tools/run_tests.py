@@ -15,9 +15,10 @@ when CI runs it.
 Each suite has a kind: `rust` (cargo), `kernel` (cargo with the geometry
 worker's Python), `python` (the worker's pytest, through uv) and `ui` (npm in
 ui/). `--kind rust,kernel` runs only those, as CI's jobs do. A kernel suite
-takes the Python that ACW_PYTHON names, or the staged runtime in
-target/python-runtime, and stages one with workers/stage_runtime.py when
-there is none.
+takes the Python that ACW_PYTHON names, or the runtime in
+target/python-runtime. It stages that runtime with workers/stage_runtime.py
+when there is none, or when the worker's code or locked packages changed
+since it was staged, as the installer would ship them.
 
 A layer that is not built yet is pending. A run of the release set fails on
 one, and so does a run that names it, unless `--kind` narrows the run: then
@@ -35,6 +36,7 @@ Before anything runs, the layers are checked against the repository:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -50,6 +52,10 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKERS = ROOT / "workers"
 UI = ROOT / "ui"
 RUNTIME = ROOT / "target" / "python-runtime"
+# Beside the staged runtime: what it was staged from (staged_from).
+STAMP = "staged-from.txt"
+# Set in the tests' environment once the worker's Python is checked.
+PYTHON_SET = "ACW_TEST_PYTHON_CHECKED"
 
 KINDS = ("rust", "kernel", "python", "ui")
 COMMIT, RELEASE, WEEKLY = "commit", "release", "weekly"
@@ -67,6 +73,7 @@ IGNORED = {
     "coupon": "kernel",
     "recovery": "kernel",
     "workflow": "kernel",
+    "stop": "kernel",
     "injection": "kernel",
     "live": "live",
     # Claude Code signed in with a Claude plan, or on this computer.
@@ -96,8 +103,6 @@ class Layer:
     # The ticket that builds the layer. With `rust`, the layer is pending
     # only while no crate has one of its targets.
     pending: Optional[str] = None
-    # Arguments after `--` for its kernel tests.
-    kernel_args: tuple[str, ...] = ()
 
 
 CARGO_TEST = ("cargo", "test", "--workspace", "--locked")
@@ -123,7 +128,11 @@ LAYERS: tuple[Layer, ...] = (
         "unit",
         "Rules engine, expressions, schemas, migrations, tools, the UI's units: every target no other layer names",
         COMMIT,
-        extra=(("ui-unit", "ui", UI, ("npm", "test")),),
+        extra=(
+            ("ui-unit", "ui", UI, ("npm", "test")),
+            # This command's own tests.
+            ("tools-unit", "python", ROOT, (sys.executable, "-m", "unittest", "discover", "-s", "tools", "-p", "test_*.py")),
+        ),
     ),
     Layer(
         "contract",
@@ -137,14 +146,12 @@ LAYERS: tuple[Layer, ...] = (
         COMMIT,
         rust=("golden", "rebuild", "coupon"),
         python=("test_golden.py", "test_references.py", "test_rebuild_time.py"),
-        # The rebuild time goes to CI's summary (NF-02).
-        kernel_args=("--nocapture",),
     ),
     Layer(
         "crash",
-        "Autosave, journal and worker restarts: no committed edit is lost (NF-08)",
+        "Autosave, journal, worker restarts and stops: no committed edit is lost (NF-08)",
         COMMIT,
-        rust=("session", "transactions", "supervisor"),
+        rust=("session", "transactions", "supervisor", "stop"),
     ),
     Layer(
         "recovery",
@@ -231,6 +238,9 @@ class Repo:
     pytest_files: list[str]
     # Source files outside integration tests that hold ignored tests.
     ignored_elsewhere: list[Path] = field(default_factory=list)
+    # False when the run reads no Rust targets: a run of Python or UI suites
+    # alone needs no Rust toolchain.
+    rust_read: bool = True
 
     def target_names(self) -> set[str]:
         return {t.name for t in self.targets}
@@ -242,8 +252,12 @@ def has_ignored(path: Path) -> bool:
     return any("#[ignore" in f.read_text(encoding="utf-8") for f in files)
 
 
-def read_repo() -> Repo:
-    """Reads the test targets with `cargo metadata`, and the pytest files."""
+def read_repo(rust: bool = True) -> Repo:
+    """Reads the test targets with `cargo metadata`, unless `rust` is false,
+    and the pytest files."""
+    pytest_files = sorted(p.name for p in (WORKERS / "tests").glob("test_*.py"))
+    if not rust:
+        return Repo([], pytest_files, rust_read=False)
     out = subprocess.run(
         ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked"],
         cwd=ROOT,
@@ -262,7 +276,6 @@ def read_repo() -> Repo:
         for f in sorted((ROOT / "crates").glob("*/src/**/*.rs"))
         if "#[ignore" in f.read_text(encoding="utf-8")
     ]
-    pytest_files = sorted(p.name for p in (WORKERS / "tests").glob("test_*.py"))
     return Repo(sorted(targets, key=lambda t: (t.name, t.crate)), pytest_files, elsewhere)
 
 
@@ -290,7 +303,7 @@ def check(layers: Sequence[Layer], repo: Repo) -> list[str]:
             # exist yet.
             continue
         for name in (*layer.rust, *layer.ignored):
-            if name not in names:
+            if repo.rust_read and name not in names:
                 problems.append(f"the {layer.name} layer names the test target {name}, which no crate has")
         for name in layer.python:
             if name not in repo.pytest_files:
@@ -355,7 +368,8 @@ def suites(layer: Layer, layers: Sequence[Layer], repo: Repo) -> list[Suite]:
                     f"kernel-{layer.name}",
                     "kernel",
                     ROOT,
-                    ((*CARGO_TEST, *kernel_args, "--", "--ignored", *layer.kernel_args),),
+                    # The tests print their times, such as NF-02's rebuild.
+                    ((*CARGO_TEST, *kernel_args, "--", "--ignored", "--nocapture"),),
                 )
             )
     ignored = [n for n in layer.ignored if n in names]
@@ -386,19 +400,42 @@ def runtime_target() -> str:
     raise SystemExit(f"workers/runtime.toml has no Python runtime for {system}: set ACW_PYTHON")
 
 
+def staged_from() -> str:
+    """A hash of what a staged runtime is made from: the worker's code, its
+    locked packages and the staging script. A runtime staged from other
+    files is out of date."""
+    files = sorted(
+        [*(WORKERS / name for name in ("pyproject.toml", "uv.lock", "runtime.toml", "stage_runtime.py"))]
+        + [f for f in (WORKERS / "acw_geometry").rglob("*") if f.is_file() and "__pycache__" not in f.parts]
+    )
+    digest = hashlib.sha256()
+    for f in files:
+        digest.update(f.relative_to(WORKERS).as_posix().encode())
+        digest.update(b"\0")
+        digest.update(f.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
 def worker_python() -> Path:
-    """The geometry worker's Python: ACW_PYTHON, the staged runtime, or one staged now."""
-    named = os.environ.get("ACW_PYTHON")
-    if named:
-        return Path(named)
+    """The geometry worker's Python: the one ACW_PYTHON names, or the staged
+    runtime, staged again when the worker's files changed since."""
     if platform.system() == "Windows":
         staged = RUNTIME / "python" / "python.exe"
     else:
         staged = RUNTIME / "python" / "bin" / "python3"
-    if not staged.exists():
+    named = os.environ.get("ACW_PYTHON")
+    if named and Path(named).resolve() != staged.resolve():
+        return Path(named)
+    stamp = RUNTIME / STAMP
+    wanted = staged_from()
+    current = stamp.read_text(encoding="utf-8").strip() if stamp.exists() else ""
+    if not staged.exists() or current != wanted:
+        why = "none is staged" if not staged.exists() else "the worker's files changed since it was staged"
         command = [sys.executable, "workers/stage_runtime.py", "--target", runtime_target(), "--out", str(RUNTIME)]
-        print(f"\n== staging the geometry worker's Python: {' '.join(command)}", flush=True)
+        print(f"\n== staging the geometry worker's Python, since {why}: {' '.join(command)}", flush=True)
         subprocess.run(command, cwd=ROOT, check=True)
+        stamp.write_text(wanted + "\n", encoding="utf-8")
     return staged
 
 
@@ -439,6 +476,11 @@ def pick(names: Iterable[str]) -> tuple[list[Layer], bool]:
     return unique, release
 
 
+def pending_fails(layer: Layer, release: bool, explicit: set[str]) -> bool:
+    """Whether a pending `layer` fails the run: in a release, or when named."""
+    return release or layer.name in explicit
+
+
 def summary(results: Sequence[Result]) -> str:
     lines = ["| Layer | Suite | Result | Time |", "| --- | --- | --- | --- |"]
     for r in results:
@@ -460,6 +502,21 @@ def list_layers(repo: Repo) -> None:
     print(f"      release = {', '.join(l.name for l in LAYERS if l.when in SETS[RELEASE])}")
 
 
+def prepare(suite: Suite, env: dict[str, str]) -> Optional[Result]:
+    """Gets what `suite` needs: the UI's packages, or the worker's Python in
+    `env`. A failed result when that does not work, else None."""
+    try:
+        if suite.kind == "ui" and not (UI / "node_modules").is_dir():
+            print("\n== installing the UI's packages: npm ci", flush=True)
+            subprocess.run(program(("npm", "ci")), cwd=UI, check=True)
+        if suite.kind == "kernel" and PYTHON_SET not in env:
+            env["ACW_PYTHON"] = str(worker_python())
+            env[PYTHON_SET] = "1"
+    except (subprocess.CalledProcessError, FileNotFoundError) as err:
+        return Result(suite.layer, suite.name, "failed", note=f"could not prepare: {err}")
+    return None
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("names", nargs="*", help="layers or sets: commit, release")
@@ -469,7 +526,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--check", action="store_true", help="run no suite: check the layers and pending ones")
     args = parser.parse_args(argv)
 
-    repo = read_repo()
+    kinds = {k for k in args.kind.split(",") if k}
+    if kinds - set(KINDS):
+        parser.error(f"unknown kind: {', '.join(sorted(kinds - set(KINDS)))}")
+    repo = read_repo(rust=not kinds or bool(kinds & {"rust", "kernel"}))
     problems = check(LAYERS, repo)
     if args.list:
         list_layers(repo)
@@ -483,9 +543,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not args.names:
         parser.error("name a layer or a set, or use --list")
 
-    kinds = {k for k in args.kind.split(",") if k}
-    if kinds - set(KINDS):
-        parser.error(f"unknown kind: {', '.join(sorted(kinds - set(KINDS)))}")
     skip = {s for s in args.skip.split(",") if s}
     layers, release = pick(args.names)
     explicit = {n for n in args.names if n not in SETS}
@@ -495,20 +552,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     env = dict(os.environ)
     for layer in layers:
         if is_pending(layer, repo):
-            fails = not kinds and (release or layer.name in explicit)
+            if kinds:
+                # The release workflow's gate checks the whole set.
+                continue
+            fails = pending_fails(layer, release, explicit)
             failed |= fails
-            results.append(Result(layer.name, "-", "pending", note=f"{layer.pending} builds it"))
+            note = f"{layer.pending} builds it" + ("; a release needs it" if fails else "")
+            results.append(Result(layer.name, "-", "pending", note=note))
+            continue
+        if args.check:
+            results.append(Result(layer.name, "-", "built"))
             continue
         for suite in suites(layer, LAYERS, repo):
             if (kinds and suite.kind not in kinds) or suite.name in skip:
                 continue
-            if args.check:
-                continue
-            if suite.kind == "ui" and not (UI / "node_modules").is_dir():
-                subprocess.run(program(("npm", "ci")), cwd=UI, check=True)
-            if suite.kind == "kernel" and "ACW_PYTHON" not in env:
-                env["ACW_PYTHON"] = str(worker_python())
-            result = run_suite(suite, env)
+            ready = prepare(suite, env)
+            result = ready or run_suite(suite, env)
             failed |= result.status == "failed"
             results.append(result)
 

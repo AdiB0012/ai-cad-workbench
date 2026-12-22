@@ -4,7 +4,16 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.66, draft. It implements Pflichtenheft version 0.13. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.67, draft. It implements Pflichtenheft version 0.13. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.67
+
+Version 0.67 runs every test layer with one command, in CI on each commit and before each release (ACW-75, NF-23).
+
+| Area | Change |
+| --- | --- |
+| Repository layout | `tools/run_tests.py` runs each test layer with one command. |
+| Tests | A layer runs with `python tools/run_tests.py <layer>`, and CI's jobs call the same command. The workflow layer drives the flows of section 2 through the app with a scripted model and the real geometry worker; the injection set and the secret scan join as test targets of their names. Injection, recovery and workflow tests need no model, so they run on every commit. A release runs every layer on Windows and Linux, and a layer that fails or is not built yet stops it before its draft. Pull requests leave the installers to main and to releases (working choices on ACW-75 that the owner can change). |
 
 ### Changes in version 0.66
 
@@ -1533,7 +1542,7 @@ Four gates guard the core: one for tool calls, one for imported text, one for sc
 
 ## Code organisation, build and test
 
-One repository holds a Cargo workspace, a Python package for the workers and the Svelte app. Each layer has one test command, and CI runs them all on Windows and Linux.
+One repository holds a Cargo workspace, a Python package for the workers and the Svelte app. Each test layer has one command, `python tools/run_tests.py <layer>`, and CI runs them all on Windows and Linux.
 
 ### Repository layout
 
@@ -1567,6 +1576,7 @@ ai-cad-workbench/
   schemas/                # generated JSON Schemas: tools, feature graph, files
   eval/tasks/             # evaluation tasks with hidden checks
   golden/                 # golden tests: each project folder, its rebuild_part requests and the expected solids
+  tools/                  # run_tests.py: one command for each test layer
   spike/                  # R0 only: spike scripts and the two reference tests; never shipped
   .github/                # pull request template
 ```
@@ -1590,9 +1600,18 @@ ai-cad-workbench/
 | Gateway contract | Each adapter against recorded responses in `crates/acw-gateway/tests/recordings/`: the request it sends, and the text, stop, usage or failure it reads, and whether the model reasoned. Detection runs against stand-in servers that answer as Ollama, LM Studio, llama.cpp server, OpenRouter, vLLM and the Models API do. The Claude Code adapter runs a stand-in program that replays its recordings and logs its arguments, environment and input. With tools, the stand-in lists and calls the tools of the MCP server it was given, so the tests cover each step, the results, the stop and the token. The weekly live check sends one message to Anthropic and to a small model on Ollama, and has Anthropic call a tool. It also runs the agent's Clarify and Plan in the app with Anthropic: a request with missing dimensions asks, the defaults bring a plan, and a complete request plans at once, with a plan the core takes on the first try (F-203, F-204). It sends Act's whole tool list to Anthropic once, which must take it (F-204). Claude on the plan is checked on the owner's computer, since CI has no plan: `crates/acw-app/tests/live_claude_code.rs` builds a part with the real Claude Code, from the request to Accept. It runs on the plan, or without an account on a stand-in for the Messages API | cargo test | Every commit; live weekly |
 | Crash | The core and each worker are killed in the middle of a transaction; every committed edit is back after the restart (NF-08). A stop kills the worker in the middle of an AI turn's tool call: the turn keeps nothing, the model and its files stay as they were, the next edit starts the worker again, and the next request has a result for every call (`crates/acw-app/tests/stop.rs`, with the real worker; F-309) | cargo test with a kill harness | Every commit |
 | UI | Main flows against a mocked core in a browser; a few smoke flows in the real app. NF-05 is measured in the page: while the core works on a command, while a long reply streams, and from a click on Stop | Playwright; [WebdriverIO](https://v2.tauri.app/develop/tests/webdriver/) for the real app | Every commit |
-| Injection, recovery, workflow | Hostile text, planted failures, end-to-end flows | acw-eval scenarios | Every release |
-| Agent evaluation | 20 tasks in R1, 60 by R3, per configured model | acw-eval | Nightly and before each release |
+| Injection | Hostile text in STEP metadata, datasheets and images triggers no tool (NF-12). Test targets named `injection` (ACW-76) | cargo test | Every commit |
+| Secret scan | No secret in a tracked file, or in the files and logs a session writes (NF-13). Test targets named `secrets` (ACW-76) | cargo test | Every commit |
+| Workflow | Each flow of spec section 2 that the release contains, end to end through the app's commands, with a scripted model and the real geometry worker: from the request through the plan, the build, Verify and the print to the fit report (`crates/acw-app/tests/workflow.rs`). A step not built yet is marked there with the ticket that builds it | cargo test with the geometry worker | Every commit |
+| Agent evaluation | 20 tasks in R1, 60 by R3, per configured model. Before each release it also runs the injection, recovery and workflow scenarios with real models | acw-eval | Nightly and before each release |
 | Physical | Fit coupon, motor mount, bearing seat; split joint and gear mesh from R2 | Owner’s P1 | Every release |
+
+Each layer runs with one command, `python tools/run_tests.py <layer>`; `--list` shows the layers and their commands. `commit` runs every layer of a commit, and `release` every layer of a release. A Rust test target belongs to the unit layer unless a layer names it. A target with ignored tests must say what they need (the geometry worker, a live model or a person), or the command refuses to run, so no test is left out of every layer. A layer that is not built yet is pending, and it fails a release. Tests through the real geometry worker are the kernel suites. The command stages the worker's Python for them, as the installer ships it, whenever the worker's files changed.
+
+- **Each pull request and each push to main:** every layer of a commit, the kernel suites on Linux.
+- **Each push to main:** the installers too, built, installed and started. A pull request builds them only with the label `installer`.
+- **A release** (a tag `v*`, `.github/workflows/release.yml`): every layer on Windows and Linux, the kernel suites included, and the installers. A gate fails on a pending layer. Only when all pass is a draft GitHub release made with the installers.
+- **Weekly:** the live check (`.github/workflows/live-models.yml`).
 
 ## Evolution by release
 

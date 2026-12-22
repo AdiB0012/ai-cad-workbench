@@ -1,0 +1,187 @@
+"""Tests of tools/run_tests.py: its checks, its suites and when a pending
+layer fails a run. They read no repository and run no suite:
+`python -m unittest discover -s tools -p "test_*.py"`, or the unit layer."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import run_tests
+from run_tests import COMMIT, RELEASE, Layer, Repo, Target
+
+ROOT = run_tests.ROOT
+
+
+def target(name: str, ignored: bool = False, crate: str = "acw-app") -> Target:
+    return Target(name, crate, ROOT / "crates" / crate / "tests" / f"{name}.rs", ignored)
+
+
+def repo(*targets: Target, pytest_files: tuple[str, ...] = ("test_golden.py", "test_mesh.py")) -> Repo:
+    return Repo(list(targets), list(pytest_files))
+
+
+LAYERS = (
+    Layer("unit", "units", COMMIT),
+    Layer("golden", "golden", COMMIT, rust=("golden", "rebuild"), python=("test_golden.py",)),
+    Layer("injection", "injection", COMMIT, rust=("injection",), pending="ACW-76"),
+    Layer("eval", "eval", RELEASE, pending="ACW-74"),
+    Layer("live", "live", "weekly", ignored=("live",)),
+)
+
+
+class Check(unittest.TestCase):
+    def test_the_layers_fit_a_repository_that_has_what_they_name(self) -> None:
+        found = repo(target("golden"), target("rebuild", ignored=True), target("live", ignored=True))
+        self.assertEqual(run_tests.check(LAYERS, found), [])
+
+    def test_ignored_tests_that_no_layer_runs_stop_the_run(self) -> None:
+        found = repo(target("golden"), target("rebuild"), target("live"), target("orphan", ignored=True))
+        problems = run_tests.check(LAYERS, found)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("crates/acw-app/tests/orphan.rs has ignored tests that no layer runs", problems[0])
+
+    def test_kernel_tests_need_a_layer_that_names_their_target(self) -> None:
+        layers = (Layer("golden", "golden", COMMIT, rust=("golden",)),)
+        found = repo(target("golden"), target("rebuild", ignored=True))
+        problems = run_tests.check(layers, found)
+        self.assertEqual(problems, ["crates/acw-app/tests/rebuild.rs has kernel tests, but no layer names the target rebuild"])
+
+    def test_live_tests_need_the_layer_that_runs_them(self) -> None:
+        layers = LAYERS[:2]
+        found = repo(target("golden"), target("rebuild"), target("live", ignored=True))
+        problems = run_tests.check(layers, found)
+        self.assertEqual(problems, ["crates/acw-app/tests/live.rs has live tests, but no layer runs the target live"])
+
+    def test_a_built_layer_names_only_what_exists(self) -> None:
+        found = repo(target("golden"), pytest_files=())
+        problems = run_tests.check(LAYERS, found)
+        self.assertIn("the golden layer names the test target rebuild, which no crate has", problems)
+        self.assertIn("the golden layer names workers/tests/test_golden.py, which does not exist", problems)
+        self.assertIn("the live layer names the test target live, which no crate has", problems)
+
+    def test_a_pending_layer_may_name_targets_that_do_not_exist_yet(self) -> None:
+        found = repo(target("golden"), target("rebuild"), target("live"))
+        self.assertFalse(any("injection" in p for p in run_tests.check(LAYERS, found)))
+
+    def test_two_layers_cannot_name_one_target(self) -> None:
+        layers = (*LAYERS, Layer("crash", "crash", COMMIT, rust=("rebuild",)))
+        found = repo(target("golden"), target("rebuild"), target("live"))
+        self.assertIn(
+            "layers golden and crash both name the test target rebuild", run_tests.check(layers, found)
+        )
+
+    def test_an_ignored_test_outside_an_integration_target_stops_the_run(self) -> None:
+        found = repo(target("golden"), target("rebuild"), target("live"))
+        found.ignored_elsewhere = [ROOT / "crates" / "acw-core" / "src" / "lib.rs"]
+        problems = run_tests.check(LAYERS, found)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("crates/acw-core/src/lib.rs has an ignored test outside", problems[0])
+
+    def test_without_the_rust_targets_only_python_is_checked(self) -> None:
+        found = Repo([], ["test_golden.py"], rust_read=False)
+        self.assertEqual(run_tests.check(LAYERS, found), [])
+
+
+class Pending(unittest.TestCase):
+    def test_a_layer_with_targets_is_built_once_one_exists(self) -> None:
+        injection = LAYERS[2]
+        self.assertTrue(run_tests.is_pending(injection, repo()))
+        self.assertFalse(run_tests.is_pending(injection, repo(target("injection", crate="acw-tools"))))
+
+    def test_a_layer_without_targets_stays_pending(self) -> None:
+        self.assertTrue(run_tests.is_pending(LAYERS[3], repo(target("eval"))))
+
+    def test_a_pending_layer_fails_a_release_or_a_run_that_names_it(self) -> None:
+        injection = LAYERS[2]
+        self.assertTrue(run_tests.pending_fails(injection, release=True, explicit=set()))
+        self.assertTrue(run_tests.pending_fails(injection, release=False, explicit={"injection"}))
+        self.assertFalse(run_tests.pending_fails(injection, release=False, explicit={"unit"}))
+
+    def test_the_sets_hold_their_layers(self) -> None:
+        commit, release = run_tests.pick(["commit"]), run_tests.pick(["release"])
+        self.assertFalse(commit[1])
+        self.assertTrue(release[1])
+        names = {layer.name for layer in commit[0]}
+        self.assertTrue({"unit", "golden", "recovery", "workflow", "injection", "secrets"} <= names)
+        self.assertNotIn("eval", names)
+        self.assertNotIn("live", names)
+        self.assertIn("eval", {layer.name for layer in release[0]})
+        with self.assertRaises(SystemExit):
+            run_tests.pick(["nightly"])
+
+
+class Suites(unittest.TestCase):
+    def suites(self, name: str, found: Repo) -> dict[str, run_tests.Suite]:
+        layer = next(layer for layer in LAYERS if layer.name == name)
+        return {s.name: s for s in run_tests.suites(layer, LAYERS, found)}
+
+    def test_unit_runs_every_target_no_layer_names_and_live_targets_normal_tests(self) -> None:
+        found = repo(target("golden"), target("rebuild", ignored=True), target("chat"), target("live", ignored=True))
+        rust = self.suites("unit", found)["rust-unit"].commands
+        self.assertEqual(
+            rust[0], (*run_tests.CARGO_TEST, "--lib", "--bins", "--test", "chat", "--test", "live")
+        )
+        self.assertEqual(rust[1], (*run_tests.CARGO_TEST, "--doc"))
+        python = self.suites("unit", found)["python-unit"].commands[0]
+        self.assertIn("--ignore=tests/test_golden.py", python)
+
+    def test_kernel_targets_run_their_ignored_tests_with_the_worker(self) -> None:
+        found = repo(target("golden"), target("rebuild", ignored=True))
+        suites = self.suites("golden", found)
+        self.assertEqual(
+            suites["rust-golden"].commands, ((*run_tests.CARGO_TEST, "--test", "golden", "--test", "rebuild"),)
+        )
+        self.assertEqual(suites["kernel-golden"].kind, "kernel")
+        self.assertEqual(
+            suites["kernel-golden"].commands,
+            ((*run_tests.CARGO_TEST, "--test", "rebuild", "--", "--ignored", "--nocapture"),),
+        )
+        self.assertEqual(suites["python-golden"].commands[0][-1], "tests/test_golden.py")
+
+    def test_the_live_layer_runs_only_ignored_tests(self) -> None:
+        found = repo(target("live", ignored=True))
+        self.assertEqual(
+            self.suites("live", found)["rust-live"].commands,
+            ((*run_tests.CARGO_TEST, "--test", "live", "--", "--ignored"),),
+        )
+
+    def test_the_repository_s_own_layers_name_each_target_once(self) -> None:
+        claimed = [name for layer in run_tests.LAYERS for name in layer.rust]
+        self.assertEqual(len(claimed), len(set(claimed)))
+        for name, need in run_tests.IGNORED.items():
+            self.assertIn(need, ("kernel", "live", "manual"), name)
+
+
+class Files(unittest.TestCase):
+    def test_a_module_folder_counts_its_files_ignored_tests(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "big"
+            folder.mkdir()
+            (folder / "main.rs").write_text("mod part;\n", encoding="utf-8")
+            (folder / "part.rs").write_text("#[test]\n#[ignore = \"slow\"]\nfn slow() {}\n", encoding="utf-8")
+            self.assertTrue(run_tests.has_ignored(folder / "main.rs"))
+            plain = Path(tmp) / "plain.rs"
+            plain.write_text("#[test]\nfn quick() {}\n", encoding="utf-8")
+            self.assertFalse(run_tests.has_ignored(plain))
+
+    def test_the_staged_runtime_is_out_of_date_once_a_worker_file_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            workers = Path(tmp)
+            (workers / "acw_geometry").mkdir()
+            for name in ("pyproject.toml", "uv.lock", "runtime.toml", "stage_runtime.py"):
+                (workers / name).write_text(name, encoding="utf-8")
+            (workers / "acw_geometry" / "server.py").write_text("one", encoding="utf-8")
+            with mock.patch.object(run_tests, "WORKERS", workers):
+                before = run_tests.staged_from()
+                (workers / "acw_geometry" / "__pycache__").mkdir()
+                (workers / "acw_geometry" / "__pycache__" / "server.pyc").write_bytes(b"cache")
+                self.assertEqual(run_tests.staged_from(), before, "a cache is not the worker's code")
+                (workers / "acw_geometry" / "server.py").write_text("two", encoding="utf-8")
+                self.assertNotEqual(run_tests.staged_from(), before)
+
+
+if __name__ == "__main__":
+    unittest.main()

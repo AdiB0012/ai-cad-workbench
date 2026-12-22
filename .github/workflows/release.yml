@@ -1,0 +1,73 @@
+# A release: every test layer on Windows and Linux, then the installers on a
+# draft GitHub release (spec section 10, NF-23; docs/architecture.md,
+# "Tests"). A layer that fails, or is not built yet, stops the release before
+# anything is published. Push a tag such as v0.1.0 to release; a manual run
+# checks a branch the same way and keeps its installers as the run's
+# artifacts.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Every layer CI runs, with the kernel suites on both systems, and the
+  # installers built, installed and started.
+  ci:
+    name: Layers and installers
+    uses: ./.github/workflows/ci.yml
+    with:
+      release: true
+
+  # A layer that is not built yet stops the release here: the injection set
+  # and the secret scan (ACW-76) and the agent evaluation suite (ACW-74).
+  # The evaluation suite needs a model and its key, so ACW-74 runs it here.
+  gate:
+    name: Release gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Every layer of a release is built
+        run: python3 tools/run_tests.py release --check
+
+  draft:
+    name: Draft release
+    needs: [ci, gate]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: installers-*
+          path: installers
+      # NF-14: releases are signed. Until the signing keys exist (memory.md,
+      # "Waiting on the owner"), the installers are unsigned and the release
+      # stays a draft that says so; the owner publishes it.
+      - name: Draft release with the installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          mkdir upload
+          find installers -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*-setup.exe' \) \
+            -exec cp {} upload/ \;
+          cd upload
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "$TAG" \
+            --notes "Every test layer passed on Windows and Linux. The installers are not signed yet (NF-14)." \
+            -- *
