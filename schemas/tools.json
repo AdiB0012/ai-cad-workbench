@@ -2768,6 +2768,79 @@
       "effect": "propose",
       "errors": [
         "INVALID_INPUT",
+        "DENIED",
+        "LIMIT_EXCEEDED"
+      ],
+      "example": {
+        "input": {
+          "intent": "The new servo tray replaces it",
+          "part": "servo_tray_old"
+        },
+        "measure": {
+          "features_removed": [
+            "outline",
+            "tray",
+            "tray_round"
+          ],
+          "part": "servo_tray_old"
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "project",
+      "id": "delete_part@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "intent": {
+            "$ref": "#/$defs/intent",
+            "description": "Why it goes, in one sentence. The core keeps it as a record of its\nown; the records of the part's features stay (F-207)."
+          },
+          "part": {
+            "$ref": "#/$defs/id",
+            "description": "The part to remove, with its file parts/<part>.feat.json."
+          }
+        },
+        "required": [
+          "part"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `delete_part@1` reports.",
+        "properties": {
+          "features_removed": {
+            "description": "The ids of the features the part held, in their order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "part": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "part",
+          "features_removed"
+        ],
+        "type": "object"
+      },
+      "name": "delete_part",
+      "requirements": [
+        "F-209"
+      ],
+      "risk": "confirm",
+      "summary": "Remove a part file.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
         "LIMIT_EXCEEDED",
         "WORKER_CRASHED",
         "REF_NOT_FOUND",

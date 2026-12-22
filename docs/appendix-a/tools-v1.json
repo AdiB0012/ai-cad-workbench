@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.4: full definitions of the 26 most-used R1 tools. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.7: full definitions of the 27 most-used R1 tools. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -1121,6 +1121,76 @@
         },
         "measure": {
           "part": "motor_mount"
+        }
+      }
+    },
+    {
+      "name": "delete_part",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "confirm",
+      "executor": [
+        "core"
+      ],
+      "summary": "Remove a part file.",
+      "requirements": [
+        "F-209"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id",
+            "description": "The part to remove, with its file parts/<part>.feat.json."
+          },
+          "intent": {
+            "$ref": "#/$defs/intent",
+            "description": "Why it goes, in one sentence. The core keeps it as a record of its own; the records of the part's features stay (F-207)."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "part",
+          "features_removed"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "type": "string"
+          },
+          "features_removed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ids of the features the part held, in their order."
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "DENIED",
+        "LIMIT_EXCEEDED"
+      ],
+      "example": {
+        "input": {
+          "intent": "The new servo tray replaces it",
+          "part": "servo_tray_old"
+        },
+        "measure": {
+          "features_removed": [
+            "outline",
+            "tray",
+            "tray_round"
+          ],
+          "part": "servo_tray_old"
         }
       }
     },
@@ -3824,20 +3894,6 @@
         "AD-13"
       ],
       "summary": "Move the project to a newer fit table; lists the parts it changes."
-    },
-    {
-      "name": "delete_part",
-      "version": 1,
-      "group": "project",
-      "effect": "propose",
-      "risk": "confirm",
-      "executor": [
-        "core"
-      ],
-      "requirements": [
-        "F-209"
-      ],
-      "summary": "Remove a part file."
     },
     {
       "name": "export_slicer_3mf",
