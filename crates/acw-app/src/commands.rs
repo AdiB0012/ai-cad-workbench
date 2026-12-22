@@ -520,7 +520,7 @@ impl Bench {
                 eprintln!("state:patch {} not sent: {err}", patch.revision);
             }
         }
-        let waiting = bench.view_waiting();
+        let waiting = bench.view_waiting() || bench.checks_waiting();
         let revision = bench.revision();
         // While the workbench is held: once it is let go, a reply that ends
         // may start its turn's next reply, and a turn read before that
@@ -536,8 +536,9 @@ impl Bench {
 
     /// Build the parts that wait for their meshes on a thread of their
     /// own, one part per command, so the window's commands take turns with
-    /// them in the queue (AD-16). At most one such thread runs. If it
-    /// fails, the parts wait for the next change to try again.
+    /// them in the queue (AD-16), then check the parts whose checks wait
+    /// (F-504). At most one such thread runs. If it fails, the parts wait
+    /// for the next change to try again.
     fn build_view<R: Runtime>(&self, app: &AppHandle<R>) {
         if self.viewing.swap(true, Ordering::AcqRel) {
             return;
@@ -550,7 +551,9 @@ impl Bench {
                 let mut viewing = Viewing(Arc::clone(&bench.viewing));
                 loop {
                     let built = bench
-                        .change_in_turn(Turn::Builder, &app, |wb, _| Ok(wb.build_view()))
+                        .change_in_turn(Turn::Builder, &app, |wb, _| {
+                            Ok(wb.build_view() || wb.build_checks())
+                        })
                         .is_ok_and(|(built, _)| built);
                     if built {
                         continue;
@@ -558,9 +561,8 @@ impl Bench {
                     drop(viewing);
                     // A change that came in between saw this thread at work
                     // and left its parts to it.
-                    if !bench.read(Workbench::view_waiting)
-                        || bench.viewing.swap(true, Ordering::AcqRel)
-                    {
+                    let waiting = bench.read(|wb| wb.view_waiting() || wb.checks_waiting());
+                    if !waiting || bench.viewing.swap(true, Ordering::AcqRel) {
                         break;
                     }
                     viewing = Viewing(Arc::clone(&bench.viewing));
