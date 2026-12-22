@@ -92,6 +92,18 @@ pub enum Event {
         based_on: u64,
         revision: u64,
     },
+    /// A reply of an AI turn ended, and its provider reported the tokens
+    /// it used (F-305, D-11). It is no call and changes nothing.
+    Usage {
+        at: String,
+        /// The adapter's name, such as `anthropic`.
+        provider: String,
+        model: String,
+        input_tokens: u64,
+        output_tokens: u64,
+        /// `None` when the model's price was unknown.
+        cost_usd: Option<f64>,
+    },
 }
 
 /// Where events go. Writing the log never blocks an edit: the journal

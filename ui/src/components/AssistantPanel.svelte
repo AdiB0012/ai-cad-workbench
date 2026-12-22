@@ -22,6 +22,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { fixText } from '../lib/fixes';
   import { failureMessage, locale, t } from '../lib/i18n/index.svelte';
+  import { costWarnings } from '../lib/costs';
   import { selectionLabel } from '../lib/selection-label';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
@@ -42,6 +43,7 @@
   let answering = $state(false);
 
   const chat = $derived(core.chat);
+  const warnings = $derived(costWarnings(core));
   const open = $derived(core.project !== null);
   const replying = $derived(chat.turn !== null);
   const questions = $derived(chat.questions);
@@ -267,9 +269,10 @@
 
   /** What the turn's limit allowed, in the UI's language: a count, minutes, or US dollars. */
   function limitNote(reached: ChatReached): string {
+    const money = reached.limit === 'cost' || reached.limit === 'budget';
     const number = new Intl.NumberFormat(locale(), {
-      minimumFractionDigits: reached.limit === 'cost' ? 2 : 0,
-      maximumFractionDigits: reached.limit === 'cost' ? 2 : 0,
+      minimumFractionDigits: money ? 2 : 0,
+      maximumFractionDigits: money ? 2 : 0,
     });
     return t(`chat.limit.${reached.limit}`, { allowed: number.format(reached.allowed) });
   }
@@ -441,6 +444,13 @@
     {#if chat.model !== null && !chat.abilities.tools}
       <p class="note limit" data-testid="no-tools">{t('chat.noToolsNote')}</p>
     {/if}
+    {#each warnings as warning (warning)}
+      <!-- F-305: warn before the assistant stops. -->
+      <div class="warning" data-testid="cost-warning">
+        <p class="note limit" role="status">{warning}</p>
+        <ActionButton id="settings.section.providers" variant="text" />
+      </div>
+    {/each}
     {#if locked}
       <!-- F-205: the change waits for the user; the card above offers the same. -->
       <div class="locked" role="group" aria-label={t('plan.decision')}>
@@ -820,6 +830,18 @@
     gap: 6px;
   }
   .locked .note {
+    flex: 1;
+  }
+  .warning {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 4px 4px 10px;
+    border: 1px solid var(--card-line);
+    border-radius: 8px;
+    background: var(--warn-soft);
+  }
+  .warning .note {
     flex: 1;
   }
   .attached {

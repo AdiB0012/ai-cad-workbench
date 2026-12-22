@@ -258,6 +258,11 @@ impl Materials {
         self.library.as_ref().ok_or_else(|| self.why_closed())
     }
 
+    /// Whether the app has opened the library, or failed to.
+    pub fn library_answered(&self) -> bool {
+        self.library.is_some() || self.error.is_some()
+    }
+
     /// Why a change cannot be kept: the library is not open, or its rows
     /// cannot be read.
     fn unavailable(&self) -> Failure {

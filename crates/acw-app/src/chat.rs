@@ -11,6 +11,7 @@ use acw_gateway::{Abilities, Role};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::costs::TotalView;
 use crate::selection::{Kind, Selected};
 use crate::workbench::Failure;
 
@@ -45,8 +46,24 @@ pub struct ChatView {
     /// Whether the cost limit counts the connected model: its price is
     /// known. A model without one is held to the other limits only.
     pub priced: bool,
+    /// What the turn under way, or the last one, has used (F-305).
+    pub spent: SpentView,
+    /// What the conversation's replies have used: the session's cost
+    /// (F-305).
+    pub session: TotalView,
+    /// The cost and token limits the turn under way nears: the panel warns
+    /// before one stops the turn (F-305).
+    pub nearing: Vec<ReachedView>,
     /// What the model in use can do, as the panel needs it (F-302).
     pub abilities: AbilitiesView,
+}
+
+/// What a turn has used so far (F-305).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct SpentView {
+    pub tokens: u64,
+    /// `None` when the model's price is unknown.
+    pub cost_usd: Option<f64>,
 }
 
 /// A tool call that waits for the user's click before it runs.
@@ -96,7 +113,8 @@ impl From<Limits> for LimitsView {
 /// turn had used. Time is in minutes, cost in US dollars.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct ReachedView {
-    /// `tool_calls`, `time`, `tokens` or `cost`.
+    /// `tool_calls`, `time`, `tokens`, `cost`, or `budget`: the provider's
+    /// budget for the month (F-305).
     pub limit: &'static str,
     pub allowed: f64,
     pub used: f64,
@@ -321,6 +339,12 @@ pub fn view(chat: &Conversation, model: Option<&str>, abilities: Abilities) -> C
         }),
         limits: chat.limits().into(),
         priced: chat.price().is_some(),
+        spent: SpentView {
+            tokens: chat.spent().tokens,
+            cost_usd: chat.spent().cost_usd,
+        },
+        session: chat.session().into(),
+        nearing: chat.nearing().iter().map(reached).collect(),
         abilities: abilities.into(),
     }
 }
@@ -332,6 +356,7 @@ fn reached(reached: &Reached) -> ReachedView {
             Limit::Time => "time",
             Limit::Tokens => "tokens",
             Limit::Cost => "cost",
+            Limit::Budget => "budget",
         },
         allowed: reached.allowed,
         used: reached.used,
