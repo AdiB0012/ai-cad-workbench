@@ -2,7 +2,7 @@
 // core checks and decides pass, warn or fail; this file only words a
 // result and finds the faces a finding names in the meshes slice. Face
 // names come from the model and show as text (F-810).
-import type { CheckName, CheckResult, PrintCheckStatus, Failure, PartMesh, SelectTarget } from './core';
+import type { BodyMesh, CheckName, CheckResult, PrintCheckStatus, Failure, PartMesh, SelectTarget } from './core';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 
 const NAMES: Record<CheckName, MessageKey> = {
@@ -81,29 +81,74 @@ export function checksError(error: Failure): string {
   return key ? t(key, { detail: error.detail }) : error.detail;
 }
 
+type FaceAt = { handle: string; face: number };
+
 /**
- * Where the faces `names` of `part` are in the meshes slice: one face of
- * a body for each name, the first that carries it, each face once. A name
- * no drawn face carries is left out.
+ * Where the faces `names` of `part` are in the meshes slice: every face
+ * of a body that carries one of them, each face once, so the viewport
+ * frames all of a name's faces. A name no drawn face carries is left out.
  */
-export function facesNamed(meshes: PartMesh[], part: string, names: readonly string[]): { handle: string; face: number }[] {
+export function facesNamed(meshes: PartMesh[], part: string, names: readonly string[]): FaceAt[] {
   const bodies = meshes.find((m) => m.part === part)?.bodies ?? [];
-  const found: { handle: string; face: number }[] = [];
+  const found: FaceAt[] = [];
   for (const name of names) {
     for (const body of bodies) {
-      const face = body.faces.findIndex((carried) => carried.includes(name));
-      if (face >= 0) {
-        if (!found.some((f) => f.handle === body.handle && f.face === face)) {
+      body.faces.forEach((carried, face) => {
+        if (carried.includes(name) && !found.some((f) => f.handle === body.handle && f.face === face)) {
           found.push({ handle: body.handle, face });
         }
-        break;
-      }
+      });
     }
   }
   return found;
 }
 
-/** The selection a click on a finding makes: its faces, the first one alone, the others added. */
-export function selectionOf(faces: { handle: string; face: number }[]): { target: SelectTarget; add: boolean }[] {
-  return faces.map((face, i) => ({ target: { face }, add: i > 0 }));
+/**
+ * The name a click on face `face` of `body` selects, as the core picks it
+ * (F-110): the one fewest faces of the part carry, the first in name order
+ * among equals. `null` when the face has no name.
+ */
+function clickedName(bodies: BodyMesh[], body: BodyMesh, face: number): string | null {
+  const counts = new Map<string, number>();
+  for (const b of bodies) {
+    for (const carried of b.faces) {
+      for (const name of new Set(carried)) counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  }
+  const own = [...(body.faces[face] ?? [])].sort(
+    (a, b) => (counts.get(a) ?? 0) - (counts.get(b) ?? 0) || (a < b ? -1 : a > b ? 1 : 0),
+  );
+  return own[0] ?? null;
+}
+
+/**
+ * The clicks that select the faces `names` of `part`: the first alone, the
+ * others added. Each name is selected through a face whose click selects
+ * that very name, which takes in all its faces. A name no click selects
+ * is selected through each face that carries it. No name is clicked twice,
+ * since a second click on a selected name takes it out again.
+ */
+export function selectionOf(meshes: PartMesh[], part: string, names: readonly string[]): { target: SelectTarget; add: boolean }[] {
+  const bodies = meshes.find((m) => m.part === part)?.bodies ?? [];
+  const clicks: FaceAt[] = [];
+  const clicked = new Set<string>();
+  const click = (body: BodyMesh, face: number) => {
+    const name = clickedName(bodies, body, face);
+    if (name !== null && !clicked.has(name)) {
+      clicked.add(name);
+      clicks.push({ handle: body.handle, face });
+    }
+  };
+  for (const name of names) {
+    const carriers = bodies.flatMap((body) =>
+      body.faces.flatMap((carried, face) => (carried.includes(name) ? [{ body, face }] : [])),
+    );
+    const exact = carriers.find(({ body, face }) => clickedName(bodies, body, face) === name);
+    if (exact) {
+      click(exact.body, exact.face);
+    } else {
+      for (const { body, face } of carriers) click(body, face);
+    }
+  }
+  return clicks.map((face, i) => ({ target: { face }, add: i > 0 }));
 }

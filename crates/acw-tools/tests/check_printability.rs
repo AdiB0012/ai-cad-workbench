@@ -22,7 +22,8 @@ const AT: &str = "2026-12-22T10:00:00Z";
 const PLA: &str = "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla";
 
 /// A stand-in for the worker: it notes each check it is asked for, and
-/// answers with `answer`. A plate 99 mm thick does not rebuild.
+/// answers with `answer`. A plate 99 mm thick does not rebuild; one 98 mm
+/// thick meets a kernel that did not load.
 #[derive(Clone)]
 struct Worker {
     asked: Arc<Mutex<Vec<Value>>>,
@@ -68,6 +69,12 @@ impl Geometry for Worker {
             return Err(
                 ToolError::new(ErrorCode::KernelFailed, "the extrude fails").at_feature("body")
             );
+        }
+        if extrude.is_some_and(|f| f.values().any(|v| v == &json!(98.0))) {
+            return Err(ToolError::new(
+                ErrorCode::KernelFailed,
+                "the kernel did not load: ImportError",
+            ));
         }
         Ok(json!({ "bodies": {}, "features": [] }))
     }
@@ -332,23 +339,51 @@ fn an_answer_that_says_too_little_is_a_check_failure() {
 #[test]
 fn a_part_that_does_not_rebuild_cannot_be_checked() {
     let worker = Worker::new();
-    let path = made_for_pla(&worker);
-    // Built in the committed model by hand: the gate refuses the edit.
-    let mut state = path.transactions().state().clone();
-    state
-        .apply(&ChangeSet::default().set_parameter("t", "99 mm"))
-        .unwrap();
-    let mut broken = CommandPath::new(
-        Registry::new(),
-        Box::new(LibraryExecutor::new(builtin())),
-        Box::new(worker.clone()),
-        Transactions::new(state, 1),
-    );
+    let mut broken = plate_of(&worker, "99 mm");
     let envelope = check(&mut broken, &plate());
     let err = envelope.error.as_ref().unwrap();
     assert_eq!(err.code, ErrorCode::InvalidInput);
     assert!(err.message.contains("does not rebuild"), "{}", err.message);
     assert!(worker.asked().is_empty());
+}
+
+/// `worker`'s plate, `t` thick, built in the committed model by hand, as
+/// the gate would refuse the edit.
+fn plate_of(worker: &Worker, t: &str) -> CommandPath {
+    let path = made_for_pla(worker);
+    let mut state = path.transactions().state().clone();
+    state
+        .apply(&ChangeSet::default().set_parameter("t", t))
+        .unwrap();
+    CommandPath::new(
+        Registry::new(),
+        Box::new(LibraryExecutor::new(builtin())),
+        Box::new(worker.clone()),
+        Transactions::new(state, 1),
+    )
+}
+
+#[test]
+fn a_rebuild_the_worker_failed_is_reported_until_a_call_runs_it_again() {
+    let worker = Worker::new();
+    let mut path = plate_of(&worker, "98 mm");
+    let waiting = path.part_checks("plate", &Check::ALL, false).unwrap();
+    assert_eq!(waiting.waiting, [Check::Overhang]);
+
+    // A kernel that did not load is the worker's failure, not the part's.
+    let err = path.part_checks("plate", &Check::ALL, true).unwrap_err();
+    assert_eq!(err.code, ErrorCode::WorkerCrashed);
+    assert!(err.message.contains("did not load"), "{}", err.message);
+
+    // Without a run it stands, and nothing waits, so a caller that runs
+    // what waits does not rebuild for ever.
+    let after = path.part_checks("plate", &Check::ALL, false).unwrap();
+    assert!(after.waiting.is_empty());
+    assert_eq!(after.failed.unwrap().code, ErrorCode::WorkerCrashed);
+    assert!(worker.asked().is_empty());
+
+    let envelope = check(&mut path, &plate());
+    assert_eq!(error_of(&envelope).0, ErrorCode::WorkerCrashed);
 }
 
 #[test]

@@ -5,7 +5,7 @@
   // viewport. The core checks; the panel only shows its checks slice.
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import { checkName, checksError, facesNamed, resultDetail, resultLabel, selectionOf, statusName } from '../lib/checks';
+  import { checkName, checksError, resultDetail, resultLabel, selectionOf, statusName } from '../lib/checks';
   import type { CheckResult } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
@@ -23,7 +23,7 @@
   /** Selects the finding's faces and frames them in the viewport. */
   async function show(part: string, names: string[]): Promise<void> {
     view.frame(part, names);
-    for (const { target, add } of selectionOf(facesNamed(core.meshes, part, names))) {
+    for (const { target, add } of selectionOf(core.meshes, part, names)) {
       if (!(await core.selectTarget(target, add))) return;
     }
   }

@@ -89,7 +89,7 @@ pub fn view(
                     },
                     worst: acw_checks::worst(&checked.checks.results),
                     results: checked.checks.results,
-                    error: checked.failed.as_ref().map(failure),
+                    error: checked.failed.as_ref().map(check_failure),
                     part,
                     made_for,
                 },
@@ -114,7 +114,16 @@ pub fn waiting(checks: &[PartChecksView]) -> Option<&str> {
         .map(|c| c.part.as_str())
 }
 
-/// A check's failure, as the window names it.
+/// Why a check that ran has no result. A refusal at no feature is about
+/// the check, such as a part with no body to check, not about a rebuild.
+fn check_failure(err: &ToolError) -> Failure {
+    if err.code == ErrorCode::InvalidInput && err.feature.is_none() {
+        return Failure::new("check_failed", err.message.clone());
+    }
+    failure(err)
+}
+
+/// Why a part cannot be checked, as the window names it.
 fn failure(err: &ToolError) -> Failure {
     let code = match err.code {
         ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded => "worker_failed",

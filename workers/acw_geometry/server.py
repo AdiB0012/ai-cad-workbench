@@ -192,7 +192,8 @@ def printability(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     kernel.wait()
     state, reason = kernel.status()
     if state != "ready":
-        data = {"code": "KERNEL_FAILED", "feature": None, "message": f"the kernel did not load: {reason}"}
+        # The worker's own failure, not the check's: the next run tries again.
+        data = {"code": "WORKER_CRASHED", "feature": None, "message": f"the kernel did not load: {reason}"}
         return error(id_, REBUILD_FAILED, data["message"], data)
     from acw_geometry.checks import check, check_request  # noqa: PLC0415 - after the kernel
     from acw_geometry.errors import RebuildError  # noqa: PLC0415 - after the kernel
@@ -205,6 +206,10 @@ def printability(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
         return {"jsonrpc": "2.0", "id": id_, "result": check(params)}
     except (RebuildError, QueryError) as err:
         return error(id_, REBUILD_FAILED, str(err), err.data())
+    except MemoryError:
+        # The worker ran short, which says nothing about the part.
+        data = {"code": "WORKER_CRASHED", "feature": None, "message": "the worker ran out of memory"}
+        return error(id_, REBUILD_FAILED, data["message"], data)
     except Exception as err:  # noqa: BLE001 - a worker bug must not end the loop
         data = {"code": "KERNEL_FAILED", "feature": None,
                 "message": f"the worker failed: {type(err).__name__}: {err}"}

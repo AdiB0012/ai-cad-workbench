@@ -2833,6 +2833,28 @@ mod tests {
     }
 
     #[test]
+    fn a_part_with_nothing_to_check_says_the_check_could_not_run() {
+        use crate::checks::ChecksState;
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.check_fails.lock().unwrap() = Some(ToolError::new(
+            acw_tools::ErrorCode::InvalidInput,
+            "the part has no body to check",
+        ));
+        let mut wb = meshed(&dir, geometry.clone());
+        assert!(wb.build_view());
+        wb.publish();
+        assert!(wb.build_checks());
+        wb.publish();
+        let failed = checks_of(&wb);
+        assert_eq!(failed.state, ChecksState::Checked);
+        let error = failed.error.unwrap();
+        assert_eq!(error.code, "check_failed");
+        assert_eq!(error.detail, "the part has no body to check");
+        assert!(!wb.checks_waiting());
+    }
+
+    #[test]
     fn a_part_that_does_not_rebuild_is_not_checked() {
         use crate::checks::ChecksState;
         let dir = TempDir::new().unwrap();

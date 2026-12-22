@@ -121,11 +121,18 @@ impl Gate {
                 checked.checks.results = acw_checks::core_results(&target, &rebuilt, &wanted);
             }
             Some(Err(err)) => {
+                // A failure the gate keeps with its rebuilds comes back from
+                // there. Any other, such as a crash or a kernel that did not
+                // load, is kept here for each check, so a call that does not
+                // run reports it rather than waiting for ever; the next call
+                // that runs tries again.
+                let kept_with_rebuild = super::lasting(&err);
                 let err = not_built(part, err);
-                let failed = Failed::of(err.clone());
-                if !failed.lasting {
-                    // Without a rebuild, no check runs: each waits for the
-                    // part to change, or for a call that runs it.
+                if !kept_with_rebuild {
+                    let failed = Failed {
+                        err: err.clone(),
+                        lasting: false,
+                    };
                     let room = 3 * self.room;
                     for &check in &wanted {
                         self.checks.put(key(check), Err(failed.clone()), room);
@@ -263,19 +270,22 @@ impl Gate {
 
 /// Why a part that does not rebuild cannot be checked: `INVALID_INPUT` at
 /// its feature, as `check_printability@1`'s error list has no kernel
-/// failure. A crash or a time limit stays as it is.
+/// failure. A kernel failure at no feature is the worker's, such as a
+/// kernel that did not load: `WORKER_CRASHED`, which the next call tries
+/// again. A crash or a time limit stays as it is.
 fn not_built(part: &str, err: ToolError) -> ToolError {
     let mut out = err;
     out.part = Some(part.to_string());
-    if matches!(
-        out.code,
-        ErrorCode::KernelFailed | ErrorCode::RefNotFound | ErrorCode::RefAmbiguous
-    ) {
-        out.code = ErrorCode::InvalidInput;
-        out.message = format!(
-            "{part} does not rebuild, so it cannot be checked: {}",
-            out.message
-        );
+    match (out.code, &out.feature) {
+        (ErrorCode::KernelFailed, None) => out.code = ErrorCode::WorkerCrashed,
+        (ErrorCode::KernelFailed | ErrorCode::RefNotFound | ErrorCode::RefAmbiguous, _) => {
+            out.code = ErrorCode::InvalidInput;
+            out.message = format!(
+                "{part} does not rebuild, so it cannot be checked: {}",
+                out.message
+            );
+        }
+        _ => {}
     }
     out
 }

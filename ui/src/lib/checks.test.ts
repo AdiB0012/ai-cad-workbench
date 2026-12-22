@@ -31,6 +31,16 @@ const MESHES: PartMesh[] = [
   },
 ];
 
+/** A ledge whose underside is cut in two: both pieces carry its name. */
+const LEDGE: PartMesh[] = [
+  {
+    part: 'ledge',
+    state: 'ready',
+    error: null,
+    bodies: [{ body: 'main', handle: 'l', triangles: 12, faces: [['slab.start'], ['slab.start'], ['slab.end']], edges: [] }],
+  },
+];
+
 describe('the words for a check result (F-504)', () => {
   afterEach(() => setLocale('en'));
 
@@ -83,21 +93,54 @@ describe('the words for a check result (F-504)', () => {
 });
 
 describe('a finding finds its faces in the meshes', () => {
-  it('takes the first face of a body that carries each name, each face once', () => {
+  it('frames every face that carries a name, each face once', () => {
     expect(facesNamed(MESHES, 'bracket', ['lip.side[e1]', 'pin.side'])).toEqual([
       { handle: 'a', face: 2 },
       { handle: 'b', face: 0 },
     ]);
-    // Two names of one face select it once.
+    // Two names of one face frame it once.
     expect(facesNamed(MESHES, 'bracket', ['base.end', 'lip.end'])).toEqual([{ handle: 'a', face: 1 }]);
     expect(facesNamed(MESHES, 'bracket', ['gone'])).toEqual([]);
     expect(facesNamed(MESHES, 'other', ['base.start'])).toEqual([]);
+    // A name two faces carry, such as both sides of a ledge, frames both.
+    expect(facesNamed(LEDGE, 'ledge', ['slab.start'])).toEqual([
+      { handle: 'l', face: 0 },
+      { handle: 'l', face: 1 },
+    ]);
   });
 
-  it('selects the first face alone and adds the others', () => {
-    expect(selectionOf([{ handle: 'a', face: 2 }, { handle: 'b', face: 0 }])).toEqual([
+  it('selects each name once, the first alone and the others added', () => {
+    expect(selectionOf(MESHES, 'bracket', ['lip.side[e1]', 'pin.side'])).toEqual([
       { target: { face: { handle: 'a', face: 2 } }, add: false },
       { target: { face: { handle: 'b', face: 0 } }, add: true },
+    ]);
+    // One click selects a name both sides of the ledge carry.
+    expect(selectionOf(LEDGE, 'ledge', ['slab.start'])).toEqual([
+      { target: { face: { handle: 'l', face: 0 } }, add: false },
+    ]);
+    expect(selectionOf(MESHES, 'bracket', ['gone'])).toEqual([]);
+  });
+
+  it("clicks the face whose click selects the name, and never a selected name twice", () => {
+    // Face 0 also carries `cut.end`, which fewer faces carry, so a click on
+    // it selects `cut.end`: `slab.start` is selected through face 1.
+    const cut: PartMesh[] = [{
+      ...LEDGE[0]!,
+      bodies: [{ ...LEDGE[0]!.bodies[0]!, faces: [['slab.start', 'cut.end'], ['slab.start'], ['slab.end']] }],
+    }];
+    expect(selectionOf(cut, 'ledge', ['slab.start', 'cut.end'])).toEqual([
+      { target: { face: { handle: 'l', face: 1 } }, add: false },
+      { target: { face: { handle: 'l', face: 0 } }, add: true },
+    ]);
+    // A name no click selects goes through each face that carries it, by
+    // the names those clicks select, each once.
+    const shared: PartMesh[] = [{
+      ...LEDGE[0]!,
+      bodies: [{ ...LEDGE[0]!.bodies[0]!, faces: [['wide', 'a.end'], ['wide', 'b.end'], ['wide', 'b.end']] }],
+    }];
+    expect(selectionOf(shared, 'ledge', ['wide'])).toEqual([
+      { target: { face: { handle: 'l', face: 0 } }, add: false },
+      { target: { face: { handle: 'l', face: 1 } }, add: true },
     ]);
   });
 });

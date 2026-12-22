@@ -12,7 +12,7 @@ import pytest
 from acw_geometry import frame
 from acw_geometry.checks import check, check_request
 from acw_geometry.query import QueryError
-from acw_geometry.server import INVALID_PARAMS, REBUILD_FAILED, Kernel, serve
+from acw_geometry.server import INVALID_PARAMS, REBUILD_FAILED, Kernel, printability, serve
 from test_blends import FRONT, chamfer, edge, fillet
 from test_rebuild import extrude, part, plate, rect, sketch
 
@@ -150,3 +150,29 @@ def test_the_server_answers_a_check_and_names_why_one_stops() -> None:
     reply = _ask(broken)
     assert reply["error"]["code"] == REBUILD_FAILED
     assert reply["error"]["data"]["feature"] == "x"
+
+
+def test_a_kernel_that_did_not_load_is_the_worker_s_failure_not_the_check_s() -> None:
+    kernel = Kernel()
+    kernel._status = ("failed", "ImportError: no OCP")
+    kernel._ready.set()
+    params = {**part(*ledge()), "checks": {"overhang": {"max_deg": 45.0}}}
+    error = printability(1, params, kernel)["error"]
+    assert error["code"] == REBUILD_FAILED
+    assert error["data"]["code"] == "WORKER_CRASHED"
+    assert error["data"]["feature"] is None
+    assert "ImportError: no OCP" in error["data"]["message"]
+
+
+def test_a_worker_out_of_memory_is_its_own_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    def short(_params: Any) -> dict[str, Any]:
+        raise MemoryError
+
+    # The server imports `check` from its module on each call.
+    monkeypatch.setattr("acw_geometry.checks.check", short)
+    kernel = Kernel()
+    kernel._status = ("ready", None)
+    kernel._ready.set()
+    params = {**part(*ledge()), "checks": {"overhang": {"max_deg": 45.0}}}
+    error = printability(1, params, kernel)["error"]
+    assert error["data"]["code"] == "WORKER_CRASHED"
