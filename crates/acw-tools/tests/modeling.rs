@@ -461,6 +461,13 @@ fn a_feature_from_the_menu_equals_the_same_one_from_an_ai_turn() {
             json!({ "axis": { "edge": ["plate.end", "plate.side[e_front]"] },
                     "profile": "outline", "operation": "add", "angle_deg": 90 }),
         ),
+        // ACW-56: an M3 heat insert at a typed position; the plate is made
+        // for PLA on a P1S, whose fit table gives the numbers.
+        (
+            "add_hole",
+            json!({ "on": { "face": "plate.end" }, "kind": "heat_insert", "size": "M3",
+                    "at": [{ "id": "p1", "at_mm": [5, 5] }] }),
+        ),
     ];
     let menu = acw_tools::catalogue::menu_tools(&Registry::new());
     for (tool, fields) in entries {
@@ -484,7 +491,7 @@ fn a_feature_from_the_menu_equals_the_same_one_from_an_ai_turn() {
             let text = serde_json::to_string(&envelope.measure).unwrap();
             serde_json::from_str::<Value>(&text.replace(id, "<id>")).unwrap()
         };
-        let mut path = sketched_plate();
+        let mut path = sketched_plate_for_pla();
         let before = path.transactions().state().clone();
 
         let by_hand = hand(&mut path, tool, input("by_hand_1", "By hand"));
@@ -571,6 +578,34 @@ fn sketched_plate() -> CommandPath {
 
 fn sketched_plate_on(geometry: Box<dyn Geometry + Send>) -> CommandPath {
     let mut path = project(geometry);
+    assert!(hand(&mut path, "add_sketch", square("outline", "The outline")).ok);
+    assert!(
+        hand(
+            &mut path,
+            "add_extrude",
+            extrude("plate", "outline", json!(4), "new")
+        )
+        .ok
+    );
+    path
+}
+
+/// [`sketched_plate`] on a project made for PLA on a P1S, its default
+/// target (F-800), so holes by kind have a fit table (F-503).
+fn sketched_plate_for_pla() -> CommandPath {
+    let mut model = state();
+    let target = json!({ "printer": "bambu-lab-p1s", "material": "pla" });
+    let user = Context::user();
+    let checked = Registry::new().check(&user, "set_target", &target).unwrap();
+    let outcome = CoreExecutor.run(checked.call(), &user, &model).unwrap();
+    let change: ChangeSet = serde_json::from_value(outcome.change.unwrap()).unwrap();
+    model.apply(&change).unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(Kernel::default()),
+        Transactions::new(model, 1),
+    );
     assert!(hand(&mut path, "add_sketch", square("outline", "The outline")).ok);
     assert!(
         hand(

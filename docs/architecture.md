@@ -4,7 +4,19 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.58, draft. It implements Pflichtenheft version 0.12. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.59, draft. It implements Pflichtenheft version 0.12. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.59
+
+Version 0.59 turns holes by kind into numbers and drills them (ACW-56, F-503, F-501).
+
+| Area | Change |
+| --- | --- |
+| Rules engine | The rule for each hole kind: which standard part's size it starts from, which fit-table value it adds, and how deep it goes. Which bearings have a seat. |
+| Executors | `add_hole` runs in the core. Its measurements add the numbers the rebuild request resolved and where they came from, and warn on a default fit table. |
+| Worker API | The core reads the fit table of each part's target from `targets.lock` while it builds the request, and uses it only when it belongs to the target's printer and material. A hole sends its kind, a captive nut's pocket and a bearing seat's opening. What the worker builds for each kind, and what it refuses. A hole may start over a coaxial round hole that it covers, so a part can hold a bearing seat on each side. |
+| Open questions | Whether a bearing seat should take the hole shrink into account. |
+| Overview | `acw-core` takes the numbers of holes by kind from `acw-rules` too. |
 
 ### Changes in version 0.58
 
@@ -677,7 +689,7 @@ The UI, the agent and later MCP clients all reach parts through `acw-tools`. Tha
 | `acw-store` | Project files, schema migrations, SQLite library, file watcher | F-100, NF-22 | R1 |
 | `acw-net` | The one place that opens sockets: HTTP for models, and MQTT and FTP for the printer in R3; loopback-only mode, connection log, keychain access | F-304, F-306, NF-17 | R1 |
 
-`acw-core` depends on `acw-rules`: it turns the size of a standard part into finished numbers when it builds a rebuild request (F-401, AD-04). `acw-rules` depends on no other crate of the app.
+`acw-core` depends on `acw-rules`: it turns the size of a standard part, and a hole's kind and size with the part's fit table, into finished numbers when it builds a rebuild request (F-401, F-503, AD-04). `acw-rules` depends on no other crate of the app.
 
 `acw-eval` sits beside these as a headless entry point: it drives `acw-agent` and `acw-tools` for the evaluation suite without a UI.
 
@@ -728,7 +740,7 @@ Every tool returns the same envelope. The values below are illustrative only.
     "part": "motor_mount",
     "ops": [{ "add_feature": { "id": "f12", "type": "hole", "kind": "heat_insert", "size": "M3", "on": "motor_mount.top" } }]
   },
-  "measure": { "hole_d_mm": 4.1, "hole_depth_mm": 5.7, "fit_source": "default:P1S/PETG" },
+  "measure": { "hole_d_mm": 4.372, "hole_depth_mm": 6.7, "fit_source": "default:bambu-lab-p1s/petg" },
   "warnings": [{ "code": "FIT_UNCALIBRATED", "part": "motor_mount" }],
   "affected": ["motor_mount"]
 }
@@ -778,6 +790,7 @@ Every error names where it happened (part, feature, reference). An error of a pa
 - **Feature tools** run in the core. The executor turns the input into the graph's form (Appendix A, 2.1), appends the feature to its part, declares the body a sketch or a `new` operation names, and writes the intent record. The rebuild gate then rebuilds the part, and the tool's measurements come from that rebuild, never from the executor.
 - **Sketches** have no solid, so the core measures them from the rebuild request: its loops, its open chains and the area they bound (Appendix A, 2.2).
 - **Edits of a part's graph** run in the core too: `set_feature`, `delete_feature`, `set_alias`, and `create_part` for a new part. The rebuild gate checks the part each one changes, so a deletion that a later feature depends on is refused at that feature, with its error (Appendix A, 2.7). A deletion is measured like an edit, over the whole part. `delete_part` takes a whole part out, so nothing is left to rebuild; it reports the features the part held.
+- **`add_hole`** runs in the core like the other feature tools, and the feature keeps only the kind and the size (AD-04). The core resolves the hole as the rebuild request does, from the fit table of the part's target, and adds those numbers to the rebuild's measurements: the diameter, a blind hole's depth, a captive nut's pocket, a bearing seat's opening, `fit_source` and the ids of the points (Appendix A, 2.13). A default table gives the call `FIT_UNCALIBRATED`, with the part and the feature (F-501). So does `set_feature` on a hole by kind, and a pattern or a mirror that copies one.
 - **`set_target`** runs in the core and pins from the printers, materials and fit tables of the app's library (Appendix A, 2.9). The app shares them with the executor as a catalog, and replaces it whenever the library changes. The library is not part of the model, so a replay of an action log gives the same target only with the same library; the change itself, the journal and undo hold every value.
 - **`add_standard_part`** runs in the core like a feature tool (Appendix A, 2.11). The core takes the size's numbers from the rules engine's tables when it builds the rebuild request, so the graph names the size and never holds a dimension (AD-04). It gives the size, its nominal dimensions and the faces made, and no volume: a standard part is no body.
 - **`measure` and `find_faces`** go to the geometry worker's `query`, on the part as the caller sees it: the committed model for a read, the staged one inside a turn.
@@ -897,7 +910,10 @@ The core builds the request in `acw-core` (`rebuild::request`) from the part's f
 - An axis is `{"axis": "X" | "Y" | "Z"}`, `{"sketch_line": "<sketch>.<line>"}` or `{"edge": [<name>, <name>], "expect": ...}`, each with `"reverse": true | false`. The worker gives it its sense as Appendix B, section 5.2 says.
 - A `revolve` sends `angle_deg`, 360 when the graph gives no angle. An angle within 1e-9 deg of 360 goes out as 360, so the core and the worker agree on whether the revolve has caps. A `loft` sends `ruled`, false by default; a `sweep` sends its `path` sketch. A sweep moves its profile along the path from where the profile lies, so the profile need not touch the path's start.
 - A `boolean` sends its `operation` and its `tool` body, which it uses up. A `pattern` sends its `features` with `linear` (`direction`, `count`, `spacing_mm`) or `polar` (`axis`, `count`, `angle_deg`, `step_deg`). The core works out the step, so the worker turns copy `i` by `i` steps (Appendix B, 4.3). A `mirror` sends its `plane`: a base plane with `offset_mm`, or a face reference.
-- A `hole` sends `diameter_mm`, `through`, and `depth_mm` when it is blind. Its points come as `points` (each with `id` and `at_mm` in the face's frame) or as the `sketch` whose points place it.
+- A `hole` sends its `kind`, `diameter_mm`, `through`, and `depth_mm` when it is blind. Its points come as `points` (each with `id` and `at_mm` in the face's frame) or as the `sketch` whose points place it.
+  - A hole by kind sends only numbers the rules engine made (F-503, AD-04). While it builds the request, the core reads the fit table of the part's target in `targets.lock`: the part's own target or the project's default (AD-13). The table must be that of the target's printer, or of the built-in printer an imported one names in `fit_printer`, and of the target's material, by its `fit_material` for one the user added. A part with no hole by kind reads no target. A part with one and no readable target is refused with `INVALID_INPUT` at the hole's `kind`. The numbers are in the feature's hash, so a new table gives the part a new version (AD-14).
+  - A captive nut also sends `nut_flats_mm` and `nut_depth_mm`. The worker cuts a hexagonal pocket at the hole's start, with two corners on the frame's first axis, and names its faces `.nut`. Its hole goes through.
+  - A bearing seat also sends `opening_d_mm`. The worker names the seat's floor `.seat`, the shoulder the bearing sits on, and cuts a hole of that diameter through it, named `.opening`.
 - A `standard_part` sends its `kind`, a screw's `style`, the plane or face it stands `on`, `offset_mm`, `reverse`, and `nominal`: the size's finished numbers in millimetres, such as `d_mm` and `head_h_mm`. Its places come as `points` or a `sketch`, as a hole's do, or as `hole`, the hole feature at whose centres it stands. It has no `body`.
 - Suppressed features are left out, so their names do not exist (F-107).
 - `hash` is the SHA-256 of the feature's other fields as canonical JSON: keys sorted, no spaces. The solid cache builds on it (steps 2 and 3).
@@ -932,10 +948,11 @@ The worker refuses geometry the request alone cannot rule out. These are `INVALI
 
 - a revolve profile on both sides of its axis;
 - a loft or sweep that spans no volume;
-- a hole centre off its face, or a hole's sketch point off the face's plane;
+- a hole centre off its face, or a hole's sketch point off the face's plane. A centre may lie in a round hole of the face that the new hole covers, coaxial and no wider: a bearing seat over the opening of a seat on the far side, or over a screw hole;
 - a copied hole that lands outside every face of the body;
 - a copy that adds a loose solid, or that cuts nothing;
-- a blind hole, or a copy of one, that runs out of the part and has no floor.
+- a blind hole, or a copy of one, that runs out of the part and has no floor; for a heat insert, a tapped hole, a captive nut's pocket or a bearing seat, the message says that the rules engine decides the depth, so the part must be thicker there or the hole another kind or size;
+- a captive nut's pocket no wider than its hole, or a bearing seat's opening no narrower than its seat.
 
 A standard part's point may lie off the face it stands on, as a screw stands over its hole. A sketch's points must lie on that face's plane, and a hole must run square to it.
 
@@ -1195,6 +1212,14 @@ The next step for a part is derived the same way, from its status, its open warn
   - A material the user adds gets no fit table of its own, so the wizard does not offer it. It builds with the fit tables of the built-in material it was copied from, default or calibrated, and names that material in `fit_material`. A copy of a copy names the same built-in material, and an edit never changes it (owner decisions on ACW-54). No other material has a `fit_material`.
   - An imported printer has no default table of its own, since no slicer states one. It names a built-in printer in `fit_printer` and builds with that printer's default tables until it is calibrated: the same printer when it is built in, such as a P1S set up in OrcaSlicer, otherwise the P1S. A calibration belongs to the imported printer's own id. This is a working choice on ACW-53; the owner can change it.
 - **Intent to numbers:** hole kinds, insert specs, bearing seats and pins turn into exact diameters and depths from the active fit table (F-503).
+  - A hole starts from the nominal size of a standard part in the tables below, and adds a value of the part's fit table. Every value is per side, so a diameter grows by twice the value. Sizes are kept to the micrometre.
+  - A clearance hole is the thread plus the loose clearance, as the spec's table in section 4.5 says. It goes through, unless the call gives a depth.
+  - A heat insert's hole is the hole its maker asks for plus the hole shrink, and as deep as the maker's hole.
+  - A tapped hole in plastic is the tap drill, the thread less its pitch, plus the hole shrink. It goes twice the thread deep: the least engagement TR Fastenings gives for its screws for plastics ("Plas-Tech 30-20 technical information").
+  - A captive nut is a clearance hole through the part, with a hexagonal pocket at its start. The pocket is the nut's width across flats plus the hole shrink, as deep as the regular nut (ISO 4032).
+  - A bearing seat is the bearing's outer diameter plus the press clearance, and as deep as the bearing is wide, as section 4.5 says. Under the bearing it leaves a shoulder, with an opening through it: the middle of the housing shoulder range the bearing's table gives, plus the hole shrink. A bearing whose table gives no shoulder has no seat, and is refused with the bearings that have one.
+  - The heat insert's hole, the tap drill, the nut's pocket and the seat's opening hold a metal part in the size its maker or standard gives. A printed hole comes out smaller by the hole shrink, so each adds it (owner decision on ACW-54). The clearance hole and the bearing seat follow the spec's table in section 4.5 with their fit value alone, and add no hole shrink. With the P1S default for PLA, a 608 seat is drawn 22.2 mm; if it shrinks by the table's hole shrink, it prints about 21.83 mm, a press fit of about 0.17 mm. Whether a seat should also take the hole shrink into account is an open question ("Open questions").
+  - Each result lists the table values it used, so a flag on default fits (F-501), a check after a target change (F-805) and a fit correction (F-904) can tell which sizes came from the table.
 - **Materials:** density, strength, heat limit, shrinkage and minimum wall, user-editable (F-502).
   - The built-in materials are TOML files in `crates/acw-rules/data/materials/`, compiled into the app, one for each material of F-502. Fit tables are keyed by a material's id and a printer profile's id; a material the user added is looked up by its `fit_material`.
   - Each material carries the values one filament's maker publishes, and names that filament. Strength is the tensile strength of printed test bars, along the layers and across them. The heat limit is the heat deflection temperature under a load of ISO 75.
@@ -1507,5 +1532,6 @@ Each decision has one status. **From spec:** taken from the Pflichtenheft. **Acc
 - What does F-500 ask of a printer profile with "materials"? This version reads it as the library's materials with a fit table each. It could also mean the filaments a slicer lists for a printer, or the ones the printer's nozzle temperature allows; neither is imported.
 - May the user set every capability by hand, as F-302 says? The adapters decide some themselves: Claude on the plan gives no structured output (AD-22), and both Claude adapters only stream. Setting those would change nothing the adapter sends, so the settings show them as set by the app.
 - Does an edge reference take `expect`? Appendix B, 5.2 says it does, as for faces; the tool type `EdgeRef` takes only `edge`. Until the owner decides, the selection names an edge only by faces with names of their own.
+- Should a bearing seat take the hole shrink into account (F-503)? The spec's table in section 4.5 sizes it as the outer diameter plus the press value, and the code follows it. The press value is measured between a printed peg and a printed hole, while a bearing is metal, which does not grow as a printed peg does. So the fit on the bearing depends on press and hole shrink together: a calibrated table whose press value reaches its hole shrink would leave the bearing loose. The printed coupon (ACW-16) and a first printed seat will show; until the owner decides, the seat follows the spec.
 - Which kinds of assertion does the plan card need beyond size, hole diameter, clearance and passed checks? The R1 evaluation tasks will show.
 - Which OS mechanism isolates the R3 script sandbox? A separate process does not block the network by itself (NF-11). Candidates are an AppContainer with a job object on Windows, Landlock with seccomp on Linux and a sandbox profile on macOS; the geometry workers could reuse the same one.
