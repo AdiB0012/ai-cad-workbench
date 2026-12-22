@@ -228,7 +228,20 @@ def test_the_server_exports_and_refuses_what_it_cannot_write(tmp_path: Path) -> 
     assert stopped["data"]["code"] == "INVALID_INPUT"
     failed = kernel("failed", "ImportError: no OCP")
     failed._ready.set()
-    assert server.export(6, good, failed)["error"]["data"]["code"] == "KERNEL_FAILED"
+    # The worker's own failure, not a finding about the file.
+    assert server.export(6, good, failed)["error"]["data"]["code"] == "WORKER_CRASHED"
+
+
+def test_a_fault_of_the_worker_is_no_finding_about_the_part(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(_params: object) -> None:
+        raise TypeError("a bug")
+
+    monkeypatch.setattr("acw_geometry.export.export_part", broken)
+    params = {**part(*plate()), "format": "stl", "out_dir": str(project(tmp_path))}
+    data = server.export(9, params, ready_kernel())["error"]["data"]
+    assert data["code"] == "WORKER_CRASHED"
+    assert data["feature"] is None
 
 
 def test_a_file_that_cannot_be_written_names_no_path(tmp_path: Path) -> None:

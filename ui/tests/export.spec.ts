@@ -24,6 +24,10 @@ function exports(page: Page) {
 
 test('the menu exports the part and the row names the file', async ({ page }) => {
   const { errors, outside } = await openGearbox(page);
+  await page.getByRole('tab', { name: 'History' }).click();
+  const steps = page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem');
+  await expect(steps).not.toHaveCount(0);
+  const before = await steps.allTextContents();
   await trigger(page).click();
   await expect(menu(page).getByRole('menuitem')).toHaveText([/^3MF/, /^STEP/, /^STL/]);
   // The whole menu is in the window, over the panel's edge if need be.
@@ -39,8 +43,8 @@ test('the menu exports the part and the row names the file', async ({ page }) =>
   expect(await exports(page)).toEqual([
     { tool: 'export', input: { part: 'motor_mount', format: 'step' }, label: 'Export motor_mount as STEP' },
   ]);
-  // Exporting is no edit: nothing to undo comes of it.
-  await expect(page.getByRole('button', { name: 'Redo' })).toBeDisabled();
+  // Exporting is no edit: the history has the steps it had.
+  expect(await steps.allTextContents()).toEqual(before);
   // Once the model changes, the file is an earlier version: the line goes.
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(said).toBeHidden();
@@ -81,4 +85,25 @@ test('the palette opens the menu with the focus in it', async ({ page }) => {
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await palette.locator('[data-action-id="export.menu.motor_mount"]').click();
   await expect(menu(page).getByRole('menuitem', { name: '3MF' })).toBeFocused();
+});
+
+test('the menu closes when its panel scrolls, not when another list does', async ({ page }) => {
+  await openGearbox(page);
+  await trigger(page).click();
+  // The chat scrolls by itself while a reply comes in.
+  await page.getByRole('list', { name: 'Conversation' }).dispatchEvent('scroll');
+  await expect(menu(page).getByRole('menuitem', { name: '3MF' })).toBeFocused();
+  await panel(page).locator('.content').dispatchEvent('scroll');
+  await expect(menu(page)).toBeHidden();
+  await expect(trigger(page)).toBeFocused();
+});
+
+test('the palette exports while the project panel is closed, and opens it for the answer', async ({ page }) => {
+  await openGearbox(page);
+  await panel(page).getByRole('button', { name: 'Minimize the project panel' }).click();
+  await expect(panel(page)).toBeHidden();
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('motor_mount as STL');
+  await page.keyboard.press('Enter');
+  await expect(panel(page).getByText(/^Saved exports\/motor_mount-.*\.stl/)).toBeVisible();
 });

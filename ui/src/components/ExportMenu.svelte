@@ -5,9 +5,9 @@
   // there is none. The core names the file and picks no other place.
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { ExportFormat } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { t, type MessageKey } from '../lib/i18n/index.svelte';
+  import { t } from '../lib/i18n/index.svelte';
+  import { EXPORT_FORMATS } from '../lib/project-actions';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
   import Icon from './Icon.svelte';
@@ -16,13 +16,6 @@
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
-
-  /** The formats, as the menu lists them, and what each is for. */
-  const FORMATS: readonly { id: ExportFormat; name: string; use: MessageKey }[] = [
-    { id: '3mf', name: '3MF', use: 'export.use.3mf' },
-    { id: 'step', name: 'STEP', use: 'export.use.step' },
-    { id: 'stl', name: 'STL', use: 'export.use.stl' },
-  ];
 
   let open = $state(false);
   /** Where the menu sits in the window: it floats above the panel, so the
@@ -71,34 +64,24 @@
   function close(): void {
     if (!open) return;
     open = false;
-    picker?.querySelector('button')?.focus();
+    picker?.querySelector('button')?.focus({ preventScroll: true });
   }
 
-  // Each format of each part is an action, so the palette can export
-  // without the menu (NF-20).
-  $effect.pre(() => {
-    const removes = [
-      actions.register({
-        id: menuId,
-        label: () => 'export.menu',
-        params: () => ({ part }),
-        // From the palette, after it has closed and given its focus back.
-        run: () => void tick().then(toggle),
-      }),
-      ...FORMATS.map((format) =>
-        actions.register({
-          id: `export.${format.id}.${part}`,
-          label: () => 'export.as',
-          params: () => ({ part, format: format.name }),
-          run: () => {
-            close();
-            void core.exportPart(part, format.id, t('export.as', { part, format: format.name }));
-          },
-        }),
-      ),
-    ];
-    return () => removes.forEach((remove) => remove());
-  });
+  /** Runs the picked format's action, which the window registers for every part. */
+  function pick(format: string): void {
+    close();
+    actions.run(`export.${format}.${part}`);
+  }
+
+  $effect.pre(() =>
+    actions.register({
+      id: menuId,
+      label: () => 'export.menu',
+      params: () => ({ part }),
+      // From the palette, after it has closed and given its focus back.
+      run: () => void tick().then(toggle),
+    }),
+  );
 
   function onkeydown(event: KeyboardEvent): void {
     const list = items();
@@ -109,10 +92,15 @@
     list[(to + list.length) % list.length]?.focus();
   }
 
-  // A click or a focus outside closes the menu, and so does scrolling the
-  // panel, which would leave it behind its button.
+  // A click or a focus outside closes the menu.
   function onoutside(event: Event): void {
     if (open && !picker?.contains(event.target as Node | null)) open = false;
+  }
+
+  // So does scrolling what holds the button, which would leave the menu
+  // behind it. Anything else may scroll, such as the chat under a reply.
+  function onscroll(event: Event): void {
+    if (picker && (event.target as Node).contains(picker)) close();
   }
 
   function ondocumentkey(event: KeyboardEvent): void {
@@ -126,10 +114,10 @@
 <svelte:document
   onpointerdown={onoutside}
   onfocusin={onoutside}
-  onscrollcapture={onoutside}
+  onscrollcapture={onscroll}
   onkeydowncapture={ondocumentkey}
 />
-<svelte:window onresize={() => (open = false)} />
+<svelte:window onresize={() => open && placeMenu()} />
 
 <span class="picker" bind:this={picker}>
   <ActionButton id={menuId} popup={open}><Icon name="export" size={14} /></ActionButton>
@@ -144,14 +132,14 @@
       style:top={`${place.top}px`}
       {onkeydown}
     >
-      {#each FORMATS as format (format.id)}
+      {#each EXPORT_FORMATS as format (format.id)}
         <button
           type="button"
           role="menuitem"
           class="item"
           tabindex="-1"
           data-action={`export.${format.id}.${part}`}
-          onclick={() => actions.run(`export.${format.id}.${part}`)}
+          onclick={() => pick(format.id)}
         >
           <span>{format.name}</span><span class="use">{t(format.use)}</span>
         </button>

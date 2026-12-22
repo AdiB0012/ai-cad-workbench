@@ -359,6 +359,24 @@ fn named_file<'a>(result: &'a Value, format: &str) -> Result<&'a str, ToolError>
     })
 }
 
+/// The `exports/` folder of the project at `root`. A link there is refused:
+/// the export would leave the project without the user's say (F-209), and a
+/// shared project can bring one along.
+pub fn exports_dir(root: &Path) -> Result<PathBuf, ToolError> {
+    let exports = root.join(layout::EXPORTS);
+    // On Windows a junction counts as a link too.
+    if std::fs::symlink_metadata(&exports).is_ok_and(|there| there.is_symlink()) {
+        return Err(ToolError::new(
+            ErrorCode::InvalidInput,
+            format!(
+                "{0}/ is a link, so the file would leave the project; put a folder in its place",
+                layout::EXPORTS
+            ),
+        ));
+    }
+    Ok(exports)
+}
+
 /// Copies an export from the cache to `<stem>.<extension>` in `exports`,
 /// and returns the name it got and its size. A file that is there already
 /// and differs is never replaced (F-209): a slicer may have saved the
@@ -559,6 +577,7 @@ impl Geometry for WorkerGeometry {
                 "this part belongs to no project folder, so it has no exports/ to go to",
             )
         })?;
+        let exports = exports_dir(root)?;
         let extension = format.extension();
         let cache = layout::export_cache_dir(root);
         let params = export_params(request, extension, &cache)?;
@@ -570,7 +589,6 @@ impl Geometry for WorkerGeometry {
             .get("part")
             .and_then(Value::as_str)
             .unwrap_or("part");
-        let exports = root.join(layout::EXPORTS);
         let (name, bytes) =
             place_export(&cached, &exports, &format!("{part}-{version}"), extension).map_err(
                 |err| {
@@ -813,6 +831,26 @@ mod tests {
         assert_eq!(read("plate-3f9a2c1e-2.step"), "first");
         // No temporary file is left.
         assert_eq!(std::fs::read_dir(&exports).unwrap().count(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_exports_folder_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        // None yet, as in a clone, and a folder are both fine.
+        assert_eq!(exports_dir(&root).unwrap(), root.join("exports"));
+        std::fs::create_dir(root.join("exports")).unwrap();
+        exports_dir(&root).unwrap();
+        std::fs::remove_dir(root.join("exports")).unwrap();
+        std::os::unix::fs::symlink(dir.path(), root.join("exports")).unwrap();
+        let err = exports_dir(&root).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert!(
+            !err.message.contains(dir.path().to_str().unwrap()),
+            "{err:?}"
+        );
     }
 
     #[tokio::test]

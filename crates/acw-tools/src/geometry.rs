@@ -991,7 +991,8 @@ fn rebuild_as_input(part: &str, err: ToolError) -> ToolError {
 /// part that does not rebuild is `INVALID_INPUT`, at its feature. When the
 /// part rebuilt and only its file failed, such as a body that does not mesh
 /// to a closed surface (AC-04), it is `CHECK_FAILED`. The worker's own
-/// failures, a crash or a time limit, stay as they are.
+/// failures, a crash, a kernel that did not load or a time limit, stay as
+/// they are.
 fn export_error(part: &str, err: ToolError) -> ToolError {
     let mut out = err;
     out.part = Some(part.to_string());
