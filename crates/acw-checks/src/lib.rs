@@ -11,6 +11,7 @@
 //! - **Core checks** read only the target and the rebuild result the gate
 //!   kept, such as its bounding box. They run at once, also while the
 //!   worker is busy or down, so an oversized part shows at once (F-802).
+//!   The fit in the usable volume is one: [`core_results`].
 //! - **Worker checks** need the kernel's shapes: the worker's `check`
 //!   method measures them, and [`read_answer`] turns its answer into
 //!   results.
@@ -24,7 +25,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::sync::OnceLock;
 
-use acw_print::Target;
+use acw_print::{Target, VolumeVerdict};
 use acw_rules::printability::{self, Printability};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -85,7 +86,7 @@ impl fmt::Display for Check {
 }
 
 /// The checks that read only the target and the rebuild result.
-pub const CORE: &[Check] = &[];
+pub const CORE: &[Check] = &[Check::BuildVolume];
 
 /// The checks the geometry worker measures.
 pub const WORKER: &[Check] = &[Check::Overhang];
@@ -125,9 +126,27 @@ pub struct CheckResult {
     /// is not listed: nothing can name it (F-106).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub faces: Option<Vec<String>>,
-    /// By how much the part exceeds the usable volume along X, Y and Z.
+    /// build_volume, on a fail: how far the part's box reaches past the
+    /// usable volume along X, Y and Z, as modeled; 0 along an axis that
+    /// fits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub excess_mm: Option<Vec<f64>>,
+    /// build_volume: the part's bounding box as modeled, along X, Y and Z.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_mm: Option<Vec<f64>>,
+    /// build_volume: the usable volume of the target's printer along X, Y
+    /// and Z: the plate less its edge margin, and the printable height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usable_mm: Option<Vec<f64>>,
+    /// build_volume, on a warning: the exclusion zones of the plate that
+    /// leave the box no place, by name. The part fits only if its outline
+    /// clears them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zones: Option<Vec<String>>,
+    /// build_volume: true when the box fits only turned a quarter turn
+    /// about Z, as the slicer may turn it on the plate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turned: Option<bool>,
 }
 
 impl CheckResult {
@@ -142,6 +161,10 @@ impl CheckResult {
             limit_deg: None,
             faces: None,
             excess_mm: None,
+            size_mm: None,
+            usable_mm: None,
+            zones: None,
+            turned: None,
         }
     }
 }
@@ -171,6 +194,11 @@ pub enum Error {
     Rules(acw_rules::Error),
     /// The worker's answer lacks what the check needs.
     Answer(String),
+    /// The part has no body to check, such as a part of standard parts
+    /// only (F-401). A tool refuses it as `INVALID_INPUT`.
+    NoBody,
+    /// The kept rebuild result lacks what a core check reads.
+    Rebuilt(String),
 }
 
 impl fmt::Display for Error {
@@ -178,6 +206,8 @@ impl fmt::Display for Error {
         match self {
             Self::Rules(err) => write!(f, "the printability rules do not read: {err}"),
             Self::Answer(why) => write!(f, "the geometry worker's answer {why}"),
+            Self::NoBody => f.write_str("the part has no body to check"),
+            Self::Rebuilt(why) => write!(f, "the rebuild result {why}"),
         }
     }
 }
@@ -298,19 +328,91 @@ fn names(measured: &Value) -> Result<Vec<String>, Error> {
 }
 
 /// The results of the core checks among `wanted`, from the target and the
-/// rebuild result the gate kept.
-pub fn core_results(target: &Target, rebuilt: &Value, wanted: &[Check]) -> Vec<CheckResult> {
-    wanted
-        .iter()
-        .filter_map(|&check| core_result(check, target, rebuilt))
-        .collect()
+/// rebuild result the gate kept. A part with no body has nothing to check:
+/// [`Error::NoBody`], as the worker answers for its checks.
+pub fn core_results(
+    target: &Target,
+    rebuilt: &Value,
+    wanted: &[Check],
+) -> Result<Vec<CheckResult>, Error> {
+    let mut results = Vec::new();
+    for &check in wanted.iter().filter(|c| CORE.contains(c)) {
+        results.push(match check {
+            Check::BuildVolume => build_volume(target, rebuilt)?,
+            Check::Overhang | Check::MinWall | Check::SmallestFeature => continue,
+        });
+    }
+    Ok(results)
 }
 
-/// A core check's result; `None` for a check that is no core check.
-fn core_result(check: Check, _target: &Target, _rebuilt: &Value) -> Option<CheckResult> {
-    match check {
-        // The fit in the usable volume (F-802) is the first core check.
-        Check::Overhang | Check::MinWall | Check::SmallestFeature | Check::BuildVolume => None,
+/// The fit of the part's box in the usable volume of the target's printer
+/// (F-802), as `acw_print::Usable::fit` decides it. A box past a limit
+/// does not print: it fails, with the excess per axis. A box that fits but
+/// finds no place clear of the exclusion zones warns with their names: the
+/// box cannot say whether the part's outline clears them.
+fn build_volume(target: &Target, rebuilt: &Value) -> Result<CheckResult, Error> {
+    let size = part_box(rebuilt)?.ok_or(Error::NoBody)?;
+    let fit = target.printer.usable.fit(size);
+    let status = match fit.verdict {
+        VolumeVerdict::Fits => Status::Pass,
+        VolumeVerdict::Zones => Status::Warn,
+        VolumeVerdict::TooBig => Status::Fail,
+    };
+    Ok(CheckResult {
+        excess_mm: (status == Status::Fail).then(|| fit.excess_mm.to_vec()),
+        size_mm: Some(fit.size_mm.to_vec()),
+        usable_mm: Some(fit.limit_mm.to_vec()),
+        zones: (status == Status::Warn).then_some(fit.zones),
+        turned: fit.turned.then_some(true),
+        ..CheckResult::new(Check::BuildVolume, status)
+    })
+}
+
+/// The size of the box around the bodies of a rebuild result along X, Y
+/// and Z, or `None` for a rebuild with no body. Standard parts are no
+/// bodies of the part (F-401): the rebuild lists them apart.
+fn part_box(rebuilt: &Value) -> Result<Option<[f64; 3]>, Error> {
+    let bodies = rebuilt
+        .get("bodies")
+        .and_then(Value::as_object)
+        .ok_or_else(|| Error::Rebuilt("lists no bodies".into()))?;
+    let mut corners: Option<([f64; 3], [f64; 3])> = None;
+    for (name, body) in bodies {
+        let corner = |key: &str| {
+            body.get("bbox_mm")
+                .and_then(|b| b.get(key))
+                .and_then(point)
+                .ok_or_else(|| Error::Rebuilt(format!("gives body {name:?} no bbox_mm {key}")))
+        };
+        let (min, max) = (corner("min")?, corner("max")?);
+        corners = Some(match corners {
+            None => (min, max),
+            Some((lo, hi)) => (
+                std::array::from_fn(|i| lo[i].min(min[i])),
+                std::array::from_fn(|i| hi[i].max(max[i])),
+            ),
+        });
+    }
+    let Some((min, max)) = corners else {
+        return Ok(None);
+    };
+    let size: [f64; 3] = std::array::from_fn(|i| max[i] - min[i]);
+    if size.iter().any(|s| !s.is_finite() || *s < 0.0) {
+        return Err(Error::Rebuilt(format!(
+            "gives a box from {min:?} to {max:?}, which has no size"
+        )));
+    }
+    Ok(Some(size))
+}
+
+/// A point `[x, y, z]` of finite numbers.
+fn point(value: &Value) -> Option<[f64; 3]> {
+    match value.as_array()?.as_slice() {
+        [x, y, z] => {
+            let p = [x.as_f64()?, y.as_f64()?, z.as_f64()?];
+            p.iter().all(|c| c.is_finite()).then_some(p)
+        }
+        _ => None,
     }
 }
 

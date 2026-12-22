@@ -97,7 +97,8 @@ impl Tool for CheckPrintability {
             input: json!({
                 "part": "chassis",
                 "checks": [
-                    "overhang"
+                    "overhang",
+                    "build_volume"
                 ]
             }),
             measure: json!({
@@ -112,6 +113,13 @@ impl Tool for CheckPrintability {
                         "faces": [
                             "bridge.start"
                         ]
+                    },
+                    {
+                        "check": "build_volume",
+                        "status": "fail",
+                        "excess_mm": [54.0, 0.0, 0.0],
+                        "size_mm": [310.0, 120.0, 45.0],
+                        "usable_mm": [256.0, 256.0, 250.0]
                     }
                 ]
             }),

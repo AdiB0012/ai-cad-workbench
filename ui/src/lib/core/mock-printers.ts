@@ -23,7 +23,7 @@ export function mockProfile(
     vendor,
     fit_printer: 'bambu-lab-p1s',
     build_volume: { x_mm: x, y_mm: y, z_mm: height },
-    usable: { x_mm: x, y_mm: y, height_mm: height },
+    usable: { x_mm: x, y_mm: y, height_mm: height, edge_margin_mm: 0, exclusion_zones: [] },
     nozzles: [{ ...nozzle, included: true }],
     plates: [{ id: 'standard', name: 'Standard plate', included: true }],
     imported: { slicer, preset },
