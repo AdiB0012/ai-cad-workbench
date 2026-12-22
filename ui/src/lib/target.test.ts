@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { MadeFor, NozzleMaterial } from './core';
 import { setLocale, t } from './i18n/index.svelte';
+import { MockPrinters } from './core/mock-printers';
 import { mockTargets } from './core/mock-targets';
 import { MockMaterials } from './core/mock-materials';
 import { chosen, madeForLine, nozzleKey, pickOf, startOf, targetLine, whoseLine, withPrinter } from './target';
@@ -55,7 +56,7 @@ describe('the line with whose target it is', () => {
 });
 
 describe('what the picker sets', () => {
-  const choices = mockTargets(new MockMaterials().view(), { parts: [], made_for: P1S });
+  const choices = mockTargets(new MockPrinters().view(), new MockMaterials().view(), { parts: [], made_for: P1S });
   const p1p = choices.printers.find((p) => p.id === 'bambu-lab-p1p')!;
 
   it('starts at the target and gives set_target every choice', () => {

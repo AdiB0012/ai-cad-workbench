@@ -36,12 +36,15 @@ import type {
   PlanInput,
   PreviewView,
   Price,
+  PrintersView,
   SelectTarget,
   TargetChoices,
   Selected,
   ProjectInfo,
   RecoveryView,
   SavedCoupon,
+  Slicer,
+  SlicerView,
   Slices,
 } from './core';
 
@@ -113,6 +116,8 @@ export class CoreState {
   checks = $state<PartChecks[]>([]);
   /** The built-in materials, the user's edits and added materials (F-502): the core's materials slice. */
   materials = $state<MaterialsView>({ materials: [], editable: false, error: null });
+  /** The built-in and imported printers, and the one new projects start with (F-500): the core's printers slice. */
+  printers = $state<PrintersView>({ printers: [], default: '', editable: false, error: null });
   /** The adapter the assistant uses and what each one reaches (F-300, F-313): the core's models slice. */
   models = $state<ModelsView>({
     provider: null,
@@ -307,6 +312,7 @@ export class CoreState {
     if (set.privacy !== undefined) this.privacy = set.privacy;
     if (set.keys !== undefined) this.keys = set.keys;
     if (set.materials !== undefined) this.materials = set.materials;
+    if (set.printers !== undefined) this.printers = set.printers;
     if (set.models !== undefined) this.models = set.models;
     if (set.preview !== undefined) this.pendingChange = set.preview;
     if (set.fixes !== undefined) this.fixes = set.fixes;
@@ -662,6 +668,34 @@ export class CoreState {
   /** Removes the user's edit of a built-in material, or a material the user added (F-502). */
   removeMaterial(id: string): Promise<boolean> {
     return this.run('materials_remove', { id });
+  }
+
+  /**
+   * The installed slicers and their printer presets (F-500), or why they
+   * could not be read. It changes nothing, so it skips the queue and leaves
+   * `failure` alone.
+   */
+  async scanSlicers(): Promise<SlicerView[] | Failure> {
+    try {
+      return await this.core.invoke('printers_scan', {});
+    } catch (err) {
+      return isFailure(err) ? err : { code: 'unknown', detail: String(err) };
+    }
+  }
+
+  /** Imports the printer preset `preset` of `slicer` (F-500). Resolves to the printer's id, or `null`. */
+  async importPrinter(slicer: Slicer, preset: string): Promise<string | null> {
+    return (await this.change('printers_import', { slicer, preset }))?.id ?? null;
+  }
+
+  /** Removes an imported printer and its calibrated fit tables (F-500). */
+  removePrinter(id: string): Promise<boolean> {
+    return this.run('printers_remove', { id });
+  }
+
+  /** Makes `id` the printer new projects start with (F-500, F-800). */
+  setDefaultPrinter(id: string): Promise<boolean> {
+    return this.run('printers_set_default', { id });
   }
 
   /**

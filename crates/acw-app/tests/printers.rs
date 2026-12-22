@@ -146,6 +146,28 @@ fn workshop(dir: &Path, height: &str) {
 
 const BUILT_IN: [&str; 2] = ["bambu-lab-p1p", "bambu-lab-p1s"];
 
+/// The UI's mocked core shows the printers of a first start from a
+/// checked-in file; run with `ACW_UPDATE_GOLDEN=1` to write it, then check
+/// the diff.
+#[test]
+fn the_ui_mock_shows_the_core_s_built_in_printers() {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/src/lib/core/mock-printers.json");
+    let mut text =
+        serde_json::to_string_pretty(&acw_app::printers::PrintersView::default()).unwrap();
+    text.push('\n');
+    if std::env::var("ACW_UPDATE_GOLDEN").is_ok_and(|v| v == "1") {
+        std::fs::write(&path, &text).unwrap();
+        return;
+    }
+    let stored = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        stored == text,
+        "{} is out of date: run with ACW_UPDATE_GOLDEN=1 and check the diff",
+        path.display()
+    );
+}
+
 #[test]
 fn without_a_slicer_there_is_nothing_to_import() {
     let dir = tempfile::TempDir::new().unwrap();
@@ -210,6 +232,11 @@ fn an_imported_printer_is_kept_and_brought_up_to_date() {
     );
     assert_eq!(profile["nozzles"][0]["material"], "brass");
     assert_eq!(profile.get("enclosure"), None, "the slicer does not say");
+    // The window compares the two to say whether the slicer's values are
+    // newer, so only the id may differ.
+    let mut scanned = mine["profile"].clone();
+    scanned["id"] = json!("user-workshop-0-4");
+    assert_eq!(profile, &scanned);
 
     // The preset changes in the slicer, and importing it again takes the
     // change without a second printer.
