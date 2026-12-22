@@ -30,8 +30,9 @@
 //! whether a parameter's expression is valid, is checked in `acw-core`.
 //!
 //! The [`library`] is the app's own SQLite database, apart from any
-//! project: the materials the user edited or added, and later the other
-//! catalogues of the architecture's "Library database".
+//! project: the materials the user edited or added, the calibrated fit
+//! tables, the cost ledger (F-305), and later the other catalogues of the
+//! architecture's "Library database".
 
 pub mod error;
 pub mod files;
@@ -42,6 +43,7 @@ pub mod project;
 pub mod session;
 
 pub use error::Error;
+pub use library::ledger::{LedgerRow, LedgerTotal};
 pub use library::{CalibrationRow, Library, MaterialRow};
 pub use project::{Manifest, Params, Project};
 pub use session::{AutosaveClock, FileJournal, Opened, Opening, Recovery, Session};

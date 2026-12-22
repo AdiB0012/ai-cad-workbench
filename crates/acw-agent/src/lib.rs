@@ -26,6 +26,13 @@
 //! the user's click, such as a tool that deletes, pauses the turn until
 //! the user allows or declines it.
 //!
+//! Cost (F-305): the conversation adds up each reply's tokens and their
+//! cost, for the turn and for the session ([`Tally`]). A turn also runs
+//! under its provider's [`Budget`] for the month, when the user set one:
+//! it stops cleanly once the month's cost reaches it. The window warns
+//! first, once a turn has used [`WARN_SHARE`] of its cost or token limit
+//! ([`Conversation::nearing`]).
+//!
 //! The requests follow what the model in use can do (F-302, [`Abilities`]):
 //! a model that reads no images gets a note in place of each image, one
 //! that calls no tools is offered none and is told so, and a thinking
@@ -103,13 +110,53 @@ impl Default for Limits {
     }
 }
 
-/// One of a turn's limits (F-209).
+/// One of a turn's limits (F-209), or its provider's budget for the month
+/// (F-305).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Limit {
     ToolCalls,
     Time,
     Tokens,
     Cost,
+    /// The provider's budget for the month (F-305).
+    Budget,
+}
+
+/// The share of a limit or a budget at which the window warns, before the
+/// limit stops the turn (F-305).
+pub const WARN_SHARE: f64 = 0.8;
+
+/// The budget of the turn's provider for the month (F-305): what it
+/// allows, and what the month had cost before the turn started, both in US
+/// dollars. A turn stops once the two together reach it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Budget {
+    pub allowed_usd: f64,
+    pub used_usd: f64,
+}
+
+/// What replies have used, added up (F-305).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Tally {
+    /// Input and output tokens of every reply, as the providers report them.
+    pub tokens: u64,
+    /// What the replies with a known price cost, in US dollars.
+    pub cost_usd: f64,
+    /// The tokens of replies whose price was unknown: their cost is not in
+    /// `cost_usd`.
+    pub unpriced_tokens: u64,
+}
+
+impl Tally {
+    /// Adds one reply's tokens and their cost; `None` when its price was
+    /// unknown.
+    pub fn add(&mut self, tokens: u64, cost_usd: Option<f64>) {
+        self.tokens = self.tokens.saturating_add(tokens);
+        match cost_usd {
+            Some(cost) => self.cost_usd += cost,
+            None => self.unpriced_tokens = self.unpriced_tokens.saturating_add(tokens),
+        }
+    }
 }
 
 /// Why a turn stopped before its end.
@@ -620,11 +667,19 @@ pub struct Conversation {
     /// The connected model's price, for the next turn; `None` when it is
     /// unknown.
     price: Option<Price>,
-    /// The limits and the price of the turn under way, or of the last one.
+    /// The budget of the provider the next turn talks to, for the month
+    /// (F-305); `None` without one.
+    budget: Option<Budget>,
+    /// The limits, the price and the budget of the turn under way, or of
+    /// the last one.
     turn_limits: Limits,
     turn_price: Option<Price>,
+    turn_budget: Option<Budget>,
     /// What the turn under way, or the last one, has used.
     spent: Spent,
+    /// What the conversation's replies have used, from its first turn
+    /// (F-305).
+    session: Tally,
     /// The reply's calls while one waits for the user's click.
     pending: Option<Pending>,
     /// What the model in use can do (F-302).
@@ -649,9 +704,12 @@ impl Conversation {
             plans: Vec::new(),
             limits: Limits::DEFAULT,
             price: None,
+            budget: None,
             turn_limits: Limits::DEFAULT,
             turn_price: None,
+            turn_budget: None,
             spent: Spent::default(),
+            session: Tally::default(),
             pending: None,
             abilities: Abilities::default(),
             turn_abilities: Abilities::default(),
@@ -686,9 +744,50 @@ impl Conversation {
         self.price
     }
 
+    /// The price the turn under way, or the last one, counts its tokens
+    /// at; `None` when it is unknown.
+    pub fn turn_price(&self) -> Option<Price> {
+        self.turn_price
+    }
+
+    /// The budget of the provider the next turn talks to, for the month,
+    /// with what the month has cost so far (F-305). A turn under way keeps
+    /// the budget it started with.
+    pub fn set_budget(&mut self, budget: Option<Budget>) {
+        self.budget = budget;
+    }
+
     /// What the turn under way, or the last one, has used (F-209).
     pub fn spent(&self) -> Spent {
         self.spent
+    }
+
+    /// What the conversation's replies have used, from its first turn
+    /// (F-305).
+    pub fn session(&self) -> Tally {
+        self.session
+    }
+
+    /// The cost and token limits the turn under way has used
+    /// [`WARN_SHARE`] of or more, but not all, while it runs or waits for
+    /// a click: the window warns before the limit stops the turn (F-305).
+    /// A cost limit counts only a model whose price is known.
+    pub fn nearing(&self) -> Vec<Reached> {
+        let live = self.turn.is_some() || self.waiting() == Some(Waiting::Confirmation);
+        if !live {
+            return Vec::new();
+        }
+        let near = |used: f64, allowed: f64| used >= allowed * WARN_SHARE && used < allowed;
+        let mut nearing = Vec::new();
+        if let Some(cost) = self.spent.cost_usd
+            && near(cost, self.turn_limits.cost_usd)
+        {
+            nearing.push(self.reached(Limit::Cost));
+        }
+        if near(self.spent.tokens as f64, self.turn_limits.tokens as f64) {
+            nearing.push(self.reached(Limit::Tokens));
+        }
+        nearing
     }
 
     /// The tool call that waits for the user's click, while it waits
@@ -994,7 +1093,8 @@ impl Conversation {
 
     /// Adds the user's message and starts its turn in `phase`. A plan that
     /// waited for approval and was not approved is set aside. The turn
-    /// takes the limits and the price that hold now (F-209).
+    /// takes the limits, the price and the budget that hold now (F-209,
+    /// F-305).
     fn start_turn(&mut self, entry: Entry, phase: Phase) -> (u64, ChatRequest) {
         for plan in &mut self.plans {
             if plan.state == PlanState::Proposed {
@@ -1007,6 +1107,7 @@ impl Conversation {
         self.phase = phase;
         self.turn_limits = self.limits;
         self.turn_price = self.price;
+        self.turn_budget = self.budget;
         self.spent = Spent {
             tool_calls: 0,
             tokens: 0,
@@ -1390,19 +1491,31 @@ impl Conversation {
     }
 
     /// Adds a reply's tokens, and their cost at the turn's price, to what
-    /// the turn has used.
+    /// the turn and the session have used (F-209, F-305).
     fn spend(&mut self, usage: Usage) {
-        self.spent.tokens = self
-            .spent
-            .tokens
-            .saturating_add(usage.input_tokens)
-            .saturating_add(usage.output_tokens);
-        if let (Some(cost), Some(price)) = (self.spent.cost_usd.as_mut(), self.turn_price) {
-            *cost += price.cost_usd(usage);
+        let tokens = usage.input_tokens.saturating_add(usage.output_tokens);
+        let cost = self.turn_price.map(|price| price.cost_usd(usage));
+        self.spent.tokens = self.spent.tokens.saturating_add(tokens);
+        if let (Some(spent), Some(cost)) = (self.spent.cost_usd.as_mut(), cost) {
+            *spent += cost;
+        }
+        self.session.add(tokens, cost);
+    }
+
+    /// Counts a reply of this conversation that ended just after its turn
+    /// was stopped, at the turn's price: the session paid for it (F-305).
+    /// A reply of another conversation is not counted.
+    pub fn count_late(&mut self, reply: u64, usage: Usage, price: Option<Price>) {
+        if self.entries.iter().any(|entry| entry.id == reply) {
+            let tokens = usage.input_tokens.saturating_add(usage.output_tokens);
+            let cost = price.map(|price| price.cost_usd(usage));
+            self.session.add(tokens, cost);
         }
     }
 
-    /// The limit that keeps the turn from its next reply, if one does.
+    /// The limit that keeps the turn from its next reply, if one does: one
+    /// of its own, or its provider's budget for the month (F-209, F-305).
+    /// Cost and budget count only a model whose price is known.
     fn over_budget(&self) -> Option<Limit> {
         let (limits, spent) = (self.turn_limits, self.spent);
         if spent.tool_calls >= limits.tool_calls {
@@ -1411,6 +1524,10 @@ impl Conversation {
             Some(Limit::Tokens)
         } else if spent.cost_usd.is_some_and(|cost| cost >= limits.cost_usd) {
             Some(Limit::Cost)
+        } else if let (Some(budget), Some(cost)) = (self.turn_budget, spent.cost_usd)
+            && budget.used_usd + cost >= budget.allowed_usd
+        {
+            Some(Limit::Budget)
         } else {
             None
         }
@@ -1425,6 +1542,16 @@ impl Conversation {
             Limit::Time => (f64::from(limits.minutes), f64::from(limits.minutes)),
             Limit::Tokens => (limits.tokens as f64, spent.tokens as f64),
             Limit::Cost => (limits.cost_usd, spent.cost_usd.unwrap_or(0.0)),
+            Limit::Budget => {
+                let budget = self.turn_budget.unwrap_or(Budget {
+                    allowed_usd: 0.0,
+                    used_usd: 0.0,
+                });
+                (
+                    budget.allowed_usd,
+                    budget.used_usd + spent.cost_usd.unwrap_or(0.0),
+                )
+            }
         };
         Reached {
             limit,
@@ -1789,6 +1916,7 @@ fn limit_text(reached: &Reached) -> String {
         Limit::Time => format!("{allowed} minutes"),
         Limit::Tokens => format!("{allowed} tokens"),
         Limit::Cost => format!("{allowed:.2} US dollars"),
+        Limit::Budget => format!("{allowed:.2} US dollars, its provider's budget for this month"),
     }
 }
 
@@ -2725,6 +2853,143 @@ mod tests {
         assert_eq!(looping(&mut chat, turn, usage).0, 50);
         assert_eq!(chat.spent().cost_usd, Some(0.0));
         assert_eq!(chat.limits().tool_calls, 4);
+    }
+
+    #[test]
+    fn a_turn_stops_at_its_provider_s_budget_for_the_month() {
+        let mut chat = Conversation::starting_at(1);
+        chat.set_price(acw_gateway::price::claude("claude-sonnet-5-5"));
+        // The month had cost $9.95 of a $10 budget before the turn.
+        chat.set_budget(Some(Budget {
+            allowed_usd: 10.0,
+            used_usd: 9.95,
+        }));
+        let (turn, _) = chat.send("Loop.", vec![]).unwrap();
+        // $0.03 a reply: the second reaches $10.01.
+        let usage = Usage {
+            input_tokens: 10_000,
+            output_tokens: 1_000,
+        };
+        let (replies, _) = looping(&mut chat, turn, usage);
+        assert_eq!(replies, 2);
+        let last = chat.entries().last().unwrap();
+        assert_eq!(last.state, State::Limit);
+        let reached = last.limit.unwrap();
+        assert_eq!((reached.limit, reached.allowed), (Limit::Budget, 10.0));
+        assert!((reached.used - 10.01).abs() < 1e-9, "{reached:?}");
+        // The model hears which limit stopped it.
+        let (_, request) = chat.send("Again.", vec![]).unwrap();
+        let notes = texts(request.messages.last().unwrap());
+        assert!(
+            notes.iter().any(|n| n.starts_with(
+                "Your turn stopped here: it reached its limit of 10.00 US dollars, its \
+                 provider's budget for this month."
+            )),
+            "{notes:?}"
+        );
+    }
+
+    #[test]
+    fn a_budget_does_not_hold_a_model_whose_price_is_unknown() {
+        let mut chat = Conversation::starting_at(1);
+        chat.set_budget(Some(Budget {
+            allowed_usd: 1.0,
+            used_usd: 0.99,
+        }));
+        let (turn, _) = chat.send("Loop.", vec![]).unwrap();
+        // Without a price the turn runs to its tool calls.
+        let (replies, _) = looping(&mut chat, turn, Usage::default());
+        assert_eq!(replies, 50);
+        assert_eq!(
+            chat.entries().last().unwrap().limit.unwrap().limit,
+            Limit::ToolCalls
+        );
+    }
+
+    #[test]
+    fn a_turn_warns_once_it_nears_its_cost_or_token_limit() {
+        let mut chat = Conversation::starting_at(1);
+        chat.set_limits(Limits {
+            cost_usd: 0.10,
+            tokens: 100_000,
+            ..Limits::DEFAULT
+        });
+        chat.set_price(acw_gateway::price::claude("claude-sonnet-5-5"));
+        let (turn, _) = chat.send("Look.", vec![]).unwrap();
+        assert!(chat.nearing().is_empty(), "nothing used yet");
+        // 41,000 tokens for $0.082: 82% of the cost limit, 41% of the
+        // tokens.
+        let mut ran = Vec::new();
+        let Outcome::Ended(mut reply) = replied("", &[("get_model_summary", json!({}))]) else {
+            unreachable!()
+        };
+        reply.usage = Usage {
+            input_tokens: 41_000,
+            output_tokens: 0,
+        };
+        let Finished::Next { id, .. } = chat.finish(
+            turn,
+            String::new(),
+            Outcome::Ended(reply),
+            &mut answering(&mut ran),
+        ) else {
+            panic!("the turn goes on");
+        };
+        let nearing = chat.nearing();
+        assert_eq!(nearing.len(), 1, "{nearing:?}");
+        assert_eq!(nearing[0].limit, Limit::Cost);
+        assert!((nearing[0].used - 0.082).abs() < 1e-9);
+        // Once the turn ends, nothing is near: the next turn counts afresh.
+        let Outcome::Ended(mut reply) = replied("Done.", &[]) else {
+            unreachable!()
+        };
+        reply.usage = Usage {
+            input_tokens: 41_000,
+            output_tokens: 0,
+        };
+        chat.finish(
+            id,
+            "Done.".into(),
+            Outcome::Ended(reply),
+            &mut answering(&mut ran),
+        );
+        assert!(chat.nearing().is_empty());
+    }
+
+    #[test]
+    fn the_session_adds_up_every_reply_and_keeps_unpriced_tokens_apart() {
+        let mut chat = Conversation::starting_at(1);
+        chat.set_price(acw_gateway::price::claude("claude-sonnet-5-5"));
+        let usage = Usage {
+            input_tokens: 10_000,
+            output_tokens: 1_000,
+        };
+        let (turn, _) = chat.send("One.", vec![]).unwrap();
+        let Outcome::Ended(mut reply) = replied("Done.", &[]) else {
+            unreachable!()
+        };
+        reply.usage = usage;
+        chat.finish(
+            turn,
+            "Done.".into(),
+            Outcome::Ended(reply.clone()),
+            &mut answering(&mut Vec::new()),
+        );
+        // A second turn on a model without a price.
+        chat.set_price(None);
+        let (turn, _) = chat.send("Two.", vec![]).unwrap();
+        chat.finish(
+            turn,
+            "Done.".into(),
+            Outcome::Ended(reply),
+            &mut answering(&mut Vec::new()),
+        );
+        let session = chat.session();
+        assert_eq!(session.tokens, 22_000);
+        assert_eq!(session.unpriced_tokens, 11_000);
+        assert!((session.cost_usd - 0.03).abs() < 1e-9, "{session:?}");
+        // A turn's own count starts afresh; the session's goes on.
+        assert_eq!(chat.spent().tokens, 11_000);
     }
 
     /// A host whose turn was stopped from outside after `calls` calls.

@@ -13,11 +13,24 @@ use acw_gateway::Price;
 use crate::settings::{ModelSettings, ProviderKind};
 
 /// What the tokens of the model the settings pick cost, for the cost limit
-/// (F-209). Claude on the user's plan and a server on this computer cost
-/// nothing per token. A model without a known price, such as one on
-/// another server, is held to the other limits only.
+/// and the ledger (F-209, F-305).
 pub fn price_of(models: &ModelSettings) -> Option<Price> {
-    match models.provider? {
+    price_at(models, models.provider?)
+}
+
+/// What the tokens of `kind`'s model cost. A price the user set goes first,
+/// then the built-in one. Claude on the user's plan costs nothing per
+/// token, and neither does a server on this computer, unless the user set a
+/// price: it may pass requests on to a paid one. A model without a known
+/// price, such as one on another server, is held to the other limits only.
+pub fn price_at(models: &ModelSettings, kind: ProviderKind) -> Option<Price> {
+    if let Some(set) = models
+        .prices(kind)
+        .and_then(|prices| prices.get(models.model(kind)))
+    {
+        return Some((*set).into());
+    }
+    match kind {
         ProviderKind::Anthropic => acw_gateway::price::claude(&models.anthropic.model),
         ProviderKind::ClaudeCode => Some(Price::FREE),
         ProviderKind::OpenaiCompatible => acw_net::endpoint(&models.openai_compatible.base_url)
@@ -296,6 +309,32 @@ mod tests {
         );
         models.openai_compatible.base_url = "https://api.openai.com/v1".into();
         assert_eq!(price_of(&models), None);
+    }
+
+    /// F-305: the user's price goes over the built-in one and over "free".
+    #[test]
+    fn a_price_the_user_set_goes_first() {
+        let mut models = ModelSettings::default();
+        models.openai_compatible.model = "a-model".into();
+        let set = crate::settings::PriceSettings {
+            input_usd_per_mtok: 1.0,
+            output_usd_per_mtok: 3.0,
+        };
+        for kind in [ProviderKind::Anthropic, ProviderKind::OpenaiCompatible] {
+            let model = models.model(kind).to_owned();
+            models.prices_mut(kind).unwrap().insert(model, set);
+            assert_eq!(price_at(&models, kind), Some(Price::flat(1.0, 3.0)));
+        }
+        // It holds for that model alone.
+        models.anthropic.model = "claude-opus-5-5".into();
+        assert_eq!(
+            price_at(&models, ProviderKind::Anthropic),
+            acw_gateway::price::claude("claude-opus-5-5")
+        );
+        assert_eq!(
+            price_at(&models, ProviderKind::ClaudeCode),
+            Some(Price::FREE)
+        );
     }
 
     #[test]

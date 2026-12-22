@@ -10,6 +10,7 @@
   import ProjectTree from './components/ProjectTree.svelte';
   import RecoveryDialog from './components/RecoveryDialog.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
+  import SessionCost from './components/SessionCost.svelte';
   import SidePanel from './components/SidePanel.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import ToolForm from './components/ToolForm.svelte';
@@ -128,6 +129,7 @@
       icon="chat"
       flush
     >
+      {#snippet extra()}{#if coreState.project}<SessionCost />{/if}{/snippet}
       <AssistantPanel />
     </SidePanel>
   </div>

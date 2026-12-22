@@ -839,6 +839,9 @@ impl CommandPath {
                         )));
                     }
                 }
+                // F-305: what a reply cost changes no model; the replay
+                // keeps the record and spends nothing.
+                Event::Usage { .. } => sinks.log.record(event),
             }
         }
         Ok(())
