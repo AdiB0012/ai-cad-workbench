@@ -53,6 +53,7 @@ const PART: PartView = {
   aliases: { top: 'base.end' },
   features: features(['outline', 'sketch'], ['base', 'extrude'], ['fillet_1', 'fillet']),
   prints: [],
+  weight: null,
 };
 
 describe('schema', () => {
@@ -302,6 +303,7 @@ describe('a tool form', () => {
     const part: PartView = {
       id: 'plate',
       made_for: null,
+      weight: null,
       lifecycle: MODELED,
       aliases: {},
       prints: [],

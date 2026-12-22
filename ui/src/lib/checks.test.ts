@@ -282,6 +282,7 @@ describe("the mocked core's checks", () => {
     const parts: PartView[] = ['bracket', 'lid', 'sketch_only', 'loose'].map((id) => ({
       id,
       made_for: id === 'loose' ? null : P1S,
+      weight: null,
       lifecycle: MOCK_MODELED,
       aliases: {},
       features: [],
@@ -307,7 +308,7 @@ describe("the mocked core's checks", () => {
   });
 
   it('reports what a test made a part find, and the checks that could not run', () => {
-    const parts: PartView[] = [{ id: 'bracket', made_for: P1S, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [] }];
+    const parts: PartView[] = [{ id: 'bracket', made_for: P1S, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], weight: null }];
     const found = new Map([
       [
         'bracket',

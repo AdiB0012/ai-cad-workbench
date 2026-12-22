@@ -42,6 +42,7 @@ use acw_core::{Author, ProjectState};
 use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
+use acw_tools::mass::Weight;
 use acw_tools::spec::{Effect, Group};
 use acw_tools::{
     ActionLog, Actor, CommandPath, Context, Envelope, ErrorCode, FileActionLog, Geometry,
@@ -121,6 +122,10 @@ pub struct PartView {
     /// What the part is made for: its own target, or the project's
     /// default (F-800).
     pub made_for: Option<MadeFor>,
+    /// The estimated mass of the committed model's part for that target,
+    /// with its centre and what it assumed (F-600). `None` until its
+    /// rebuild is known, and for a part without a target or a body.
+    pub weight: Option<Weight>,
     /// Where the part is in its lifecycle, derived for every patch and
     /// never stored (F-900, AD-14).
     pub lifecycle: Lifecycle,
@@ -353,6 +358,40 @@ fn altered(committed: &[Viewed], staged: Vec<(String, Shown)>) -> Vec<(String, S
             committed.get(part.as_str()) != Some(&key)
         })
         .collect()
+}
+
+/// What the rebuilds measured of each part on both sides of a waiting
+/// change (F-205), each side weighed for the targets of its own model
+/// (F-600). Before the change is the viewport's committed model. After it,
+/// a part the ghost holds has its staged rebuild, or nothing yet while that
+/// is building. Every other part has the same rebuild request in both
+/// models ([`altered`]), so the committed rebuild measures it after the
+/// change too: a change of target alone still shows in its mass.
+fn measured_sides(
+    view: &[Viewed],
+    ghost: &[Viewed],
+    committed: &ProjectState,
+    staged: &ProjectState,
+) -> (BTreeMap<String, Measured>, BTreeMap<String, Measured>) {
+    let weighed = |parts: &[Viewed], model: &ProjectState| -> BTreeMap<String, Measured> {
+        let mut weigher = crate::preview::Weigher::new(model);
+        parts
+            .iter()
+            .filter(|v| model.part(&v.mesh.part).is_some())
+            .filter_map(|v| {
+                let part = v.mesh.part.clone();
+                let measured = v.measured.clone()?.weighed(&mut weigher, &part);
+                Some((part, measured))
+            })
+            .collect()
+    };
+    let before = weighed(view, committed);
+    let mut after = weighed(view, staged);
+    for v in ghost {
+        after.remove(&v.mesh.part);
+    }
+    after.extend(weighed(ghost, staged));
+    (before, after)
 }
 
 /// What the viewport shows of `part` now, from what the gate has and what
@@ -2349,25 +2388,29 @@ impl Workbench {
                     }),
                     meshes: self.view.iter().map(|v| v.mesh.clone()).collect(),
                     selection: self.selection.clone(),
-                    parts: state
-                        .part_ids()
-                        .zip(crate::target::of_parts(state))
-                        .map(|(id, made_for)| PartView {
-                            id: id.to_string(),
-                            made_for,
-                            lifecycle: crate::lifecycle::of(
-                                state,
-                                id,
-                                &evaluation,
-                                self.geometry_of(id),
-                                self.checks.iter().find(|c| c.part == id),
-                                &exports,
-                            ),
-                            aliases: aliases_of(state.part(id)),
-                            features: features_of(state.part(id), state),
-                            prints: crate::prints::of_part(state, id, &evaluation),
-                        })
-                        .collect(),
+                    parts: {
+                        let mut weigher = crate::preview::Weigher::new(state);
+                        state
+                            .part_ids()
+                            .zip(crate::target::of_parts(state))
+                            .map(|(id, made_for)| PartView {
+                                id: id.to_string(),
+                                made_for,
+                                weight: self.weight_of(id, &mut weigher),
+                                lifecycle: crate::lifecycle::of(
+                                    state,
+                                    id,
+                                    &evaluation,
+                                    self.geometry_of(id),
+                                    self.checks.iter().find(|c| c.part == id),
+                                    &exports,
+                                ),
+                                aliases: aliases_of(state.part(id)),
+                                features: features_of(state.part(id), state),
+                                prints: crate::prints::of_part(state, id, &evaluation),
+                            })
+                            .collect()
+                    },
                     parameters: state
                         .params()
                         .names()
@@ -2403,6 +2446,14 @@ impl Workbench {
         }
     }
 
+    /// The mass of `part` as the viewport shows it, the committed model's
+    /// rebuild, for the target it is made for (F-600). `None` until the
+    /// rebuild is known, and for a part without a target or a body.
+    fn weight_of(&self, part: &str, weigher: &mut crate::preview::Weigher<'_>) -> Option<Weight> {
+        let viewed = self.view.iter().find(|v| v.mesh.part == part)?;
+        weigher.weigh(part, &viewed.measured.as_ref()?.bodies)
+    }
+
     /// How `part`'s rebuild went, as the viewport shows it: the lifecycle
     /// reads it (F-900). A part the viewport has not taken up yet is still
     /// building. Only a failure of the part's own makes it fail: after a
@@ -2428,18 +2479,18 @@ impl Workbench {
         if !self.reviewing() || !transactions.is_staging() {
             return None;
         }
-        let measured = |parts: &[Viewed]| -> BTreeMap<String, Measured> {
-            parts
-                .iter()
-                .filter_map(|v| Some((v.mesh.part.clone(), v.measured?)))
-                .collect()
-        };
+        let (before, after) = measured_sides(
+            &self.view,
+            &self.ghost,
+            transactions.state(),
+            transactions.view(),
+        );
         Some(crate::preview::view(
             transactions.state(),
             transactions.view(),
             self.ghost.iter().map(|v| v.mesh.clone()).collect(),
-            &measured(&self.view),
-            &measured(&self.ghost),
+            &before,
+            &after,
         ))
     }
 
@@ -3014,7 +3065,13 @@ mod tests {
                     "faces": [["body.end"], ["body.side[c]"], ["body.start"]],
                     "edges": [[0, 1], [1, 2], [1, 1]] },
                     "volume_mm3": 100.0 * t,
-                    "bbox_mm": { "min": [-10.0, -10.0, 0.0], "max": [10.0, 10.0, t] } })
+                    "bbox_mm": { "min": [-10.0, -10.0, 0.0], "max": [10.0, 10.0, t] },
+                    // What the mass estimate reads (F-600).
+                    "area_mm2": 800.0 + 80.0 * t,
+                    "centre_mm": [0.0, 0.0, t / 2.0],
+                    "inertia_mm5": [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+                    "area_centre_mm": [0.0, 0.0, t / 2.0],
+                    "area_inertia_mm4": [1.0, 1.0, 1.0, 0.0, 0.0, 0.0] })
             };
             Ok(serde_json::json!({ "part": part, "bodies": { "main": body } }))
         }
@@ -3077,7 +3134,10 @@ mod tests {
         // checks that read its box at once (F-802).
         assert!(wb.build_view());
         let patch = wb.publish().unwrap();
-        assert_eq!(keys(&patch), ["checks", "meshes"]);
+        // The checks follow the rebuild, and the parts too: the rebuild
+        // gives the part its mass (F-504, F-600).
+        assert_eq!(keys(&patch), ["checks", "meshes", "parts"]);
+        assert!(wb.snapshot().slices.parts[0].weight.is_some());
         let shown = mesh_of(&wb);
         assert_eq!(shown.state, MeshState::Ready);
         assert_eq!(shown.bodies.len(), 1);
@@ -4235,9 +4295,25 @@ mod tests {
             (plate.part.as_str(), plate.change),
             ("plate", Change::Changed)
         );
-        assert_eq!(plate.before.unwrap().size_mm, [20.0, 20.0, 4.0]);
-        assert_eq!(plate.after.unwrap().size_mm, [20.0, 20.0, 5.0]);
-        assert_eq!(plate.after.unwrap().volume_mm3, 500.0);
+        assert_eq!(plate.before.as_ref().unwrap().size_mm, [20.0, 20.0, 4.0]);
+        assert_eq!(plate.after.as_ref().unwrap().size_mm, [20.0, 20.0, 5.0]);
+        assert_eq!(plate.after.as_ref().unwrap().volume_mm3, 500.0);
+        // The mass for the project's target, a new project's PLA: so thin a
+        // plate is all walls, so solid (F-600).
+        let pla = acw_rules::builtin_material("pla").unwrap().unwrap();
+        let rho = pla.density.g_per_cm3 * 1e-3;
+        for (measured, volume) in [(&plate.before, 400.0), (&plate.after, 500.0)] {
+            let weight = measured.as_ref().unwrap().weight.as_ref().expect("weighed");
+            assert!((weight.mass_g - rho * volume).abs() < 1e-9, "{weight:?}");
+            assert_eq!(weight.material, "PLA");
+            assert_eq!((weight.wall_count, weight.infill_pct), (2, 15.0));
+        }
+        // The tree shows the saved model's mass beside the part.
+        let tree = slices.parts[0]
+            .weight
+            .as_ref()
+            .expect("the tree weighs the part");
+        assert!((tree.mass_g - rho * 400.0).abs() < 1e-9);
 
         wb.chat_accept("Assistant: A thicker plate", AT).unwrap();
         wb.publish();
@@ -4301,7 +4377,7 @@ mod tests {
         let lid = &preview.parts[0];
         assert_eq!((lid.part.as_str(), lid.change), ("lid", Change::Added));
         assert!(lid.before.is_none());
-        assert_eq!(lid.after.unwrap().size_mm, [20.0, 20.0, 3.0]);
+        assert_eq!(lid.after.as_ref().unwrap().size_mm, [20.0, 20.0, 3.0]);
         let features: Vec<(&str, Change)> = lid
             .features
             .iter()
@@ -4326,6 +4402,68 @@ mod tests {
         assert_eq!(slices.preview, None);
         assert_eq!(parts(&slices.meshes), ["plate"]);
         assert!(slices.meshes[0].bodies[0].handle.ends_with('4'));
+    }
+
+    /// F-600: after a waiting change, a part outside the ghost keeps its
+    /// committed rebuild and is weighed for the staged model's target, so
+    /// a new material alone shows in its mass. A ghost part still building
+    /// has no measurements after the change.
+    #[test]
+    fn the_preview_weighs_each_side_for_its_own_targets() {
+        let catalog = acw_print::Catalog::builtin().unwrap();
+        let pinned = |material: &str| {
+            let selection = acw_print::Selection {
+                material: material.into(),
+                ..catalog.default_selection("bambu-lab-p1s").unwrap()
+            };
+            serde_json::to_value(catalog.resolve(&selection).unwrap()).unwrap()
+        };
+        let graph = |part: &str| {
+            serde_json::json!({ "schema_version": 1, "part": part, "bodies": ["main"],
+                                "aliases": {}, "features": [] })
+        };
+        let model = |material: &str| {
+            let mut state = ProjectState::new();
+            state
+                .apply(
+                    &acw_core::ChangeSet::default()
+                        .set_part("plate", graph("plate"))
+                        .set_part("lid", graph("lid"))
+                        .set_target(material, pinned(material))
+                        .set_default_target(Some(material)),
+                )
+                .unwrap();
+            state
+        };
+        let (committed, staged) = (model("pla"), model("petg"));
+        let cube = serde_json::json!({ "bodies": { "main": {
+            "volume_mm3": 1000.0, "area_mm2": 600.0,
+            "bbox_mm": { "min": [0.0, 0.0, 0.0], "max": [10.0, 10.0, 10.0] },
+            "centre_mm": [5.0, 5.0, 5.0], "inertia_mm5": [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
+            "area_centre_mm": [5.0, 5.0, 5.0], "area_inertia_mm4": [1.0, 1.0, 1.0, 0.0, 0.0, 0.0] } } });
+        let viewed = |part: &str, measured: bool| Viewed {
+            key: Some(format!("{part}-key")),
+            mesh: PartMesh::failed(part.to_string(), String::new()),
+            measured: measured.then(|| Measured::of(&cube).unwrap()),
+            built: measured,
+            broken: false,
+        };
+        let view = [viewed("plate", true), viewed("lid", true)];
+        let ghost = [viewed("lid", false)];
+        let (before, after) = measured_sides(&view, &ghost, &committed, &staged);
+        let material = |side: &BTreeMap<String, Measured>, part: &str| {
+            side[part].weight.as_ref().unwrap().material.clone()
+        };
+        assert_eq!(material(&before, "plate"), "PLA");
+        assert_eq!(material(&before, "lid"), "PLA");
+        assert_eq!(material(&after, "plate"), "PETG");
+        assert!(
+            !after.contains_key("lid"),
+            "the lid's staged rebuild is not known yet"
+        );
+        let shown = crate::preview::view(&committed, &staged, Vec::new(), &before, &after);
+        let listed: Vec<&str> = shown.parts.iter().map(|p| p.part.as_str()).collect();
+        assert_eq!(listed, ["lid", "plate"]);
     }
 
     /// The ghost holds the staged parts whose rebuild differs from the

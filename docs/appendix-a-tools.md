@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.19, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.20, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,15 @@ Dec 22, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.20
+
+Version 0.20 says what `mass_properties` does beyond its schema, now that it runs, and adds to its answer (ACW-51, F-600, F-502).
+
+| Area | Change |
+| --- | --- |
+| 2.17 Mass properties | New: what the estimate assumes, where the density and the print settings come from, what standard parts weigh, and which errors the tool gives. |
+| `mass_properties@1` | The summary says the mass is an estimate. The answer gives the walls, the line width and the infill it assumed, and `material_source` names the material by its id. |
 
 ### Changes in version 0.19
 
@@ -395,6 +404,16 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **One record per call.** Each record takes the next whole number from 1 as its id in `prints.jsonl`. Two prints of one version are two records. Recording is one undo step, like any change.
 - **Outdated is derived.** A record is outdated while its part has another version or is gone. Nothing marks it: undoing back to the printed geometry makes it current again (AD-14).
 
+### 2.17 Mass properties
+
+`mass_properties` gives a part's volume, and an estimate of its mass, centre of mass and inertia as printed for the target it is made for (F-600). The numbers come from the kernel, the target and the rules engine, never from the model (AD-04).
+
+- **The estimate.** The mass is an estimate of the printed part, not a solid one. How it is made, from the kernel's measurements of the part's bodies, the pinned material's density and the walls and infill, is in the architecture, "Rules engine", "Mass properties". Standard parts weigh nothing (2.11); a part of standard parts only has no body yet.
+- **What it assumed.** The answer names the material and `material_source`: `default:<id>` for a published density, such as `default:petg`, and `edited:<id>` for one the user entered. It gives `wall_count`, `line_width_mm` and `infill_pct`: the print settings of the target's printer for its nozzle, with the profile's sparse infill unless `infill_pct` gives one. A printer whose profile holds no print settings, such as an imported one, takes those of the built-in printer it builds its fits with, for the same nozzle.
+- **The volume** is the bodies' volume as modeled, solid, not the plastic printed.
+- **Inertia** is about the centre of mass, along the model's axes, in g·mm²: Ixx, Iyy, Izz, then Ixy, Ixz, Iyz with the tensor's sign, Ixy = −∫xy dm.
+- **Errors.** A part that does not exist, has no body, is made for no target, has a target that cannot be read, or does not rebuild is `INVALID_INPUT`; the message says which, and names `set_target` where a target is missing. A worker that crashed or ran out of time is `WORKER_CRASHED` or `LIMIT_EXCEEDED`, and the next call tries again.
+
 ## 3. Catalogue
 
 "Full" marks the 34 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, pins and dovetails, checks, standard parts, export and the file for the slicer. `record_print` joins them because the window calls it. The others have one-line entries and get full definitions in a later version.
@@ -411,7 +430,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `mass_properties@1` | yes | read | safe | Volume, mass for the part's material and infill, centre of mass and inertia (F-600). Density comes from the material in targets.lock. | F-600, F-502 |
+| `mass_properties@1` | yes | read | safe | Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600). Density comes from the material in targets.lock. | F-600, F-502 |
 
 ### 3.3 Modeling
 

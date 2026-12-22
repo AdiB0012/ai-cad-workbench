@@ -1648,8 +1648,26 @@ HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
 # ---- The whole part --------------------------------------------------------
 
 
+def _centre(props: GProp_GProps) -> list[float]:
+    """The centre of a body's volume or surface, in mm."""
+    centre = props.CentreOfMass()
+    return [centre.X(), centre.Y(), centre.Z()]
+
+
+def _inertia(props: GProp_GProps) -> list[float]:
+    """The inertia tensor about the centre, along the model's axes, for a
+    density of 1: Ixx, Iyy, Izz, Ixy, Ixz, Iyz. The kernel gives the
+    products with their sign as a tensor holds them, Ixy = -∫xy."""
+    m = props.MatrixOfInertia()
+    return [m.Value(1, 1), m.Value(2, 2), m.Value(3, 3),
+            m.Value(1, 2), m.Value(1, 3), m.Value(2, 3)]
+
+
 def measure(shape: TopoDS_Shape) -> dict[str, Any]:
-    """Volume, area, bounding box and topology counts of a body."""
+    """Volume, area, bounding box and topology counts of a body, and what
+    the mass estimate needs (F-600): the centre and the inertia of the
+    volume, and of the surface, each for a density of 1. The core weighs
+    them with the material's density, the walls and the infill."""
     volume = GProp_GProps()
     BRepGProp.VolumeProperties_s(shape, volume)
     area = GProp_GProps()
@@ -1670,6 +1688,10 @@ def measure(shape: TopoDS_Shape) -> dict[str, Any]:
         "solids": len(subshapes(shape, TopAbs_SOLID)),
         "faces": len(faces_of(shape)),
         "edges": len(edges_of(shape)),
+        "centre_mm": _centre(volume),
+        "inertia_mm5": _inertia(volume),
+        "area_centre_mm": _centre(area),
+        "area_inertia_mm4": _inertia(area),
     }
 
 
