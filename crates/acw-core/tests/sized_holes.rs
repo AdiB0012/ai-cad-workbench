@@ -116,11 +116,11 @@ fn refused(state: &ProjectState) -> (String, String, String) {
 #[test]
 fn a_heat_insert_takes_the_inserts_hole_plus_the_hole_shrink() {
     // The CNC Kitchen M3x5.7 asks for a 4.0 mm hole, 6.7 mm deep; the
-    // default PLA table of a P1S shrinks a hole by 0.186 mm per side.
+    // default PLA table of a P1S shrinks a 4 mm hole by 0.202 mm per side.
     let build = built(json!({}), &pla_default());
     let hole = hole_request(&build);
     assert_eq!(hole["kind"], "heat_insert");
-    assert_eq!(hole["diameter_mm"], json!(4.372));
+    assert_eq!(hole["diameter_mm"], json!(4.404));
     assert_eq!(hole["depth_mm"], json!(6.7));
     assert_eq!(hole["through"], json!(false));
     assert!(hole.get("size").is_none(), "the worker gets numbers only");
@@ -142,7 +142,7 @@ fn a_calibrated_table_changes_the_numbers_and_the_hash() {
     table.calibration = Calibration::Calibrated;
     table.hole_shrink_mm = 0.1;
     let calibrated = built(json!({}), &table);
-    assert_eq!(hole_request(&calibrated)["diameter_mm"], json!(4.2));
+    assert_eq!(hole_request(&calibrated)["diameter_mm"], json!(4.217));
     assert!(calibrated.fits[0].calibrated);
     assert_eq!(
         calibrated.fits[0].fit_source,
@@ -173,28 +173,25 @@ fn every_kind_sends_its_finished_numbers() {
     let h = hole_request(&tapped);
     assert_eq!(
         (h["diameter_mm"].clone(), h["depth_mm"].clone()),
-        (json!(2.872), json!(6.0))
+        (json!(2.928), json!(6.0))
     );
 
     let nut = built(json!({ "kind": "captive_nut" }), &table);
     let h = hole_request(&nut);
     assert_eq!(h["diameter_mm"], json!(3.8));
     assert_eq!(h["through"], json!(true));
-    assert_eq!(h["nut_flats_mm"], json!(5.872));
+    assert_eq!(h["nut_flats_mm"], json!(5.88));
     assert_eq!(h["nut_depth_mm"], json!(2.4));
     assert!(h.get("depth_mm").is_none());
 
     let seat = built(json!({ "kind": "bearing_seat", "size": "608ZZ" }), &table);
     let h = hole_request(&seat);
-    assert_eq!(h["diameter_mm"], json!(22.2));
+    assert_eq!(h["diameter_mm"], json!(22.076));
     assert_eq!(h["depth_mm"], json!(7.0));
     assert_eq!(h["through"], json!(false));
-    assert_eq!(h["opening_d_mm"], json!(19.972));
+    assert_eq!(h["opening_d_mm"], json!(19.776));
     assert_eq!(seat.fits[0].size.part, "608");
-    assert_eq!(
-        seat.fits[0].size.uses,
-        [FitValue::Press, FitValue::HoleShrink]
-    );
+    assert_eq!(seat.fits[0].size.uses, [FitValue::HoleShrink]);
 }
 
 #[test]
@@ -273,7 +270,7 @@ fn an_imported_printer_builds_with_the_tables_of_its_fit_printer() {
     let state = state(graph(json!({})), Some(imported));
     let values = state.params().evaluate();
     let build = part_build(&state, "plate", &values).unwrap().unwrap();
-    assert_eq!(build.request["features"][2]["diameter_mm"], json!(4.372));
+    assert_eq!(build.request["features"][2]["diameter_mm"], json!(4.404));
 
     // A table calibrated for the imported printer is its own.
     let mut table = pla_default();

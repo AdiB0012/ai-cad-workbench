@@ -1226,14 +1226,14 @@
             "servo_inserts[front].floor"
           ],
           "fit_source": "default:bambu-lab-p1s/petg",
-          "hole_d_mm": 4.372,
+          "hole_d_mm": 4.404,
           "hole_depth_mm": 6.7,
           "holes": [
             "rear",
             "front"
           ],
-          "volume_change_mm3": -201.2,
-          "volume_mm3": 61648.8
+          "volume_change_mm3": -204.1,
+          "volume_mm3": 61645.9
         },
         "warnings": [
           {
