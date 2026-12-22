@@ -286,6 +286,7 @@ describe("the mocked core's checks", () => {
       lifecycle: MOCK_MODELED,
       aliases: {},
       features: [],
+      prints: [],
     }));
     const boxes = new Map<string, MockBox>([['bracket', { feature: 'base', min: [-30, -20, 0], max: [30, 20, 4] }]]);
     const [bracket, lid, sketch, unaimed] = mockChecks([...MESHES, failed, empty, loose], parts, boxes, usableOf, new Map());
@@ -307,7 +308,7 @@ describe("the mocked core's checks", () => {
   });
 
   it('reports what a test made a part find, and the checks that could not run', () => {
-    const parts: PartView[] = [{ id: 'bracket', made_for: P1S, lifecycle: MOCK_MODELED, aliases: {}, features: [], weight: null }];
+    const parts: PartView[] = [{ id: 'bracket', made_for: P1S, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], weight: null }];
     const found = new Map([
       [
         'bracket',

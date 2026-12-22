@@ -25,6 +25,7 @@ pub mod geometry;
 pub mod log;
 pub mod mass;
 pub mod policy;
+pub mod print_record;
 pub mod recovery;
 pub mod registry;
 pub mod sketch;

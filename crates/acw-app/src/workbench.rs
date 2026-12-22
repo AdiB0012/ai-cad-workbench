@@ -27,6 +27,7 @@ use crate::materials::{Materials, MaterialsView};
 use crate::models::ModelsView;
 use crate::preview::{Measured, PreviewView};
 use crate::printers::{DEFAULT_PRINTER, Printers, PrintersView};
+use crate::prints::PrintView;
 use crate::privacy::PrivacyView;
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, LimitSettings, ProviderKind};
@@ -132,6 +133,9 @@ pub struct PartView {
     /// each stands for (Appendix B, 5.1, rule 5).
     pub aliases: BTreeMap<String, String>,
     pub features: Vec<FeatureView>,
+    /// The part's print records, newest first, each marked outdated once
+    /// the part has changed since (F-903, AD-14).
+    pub prints: Vec<PrintView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -2403,6 +2407,7 @@ impl Workbench {
                                 ),
                                 aliases: aliases_of(state.part(id)),
                                 features: features_of(state.part(id), state),
+                                prints: crate::prints::of_part(state, id, &evaluation),
                             })
                             .collect()
                     },
@@ -5297,6 +5302,57 @@ mod tests {
         let based_on = open.path.transactions().revision();
         let refused = open.path.preview(request, based_on).error.unwrap();
         assert!(refused.message.contains("user-red-pla"), "{refused:?}");
+    }
+
+    /// F-903, AD-14: the user's record shows on its part, turns outdated
+    /// when the part changes, and is in the project after it reopens.
+    #[test]
+    fn a_print_record_shows_on_its_part_and_an_edit_makes_it_outdated() {
+        let dir = TempDir::new().unwrap();
+        // A print needs a part that rebuilds with a body.
+        let mut wb = meshed(&dir, Meshes::default());
+        let input =
+            serde_json::json!({ "part": "plate", "result": "ok", "note": "Clean first layer" });
+        let label = "Mark plate as printed";
+        let made = wb
+            .edit(
+                "record_print",
+                &input,
+                label,
+                false,
+                shown_revision(&wb),
+                AT,
+            )
+            .unwrap();
+        assert!(made.ok, "{:?}", made.error);
+        let patch = wb.publish().unwrap();
+        assert!(keys(&patch).contains(&"parts"), "{:?}", keys(&patch));
+        let shown = wb.snapshot().slices;
+        assert_eq!(shown.history.undo[0], label);
+        let prints = &shown.parts[0].prints;
+        assert_eq!(prints.len(), 1);
+        assert_eq!(prints[0].id, 1);
+        assert_eq!(prints[0].version, made.measure["version"]);
+        assert_eq!(prints[0].at, AT);
+        assert_eq!(prints[0].note.as_deref(), Some("Clean first layer"));
+        let with = prints[0].printed_with.as_ref().unwrap();
+        assert_eq!(with.material.id, "pla");
+        assert!(!prints[0].outdated);
+
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        wb.publish();
+        assert!(wb.snapshot().slices.parts[0].prints[0].outdated);
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        wb.publish();
+        assert!(!wb.snapshot().slices.parts[0].prints[0].outdated);
+
+        // prints.jsonl keeps it.
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        wb.close().unwrap();
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        let reopened = wb.snapshot().slices;
+        assert_eq!(reopened.parts[0].prints, *prints);
     }
 
     /// F-800: each part shows what it is made for, and the picker's click

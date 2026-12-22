@@ -390,8 +390,8 @@ impl CommandPath {
             .map_or_else(|| tool.to_string(), |entry| entry.spec.id())
     }
 
-    /// The change an envelope proposes, with every new intent record
-    /// stamped with the time of the call. The envelope gets the stamped
+    /// The change an envelope proposes, with every new intent record and
+    /// print record stamped with the time of the call. The envelope gets the stamped
     /// change too, so the caller, the log and the journal hold the same.
     fn change_of(envelope: &mut Envelope, at: &str) -> Result<Option<ChangeSet>, ToolError> {
         let Some(change) = &envelope.change else {
@@ -403,6 +403,11 @@ impl CommandPath {
         for intent in change.intents.values_mut().flatten() {
             if intent.at.is_empty() {
                 intent.at = at.to_string();
+            }
+        }
+        for record in change.prints.values_mut().flatten() {
+            if record.at.is_empty() {
+                record.at = at.to_string();
             }
         }
         envelope.change = serde_json::to_value(&change).ok();
@@ -1179,7 +1184,8 @@ pub(crate) fn runs(call: &Call) -> bool {
 /// kernel's shapes, `measure`, `find_faces`, the exports,
 /// `check_printability` and `mass_properties`, run on the gate's worker
 /// (Appendix A: executor `worker`), for the user's window and for a turn
-/// alike; every other tool goes to the core's executor.
+/// alike; every other tool goes to the core's executor. `record_print`
+/// asks the gate first whether its part rebuilds with a body.
 struct Routed<'a> {
     core: &'a dyn Executor,
     gate: RefCell<&'a mut Gate>,
@@ -1196,6 +1202,14 @@ impl Executor for Routed<'_> {
                 self.gate.borrow_mut().check_printability(model, input)
             }
             Call::MassProperties(input) => self.gate.borrow_mut().mass_properties(model, input),
+            // A print is recorded only of a part that rebuilds with a body
+            // (F-903); the record itself is the core's.
+            Call::RecordPrint(input) => {
+                self.gate
+                    .borrow_mut()
+                    .printable(model, input.part.as_str())?;
+                self.core.run(call, ctx, model)
+            }
             other => self.core.run(other, ctx, model),
         }
     }

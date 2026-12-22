@@ -33,6 +33,7 @@ pub mod find_faces;
 mod get_model_summary;
 pub mod mass_properties;
 pub mod measure;
+pub mod record_print;
 pub mod set_alias;
 pub mod set_feature;
 mod set_parameter;
@@ -120,6 +121,7 @@ catalogue! {
     CreatePart => create_part::CreatePart,
     SetTarget => set_target::SetTarget,
     DeletePart => delete_part::DeletePart,
+    RecordPrint => record_print::RecordPrint,
     // Modeling
     SetParameter => SetParameter,
     SetFeature => set_feature::SetFeature,

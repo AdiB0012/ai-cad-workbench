@@ -38,6 +38,8 @@ test('a slider drag previews the values and commits once on release', async ({ p
   await expect(slider).toHaveAttribute('max', '8');
   await expect(slider).toHaveAttribute('step', '0.2');
 
+  // The mouse reaches only what the panel shows: scroll the slider to it.
+  await slider.scrollIntoViewIfNeeded();
   const box = await slider.boundingBox();
   if (!box) throw new Error('the slider has no box');
   const y = box.y + box.height / 2;
@@ -80,6 +82,8 @@ test('a slow core gets only the newest value of a drag (architecture, "Live edit
   await openGearbox(page);
   await page.evaluate(() => window.__acwMockCore?.slow('edit_preview', 150));
   const slider = panel(page).getByRole('slider', { name: 'Value of base_t' });
+  // The mouse reaches only what the panel shows: scroll the slider to it.
+  await slider.scrollIntoViewIfNeeded();
   const box = await slider.boundingBox();
   if (!box) throw new Error('the slider has no box');
   const y = box.y + box.height / 2;

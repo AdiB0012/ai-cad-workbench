@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.19, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.20, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,14 +17,23 @@ Dec 22, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.19
+### Changes in version 0.20
 
-Version 0.19 says what `mass_properties` does beyond its schema, now that it runs, and adds to its answer (ACW-51, F-600, F-502).
+Version 0.20 says what `mass_properties` does beyond its schema, now that it runs, and adds to its answer (ACW-51, F-600, F-502).
 
 | Area | Change |
 | --- | --- |
-| 2.16 Mass properties | New: what the estimate assumes, where the density and the print settings come from, what standard parts weigh, and which errors the tool gives. |
+| 2.17 Mass properties | New: what the estimate assumes, where the density and the print settings come from, what standard parts weigh, and which errors the tool gives. |
 | `mass_properties@1` | The summary says the mass is an estimate. The answer gives the walls, the line width and the infill it assumed, and `material_source` names the material by its id. |
+
+### Changes in version 0.19
+
+Version 0.19 defines `record_print` in full (ACW-65, F-903).
+
+| Area | Change |
+| --- | --- |
+| 2.16 Recording a print | New: what a print record holds, which version and target it takes, when a record is outdated, and why the right-click menu does not offer the tool. |
+| 3. Catalogue | `record_print` is full: 34 full definitions. |
 
 ### Changes in version 0.18
 
@@ -384,7 +393,18 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **A default fit table** gives a female end the `FIT_UNCALIBRATED` warning, as a hole by kind gets it (2.13), and so do `set_feature` on one and a pattern or a mirror that copies one.
 - **Faces.** A pin names `<id>[<point>].outer` and `.top`, its hole `.wall` and `.floor`, and an alignment pin both ends' `.chamfer`. A dovetail names `<id>.side[left]` and `.side[right]`, its flanks on each hand walking from `from_mm` to `to_mm`; `.top` of a tail and `.floor` of a slot; and `.start` and `.end` at its ends. A slot that runs out of the part at an end has no face there (Appendix B, 4.3).
 
-### 2.16 Mass properties
+### 2.16 Recording a print
+
+`record_print` is the user's word that a part was printed (F-903). It is `never_ai`: no model sees it or calls it, and the right-click menu does not offer it either, since that menu offers only tools a model may call (F-120, AC-23). The window asks for it from the Prints section of the project panel.
+
+- **What a record holds.** The part, its version, the target it is made for, the result, the user's note, and when it was recorded. The version is the whole geometry hash (AD-14); the answer carries its first 8 digits, as an export's file name does (2.10). The target is held by name and with every value `targets.lock` pins, since a target nothing is made for any more leaves that file (AD-13).
+- **Which version.** The part as the committed model has it when the user records the print. It must rebuild with a body. A part whose features do not resolve has no version. One the kernel cannot make, or one with no body yet, is not what was printed. Each is `INVALID_INPUT` and names why. The core asks the rebuild gate, which answers from the result it keeps where it has one.
+- **A target is needed.** A part made for no target, or for one that breaks a rule, is `INVALID_INPUT`: set the target first (2.9).
+- **The result** is `ok` or `failed`. A failed print stays as history, but the part does not count as printed (F-900).
+- **One record per call.** Each record takes the next whole number from 1 as its id in `prints.jsonl`. Two prints of one version are two records. Recording is one undo step, like any change.
+- **Outdated is derived.** A record is outdated while its part has another version or is gone. Nothing marks it: undoing back to the printed geometry makes it current again (AD-14).
+
+### 2.17 Mass properties
 
 `mass_properties` gives a part's volume, and an estimate of its mass, centre of mass and inertia as printed for the target it is made for (F-600). The numbers come from the kernel, the target and the rules engine, never from the model (AD-04).
 
@@ -396,7 +416,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 ## 3. Catalogue
 
-"Full" marks the 33 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, pins and dovetails, checks, standard parts, export and the file for the slicer. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 34 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, pins and dovetails, checks, standard parts, export and the file for the slicer. `record_print` joins them because the window calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -469,7 +489,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | `submit_plan@1` | yes | read | safe | Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). Assertions may name parts, features and faces the plan's steps will make: they resolve in Verify, after the build. The turn waits for the user's approval. | F-204 |
 | `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100 |
 | `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes. | F-800, F-805 |
-| `record_print@1` |  | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
+| `record_print@1` | yes | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
 | `report_fit@1` |  | propose | never_ai | The user reports for each hole, seat or joint: fits, too tight or too loose. | F-904 |
 | `delete_part@1` | yes | propose | confirm | Remove a part file. | F-209 |
 

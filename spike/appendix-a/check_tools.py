@@ -79,9 +79,11 @@ FEATURE_TYPES = [
     "dovetail",
 ]
 UNIT_SUFFIX = re.compile(r"_(mm|mm2|mm3|deg|g|g_mm2|pct|unit)$")
-# Integers are counts. Their names must say so.
+# Integers are counts. Their names must say so. `version` and `record` are
+# the two that number rather than count: a tool's version, and a print
+# record's id in prints.jsonl.
 COUNT_NAMES = re.compile(
-    r"^(count|copies|bytes|triangles|closed_loops|open_chains|version)$|_count$"
+    r"^(count|copies|bytes|triangles|closed_loops|open_chains|version|record)$|_count$"
 )
 # Fields that would carry a fit-critical size, wherever they sit in the input.
 FIT_FIELD = re.compile(r"(^|_)(d|diameter|depth|bore_d|hole_d)_mm$")
@@ -100,7 +102,7 @@ REFERENCE_DEFS = {"face_ref", "face_name", "edge_pair", "named_edge_ref"}
 LATER_REFERENCES = {"submit_plan"}
 TABLE_KINDS = ["heat_insert", "tapped", "captive_nut", "bearing_seat"]
 REQ_ID = re.compile(r"^(F|NF|D|UC|AC)-\d+$|^AD-\d+$")
-FULL_COUNT = 33
+FULL_COUNT = 34
 
 
 def load() -> dict[str, Any]:
