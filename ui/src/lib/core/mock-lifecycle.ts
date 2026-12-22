@@ -21,7 +21,7 @@ export function noLifecycleFacts(): MockLifecycleFacts {
 export const MOCK_MODELED: Lifecycle = { status: 'modeled', warnings: 0, failed: false, outdated: false };
 
 /** The checks this version runs, as `acw_checks::CORE` and `WORKER` list them. */
-export const REQUIRED_CHECKS: CheckName[] = ['overhang'];
+export const REQUIRED_CHECKS: CheckName[] = ['overhang', 'build_volume'];
 
 /**
  * A stand-in for a part's version (AD-14): its features as a rebuild reads

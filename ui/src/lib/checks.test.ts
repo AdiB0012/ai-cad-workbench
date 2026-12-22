@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { checksError, facesNamed, resultDetail, resultLabel, selectionOf, statusName } from './checks';
 import type { CheckResult, MadeFor, PartMesh, PartView } from './core';
-import { mockChecks, worstOf } from './core/mock-checks';
+import { mockChecks, mockVolume, worstOf } from './core/mock-checks';
+import type { MockBox } from './core/mock-mesh';
+import { MockPrinters } from './core/mock-printers';
 import { MOCK_MODELED } from './core/mock-lifecycle';
 import { setLocale } from './i18n/index.svelte';
 
@@ -19,6 +21,9 @@ const P1S: MadeFor = {
   error: null,
   kept: null,
 };
+
+/** The usable volume of a built-in printer, as the core's printers slice gives it. */
+const usableOf = (id: string) => new MockPrinters().view().printers.find((p) => p.id === id)?.profile?.usable;
 
 const MESHES: PartMesh[] = [
   {
@@ -69,10 +74,56 @@ describe('the words for a check result (F-504)', () => {
     expect(resultDetail({ check: 'min_wall', status: 'warn', value_mm: 0.6, limit_mm: 0.84 })).toBe(
       '0.60 mm, at least 0.84 mm needed.',
     );
-    expect(resultDetail({ check: 'build_volume', status: 'fail', excess_mm: [12, 0, 5.5] })).toBe(
-      'Too big by 12.00 × 0.00 × 5.50 mm.',
+  });
+
+  it('gives a part that is too big its excess along each axis that does not fit (F-802, AC-14)', () => {
+    const fail: CheckResult = {
+      check: 'build_volume',
+      status: 'fail',
+      excess_mm: [12, 0, 5.5],
+      size_mm: [268, 80, 255.5],
+      usable_mm: [256, 256, 250],
+    };
+    expect(resultLabel(fail)).toBe('Too big for the printer');
+    expect(resultDetail(fail)).toBe(
+      'Too big by 12.00 mm along X and 5.50 mm along Z. The part measures 268 × 80 × 255.5 mm; the printer takes 256 × 256 × 250 mm.',
     );
-    expect(resultDetail({ check: 'build_volume', status: 'pass', excess_mm: [0, 0, 0] })).toBe('');
+    // One axis, without the box, and an excess below what the window shows.
+    expect(resultDetail({ check: 'build_volume', status: 'fail', excess_mm: [0, 31.25, 0] })).toBe('Too big by 31.25 mm along Y.');
+    expect(resultDetail({ check: 'build_volume', status: 'fail', excess_mm: [0.002, 0, 0] })).toBe(
+      'Too big by less than 0.01 mm along X.',
+    );
+  });
+
+  it('says how a part that fits sits in the usable volume', () => {
+    const pass: CheckResult = { check: 'build_volume', status: 'pass', size_mm: [120, 80, 20.25], usable_mm: [256, 256, 250] };
+    expect(resultLabel(pass)).toBe('Fits the printer');
+    expect(resultDetail(pass)).toBe('The part measures 120 × 80 × 20.25 mm and fits the printer’s 256 × 256 × 250 mm.');
+    expect(resultDetail({ ...pass, size_mm: [200, 280, 10], usable_mm: [300, 256, 250], turned: true })).toBe(
+      'The part measures 200 × 280 × 10 mm and fits the printer’s 300 × 256 × 250 mm once turned a quarter turn on the plate.',
+    );
+    expect(resultDetail({ check: 'build_volume', status: 'pass' })).toBe('');
+  });
+
+  it('names the exclusion zones that leave a part no place, as text (F-810)', () => {
+    const warn: CheckResult = {
+      check: 'build_volume',
+      status: 'warn',
+      size_mm: [250, 250, 10],
+      usable_mm: [256, 256, 250],
+      zones: ['Filament cutter stopper'],
+    };
+    expect(resultLabel(warn)).toBe('Fits the printer');
+    expect(resultDetail(warn)).toBe(
+      'The part measures 250 × 250 × 10 mm and fits the printer’s 256 × 256 × 250 mm, but finds no place on the plate clear of the exclusion zone “Filament cutter stopper”. It fits only if its outline clears it.',
+    );
+    // Too big as modeled, turned it meets only the zone: the words say it is turned.
+    expect(resultDetail({ ...warn, size_mm: [200, 280, 10], usable_mm: [300, 256, 250], turned: true })).toBe(
+      'The part measures 200 × 280 × 10 mm and fits the printer’s 300 × 256 × 250 mm once turned a quarter turn on the plate, but then finds no place clear of the exclusion zone “Filament cutter stopper”. It fits only if its outline clears it.',
+    );
+    expect(resultDetail({ ...warn, zones: ['front left', '<b>back</b>'] })).toBe(
+      'The part measures 250 × 250 × 10 mm and fits the printer’s 256 × 256 × 250 mm, but finds no place on the plate clear of the exclusion zones “front left” and “<b>back</b>”. It fits only if its outline clears them.',
+    );
   });
 
   it("speaks the window's language (NF-19)", () => {
@@ -82,6 +133,20 @@ describe('the words for a check result (F-504)', () => {
       '0,60 mm, mindestens 0,84 mm nötig.',
     );
     expect(statusName('pass')).toBe('Bestanden');
+    const fail: CheckResult = {
+      check: 'build_volume',
+      status: 'fail',
+      excess_mm: [12, 0, 5.5],
+      size_mm: [268, 80, 255.5],
+      usable_mm: [256, 256, 250],
+    };
+    expect(resultLabel(fail)).toBe('Zu groß für den Drucker');
+    expect(resultDetail(fail)).toBe(
+      'Zu groß um 12,00 mm in X und 5,50 mm in Z. Das Teil misst 268 × 80 × 255,5 mm; der Drucker fasst 256 × 256 × 250 mm.',
+    );
+    expect(resultDetail({ ...fail, status: 'warn', excess_mm: undefined, size_mm: [250, 250, 10], zones: ['Filament cutter stopper'] })).toBe(
+      'Das Teil misst 250 × 250 × 10 mm und passt in die 256 × 256 × 250 mm des Druckers, findet auf der Platte aber keinen Platz außerhalb des Sperrbereichs „Filament cutter stopper“. Es passt nur, wenn sein Umriss den Bereich frei lässt.',
+    );
   });
 
   it('says why a part was not checked, with the core words where they help', () => {
@@ -164,15 +229,56 @@ describe("the mocked core's checks", () => {
       aliases: {},
       features: [],
     }));
-    const [bracket, lid, sketch, unaimed] = mockChecks([...MESHES, failed, empty, loose], parts, new Map());
+    const boxes = new Map<string, MockBox>([['bracket', { feature: 'base', min: [-30, -20, 0], max: [30, 20, 4] }]]);
+    const [bracket, lid, sketch, unaimed] = mockChecks([...MESHES, failed, empty, loose], parts, boxes, usableOf, new Map());
     expect(bracket!.worst).toBe('pass');
     expect(bracket!.made_for).toEqual(P1S);
-    expect(bracket!.results[0]!.check).toBe('overhang');
+    expect(bracket!.results.map((r) => r.check)).toEqual(['overhang', 'build_volume']);
+    expect(bracket!.results[1]).toEqual({ check: 'build_volume', status: 'pass', size_mm: [60, 40, 4], usable_mm: [256, 256, 250] });
     expect(lid!.state).toBe('unchecked');
     expect(lid!.error?.code).toBe('not_built');
     expect(sketch!.error?.code).toBe('check_failed');
     expect(unaimed!.state).toBe('unchecked');
     expect(unaimed!.error?.code).toBe('no_target');
+  });
+
+  it("works out the fit in the usable volume as the core's Usable::fit does", () => {
+    const p1s = usableOf('bambu-lab-p1s')!;
+    expect(mockVolume(p1s, [268, 80, 255.5])).toEqual({
+      check: 'build_volume',
+      status: 'fail',
+      excess_mm: [12, 0, 5.5],
+      size_mm: [268, 80, 255.5],
+      usable_mm: [256, 256, 250],
+    });
+    // At its limit, within the slack, a length fits.
+    expect(mockVolume(p1s, [230, 228, 250 + 5e-7]).status).toBe('pass');
+    // The cutter corner leaves a 250 mm square no place, either way round.
+    expect(mockVolume(p1s, [250, 250, 10])).toEqual({
+      check: 'build_volume',
+      status: 'warn',
+      size_mm: [250, 250, 10],
+      usable_mm: [256, 256, 250],
+      zones: ['Filament cutter stopper'],
+    });
+    // 240 x 230 clears the corner only turned: x 18 to 248, y 0 to 240.
+    expect(mockVolume(p1s, [240, 230, 10])).toMatchObject({ status: 'pass', turned: true });
+    // Too big as modeled, and turned it meets only the cutter corner.
+    const long = { ...p1s, x_mm: 300 };
+    expect(mockVolume(long, [250, 290, 10])).toMatchObject({ status: 'warn', turned: true, zones: ['Filament cutter stopper'] });
+    // A margin and a plate that is not square.
+    const wide = { ...p1s, x_mm: 300, edge_margin_mm: 5, exclusion_zones: [] };
+    expect(mockVolume(wide, [200, 280, 10])).toMatchObject({ status: 'pass', turned: true });
+    // Too big either way round, the excess is given as modeled.
+    expect(mockVolume(wide, [200, 300, 10])).toEqual({
+      check: 'build_volume',
+      status: 'fail',
+      excess_mm: [0, 54, 0],
+      size_mm: [200, 300, 10],
+      usable_mm: [290, 246, 250],
+    });
+    expect(mockVolume(wide, [200, 246, 10])).toMatchObject({ status: 'pass' });
+    expect(mockVolume(wide, [246, 200, 10]).turned).toBeUndefined();
   });
 
   it('takes the worst status as the core does', () => {
