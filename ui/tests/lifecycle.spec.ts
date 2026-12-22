@@ -87,6 +87,17 @@ test('passing checks make a part Checked, its slicer file Print-ready, and a fin
   expect(errors).toEqual([]);
 });
 
+test("a project's check findings stay with it when another opens", async ({ page }) => {
+  await openProject(page, '/projects/workshop');
+  await expect(statuses(page).first()).toHaveText('Modeled · 1 warning');
+  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/gearbox'));
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('Open project');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('banner')).toContainText('gearbox');
+  await expect(statuses(page)).toHaveText(['Checked', 'Checked']);
+});
+
 test('a part that does not rebuild is Planned, and says why', async ({ page }) => {
   await openProject(page, '/projects/stuck');
   await expect(statuses(page)).toHaveText(['Checked', 'Checked', 'Planned · does not rebuild']);

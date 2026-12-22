@@ -1513,6 +1513,8 @@ export function createMockCore(
 
   function showOpen(project: MockProject, at: string, saved: boolean): void {
     lifecycleFacts = openingFacts(project.parts, project.parameters, project.printed);
+    // A project's check results are its own, as the core keeps them by version.
+    found.clear();
     for (const [part, results] of Object.entries(project.checks ?? {})) found.set(part, structuredClone(results));
     steps = { undo: project.history.undo.map(() => null), redo: project.history.redo.map(() => null) };
     state = {

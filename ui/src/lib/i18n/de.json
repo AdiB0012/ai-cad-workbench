@@ -885,6 +885,7 @@
   "lifecycle.warning": "1 Warnung",
   "lifecycle.warnings": "{count} Warnungen",
   "lifecycle.warnings.title": "Befunde der Prüfungen halten das Teil bei Modelliert, bis sie behoben sind.",
+  "lifecycle.warnings.printed.title": "Befunde der Prüfungen sind offen. Der Druck gilt, aber beheben Sie sie, bevor Sie erneut drucken.",
   "lifecycle.outdated": "Druck veraltet",
   "lifecycle.outdated.title": "Eine frühere Version wurde gedruckt. Die Geometrie hat sich seitdem geändert.",
   "feature.suppressedMark": "unterdrückt",

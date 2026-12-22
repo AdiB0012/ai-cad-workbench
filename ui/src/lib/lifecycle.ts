@@ -37,7 +37,8 @@ export function lifecycleLabel(life: Lifecycle, t: Translate): string {
 /** What the status means, and what each note says, for the tooltip. */
 export function lifecycleTitle(life: Lifecycle, t: Translate): string {
   const lines = [t(life.failed ? 'lifecycle.failed.title' : MEANINGS[life.status])];
-  if (life.warnings > 0) lines.push(t('lifecycle.warnings.title'));
+  // A finding holds a part at Modeled; a print the user recorded stands over it (AD-17).
+  if (life.warnings > 0) lines.push(t(life.status === 'modeled' ? 'lifecycle.warnings.title' : 'lifecycle.warnings.printed.title'));
   if (life.outdated) lines.push(t('lifecycle.outdated.title'));
   return lines.join(' ');
 }

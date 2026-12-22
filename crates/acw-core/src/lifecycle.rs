@@ -61,11 +61,14 @@ pub enum Geometry {
     /// No feature builds a body: an empty part, one with sketches alone,
     /// or one whose features are all suppressed.
     None,
-    /// The rebuild of this version has not come back yet.
+    /// The rebuild of this version has not come back yet, also because the
+    /// worker crashed or ran out of time on it: that says nothing about the
+    /// part.
     Building,
     /// The part rebuilds to at least one body.
     Built,
-    /// The part does not rebuild.
+    /// The part does not rebuild: the core refuses its request, or the
+    /// worker fails on one of its features.
     Failed,
 }
 

@@ -885,6 +885,7 @@
   "lifecycle.warning": "1 warning",
   "lifecycle.warnings": "{count} warnings",
   "lifecycle.warnings.title": "Check findings hold the part at Modeled until they are fixed.",
+  "lifecycle.warnings.printed.title": "Check findings are open. The print stands, but fix them before you print again.",
   "lifecycle.outdated": "print outdated",
   "lifecycle.outdated.title": "An earlier version was printed. The geometry has changed since.",
   "feature.suppressedMark": "suppressed",

@@ -30,6 +30,12 @@ describe('the lifecycle status beside a part (F-900)', () => {
     expect(lifecycleLabel(life('modeled', { warnings: 1 }), t)).toBe('Modeled · 1 warning');
     expect(lifecycleLabel(life('modeled', { warnings: 3 }), t)).toBe('Modeled · 3 warnings');
     expect(lifecycleTitle(life('modeled', { warnings: 3 }), t)).toContain('hold the part at Modeled');
+    // A recorded print stands over findings: they show, but hold nothing.
+    expect(lifecycleLabel(life('printed', { warnings: 1 }), t)).toBe('Printed · 1 warning');
+    expect(lifecycleTitle(life('printed', { warnings: 1 }), t)).toBe(
+      'A print of this version is recorded. Check findings are open. The print stands, but fix them before you print again.',
+    );
+    expect(lifecycleTitle(life('fit_confirmed', { warnings: 2 }), t)).not.toContain('Modeled');
   });
 
   it('says when a part does not rebuild, and when its print is outdated', () => {

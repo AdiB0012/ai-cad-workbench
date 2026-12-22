@@ -43,8 +43,8 @@ use acw_net::{Keychain, Net};
 use acw_print::Catalog;
 use acw_tools::spec::{Effect, Group};
 use acw_tools::{
-    ActionLog, Actor, CommandPath, Context, Envelope, FileActionLog, Geometry, LibraryExecutor,
-    NoWorker, Registry, Request, SharedCatalog, Shown, Sinks, ToolError, Warning,
+    ActionLog, Actor, CommandPath, Context, Envelope, ErrorCode, FileActionLog, Geometry,
+    LibraryExecutor, NoWorker, Registry, Request, SharedCatalog, Shown, Sinks, ToolError, Warning,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -322,6 +322,10 @@ struct Viewed {
     /// The rebuild it shows made at least one body. Standard parts are not
     /// bodies: they are not made with the part (F-401).
     built: bool,
+    /// The part itself does not rebuild: the core refused its request, or
+    /// the worker failed on it. A worker that crashed or ran out of time
+    /// says nothing about the part (F-900).
+    broken: bool,
 }
 
 /// The parts of the staged model whose rebuild differs from the committed
@@ -356,6 +360,7 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
             mesh: PartMesh::failed(part, err.message.clone()),
             measured: None,
             built: false,
+            broken: true,
         },
         Shown::Request {
             key,
@@ -369,9 +374,14 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
                     .and_then(Value::as_object)
                     .is_some_and(|bodies| !bodies.is_empty()),
                 mesh: PartMesh::built(part, &result),
+                broken: false,
             },
             Err(err) => Viewed {
                 key: Some(key),
+                broken: !matches!(
+                    err.code,
+                    ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded
+                ),
                 mesh: PartMesh::failed(part, err.message.clone()),
                 measured: None,
                 built: false,
@@ -393,6 +403,7 @@ fn viewed(part: String, shown: Shown, was: Option<Viewed>) -> Viewed {
                 mesh: PartMesh::building(part, was.map(|w| w.mesh.bodies).unwrap_or_default()),
                 measured: None,
                 built: false,
+                broken: false,
             },
         },
     }
@@ -2389,15 +2400,18 @@ impl Workbench {
 
     /// How `part`'s rebuild went, as the viewport shows it: the lifecycle
     /// reads it (F-900). A part the viewport has not taken up yet is still
-    /// building.
+    /// building. Only a failure of the part's own makes it fail: after a
+    /// worker crash or time-out its rebuild has not come back, and a rebuild
+    /// whose mesh files went missing still built its bodies.
     fn geometry_of(&self, part: &str) -> life::Geometry {
         let Some(viewed) = self.view.iter().find(|v| v.mesh.part == part) else {
             return life::Geometry::Building;
         };
         match viewed.mesh.state {
             MeshState::Building => life::Geometry::Building,
-            MeshState::Failed => life::Geometry::Failed,
-            MeshState::Ready if viewed.built => life::Geometry::Built,
+            MeshState::Failed if viewed.broken => life::Geometry::Failed,
+            MeshState::Failed | MeshState::Ready if viewed.built => life::Geometry::Built,
+            MeshState::Failed => life::Geometry::Building,
             MeshState::Ready => life::Geometry::None,
         }
     }
@@ -3586,6 +3600,46 @@ mod tests {
         assert!(life.failed);
     }
 
+    /// A worker that crashes, runs out of time or loses the mesh files says
+    /// nothing about the part: it stays Modeled, by its version (F-900).
+    #[test]
+    fn a_worker_fault_is_not_the_part_s_own() {
+        use acw_core::lifecycle::Status;
+
+        for code in [
+            acw_tools::ErrorCode::WorkerCrashed,
+            acw_tools::ErrorCode::LimitExceeded,
+        ] {
+            let dir = TempDir::new().unwrap();
+            let geometry = Meshes::default();
+            *geometry.fail.lock().unwrap() = Some(ToolError::new(code, "the worker stopped"));
+            let mut wb = meshed(&dir, geometry);
+            assert!(wb.build_view());
+            wb.publish();
+            assert_eq!(mesh_of(&wb).state, MeshState::Failed);
+            let life = lifecycle_of(&wb, "plate");
+            assert_eq!(life.status, Status::Modeled, "{code:?}");
+            assert!(!life.failed, "{code:?}");
+        }
+
+        // The rebuild worked, but its mesh files are gone, also after the
+        // one rebuild that writes them again.
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(
+            &dir,
+            Meshes {
+                no_files: true,
+                ..Meshes::default()
+            },
+        );
+        while wb.build_view() {}
+        wb.publish();
+        assert_eq!(mesh_of(&wb).state, MeshState::Failed);
+        let life = lifecycle_of(&wb, "plate");
+        assert_eq!(life.status, Status::Modeled);
+        assert!(!life.failed);
+    }
+
     #[test]
     fn a_crash_is_not_tried_again_until_the_part_changes() {
         let dir = TempDir::new().unwrap();
@@ -4274,6 +4328,7 @@ mod tests {
             mesh: PartMesh::failed(part.to_string(), String::new()),
             measured: None,
             built: false,
+            broken: true,
         };
         let request = |part: &str, key: &str| {
             (

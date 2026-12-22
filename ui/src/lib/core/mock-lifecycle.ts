@@ -26,7 +26,8 @@ export const REQUIRED_CHECKS: CheckName[] = ['overhang', 'build_volume'];
 /**
  * A stand-in for a part's version (AD-14): its features as a rebuild reads
  * them, with each expression resolved. An edit to a parameter the part does
- * not use, an alias or an intent leaves it as it was.
+ * not use, an alias or an intent leaves it as it was, and so does a standard
+ * part placed for reference, which is not made with the part (F-401).
  */
 export function mockVersion(part: PartView, parameters: ParameterView[]): string {
   const resolve = (value: InputValue): InputValue => {
@@ -37,7 +38,9 @@ export function mockVersion(part: PartView, parameters: ParameterView[]): string
     }
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, resolve(v as InputValue)]));
   };
-  const features = part.features.filter((f) => !f.suppressed).map((f) => [f.id, f.kind, resolve(f.inputs)]);
+  const features = part.features
+    .filter((f) => !f.suppressed && f.kind !== 'standard_part')
+    .map((f) => [f.id, f.kind, resolve(f.inputs)]);
   return JSON.stringify([part.id, features]);
 }
 
