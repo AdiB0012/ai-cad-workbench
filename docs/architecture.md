@@ -4,15 +4,28 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.55, draft. It implements Pflichtenheft version 0.12. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.56, draft. It implements Pflichtenheft version 0.12. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.55
+### Changes in version 0.56
 
-Version 0.55 gives each built-in printer profile the slicer's default print settings for every nozzle it takes (ACW-51, F-600, F-509).
+Version 0.56 gives each built-in printer profile the slicer's default print settings for every nozzle it takes (ACW-51, F-600, F-509).
 
 | Area | Change |
 | --- | --- |
 | Checks and targets | A built-in printer profile holds Bambu Studio's default print settings for each nozzle diameter: layer height, line width, wall loops, top and bottom shell layers and sparse infill. An imported printer has none. |
+
+### Changes in version 0.55
+
+Version 0.55 places standard parts in a part (ACW-50, F-401). They are references beside its bodies, as Appendix B, 4.3 says.
+
+| Area | Change |
+| --- | --- |
+| Overview | `acw-core` takes the sizes of standard parts from `acw-rules`. |
+| Executors | `add_standard_part` runs in the core, like the feature tools, and gives no volume. |
+| Worker API | `rebuild_part` takes the `standard_part` feature, and lists what it made under `standard_parts`, apart from the bodies. `query` marks the names of standard parts and leaves them out of the measurements of a whole part. |
+| Part lifecycle | A standard part that no other feature uses does not count in the part's version. |
+| Viewport | Standard parts are drawn in a grey of their own. |
+| Layout, modes and languages | The right-click menu offers no tool that works on a body for a standard part's face. A form offers a choice only the words its rules leave. |
 
 ### Changes in version 0.54
 
@@ -641,6 +654,8 @@ The UI, the agent and later MCP clients all reach parts through `acw-tools`. Tha
 | `acw-store` | Project files, schema migrations, SQLite library, file watcher | F-100, NF-22 | R1 |
 | `acw-net` | The one place that opens sockets: HTTP for models, and MQTT and FTP for the printer in R3; loopback-only mode, connection log, keychain access | F-304, F-306, NF-17 | R1 |
 
+`acw-core` depends on `acw-rules`: it turns the size of a standard part into finished numbers when it builds a rebuild request (F-401, AD-04). `acw-rules` depends on no other crate of the app.
+
 `acw-eval` sits beside these as a headless entry point: it drives `acw-agent` and `acw-tools` for the evaluation suite without a UI.
 
 ## The life of an AI turn
@@ -741,6 +756,7 @@ Every error names where it happened (part, feature, reference). An error of a pa
 - **Sketches** have no solid, so the core measures them from the rebuild request: its loops, its open chains and the area they bound (Appendix A, 2.2).
 - **Edits of a part's graph** run in the core too: `set_feature`, `delete_feature`, `set_alias`, and `create_part` for a new part. The rebuild gate checks the part each one changes, so a deletion that a later feature depends on is refused at that feature, with its error (Appendix A, 2.7). A deletion is measured like an edit, over the whole part. `delete_part` takes a whole part out, so nothing is left to rebuild; it reports the features the part held.
 - **`set_target`** runs in the core and pins from the printers, materials and fit tables of the app's library (Appendix A, 2.9). The app shares them with the executor as a catalog, and replaces it whenever the library changes. The library is not part of the model, so a replay of an action log gives the same target only with the same library; the change itself, the journal and undo hold every value.
+- **`add_standard_part`** runs in the core like a feature tool (Appendix A, 2.11). The core takes the size's numbers from the rules engine's tables when it builds the rebuild request, so the graph names the size and never holds a dimension (AD-04). It gives the size, its nominal dimensions and the faces made, and no volume: a standard part is no body.
 - **`measure` and `find_faces`** go to the geometry worker's `query`, on the part as the caller sees it: the committed model for a read, the staged one inside a turn.
 - **`export`** goes to the geometry worker too, on the part as the caller sees it (F-702). The worker writes the file to the project's `.cache/export/`, and the core copies it to `exports/<part>-<version>.<format>`, since a worker writes no project file. `<version>` is the first 8 digits of the part's version ("Manufacturing, printer and part lifecycle").
   - The core never replaces a file that differs (F-209), such as one a slicer saved the user's work over. The copy then takes the next free name, `<part>-<version>-2.<format>` and so on. A file with the same bytes is the export itself, so exporting a part twice leaves one file.
@@ -858,6 +874,7 @@ The core builds the request in `acw-core` (`rebuild::request`) from the part's f
 - A `revolve` sends `angle_deg`, 360 when the graph gives no angle. An angle within 1e-9 deg of 360 goes out as 360, so the core and the worker agree on whether the revolve has caps. A `loft` sends `ruled`, false by default; a `sweep` sends its `path` sketch. A sweep moves its profile along the path from where the profile lies, so the profile need not touch the path's start.
 - A `boolean` sends its `operation` and its `tool` body, which it uses up. A `pattern` sends its `features` with `linear` (`direction`, `count`, `spacing_mm`) or `polar` (`axis`, `count`, `angle_deg`, `step_deg`). The core works out the step, so the worker turns copy `i` by `i` steps (Appendix B, 4.3). A `mirror` sends its `plane`: a base plane with `offset_mm`, or a face reference.
 - A `hole` sends `diameter_mm`, `through`, and `depth_mm` when it is blind. Its points come as `points` (each with `id` and `at_mm` in the face's frame) or as the `sketch` whose points place it.
+- A `standard_part` sends its `kind`, a screw's `style`, the plane or face it stands `on`, `offset_mm`, `reverse`, and `nominal`: the size's finished numbers in millimetres, such as `d_mm` and `head_h_mm`. Its places come as `points` or a `sketch`, as a hole's do, or as `hole`, the hole feature at whose centres it stands. It has no `body`.
 - Suppressed features are left out, so their names do not exist (F-107).
 - `hash` is the SHA-256 of the feature's other fields as canonical JSON: keys sorted, no spaces. The solid cache builds on it (steps 2 and 3).
 - `mesh_dir`, when present, is the absolute path of the project's `.cache/mesh` folder, and the worker writes each body's display mesh there ("Caches and meshes"). The core sends it with every rebuild of an open project, except the shorter replays that look for the feature that crashed the worker.
@@ -885,6 +902,8 @@ The result describes each body and the names each feature made:
 
 `handle` names the file. `faces` gives the names of each face in the order the mesh numbers them; a face no feature named has an empty list. `edges` gives the two faces each edge of the mesh lies between, in the mesh's order, so the core can tell whether two faces meet. A mesh that could not be made or written leaves `"mesh_error"` with the reason in place of `mesh`, and the rebuild still counts.
 
+Standard parts are in no body (Appendix B, 4.3). When the part has any, the result holds `standard_parts` beside `bodies`: one entry for each feature that places some, by its id, with the same fields as a body. The copies a pattern or a mirror makes are listed under its own id. Whoever adds up the bodies, for a volume, a mass, a box or an export, therefore leaves them out without a check of their own.
+
 The worker refuses geometry the request alone cannot rule out. These are `INVALID_INPUT`:
 
 - a revolve profile on both sides of its axis;
@@ -893,6 +912,8 @@ The worker refuses geometry the request alone cannot rule out. These are `INVALI
 - a copied hole that lands outside every face of the body;
 - a copy that adds a loose solid, or that cuts nothing;
 - a blind hole, or a copy of one, that runs out of the part and has no floor.
+
+A standard part's point may lie off the face it stands on, as a screw stands over its hole. A sketch's points must lie on that face's plane, and a hole must run square to it.
 
 Any body left without volume is `KERNEL_FAILED`.
 
@@ -911,7 +932,9 @@ The request is a `rebuild_part` request without `mesh_dir`, plus `measure`: the 
 | `radius` | one cylindrical or spherical face, or circular edge | `radius_mm` |
 | `thickness` | one planar face, or none | `thickness_mm`: the distance from a point of the face straight into its body to the body's other side; with none, the smallest over the part's planar faces. The point is the middle of the face's largest triangle, on the face even when a hole lies at its centre |
 
-`what` may also be `faces`, which lists names instead of measuring them. It takes no `refs`, and may give `near_mm`, a point as three numbers in millimetres. The result is `faces`: one entry for each face name of the part, sorted by name, with `name`, `faces` (how many carry it), `kind` (`mixed` when they differ), `area_mm2`, `facing` when they are all planar and face one way, and `distance_mm` from the point when one was given. The core applies `find_faces@1`'s filters to that list (Appendix A, 2.6). A part without a body lists no faces.
+`what` may also be `faces`, which lists names instead of measuring them. It takes no `refs`, and may give `near_mm`, a point as three numbers in millimetres. The result is `faces`: one entry for each face name of the part, sorted by name, with `name`, `faces` (how many carry it), `kind` (`mixed` when they differ), `area_mm2`, `facing` when they are all planar and face one way, and `distance_mm` from the point when one was given. The core applies `find_faces@1`'s filters to that list (Appendix A, 2.6). An entry of a standard part also has `"standard_part": true`, so that `find_faces@1` lists it only to a call that names its feature. A part without a body or a standard part lists no faces.
+
+A reference may name a face of a standard part, so a clearance is a `distance` like any other. What takes no reference measures the bodies only. `thickness` from a face of a standard part goes through that standard part.
 
 A request the worker cannot read is `-32602`. A measurement that cannot be made, such as the radius of a flat face, is `-32000` with `INVALID_INPUT` and the reference. A reference that does not resolve is `REF_NOT_FOUND` or `REF_AMBIGUOUS`, with the reference and no feature: the query is no feature of the part. An edge reference takes no `expect`, so two faces that share more than one edge are `REF_AMBIGUOUS`. `measure@1` lists no `KERNEL_FAILED`, so the core reports one as `INVALID_INPUT`: at a feature, the part does not rebuild; without one, the kernel could not make the measurement.
 
@@ -1115,7 +1138,7 @@ Manufacturing knowledge lives in the Rust rules engine and in data, never in the
 
 A geometry edit on any later state returns the part to Modeled; a fit correction does the same for every part it touches.
 
-A part’s version is the hash at the end of its feature chain, which covers the resolved inputs and the fit values. The core works it out from the rebuild request, without the worker: the SHA-256 of the part's id and the `hash` of each feature in order. The whole hash is the version; a file name and a tool's answer carry its first 8 digits (Appendix A, 2.10). A print record stores that hash, and a print is outdated when the two differ. Undoing back to the printed geometry makes the print current again, and renaming an alias or rewording an intent changes nothing.
+A part’s version is the hash at the end of its feature chain, which covers the resolved inputs and the fit values. The core works it out from the rebuild request, without the worker: the SHA-256 of the part's id and the `hash` of each feature in order. The whole hash is the version; a file name and a tool's answer carry its first 8 digits (Appendix A, 2.10). A print record stores that hash, and a print is outdated when the two differ. Undoing back to the printed geometry makes the print current again, and renaming an alias or rewording an intent changes nothing. Neither does a standard part placed for reference, since it is not made with the part (F-401). The version leaves it out, a pattern or a mirror of standard parts alone too, and hashes a pattern that also copies other features as if the standard parts were not in its list. One counts only when a feature that counts names a face of it, such as a sketch on a bearing's top.
 
 The next step for a part is derived the same way, from its status, its open warnings and its fit state (F-906).
 
@@ -1236,7 +1259,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 
 ### Viewport
 
-- **Drawing:** each body's mesh is drawn with its edges. A seam, an edge with the same face on both sides, is not drawn. A part that waits for its rebuild is drawn see-through. The view fits the model when the first meshes of a project appear. The window keeps a mesh it read under its handle, with the meshes of the view before, so an undo draws without reading again. Parts waiting for a rebuild, and parts or meshes it cannot show with the reason, are listed in a corner of the viewport (F-109). A part that does not rebuild has a button there that looks for its fixes (F-214).
+- **Drawing:** each body's mesh is drawn with its edges. Standard parts are drawn the same way in a darker grey, so the user sees what is not printed (F-401). They can be picked and measured like a body. Where one lies flush with a face of the body, such as a countersunk head, the standard part shows. A seam, an edge with the same face on both sides, is not drawn. A part that waits for its rebuild is drawn see-through. The view fits the model when the first meshes of a project appear. The window keeps a mesh it read under its handle, with the meshes of the view before, so an undo draws without reading again. Parts waiting for a rebuild, and parts or meshes it cannot show with the reason, are listed in a corner of the viewport (F-109). A part that does not rebuild has a button there that looks for its fixes (F-214).
 - **Picking:** the hit triangle gives a face id; the core turns it into a named reference such as `motor_mount.top`, which goes into the selection and the chat context (F-110). Select is the viewport's default tool, an action with a button and a key. A click without a drag picks the edge that passes within 5 pixels of the pointer on screen, or else the face. A face nearer the eye hides an edge; an edge less than 1.5 pixels deep behind a face still counts as on it. Shift adds to the selection, or takes out what is there. A click beside the model, or Escape, clears it. While measuring, and in a text field or dialog, Escape keeps its own meaning. A part's name in the project tree selects the whole part; each name is an action of its own, so the palette lists it (NF-20). The selected faces and edges are drawn in the accent colour and listed in a corner of the viewport. Measuring hides them until Select is back.
 - **Ghost preview:** the pending change set’s meshes are drawn see-through over the current model, beside the list of changed parameters (F-205). The ghost is drawn in the accent colour with dashed edges, and a legend names it. A fix's ghost has its card in the legend's place (F-214). The model's bodies of each part the change adds, alters or removes are drawn see-through, as a part that waits for its rebuild. A part of the ghost that waits for its own rebuild draws fainter, and the viewport's status counts it. The ghost cannot be picked. The section view cuts it too, and Fit view and the cut's range include it.
 - **Section view and measuring:** clipping planes in Three.js for the view; exact distances come from the worker’s `query`, not from the mesh (F-109).
@@ -1264,7 +1287,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
   - **Refused picks.** When the core refuses an edge pick with `edge_unnamed` (see "Open questions"), the menu does not open for it, and the refusal shows as for a left click. The menu decides nothing about edge references.
   - **Calls.** An entry that changes the model sends `edit_call` with its tool, like every hand edit. It lands in the action log and the undo history, and the agent can make the same call with the same input (F-902). An entry that only reads, such as measuring, sends `read_call`. A `confirm` tool, such as `delete_part@1`, opens its confirmation first.
   - **Forms.** An entry for a tool that adds a feature first opens a form built from the tool's input schema, with the selection in its reference fields. The form follows the schema's rules, so a field shows only where the schema takes it. A hole by kind asks for its size name, such as M3, and the rules engine takes its diameter, and for inserts, tapped holes, captive nuts and bearing seats its depth, from the fit table (AD-04). Only a `plain` hole asks for a diameter. A hole's position is typed in mm, in the frame of its face (Appendix B, 4.2). The form prefills the feature's `id` with the feature type and the lowest number no feature of the part uses, such as `fillet_1`, from the project tree slice. Feature ids are unique within a part (Appendix B, 6), so the core still refuses an `id` in use. The form prefills the reason with the entry's name and sends it as `intent` (F-207). A quantity takes a number or an expression, as a feature's property does.
-  - **What a form leaves out.** The menu offers a tool only when its form can ask for every value the tool needs besides the selection: a number, a choice, a yes or no, a text, a sketch or features of the part, or one position. So it offers no `add_sketch@1`, whose entities need a drawing, and no tool that takes one of several sets of fields. An optional value a form cannot ask for is left to the AI and to the feature's properties. The form sends `body` only for a body other than `main`. That body exists, so the form offers no operation `new` (Appendix B, 6, rule 4). A list of features holds only what the tool can copy from that body (Appendix B, 4.3), and no list holds a suppressed feature. The form for a face's name says when the name is in use, since `set_alias@1` then moves it to the selected face, with every feature that uses it. References on several bodies leave only the tools that take no body.
+  - **What a form leaves out.** The menu offers a tool only when its form can ask for every value the tool needs besides the selection: a number, a choice, a yes or no, a text, a sketch or features of the part, or one position. So it offers no `add_sketch@1`, whose entities need a drawing, and no tool that takes one of several sets of fields. An optional value a form cannot ask for is left to the AI and to the feature's properties. The form sends `body` only for a body other than `main`. That body exists, so the form offers no operation `new` (Appendix B, 6, rule 4). A list of features holds only what the tool can copy from that body (Appendix B, 4.3), and no list holds a suppressed feature. The form for a face's name says when the name is in use, since `set_alias@1` then moves it to the selected face, with every feature that uses it. References on several bodies leave only the tools that take no body. So does a standard part's face, as a standard part belongs to no body (Appendix B, 4.3): another standard part may stand on it, but no hole goes into it. A mirror on any body offers the part's standard parts too. Where a rule of the schema leaves a choice fewer words, as a nut's styles are not a screw's, the form offers only those.
   - **Answers.** A call under way cannot be taken back, so the form and the confirmation stay open, without Cancel, until the core has answered. When the core takes the call, the form closes and the new feature is picked, so its properties show what the call changed. A refusal shows in the form, which stays open with what was typed. A refusal to delete a feature shows in its properties.
 - UI strings come from message files: English first, German from day one (NF-19). The window starts in the system language and theme. The status bar and the general settings switch the language; the general settings switch the theme.
 - First run follows section 7 of the spec: printer profile, model connection, a guided motor mount on default fits, then the fit coupon. Its 15-minute target is measured (NF-18, AC-16).

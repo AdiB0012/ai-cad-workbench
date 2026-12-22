@@ -263,13 +263,10 @@ impl Gate {
             Request::Absent => return Err(format!("there is no part {:?}", at.part)),
             Request::Refused(err) => return Err(err.message.clone()),
         };
-        let (volume, bbox) = part_size(&result)
-            .ok_or_else(|| format!("part {:?} has no body after this change", at.part))?;
         let was = match Self::request(before, &at.part, &before.params().evaluate()) {
             Request::Made(request) => self.rebuild(&request).ok(),
             Request::Absent | Request::Refused(_) => None,
         };
-        let was_volume = was.as_ref().and_then(part_size).map_or(0.0, |(v, _)| v);
         let names = |r: &Value| {
             if at.whole_part {
                 all_names(r)
@@ -282,6 +279,16 @@ impl Gate {
             .into_iter()
             .filter(|name| !had.contains(name))
             .collect();
+        // A part that has held standard parts only is no body to measure
+        // (F-401); one that lost its last body has no measurements.
+        let no_body = was.iter().chain([&result]).all(|r| part_size(r).is_none())
+            && was.iter().chain([&result]).any(has_standard_parts);
+        if at.faces_only || no_body {
+            return Ok(Map::from_iter([("faces_made".into(), json!(faces_made))]));
+        }
+        let (volume, bbox) = part_size(&result)
+            .ok_or_else(|| format!("part {:?} has no body after this change", at.part))?;
+        let was_volume = was.as_ref().and_then(part_size).map_or(0.0, |(v, _)| v);
         let measure = json!({
             "volume_mm3": volume,
             "volume_change_mm3": volume - was_volume,
@@ -677,6 +684,14 @@ pub(crate) fn part_size(result: &Value) -> Option<(f64, Value)> {
     Some((volume, json!({ "min": min, "max": max, "size": size })))
 }
 
+/// Whether a rebuild placed standard parts (F-401).
+fn has_standard_parts(result: &Value) -> bool {
+    result
+        .get("standard_parts")
+        .and_then(Value::as_object)
+        .is_some_and(|parts| !parts.is_empty())
+}
+
 fn point(value: &Value) -> Option<[f64; 3]> {
     match value.as_array()?.as_slice() {
         [x, y, z] => Some([x.as_f64()?, y.as_f64()?, z.as_f64()?]),
@@ -859,11 +874,13 @@ struct Listed<'v> {
     facing: Option<[f64; 3]>,
     /// How far the faces lie from `near_mm`, when the call gave one.
     distance: Option<f64>,
+    /// Whether they are a standard part's, which is a reference (F-401).
+    standard: bool,
 }
 
 impl<'v> Listed<'v> {
     /// The entry's fields, or None when one is missing or malformed. Only
-    /// `facing` and `distance_mm` may be absent.
+    /// `facing`, `distance_mm` and `standard_part` may be absent.
     fn read(entry: &'v Value) -> Option<Self> {
         let facing = match entry.get("facing") {
             None => None,
@@ -879,6 +896,10 @@ impl<'v> Listed<'v> {
             area: entry.get("area_mm2")?.as_f64()?,
             facing,
             distance,
+            standard: match entry.get("standard_part") {
+                None => false,
+                Some(v) => v.as_bool()?,
+            },
         })
     }
 
@@ -895,8 +916,14 @@ impl<'v> Listed<'v> {
         }
     }
 
-    /// Whether the name passes every filter the call gives.
+    /// Whether the name passes every filter the call gives. A standard
+    /// part's faces are listed only to a call that names the feature that
+    /// placed them: a screw's faces are no answer to a search for a face
+    /// to drill or to round (F-401).
     fn matches(&self, input: &FindFacesInput) -> bool {
+        if self.standard && input.feature.is_none() {
+            return false;
+        }
         if let Some(feature) = &input.feature
             && feature_of(self.name) != feature.as_str()
         {

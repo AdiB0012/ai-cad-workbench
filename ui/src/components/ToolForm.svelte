@@ -60,6 +60,11 @@
     return typeof value === 'string' ? value : '';
   }
 
+  /** The picked word of a choice, or none when the field does not offer it now. */
+  function picked(field: string, options: string[]): string {
+    return options.includes(text(field)) ? text(field) : '';
+  }
+
   function list(field: string): string[] {
     const value = values[field];
     return Array.isArray(value) ? value : [];
@@ -190,9 +195,10 @@
       {@render label(field, !required)}
       <div class="value">
         {#if kind.kind === 'choice' || kind.kind === 'sketch'}
-          <select id={`tool-${field}`} value={text(field)} onchange={(event) => set(field, event.currentTarget.value)}>
-            {#if text(field) === '' || !required}<option value="">{t(required ? 'form.choose' : 'form.default')}</option>{/if}
-            {#each kind.kind === 'choice' ? kind.options : choicesOf('sketch', form, part) as option (option)}
+          {@const options = kind.kind === 'choice' ? kind.options : choicesOf('sketch', form, part)}
+          <select id={`tool-${field}`} value={picked(field, options)} onchange={(event) => set(field, event.currentTarget.value)}>
+            {#if picked(field, options) === '' || !required}<option value="">{t(required ? 'form.choose' : 'form.default')}</option>{/if}
+            {#each options as option (option)}
               <option value={option}>{kind.kind === 'choice' ? optionName(option) : option}</option>
             {/each}
           </select>

@@ -1,0 +1,253 @@
+{
+  "aliases": {
+    "top": "plate.end"
+  },
+  "bodies": [
+    "main"
+  ],
+  "features": [
+    {
+      "entities": [
+        {
+          "id": "e_front",
+          "line": {
+            "from": [
+              "-plate_w / 2",
+              "-plate_w / 2"
+            ],
+            "to": [
+              "plate_w / 2",
+              "-plate_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_right",
+          "line": {
+            "from": [
+              "plate_w / 2",
+              "-plate_w / 2"
+            ],
+            "to": [
+              "plate_w / 2",
+              "plate_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_back",
+          "line": {
+            "from": [
+              "plate_w / 2",
+              "plate_w / 2"
+            ],
+            "to": [
+              "-plate_w / 2",
+              "plate_w / 2"
+            ]
+          }
+        },
+        {
+          "id": "e_left",
+          "line": {
+            "from": [
+              "-plate_w / 2",
+              "plate_w / 2"
+            ],
+            "to": [
+              "-plate_w / 2",
+              "-plate_w / 2"
+            ]
+          }
+        }
+      ],
+      "id": "outline",
+      "intent": "a1",
+      "on": {
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "distance": "plate_t",
+      "id": "plate",
+      "intent": "a1",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "0 mm",
+            "0 mm"
+          ],
+          "id": "c"
+        }
+      ],
+      "depth": "seat_depth",
+      "diameter": "seat_d",
+      "id": "seat",
+      "intent": "a2",
+      "kind": "plain",
+      "on": {
+        "face": "top"
+      },
+      "type": "hole"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "0 mm",
+            "0 mm"
+          ],
+          "id": "c"
+        }
+      ],
+      "depth": "through",
+      "diameter": "bore_d",
+      "id": "bore",
+      "intent": "a2",
+      "kind": "plain",
+      "on": {
+        "face": "seat[c].floor"
+      },
+      "type": "hole"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "bolt_r",
+            "0 mm"
+          ],
+          "id": "a"
+        }
+      ],
+      "depth": "through",
+      "diameter": "bolt_d",
+      "id": "bolt",
+      "intent": "a3",
+      "kind": "plain",
+      "on": {
+        "face": "top"
+      },
+      "type": "hole"
+    },
+    {
+      "at": [
+        {
+          "at": [
+            "-24 mm",
+            "24 mm"
+          ],
+          "id": "l"
+        },
+        {
+          "at": [
+            "24 mm",
+            "24 mm"
+          ],
+          "id": "r"
+        }
+      ],
+      "depth": "7 mm",
+      "diameter": "insert_d",
+      "id": "insert_hole",
+      "intent": "a4",
+      "kind": "plain",
+      "on": {
+        "face": "top"
+      },
+      "type": "hole"
+    },
+    {
+      "at": {
+        "hole": "seat"
+      },
+      "id": "bearing",
+      "intent": "a2",
+      "kind": "bearing",
+      "on": {
+        "face": "seat[c].floor"
+      },
+      "size": "608",
+      "type": "standard_part"
+    },
+    {
+      "at": {
+        "hole": "seat"
+      },
+      "id": "shaft",
+      "intent": "a2",
+      "kind": "shaft",
+      "length": "shaft_l",
+      "offset": "4 mm",
+      "on": {
+        "face": "bearing[c].top"
+      },
+      "size": "8",
+      "type": "standard_part"
+    },
+    {
+      "at": {
+        "hole": "bolt"
+      },
+      "id": "screw",
+      "intent": "a3",
+      "kind": "screw",
+      "length": "16 mm",
+      "on": {
+        "face": "top"
+      },
+      "size": "M3",
+      "type": "standard_part"
+    },
+    {
+      "at": {
+        "hole": "bolt"
+      },
+      "id": "nut",
+      "intent": "a3",
+      "kind": "nut",
+      "on": {
+        "face": "plate.start"
+      },
+      "size": "M3",
+      "type": "standard_part"
+    },
+    {
+      "features": [
+        "bolt",
+        "screw",
+        "nut"
+      ],
+      "id": "bolts",
+      "intent": "a3",
+      "polar": {
+        "axis": {
+          "axis": "Z"
+        },
+        "count": "bolts_n"
+      },
+      "type": "pattern"
+    },
+    {
+      "at": {
+        "hole": "insert_hole"
+      },
+      "id": "inserts",
+      "intent": "a4",
+      "kind": "heat_insert",
+      "on": {
+        "face": "top"
+      },
+      "size": "M3",
+      "type": "standard_part"
+    }
+  ],
+  "part": "axle_plate",
+  "schema_version": 1
+}

@@ -30,6 +30,17 @@ CROSS_PART_KEYS = {"skeleton", "interface", "component"}
 NAME = re.compile(
     r"^(?P<fid>[a-z][a-z0-9_]*)(?:\[(?P<key>[a-z0-9_]+)\])?(?P<sep>[./])(?P<rest>.+)$"
 )
+# The faces of each kind of standard part (section 4.3).
+STANDARD_ROLES = {
+    "screw": {"top", "socket", "head", "under", "shank", "bottom"},
+    "nut": {"top", "bottom", "flats", "bore"},
+    "heat_insert": {"top", "bottom", "outer", "bore"},
+    "bearing": {"top", "bottom", "outer", "bore", "chamfer"},
+    "shaft": {"top", "bottom", "outer"},
+}
+# Where a standard part's face gives a plane: its only uses inside a part
+# (section 6, rule 8).
+PLANE_FIELDS = {("sketch", "on"), ("mirror", "plane"), ("standard_part", "on")}
 TABLE_DEPTH_KINDS = {"heat_insert", "tapped", "captive_nut", "bearing_seat"}
 
 
@@ -66,6 +77,7 @@ class Rules:
         self.bodies = set(graph["bodies"])
         self.aliases: dict[str, str] = graph.get("aliases", {})
         self.order = {f["id"]: i for i, f in enumerate(graph["features"])}
+        self.kinds = {f["id"]: f["type"] for f in graph["features"]}
         self.by_id: dict[str, dict[str, Any]] = {}
 
     def error(self, feature: str, text: str) -> None:
@@ -93,7 +105,7 @@ class Rules:
     def check_bodies(self, f: dict[str, Any]) -> None:
         """Section 6, rule 4: make a body once, use only live bodies."""
         fid, body = f["id"], f.get("body", "main")
-        if f["type"] == "sketch":
+        if f["type"] in {"sketch", "standard_part"}:
             return
         if f["type"] in PROFILE_TYPES and f["operation"] == "new":
             if body in self.made:
@@ -112,7 +124,7 @@ class Rules:
 
     def check_feature(self, f: dict[str, Any]) -> None:
         fid, here = f["id"], self.order[f["id"]]
-        if f.get("body", "main") not in self.bodies:
+        if f["type"] != "standard_part" and f.get("body", "main") not in self.bodies:
             self.error(fid, f"body {f.get('body')!r} is not in bodies")
         if f["type"] == "sketch":
             ids = [e["id"] for e in f["entities"]]
@@ -132,10 +144,15 @@ class Rules:
         ids = [e["id"] for e in entries if "id" in e]
         if len(ids) != len(set(ids)):
             self.error(fid, "duplicate id among its points or edge references")
-        if f["type"] == "hole" and isinstance(f["at"], dict) and "sketch" in f["at"]:
-            self.need(fid, "at.sketch", f["at"]["sketch"], here, {"sketch"})
-            if not self.hole_keys(f):
-                self.error(fid, f"at.sketch: {f['at']['sketch']!r} has no point entities")
+        at = f["at"] if isinstance(f.get("at"), dict) else {}
+        if "sketch" in at:
+            self.need(fid, "at.sketch", at["sketch"], here, {"sketch"})
+            if not self.point_keys(f):
+                self.error(fid, f"at.sketch: {at['sketch']!r} has no point entities")
+        if "hole" in at:
+            self.need(fid, "at.hole", at["hole"], here, {"hole"})
+            if self.by_id.get(at["hole"], {}).get("suppressed"):
+                self.error(fid, f"at.hole: {at['hole']!r} is suppressed")
         for path, ref in walk(f):
             self.check_ref(fid, here, path, ref)
 
@@ -168,6 +185,8 @@ class Rules:
             problem = self.name_problem(name, here)
             if problem:
                 self.error(fid, f"{path}: {problem}")
+            elif self.standard(name) and (self.kinds[fid], path) not in PLANE_FIELDS:
+                self.error(fid, f"{path}: {name!r} is a standard part's face")
             elif self.suppressed(name):
                 self.report.warnings.append(
                     f"{fid}: {path}: {name!r} comes from a suppressed feature "
@@ -249,10 +268,11 @@ class Rules:
         elif t == "shell":
             m = re.fullmatch(r"inner\[(.+)\]", role)
             if key is None and m:
+                if self.standard(m[1]):
+                    return f"{name!r}: a shell hollows no standard part"
                 return self.name_problem(m[1], self.order[f["id"]])
         elif t == "hole":
-            keys = self.hole_keys(f)
-            if key is None or (keys is not None and key not in keys):
+            if self.no_point(f, key):
                 return f"{name!r}: {f['id']!r} has no point {key!r}"
             blind = f.get("depth", "through") != "through" or (
                 "depth" not in f and f["kind"] in TABLE_DEPTH_KINDS
@@ -262,18 +282,39 @@ class Rules:
             allowed |= {"seat"} if f["kind"] == "bearing_seat" else set()
             if role in allowed:
                 return None
+        elif t == "standard_part":
+            if self.no_point(f, key):
+                return f"{name!r}: {f['id']!r} has no point {key!r}"
+            flush = f.get("style") == "countersunk"
+            if role in STANDARD_ROLES[f["kind"]] - ({"under"} if flush else set()):
+                return None
         return f"{name!r}: a {t} makes no face {role!r}"
 
-    def hole_keys(self, f: dict[str, Any]) -> set[str] | None:
-        """The ids a hole's names may use, or None when they come from an
-        interface the checker cannot see."""
+    def no_point(self, f: dict[str, Any], key: str | None) -> bool:
+        keys = self.point_keys(f)
+        return key is None or (keys is not None and key not in keys)
+
+    def point_keys(self, f: dict[str, Any]) -> set[str] | None:
+        """The ids the names of a hole or a standard part may use, or None
+        when they come from an interface the checker cannot see."""
         at = f["at"]
         if isinstance(at, list):
             return {p["id"] for p in at}
         if "sketch" in at:
             sketch = self.by_id.get(at["sketch"], {})
             return {e["id"] for e in sketch.get("entities", []) if "point" in e}
+        if "hole" in at:
+            hole = self.by_id.get(at["hole"], {})
+            return self.point_keys(hole) if hole.get("type") == "hole" else set()
         return None
+
+    def standard(self, name: str) -> bool:
+        """Whether a name is a face of a standard part, or of a copy of one."""
+        name = self.aliases.get(name, name)
+        # A copy `f[i]/<name>` is a standard part's when `<name>` is.
+        while (m := NAME.match(name)) and m["sep"] == "/":
+            name = m["rest"]
+        return m is not None and self.kinds.get(m["fid"]) == "standard_part"
 
     def suppressed(self, name: str) -> bool:
         resolved = self.aliases.get(name, name)
