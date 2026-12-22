@@ -4,7 +4,7 @@ Dec 19, 2026
 
 ## Document information
 
-**Version.** 0.6, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.7, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,14 @@ Dec 19, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.7
+
+Version 0.7 says what `export` does beyond its schema (ACW-52, F-702).
+
+| Area | Change |
+| --- | --- |
+| 2.9 Exporting a part | New: the version in the file's name, when a file is kept, what `orientation` takes until F-506, and which errors an export gives. |
 
 ### Changes in version 0.6
 
@@ -167,6 +175,17 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **After each step** of Act, the core checks the assertions about the parts the call changed, from the rebuild the gate kept, and adds the result to the call's result. Sizes, and whether a hole is built and of what kind and size, are checked then. Diameters and distances need the kernel, so they wait for Verify, and so does a hole feature that a later step makes. A failed check after a step may belong to a step still to come: Verify decides.
 - **Verify** runs when a reply of Act makes no call. It measures every assertion on the staged workspace, with the kernel. A bound holds within 1e-6 mm. The model gets the verdict and cannot overrule it. A failed check sends the model back to fix the build, up to 3 rounds in all. Then the change waits for the user's decision (F-205).
 - **Done** means every check passed. A check that could not be measured, or that this version does not check, keeps the work from counting as done.
+
+### 2.9 Exporting a part
+
+`export` writes one part, with all its bodies, to the project's `exports/` folder (F-702).
+
+- **Name.** The file is `<part>-<version>.<format>`. `<version>` is the first 8 digits of the part's version, its geometry hash (AD-14), in the name and in the answer.
+- **No overwriting** (F-209). An export never replaces a file that differs. If such a file has the name, the export takes the next free one, `<part>-<version>-2.<format>`, and `file` says so. Exporting the same version again gives the same bytes and the same file.
+- **What is exported.** A call by hand exports the committed model. A call inside a turn exports the turn's workspace, and its file stays when the user rejects the change.
+- **Orientation.** The part goes out as modeled. `best` is `INVALID_INPUT` until orientations are scored (F-506).
+- **Measurements.** `volume_mm3` is the exact volume of the bodies. `triangles` is there for STL and 3MF only: a STEP file holds exact surfaces.
+- **Errors.** A part that does not rebuild is `INVALID_INPUT` and names the feature. A file that cannot be made or written is `CHECK_FAILED`.
 
 ## 3. Catalogue
 

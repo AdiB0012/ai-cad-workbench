@@ -18,6 +18,10 @@ pub const CACHE: &str = ".cache";
 /// Inside `.cache/`: display meshes, each named after the SHA-256 of its
 /// bytes (architecture, "Caches and meshes"; AD-05).
 pub const MESH: &str = "mesh";
+/// Inside `.cache/`: files the geometry worker exported, each named after
+/// the SHA-256 of its bytes, before the core copies them to `exports/`
+/// (F-702).
+pub const EXPORT_CACHE: &str = "export";
 /// Inside `.acw/`: copies of files taken before a migration rewrote them.
 pub const BACKUP: &str = "backup";
 
@@ -41,6 +45,11 @@ pub fn part_file(part: &str) -> String {
 /// The folder the geometry worker writes a project's meshes to.
 pub fn mesh_dir(root: &std::path::Path) -> std::path::PathBuf {
     root.join(CACHE).join(MESH)
+}
+
+/// The folder the geometry worker writes a project's exported files to.
+pub fn export_cache_dir(root: &std::path::Path) -> std::path::PathBuf {
+    root.join(CACHE).join(EXPORT_CACHE)
 }
 
 /// The longest part id. It becomes a file name, and the whole path must stay

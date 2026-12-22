@@ -20,11 +20,29 @@ pub enum Format {
     ThreeMf,
 }
 
+impl Format {
+    /// The file's extension, which is also the worker's name for the
+    /// format.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Step => "step",
+            Self::Stl => "stl",
+            Self::ThreeMf => "3mf",
+        }
+    }
+}
+
+/// How many hex digits of a part's version an export carries, in the
+/// file's name and in its answer (Appendix A, 2.9). Two versions that share
+/// them still get two files: no export replaces a file that differs.
+pub const VERSION_DIGITS: usize = 8;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExportInput {
     pub part: Id,
     pub format: Format,
+    /// Default: as_modeled. best is refused until orientations are scored (F-506).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<crate::tools::check_printability::Orientation>,
 }
@@ -36,7 +54,7 @@ impl Validate for ExportInput {}
 pub struct Exported {
     /// The file, from the project folder.
     pub file: String,
-    /// The part's version: its geometry hash (AD-14).
+    /// The part's version: the first digits of its geometry hash (AD-14).
     pub version: String,
     pub bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]

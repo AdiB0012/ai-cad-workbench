@@ -35,12 +35,14 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use acw_core::ProjectState;
-use acw_core::rebuild::{part_request, request_key};
+use acw_core::rebuild::{part_request, request_key, version};
 use serde_json::{Map, Value, json};
 
 use crate::core_executor::from_core;
 use crate::envelope::{FeatureAt, Outcome as Envelope, Warning};
 use crate::error::{ErrorCode, ToolError};
+use crate::tools::check_printability::Orientation;
+use crate::tools::export::{ExportInput, Exported, Format, VERSION_DIGITS};
 use crate::tools::find_faces::{FindFacesInput, FoundFace, FoundFaces, Normal};
 use crate::tools::measure::MeasureInput;
 
@@ -58,6 +60,23 @@ pub trait Geometry {
         Err(ToolError::new(
             ErrorCode::WorkerCrashed,
             "this session has no geometry worker, so nothing can be measured",
+        ))
+    }
+
+    /// The worker's `export`: the bodies of the part `request` carries, as
+    /// [`Geometry::rebuild_part`] takes it, as one file in the project's
+    /// `exports/`, named after the part and `version` (`export@1`, F-702).
+    /// It replaces no file that differs (F-209). A geometry that cannot
+    /// export refuses.
+    fn export(
+        &mut self,
+        _request: &Value,
+        _format: Format,
+        _version: &str,
+    ) -> Result<Exported, ToolError> {
+        Err(ToolError::new(
+            ErrorCode::WorkerCrashed,
+            "this session has no geometry worker, so nothing can be exported",
         ))
     }
 }
@@ -343,6 +362,46 @@ impl Gate {
             .query(&request)
             .map_err(|err| kernel_as_input(part, err))?;
         let mut outcome = Envelope::measured(&measured);
+        outcome.affected = vec![part.to_string()];
+        Ok(outcome)
+    }
+
+    /// `export@1` on the worker, on `input`'s part of `state` (F-702). The
+    /// version in the file's name is the part's own in `state` (AD-14), so
+    /// an export from a turn's workspace is named after what the turn
+    /// built. The part goes out as it was modeled: scoring orientations is
+    /// F-506's, so `best` is refused rather than guessed.
+    pub fn export_part(
+        &mut self,
+        state: &ProjectState,
+        input: &ExportInput,
+    ) -> Result<Envelope, ToolError> {
+        let part = input.part.as_str();
+        if input.orientation == Some(Orientation::Best) {
+            return Err(ToolError::invalid(
+                "orientation",
+                "this version does not score orientations (F-506); export the part as_modeled",
+            )
+            .in_part(part));
+        }
+        let request = match Self::request(state, part, &state.params().evaluate()) {
+            Request::Made(request) => request,
+            Request::Absent => {
+                return Err(ToolError::invalid(
+                    "part",
+                    format!("there is no part {part:?}"),
+                ));
+            }
+            Request::Refused(err) => return Err(export_error(part, err)),
+        };
+        // Appendix A: an export carries the version's first digits.
+        let mut version = version(&request);
+        version.truncate(VERSION_DIGITS);
+        let exported = self
+            .geometry
+            .export(&request, input.format, &version)
+            .map_err(|err| export_error(part, err))?;
+        let mut outcome = Envelope::measured(&exported);
         outcome.affected = vec![part.to_string()];
         Ok(outcome)
     }
@@ -925,6 +984,28 @@ fn rebuild_as_input(part: &str, err: ToolError) -> ToolError {
     out.part = Some(part.to_string());
     out.feature = err.feature.clone();
     out.reference = err.reference.clone();
+    out
+}
+
+/// A failure as `export@1` reports it, in the codes its error list has. A
+/// part that does not rebuild is `INVALID_INPUT`, at its feature. When the
+/// part rebuilt and only its file failed, such as a body that does not mesh
+/// to a closed surface (AC-04), it is `CHECK_FAILED`. The worker's own
+/// failures, a crash or a time limit, stay as they are.
+fn export_error(part: &str, err: ToolError) -> ToolError {
+    let mut out = err;
+    out.part = Some(part.to_string());
+    match out.code {
+        ErrorCode::KernelFailed if out.feature.is_none() => out.code = ErrorCode::CheckFailed,
+        ErrorCode::KernelFailed | ErrorCode::RefNotFound | ErrorCode::RefAmbiguous => {
+            out.code = ErrorCode::InvalidInput;
+            out.message = format!(
+                "{part} does not rebuild, so it cannot be exported: {}",
+                out.message
+            );
+        }
+        _ => {}
+    }
     out
 }
 

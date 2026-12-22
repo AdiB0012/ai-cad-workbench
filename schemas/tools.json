@@ -2939,7 +2939,7 @@
             "type": "string"
           },
           "orientation": {
-            "description": "Which way up the part is checked or exported.",
+            "description": "Default: as_modeled. best is refused until orientations are scored (F-506).",
             "oneOf": [
               {
                 "enum": [
@@ -2982,7 +2982,7 @@
             "type": "integer"
           },
           "version": {
-            "description": "The part's version: its geometry hash (AD-14).",
+            "description": "The part's version: the first digits of its geometry hash (AD-14).",
             "type": "string"
           },
           "volume_mm3": {

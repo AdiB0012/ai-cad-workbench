@@ -313,11 +313,11 @@ fn a_turn_belongs_to_its_caller() {
 fn tools_without_an_executor_are_refused_by_name() {
     let mut path = motor_mount();
     let mut log = MemoryLog::default();
-    // Exports come with F-702 (ACW-52).
-    let input = json!({ "part": "motor_mount", "format": "stl" });
+    // Mass properties come with F-600.
+    let input = json!({ "part": "motor_mount" });
     let envelope = path.hand(
-        request("export", &input),
-        "Export",
+        request("mass_properties", &input),
+        "Weigh",
         128,
         &mut Sinks {
             journal: &mut NoJournal,
@@ -327,7 +327,7 @@ fn tools_without_an_executor_are_refused_by_name() {
     let err = envelope.error.unwrap();
     assert_eq!(err.code, ErrorCode::Denied);
     assert!(
-        err.message.contains("export@1 has no executor"),
+        err.message.contains("mass_properties@1 has no executor"),
         "{}",
         err.message
     );
@@ -413,7 +413,8 @@ fn outside_text_holds_for_the_rest_of_the_turn() {
         "{}",
         err.message
     );
-    // With the user's click the gate lets it through to its executor.
+    // With the user's click the gate lets it through to its executor, which
+    // finds that this short graph does not read.
     let checked = path
         .registry()
         .check(
@@ -436,7 +437,13 @@ fn outside_text_holds_for_the_rest_of_the_turn() {
         },
         &mut log,
     );
-    assert!(envelope.error.unwrap().message.contains("no executor"));
+    assert!(
+        envelope
+            .error
+            .unwrap()
+            .message
+            .contains("the feature graph does not read")
+    );
 }
 
 /// Nothing reaches the saved model until the user accepts the preview.

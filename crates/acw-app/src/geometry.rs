@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use acw_store::{files, layout};
+use acw_tools::tools::export::{Exported, Format};
 use acw_tools::{ErrorCode, Geometry, ToolError};
 use acw_workers::{Supervisor, WorkerError, WorkerSpec, rpc};
 use serde::Serialize;
@@ -280,7 +282,8 @@ pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, halt: Halt) -> Result
         Box::new(
             WorkerGeometry::new(Arc::clone(&supervisor), runtime.clone())
                 .with_halt(halt.clone())
-                .with_meshes(&acw_store::layout::mesh_dir(root)),
+                .with_meshes(&layout::mesh_dir(root))
+                .with_exports(root),
         )
     });
     Ok(Started { make, exporter })
@@ -315,31 +318,88 @@ impl Exporter {
         let folder = self.folder.as_ref().ok_or_else(|| {
             ToolError::new(ErrorCode::InvalidInput, "the app's cache folder is unknown")
         })?;
-        let out_dir = mesh_dir_text(folder).ok_or_else(|| {
-            // No path in the message: it may hold the user's name (NF-13).
-            ToolError::new(
-                ErrorCode::InvalidInput,
-                "the app's cache folder has a path that is not Unicode, so it cannot be sent to \
-                 the geometry worker",
-            )
-        })?;
-        let mut params = request.clone();
-        if let Some(fields) = params.as_object_mut() {
-            fields.insert("format".into(), Value::from(format));
-            fields.insert("out_dir".into(), Value::from(out_dir));
-        }
+        let params = export_params(request, format, folder)?;
         let result = self
             .supervisor
             .call(WORKER, EXPORT, params)
             .await
             .map_err(|err| tool_error(&err))?;
-        let file = exported_file(&result, format).ok_or_else(|| {
-            ToolError::new(
-                ErrorCode::KernelFailed,
-                format!("the worker's export answer names no {format} file: {result}"),
-            )
-        })?;
-        Ok(folder.join(file))
+        Ok(folder.join(named_file(&result, format)?))
+    }
+}
+
+/// `request`, a rebuild request, as the worker's `export` takes it: with
+/// the format and the folder it writes to.
+fn export_params(request: &Value, format: &str, folder: &Path) -> Result<Value, ToolError> {
+    let out_dir = mesh_dir_text(folder).ok_or_else(|| {
+        // No path in the message: it may hold the user's name (NF-13).
+        ToolError::new(
+            ErrorCode::InvalidInput,
+            "the cache folder has a path that is not Unicode, so it cannot be sent to the \
+             geometry worker",
+        )
+    })?;
+    let mut params = request.clone();
+    if let Some(fields) = params.as_object_mut() {
+        fields.insert("format".into(), Value::from(format));
+        fields.insert("out_dir".into(), Value::from(out_dir));
+    }
+    Ok(params)
+}
+
+/// [`exported_file`], or the error for an answer that names no such file:
+/// it breaks the protocol, which the tool layer reports as a crashed
+/// worker.
+fn named_file<'a>(result: &'a Value, format: &str) -> Result<&'a str, ToolError> {
+    exported_file(result, format).ok_or_else(|| {
+        ToolError::new(
+            ErrorCode::WorkerCrashed,
+            format!("the worker's export answer names no {format} file: {result}"),
+        )
+    })
+}
+
+/// Copies an export from the cache to `<stem>.<extension>` in `exports`,
+/// and returns the name it got and its size. A file that is there already
+/// and differs is never replaced (F-209): a slicer may have saved the
+/// user's work over an earlier export, or another version may share the
+/// stem's digits. The copy then takes the next free name,
+/// `<stem>-2.<extension>` and so on; a file with the same bytes is the
+/// export itself.
+pub fn place_export(
+    cached: &Path,
+    exports: &Path,
+    stem: &str,
+    extension: &str,
+) -> std::io::Result<(String, u64)> {
+    let bytes = std::fs::read(cached)?;
+    // A clone of the project has no exports/ until something is in it.
+    std::fs::create_dir_all(exports)?;
+    let size = bytes.len() as u64;
+    let mut copy = 1u32;
+    loop {
+        let name = match copy {
+            1 => format!("{stem}.{extension}"),
+            n => format!("{stem}-{n}.{extension}"),
+        };
+        let target = exports.join(&name);
+        // The link itself, not what it points to: a link is not replaced.
+        match std::fs::symlink_metadata(&target) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                files::write_atomic_bytes(&target, &bytes).map_err(|err| match err {
+                    acw_store::Error::Io { source, .. } => source,
+                    other => std::io::Error::other(other.to_string()),
+                })?;
+                return Ok((name, size));
+            }
+            Err(err) => return Err(err),
+            Ok(there) => {
+                if there.len() == size && std::fs::read(&target)? == bytes {
+                    return Ok((name, size));
+                }
+            }
+        }
+        copy += 1;
     }
 }
 
@@ -370,6 +430,8 @@ pub struct WorkerGeometry {
     runtime: tokio::runtime::Handle,
     /// The project's `.cache/mesh/` folder, as text for the request.
     meshes: Option<String>,
+    /// The project's folder, whose `exports/` takes its exports (F-702).
+    project: Option<PathBuf>,
     /// While a stopped AI turn's call unwinds, calls fail at once instead of
     /// starting the worker again (F-209).
     halt: Option<Halt>,
@@ -381,6 +443,7 @@ impl WorkerGeometry {
             supervisor,
             runtime,
             meshes: None,
+            project: None,
             halt: None,
         }
     }
@@ -406,6 +469,14 @@ impl WorkerGeometry {
                  so it cannot be sent to the geometry worker"
             );
         }
+        self
+    }
+
+    /// Exports go to `exports/` in the project folder `root` (F-702). The
+    /// worker writes them to the project's `.cache/export/` first.
+    #[must_use]
+    pub fn with_exports(mut self, root: &Path) -> Self {
+        self.project = Some(root.to_owned());
         self
     }
 
@@ -471,6 +542,65 @@ impl Geometry for WorkerGeometry {
     fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
         self.call_method(QUERY, request.clone(), true)
             .map_err(|err| tool_error(&err))
+    }
+
+    /// The worker writes the file to the project's cache, and the core
+    /// copies it to `exports/`: a worker writes no project file
+    /// (architecture, rule 7). A crash is tried once more, as for a query.
+    fn export(
+        &mut self,
+        request: &Value,
+        format: Format,
+        version: &str,
+    ) -> Result<Exported, ToolError> {
+        let root = self.project.as_deref().ok_or_else(|| {
+            ToolError::new(
+                ErrorCode::InvalidInput,
+                "this part belongs to no project folder, so it has no exports/ to go to",
+            )
+        })?;
+        let extension = format.extension();
+        let cache = layout::export_cache_dir(root);
+        let params = export_params(request, extension, &cache)?;
+        let result = self
+            .call_method(EXPORT, params, true)
+            .map_err(|err| tool_error(&err))?;
+        let cached = cache.join(named_file(&result, extension)?);
+        let part = request
+            .get("part")
+            .and_then(Value::as_str)
+            .unwrap_or("part");
+        let exports = root.join(layout::EXPORTS);
+        let (name, bytes) =
+            place_export(&cached, &exports, &format!("{part}-{version}"), extension).map_err(
+                |err| {
+                    // The kind, not the text, which may hold the path and in it
+                    // the user's name (NF-13).
+                    ToolError::new(
+                        ErrorCode::KernelFailed,
+                        format!(
+                            "the file could not be written to {}/: {}",
+                            layout::EXPORTS,
+                            err.kind()
+                        ),
+                    )
+                },
+            )?;
+        Ok(Exported {
+            file: format!("{}/{name}", layout::EXPORTS),
+            version: version.to_owned(),
+            bytes,
+            triangles: result.get("triangles").and_then(Value::as_u64),
+            volume_mm3: result
+                .get("bodies")
+                .and_then(Value::as_object)
+                .map(|bodies| {
+                    bodies
+                        .values()
+                        .filter_map(|body| body.get("volume_mm3")?.as_f64())
+                        .sum()
+                }),
+        })
     }
 }
 
@@ -661,6 +791,28 @@ mod tests {
         }
         assert_eq!(exported_file(&json!({ "file": 3 }), "3mf"), None);
         assert_eq!(exported_file(&json!({}), "3mf"), None);
+    }
+
+    #[test]
+    fn an_export_never_replaces_a_file_that_differs() {
+        let dir = tempfile::tempdir().unwrap();
+        let cached = dir.path().join("cached.step");
+        let exports = dir.path().join("exports");
+        let place = || place_export(&cached, &exports, "plate-3f9a2c1e", "step").unwrap();
+        std::fs::write(&cached, "first").unwrap();
+        // git keeps no empty folder, so a cloned project lacks exports/.
+        assert_eq!(place(), ("plate-3f9a2c1e.step".to_owned(), 5));
+        // The same bytes are the same export: no second copy.
+        assert_eq!(place().0, "plate-3f9a2c1e.step");
+        // A slicer or CAD tool saved over it: that work stays (F-209).
+        std::fs::write(exports.join("plate-3f9a2c1e.step"), "saved by the user").unwrap();
+        assert_eq!(place().0, "plate-3f9a2c1e-2.step");
+        assert_eq!(place().0, "plate-3f9a2c1e-2.step");
+        let read = |name: &str| std::fs::read_to_string(exports.join(name)).unwrap();
+        assert_eq!(read("plate-3f9a2c1e.step"), "saved by the user");
+        assert_eq!(read("plate-3f9a2c1e-2.step"), "first");
+        // No temporary file is left.
+        assert_eq!(std::fs::read_dir(&exports).unwrap().count(), 2);
     }
 
     #[tokio::test]
