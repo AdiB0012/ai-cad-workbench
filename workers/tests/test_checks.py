@@ -1,0 +1,152 @@
+"""`check`: printability checks on the kernel's shapes (F-504)."""
+
+from __future__ import annotations
+
+import io
+import json
+import math
+from typing import Any
+
+import pytest
+
+from acw_geometry import frame
+from acw_geometry.checks import check, check_request
+from acw_geometry.query import QueryError
+from acw_geometry.server import INVALID_PARAMS, REBUILD_FAILED, Kernel, serve
+from test_blends import FRONT, chamfer, edge, fillet
+from test_rebuild import extrude, part, plate, rect, sketch
+
+
+def checked(features: list[dict[str, Any]], max_deg: float = 45.0) -> dict[str, Any]:
+    params = part(*features)
+    params["checks"] = {"overhang": {"max_deg": max_deg}}
+    assert check_request(params["checks"]) is None
+    answer = check(params)
+    assert answer["part"] == "test"
+    result: dict[str, Any] = answer["overhang"]
+    return result
+
+
+def outline(prefix: str, points: list[tuple[float, float]]) -> list[dict[str, Any]]:
+    """A closed polygon of lines named <prefix>0, <prefix>1, ..."""
+    return [
+        {"id": f"{prefix}{i}", "line": {"from_mm": list(a), "to_mm": list(points[(i + 1) % len(points)])}}
+        for i, a in enumerate(points)
+    ]
+
+
+def widening(angle_deg: float) -> list[dict[str, Any]]:
+    """A bar 10 mm high whose right side leans out by `angle_deg` from the
+    vertical as it rises, drawn on XZ and extruded 4 mm along -Y."""
+    lean = 10.0 * math.tan(math.radians(angle_deg))
+    points = [(0.0, 0.0), (10.0, 0.0), (10.0 + lean, 10.0), (0.0, 10.0)]
+    return [sketch("s", outline("e", points), plane="XZ"), extrude("bar", "s", 4.0)]
+
+
+def ledge() -> list[dict[str, Any]]:
+    """The 40 × 20 × 6 mm plate with a 60 × 20 × 4 mm slab on top: the slab
+    juts out 10 mm on either side over nothing."""
+    return [*plate(),
+            sketch("top", rect("t", -30, -10, 30, 10), offset_mm=6.0),
+            extrude("slab", "top", 4.0, operation="add")]
+
+
+def test_a_plate_on_the_plate_has_no_overhang() -> None:
+    assert checked(plate()) == {"angle_deg": 0.0, "faces": [], "unnamed": 0}
+
+
+def test_a_face_that_juts_out_over_nothing_overhangs_by_90_degrees() -> None:
+    result = checked(ledge())
+    assert result["angle_deg"] == pytest.approx(90.0)
+    assert result["faces"] == ["slab.start"]
+    assert result["unnamed"] == 0
+
+
+def test_a_side_is_measured_from_the_vertical_against_the_limit() -> None:
+    # 45 degrees prints at a 45 degree limit; 60 does not.
+    at_limit = checked(widening(45.0))
+    assert at_limit["angle_deg"] == pytest.approx(45.0)
+    assert at_limit["faces"] == []
+    steep = checked(widening(60.0))
+    assert steep["angle_deg"] == pytest.approx(60.0)
+    assert steep["faces"] == ["bar.side[e1]"]
+    # The limit is the core's: a tighter one finds the 45 degree side.
+    assert checked(widening(45.0), max_deg=40.0)["faces"] == ["bar.side[e1]"]
+
+
+def test_a_side_that_leans_in_does_not_overhang() -> None:
+    assert checked(widening(-30.0))["faces"] == []
+    assert checked(widening(-30.0))["angle_deg"] == pytest.approx(0.0)
+
+
+# The front edge along the plate's bottom face.
+BOTTOM_FRONT = ["plate.start", "plate.side[e_front]"]
+
+
+def test_a_fillet_on_the_bottom_edge_overhangs_and_a_chamfer_does_not() -> None:
+    # On the top edge a fillet looks up and overhangs nothing.
+    assert checked([*plate(), fillet("round", [edge("e", FRONT)], 2.0)])["faces"] == []
+    rounded = checked([*plate(), fillet("round", [edge("e", BOTTOM_FRONT)], 2.0)])
+    assert rounded["angle_deg"] == pytest.approx(90.0, abs=1e-6)
+    # Its face carries two names that one face each carries: the first.
+    assert rounded["faces"] == ["round.face"]
+    bevelled = checked([*plate(), chamfer("bevel", [edge("e", BOTTOM_FRONT)], 2.0)])
+    assert bevelled["angle_deg"] == pytest.approx(45.0)
+    assert bevelled["faces"] == []
+
+
+def test_the_answer_is_the_same_each_time() -> None:
+    features = [*ledge(), fillet("round", [edge("e", ["slab.end", "slab.side[t_front]"])], 1.0)]
+    first = checked(features)
+    assert checked(features) == first
+
+
+def test_a_part_with_no_body_cannot_be_checked() -> None:
+    params = part(sketch("s", rect("e", 0, 0, 10, 10)))
+    params["checks"] = {"overhang": {"max_deg": 45.0}}
+    with pytest.raises(QueryError) as stopped:
+        check(params)
+    assert stopped.value.code == "INVALID_INPUT"
+
+
+@pytest.mark.parametrize(("spec", "why"), [
+    (None, "at least one check"),
+    ({}, "at least one check"),
+    ({"bridges": {"max_mm": 5}}, "not 'bridges'"),
+    ({"overhang": {}}, "takes max_deg"),
+    ({"overhang": {"max_deg": 45, "min_deg": 0}}, "takes max_deg"),
+    ({"overhang": {"max_deg": "45"}}, "finite number"),
+    ({"overhang": {"max_deg": True}}, "finite number"),
+    ({"overhang": {"max_deg": -1}}, "finite number"),
+    ({"overhang": {"max_deg": math.nan}}, "finite number"),
+])
+def test_checks_the_worker_does_not_take_are_refused(spec: Any, why: str) -> None:
+    reason = check_request(spec)
+    assert reason is not None
+    assert why in reason
+
+
+def _ask(params: Any) -> dict[str, Any]:
+    inp, out = io.BytesIO(), io.BytesIO()
+    frame.write(inp, {"jsonrpc": "2.0", "id": 1, "method": "check", "params": params})
+    inp.seek(0)
+    kernel = Kernel()
+    kernel.start()
+    assert serve(inp, out, kernel) == 0
+    out.seek(0)
+    body = frame.read_body(out)
+    assert body is not None
+    reply: dict[str, Any] = json.loads(body)
+    return reply
+
+
+def test_the_server_answers_a_check_and_names_why_one_stops() -> None:
+    params = {**part(*ledge()), "checks": {"overhang": {"max_deg": 45.0}}}
+    assert _ask(params)["result"]["overhang"]["faces"] == ["slab.start"]
+    assert _ask({**params, "checks": {"overhang": {}}})["error"]["code"] == INVALID_PARAMS
+    assert _ask({"part": "p", "checks": params["checks"]})["error"]["code"] == INVALID_PARAMS
+    broken = {**part(sketch("s", rect("e", 0, 0, 10, 10)), extrude("x", "nothing", 4.0)),
+              "checks": params["checks"]}
+    reply = _ask(broken)
+    assert reply["error"]["code"] == REBUILD_FAILED
+    assert reply["error"]["data"]["feature"] == "x"

@@ -88,6 +88,9 @@ pub struct Slices {
     pub costs: crate::costs::CostsView,
     /// What the open project and its parts can be made for (F-800).
     pub targets: TargetChoices,
+    /// Each part's print checks against its target, in the model's order
+    /// (F-504, F-802).
+    pub checks: Vec<crate::checks::PartChecksView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -515,6 +518,8 @@ pub struct Workbench {
     /// The rebuilds let go of because their mesh files were gone from the
     /// cache, by key: each is made again once.
     remade: BTreeSet<String>,
+    /// Each part's print checks, in the model's order (F-504).
+    checks: Vec<crate::checks::PartChecksView>,
     /// What the user selected (F-110). It belongs to the open project.
     selection: Vec<Selected>,
     /// The assistant's conversation. It belongs to the open project.
@@ -642,6 +647,7 @@ impl Workbench {
             view: Vec::new(),
             ghost: Vec::new(),
             remade: BTreeSet::new(),
+            checks: Vec::new(),
             selection: Vec::new(),
             chat: Conversation::starting_at(1),
             provider: None,
@@ -1388,6 +1394,7 @@ impl Workbench {
         // what the last one showed.
         self.view.clear();
         self.remade.clear();
+        self.checks.clear();
         self.selection.clear();
         self.new_conversation();
         self.phase = match opening {
@@ -1479,6 +1486,7 @@ impl Workbench {
         self.save_error = None;
         self.view.clear();
         self.remade.clear();
+        self.checks.clear();
         self.selection.clear();
         self.new_conversation();
         Ok(())
@@ -2160,6 +2168,7 @@ impl Workbench {
                         &self.catalog.read().unwrap_or_else(PoisonError::into_inner),
                         state,
                     ),
+                    checks: self.checks.clone(),
                 }
             }
         }
@@ -2193,6 +2202,7 @@ impl Workbench {
     /// can change the state too, such as a recovery that could not replay.
     pub fn publish(&mut self) -> Option<Patch> {
         self.update_view(None);
+        self.update_checks(None);
         // A selection lasts while the model has its names (F-106).
         let meshes: Vec<PartMesh> = self.view.iter().map(|v| v.mesh.clone()).collect();
         self.selection = std::mem::take(&mut self.selection)
@@ -2295,6 +2305,42 @@ impl Workbench {
                 view.measured = None;
             }
         }
+    }
+
+    /// Bring the checks slice up to the model, from what the gate kept.
+    /// Only the part `run` names is checked now (F-504).
+    fn update_checks(&mut self, run: Option<&str>) {
+        let failed: BTreeMap<String, String> = self
+            .view
+            .iter()
+            .filter(|v| v.mesh.state == MeshState::Failed)
+            .map(|v| {
+                (
+                    v.mesh.part.clone(),
+                    v.mesh.error.clone().unwrap_or_default(),
+                )
+            })
+            .collect();
+        self.checks = match &mut self.phase {
+            Phase::Open(open) => crate::checks::view(&mut open.path, &failed, run),
+            _ => Vec::new(),
+        };
+    }
+
+    /// Whether a part of the committed model waits for its checks.
+    pub fn checks_waiting(&self) -> bool {
+        crate::checks::waiting(&self.checks).is_some()
+    }
+
+    /// Check the first part whose checks wait, as a command of its own
+    /// (AD-16), and say whether there was one. The view builder runs it
+    /// once no part waits for its meshes.
+    pub fn build_checks(&mut self) -> bool {
+        let Some(part) = crate::checks::waiting(&self.checks).map(str::to_string) else {
+            return false;
+        };
+        self.update_checks(Some(&part));
+        true
     }
 
     /// Whether a part of the model or of the ghost waits for the rebuild
@@ -2596,11 +2642,19 @@ mod tests {
         root: Option<PathBuf>,
         /// Leaves the mesh files out, as a broken worker might.
         no_files: bool,
+        /// How many times the print checks ran, and the error they fail
+        /// with, if any (F-504).
+        checks: Arc<std::sync::Mutex<u32>>,
+        check_fails: Arc<std::sync::Mutex<Option<ToolError>>>,
     }
 
     impl Meshes {
         fn rebuilds(&self) -> u32 {
             *self.rebuilds.lock().unwrap()
+        }
+
+        fn checks(&self) -> u32 {
+            *self.checks.lock().unwrap()
         }
     }
 
@@ -2634,6 +2688,20 @@ mod tests {
                     "bbox_mm": { "min": [-10.0, -10.0, 0.0], "max": [10.0, 10.0, t] } })
             };
             Ok(serde_json::json!({ "part": part, "bodies": { "main": body } }))
+        }
+
+        /// The plate's floor hangs over the plate's edge: a ledge.
+        fn check(&mut self, request: &Value) -> Result<Value, ToolError> {
+            *self.checks.lock().unwrap() += 1;
+            if let Some(err) = self.check_fails.lock().unwrap().clone() {
+                return Err(err);
+            }
+            assert_eq!(
+                request["checks"],
+                serde_json::json!({ "overhang": { "max_deg": 45.0 } })
+            );
+            Ok(serde_json::json!({ "part": request["part"],
+                "overhang": { "angle_deg": 90.0, "faces": ["body.start"], "unnamed": 0 } }))
         }
     }
 
@@ -2681,6 +2749,107 @@ mod tests {
         assert!(!wb.view_waiting());
         assert!(!wb.build_view());
         assert_eq!(geometry.rebuilds(), 1);
+    }
+
+    fn checks_of(wb: &Workbench) -> crate::checks::PartChecksView {
+        wb.snapshot().slices.checks[0].clone()
+    }
+
+    #[test]
+    fn a_part_is_checked_after_its_meshes_against_its_target() {
+        use crate::checks::ChecksState;
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        // F-800: a new project is made for the default target, so the
+        // part waits for its checks.
+        let waiting = checks_of(&wb);
+        assert_eq!(waiting.state, ChecksState::Checking);
+        assert!(waiting.made_for.is_some());
+        assert!(wb.checks_waiting());
+        // The meshes come first, then the checks, each a command of its own.
+        assert!(wb.build_view());
+        wb.publish();
+        assert_eq!(geometry.checks(), 0);
+        assert!(wb.build_checks());
+        let patch = wb.publish().unwrap();
+        assert_eq!(keys(&patch), ["checks"]);
+        let checked = checks_of(&wb);
+        assert_eq!(checked.state, ChecksState::Checked);
+        assert_eq!(checked.worst, Some(acw_checks::Status::Warn));
+        assert_eq!(checked.results[0].check, acw_checks::Check::Overhang);
+        assert_eq!(
+            checked.results[0].faces,
+            Some(vec!["body.start".to_string()])
+        );
+        assert_eq!(checked.error, None);
+        assert!(!wb.checks_waiting());
+        assert!(!wb.build_checks());
+        assert_eq!(geometry.checks(), 1);
+
+        // An edit checks again; its undo shows what was kept.
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        wb.publish();
+        assert!(wb.checks_waiting());
+        assert!(wb.build_checks());
+        wb.publish();
+        assert_eq!(geometry.checks(), 2);
+        let based_on = wb.snapshot().slices.project.unwrap().revision;
+        wb.undo(based_on, AT).unwrap();
+        wb.publish();
+        assert_eq!(checks_of(&wb), checked);
+        assert!(!wb.checks_waiting());
+        assert_eq!(geometry.checks(), 2);
+    }
+
+    #[test]
+    fn checks_the_worker_could_not_run_say_why_and_wait_for_a_change() {
+        use crate::checks::ChecksState;
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.check_fails.lock().unwrap() = Some(ToolError::new(
+            acw_tools::ErrorCode::WorkerCrashed,
+            "the worker stopped",
+        ));
+        let mut wb = meshed(&dir, geometry.clone());
+        assert!(wb.build_view());
+        wb.publish();
+        assert!(wb.build_checks());
+        wb.publish();
+        let failed = checks_of(&wb);
+        assert_eq!(failed.state, ChecksState::Checked);
+        assert!(failed.results.is_empty());
+        assert_eq!(failed.error.as_ref().unwrap().code, "worker_failed");
+        // A crash is not tried again until the part changes.
+        assert!(!wb.checks_waiting());
+        assert!(!wb.build_checks());
+        assert_eq!(geometry.checks(), 1);
+        *geometry.check_fails.lock().unwrap() = None;
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        wb.publish();
+        assert!(wb.build_checks());
+        wb.publish();
+        assert_eq!(checks_of(&wb).worst, Some(acw_checks::Status::Warn));
+    }
+
+    #[test]
+    fn a_part_that_does_not_rebuild_is_not_checked() {
+        use crate::checks::ChecksState;
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.fail.lock().unwrap() = Some(ToolError::new(
+            acw_tools::ErrorCode::WorkerCrashed,
+            "the worker stopped",
+        ));
+        let mut wb = meshed(&dir, geometry.clone());
+        assert!(wb.build_view());
+        wb.publish();
+        let unchecked = checks_of(&wb);
+        assert_eq!(unchecked.state, ChecksState::Unchecked);
+        assert_eq!(unchecked.error.as_ref().unwrap().code, "not_built");
+        assert!(!wb.checks_waiting());
+        assert_eq!(geometry.rebuilds(), 1);
+        assert_eq!(geometry.checks(), 0);
     }
 
     #[test]
@@ -4179,7 +4348,8 @@ mod tests {
             .unwrap();
         assert!(set.ok, "{:?}", set.error);
         let patch = wb.publish().unwrap();
-        assert_eq!(keys(&patch), ["history", "parts", "project"]);
+        // The part's checks name the target they measure against (F-504).
+        assert_eq!(keys(&patch), ["checks", "history", "parts", "project"]);
         let shown = wb.snapshot().slices;
         assert_eq!(
             materials(&shown),

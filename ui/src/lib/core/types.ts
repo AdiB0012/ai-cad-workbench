@@ -162,6 +162,48 @@ export interface Slices {
   materials: MaterialsView;
   /** What the open project and its parts can be made for (F-800). */
   targets: TargetChoices;
+  /** Each part's print checks against its target, in the model's order (F-504, F-802). */
+  checks: PartChecks[];
+}
+
+/** A print check, as `check_printability@1` names it (F-504, F-802). */
+export type CheckName = 'overhang' | 'min_wall' | 'smallest_feature' | 'build_volume';
+
+/** How a print check came out: the issues panel's green, yellow and red. */
+export type PrintCheckStatus = 'pass' | 'warn' | 'fail';
+
+/** One check's result, with what was measured and the limit it was measured against. */
+export interface CheckResult {
+  check: CheckName;
+  status: PrintCheckStatus;
+  value_mm?: number;
+  limit_mm?: number;
+  /** The overhang check's steepest overhang, from the vertical. */
+  angle_deg?: number;
+  /** The overhang check's limit, from the vertical. */
+  limit_deg?: number;
+  /** The faces past the limit, by name, sorted. Shown as text (F-810). */
+  faces?: string[];
+  /** By how much the part exceeds the usable volume along X, Y and Z. */
+  excess_mm?: number[];
+}
+
+/** How far a part's checks have come. */
+export type ChecksState = 'checked' | 'checking' | 'unchecked';
+
+/** One part's checks (D-10). */
+export interface PartChecks {
+  part: string;
+  state: ChecksState;
+  /** What the checks measure against; `null` while the part is made for no printer. */
+  made_for: MadeFor | null;
+  results: CheckResult[];
+  worst: PrintCheckStatus | null;
+  /**
+   * Why a check has no result: `no_target`, `target_unusable`, `not_built`,
+   * `check_failed` or `worker_failed`, with the core's own wording.
+   */
+  error: Failure | null;
 }
 
 /** What a change does to an item (F-205). */

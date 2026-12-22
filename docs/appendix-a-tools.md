@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.11, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.12, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,15 @@ Dec 22, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.12
+
+Version 0.12 says what `check_printability` does beyond its schema, and adds to its answer (ACW-57, F-504).
+
+| Area | Change |
+| --- | --- |
+| 2.11 Print checks | New: which checks run, what a result holds, which version of the part was checked, what `orientation` takes until F-506, and which errors the tool gives. |
+| `check_printability@1` | The answer gives the part's `version`. A result names its check from the list the input takes, and the overhang check gives its limit in `limit_deg`. |
 
 ### Changes in version 0.11
 
@@ -242,6 +251,16 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Orientation.** The part goes out as modeled. `best` is `INVALID_INPUT` until orientations are scored (F-506).
 - **Measurements.** `volume_mm3` is the exact volume of the bodies. `triangles` is there for STL and 3MF only: a STEP file holds exact surfaces.
 - **Errors.** A part that does not rebuild is `INVALID_INPUT` and names the feature. A file that cannot be made or written is `CHECK_FAILED`. A failure of the worker itself is `WORKER_CRASHED`.
+
+### 2.11 Print checks
+
+`check_printability` checks a part against the target it is made for (F-504, F-802). The limits come from the target and the rules engine, never from the model (AD-04). A finding is a warning or a failure; it never stops a change (AD-17).
+
+- **Which checks.** Without `checks`, every check this version runs. This version runs `overhang`. A check it does not run yet, named in `checks`, is `INVALID_INPUT` at its place in the list.
+- **The answer.** `target` names the target, and `version` the version of the part that was checked, its geometry hash (AD-14). `results` holds one result for each check, in the order of the check list: `overhang`, `min_wall`, `smallest_feature`, `build_volume`. A result says `pass`, `warn` or `fail`, with what was measured and its limit.
+- **Overhang.** The part is checked as modeled, standing on the plate at its lowest point. `angle_deg` is its steepest overhang from the vertical, and `limit_deg` the steepest that prints without support. A face past the limit is a warning, and `faces` lists those faces by name, sorted; a face no feature named is not listed. A face exactly at the limit passes.
+- **Orientation.** `orientation` takes only `as_modeled` until orientations are scored (F-506). `best` is `INVALID_INPUT`.
+- **Errors.** A part that does not exist, is made for no printer, has a target that cannot be read, has no body, or does not rebuild is `INVALID_INPUT`. A check that could not measure the part is `CHECK_FAILED`. A worker that crashed or ran out of time is `WORKER_CRASHED` or `LIMIT_EXCEEDED`, and the next call tries again.
 
 ## 3. Catalogue
 

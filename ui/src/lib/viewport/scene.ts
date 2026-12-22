@@ -110,6 +110,9 @@ const TRANSPARENT_OPACITY = 0.3;
 /** "Fit view" leaves this share of the view around the model. */
 const FIT_MARGIN = 1.15;
 
+/** A face shown from a check's finding is framed as at least this big, so a sliver does not fill the view. */
+const FOCUS_MIN_RADIUS_MM = 5;
+
 /** The build plane: 300 mm across in 10 mm squares. Lengths are millimetres (NF-21). */
 const GRID_SIZE_MM = 300;
 const GRID_DIVISIONS = 30;
@@ -660,6 +663,50 @@ export class ViewportScene {
     }
     this.controls.update();
     this.requestRender();
+  }
+
+  /**
+   * Looks at the faces `faces` from where the camera looks now, close
+   * enough that they fill the view, as a click on a check's finding asks
+   * (F-504). A small face is framed as one of a few millimetres. Says
+   * whether a face was drawn to look at.
+   */
+  frameFaces(faces: FaceAt[]): boolean {
+    const box = new Box3();
+    const point = new Vector3();
+    for (const { handle, face } of faces) {
+      const drawn = this.bodies.get(handle);
+      const from = drawn?.parsed.faceStart[face];
+      const to = drawn?.parsed.faceStart[face + 1];
+      if (!drawn || from === undefined || to === undefined) {
+        continue;
+      }
+      drawn.group.updateMatrixWorld();
+      const { positions, triangles } = drawn.parsed;
+      for (let i = from * 3; i < to * 3; i += 1) {
+        const v = triangles[i]!;
+        point.set(positions[3 * v]!, positions[3 * v + 1]!, positions[3 * v + 2]!);
+        box.expandByPoint(point.applyMatrix4(drawn.group.matrixWorld));
+      }
+    }
+    if (box.isEmpty()) {
+      return false;
+    }
+    const sphere = box.getBoundingSphere(new Sphere());
+    const vertical = (this.camera.fov * Math.PI) / 180;
+    const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * this.camera.aspect);
+    const angle = Math.min(vertical, horizontal);
+    const distance = (Math.max(sphere.radius, FOCUS_MIN_RADIUS_MM) * FIT_MARGIN) / Math.sin(angle / 2);
+    const direction = this.camera.position.clone().sub(this.controls.target);
+    if (direction.lengthSq() === 0) {
+      direction.copy(HOME_POSITION).sub(HOME_TARGET);
+    }
+    direction.normalize();
+    this.camera.position.copy(sphere.center).addScaledVector(direction, distance);
+    this.controls.target.copy(sphere.center);
+    this.controls.update();
+    this.requestRender();
+    return true;
   }
 
   /** Matches the drawing buffer to the canvas's size in CSS pixels. */

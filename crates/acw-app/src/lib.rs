@@ -7,6 +7,7 @@
 pub mod args;
 pub mod calibration;
 pub mod chat;
+pub mod checks;
 pub mod clock;
 pub mod commands;
 pub mod costs;

@@ -18,6 +18,9 @@ pub enum Error {
     /// A table of standard parts does not parse, or holds a value that is
     /// not allowed.
     StandardPart { table: String, message: String },
+    /// The rules of the printability checks do not parse, or hold a value
+    /// that is not allowed.
+    Printability { file: String, message: String },
     /// No standard part of this kind has this size. `known` lists the
     /// sizes there are.
     UnknownSize {
@@ -40,6 +43,9 @@ impl fmt::Display for Error {
             }
             Self::StandardPart { table, message } => {
                 write!(f, "standard parts {table}: {message}")
+            }
+            Self::Printability { file, message } => {
+                write!(f, "printability rules {file}: {message}")
             }
             Self::UnknownSize { kind, size, known } => {
                 write!(f, "there is no {kind} {size:?}; the sizes are {known}")

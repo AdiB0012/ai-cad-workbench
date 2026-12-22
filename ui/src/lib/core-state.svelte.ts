@@ -19,6 +19,7 @@ import type {
   FitsView,
   History,
   ParameterView,
+  PartChecks,
   PartMesh,
   PrivacyView,
   KeysView,
@@ -107,6 +108,8 @@ export class CoreState {
   });
   /** Which providers have an API key in the OS keychain (F-306): the core's keys slice. */
   keys = $state<KeysView>({ providers: [], error: null });
+  /** Each part's print checks against its target (F-504, F-802): the core's checks slice. */
+  checks = $state<PartChecks[]>([]);
   /** The built-in materials, the user's edits and added materials (F-502): the core's materials slice. */
   materials = $state<MaterialsView>({ materials: [], editable: false, error: null });
   /** The adapter the assistant uses and what each one reaches (F-300, F-313): the core's models slice. */
@@ -302,6 +305,7 @@ export class CoreState {
     if (set.fits !== undefined) this.fits = set.fits;
     if (set.costs !== undefined) this.costs = set.costs;
     if (set.targets !== undefined) this.targets = set.targets;
+    if (set.checks !== undefined) this.checks = set.checks;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
