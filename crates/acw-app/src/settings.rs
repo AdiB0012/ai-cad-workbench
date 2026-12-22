@@ -2,8 +2,9 @@
 //! app's config folder (docs/architecture.md, "Files"). Local-only mode
 //! (F-304), the model the assistant uses (F-300, F-313), what the user
 //! set by hand of what each model can do (F-302), the limits of an AI turn
-//! (F-209), and the prices and monthly budgets the user set (F-305) live
-//! here. No secret does: keys stay in the OS keychain (F-306).
+//! (F-209), the prices and monthly budgets the user set (F-305) and the
+//! printer new projects start with (F-500) live here. No secret does: keys
+//! stay in the OS keychain (F-306).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -22,10 +23,10 @@ pub const FILE: &str = "settings.json";
 pub const SET_ASIDE: &str = "settings.unreadable.json";
 
 /// The version of the file's layout. Version 1 had no models, version 2
-/// no Claude subscription, version 3 no capabilities set by hand, version 4
-/// no turn limits and version 5 no prices or budgets; each reads as version
-/// 6 with the defaults of what it lacked.
-const SCHEMA_VERSION: u32 = 6;
+/// no Claude subscription, version 3 no capabilities set by hand, version
+/// 4 no turn limits, version 5 no prices or budgets and version 6 no
+/// printer; each reads as version 7 with the defaults of what it lacked.
+const SCHEMA_VERSION: u32 = 7;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -41,6 +42,10 @@ pub struct AppSettings {
     /// version 5, which read with the defaults.
     #[serde(default)]
     pub limits: LimitSettings,
+    /// The id of the printer new projects start with (F-500). `None` until
+    /// the user picks one, and in files before version 7.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printer: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -50,7 +55,25 @@ impl Default for AppSettings {
             local_only: false,
             models: ModelSettings::default(),
             limits: LimitSettings::default(),
+            printer: None,
         }
+    }
+}
+
+impl AppSettings {
+    /// Whether the file's layout version is one the app reads, and the file
+    /// holds nothing its version did not have. An older file cannot name
+    /// what only a newer one knows.
+    fn fits_its_version(&self) -> bool {
+        let models = &self.models;
+        let v = self.schema_version;
+        (1..=SCHEMA_VERSION).contains(&v)
+            && (v >= 2 || *models == ModelSettings::default())
+            && (v >= 3 || models.claude_code == ClaudeCodeSettings::default())
+            && (v >= 4 || models.sets_no_capabilities())
+            && (v >= 5 || self.limits == LimitSettings::default())
+            && (v >= 6 || models.sets_no_costs())
+            && (v >= 7 || self.printer.is_none())
     }
 }
 
@@ -498,44 +521,19 @@ pub fn load(folder: &Path) -> Loaded {
         Err(err) => return fail_closed(format!("{}: {err}", path.display())),
     };
     match serde_json::from_str::<AppSettings>(&text) {
-        // Version 1 had no models, version 2 no Claude subscription,
-        // version 3 no capabilities set by hand, version 4 no turn limits
-        // and version 5 no prices or budgets: they read as the defaults. An
-        // older file cannot name what only a newer one knows.
-        Ok(settings)
-            if settings.models.sets_no_costs()
-                && (settings.schema_version == 5
-                    || settings.limits == LimitSettings::default())
-                && match settings.schema_version {
-                    1 => settings.models == ModelSettings::default(),
-                    2 => {
-                        settings.models.claude_code == ClaudeCodeSettings::default()
-                            && settings.models.sets_no_capabilities()
-                    }
-                    3 => settings.models.sets_no_capabilities(),
-                    4 => true,
-                    5 => settings.limits.checked().is_ok(),
-                    _ => false,
-                } =>
-        {
-            Loaded {
-                settings: AppSettings {
-                    schema_version: SCHEMA_VERSION,
-                    ..settings
-                },
-                unreadable: None,
-            }
-        }
         // Limits, prices or budgets outside their ranges, such as from a
         // hand edit, make the file one the app cannot read (F-209, F-305).
-        Ok(settings) if settings.schema_version == SCHEMA_VERSION => {
+        Ok(settings) if settings.fits_its_version() => {
             match settings
                 .limits
                 .checked()
                 .and_then(|_| settings.models.check_costs())
             {
                 Ok(_) => Loaded {
-                    settings,
+                    settings: AppSettings {
+                        schema_version: SCHEMA_VERSION,
+                        ..settings
+                    },
                     unreadable: None,
                 },
                 Err(err) => fail_closed(format!("{}: {}", path.display(), err.detail)),
@@ -653,7 +651,7 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "schema_version": 6,
+  "schema_version": 7,
   "local_only": true,
   "models": {
     "provider": null,
@@ -696,6 +694,29 @@ mod tests {
                 .unwrap()
                 .contains("\"provider\": \"openai_compatible\"")
         );
+    }
+
+    #[test]
+    fn the_printer_is_kept_and_a_version_6_file_has_none() {
+        let dir = TempDir::new().unwrap();
+        let limits =
+            r#""limits": {"tool_calls": 9, "minutes": 9, "tokens": 9000, "cost_usd": 9.0}"#;
+        fs::write(
+            dir.path().join(FILE),
+            format!(r#"{{"schema_version": 6, "local_only": false, {limits}}}"#),
+        )
+        .unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(loaded.unreadable, None);
+        assert_eq!(loaded.settings.schema_version, SCHEMA_VERSION);
+        assert_eq!(loaded.settings.limits.tool_calls, 9);
+        assert_eq!(loaded.settings.printer, None);
+        let picked = AppSettings {
+            printer: Some("user-ender-3".into()),
+            ..loaded.settings
+        };
+        save(dir.path(), &picked).unwrap();
+        assert_eq!(load(dir.path()).settings, picked);
     }
 
     #[test]
@@ -856,7 +877,7 @@ mod tests {
         // A version 3 file cannot name what only a later version knows.
         fs::write(
             dir.path().join(FILE),
-            text.replace("\"schema_version\": 6", "\"schema_version\": 3"),
+            text.replace("\"schema_version\": 7", "\"schema_version\": 3"),
         )
         .unwrap();
         assert!(load(dir.path()).unreadable.is_some());
@@ -1002,7 +1023,9 @@ mod tests {
         for text in [
             "{ not json",
             "{\"schema_version\": 1}",
-            "{\"schema_version\": 7, \"local_only\": false}",
+            "{\"schema_version\": 0, \"local_only\": false}",
+            "{\"schema_version\": 8, \"local_only\": false}",
+            "{\"schema_version\": 6, \"local_only\": false, \"printer\": \"bambu-lab-p1s\"}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
             "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",
             // Limits outside their ranges.

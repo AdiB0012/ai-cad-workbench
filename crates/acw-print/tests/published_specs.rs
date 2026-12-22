@@ -54,8 +54,9 @@ fn the_usable_volume_follows_bambu_studio_limits() {
 fn only_the_p1s_is_enclosed() {
     // Bambu Lab Wiki, "Filament guide": the P1P is an open-frame printer,
     // the P1S an enclosed one.
-    assert!(!profile("bambu-lab-p1p").enclosure.enclosed);
-    assert!(profile("bambu-lab-p1s").enclosure.enclosed);
+    let enclosed = |id| profile(id).enclosure.unwrap().enclosed;
+    assert!(!enclosed("bambu-lab-p1p"));
+    assert!(enclosed("bambu-lab-p1s"));
 }
 
 #[test]
@@ -87,6 +88,26 @@ fn nozzles_are_the_p1_series_hotends() {
 }
 
 #[test]
+fn layer_heights_are_bambu_studios() {
+    // min_layer_height and max_layer_height in Bambu Studio's printer
+    // presets: "Bambu Lab P1P 0.2 nozzle.json" and its 0.6 and 0.8 mm
+    // siblings, the same for the P1S. The 0.4 mm presets take theirs from
+    // fdm_machine_common.json.
+    for id in ["bambu-lab-p1p", "bambu-lab-p1s"] {
+        for n in profile(id).nozzles {
+            let expected = match n.diameter_mm {
+                0.2 => (0.04, 0.14),
+                0.4 => (0.08, 0.28),
+                0.6 => (0.12, 0.42),
+                0.8 => (0.16, 0.56),
+                other => panic!("{id}: a {other} mm nozzle"),
+            };
+            assert_eq!((n.min_layer_mm, n.max_layer_mm), expected, "{id}");
+        }
+    }
+}
+
+#[test]
 fn plates_are_the_four_listed_and_supertack() {
     // P1S Specifications, "Compatible Build Plate", with the Textured PEI
     // Plate in the box of both printers; the SuperTack page lists the P1
@@ -113,18 +134,21 @@ fn plates_are_the_four_listed_and_supertack() {
 }
 
 #[test]
-fn every_source_is_a_bambu_lab_page() {
+fn every_source_is_bambu_labs_own() {
     // Owner decision on ACW-60: vendor data, each value with its source.
+    // Bambu Studio's repository is Bambu Lab's too; its address holds a
+    // commit, so the values stay checkable.
     for p in builtin().unwrap() {
         for (key, source) in &p.sources {
-            let host = source
-                .url
-                .trim_start_matches("https://")
-                .split('/')
-                .next()
-                .unwrap();
+            let address = source.url.trim_start_matches("https://");
+            let host = address.split('/').next().unwrap();
+            let commit = address
+                .strip_prefix("github.com/bambulab/BambuStudio/tree/")
+                .and_then(|rest| rest.split('/').next());
             assert!(
-                host == "bambulab.com" || host.ends_with(".bambulab.com"),
+                host == "bambulab.com"
+                    || host.ends_with(".bambulab.com")
+                    || commit.is_some_and(|c| c.len() == 40),
                 "{}: source {key} is on {host}",
                 p.id
             );
