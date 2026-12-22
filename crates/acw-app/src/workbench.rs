@@ -1987,6 +1987,13 @@ impl Workbench {
         // F-302: the turn goes by what the model in use can do.
         let abilities = self.abilities();
         self.chat.set_abilities(abilities);
+        // F-307: token estimates learn from the replies of one model.
+        let kind = self
+            .settings
+            .models
+            .provider
+            .map_or("unknown", ProviderKind::name);
+        self.chat.set_model(&format!("{kind}/{}", provider.model()));
         let Phase::Open(open) = &mut self.phase else {
             return Err(Failure::new("no_project", "no project is open"));
         };

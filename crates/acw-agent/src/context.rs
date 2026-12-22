@@ -159,6 +159,32 @@ impl Window {
         self.tokens.saturating_sub(self.reply + self.margin)
     }
 
+    /// The smallest window whose [`Window::input`] holds `request` tokens,
+    /// for replies of up to `reply_limit` tokens: what a refusal asks for.
+    /// The reply's room and the margin grow with the window, so the
+    /// request's tokens with today's room are not enough.
+    pub fn needed(request: u64, reply_limit: u32) -> u64 {
+        let holds = |tokens: u64| {
+            u32::try_from(tokens).is_ok_and(|t| Self::new(t, reply_limit).input() >= request)
+        };
+        // `input` grows with the window, but for a token where both the
+        // reply's room and the margin step up; the search asks the end
+        // that holds, so its answer always holds.
+        let (mut low, mut high) = (0_u64, u64::from(u32::MAX));
+        if !holds(high) {
+            return high;
+        }
+        while high - low > 1 {
+            let mid = low + (high - low) / 2;
+            if holds(mid) {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        }
+        high
+    }
+
     /// The limit for the reply to a request of `request` tokens: what the
     /// window leaves, up to `reply_limit`.
     pub fn reply_limit(&self, request: u64, reply_limit: u32) -> u32 {
@@ -394,6 +420,23 @@ mod tests {
         // A request that leaves more room gets more of it for the reply.
         assert_eq!(small.reply_limit(1000, 16_000), 2840);
         assert_eq!(small.reply_limit(2816, 16_000), 1024);
+    }
+
+    #[test]
+    fn the_window_a_refusal_asks_for_holds_the_request() {
+        for request in [1, 2816, 2817, 5000, 14_462, 100_000, 934_000, 5_000_000] {
+            for limit in [16_000, 32_000, 1000] {
+                let needed = Window::needed(request, limit);
+                let window = Window::new(u32::try_from(needed).unwrap(), limit);
+                assert!(window.input() >= request, "{request} in {needed}");
+                // A window a twentieth smaller would not do.
+                let less = needed - needed / 20 - 1;
+                let smaller = Window::new(u32::try_from(less).unwrap(), limit);
+                assert!(smaller.input() < request, "{request} in {less}");
+            }
+        }
+        // 4,096 holds 2,816, and so does 4,095, whose quarter rounds down.
+        assert_eq!(Window::needed(2816, 16_000), 4095);
     }
 
     #[test]

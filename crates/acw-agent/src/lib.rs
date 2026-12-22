@@ -638,7 +638,8 @@ pub enum AgentError {
     NoImageInput,
     /// The model's context window cannot hold the request: the
     /// instructions, the tools of its phase and the message, with room for
-    /// the reply (F-307). Both counts are in tokens.
+    /// the reply (F-307). `needed` is the smallest window that would, both
+    /// in tokens.
     ContextTooSmall {
         window: u64,
         needed: u64,
@@ -698,9 +699,9 @@ impl fmt::Display for AgentError {
             ),
             Self::ContextTooSmall { window, needed } => write!(
                 f,
-                "the model's context window holds {window} tokens, and this request needs \
-                 about {needed}; raise the window on the model's server, or pick a model with \
-                 a larger one"
+                "the model's context window holds {window} tokens, and this request needs a \
+                 window of about {needed}; raise the window on the model's server, or pick a \
+                 model with a larger one"
             ),
         }
     }
@@ -730,6 +731,10 @@ struct Fit {
     /// The first entry the requests carry, always one that starts a turn:
     /// the entries before it are left out.
     from: usize,
+    /// The first entry of the turn that asked the questions the turn under
+    /// way answers, which earlier turns give way to first; the turn's own
+    /// message when it answers none.
+    keep: usize,
     /// The replies whose tool results go as notes.
     noted: BTreeSet<u64>,
     /// The replies of the turn under way that are left out.
@@ -783,6 +788,9 @@ pub struct Conversation {
     summary: Option<Summary>,
     /// How the turn under way fits its model's context window.
     fit: Fit,
+    /// The model the turns run on, as the app names it
+    /// ([`Conversation::set_model`]).
+    model: String,
     /// What the token estimates are scaled by: the largest scale the
     /// model's replies reported ([`context::scale`]). A server that reuses
     /// its cache may report only the new tokens, so a smaller one never
@@ -820,6 +828,7 @@ impl Conversation {
             turn_abilities: Abilities::default(),
             summary: None,
             fit: Fit::default(),
+            model: String::new(),
             scale: 1.0,
             estimated: 0,
             needed: 0,
@@ -917,10 +926,17 @@ impl Conversation {
     /// What the model in use can do (F-302). A turn under way goes on as
     /// it started; the next turn follows these.
     pub fn set_abilities(&mut self, abilities: Abilities) {
-        if abilities != self.abilities {
+        self.abilities = abilities;
+    }
+
+    /// The model the next turn runs on, by a name that tells models apart,
+    /// such as its provider and id. Another model starts its token
+    /// estimates from the plain count again (F-307).
+    pub fn set_model(&mut self, model: &str) {
+        if self.model != model {
+            self.model = model.to_string();
             self.scale = 1.0;
         }
-        self.abilities = abilities;
     }
 
     /// What the model in use can do.
@@ -1793,20 +1809,7 @@ impl Conversation {
         } else {
             Vec::new()
         };
-        let limit = can.output_tokens.map_or(
-            if can.thinking {
-                THINKING_MAX_TOKENS
-            } else {
-                MAX_TOKENS
-            },
-            |own| {
-                own.min(if can.thinking {
-                    THINKING_MAX_TOKENS
-                } else {
-                    MAX_TOKENS
-                })
-            },
-        );
+        let limit = self.reply_limit();
         let window = can.context_tokens.map(|tokens| Window::new(tokens, limit));
         let kept = if can.images {
             self.images_within_budget()
@@ -1821,13 +1824,18 @@ impl Conversation {
         } else if let Some(window) = window {
             let budget = self.scaled_budget(window);
             let fixed = context::fixed_tokens(system, &tools);
-            let costs = self.costs(&kept);
+            let mut costs = self.costs(head, &kept);
             while fixed + self.carried_tokens(head, &costs) > budget {
-                if !self.cut_once(head, false) {
-                    self.needed = self.needs(window, fixed + self.carried_tokens(head, &costs));
+                if !self.cut_once(head, false, &costs) {
+                    self.needed = self.needs(fixed + self.carried_tokens(head, &costs));
                     return None;
                 }
-                self.fit.cut = true;
+                if !self.fit.cut {
+                    // The turn's opaque pieces stay behind from now on, so
+                    // they count no longer.
+                    self.fit.cut = true;
+                    costs = self.costs(head, &kept);
+                }
             }
         }
         let messages = self.messages(head, &kept);
@@ -1847,8 +1855,9 @@ impl Conversation {
     /// The turn's first request: picks the summary's detail and the cuts in
     /// the earlier conversation (F-307). The summary may take half the room
     /// the instructions, the tools and the turn's message leave; earlier
-    /// turns may take half of what is left then. Later cuts only add to
-    /// these. `false` when even every cut leaves the request too large.
+    /// turns may take half of what is left then, except that answers keep
+    /// the turn that asked their questions. Later cuts only add to these.
+    /// `false` when even every cut leaves the request too large.
     fn start_fit(
         &mut self,
         window: Option<Window>,
@@ -1865,7 +1874,7 @@ impl Conversation {
         };
         let budget = self.scaled_budget(window);
         let fixed = context::fixed_tokens(system, tools);
-        let costs = self.costs(kept);
+        let costs = self.costs(head, kept);
         let room = budget.saturating_sub(fixed + costs[head].full);
         self.fit.summary = self.summary.as_ref().map(|summary| {
             [
@@ -1877,14 +1886,36 @@ impl Conversation {
             .unwrap_or_else(|| summary_note(can_read).to_string())
         });
         let room = budget.saturating_sub(fixed + self.head_tokens(head, &costs));
-        while self.history_tokens(head, &costs) > room / 2 && self.cut_once(head, true) {}
+        // Answers go with the questions and the request they are about: the
+        // turn that asked is left out only when nothing else makes room.
+        self.fit.keep = if self.phase == Phase::Plan {
+            self.entries[..head]
+                .iter()
+                .rposition(|e| e.role == Role::User)
+                .unwrap_or(head)
+        } else {
+            head
+        };
+        while self.history_tokens(head, &costs) > room / 2 && self.cut_once(head, true, &costs) {}
         while fixed + self.carried_tokens(head, &costs) > budget {
-            if !self.cut_once(head, false) {
-                self.needed = self.needs(window, fixed + self.carried_tokens(head, &costs));
+            if !self.cut_once(head, false, &costs) {
+                self.needed = self.needs(fixed + self.carried_tokens(head, &costs));
                 return false;
             }
         }
         true
+    }
+
+    /// The reply limit of the turn's model: [`THINKING_MAX_TOKENS`] for a
+    /// thinking model, else [`MAX_TOKENS`], lowered by the model's own.
+    fn reply_limit(&self) -> u32 {
+        let can = self.turn_abilities;
+        let ours = if can.thinking {
+            THINKING_MAX_TOKENS
+        } else {
+            MAX_TOKENS
+        };
+        can.output_tokens.map_or(ours, |own| own.min(ours))
     }
 
     /// The input tokens a request may take, in unscaled estimates.
@@ -1897,9 +1928,10 @@ impl Conversation {
         (tokens as f64 * self.scale).ceil() as u64
     }
 
-    /// The window a request of `tokens`, unscaled, needs with its reply.
-    fn needs(&self, window: Window, tokens: u64) -> u64 {
-        self.scaled(tokens) + window.reply + window.margin
+    /// The smallest window that holds a request of `tokens`, unscaled,
+    /// with the room for its reply and the margin of that window.
+    fn needs(&self, tokens: u64) -> u64 {
+        Window::needed(self.scaled(tokens), self.reply_limit())
     }
 
     /// The window the last request that did not fit needed, in tokens.
@@ -1919,12 +1951,14 @@ impl Conversation {
     /// What each entry's messages take, in estimated tokens, from the
     /// first one the fit keeps on: as they are, and with their tool
     /// results as notes. The notes the fit puts in front of the turn's
-    /// message or the conversation are left out. Opaque pieces count,
-    /// whether they go or not. Counted once for each request, so that each
-    /// cut costs only a sum.
-    fn costs(&self, kept: &BTreeSet<u64>) -> Vec<Cost> {
+    /// message or the conversation are left out. Opaque pieces count where
+    /// they go: in the turn's replies until a cut. Counted once for each
+    /// request, and again after its first cut, so that each cut costs only
+    /// a sum.
+    fn costs(&self, head: usize, kept: &BTreeSet<u64>) -> Vec<Cost> {
         let count = |at: usize, noted: bool| -> u64 {
-            self.entry_messages(at, kept, true, noted)
+            let opaque = at > head && !self.fit.cut;
+            self.entry_messages(at, kept, opaque, noted)
                 .iter()
                 .map(|(_, parts)| context::parts_tokens(parts))
                 .sum()
@@ -1989,49 +2023,62 @@ impl Conversation {
     }
 
     /// Makes one more cut to fit the model's window (F-307), the first of
-    /// these that is left: the tool results of an earlier reply become
-    /// notes, oldest first; the oldest earlier turn is left out. Unless
-    /// `history_only`, then: the tool results of a reply of the turn
-    /// become notes, oldest first, but for the last reply; the turn's
-    /// oldest reply is left out, but the last; the summary gives way to a
-    /// note; the last reply's results become notes. `false` when nothing
-    /// is left to cut.
-    fn cut_once(&mut self, head: usize, history_only: bool) -> bool {
+    /// these that is left:
+    ///
+    /// 1. the tool results of an earlier reply become notes, oldest first;
+    /// 2. the oldest earlier turn is left out, but not the turn that asked
+    ///    the questions the turn answers ([`Fit::keep`]).
+    ///
+    /// Unless `history_only`, then:
+    ///
+    /// 3. the tool results of a reply of the turn become notes, oldest
+    ///    first, but for the last reply;
+    /// 4. the turn's oldest reply is left out, but the last;
+    /// 5. the summary gives way to a note;
+    /// 6. the turn that asked the questions is left out;
+    /// 7. the last reply's results become notes.
+    ///
+    /// Results become notes only where the notes are shorter. `false` when
+    /// nothing is left to cut.
+    fn cut_once(&mut self, head: usize, history_only: bool, costs: &[Cost]) -> bool {
         let fit = &mut self.fit;
-        let has_results = |e: &Entry| e.role == Role::Assistant && !e.calls.is_empty();
-        if let Some(entry) = self.entries[fit.from..head]
-            .iter()
-            .find(|e| has_results(e) && !fit.noted.contains(&e.id))
-        {
-            fit.noted.insert(entry.id);
-            return true;
-        }
-        if fit.from < head {
-            fit.from = self.entries[fit.from + 1..head]
+        let entries = &self.entries;
+        let shorter = |at: usize| {
+            entries[at].role == Role::Assistant
+                && !fit.noted.contains(&entries[at].id)
+                && costs[at].noted < costs[at].full
+        };
+        let next_turn = |from: usize| {
+            entries[from + 1..head]
                 .iter()
                 .position(|e| e.role == Role::User)
-                .map_or(head, |at| fit.from + 1 + at);
+                .map_or(head, |at| from + 1 + at)
+        };
+        if let Some(at) = (fit.from..head).find(|&at| shorter(at)) {
+            fit.noted.insert(entries[at].id);
+            return true;
+        }
+        if fit.from < fit.keep.min(head) {
+            fit.from = next_turn(fit.from);
             return true;
         }
         if history_only {
             return false;
         }
-        let replies: Vec<&Entry> = self.entries[head + 1..]
-            .iter()
-            .filter(|e| e.role == Role::Assistant && !fit.dropped.contains(&e.id))
+        let replies: Vec<usize> = (head + 1..entries.len())
+            .filter(|&at| entries[at].role == Role::Assistant)
+            .filter(|&at| !fit.dropped.contains(&entries[at].id))
             .collect();
-        let Some((last, earlier)) = replies.split_last() else {
-            return false;
+        let (last, earlier) = match replies.split_last() {
+            Some((&last, earlier)) => (Some(last), earlier),
+            None => (None, &[][..]),
         };
-        if let Some(entry) = earlier
-            .iter()
-            .find(|e| has_results(e) && !fit.noted.contains(&e.id))
-        {
-            fit.noted.insert(entry.id);
+        if let Some(&at) = earlier.iter().find(|&&at| shorter(at)) {
+            fit.noted.insert(entries[at].id);
             return true;
         }
-        if let Some(entry) = earlier.first() {
-            fit.dropped.insert(entry.id);
+        if let Some(&at) = earlier.first() {
+            fit.dropped.insert(entries[at].id);
             return true;
         }
         let note = summary_note(self.turn_abilities.tools);
@@ -2039,8 +2086,12 @@ impl Conversation {
             fit.summary = Some(note.to_string());
             return true;
         }
-        if has_results(last) && !fit.noted.contains(&last.id) {
-            fit.noted.insert(last.id);
+        if fit.from < head {
+            fit.from = next_turn(fit.from);
+            return true;
+        }
+        if let Some(at) = last.filter(|&at| shorter(at)) {
+            fit.noted.insert(entries[at].id);
             return true;
         }
         false

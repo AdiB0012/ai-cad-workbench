@@ -63,6 +63,34 @@ fn calling(text: &str, calls: usize, input: Value) -> Outcome {
     })
 }
 
+/// A reply with a thinking block of `thinking` bytes, `text` and `calls`.
+fn replying(text: &str, calls: &[(&str, Value)], thinking: usize) -> Outcome {
+    let mut content = vec![
+        Part::Opaque(Opaque {
+            provider: "anthropic".into(),
+            data: json!({ "type": "thinking", "thinking": "t".repeat(thinking), "signature": "MadeUp" }),
+        }),
+        Part::Text(text.into()),
+    ];
+    for (n, (name, input)) in calls.iter().enumerate() {
+        content.push(Part::ToolCall(ToolCall {
+            id: format!("call-{n}"),
+            name: (*name).into(),
+            input: input.clone(),
+        }));
+    }
+    Outcome::Ended(Reply {
+        stop: if calls.is_empty() {
+            Stop::End
+        } else {
+            Stop::ToolUse
+        },
+        usage: Usage::default(),
+        content,
+        thought: true,
+    })
+}
+
 fn summary() -> Summary {
     Summary {
         features: json!({
@@ -260,6 +288,24 @@ fn a_window_too_small_refuses_the_message_and_changes_nothing() {
     assert!(chat.entries().is_empty());
     assert_eq!(chat.turn(), None);
 
+    // The window the refusal asks for takes the same message.
+    chat.set_abilities(Abilities {
+        context_tokens: Some(u32::try_from(needed).unwrap()),
+        ..Abilities::default()
+    });
+    let (id, request) = chat.send("Make a box.", vec![]).unwrap();
+    assert_fits(&request, u32::try_from(needed).unwrap());
+    chat.finish(
+        id,
+        String::new(),
+        calling("A box.", 0, json!({})),
+        &mut Answering { size: 10 },
+    );
+    chat.set_abilities(Abilities {
+        context_tokens: Some(4_096),
+        ..Abilities::default()
+    });
+
     // A model that only talks needs no tools, so the same window holds it.
     chat.set_abilities(Abilities {
         tools: false,
@@ -325,6 +371,78 @@ fn without_a_summary_the_first_request_still_fits() {
     assert_fits(&request, window);
     assert!(!all_text(&request).contains("summarised by the core"));
     assert!(text_of(&request.messages[0].parts[0]).starts_with("[Earlier messages"));
+}
+
+/// Answers go with the request their questions are about (ACW-48 review).
+#[test]
+fn answers_keep_the_request_they_answer() {
+    let window = 8_192;
+    let mut chat = with_window(Some(window));
+    let mut host = Answering { size: 10 };
+    let request = format!(
+        "Make a motor mount. {}",
+        "It holds a 540 motor. ".repeat(110)
+    );
+    let (id, _) = chat.send(&request, vec![]).unwrap();
+    let questions = json!({ "questions": [{ "question": "How thick?", "default": "3 mm" }] });
+    assert!(
+        step(
+            &mut chat,
+            id,
+            replying("", &[("ask_questions", questions)], 0),
+            &mut host
+        )
+        .is_none()
+    );
+    let (_, planned) = chat.answer(&[None], vec![]).unwrap();
+    assert_fits(&planned, window);
+    assert!(
+        all_text(&planned).contains("It holds a 540 motor."),
+        "the request stays"
+    );
+    assert!(all_text(&planned).contains("How thick?"));
+}
+
+/// A result shorter than its note stays as it is (ACW-48 review).
+#[test]
+fn small_results_are_never_cut_into_longer_notes() {
+    let window = 8_192;
+    let mut chat = with_window(Some(window));
+    let words = "words ".repeat(150);
+    for n in 0..12 {
+        turn(&mut chat, &format!("Question {n} {words}"), 10);
+    }
+    let request = turn(&mut chat, "Last question", 10);
+    let text = all_text(&request);
+    assert!(text.contains("[Earlier messages"), "turns were left out");
+    assert!(
+        !text.contains("[The result of this call is left out"),
+        "{text}"
+    );
+}
+
+/// Thinking blocks that stay behind take no room (ACW-48 review).
+#[test]
+fn thinking_that_stays_behind_takes_no_room() {
+    let window = 32_768;
+    let mut chat = with_window(Some(window));
+    let mut host = Answering { size: 10 };
+    let (id, _) = chat.send("First question", vec![]).unwrap();
+    assert!(
+        step(
+            &mut chat,
+            id,
+            replying("An answer.", &[], 60_000),
+            &mut host
+        )
+        .is_none()
+    );
+    let (_, request) = chat.send("Second question", vec![]).unwrap();
+    assert!(!has_opaque(&request));
+    assert!(
+        all_text(&request).contains("First question"),
+        "the turn stays"
+    );
 }
 
 #[test]
@@ -421,6 +539,7 @@ fn the_summary_gives_way_to_less_detail_in_a_small_window() {
 fn a_reply_that_reports_more_input_makes_the_next_estimate_larger() {
     let window = 16_384;
     let mut chat = with_window(Some(window));
+    chat.set_model("anthropic/claude-sonnet-5-5");
     let mut host = Answering { size: 10 };
     let (id, first) = chat.send("Look.", vec![]).unwrap();
     let estimate = context::request_tokens(&first);
@@ -446,12 +565,24 @@ fn a_reply_that_reports_more_input_makes_the_next_estimate_larger() {
     assert!(u64::from(third.max_tokens) + doubled + room.margin <= u64::from(window) + 1);
     assert!(step(&mut chat, id, calling("Done.", 0, json!({})), &mut host).is_none());
 
-    // Another model starts from the plain estimate again.
+    // A new window for the same model keeps what was learnt.
     let other = window + 1_000;
     chat.set_abilities(Abilities {
         context_tokens: Some(other),
         ..Abilities::default()
     });
+    chat.set_model("anthropic/claude-sonnet-5-5");
+    let (id, kept) = chat.send("Again.", vec![]).unwrap();
+    let room = Window::new(other, acw_agent::MAX_TOKENS);
+    assert_eq!(
+        u64::from(kept.max_tokens),
+        u64::from(other) - 2 * context::request_tokens(&kept) - room.margin
+    );
+    assert!(step(&mut chat, id, calling("Done.", 0, json!({})), &mut host).is_none());
+
+    // Another model, with the same abilities, starts from the plain
+    // estimate again.
+    chat.set_model("openai_compatible/qwen3:8b");
     let (_, fresh) = chat.send("Again.", vec![]).unwrap();
     let room = Window::new(other, acw_agent::MAX_TOKENS);
     assert_eq!(
