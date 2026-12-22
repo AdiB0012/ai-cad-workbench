@@ -652,11 +652,16 @@ impl Workbench {
     }
 
     /// The target a new project starts with: [`DEFAULT_PRINTER`] with the
-    /// nozzle and plate it ships with, and PLA.
+    /// nozzle and plate it ships with, and PLA. When the library's row for
+    /// one of them cannot be read, the built-in values stand in, so a new
+    /// project always has a target.
     fn default_target(&self) -> Option<acw_print::Target> {
-        let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
-        let selection = catalog.default_selection(DEFAULT_PRINTER).ok()?;
-        catalog.resolve(&selection).ok()
+        let pin = |catalog: &Catalog| {
+            let selection = catalog.default_selection(DEFAULT_PRINTER).ok()?;
+            catalog.resolve(&selection).ok()
+        };
+        let library = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+        pin(&library).or_else(|| pin(&Catalog::builtin().ok()?))
     }
 
     /// The egress guard, the settings folder it was set up from, and why
@@ -3509,6 +3514,25 @@ mod tests {
         assert!(wb.snapshot().slices.history.undo.is_empty());
     }
 
+    /// A library row that cannot be read leaves no new project without a
+    /// target.
+    #[test]
+    fn a_broken_library_row_still_gives_a_new_project_its_target() {
+        let dir = TempDir::new().unwrap();
+        let library = Library::in_memory().unwrap();
+        library
+            .save_material(&acw_store::library::MaterialRow {
+                id: "pla".into(),
+                toml: "broken".into(),
+            })
+            .unwrap();
+        let mut wb = Workbench::new();
+        wb.set_library(Ok(library));
+        wb.create(&dir.path().join("gearbox"), AT).unwrap();
+        let builtin = acw_rules::builtin_material("pla").unwrap().unwrap();
+        assert_eq!(default_target(&wb).material, builtin);
+    }
+
     /// F-501, F-502, AD-13: a target takes the user's calibrations and
     /// materials from the library, and a project moves to newer ones only
     /// when the user says so.
@@ -3537,19 +3561,22 @@ mod tests {
         assert_eq!(red.material.name, "Red PLA");
         assert_eq!(red.fit_table, fresh.fit_table);
 
-        // Without it in the library, the project keeps what it pinned.
+        // Without it in the library, the project keeps what it pinned, and
+        // takes nothing newer.
         wb.material_remove(&id).unwrap();
-        let wider = serde_json::json!({ "nozzle_mm": 0.6 });
         assert_eq!(default_target(&wb), red);
+        let wider = retarget(&mut wb, serde_json::json!({ "nozzle_mm": 0.6 }));
+        assert_eq!(wider.material, red.material);
+        let refresh = serde_json::json!({ "refresh": true });
         let Phase::Open(open) = &mut wb.phase else {
             panic!("no project is open");
         };
         let click = open
             .path
-            .user_clicked(&Context::user(), "set_target", &wider);
+            .user_clicked(&Context::user(), "set_target", &refresh);
         let request = Request {
             tool: "set_target",
-            input: &wider,
+            input: &refresh,
             confirmation: click.as_ref(),
             at: AT,
         };

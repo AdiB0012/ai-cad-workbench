@@ -60,6 +60,21 @@ pub struct Selection {
     pub material: String,
 }
 
+impl Selection {
+    /// The choices in an entry of `targets.lock`, by their ids alone. An
+    /// entry with a damaged value elsewhere still says what it was made
+    /// of, so setting it again keeps the choices the user made.
+    pub fn read(value: &serde_json::Value) -> Option<Self> {
+        let text = |v: &serde_json::Value| v.as_str().map(str::to_string);
+        Some(Self {
+            printer: text(value.get("printer")?.get("id")?)?,
+            nozzle: NozzleChoice::deserialize(value.get("nozzle")?).ok()?,
+            plate: text(value.get("plate")?)?,
+            material: text(value.get("material")?.get("id")?)?,
+        })
+    }
+}
+
 /// Some choices of a selection to change; the others keep their value.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SelectionChange {
@@ -269,6 +284,22 @@ impl Catalog {
             acw_rules::builtin().map_err(Error::Rules)?,
             Vec::new(),
         ))
+    }
+
+    /// This catalog with the printers and materials that `targets` pin and
+    /// it lacks, such as a material another machine's library added. The
+    /// catalog's own values come first.
+    pub fn with_pinned(&self, targets: impl IntoIterator<Item = Target>) -> Self {
+        let mut all = self.clone();
+        for target in targets {
+            if all.printer(&target.printer.id).is_none() {
+                all.printers.push(target.printer);
+            }
+            if all.material(&target.material.id).is_none() {
+                all.materials.push(target.material);
+            }
+        }
+        all
     }
 
     pub fn printers(&self) -> &[PrinterProfile] {

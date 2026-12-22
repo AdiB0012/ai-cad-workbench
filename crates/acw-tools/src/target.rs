@@ -9,6 +9,11 @@
 //! - A target the project has already keeps its values, so setting it for
 //!   one more part changes no other. `refresh` takes them from the library
 //!   again, for every part made for the target.
+//! - A printer or a material the library lacks, as after a project moved to
+//!   another machine, comes from the project's own targets. Only `refresh`
+//!   needs the library to have it.
+//! - A target that breaks a rule is never used, but its ids still say what
+//!   it was made of, so setting it again keeps the user's choices.
 //! - A target nothing is made for any more leaves `targets.lock` in the
 //!   same change.
 //! - The rebuild gate rebuilds a part whose request the new target changes,
@@ -97,34 +102,63 @@ pub fn set_target(
             format!("there is no part {part:?}"),
         ));
     }
-    let current = match part {
+    let current_name = match part {
         Some(part) => model.target_of(part),
         None => model.default_target(),
     };
-    let current = current.and_then(|name| pinned(model, name).ok());
+    let current = current_name.map(|name| (name, pinned(model, name)));
+    let refresh = input.refresh == Some(true);
+    // `refresh` alone is about values: the target keeps its name, and a
+    // part that follows the default still does.
+    let only_values = refresh && !input.names_a_choice();
 
     let mut change = ChangeSet::default();
     let (name, target) = if input.follow_default == Some(true) {
         default_for(part.unwrap_or_default(), model)?
     } else {
-        let wanted = catalog
-            .select(
-                current.as_ref().map(Target::selection).as_ref(),
-                &SelectionChange {
-                    printer: input.printer.clone(),
-                    nozzle_mm: input.nozzle_mm,
-                    nozzle_material: input.nozzle_material.map(Into::into),
-                    plate: input.plate.clone(),
-                    material: input.material.clone(),
-                },
-            )
+        let selection = match &current {
+            Some((_, Ok(target))) => Some(target.selection()),
+            Some((name, Err(_))) => model.target(name).and_then(Selection::read),
+            None => None,
+        };
+        let wanted_change = SelectionChange {
+            printer: input.printer.clone(),
+            nozzle_mm: input.nozzle_mm,
+            nozzle_material: input.nozzle_material.map(Into::into),
+            plate: input.plate.clone(),
+            material: input.material.clone(),
+        };
+        // A damaged target whose choices do not read either is no start.
+        if let (None, Some((_, Err(why)))) = (&selection, &current)
+            && (input.printer.is_none() || input.material.is_none())
+        {
+            return Err(ToolError::invalid(
+                "printer",
+                format!("{why}; name the printer and the material to set it again"),
+            ));
+        }
+        let known = if refresh {
+            catalog.clone()
+        } else {
+            let pinned = model
+                .targets()
+                .filter_map(|(name, value)| Target::read(name, value).ok());
+            catalog.with_pinned(pinned)
+        };
+        let wanted = known
+            .select(selection.as_ref(), &wanted_change)
             .map_err(refused)?;
-        let held = held(model, &wanted);
+        let held = held(model, &wanted, current_name);
         match held {
-            Some(held) if input.refresh != Some(true) => held,
+            Some(held) if !refresh => held,
             held => {
-                let target = catalog.resolve(&wanted).map_err(refused)?;
-                let name = held.map_or_else(|| free_name(model, &target), |(name, _)| name);
+                let target = known.resolve(&wanted).map_err(refused)?;
+                let name = match (current_name, held) {
+                    // Set again where it stands, a damaged entry too.
+                    (Some(name), _) if only_values => name.to_string(),
+                    (_, Some((name, _))) => name,
+                    (_, None) => free_name(model, &target),
+                };
                 let value = serde_json::to_value(&target)
                     .map_err(|e| ToolError::denied(format!("the target cannot be written: {e}")))?;
                 change = change.set_target(&name, value);
@@ -133,6 +167,7 @@ pub fn set_target(
         }
     };
     change = match part {
+        Some(part) if only_values && model.own_target(part).is_none() => change,
         Some(part) => change.set_part(
             part,
             retargeted(
@@ -160,7 +195,7 @@ pub fn set_target(
     let mut outcome = Outcome::measured(&TargetMeasure {
         target: name,
         made_for: target.made_for(),
-        was: current.map(|t| t.made_for()),
+        was: current.and_then(|(_, target)| Some(target.ok()?.made_for())),
         fit_source: target.fit_table.fit_source(),
         parts: parts.clone(),
     });
@@ -191,12 +226,22 @@ fn default_for(part: &str, model: &ProjectState) -> Result<(String, Target), Too
     Ok((name.to_string(), target))
 }
 
-/// A target the project has already for these choices.
-fn held(model: &ProjectState, wanted: &Selection) -> Option<(String, Target)> {
-    model.targets().find_map(|(name, value)| {
-        let target = Target::read(name, value).ok()?;
-        (target.selection() == *wanted).then(|| (name.to_string(), target))
-    })
+/// A target the project has already for these choices: the `current` one
+/// where it has them, so a call never moves to another entry with the same
+/// choices and other values.
+fn held(
+    model: &ProjectState,
+    wanted: &Selection,
+    current: Option<&str>,
+) -> Option<(String, Target)> {
+    let current = current.and_then(|name| Some((name, model.target(name)?)));
+    current
+        .into_iter()
+        .chain(model.targets())
+        .find_map(|(name, value)| {
+            let target = Target::read(name, value).ok()?;
+            (target.selection() == *wanted).then(|| (name.to_string(), target))
+        })
 }
 
 /// The name `targets.lock` gets a new target under: the one its choices

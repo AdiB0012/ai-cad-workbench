@@ -223,6 +223,46 @@ fn a_target_keeps_its_values_until_it_is_refreshed() {
     assert_eq!(names(&path), [PLA, TPU]);
 }
 
+/// `refresh` is about values: it gives a part no target of its own.
+#[test]
+fn refreshing_a_part_that_follows_the_default_leaves_it_following() {
+    let shared = builtin();
+    let mut path = car_with_targets(shared.clone());
+    let mut materials = Catalog::builtin().unwrap().materials().to_vec();
+    let pla = materials.iter_mut().find(|m| m.id == "pla").unwrap();
+    pla.density.g_per_cm3 = 1.31;
+    let printers = Catalog::builtin().unwrap().printers().to_vec();
+    *shared.write().unwrap() = Catalog::new(printers, materials, Vec::new());
+
+    let fresh = ok(&mut path, json!({ "part": "lid", "refresh": true }));
+    assert_eq!(fresh.measure["parts"], json!(["chassis", "lid"]));
+    assert_eq!(state(&path).own_target("lid"), None);
+    ok(&mut path, json!({ "material": "petg" }));
+    assert_eq!(made(&path, "lid").material.id, "petg");
+}
+
+/// A project that moved to another machine: the library there lacks a
+/// material, but the project holds its values (AD-13).
+#[test]
+fn a_pinned_material_the_library_lacks_can_still_be_used() {
+    let shared = builtin();
+    let mut path = car_with_targets(shared.clone());
+    let builtin = Catalog::builtin().unwrap();
+    let mut others = builtin.materials().to_vec();
+    others.retain(|m| m.id != "pla");
+    *shared.write().unwrap() = Catalog::new(builtin.printers().to_vec(), others, Vec::new());
+
+    let same = ok(&mut path, json!({ "part": "tyre", "material": "pla" }));
+    assert_eq!(same.measure["target"], PLA);
+    // Another nozzle takes the project's own values of the material.
+    ok(&mut path, json!({ "nozzle_mm": 0.6 }));
+    let pla = builtin.material("pla").unwrap();
+    assert_eq!(&made(&path, "lid").material, pla);
+    // Newer values can only come from the library.
+    let err = set(&mut path, json!({ "refresh": true })).error.unwrap();
+    assert_eq!(err.field.as_deref(), Some("material"));
+}
+
 #[test]
 fn a_choice_that_does_not_fit_changes_nothing() {
     let mut path = car_with_targets(builtin());
@@ -324,6 +364,84 @@ fn a_damaged_target_is_named_and_can_be_set_again() {
     assert_eq!(warnings(&mut path), json!([]));
     // The damaged entry gave up its name instead of a second one beside it.
     assert_eq!(names(&path), [PLA]);
+}
+
+/// A damaged entry still says which choices the user made.
+#[test]
+fn mending_a_damaged_target_keeps_the_choices_it_still_shows() {
+    let mut path = car_with_targets(builtin());
+    ok(&mut path, json!({ "nozzle_mm": 0.6, "plate": "cool" }));
+    let good = made(&path, "lid");
+    let damaged = |path: &CommandPath, name: &str| {
+        let mut value = state(path)
+            .target(state(path).default_target().unwrap())
+            .unwrap()
+            .clone();
+        value["fit_table"]["press_mm"] = json!(-1);
+        let mut state = state(path).clone();
+        state
+            .apply(
+                &ChangeSet::default()
+                    .set_target(name, value)
+                    .set_default_target(Some(name)),
+            )
+            .unwrap();
+        CommandPath::new(
+            Registry::new(),
+            Box::new(CoreExecutor),
+            Box::new(Unchecked),
+            Transactions::new(state, 0),
+        )
+    };
+
+    // The library's values again, under the name it had.
+    let mut path = damaged(&path, "mine");
+    assert!(made_for(state(&path), "lid").unwrap().1.is_err());
+    let mended = ok(&mut path, json!({ "refresh": true }));
+    assert_eq!(mended.measure["target"], "mine");
+    assert_eq!(made(&path, "lid"), good);
+
+    // Another material, with the nozzle and the plate as they were.
+    let mut path = damaged(&path, "mine");
+    ok(&mut path, json!({ "material": "petg" }));
+    assert_eq!(made(&path, "lid").nozzle, good.nozzle);
+    assert_eq!(made(&path, "lid").plate, good.plate);
+
+    // Without readable choices, the call says why and what to name.
+    let mut state = state(&path).clone();
+    state
+        .apply(&ChangeSet::default().set_default_target(Some("gone")))
+        .unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(Unchecked),
+        Transactions::new(state, 0),
+    );
+    let err = set(&mut path, json!({ "material": "petg" })).error.unwrap();
+    assert!(err.message.contains("target gone"), "{}", err.message);
+    assert!(err.message.contains("name the printer"), "{}", err.message);
+}
+
+/// Two entries with the same choices and other values, as after a merge:
+/// a call stays with the one in use.
+#[test]
+fn a_target_in_use_is_not_swapped_for_its_twin() {
+    let mut path = car_with_targets(builtin());
+    let mut twin = state(&path).target(PLA).unwrap().clone();
+    twin["material"]["name"] = json!("PLA twin");
+    let mut both = state(&path).clone();
+    both.apply(&ChangeSet::default().set_target("a_twin", twin))
+        .unwrap();
+    path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(Unchecked),
+        Transactions::new(both, 0),
+    );
+    let same = ok(&mut path, json!({ "material": "pla" }));
+    assert_eq!(same.measure["target"], PLA);
+    assert_eq!(same.measure["parts"], json!([]));
 }
 
 /// Two targets under one name's choices: a hand-named one is used as it

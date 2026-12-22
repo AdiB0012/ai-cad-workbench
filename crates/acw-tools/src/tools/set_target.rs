@@ -65,7 +65,7 @@ pub struct SetTargetInput {
 
 impl SetTargetInput {
     /// Whether the call names a printer, nozzle, plate or material.
-    fn names_a_choice(&self) -> bool {
+    pub(crate) fn names_a_choice(&self) -> bool {
         self.printer.is_some()
             || self.nozzle_mm.is_some()
             || self.nozzle_material.is_some()

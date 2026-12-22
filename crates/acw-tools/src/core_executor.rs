@@ -267,7 +267,6 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
         }
     };
     let made_for = model.default_target().and_then(&mut line);
-    let without_target = parts.iter().any(|part| model.target_of(part).is_none());
     for part in parts {
         let mut entry = Map::new();
         entry.insert("part".into(), json!(part));
@@ -295,15 +294,15 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
             .collect()
     };
     let evaluation = params.evaluate();
-    if without_target {
-        warnings.push(json!({
-            "code": "NO_TARGET",
-            "message": "the project has no manufacturing target; set_target gives it one"
-        }));
-    }
     warnings.extend(evaluation.errors.iter().map(|(name, err)| {
         json!({ "code": "PARAMETER_ERROR", "parameter": name, "message": err.to_string() })
     }));
+    if model.default_target().is_none() {
+        warnings.push(json!({
+            "code": "NO_TARGET",
+            "message": "the project has no default manufacturing target; set_target gives it one"
+        }));
+    }
     // Face names and a part's lifecycle status come from the rebuild and
     // the lifecycle (F-106, F-900), which this build does not run yet. The
     // summary says so instead of leaving them out silently.
