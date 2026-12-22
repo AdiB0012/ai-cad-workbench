@@ -60,15 +60,17 @@ export function resultLabel(result: CheckResult): string {
   return checkName(result.check);
 }
 
-const WALLS: Record<'min_wall' | 'smallest_feature', Record<'pass' | 'one' | 'many' | 'unnamed', MessageKey>> = {
+const WALLS: Record<'min_wall' | 'smallest_feature', Record<'pass' | 'none' | 'one' | 'many' | 'unnamed', MessageKey>> = {
   min_wall: {
     pass: 'checks.detail.wallPass',
+    none: 'checks.detail.wallNone',
     one: 'checks.detail.wallFace',
     many: 'checks.detail.wallFaces',
     unnamed: 'checks.detail.wallUnnamed',
   },
   smallest_feature: {
     pass: 'checks.detail.featurePass',
+    none: 'checks.detail.featureNone',
     one: 'checks.detail.featureFace',
     many: 'checks.detail.featureFaces',
     unnamed: 'checks.detail.featureUnnamed',
@@ -78,7 +80,8 @@ const WALLS: Record<'min_wall' | 'smallest_feature', Record<'pass' | 'one' | 'ma
 /** A wall check's words: the thinnest wall against its limit, and the faces under it. */
 function wallDetail(result: CheckResult & { check: 'min_wall' | 'smallest_feature' }, limit: number): string {
   const keys = WALLS[result.check];
-  if (result.value_mm === undefined) return t('checks.detail.wallNone');
+  // The core measured no wall: none stands upright, or each ray met a corner.
+  if (result.value_mm === undefined) return t(keys.none, { limit: mm(limit) });
   const words = { value: mm(result.value_mm), limit: mm(limit) };
   if (result.status === 'pass') return t(keys.pass, words);
   const faces = result.faces ?? [];

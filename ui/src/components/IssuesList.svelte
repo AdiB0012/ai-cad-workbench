@@ -15,7 +15,7 @@
     selectionOf,
     statusName,
   } from '../lib/checks';
-  import type { CheckResult } from '../lib/core';
+  import type { CheckResult, PartChecks } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { madeForLine } from '../lib/target';
@@ -27,6 +27,12 @@
   const view = getContext<View>('view');
 
   const showId = (part: string, result: CheckResult) => `checks.show.${part}.${result.check}`;
+  /**
+   * The part's badge: a warning or a failure shows whatever else ran; a
+   * check that could not run keeps a pass from showing green.
+   */
+  const partBadge = (part: PartChecks) =>
+    part.worst === 'warn' || part.worst === 'fail' || part.not_checked.length === 0 ? (part.worst ?? 'none') : 'none';
   const shows = (result: CheckResult) => result.status !== 'pass' && (result.faces?.length ?? 0) > 0;
 
   /** Selects the finding's faces and frames them in the viewport. */
@@ -62,7 +68,7 @@
   {#each core.checks as part (part.part)}
     <section class="part" aria-label={part.part} data-part={part.part} data-state={part.state}>
       <div class="head">
-        <span class={['badge', part.worst ?? 'none']} aria-hidden="true"></span>
+        <span class={['badge', partBadge(part)]} aria-hidden="true"></span>
         <span class="name">{part.part}</span>
         {#if part.made_for}
           <span class="against">{t('checks.against', { target: madeForLine(part.made_for, t) })}</span>

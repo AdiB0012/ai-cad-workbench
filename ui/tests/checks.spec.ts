@@ -184,9 +184,23 @@ test('a check the target cannot measure shows an empty badge and why', async ({ 
   await expect(row.locator('.status')).toHaveText('Not checked');
   await expect(row.getByRole('button')).toHaveCount(0);
   expect(await row.locator('.badge').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
-  // What did run still passes: the part's badge is green.
-  expect(await part(page, 'spur_gear').locator('.head .badge').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
-    await token(page, '--ok'),
+  // What did run passes, but a check that did not run keeps the part from showing green.
+  const head = part(page, 'spur_gear').locator('.head .badge');
+  expect(await head.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+  // A warning still shows, whatever did not run.
+  await page.evaluate(
+    (reason) =>
+      window.__acwMockCore?.checkAs(
+        'spur_gear',
+        [
+          { check: 'overhang', status: 'warn', angle_deg: 90, limit_deg: 45, faces: ['gear.end'] },
+          { check: 'smallest_feature', status: 'pass', value_mm: 4, limit_mm: 0.4, faces: [] },
+        ],
+        [{ check: 'min_wall', reason }],
+      ),
+    reason,
   );
+  await expect(part(page, 'spur_gear').locator('li[data-check="overhang"]')).toHaveAttribute('data-status', 'warn');
+  expect(await head.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await token(page, '--warn'));
   expect(errors).toEqual([]);
 });
