@@ -3,7 +3,7 @@
 //! changes the model (architecture, rule 3).
 //!
 //! The modeling tools run here too: those that add a feature, change a
-//! sketch or create a part ([`crate::add`]), delete a feature
+//! sketch or create a part ([`crate::add`]), delete a feature or a part
 //! ([`crate::delete`]) or set an alias ([`crate::alias`]). The core
 //! proposes the change, and the rebuild gate builds it on the geometry
 //! worker and measures it. The query tools that read the kernel's shapes,
@@ -57,12 +57,19 @@ impl Executor for CoreExecutor {
             Call::DeleteFeature(input) => delete::delete_feature(input, ctx, model),
             Call::SetAlias(input) => alias::set_alias(input, model),
             Call::CreatePart(input) => add::create_part(input, model),
-            other => Err(ToolError::denied(format!(
-                "{} has no executor in this build",
-                other.spec().id()
-            ))),
+            Call::DeletePart(input) => delete::delete_part(input, ctx, model),
+            other => Err(no_executor(other)),
         }
     }
+}
+
+/// The refusal of a tool this build cannot run yet (architecture,
+/// "Executors").
+pub(crate) fn no_executor(call: &Call) -> ToolError {
+    ToolError::denied(format!(
+        "{} has no executor in this build",
+        call.spec().id()
+    ))
 }
 
 /// Who wrote an intent: the user's own hand edit, or a model.

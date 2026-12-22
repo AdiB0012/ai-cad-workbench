@@ -1,6 +1,6 @@
 [package]
 name = "acw-rules"
-description = "Rules engine: materials and fit tables with cited values, calibration from the fit-test coupon, and the cited-source checks every shipped data file keeps (docs/architecture.md, Rules engine)."
+description = "Rules engine: materials and fit tables with cited values, calibration from the fit-test coupon, the sizes of standard parts, and the cited-source checks every shipped data file keeps (docs/architecture.md, Rules engine)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
