@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.17, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.18, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,14 +17,24 @@ Dec 22, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.17
+### Changes in version 0.18
 
-Version 0.17 defines `record_print` in full (ACW-65, F-903).
+Version 0.18 defines `record_print` in full (ACW-65, F-903).
 
 | Area | Change |
 | --- | --- |
 | 2.15 Recording a print | New: what a print record holds, which version and target it takes, when a record is outdated, and why the right-click menu does not offer the tool. |
 | 3. Catalogue | `record_print` is full: 31 full definitions. |
+
+### Changes in version 0.17
+
+Version 0.17 adds the minimum wall and the smallest feature to `check_printability`, and lets Verify measure `checks_pass` (ACW-57, F-504, AD-18).
+
+| Area | Change |
+| --- | --- |
+| 2.8 Plans and Verify | `checks_pass` holds when every print check of the part passes against its target. A warning fails it. It is not checked when a check could not run. |
+| 2.12 Print checks | The checks `min_wall` and `smallest_feature`: what they measure, against which limit, and which is a warning and which a failure. A check the target cannot measure is listed under `not_checked` with why. |
+| `check_printability@1` | The answer may list `not_checked`. Every check the input takes now runs. |
 
 ### Changes in version 0.16
 
@@ -268,7 +278,8 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `size` takes `axis`, `min_mm` and `max_mm`. The part's bounding box along the axis lies within them.
   - `hole` takes `feature` and at least one of `hole_kind`, `size`, `min_mm` and `max_mm`, and may take `point`. The feature is an `add_hole` feature, or an `add_extrude` that cuts the circles of its profile. Every hole of the feature, or its hole at `point`, is built, of the kind and size given, with its diameter within the bounds. A cut of circles makes `plain` holes without a size.
   - `clearance` takes `ref`, `to` and `min_mm`, and may take `max_mm`. The shortest distance between the two faces lies within them. Faces are named as Appendix B, 5.1 names them, or by an alias.
-  - `checks_pass` and `fits_target` take nothing more. This version has no print checks (F-504), so Verify reports `checks_pass` as not checked.
+  - `checks_pass` and `fits_target` take nothing more.
+  - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
   - `fits_target` holds when the part's bounding box, as modeled or turned a quarter turn about Z, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis as modeled. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
 - **After each step** of Act, the core checks the assertions about the parts the call changed, from the rebuild the gate kept, and adds the result to the call's result. Sizes, the fit in the target's usable volume, and whether a hole is built and of what kind and size, are checked then. Diameters and distances need the kernel, so they wait for Verify, and so does a hole feature that a later step makes. A failed check after a step may belong to a step still to come: Verify decides.
 - **Verify** runs when a reply of Act makes no call. It measures every assertion on the staged workspace, with the kernel. A bound holds within 1e-6 mm. The model gets the verdict and cannot overrule it. A failed check sends the model back to fix the build, up to 3 rounds in all. Then the change waits for the user's decision (F-205).
@@ -316,10 +327,14 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 `check_printability` checks a part against the target it is made for (F-504, F-802). The limits come from the target and the rules engine, never from the model (AD-04). A finding is a warning or a failure; it never stops a change (AD-17).
 
-- **Which checks.** Without `checks`, every check this version runs. This version runs `overhang` and `build_volume`. A check it does not run yet, named in `checks`, is `INVALID_INPUT` at its place in the list.
+- **Which checks.** Without `checks`, every check. This version runs all four that `checks` takes: `overhang`, `min_wall`, `smallest_feature` and `build_volume`.
 - **The answer.** `target` names the target, and `version` the version of the part that was checked, its geometry hash (AD-14). `results` holds one result for each check, in the order of the check list: `overhang`, `min_wall`, `smallest_feature`, `build_volume`. A result says `pass`, `warn` or `fail`, with what was measured and its limit.
 - **Overhang.** The part is checked as modeled, standing on the plate at its lowest point. `angle_deg` is its steepest overhang from the vertical, and `limit_deg` the steepest that prints without support. A face past the limit is a warning, and `faces` lists those faces by name, sorted; a face no feature named is not listed. A face exactly at the limit passes.
+- **Walls.** `min_wall` and `smallest_feature` measure how thick the part is across faces that stand within 45 degrees of the vertical, level, as a nozzle draws a layer. They measure at points at most 0.5 mm apart, along each face's edges too; a large part spreads its points to stay within 20,000. A corner blunter than 45 degrees is not a thin wall, since the part of it under a limit is shorter than the limit; a sharper corner or a gentle taper is. `value_mm` is the thinnest wall found, left out when nothing was measured, such as on a part with no wall, and `limit_mm` the limit. `faces` lists by name, sorted, the faces on both sides of a wall under the limit. A wall exactly at the limit passes.
+  - `min_wall` is the material's minimum wall in perimeters times the line width of the target's print settings, such as 2 × 0.42 = 0.84 mm for PLA on a P1S with a 0.4 mm nozzle. A thinner wall is a warning: it prints, but weak.
+  - `smallest_feature` is one nozzle diameter. A thinner detail is a failure: the nozzle cannot draw it.
 - **Build volume.** The box around the part's bodies, as modeled or turned a quarter turn about Z, against the usable volume of the target's printer (architecture, "Checks and targets"). `size_mm` is the box and `usable_mm` the usable volume, along X, Y and Z. A box past a limit fails, and `excess_mm` gives the excess along each axis as modeled, 0 where it fits. A box that fits but finds no place on the plate clear of the exclusion zones warns, and `zones` names them: the part fits only if its outline clears them. `turned` is true when the box fits only turned. The check reads the kept rebuild, so it needs no worker.
+- **Not checked.** A check the target cannot measure gives no result. `not_checked` names it with the reason, such as a printer imported from a slicer, which holds no line width. It is left out when every check ran.
 - **Orientation.** `orientation` takes only `as_modeled` until orientations are scored (F-506). `best` is `INVALID_INPUT`.
 - **Errors.** A part that does not exist, is made for no printer, has a target that cannot be read, has no body, or does not rebuild is `INVALID_INPUT`. A check that could not measure the part is `CHECK_FAILED`. A worker that crashed, whose kernel did not load or that ran out of time is `WORKER_CRASHED` or `LIMIT_EXCEEDED`, and the next call tries again.
 
