@@ -349,8 +349,27 @@ test('a plan is approved from the palette, and a rejected build keeps nothing (F
     (replies) => {
       for (const reply of replies) window.__acwMockCore?.scriptReply(reply);
     },
-    // A slow build, so the user can put the assistant away meanwhile.
-    [PROPOSING, { ...BUILDING, pieces: Array(30).fill('.') }, { pieces: ['Built.'] }],
+    // A slow build, so the user can put the assistant away meanwhile. The
+    // part's box meets the printer's cutter corner, which its box alone
+    // cannot settle (F-802).
+    [
+      PROPOSING,
+      { ...BUILDING, pieces: Array(30).fill('.') },
+      {
+        pieces: ['Built.'],
+        verdict: {
+          checks: [
+            { id: 'thick', status: 'passed' as const, measured_mm: 5, detail: null },
+            {
+              id: 'fits',
+              status: 'unchecked' as const,
+              measured_mm: null,
+              detail: 'its box fits only if its outline clears the exclusion zone "Filament cutter stopper"',
+            },
+          ],
+        },
+      },
+    ],
   );
   await box(page).fill('Make the base thicker.');
   await box(page).press('Enter');
@@ -367,9 +386,9 @@ test('a plan is approved from the palette, and a rejected build keeps nothing (F
   await expect(page.locator('canvas')).toHaveAttribute('data-ghost', '1');
   // Checks this version cannot make are not counted as held: the work is not done.
   await expect(card).toContainText('Verified by the app, not the assistant: 1 of 2 hold');
-  await expect(card.getByRole('list', { name: 'Done when' }).getByRole('listitem').nth(1)).toContainText(
-    'Not checked in this version',
-  );
+  const fits = card.getByRole('list', { name: 'Done when' }).getByRole('listitem').nth(1);
+  await expect(fits).toContainText('Not checked');
+  await expect(fits).toContainText('Filament cutter stopper');
   await expect(card).not.toContainText('You edited this plan');
 
   // The composer offers the decision too, so it is in view after a long build.

@@ -139,6 +139,8 @@ pub struct Scripted {
     requests: Mutex<Vec<ChatRequest>>,
     /// The calls whose future has not been dropped yet.
     live: Arc<AtomicUsize>,
+    /// How often a turn ended.
+    turns_ended: AtomicUsize,
 }
 
 /// Counts a call as live until its future is dropped.
@@ -158,6 +160,7 @@ impl Scripted {
             scripts: Mutex::new(scripts.into_iter().collect()),
             requests: Mutex::new(Vec::new()),
             live: Arc::new(AtomicUsize::new(0)),
+            turns_ended: AtomicUsize::new(0),
         }
     }
 
@@ -172,6 +175,11 @@ impl Scripted {
     /// once its future is dropped (F-309).
     pub fn live(&self) -> usize {
         self.live.load(Ordering::Acquire)
+    }
+
+    /// How often it was told that its turn ended, or waits for the user.
+    pub fn turns_ended(&self) -> usize {
+        self.turns_ended.load(Ordering::Acquire)
     }
 
     /// Adds a script after the ones waiting.
@@ -231,6 +239,10 @@ impl Provider for Scripted {
                 End::Hang => std::future::pending().await,
             }
         })
+    }
+
+    fn end_turn(&self) {
+        self.turns_ended.fetch_add(1, Ordering::AcqRel);
     }
 
     fn capabilities(&self) -> Detect<'_> {

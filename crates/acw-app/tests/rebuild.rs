@@ -13,6 +13,8 @@
 // Tests may unwrap (.claude/rules/rust.md).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod common;
+
 use std::f64::consts::PI;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -27,58 +29,11 @@ use acw_tools::{
     CommandPath, CoreExecutor, Envelope, ErrorCode, MemoryLog, Registry, Request, Sinks,
 };
 use acw_workers::Supervisor;
+use common::{copy_dir, golden, open};
 use serde_json::{Value, json};
 
 /// NF-02: a part with up to 50 features rebuilds in under 2 s.
 const BUDGET: Duration = Duration::from_secs(2);
-
-fn golden(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../golden")
-        .join(name)
-        .join("project")
-}
-
-/// Opening a project writes its folders, so the test opens a copy.
-fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        let target = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_dir(&entry.path(), &target);
-        } else {
-            std::fs::copy(entry.path(), target).unwrap();
-        }
-    }
-}
-
-/// The golden project `name` with the real worker behind its gate, which
-/// writes meshes to the project's cache as the app's does.
-fn open(name: &str, scratch: &Path) -> CommandPath {
-    let python = std::env::var_os("ACW_PYTHON").expect("set ACW_PYTHON to the worker's Python");
-    let root = scratch.join(name);
-    copy_dir(&golden(name), &root);
-    let state = load_state(&Project::open(&root).unwrap()).unwrap();
-    let runtime = tauri::async_runtime::handle().inner().clone();
-    let supervisor = {
-        let _entered = runtime.enter();
-        let mut spec = worker_spec(PathBuf::from(python), None);
-        // The first rebuild waits for the kernel to load.
-        spec.call_limit = Duration::from_secs(180);
-        Supervisor::new([spec])
-    };
-    CommandPath::new(
-        Registry::new(),
-        Box::new(CoreExecutor),
-        Box::new(
-            WorkerGeometry::new(Arc::new(supervisor), runtime)
-                .with_meshes(&layout::mesh_dir(&root))
-                .with_exports(&root),
-        ),
-        Transactions::new(state, 1),
-    )
-}
 
 fn set(path: &mut CommandPath, name: &str, value: &str) -> (Envelope, Duration) {
     let input = json!({ "name": name, "value": value });
