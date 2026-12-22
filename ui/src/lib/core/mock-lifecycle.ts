@@ -21,7 +21,7 @@ export function noLifecycleFacts(): MockLifecycleFacts {
 export const MOCK_MODELED: Lifecycle = { status: 'modeled', warnings: 0, failed: false, outdated: false };
 
 /** The checks this version runs, as `acw_checks::CORE` and `WORKER` list them. */
-export const REQUIRED_CHECKS: CheckName[] = ['overhang', 'build_volume'];
+export const REQUIRED_CHECKS: CheckName[] = ['overhang', 'min_wall', 'smallest_feature', 'build_volume'];
 
 /**
  * A stand-in for a part's version (AD-14): its features as a rebuild reads
@@ -75,7 +75,9 @@ export function mockLifecycle(
   const printed = prints.has(version);
   const results = checks?.results ?? [];
   const warnings = results.filter((r) => r.status !== 'pass').length;
-  const checked = warnings === 0 && REQUIRED_CHECKS.every((c) => results.some((r) => r.check === c));
+  // A check the target cannot measure does not hold the part.
+  const required = REQUIRED_CHECKS.filter((c) => !checks?.not_checked.some((n) => n.check === c));
+  const checked = warnings === 0 && required.every((c) => results.some((r) => r.check === c));
   const prepared = facts.prepared.get(part.id)?.has(version) ?? false;
   const failed = mesh?.state === 'failed';
   // Standard parts are references, no body of the part (F-401).

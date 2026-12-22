@@ -4,7 +4,8 @@ import { open } from './app';
 // The issues panel shows each part's print checks against its target with
 // green, yellow and red badges, and a finding's Show button selects its
 // faces and frames them in the viewport (F-504, F-802). The mocked core
-// checks a box as the core would: nothing hangs over.
+// checks a box as the core would: nothing hangs over, and its walls are
+// 4 mm thick.
 
 const panel = (page: Page) => page.getByRole('region', { name: 'Checks and history' });
 const part = (page: Page, id: string) => panel(page).getByRole('region', { name: id, exact: true });
@@ -49,6 +50,14 @@ test('each part shows its checks against its target with a green badge', async (
     await expect(row).toContainText('Pass');
     // A passing check names no faces, so it has nothing to show.
     await expect(row.getByRole('button')).toHaveCount(0);
+    const wall = part(page, id).locator('li[data-check="min_wall"]');
+    await expect(wall).toHaveAttribute('data-status', 'pass');
+    await expect(wall).toContainText('Minimum wall');
+    await expect(wall).toContainText('The thinnest wall is 4.00 mm; from 0.84 mm a wall prints well.');
+    const detail = part(page, id).locator('li[data-check="smallest_feature"]');
+    await expect(detail).toHaveAttribute('data-status', 'pass');
+    await expect(detail).toContainText('Smallest feature');
+    await expect(detail).toContainText('The thinnest detail is 4.00 mm; the nozzle draws down to 0.40 mm.');
   }
   expect(await badge(page, 'motor_mount', 'overhang')).toBe(await token(page, '--ok'));
   expect(errors).toEqual([]);
@@ -121,6 +130,80 @@ test('a failure shows red', async ({ page }) => {
   );
 });
 
+test('a detail thinner than the nozzle shows red, and Show selects it (F-504)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '2');
+  await page.evaluate(() =>
+    window.__acwMockCore?.checkAs('motor_mount', [
+      { check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: 45, faces: [] },
+      { check: 'min_wall', status: 'warn', value_mm: 0.3, limit_mm: 0.84, faces: ['base.side[front]'] },
+      { check: 'smallest_feature', status: 'fail', value_mm: 0.3, limit_mm: 0.4, faces: ['base.side[front]'] },
+    ]),
+  );
+  const fail = part(page, 'motor_mount').locator('li[data-check="smallest_feature"]');
+  await expect(fail).toHaveAttribute('data-status', 'fail');
+  await expect(fail).toContainText('Detail 0.30 mm');
+  await expect(fail).toContainText(
+    "base.side[front] is thinner than the nozzle's 0.40 mm, 0.30 mm at the thinnest, and does not print.",
+  );
+  await expect(fail).toContainText('Fail');
+  expect(await badge(page, 'motor_mount', 'smallest_feature')).toBe(await token(page, '--bad'));
+  const warn = part(page, 'motor_mount').locator('li[data-check="min_wall"]');
+  await expect(warn).toContainText('Wall 0.30 mm');
+  expect(await badge(page, 'motor_mount', 'min_wall')).toBe(await token(page, '--warn'));
+
+  await fail.getByRole('button', { name: 'Show' }).click();
+  await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText([
+    'motor_mount: base.side[front]',
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test('a check the target cannot measure shows an empty badge and why', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  const reason =
+    'the line width of the Voron 2.4 with a 0.4 mm nozzle is not known, so its minimum wall of 2 perimeters has no length';
+  await page.evaluate(
+    (reason) =>
+      window.__acwMockCore?.checkAs(
+        'spur_gear',
+        [
+          { check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: 45, faces: [] },
+          { check: 'smallest_feature', status: 'pass', value_mm: 4, limit_mm: 0.4, faces: [] },
+        ],
+        [{ check: 'min_wall', reason }],
+      ),
+    reason,
+  );
+  const row = part(page, 'spur_gear').locator('li[data-check="min_wall"]');
+  await expect(row).toHaveAttribute('data-status', 'not_checked');
+  await expect(row).toContainText('Minimum wall');
+  await expect(row).toContainText(`Not checked: ${reason}.`);
+  await expect(row.locator('.status')).toHaveText('Not checked');
+  await expect(row.getByRole('button')).toHaveCount(0);
+  expect(await row.locator('.badge').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+  // What did run passes, but a check that did not run keeps the part from showing green.
+  const head = part(page, 'spur_gear').locator('.head .badge');
+  expect(await head.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+  // A warning still shows, whatever did not run.
+  await page.evaluate(
+    (reason) =>
+      window.__acwMockCore?.checkAs(
+        'spur_gear',
+        [
+          { check: 'overhang', status: 'warn', angle_deg: 90, limit_deg: 45, faces: ['gear.end'] },
+          { check: 'smallest_feature', status: 'pass', value_mm: 4, limit_mm: 0.4, faces: [] },
+        ],
+        [{ check: 'min_wall', reason }],
+      ),
+    reason,
+  );
+  await expect(part(page, 'spur_gear').locator('li[data-check="overhang"]')).toHaveAttribute('data-status', 'warn');
+  expect(await head.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await token(page, '--warn'));
+  expect(errors).toEqual([]);
+});
 
 test('a part that grows past the printer turns red at once, with the excess per axis (F-802, AC-14)', async ({ page }) => {
   const { errors } = await open(page);

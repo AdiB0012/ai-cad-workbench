@@ -15,7 +15,30 @@ schema_version = 1
 max_deg = 45.0
 cite = ["prusa-modeling"]
 
+# What counts as a wall for the minimum wall and the smallest feature: a
+# face that leans at most this far from the vertical. Each layer lays a
+# wall's perimeters side by side, so its thickness is the width of the
+# layer across it, measured level. Prusa's guide prints a face up to 45
+# degrees from the vertical like a wall, each layer standing on the one
+# below; a face that leans further is a floor or a roof, made of layers
+# rather than perimeters, and is not measured.
+[walls]
+max_lean_deg = 45.0
+cite = ["prusa-modeling"]
+
+# The thinnest detail that prints, in nozzle diameters: Prusa's guide says
+# a wall thinner than one nozzle perimeter does not print at all. The
+# minimum wall, a count of perimeters, is the material's own (F-502).
+[smallest_feature]
+nozzles = 1.0
+cite = ["prusa-thin-walls"]
+
 [sources.prusa-modeling]
 title = "Modeling with 3D printing in mind, section Overhangs and support material (Prusa Knowledge Base)"
+url = "https://help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135"
+checked = "2026-12-22"
+
+[sources.prusa-thin-walls]
+title = "Modeling with 3D printing in mind, section Thin walls and minimum feature size (Prusa Knowledge Base)"
 url = "https://help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135"
 checked = "2026-12-22"

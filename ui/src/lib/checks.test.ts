@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { checksError, facesNamed, resultDetail, resultLabel, selectionOf, statusName } from './checks';
+import { checksError, facesNamed, notCheckedDetail, resultDetail, resultLabel, selectionOf, statusName } from './checks';
 import type { CheckResult, MadeFor, PartMesh, PartView } from './core';
 import { mockChecks, mockVolume, worstOf } from './core/mock-checks';
 import type { MockBox } from './core/mock-mesh';
@@ -70,9 +70,64 @@ describe('the words for a check result (F-504)', () => {
     expect(resultDetail({ ...pass, angle_deg: 0 })).toBe('Nothing hangs over more than 45° from vertical.');
   });
 
+  it('names a wall thinner than its limit, and the faces on both its sides', () => {
+    const warn: CheckResult = {
+      check: 'min_wall',
+      status: 'warn',
+      value_mm: 0.6,
+      limit_mm: 0.84,
+      faces: ['rib.side[a]'],
+    };
+    expect(resultLabel(warn)).toBe('Wall 0.60 mm');
+    expect(resultDetail(warn)).toBe('rib.side[a] is thinner than 0.84 mm, 0.60 mm at the thinnest, and may print weak.');
+    expect(resultDetail({ ...warn, faces: ['rib.side[a]', 'rib.side[c]'] })).toBe(
+      'rib.side[a], rib.side[c] are thinner than 0.84 mm, 0.60 mm at the thinnest, and may print weak.',
+    );
+    expect(resultDetail({ ...warn, faces: [] })).toBe(
+      'A wall without a name is thinner than 0.84 mm, 0.60 mm at the thinnest, and may print weak.',
+    );
+    const pass: CheckResult = { check: 'min_wall', status: 'pass', value_mm: 4, limit_mm: 0.84, faces: [] };
+    expect(resultLabel(pass)).toBe('Minimum wall');
+    expect(resultDetail(pass)).toBe('The thinnest wall is 4.00 mm; from 0.84 mm a wall prints well.');
+    // No face stands like a wall, or each ray met a corner: the core measures nothing.
+    expect(resultDetail({ check: 'min_wall', status: 'pass', limit_mm: 0.84, faces: [] })).toBe(
+      'No wall is thinner than 0.84 mm.',
+    );
+    expect(resultDetail({ check: 'smallest_feature', status: 'pass', limit_mm: 0.4, faces: [] })).toBe(
+      "No detail is thinner than the nozzle's 0.40 mm.",
+    );
+  });
+
+  it('names a detail too thin for the nozzle, which does not print', () => {
+    const fail: CheckResult = {
+      check: 'smallest_feature',
+      status: 'fail',
+      value_mm: 0.3,
+      limit_mm: 0.4,
+      faces: ['fin.start', 'fin.end'],
+    };
+    expect(resultLabel(fail)).toBe('Detail 0.30 mm');
+    expect(resultDetail(fail)).toBe(
+      "fin.start, fin.end are thinner than the nozzle's 0.40 mm, 0.30 mm at the thinnest, and do not print.",
+    );
+    expect(resultDetail({ ...fail, faces: ['fin.start'] })).toBe(
+      "fin.start is thinner than the nozzle's 0.40 mm, 0.30 mm at the thinnest, and does not print.",
+    );
+    expect(resultDetail({ ...fail, status: 'pass', value_mm: 4, faces: [] })).toBe(
+      'The thinnest detail is 4.00 mm; the nozzle draws down to 0.40 mm.',
+    );
+    expect(statusName('fail')).toBe('Fail');
+  });
+
+  it('says why a check did not run in the core words', () => {
+    expect(notCheckedDetail('the line width of the Voron 2.4 is not known')).toBe(
+      'Not checked: the line width of the Voron 2.4 is not known.',
+    );
+  });
+
   it('gives lengths to 0.01 mm (NF-21)', () => {
     expect(resultDetail({ check: 'min_wall', status: 'warn', value_mm: 0.6, limit_mm: 0.84 })).toBe(
-      '0.60 mm, at least 0.84 mm needed.',
+      'A wall without a name is thinner than 0.84 mm, 0.60 mm at the thinnest, and may print weak.',
     );
   });
 
@@ -129,9 +184,11 @@ describe('the words for a check result (F-504)', () => {
   it("speaks the window's language (NF-19)", () => {
     setLocale('de');
     expect(resultLabel({ check: 'overhang', status: 'fail', angle_deg: 90, limit_deg: 45 })).toBe('Überhang 90°');
-    expect(resultDetail({ check: 'min_wall', status: 'warn', value_mm: 0.6, limit_mm: 0.84 })).toBe(
-      '0,60 mm, mindestens 0,84 mm nötig.',
+    expect(resultLabel({ check: 'min_wall', status: 'warn', value_mm: 0.6, limit_mm: 0.84 })).toBe('Wand 0,60 mm');
+    expect(resultDetail({ check: 'min_wall', status: 'warn', value_mm: 0.6, limit_mm: 0.84, faces: ['rib.side[a]'] })).toBe(
+      'rib.side[a] ist dünner als 0,84 mm, an der dünnsten Stelle 0,60 mm, und wird vielleicht schwach gedruckt.',
     );
+    expect(notCheckedDetail('the line width is not known')).toBe('Nicht geprüft: the line width is not known.');
     expect(statusName('pass')).toBe('Bestanden');
     const fail: CheckResult = {
       check: 'build_volume',
@@ -233,13 +290,36 @@ describe("the mocked core's checks", () => {
     const [bracket, lid, sketch, unaimed] = mockChecks([...MESHES, failed, empty, loose], parts, boxes, usableOf, new Map());
     expect(bracket!.worst).toBe('pass');
     expect(bracket!.made_for).toEqual(P1S);
-    expect(bracket!.results.map((r) => r.check)).toEqual(['overhang', 'build_volume']);
-    expect(bracket!.results[1]).toEqual({ check: 'build_volume', status: 'pass', size_mm: [60, 40, 4], usable_mm: [256, 256, 250] });
+    expect(bracket!.results.map((r) => r.check)).toEqual(['overhang', 'min_wall', 'smallest_feature', 'build_volume']);
+    expect(bracket!.results.slice(0, 3).map((r) => [r.status, r.limit_deg ?? r.limit_mm])).toEqual([
+      ['pass', 45],
+      ['pass', 0.84],
+      ['pass', 0.4],
+    ]);
+    expect(bracket!.results[3]).toEqual({ check: 'build_volume', status: 'pass', size_mm: [60, 40, 4], usable_mm: [256, 256, 250] });
+    expect(bracket!.not_checked).toEqual([]);
     expect(lid!.state).toBe('unchecked');
     expect(lid!.error?.code).toBe('not_built');
     expect(sketch!.error?.code).toBe('check_failed');
     expect(unaimed!.state).toBe('unchecked');
     expect(unaimed!.error?.code).toBe('no_target');
+  });
+
+  it('reports what a test made a part find, and the checks that could not run', () => {
+    const parts: PartView[] = [{ id: 'bracket', made_for: P1S, aliases: {}, features: [] }];
+    const found = new Map([
+      [
+        'bracket',
+        {
+          results: [{ check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: 45, faces: [] } as CheckResult],
+          not_checked: [{ check: 'min_wall' as const, reason: 'the line width is not known' }],
+        },
+      ],
+    ]);
+    const [bracket] = mockChecks(MESHES, parts, new Map(), usableOf, found);
+    expect(bracket!.results).toHaveLength(1);
+    expect(bracket!.not_checked).toEqual([{ check: 'min_wall', reason: 'the line width is not known' }]);
+    expect(bracket!.worst).toBe('pass');
   });
 
   it("works out the fit in the usable volume as the core's Usable::fit does", () => {

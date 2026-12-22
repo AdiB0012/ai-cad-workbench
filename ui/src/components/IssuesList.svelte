@@ -2,11 +2,20 @@
   // The issues panel's checks (F-504, F-802): each part's results against
   // its target, with green, yellow and red badges. A finding that names
   // faces has a Show button, which selects them and frames them in the
-  // viewport. The core checks; the panel only shows its checks slice.
+  // viewport. A check that could not run shows an empty badge and why.
+  // The core checks; the panel only shows its checks slice.
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import { checkName, checksError, resultDetail, resultLabel, selectionOf, statusName } from '../lib/checks';
-  import type { CheckResult } from '../lib/core';
+  import {
+    checkName,
+    checksError,
+    notCheckedDetail,
+    resultDetail,
+    resultLabel,
+    selectionOf,
+    statusName,
+  } from '../lib/checks';
+  import type { CheckResult, PartChecks } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { madeForLine } from '../lib/target';
@@ -18,6 +27,12 @@
   const view = getContext<View>('view');
 
   const showId = (part: string, result: CheckResult) => `checks.show.${part}.${result.check}`;
+  /**
+   * The part's badge: a warning or a failure shows whatever else ran; a
+   * check that could not run keeps a pass from showing green.
+   */
+  const partBadge = (part: PartChecks) =>
+    part.worst === 'warn' || part.worst === 'fail' || part.not_checked.length === 0 ? (part.worst ?? 'none') : 'none';
   const shows = (result: CheckResult) => result.status !== 'pass' && (result.faces?.length ?? 0) > 0;
 
   /** Selects the finding's faces and frames them in the viewport. */
@@ -53,7 +68,7 @@
   {#each core.checks as part (part.part)}
     <section class="part" aria-label={part.part} data-part={part.part} data-state={part.state}>
       <div class="head">
-        <span class={['badge', part.worst ?? 'none']} aria-hidden="true"></span>
+        <span class={['badge', partBadge(part)]} aria-hidden="true"></span>
         <span class="name">{part.part}</span>
         {#if part.made_for}
           <span class="against">{t('checks.against', { target: madeForLine(part.made_for, t) })}</span>
@@ -61,7 +76,7 @@
         {#if part.state === 'checking'}<span class="note" role="status">{t('checks.checking')}</span>{/if}
       </div>
       {#if part.error}<p class="error">{checksError(part.error)}</p>{/if}
-      {#if part.results.length > 0}
+      {#if part.results.length > 0 || part.not_checked.length > 0}
         <ul>
           {#each part.results as result (result.check)}
             <li data-check={result.check} data-status={result.status}>
@@ -70,6 +85,14 @@
               <span class="detail">{resultDetail(result)}</span>
               {#if shows(result)}<ActionButton id={showId(part.part, result)} variant="text" />{/if}
               <span class="status">{statusName(result.status)}</span>
+            </li>
+          {/each}
+          {#each part.not_checked as skipped (skipped.check)}
+            <li data-check={skipped.check} data-status="not_checked">
+              <span class="badge none" aria-hidden="true"></span>
+              <span class="label">{checkName(skipped.check)}</span>
+              <span class="detail">{notCheckedDetail(skipped.reason)}</span>
+              <span class="status">{t('checks.status.notChecked')}</span>
             </li>
           {/each}
         </ul>

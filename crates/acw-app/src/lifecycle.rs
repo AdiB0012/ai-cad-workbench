@@ -77,13 +77,7 @@ pub fn of(
     let target = state
         .target_of(part)
         .filter(|name| acw_tools::target::pinned(state, name).is_ok());
-    // F-504: every check this version runs must have its result. A check
-    // that waits, or cannot measure, has none, and the part stays Modeled.
-    let required: Vec<&str> = acw_checks::Check::ALL
-        .into_iter()
-        .filter(|check| check.runs())
-        .map(acw_checks::Check::name)
-        .collect();
+    let required = required(checks);
     // The checks slice holds only results for the version the part has now:
     // the gate keeps them by version and target, and the slice is read
     // again for every patch. Each was measured against the target it names.
@@ -127,6 +121,22 @@ pub fn of(
     })
 }
 
+/// The checks a part must pass to count as Checked (F-504): every check
+/// this version runs. A check that waits, or failed to measure, has no
+/// result, and the part stays Modeled. A check the target cannot measure,
+/// such as the minimum wall of a printer without print settings, does not
+/// hold the part: else a part made for it could never be Checked.
+fn required(checks: Option<&PartChecksView>) -> Vec<&'static str> {
+    let unmeasurable = |check: &acw_checks::Check| {
+        checks.is_some_and(|view| view.not_checked.iter().any(|n| n.check == *check))
+    };
+    acw_checks::Check::ALL
+        .into_iter()
+        .filter(|check| check.runs() && !unmeasurable(check))
+        .map(acw_checks::Check::name)
+        .collect()
+}
+
 /// A check's status as the lifecycle counts it: a warning and a failure
 /// are both findings (AD-17).
 fn outcome(status: acw_checks::Status) -> Outcome {
@@ -164,6 +174,31 @@ mod tests {
         assert_eq!(prepared("bracket", &files), ["0123abcd", "89abcdef"]);
         assert_eq!(prepared("bracket_left", &files), ["fedcba98"]);
         assert!(prepared("brack", &files).is_empty());
+    }
+
+    #[test]
+    fn a_check_the_target_cannot_measure_is_not_required() {
+        use crate::checks::{ChecksState, PartChecksView};
+        use acw_checks::{Check, NotChecked};
+
+        let all = ["overhang", "min_wall", "smallest_feature", "build_volume"];
+        assert_eq!(required(None), all);
+        let view = PartChecksView {
+            part: "plate".into(),
+            state: ChecksState::Checked,
+            made_for: None,
+            results: Vec::new(),
+            not_checked: vec![NotChecked {
+                check: Check::MinWall,
+                reason: "the printer has no print settings".into(),
+            }],
+            worst: None,
+            error: None,
+        };
+        assert_eq!(
+            required(Some(&view)),
+            ["overhang", "smallest_feature", "build_volume"]
+        );
     }
 
     #[test]

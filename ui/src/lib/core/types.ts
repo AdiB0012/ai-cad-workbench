@@ -222,6 +222,13 @@ export interface CheckResult {
 /** How far a part's checks have come. */
 export type ChecksState = 'checked' | 'checking' | 'unchecked';
 
+/** A check that could not run because the target lacks what it measures against, such as a line width. */
+export interface NotChecked {
+  check: CheckName;
+  /** The core's own words. */
+  reason: string;
+}
+
 /** One part's checks (D-10). */
 export interface PartChecks {
   part: string;
@@ -229,6 +236,8 @@ export interface PartChecks {
   /** What the checks measure against; `null` while the part is made for no printer. */
   made_for: MadeFor | null;
   results: CheckResult[];
+  /** The checks that could not run, each with why. */
+  not_checked: NotChecked[];
   worst: PrintCheckStatus | null;
   /**
    * Why a check has no result: `no_target`, `target_unusable`, `not_built`,
