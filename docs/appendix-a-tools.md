@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.11, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.12, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,15 @@ Dec 22, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.12
+
+Version 0.12 defines `export_slicer_3mf` in full, so a part goes to the slicer on its target's plate (ACW-58, F-509).
+
+| Area | Change |
+| --- | --- |
+| 2.11 Handing a part to the slicer | New: what the file holds, where the part sits, what it records of the target and the settings, and what the user still picks in the slicer. |
+| 3. Catalogue | `export_slicer_3mf` is full: 29 full definitions. |
 
 ### Changes in version 0.11
 
@@ -243,9 +252,20 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Measurements.** `volume_mm3` is the exact volume of the bodies. `triangles` is there for STL and 3MF only: a STEP file holds exact surfaces.
 - **Errors.** A part that does not rebuild is `INVALID_INPUT` and names the feature. A file that cannot be made or written is `CHECK_FAILED`. A failure of the worker itself is `WORKER_CRASHED`.
 
+### 2.11 Handing a part to the slicer
+
+`export_slicer_3mf` writes one part as a 3MF a slicer opens ready to slice, in the project's `exports/` folder (F-509). It names and keeps files as `export` does (2.10), and fails with the same errors.
+
+- **Name.** The file is `<part>-<version>-print.3mf`, so it never takes the name of the plain 3MF of the same version.
+- **Target.** The file is made for the target the part is made for (F-800). A part made for no target is `INVALID_INPUT`: the file would have no plate to go on. So is a target that breaks a rule (2.9); setting it again mends it.
+- **Plate and orientation.** The part goes out as modeled: its +Z is the build direction, and its lowest point sits on the plate. Its bodies keep their places to each other, and the middle of their box sits over the middle of the printer's printable area. The file holds that one plate. `best` is `INVALID_INPUT` until orientations are scored (F-506).
+- **What the file records.** The file names this app as its maker and the part as its title. It records the target's printer, nozzle, plate and material, the filament the material is based on, the part's whole version, and the suggested settings, each as metadata under the app's own namespace.
+- **What the user picks.** Bambu Studio, OrcaSlicer and PrusaSlicer apply a printer, a filament, a plate type and print settings only from project files they wrote themselves. So they open the part where the file puts it, and the user picks the rest in the slicer, if it is not set already. The answer lists it: `made_for` names the printer, nozzle, material and plate, and `settings` the layer height, line width, walls, solid layers and infill.
+- **Settings.** They are the defaults of the target's printer for its nozzle, from the printer profile the target pins (AD-13). A target pinned before profiles carried them has none, so `settings` is left out until `set_target` with `refresh` takes them from the library.
+
 ## 3. Catalogue
 
-"Full" marks the 28 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, checks and export. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 29 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, checks, export and the file for the slicer. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -307,7 +327,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `export@1` | yes | io | safe | Write a part as STEP, STL or 3MF to exports/ (F-702). The file name carries the part's version hash, so an export never overwrites another version (AD-14, F-209). | F-702, F-509 |
-| `export_slicer_3mf@1` |  | io | safe | A 3MF with plates, orientation, material and suggested settings for OrcaSlicer, Bambu Studio or PrusaSlicer. | F-509 |
+| `export_slicer_3mf@1` | yes | io | safe | A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as modeled, on the middle of its target's plate, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer. | F-509, F-800 |
 | `open_in_slicer@1` |  | io | confirm | Open the project's 3MF in the installed slicer. | F-509, section 4.8 |
 
 ### 3.7 Project and agent flow

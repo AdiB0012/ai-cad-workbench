@@ -31,6 +31,7 @@ from typing import Any, BinaryIO
 from acw_geometry import __version__, frame
 from acw_geometry import cache
 from acw_geometry.cache import EXPORT_FORMATS, export_folder, mesh_folder
+from acw_geometry.slicer import print_layout
 
 # JSON-RPC 2.0 error codes.
 PARSE_ERROR = -32700
@@ -196,6 +197,11 @@ def export(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     try:
         # It names where this worker may write (architecture rule 7).
         export_folder(params.get("out_dir"))
+        if "print" in params:
+            # A 3MF for a slicer (F-509): the core's placement and metadata.
+            print_layout(params["print"])
+            if params["format"] != "3mf":
+                raise ValueError("print takes the 3mf format")
     except ValueError as err:
         return error(id_, INVALID_PARAMS, str(err))
     kernel.wait()

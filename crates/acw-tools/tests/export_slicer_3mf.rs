@@ -1,0 +1,343 @@
+//! ACW-58 (F-509): `export_slicer_3mf@1` on the command path. The core
+//! decides where the part goes on its target's plate and what the file
+//! records (AD-04, AD-13); the geometry writes it.
+
+// Tests may unwrap (.claude/rules/rust.md); clippy's test exemption does not
+// reach the helpers below, which are not themselves #[test] functions.
+#![allow(clippy::unwrap_used)]
+
+use std::sync::{Arc, Mutex};
+
+use acw_core::transaction::NoJournal;
+use acw_core::{Author, ChangeSet, Intent, ProjectState, Transactions};
+use acw_print::{Catalog, NozzleChoice, NozzleMaterial, Selection, Target};
+use acw_tools::tools::export::{Exported, VERSION_DIGITS};
+use acw_tools::{
+    CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Phase, Registry,
+    Request, Sinks, ToolError,
+};
+use serde_json::{Value, json};
+
+const AT: &str = "2026-12-22T10:00:00Z";
+
+/// A stand-in for the worker: it notes each export for a slicer, and fails
+/// with the error it was given, if any.
+#[derive(Clone, Default)]
+struct Files {
+    asked: Arc<Mutex<Vec<(Value, Value, String)>>>,
+    fails: Option<ToolError>,
+}
+
+impl Geometry for Files {
+    fn rebuild_part(&mut self, _request: &Value) -> Result<Value, ToolError> {
+        Ok(Value::Null)
+    }
+
+    fn export_for_slicer(
+        &mut self,
+        request: &Value,
+        layout: &Value,
+        version: &str,
+    ) -> Result<Exported, ToolError> {
+        self.asked
+            .lock()
+            .unwrap()
+            .push((request.clone(), layout.clone(), version.to_owned()));
+        if let Some(err) = &self.fails {
+            return Err(err.clone());
+        }
+        Ok(Exported {
+            file: format!("exports/plate-{version}-print.3mf"),
+            version: version.to_owned(),
+            bytes: 10,
+            triangles: Some(12),
+            volume_mm3: Some(1000.0),
+        })
+    }
+}
+
+/// The built-in target for `printer` with `material`, and the printer's own
+/// nozzle and plate.
+fn target(printer: &str, material: &str) -> Target {
+    let catalog = Catalog::builtin().unwrap();
+    let mut selection = catalog.default_selection(printer).unwrap();
+    selection.material = material.to_owned();
+    catalog.resolve(&selection).unwrap()
+}
+
+fn graph(target: Option<&str>) -> Value {
+    let mut graph = json!({
+        "schema_version": 1, "part": "plate", "bodies": ["main"], "aliases": {},
+        "features": [
+            { "type": "sketch", "id": "outline", "intent": "i-1", "on": { "plane": "XY" },
+              "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "20 mm" } }] },
+            { "type": "extrude", "id": "body", "intent": "i-1", "profile": "outline",
+              "distance": "4 mm", "operation": "new" },
+        ]
+    });
+    if let Some(name) = target {
+        graph["target"] = json!(name);
+    }
+    graph
+}
+
+/// A round plate, 4 mm thick, made for `default` unless it names a target
+/// of its own.
+fn project(files: &Files, default: Option<&Target>, own: Option<&Target>) -> CommandPath {
+    let record = Intent {
+        part: Some("plate".into()),
+        feature: None,
+        text: "Why".into(),
+        author: Author::User,
+        at: AT.into(),
+    };
+    let mut change = ChangeSet::default()
+        .set_part("plate", graph(own.map(|t| t.name()).as_deref()))
+        .add_intent("i-1", record);
+    for target in default.iter().chain(own.iter()) {
+        change = change.set_target(&target.name(), serde_json::to_value(target).unwrap());
+    }
+    if let Some(target) = default {
+        change = change.set_default_target(Some(&target.name()));
+    }
+    let mut state = ProjectState::new();
+    state.apply(&change).unwrap();
+    CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(files.clone()),
+        Transactions::new(state, 1),
+    )
+}
+
+fn hand(path: &mut CommandPath, input: &Value) -> Envelope {
+    let based_on = path.transactions().revision();
+    let envelope = path.hand(
+        Request {
+            tool: "export_slicer_3mf",
+            input,
+            confirmation: None,
+            at: AT,
+        },
+        "edit",
+        based_on,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    );
+    path.registry()
+        .conforms("export_slicer_3mf", &envelope)
+        .unwrap();
+    envelope
+}
+
+fn plate() -> Value {
+    json!({ "part": "plate" })
+}
+
+#[test]
+fn the_file_goes_on_the_middle_of_the_target_s_plate_and_names_what_to_pick() {
+    let files = Files::default();
+    let p1s = target("bambu-lab-p1s", "pla");
+    let mut path = project(&files, Some(&p1s), None);
+    let revision = path.transactions().revision();
+    let undo = path.transactions().undo_labels().count();
+    let done = hand(&mut path, &plate());
+    assert!(done.ok && done.change.is_none(), "{done:?}");
+    // Exporting is no edit.
+    assert_eq!(path.transactions().revision(), revision);
+    assert_eq!(path.transactions().undo_labels().count(), undo);
+    assert_eq!(done.affected, ["plate"]);
+    let version = done.measure["version"].as_str().unwrap().to_owned();
+    assert_eq!(version.len(), VERSION_DIGITS);
+    assert_eq!(
+        done.measure["file"],
+        format!("exports/plate-{version}-print.3mf")
+    );
+    assert_eq!(done.measure["target"], p1s.name());
+    assert_eq!(
+        done.measure["made_for"],
+        "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate"
+    );
+    let asked = files.asked.lock().unwrap();
+    let (_, layout, short) = &asked[0];
+    assert_eq!(short, &version);
+    // The P1S prints on 256 x 256 mm from the plate's front-left corner.
+    assert_eq!(layout["plate_center_mm"], json!([128.0, 128.0]));
+    let metadata = &layout["metadata"];
+    // The whole geometry hash, so a print record can find this version.
+    let full = metadata["version"].as_str().unwrap();
+    assert_eq!(full.len(), 64);
+    assert!(full.starts_with(&version));
+    for (key, value) in [
+        ("part", "plate"),
+        ("orientation", "as_modeled"),
+        ("printer", "bambu-lab-p1s"),
+        ("printer_name", "Bambu Lab P1S"),
+        ("nozzle_mm", "0.4"),
+        ("nozzle_material", "stainless_steel"),
+        ("plate", "textured_pei"),
+        ("plate_name", "Bambu Textured PEI Plate"),
+        ("material", "pla"),
+        ("material_name", "PLA"),
+        ("filament", "Bambu PLA Basic"),
+    ] {
+        assert_eq!(metadata[key], value, "{key}");
+    }
+    assert_eq!(metadata["target"], p1s.name());
+    assert_eq!(metadata["made_for"], done.measure["made_for"]);
+    // Every value is text, as the 3MF stores it.
+    assert!(metadata.as_object().unwrap().values().all(Value::is_string));
+}
+
+#[test]
+fn a_part_made_for_its_own_target_goes_out_for_that_one() {
+    let files = Files::default();
+    let pla = target("bambu-lab-p1s", "pla");
+    let petg = target("bambu-lab-p1p", "petg");
+    let mut path = project(&files, Some(&pla), Some(&petg));
+    let done = hand(&mut path, &plate());
+    assert!(done.ok, "{done:?}");
+    assert_eq!(done.measure["target"], petg.name());
+    let metadata = files.asked.lock().unwrap()[0].1["metadata"].clone();
+    assert_eq!(metadata["printer"], "bambu-lab-p1p");
+    assert_eq!(metadata["material"], "petg");
+}
+
+#[test]
+fn a_hardened_nozzle_is_named_in_the_file() {
+    let catalog = Catalog::builtin().unwrap();
+    let selection = Selection {
+        printer: "bambu-lab-p1s".into(),
+        nozzle: NozzleChoice {
+            diameter_mm: 0.4,
+            material: NozzleMaterial::HardenedSteel,
+        },
+        plate: "textured_pei".into(),
+        material: "pa-cf".into(),
+    };
+    let hardened = catalog.resolve(&selection).unwrap();
+    let files = Files::default();
+    let mut path = project(&files, Some(&hardened), None);
+    assert!(hand(&mut path, &plate()).ok);
+    let metadata = files.asked.lock().unwrap()[0].1["metadata"].clone();
+    assert_eq!(metadata["nozzle_material"], "hardened_steel");
+    assert_eq!(metadata["material"], "pa-cf");
+}
+
+#[test]
+fn what_the_app_cannot_place_is_refused_before_the_worker() {
+    let files = Files::default();
+    let p1s = target("bambu-lab-p1s", "pla");
+    let mut path = project(&files, Some(&p1s), None);
+    for (input, field) in [
+        (json!({ "part": "wing" }), "part"),
+        // No orientation is scored yet (F-506), so none is called best.
+        (
+            json!({ "part": "plate", "orientation": "best" }),
+            "orientation",
+        ),
+    ] {
+        let err = hand(&mut path, &input).error.unwrap();
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+        assert_eq!(err.field.as_deref(), Some(field));
+    }
+    assert!(files.asked.lock().unwrap().is_empty());
+    let modeled = json!({ "part": "plate", "orientation": "as_modeled" });
+    assert!(hand(&mut path, &modeled).ok);
+}
+
+#[test]
+fn a_part_made_for_no_printer_has_no_plate_to_go_on() {
+    let files = Files::default();
+    let mut path = project(&files, None, None);
+    let err = hand(&mut path, &plate()).error.unwrap();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(err.part.as_deref(), Some("plate"));
+    assert!(err.message.contains("set_target"), "{}", err.message);
+    assert!(files.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_target_that_breaks_a_rule_is_never_used() {
+    let files = Files::default();
+    let p1s = target("bambu-lab-p1s", "pla");
+    let path = project(&files, Some(&p1s), None);
+    // Someone edited targets.lock by hand: the plate is not the printer's.
+    let mut broken = serde_json::to_value(&p1s).unwrap();
+    broken["plate"] = json!("glass");
+    let mut state = path.transactions().state().clone();
+    state
+        .apply(&ChangeSet::default().set_target(&p1s.name(), broken))
+        .unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(files.clone()),
+        Transactions::new(state, 1),
+    );
+    let err = hand(&mut path, &plate()).error.unwrap();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert!(err.message.contains(&p1s.name()), "{}", err.message);
+    assert!(err.message.contains("set_target"), "{}", err.message);
+    assert!(files.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_turn_exports_what_it_built() {
+    let files = Files::default();
+    let p1s = target("bambu-lab-p1s", "pla");
+    let mut path = project(&files, Some(&p1s), None);
+    let agent = Context::agent(Phase::Act);
+    let mut log = MemoryLog::default();
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    let mut call = |path: &mut CommandPath, tool: &str, input: &Value| {
+        let request = Request {
+            tool,
+            input,
+            confirmation: None,
+            at: AT,
+        };
+        path.call(&agent, request, &mut log)
+    };
+    let set = json!({ "part": "plate", "id": "body", "set": { "distance_mm": 7.0 }, "intent": "Stiffer" });
+    let edited = call(&mut path, "set_feature", &set);
+    assert!(edited.ok, "{edited:?}");
+    let staged = call(&mut path, "export_slicer_3mf", &plate());
+    assert!(staged.ok, "{staged:?}");
+    let saved = hand(&mut path, &plate());
+    assert_ne!(staged.measure["version"], saved.measure["version"]);
+    let asked = files.asked.lock().unwrap();
+    let thickness: Vec<_> = asked
+        .iter()
+        .map(|(request, ..)| request["features"][1]["distance_mm"].clone())
+        .collect();
+    assert_eq!(thickness, [json!(7.0), json!(4.0)]);
+}
+
+/// `hand` checks each error against the tool's own list (Appendix A).
+#[test]
+fn failures_keep_to_the_tool_s_error_codes() {
+    use ErrorCode::*;
+    let feature = |code| ToolError::new(code, "why").at_feature("body");
+    let p1s = target("bambu-lab-p1s", "pla");
+    for (fails, code, at) in [
+        (feature(KernelFailed), InvalidInput, Some("body")),
+        (feature(RefNotFound), InvalidInput, Some("body")),
+        // The part rebuilt; its file did not come out (AC-04).
+        (ToolError::new(KernelFailed, "why"), CheckFailed, None),
+        (ToolError::new(LimitExceeded, "why"), LimitExceeded, None),
+        (ToolError::new(WorkerCrashed, "why"), WorkerCrashed, None),
+    ] {
+        let files = Files {
+            fails: Some(fails),
+            ..Files::default()
+        };
+        let mut path = project(&files, Some(&p1s), None);
+        let err = hand(&mut path, &plate()).error.unwrap();
+        assert_eq!((err.code, err.feature.as_deref()), (code, at));
+        assert_eq!(err.part.as_deref(), Some("plate"));
+        assert!(err.message.ends_with("why"), "{}", err.message);
+    }
+}
