@@ -134,6 +134,42 @@ fn plates_are_the_four_listed_and_supertack() {
 }
 
 #[test]
+fn print_defaults_are_bambu_studio_presets() {
+    // Bambu Studio's machine preset for each P1 nozzle names its default
+    // process preset, which inherits these values from
+    // fdm_process_common.json and one nozzle's file (ACW-51). The P1P's
+    // presets are its own and the P1S takes the X1C's; their values agree.
+    for id in ["bambu-lab-p1p", "bambu-lab-p1s"] {
+        let p = profile(id);
+        let defaults: Vec<_> = p
+            .print_defaults
+            .iter()
+            .map(|d| {
+                (
+                    d.nozzle_mm,
+                    d.layer_height_mm,
+                    d.line_width_mm,
+                    d.wall_loops,
+                    d.top_shell_layers,
+                    d.bottom_shell_layers,
+                    d.sparse_infill_pct,
+                )
+            })
+            .collect();
+        assert_eq!(
+            defaults,
+            [
+                (0.4, 0.2, 0.42, 2, 5, 3, 15.0),
+                (0.2, 0.1, 0.22, 4, 7, 5, 15.0),
+                (0.6, 0.3, 0.62, 2, 3, 3, 15.0),
+                (0.8, 0.4, 0.82, 2, 3, 3, 15.0),
+            ],
+            "{id}"
+        );
+    }
+}
+
+#[test]
 fn every_source_is_bambu_labs_own() {
     // Owner decision on ACW-60: vendor data, each value with its source.
     // Bambu Studio's repository is Bambu Lab's too; its address holds a
@@ -142,9 +178,12 @@ fn every_source_is_bambu_labs_own() {
         for (key, source) in &p.sources {
             let address = source.url.trim_start_matches("https://");
             let host = address.split('/').next().unwrap();
-            let commit = address
-                .strip_prefix("github.com/bambulab/BambuStudio/tree/")
-                .and_then(|rest| rest.split('/').next());
+            // A folder (`tree`) or a file (`blob`) at a commit.
+            let commit = ["tree", "blob"].into_iter().find_map(|kind| {
+                address
+                    .strip_prefix(&format!("github.com/bambulab/BambuStudio/{kind}/"))
+                    .and_then(|rest| rest.split('/').next())
+            });
             assert!(
                 host == "bambulab.com"
                     || host.ends_with(".bambulab.com")
