@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.20: full definitions of the 33 most-used R1 tools, and of record_print and apply_calibration, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.21: full definitions of the 33 most-used R1 tools, and of record_print and apply_calibration, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -752,7 +752,7 @@
         "worker",
         "rules"
       ],
-      "summary": "Volume, mass for the part's material and infill, centre of mass and inertia (F-600). Density comes from the material in targets.lock.",
+      "summary": "Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600). Density comes from the material in targets.lock.",
       "requirements": [
         "F-600",
         "F-502"
@@ -781,15 +781,20 @@
           "volume_mm3",
           "mass_g",
           "centre_of_mass_mm",
-          "material_source"
+          "material_source",
+          "wall_count",
+          "line_width_mm",
+          "infill_pct"
         ],
         "additionalProperties": false,
         "properties": {
           "volume_mm3": {
-            "type": "number"
+            "type": "number",
+            "description": "The volume of the part's bodies, solid. Standard parts are not in it."
           },
           "mass_g": {
-            "type": "number"
+            "type": "number",
+            "description": "The estimated mass of the printed part."
           },
           "centre_of_mass_mm": {
             "type": "array",
@@ -805,10 +810,27 @@
               "type": "number"
             },
             "minItems": 6,
-            "maxItems": 6
+            "maxItems": 6,
+            "description": "Ixx, Iyy, Izz, Ixy, Ixz, Iyz about the centre of mass."
           },
           "material_source": {
-            "type": "string"
+            "type": "string",
+            "description": "Where the density came from, such as default:petg, or edited:petg for a density the user entered."
+          },
+          "wall_count": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The perimeters of each wall the estimate assumed."
+          },
+          "line_width_mm": {
+            "type": "number",
+            "description": "The width of each perimeter the estimate assumed."
+          },
+          "infill_pct": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "The infill the estimate assumed."
           }
         }
       },
@@ -837,7 +859,10 @@
             0.0,
             0.0
           ],
-          "material_source": "default:PETG"
+          "material_source": "default:petg",
+          "wall_count": 2,
+          "line_width_mm": 0.42,
+          "infill_pct": 15.0
         }
       }
     },

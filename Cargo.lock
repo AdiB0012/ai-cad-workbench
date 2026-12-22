@@ -33,6 +33,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tempfile",
  "tokio",
+ "toml",
 ]
 
 [[package]]
@@ -139,6 +140,7 @@ dependencies = [
  "acw-checks",
  "acw-core",
  "acw-print",
+ "acw-rules",
  "jsonschema",
  "schemars 1.2.3",
  "serde",

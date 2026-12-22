@@ -1,5 +1,5 @@
 //! `apply_calibration@1`: move the project to the user's newer fit tables
-//! and list what that changes (F-501, AD-13; Appendix A, 2.17).
+//! and list what that changes (F-501, AD-13; Appendix A, 2.18).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

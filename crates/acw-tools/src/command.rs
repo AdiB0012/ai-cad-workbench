@@ -666,6 +666,14 @@ impl CommandPath {
             &routed,
             self.transactions.view(),
         );
+        // NF-12: a result that quotes outside text, such as an imported
+        // printer's name, holds the rest of the turn to the gate's rule for
+        // outside text, as if the turn had started with it.
+        if envelope.quotes_outside_text
+            && let Some(turn) = self.turn.as_mut()
+        {
+            turn.read_outside_text = true;
+        }
         if let Some(err) = &envelope.error {
             if Self::elsewhere(err, request.input) {
                 self.offer_fixes(ctx, request, None, &mut envelope);
@@ -1181,10 +1189,10 @@ pub(crate) fn runs(call: &Call) -> bool {
 }
 
 /// The executor of every call on the command path: the tools that read the
-/// kernel's shapes, `measure`, `find_faces`, the exports and
-/// `check_printability`, run on the gate's
-/// worker (Appendix A: executor `worker`), for the user's window and for a
-/// turn alike; every other tool goes to the core's executor. `record_print`
+/// kernel's shapes, `measure`, `find_faces`, the exports,
+/// `check_printability` and `mass_properties`, run on the gate's worker
+/// (Appendix A: executor `worker`), for the user's window and for a turn
+/// alike; every other tool goes to the core's executor. `record_print`
 /// asks the gate first whether its part rebuilds with a body.
 struct Routed<'a> {
     core: &'a dyn Executor,
@@ -1201,6 +1209,7 @@ impl Executor for Routed<'_> {
             Call::CheckPrintability(input) => {
                 self.gate.borrow_mut().check_printability(model, input)
             }
+            Call::MassProperties(input) => self.gate.borrow_mut().mass_properties(model, input),
             // A print is recorded only of a part that rebuilds with a body
             // (F-903); the record itself is the core's.
             Call::RecordPrint(input) => {

@@ -4966,9 +4966,12 @@
             0.0,
             0.0
           ],
+          "infill_pct": 15.0,
+          "line_width_mm": 0.42,
           "mass_g": 52.4,
-          "material_source": "default:PETG",
-          "volume_mm3": 61850.0
+          "material_source": "default:petg",
+          "volume_mm3": 61850.0,
+          "wall_count": 2
         }
       },
       "executor": [
@@ -5018,24 +5021,45 @@
             "minItems": 6,
             "type": "array"
           },
+          "infill_pct": {
+            "description": "The infill the estimate assumed.",
+            "format": "double",
+            "type": "number"
+          },
+          "line_width_mm": {
+            "description": "The width of each perimeter the estimate assumed.",
+            "format": "double",
+            "type": "number"
+          },
           "mass_g": {
+            "description": "The estimated mass of the printed part.",
             "format": "double",
             "type": "number"
           },
           "material_source": {
-            "description": "Where the density came from, such as default:PETG.",
+            "description": "Where the density came from, such as default:petg, or edited:petg\nfor a density the user entered.",
             "type": "string"
           },
           "volume_mm3": {
+            "description": "The volume of the part's bodies, solid. Standard parts are not in it.",
             "format": "double",
             "type": "number"
+          },
+          "wall_count": {
+            "description": "The perimeters of each wall the estimate assumed.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "volume_mm3",
           "mass_g",
           "centre_of_mass_mm",
-          "material_source"
+          "material_source",
+          "wall_count",
+          "line_width_mm",
+          "infill_pct"
         ],
         "type": "object"
       },
@@ -5045,7 +5069,7 @@
         "F-502"
       ],
       "risk": "safe",
-      "summary": "Volume, mass for the part's material and infill, centre of mass and inertia (F-600). Density comes from the material in targets.lock.",
+      "summary": "Volume, and an estimate of mass, centre of mass and inertia for the part's material, walls and infill (F-600). Density comes from the material in targets.lock.",
       "version": 1
     },
     {

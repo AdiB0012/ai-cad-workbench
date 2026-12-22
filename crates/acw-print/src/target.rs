@@ -113,10 +113,11 @@ impl Target {
         if let Some(printer) = value.get_mut("printer") {
             profile::migrate(printer);
         }
-        let target = Self::deserialize(value).map_err(|e| Error::Target {
+        let mut target = Self::deserialize(value).map_err(|e| Error::Target {
             target: name.to_string(),
             message: format!("does not read: {e}"),
         })?;
+        target.printer.clean_imported_labels();
         target.validate(name)?;
         Ok(target)
     }

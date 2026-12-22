@@ -1,5 +1,5 @@
 //! `apply_calibration@1`: the project moves to the user's newer fit tables
-//! (F-501, AD-13; Appendix A, 2.17).
+//! (F-501, AD-13; Appendix A, 2.18).
 //!
 //! A target pins its fit table, so a calibration saved in the library
 //! changes no project by itself. This tool is the explicit step: each

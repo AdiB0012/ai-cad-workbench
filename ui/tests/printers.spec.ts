@@ -95,7 +95,7 @@ test('an imported printer becomes the default and is removed only after a questi
   await expect(mine).toContainText('For new projects');
   await expect(row(page, 'Bambu Lab P1S')).not.toContainText('For new projects');
   // The fit tables follow the default printer until one is picked.
-  await expect(settings(page).getByLabel('Printer', { exact: true })).toHaveValue('user-beta-mini-0-25-nozzle');
+  await expect(settings(page).getByLabel('Printer', { exact: true })).toHaveValue('user-prusaslicer');
 
   await mine.getByRole('button', { name: 'Remove…' }).click();
   await expect(mine).toContainText('Its calibrated fit tables go too.');

@@ -3,7 +3,8 @@
 // compares the two models; this only words and formats what it sent.
 // Lengths show to 0.01 mm (NF-21); units come from the message files
 // (NF-19).
-import type { FieldChange, InputValue, Measured, PreviewView, TargetChange, Valued } from './core';
+import type { FieldChange, InputValue, Measured, PreviewView, TargetChange, Valued, Weight } from './core';
+import { grams } from './mass';
 import type { MessageKey } from './i18n/index.svelte';
 import { madeForLine } from './target';
 
@@ -67,6 +68,20 @@ function volume(m: Measured, t: Translate): string {
   return t('preview.cm3', { value: (m.volume_mm3 / 1000).toFixed(2) });
 }
 
+/**
+ * The estimated mass before and after (F-600), when it is known after the
+ * change and differs to 0.1 g. A change of material names the material
+ * with each value; otherwise the label names it.
+ */
+function massRow(part: string, was: Weight | null, now: Weight | null, t: Translate): PreviewRow | null {
+  if (!now) return null;
+  const same = !was || was.material === now.material;
+  const show = (w: Weight) => (same ? t('preview.g', { value: grams(w) }) : t('preview.gOf', { value: grams(w), material: w.material }));
+  if (was && show(was) === show(now)) return null;
+  const label = same ? t('preview.mass', { part, material: now.material }) : t('preview.massOnly', { part });
+  return { label, before: was ? show(was) : null, after: show(now), note: null };
+}
+
 /** A field's row: before and after, or a word when the value is a list. */
 function fieldRow(label: string, change: FieldChange, t: Translate): PreviewRow {
   const { field, before, after } = change;
@@ -100,8 +115,8 @@ function targetRow({ part, before, after }: TargetChange, t: Translate): Preview
 /**
  * The rows of the preview: the named parameters first, then what the
  * project and its parts are made for, then each part with
- * its size along each axis and its volume where they change, its own
- * fields and its features. A new part shows its whole size.
+ * its size along each axis, its volume and its estimated mass where they
+ * change, its own fields and its features. A new part shows its whole size.
  */
 export function previewRows(preview: PreviewView, t: Translate): PreviewRow[] {
   const rows: PreviewRow[] = [];
@@ -145,6 +160,8 @@ export function previewRows(preview: PreviewView, t: Translate): PreviewRow[] {
         note: null,
       });
     }
+    const mass = massRow(part.part, was?.weight ?? null, now?.weight ?? null, t);
+    if (mass) rows.push(mass);
     for (const field of part.fields) {
       rows.push(fieldRow(part.part, field, t));
     }

@@ -279,16 +279,22 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
     let mut warnings: Vec<Value> = Vec::new();
     // What the parts are made for (F-800): the project's default, and the
     // target of each part that has its own.
-    let mut line = |name: &str| match target::pinned(model, name) {
-        Ok(target) => Some(target.made_for()),
-        Err(err) => {
-            let warning = json!({
-                "code": "TARGET_UNREADABLE", "target": name, "message": err.to_string()
-            });
-            if !warnings.contains(&warning) {
-                warnings.push(warning);
+    // NF-12: an imported printer's name came from a slicer's file, so a
+    // summary that quotes it, in a line or a warning, quotes outside text.
+    let mut quotes_outside_text = false;
+    let mut line = |name: &str| {
+        quotes_outside_text |= target::imported_printer(model, name);
+        match target::pinned(model, name) {
+            Ok(target) => Some(target.made_for()),
+            Err(err) => {
+                let warning = json!({
+                    "code": "TARGET_UNREADABLE", "target": name, "message": err.to_string()
+                });
+                if !warnings.contains(&warning) {
+                    warnings.push(warning);
+                }
+                None
             }
-            None
         }
     };
     let made_for = model.default_target().and_then(&mut line);
@@ -345,7 +351,10 @@ fn summary(input: &GetModelSummaryInput, model: &ProjectState) -> Result<Outcome
     if let Some(made_for) = made_for {
         measure["made_for"] = json!(made_for);
     }
-    Ok(Outcome::measured(&measure))
+    Ok(Outcome {
+        quotes_outside_text,
+        ..Outcome::measured(&measure)
+    })
 }
 
 /// The plan card's id: from the plan itself, so the same plan always gets
@@ -407,6 +416,25 @@ pub fn from_core(err: acw_core::Error) -> ToolError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tool the core cannot run, such as one of the worker's, is refused
+    /// by name (architecture, "Executors"). Every tool of the registry has
+    /// an executor on the command path; the core's refusal is what a new
+    /// tool gets until its ticket adds one.
+    #[test]
+    fn a_tool_without_an_executor_is_refused_by_name() {
+        let input = serde_json::from_value(json!({ "part": "plate" })).unwrap();
+        let call = Call::MassProperties(input);
+        let err = CoreExecutor
+            .run(&call, &Context::user(), &ProjectState::new())
+            .err()
+            .unwrap();
+        assert_eq!(err.code, ErrorCode::Denied);
+        assert_eq!(
+            err.message,
+            "mass_properties@1 has no executor in this build"
+        );
+    }
 
     #[test]
     fn a_feature_error_names_its_place() {
