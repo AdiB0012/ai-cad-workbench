@@ -37,7 +37,7 @@ pub struct MassMeasure {
     /// for a density the user entered.
     pub material_source: String,
     /// The perimeters of each wall the estimate assumed.
-    pub wall_loops: u32,
+    pub wall_count: u32,
     /// The width of each perimeter the estimate assumed.
     pub line_width_mm: f64,
     /// The infill the estimate assumed.
@@ -52,7 +52,7 @@ impl From<crate::mass::Weight> for MassMeasure {
             centre_of_mass_mm: w.centre_of_mass_mm,
             inertia_g_mm2: Some(w.inertia_g_mm2),
             material_source: w.material_source,
-            wall_loops: w.wall_loops,
+            wall_count: w.wall_count,
             line_width_mm: w.line_width_mm,
             infill_pct: w.infill_pct,
         }
@@ -103,7 +103,7 @@ impl Tool for MassProperties {
                     0.0
                 ],
                 "material_source": "default:petg",
-                "wall_loops": 2,
+                "wall_count": 2,
                 "line_width_mm": 0.42,
                 "infill_pct": 15.0
             }),

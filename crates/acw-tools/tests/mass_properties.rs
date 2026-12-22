@@ -138,7 +138,7 @@ fn a_part_weighs_with_its_targets_material_walls_and_infill() {
     // The screw is a reference: the volume is the box's alone.
     assert_eq!(m["volume_mm3"], 4800.0);
     // Two walls of 0.42 mm under every face, 15 % infill inside.
-    assert_eq!(m["wall_loops"], 2);
+    assert_eq!(m["wall_count"], 2);
     assert_eq!(m["line_width_mm"], 0.42);
     assert_eq!(m["infill_pct"], 15.0);
     assert_eq!(m["material_source"], "default:petg");

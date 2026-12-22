@@ -782,7 +782,7 @@
           "mass_g",
           "centre_of_mass_mm",
           "material_source",
-          "wall_loops",
+          "wall_count",
           "line_width_mm",
           "infill_pct"
         ],
@@ -817,7 +817,7 @@
             "type": "string",
             "description": "Where the density came from, such as default:petg, or edited:petg for a density the user entered."
           },
-          "wall_loops": {
+          "wall_count": {
             "type": "integer",
             "minimum": 1,
             "description": "The perimeters of each wall the estimate assumed."
@@ -860,7 +860,7 @@
             0.0
           ],
           "material_source": "default:petg",
-          "wall_loops": 2,
+          "wall_count": 2,
           "line_width_mm": 0.42,
           "infill_pct": 15.0
         }

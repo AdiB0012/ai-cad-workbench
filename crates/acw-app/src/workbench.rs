@@ -3899,7 +3899,7 @@ mod tests {
             let weight = measured.as_ref().unwrap().weight.as_ref().expect("weighed");
             assert!((weight.mass_g - rho * volume).abs() < 1e-9, "{weight:?}");
             assert_eq!(weight.material, "PLA");
-            assert_eq!((weight.wall_loops, weight.infill_pct), (2, 15.0));
+            assert_eq!((weight.wall_count, weight.infill_pct), (2, 15.0));
         }
         // The tree shows the saved model's mass beside the part.
         let tree = slices.parts[0]

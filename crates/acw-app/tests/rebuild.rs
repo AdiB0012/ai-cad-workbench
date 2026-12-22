@@ -258,7 +258,7 @@ fn a_part_is_weighed_on_the_worker_s_rebuild() {
     // assumed.
     let printed = weigh(&mut path, json!({ "part": "grooved" }));
     assert!(number(&printed, "mass_g") < mass);
-    assert_eq!(printed.measure["wall_loops"], 2);
+    assert_eq!(printed.measure["wall_count"], 2);
     assert_eq!(printed.measure["infill_pct"], 15.0);
     assert_eq!(printed.measure["material_source"], "default:petg");
 

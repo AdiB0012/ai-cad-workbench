@@ -21,7 +21,7 @@ export function massLine(weight: Weight, t: Translate): string {
   return t('mass.line', {
     mass: grams(weight),
     material: weight.material,
-    walls: weight.wall_loops,
+    walls: weight.wall_count,
     infill: plain(weight.infill_pct),
   });
 }

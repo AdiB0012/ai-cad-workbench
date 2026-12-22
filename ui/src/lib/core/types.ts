@@ -325,7 +325,7 @@ export interface Weight {
   material: string;
   /** `default:<id>` for a published density, `edited:<id>` for one the user entered. */
   material_source: string;
-  wall_loops: number;
+  wall_count: number;
   line_width_mm: number;
   infill_pct: number;
 }

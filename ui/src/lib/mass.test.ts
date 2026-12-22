@@ -13,7 +13,7 @@ const WEIGHT: Weight = {
   inertia_g_mm2: [1, 2, 3, 0, 0, 0],
   material: 'PETG',
   material_source: 'default:petg',
-  wall_loops: 2,
+  wall_count: 2,
   line_width_mm: 0.42,
   infill_pct: 15,
 };

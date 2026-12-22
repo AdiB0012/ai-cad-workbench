@@ -47,7 +47,7 @@ pub struct Weight {
     /// published value, `edited:<material id>` for one the user entered.
     pub material_source: String,
     /// The perimeters of each wall the estimate assumed.
-    pub wall_loops: u32,
+    pub wall_count: u32,
     /// The width of each perimeter, in mm.
     pub line_width_mm: f64,
     /// How much of the inside the infill fills, from 0 to 100.
@@ -188,7 +188,7 @@ pub fn weigh_bodies(
         inertia_g_mm2,
         material: target.material.name.clone(),
         material_source: material_source(target),
-        wall_loops: settings.wall_loops,
+        wall_count: settings.wall_loops,
         line_width_mm: settings.line_width_mm,
         infill_pct,
     })
@@ -230,7 +230,7 @@ mod tests {
         let result = json!({ "bodies": { "main": body(40.0, 20.0, 6.0) } });
         let weight = weigh(&result, &target, None).unwrap();
         // Bambu Studio's 0.4 mm defaults: two walls of 0.42 mm, 15 %.
-        assert_eq!(weight.wall_loops, 2);
+        assert_eq!(weight.wall_count, 2);
         assert_eq!(weight.line_width_mm, 0.42);
         assert_eq!(weight.infill_pct, 15.0);
         assert_eq!(weight.material, "PETG");
@@ -282,7 +282,7 @@ mod tests {
         target.printer.print_defaults.clear();
         let result = json!({ "bodies": { "main": body(10.0, 10.0, 10.0) } });
         let weight = weigh(&result, &target, None).unwrap();
-        assert_eq!((weight.wall_loops, weight.line_width_mm), (2, 0.42));
+        assert_eq!((weight.wall_count, weight.line_width_mm), (2, 0.42));
         // A printer that names no built-in one with settings: the walls
         // are not known, and the answer says so.
         target.printer.id = "user-elsewhere".into();

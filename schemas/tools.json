@@ -3951,7 +3951,7 @@
           "mass_g": 52.4,
           "material_source": "default:petg",
           "volume_mm3": 61850.0,
-          "wall_loops": 2
+          "wall_count": 2
         }
       },
       "executor": [
@@ -4025,7 +4025,7 @@
             "format": "double",
             "type": "number"
           },
-          "wall_loops": {
+          "wall_count": {
             "description": "The perimeters of each wall the estimate assumed.",
             "format": "uint32",
             "minimum": 0,
@@ -4037,7 +4037,7 @@
           "mass_g",
           "centre_of_mass_mm",
           "material_source",
-          "wall_loops",
+          "wall_count",
           "line_width_mm",
           "infill_pct"
         ],

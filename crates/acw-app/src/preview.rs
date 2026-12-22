@@ -776,7 +776,7 @@ mod tests {
                 inertia_g_mm2: [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
                 material: material.into(),
                 material_source: format!("default:{}", material.to_lowercase()),
-                wall_loops: 2,
+                wall_count: 2,
                 line_width_mm: 0.42,
                 infill_pct: 15.0,
             }),

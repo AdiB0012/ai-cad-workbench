@@ -17,7 +17,7 @@ function weight(mass_g: number, material = 'PETG'): Weight {
     inertia_g_mm2: [1, 2, 3, 0, 0, 0],
     material,
     material_source: `default:${material.toLowerCase()}`,
-    wall_loops: 2,
+    wall_count: 2,
     line_width_mm: 0.42,
     infill_pct: 15,
   };

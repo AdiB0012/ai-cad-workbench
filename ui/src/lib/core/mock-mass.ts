@@ -30,7 +30,7 @@ export function mockWeight(part: PartView, volume: number, box: MockBox | undefi
     inertia_g_mm2: [(mass * (b * b + c * c)) / 12, (mass * (a * a + c * c)) / 12, (mass * (a * a + b * b)) / 12, 0, 0, 0],
     material: material.name,
     material_source: `default:${material.id}`,
-    wall_loops: WALL_LOOPS,
+    wall_count: WALL_LOOPS,
     line_width_mm: LINE_WIDTH_MM,
     infill_pct: INFILL_PCT,
   };
