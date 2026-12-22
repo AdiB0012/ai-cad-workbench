@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createMockCore, defaultModels, emptyChat } from './core/mock';
 import { mockFits } from './core/mock-fits';
+import { MockPrinters } from './core/mock-printers';
 import type { CommandName, Core, Patch, Slices, Snapshot } from './core/types';
 import { CoreState } from './core-state.svelte';
+
+const PRINTERS = new MockPrinters();
 
 const EMPTY: Slices = {
   project: null,
@@ -18,10 +21,12 @@ const EMPTY: Slices = {
   models: defaultModels(),
   preview: null,
   fixes: null,
-  fits: mockFits(new Map()),
+  printers: PRINTERS.view(),
+  fits: mockFits(PRINTERS.view().printers, new Map()),
   costs: { month: null, providers: [], project: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 }, error: null },
   materials: { materials: [], editable: false, error: null },
   targets: { printers: [], materials: [] },
+  checks: [],
 };
 
 function project(name: string, revision = 0): Slices['project'] {

@@ -21,7 +21,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use acw_core::{ChangeSet, Intent, JournalEntry, ProjectState, Transactions};
+use acw_core::{ChangeSet, Intent, JournalEntry, PrintRecord, ProjectState, Transactions};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, io};
@@ -53,6 +53,54 @@ struct IntentLine {
     id: String,
     #[serde(flatten)]
     intent: Intent,
+}
+
+/// One line of `prints.jsonl` as it is written (F-903, D-15). It is read
+/// by [`read_print`], since serde's `flatten` would let an unknown field
+/// through and the next save would drop it.
+#[derive(Serialize)]
+struct PrintLine<'a> {
+    schema_version: u32,
+    id: u64,
+    #[serde(flatten)]
+    record: &'a PrintRecord,
+}
+
+/// Line `number` of `prints.jsonl` at `path`: the record's id and the
+/// record. The schema version comes first, so a line a newer app wrote is
+/// named as such (NF-22). An unknown field is refused, not dropped.
+fn read_print(path: &Path, number: usize, line: &str) -> Result<(u64, PrintRecord), Error> {
+    let bad = |message: String| Error::Json {
+        path: path.to_path_buf(),
+        message: format!("line {number}: {message}"),
+    };
+    let mut fields: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(line).map_err(|e| bad(e.to_string()))?;
+    let version = fields
+        .remove("schema_version")
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| bad("schema_version is missing or not a whole number".into()))?;
+    if version != u64::from(SCHEMA_VERSION) {
+        return Err(bad(format!(
+            "schema version {version} is not {SCHEMA_VERSION}, the version this app reads"
+        )));
+    }
+    let id = fields
+        .remove("id")
+        .and_then(|v| v.as_u64())
+        .filter(|id| acw_core::prints::is_id(*id))
+        .ok_or_else(|| {
+            bad(format!(
+                "id is missing or not a whole number from 1 to {}",
+                acw_core::prints::MAX_ID
+            ))
+        })?;
+    let record: PrintRecord = serde_json::from_value(serde_json::Value::Object(fields))
+        .map_err(|e| bad(format!("print record {id}: {e}")))?;
+    if let Some(reason) = record.problem() {
+        return Err(bad(format!("print record {id}: {reason}")));
+    }
+    Ok((id, record))
 }
 
 /// `.acw/session.json`: the revision the project files hold, and the one
@@ -157,8 +205,8 @@ impl acw_core::Journal for FileJournal {
     }
 }
 
-/// Read the project's state from its files: parameters, parts, targets and
-/// intent records.
+/// Read the project's state from its files: parameters, parts, targets,
+/// intent records and print records.
 pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
     let mut change = ChangeSet::default();
     for (name, expression) in &project.params.parameters {
@@ -183,6 +231,22 @@ pub fn load_state(project: &Project) -> Result<ProjectState, Error> {
                 message: format!("line {}: {e}", i + 1),
             })?;
             change = change.add_intent(&line.id, line.intent);
+        }
+    }
+    let prints = project.root().join(layout::PRINTS);
+    if prints.is_file() {
+        for (i, line) in read_text(&prints)?.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let (id, record) = read_print(&prints, i + 1, line)?;
+            if change.prints.contains_key(&id) {
+                return Err(Error::Json {
+                    path: prints.clone(),
+                    message: format!("line {}: a second print record {id}", i + 1),
+                });
+            }
+            change = change.add_print(id, record);
         }
     }
     let mut state = ProjectState::new();
@@ -237,7 +301,23 @@ pub fn save_state(project: &mut Project, state: &ProjectState) -> Result<(), Err
         text.push_str(&json);
         text.push('\n');
     }
-    write_atomic(&project.root().join(layout::INTENT), &text)
+    write_atomic(&project.root().join(layout::INTENT), &text)?;
+    let path = project.root().join(layout::PRINTS);
+    let mut text = String::new();
+    for (id, record) in state.prints() {
+        let line = PrintLine {
+            schema_version: SCHEMA_VERSION,
+            id,
+            record,
+        };
+        let json = serde_json::to_string(&line).map_err(|e| Error::Json {
+            path: path.clone(),
+            message: e.to_string(),
+        })?;
+        text.push_str(&json);
+        text.push('\n');
+    }
+    write_atomic(&path, &text)
 }
 
 /// When autosave is due: every [`AUTOSAVE_EVERY`] while there are unsaved
