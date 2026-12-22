@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use acw_checks::{Check, CheckResult, Status};
+use acw_checks::{Check, CheckResult, NotChecked, Status};
 use acw_tools::{CommandPath, ErrorCode, ToolError};
 use serde::Serialize;
 
@@ -40,6 +40,9 @@ pub struct PartChecksView {
     pub made_for: Option<MadeFor>,
     /// One result for each check that ran, in the order of the check list.
     pub results: Vec<CheckResult>,
+    /// The checks that could not run because the target lacks what they
+    /// measure against, such as a line width, each with the reason.
+    pub not_checked: Vec<NotChecked>,
     /// The worst of the results' statuses.
     pub worst: Option<Status>,
     /// Why a check has no result. `code` is one of `no_target`,
@@ -89,6 +92,7 @@ pub fn view(
                     },
                     worst: acw_checks::worst(&checked.checks.results),
                     results: checked.checks.results,
+                    not_checked: checked.checks.not_checked,
                     error: checked.failed.as_ref().map(check_failure),
                     part,
                     made_for,
@@ -98,6 +102,7 @@ pub fn view(
                     state: ChecksState::Unchecked,
                     made_for,
                     results: Vec::new(),
+                    not_checked: Vec::new(),
                     worst: None,
                     error: Some(error),
                 },

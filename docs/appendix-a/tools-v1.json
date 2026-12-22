@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.17: full definitions of the 33 most-used R1 tools. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.18: full definitions of the 33 most-used R1 tools. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -4459,6 +4459,31 @@
                 }
               }
             }
+          },
+          "not_checked": {
+            "type": "array",
+            "description": "The checks asked for that could not run, because the target lacks what they measure against, each with the reason.",
+            "items": {
+              "type": "object",
+              "required": [
+                "check",
+                "reason"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "check": {
+                  "enum": [
+                    "overhang",
+                    "min_wall",
+                    "smallest_feature",
+                    "build_volume"
+                  ]
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       },
@@ -4470,11 +4495,7 @@
       ],
       "example": {
         "input": {
-          "part": "chassis",
-          "checks": [
-            "overhang",
-            "build_volume"
-          ]
+          "part": "chassis"
         },
         "measure": {
           "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg",
@@ -4488,6 +4509,23 @@
               "faces": [
                 "bridge.start"
               ]
+            },
+            {
+              "check": "min_wall",
+              "status": "warn",
+              "value_mm": 0.6,
+              "limit_mm": 0.84,
+              "faces": [
+                "rib.side[a]",
+                "rib.side[c]"
+              ]
+            },
+            {
+              "check": "smallest_feature",
+              "status": "pass",
+              "value_mm": 0.6,
+              "limit_mm": 0.4,
+              "faces": []
             },
             {
               "check": "build_volume",
