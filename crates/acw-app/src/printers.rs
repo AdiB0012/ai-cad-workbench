@@ -365,6 +365,7 @@ pub(crate) mod tests {
         p.nozzles[0].cite.clear();
         p.plates.truncate(1);
         p.plates[0].cite.clear();
+        p.print_defaults.clear();
         p.sources.clear();
         p
     }
