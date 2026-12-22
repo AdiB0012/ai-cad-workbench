@@ -45,7 +45,8 @@ pub enum Event {
         input: Value,
         result: Value,
     },
-    /// An AI turn, a script or an MCP session opened its workspace.
+    /// An AI turn, a script, an MCP session or a fix the user picked (F-214)
+    /// opened its workspace.
     Begin {
         at: String,
         source: Source,

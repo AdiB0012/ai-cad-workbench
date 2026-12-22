@@ -21,6 +21,7 @@ use acw_rules::Values;
 use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 
 use crate::chat::{ChatView, to_agent};
+use crate::fixes::{Failed, FixesView};
 use crate::keys::{KeyStatus, KeysView};
 use crate::materials::{Materials, MaterialsView};
 use crate::models::ModelsView;
@@ -74,6 +75,9 @@ pub struct Slices {
     /// alters, and the ghost the viewport draws of it (F-205). `None`
     /// while no change waits.
     pub preview: Option<PreviewView>,
+    /// The last failure and the fixes the core found for it (F-214).
+    /// `None` when nothing failed, or the user is done with it.
+    pub fixes: Option<FixesView>,
     /// The fit table of each printer and material, default or calibrated,
     /// and the coupon the calibration wizard prints (F-501).
     pub fits: crate::calibration::FitsView,
@@ -509,9 +513,13 @@ pub struct Workbench {
     geometry: MakeGeometry,
     /// The viewport's parts, in the model's order.
     view: Vec<Viewed>,
-    /// The ghost, while a build's change waits for the user: each part the
-    /// change adds or alters, as the staged workspace builds it (F-205).
+    /// The ghost, while a build's change or a fix waits for the user: each
+    /// part the change adds or alters, as the staged workspace builds it
+    /// (F-205, F-214).
     ghost: Vec<Viewed>,
+    /// The failure whose fixes the user is offered (F-214). It is about
+    /// one revision of the open project's model.
+    failed: Option<Failed>,
     /// The rebuilds let go of because their mesh files were gone from the
     /// cache, by key: each is made again once.
     remade: BTreeSet<String>,
@@ -641,6 +649,7 @@ impl Workbench {
             geometry: Arc::new(|_: &Path| Box::new(NoWorker)),
             view: Vec::new(),
             ghost: Vec::new(),
+            failed: None,
             remade: BTreeSet::new(),
             selection: Vec::new(),
             chat: Conversation::starting_at(1),
@@ -1408,6 +1417,7 @@ impl Workbench {
         self.view.clear();
         self.remade.clear();
         self.selection.clear();
+        self.failed = None;
         self.new_conversation();
         self.phase = match opening {
             Opening::Ready(opened) => {
@@ -1499,6 +1509,7 @@ impl Workbench {
         self.view.clear();
         self.remade.clear();
         self.selection.clear();
+        self.failed = None;
         self.new_conversation();
         Ok(())
     }
@@ -1562,7 +1573,9 @@ impl Workbench {
     /// A hand edit: one call of a `propose` tool as the user's, committed
     /// at once as one undo step (F-107, F-902). `label` names it in the
     /// history, in the UI's language. A refused call is an answer, not a
-    /// failure: its error comes back in the result.
+    /// failure: its error comes back in the result. When a part's failure
+    /// refused it, the search for its fixes starts, and the `fixes` slice
+    /// shows them as they are found (F-214).
     ///
     /// `confirmed` is the user's click on the window's confirmation dialog
     /// for a `confirm` tool, such as `delete_part` (F-209). The core makes
@@ -1598,7 +1611,118 @@ impl Workbench {
             journal: session.journal(),
             log,
         };
-        Ok(path.hand(request, label, based_on, &mut sinks).into())
+        let envelope = path.hand(request, label, based_on, &mut sinks);
+        // While a fix waits as a preview, the edit is refused and the
+        // failure stays on show.
+        if !path.transactions().is_staging() {
+            self.failed = path
+                .take_search()
+                .map(|search| Failed::new(search, Some(label.to_string()), based_on));
+        }
+        Ok(envelope.into())
+    }
+
+    /// Looks for the fixes of a part that does not rebuild, such as one
+    /// that was broken when its project opened (F-104, F-214).
+    pub fn fix_search(&mut self, part: &str) -> Result<(), Failure> {
+        let Open { path, .. } = self.open_mut()?;
+        if path.transactions().is_staging() {
+            return Err(Failure::new(
+                "refused",
+                "a change is waiting: accept or reject it first",
+            ));
+        }
+        let search = path
+            .broken(part)
+            .ok_or_else(|| Failure::new("no_failure", format!("part {part:?} rebuilds")))?;
+        let revision = path.transactions().revision();
+        self.failed = Some(Failed::new(search, None, revision));
+        Ok(())
+    }
+
+    /// Shows the fix at `index` as a preview: its calls run in a staged
+    /// workspace of their own, and the ghost and the list show what they
+    /// change (F-214, F-205). A fix previewed before goes first.
+    pub fn fix_preview(&mut self, index: usize, at: &str) -> Result<(), Failure> {
+        let calls = self
+            .failed
+            .as_ref()
+            .and_then(|failed| failed.calls(index))
+            .ok_or_else(no_fix)?;
+        self.fix_back(at)?;
+        let Open { path, log, .. } = self.open_mut()?;
+        let revision = path.transactions().revision();
+        path.begin_recovery(revision, at, log)
+            .map_err(|err| Failure::new("refused", err.to_string()))?;
+        for call in &calls {
+            let request = Request {
+                tool: &call.tool,
+                input: &call.input,
+                confirmation: None,
+                at,
+            };
+            // The search tried these calls, so only the worker's own
+            // trouble, such as a crash, stops one here.
+            if let Some(err) = path.call(&Context::user(), request, log).error {
+                let _ = path.reject(&Context::user(), at, log);
+                return Err(Failure::new("fix_failed", err.to_string()));
+            }
+        }
+        if let Some(failed) = &mut self.failed {
+            failed.preview(Some(index));
+        }
+        Ok(())
+    }
+
+    /// Back to the last good state: the previewed fix goes, and the others
+    /// stay on offer (F-214). Without a preview there is nothing to do.
+    pub fn fix_back(&mut self, at: &str) -> Result<(), Failure> {
+        let Some(failed) = &mut self.failed else {
+            return Ok(());
+        };
+        if failed.previewing().is_none() {
+            return Ok(());
+        }
+        failed.preview(None);
+        let Open { path, log, .. } = self.open_mut()?;
+        if path.transactions().is_staging() {
+            path.reject(&Context::user(), at, log)
+                .map_err(|err| Failure::new("refused", err.to_string()))?;
+        }
+        Ok(())
+    }
+
+    /// The user takes the previewed fix: it commits as one undo step named
+    /// `label`, in the UI's language (F-214, F-205). A refused commit
+    /// leaves the preview waiting.
+    pub fn fix_accept(&mut self, label: &str, at: &str) -> Result<(), Failure> {
+        if self.failed.as_ref().and_then(Failed::previewing).is_none() {
+            return Err(no_fix());
+        }
+        let Open { session, path, log } = self.open_mut()?;
+        let mut sinks = Sinks {
+            journal: session.journal(),
+            log,
+        };
+        path.accept(&Context::user(), label, at, &mut sinks)
+            .map_err(|err| Failure::new("refused", err.to_string()))?;
+        self.failed = None;
+        Ok(())
+    }
+
+    /// The user keeps the last good state and is done with the failure
+    /// (F-214): a previewed fix goes too.
+    pub fn fix_dismiss(&mut self, at: &str) -> Result<(), Failure> {
+        self.fix_back(at)?;
+        self.failed = None;
+        Ok(())
+    }
+
+    /// Whether the staged workspace holds a change that waits for the user:
+    /// a build's, or a fix's (F-205, F-214).
+    fn reviewing(&self) -> bool {
+        self.chat.waiting() == Some(Waiting::Review)
+            || self.failed.as_ref().and_then(Failed::previewing).is_some()
     }
 
     /// What [`Workbench::edit`] would answer, without committing: a slider
@@ -1813,6 +1937,13 @@ impl Workbench {
             }
             _ => {}
         }
+        // So does a fix under preview (F-214).
+        if self.failed.as_ref().and_then(Failed::previewing).is_some() {
+            return Err(Failure::new(
+                "fix_waiting",
+                "apply the previewed fix, or go back to the last good state first",
+            ));
+        }
         // F-305: a month whose budget is used up starts no turn that costs
         // money. A turn that runs stops at the budget as at a limit.
         self.refresh_costs(at);
@@ -1844,6 +1975,8 @@ impl Workbench {
             .map_err(|err| Failure::new("refused", err.to_string()))?;
         match start(&mut self.chat, selection) {
             Ok((id, request)) => {
+                // The turn may change what the fixes are for (F-214).
+                self.failed = None;
                 let control = TurnControl::new(self.halt.clone());
                 let bill = Arc::new(Bill {
                     provider: self
@@ -2173,6 +2306,7 @@ impl Workbench {
                     materials: MaterialsView::default(),
                     printers: PrintersView::default(),
                     preview: self.pending(open),
+                    fixes: self.failed.as_ref().map(Failed::view),
                     fits: crate::calibration::FitsView::default(),
                     costs: crate::costs::CostsView::default(),
                     targets: TargetChoices::of(
@@ -2184,11 +2318,11 @@ impl Workbench {
         }
     }
 
-    /// The change a build left in the staged workspace, while it waits for
-    /// the user's Accept or Reject (F-205).
+    /// The change a build or a fix left in the staged workspace, while it
+    /// waits for the user's Accept or Reject (F-205, F-214).
     fn pending(&self, open: &Open) -> Option<PreviewView> {
         let transactions = open.path.transactions();
-        if self.chat.waiting() != Some(Waiting::Review) || !transactions.is_staging() {
+        if !self.reviewing() || !transactions.is_staging() {
             return None;
         }
         let measured = |parts: &[Viewed]| -> BTreeMap<String, Measured> {
@@ -2211,6 +2345,15 @@ impl Workbench {
     /// it afterwards, whether the command worked or not: a failed command
     /// can change the state too, such as a recovery that could not replay.
     pub fn publish(&mut self) -> Option<Patch> {
+        // The fixes are for the model they were found on (F-214).
+        let revision = match &self.phase {
+            Phase::Open(open) => Some(open.path.transactions().revision()),
+            Phase::Closed | Phase::Recovering(_) => None,
+        };
+        self.failed = self
+            .failed
+            .take()
+            .filter(|failed| Some(failed.revision()) == revision);
         self.update_view(None);
         // A selection lasts while the model has its names (F-106).
         let meshes: Vec<PartMesh> = self.view.iter().map(|v| v.mesh.clone()).collect();
@@ -2242,10 +2385,11 @@ enum Build<'a> {
 impl Workbench {
     /// Bring the viewport's parts up to the model, from the rebuilds the
     /// gate kept. A part with none waits as `building`; only the part
-    /// `build` names is rebuilt now. While a build's change waits for the
-    /// user, the ghost holds each part whose rebuild the change alters, as
+    /// `build` names is rebuilt now. While a change waits for the user, a
+    /// build's or a fix's, the ghost holds each part whose rebuild the change alters, as
     /// the staged workspace builds it (F-205).
     fn update_view(&mut self, build: Option<Build<'_>>) {
+        let reviewing = self.reviewing();
         let Phase::Open(open) = &mut self.phase else {
             self.view.clear();
             self.ghost.clear();
@@ -2273,7 +2417,6 @@ impl Workbench {
             .into_iter()
             .map(|v| (v.mesh.part.clone(), v))
             .collect();
-        let reviewing = self.chat.waiting() == Some(Waiting::Review);
         if let Some(staged) = open.path.staged_shown(ghost).filter(|_| reviewing) {
             self.ghost = altered(&self.view, staged)
                 .into_iter()
@@ -2317,17 +2460,19 @@ impl Workbench {
     }
 
     /// Whether a part of the model or of the ghost waits for the rebuild
-    /// that makes its meshes.
+    /// that makes its meshes, or the search for fixes has more to try.
     pub fn view_waiting(&self) -> bool {
         self.view
             .iter()
             .chain(&self.ghost)
             .any(|v| v.mesh.state == MeshState::Building)
+            || self.failed.as_ref().is_some_and(Failed::is_searching)
     }
 
     /// Rebuild the first part that waits for its meshes, as a command of
     /// its own (AD-16), and say whether there was one. The model's parts
-    /// come before the ghost's.
+    /// come before the ghost's, and both before the next step of a search
+    /// for fixes (F-214).
     pub fn build_view(&mut self) -> bool {
         let waiting = |parts: &[Viewed]| {
             parts
@@ -2339,6 +2484,10 @@ impl Workbench {
             self.update_view(Some(Build::Model(&part)));
         } else if let Some(part) = waiting(&self.ghost) {
             self.update_view(Some(Build::Ghost(&part)));
+        } else if let Phase::Open(open) = &mut self.phase
+            && let Some(failed) = self.failed.as_mut().filter(|f| f.is_searching())
+        {
+            open.path.search(failed.search());
         } else {
             return false;
         }
@@ -2444,6 +2593,10 @@ impl Host for TurnHost<'_> {
     fn stopped(&self) -> Option<Cause> {
         self.control.and_then(TurnControl::stopped)
     }
+}
+
+fn no_fix() -> Failure {
+    Failure::new("no_fix", "there is no such fix")
 }
 
 fn agent_failure(err: acw_agent::AgentError) -> Failure {
@@ -4616,6 +4769,224 @@ mod tests {
         let shown = wb.snapshot().slices;
         assert!(shown.parts[0].features[1].suppressed);
         assert_eq!(shown.history.undo[0], "Suppress body");
+    }
+
+    /// A kernel whose fillet is larger than its edge above `3 mm`, and that
+    /// shells no part with a fillet before the shell. It meshes what works.
+    #[derive(Clone, Default)]
+    struct Rounds(Meshes);
+
+    impl Geometry for Rounds {
+        fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+            for feature in request["features"].as_array().into_iter().flatten() {
+                if feature["radius_mm"].as_f64().is_some_and(|r| r > 3.0) {
+                    return Err(ToolError::new(
+                        acw_tools::ErrorCode::KernelFailed,
+                        "the fillet failed in the kernel; a smaller radius may fit",
+                    )
+                    .at_feature(feature["id"].as_str().unwrap()));
+                }
+            }
+            self.0.rebuild_part(request)
+        }
+    }
+
+    /// The plate with a fillet as large as `rim_r`, `2 mm` or as `radius`
+    /// says, rebuilt by [`Rounds`]. Every mesh is built.
+    fn rounded(dir: &TempDir, radius: &str) -> Workbench {
+        let mut wb = plate(dir);
+        assert!(wb.set_parameter("rim_r", radius, AT));
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        wb.close().unwrap();
+        let file = folder.join("parts/plate.feat.json");
+        let mut part: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        part["features"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(
+            { "type": "fillet", "id": "rim", "intent": "i-1", "radius": "rim_r",
+              "edges": [{ "id": "e", "edge": ["body.end", "body.side[c]"] }] }));
+        fs::write(&file, serde_json::to_string_pretty(&part).unwrap()).unwrap();
+        wb.set_geometry(Arc::new(|root: &Path| {
+            Box::new(Rounds(Meshes {
+                root: Some(root.to_path_buf()),
+                ..Meshes::default()
+            }))
+        }));
+        wb.open(&folder, AT).unwrap();
+        settle(&mut wb);
+        wb
+    }
+
+    /// Runs the background work to its end, as the view builder does.
+    fn settle(wb: &mut Workbench) {
+        wb.publish();
+        while wb.build_view() {
+            wb.publish();
+        }
+        assert!(!wb.view_waiting());
+    }
+
+    fn fixes(wb: &Workbench) -> FixesView {
+        wb.snapshot().slices.fixes.unwrap()
+    }
+
+    fn parameter(wb: &Workbench, name: &str) -> String {
+        let slices = wb.snapshot().slices;
+        let found = slices.parameters.iter().find(|p| p.name == name);
+        found.unwrap().expression.clone()
+    }
+
+    #[test]
+    fn a_refused_edit_offers_its_fixes_as_they_are_found() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = rounded(&dir, "2 mm");
+        assert!(wb.snapshot().slices.fixes.is_none());
+        let before = shown_revision(&wb);
+        assert!(!wb.set_parameter("rim_r", "8 mm", AT));
+        wb.publish();
+        // The refusal shows at once; the fixes follow in the background.
+        let shown = fixes(&wb);
+        assert_eq!(shown.error.feature.as_deref(), Some("rim"));
+        assert_eq!(shown.change.as_deref(), Some("Hand edit"));
+        assert!(shown.searching && shown.fixes.is_empty());
+        assert!(wb.view_waiting());
+        settle(&mut wb);
+        let shown = fixes(&wb);
+        assert!(!shown.searching);
+        assert_eq!(shown.previewing, None);
+        let found = serde_json::to_value(&shown.fixes).unwrap();
+        assert_eq!(
+            found,
+            serde_json::json!([
+                { "kind": "smaller", "change": "corrected",
+                  "sizes": [{ "parameter": "rim_r", "field": "value",
+                              "was_mm": 8.0, "value_mm": 2.6 }] },
+                { "kind": "remove", "change": "kept",
+                  "features": [{ "part": "plate", "feature": "rim" }] },
+            ])
+        );
+        // The model is in its last good state.
+        assert_eq!(shown_revision(&wb), before);
+        assert_eq!(parameter(&wb, "rim_r"), "2 mm");
+        // A later edit that works is about something else.
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        wb.publish();
+        assert!(wb.snapshot().slices.fixes.is_none());
+    }
+
+    #[test]
+    fn a_fix_is_previewed_taken_back_and_accepted_as_one_step() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = rounded(&dir, "2 mm");
+        assert!(!wb.set_parameter("rim_r", "8 mm", AT));
+        settle(&mut wb);
+        let steps = wb.snapshot().slices.history.undo.len();
+
+        // Removing the fillet, as a preview: the model itself stays.
+        wb.fix_preview(1, AT).unwrap();
+        settle(&mut wb);
+        let slices = wb.snapshot().slices;
+        assert_eq!(slices.fixes.as_ref().unwrap().previewing, Some(1));
+        let preview = slices.preview.unwrap();
+        assert_eq!(preview.parts[0].features[0].id, "rim");
+        assert_eq!(preview.meshes[0].part, "plate");
+        assert_eq!(slices.parts[0].features.len(), 3);
+        // An edit waits for the preview, and the fixes stay on offer.
+        assert!(!wb.set_parameter("base_t", "5 mm", AT));
+        wb.publish();
+        assert_eq!(fixes(&wb).previewing, Some(1));
+
+        // Back to the last good state, then the other fix.
+        wb.fix_back(AT).unwrap();
+        settle(&mut wb);
+        let slices = wb.snapshot().slices;
+        assert!(slices.preview.is_none());
+        assert_eq!(slices.fixes.unwrap().fixes.len(), 2);
+        wb.fix_preview(1, AT).unwrap();
+        // One preview replaces another.
+        wb.fix_preview(0, AT).unwrap();
+        settle(&mut wb);
+        let shown = wb.snapshot().slices.preview.unwrap();
+        assert_eq!(shown.parameters[0].name, "rim_r");
+
+        wb.fix_accept("Rim at 2.6 mm", AT).unwrap();
+        settle(&mut wb);
+        let slices = wb.snapshot().slices;
+        assert!(slices.fixes.is_none() && slices.preview.is_none());
+        assert_eq!(slices.history.undo.len(), steps + 1);
+        assert!(slices.history.undo.contains(&"Rim at 2.6 mm".to_string()));
+        assert_eq!(parameter(&wb, "rim_r"), "2.6 mm");
+        assert_eq!(wb.fix_accept("Again", AT).unwrap_err().code, "no_fix");
+    }
+
+    #[test]
+    fn keeping_the_last_good_state_ends_the_recovery() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = rounded(&dir, "2 mm");
+        assert!(!wb.set_parameter("rim_r", "8 mm", AT));
+        settle(&mut wb);
+        assert_eq!(wb.fix_preview(7, AT).unwrap_err().code, "no_fix");
+        let before = shown_revision(&wb);
+        wb.fix_preview(1, AT).unwrap();
+        wb.fix_dismiss(AT).unwrap();
+        settle(&mut wb);
+        let slices = wb.snapshot().slices;
+        assert!(slices.fixes.is_none() && slices.preview.is_none());
+        assert_eq!(shown_revision(&wb), before);
+        assert_eq!(slices.parts[0].features.len(), 3);
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        assert_eq!(wb.fix_preview(0, AT).unwrap_err().code, "no_fix");
+    }
+
+    #[test]
+    fn undo_and_a_message_end_the_recovery_of_an_older_model() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = rounded(&dir, "2 mm");
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        assert!(!wb.set_parameter("rim_r", "8 mm", AT));
+        settle(&mut wb);
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        settle(&mut wb);
+        assert!(wb.snapshot().slices.fixes.is_none());
+        assert_eq!(parameter(&wb, "base_t"), "4 mm");
+
+        assert!(!wb.set_parameter("rim_r", "8 mm", AT));
+        settle(&mut wb);
+        let model = acw_gateway::testing::Scripted::new("scripted", []);
+        wb.set_provider(Some(Arc::new(model)));
+        // A previewed fix holds the workspace, as a build's change does.
+        wb.fix_preview(0, AT).unwrap();
+        let waiting = wb.chat_send("Hi", AT).err().map(|f| f.code);
+        assert_eq!(waiting, Some("fix_waiting"));
+        wb.publish();
+        assert_eq!(fixes(&wb).previewing, Some(0));
+        wb.fix_back(AT).unwrap();
+        wb.chat_send("Hi", AT).unwrap();
+        wb.publish();
+        assert!(wb.snapshot().slices.fixes.is_none());
+    }
+
+    #[test]
+    fn a_part_broken_when_its_project_opened_gets_fixes_on_request() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = rounded(&dir, "8 mm");
+        assert_eq!(mesh_of(&wb).state, MeshState::Failed);
+        assert!(wb.snapshot().slices.fixes.is_none());
+        wb.fix_search("plate").unwrap();
+        settle(&mut wb);
+        let shown = fixes(&wb);
+        assert_eq!(shown.change, None);
+        assert_eq!(shown.error.feature.as_deref(), Some("rim"));
+        assert_eq!(shown.fixes.len(), 2);
+        assert!(shown.fixes.iter().all(|fix| fix.change.is_none()));
+        wb.fix_preview(0, AT).unwrap();
+        settle(&mut wb);
+        wb.fix_accept("Rim at 2 mm", AT).unwrap();
+        settle(&mut wb);
+        assert_eq!(parameter(&wb, "rim_r"), "2 mm");
+        assert_eq!(mesh_of(&wb).state, MeshState::Ready);
+        assert_eq!(wb.fix_search("plate").unwrap_err().code, "no_failure");
     }
 
     /// Whether the user confirmed each hand edit, as the action log says.

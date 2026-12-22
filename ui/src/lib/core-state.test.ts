@@ -20,6 +20,7 @@ const EMPTY: Slices = {
   keys: { providers: [], error: null },
   models: defaultModels(),
   preview: null,
+  fixes: null,
   printers: PRINTERS.view(),
   fits: mockFits(PRINTERS.view().printers, new Map()),
   costs: { month: null, providers: [], project: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 }, error: null },

@@ -581,4 +581,63 @@ describe('mocked core', () => {
     await core.invoke('selection_clear');
     expect((await core.invoke('project_snapshot')).slices.selection).toEqual([]);
   });
+
+  it('offers fixes for a change that fails, one after the other, and keeps the last good state (F-214)', async () => {
+    const core = createMockCore();
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    const slices = async () => (await core.invoke('project_snapshot')).slices;
+    const round = { part: 'motor_mount', id: 'corners', set: { radius_mm: 30 } };
+    const edit = { tool: 'set_feature', input: round, label: 'Round', based_on: 0 };
+    const { result } = await core.invoke('edit_call', edit);
+    expect(result.error?.code).toBe('KERNEL_FAILED');
+    // The refusal shows at once; the fixes follow.
+    expect((await slices()).fixes).toMatchObject({ change: 'Round', fixes: [], searching: true, previewing: null });
+    await expect.poll(async () => (await slices()).fixes?.searching).toBe(false);
+    const good = await slices();
+    expect(good.fixes?.fixes).toEqual([
+      {
+        kind: 'smaller',
+        sizes: [{ part: 'motor_mount', feature: 'corners', field: 'radius', was_mm: 30, value_mm: 16 }],
+        change: 'corrected',
+      },
+      { kind: 'remove', features: [{ part: 'motor_mount', feature: 'corners' }], change: 'dropped' },
+    ]);
+
+    // A preview changes nothing, and holds the workspace.
+    await core.invoke('fix_preview', { index: 0 });
+    let now = await slices();
+    expect(now.parts).toEqual(good.parts);
+    expect(now.preview?.parts.map((p) => p.part)).toEqual(['motor_mount']);
+    expect((await core.invoke('edit_call', edit)).result.error?.code).toBe('DENIED');
+    await core.invoke('fix_back');
+    now = await slices();
+    expect([now.preview, now.fixes?.previewing, now.fixes?.fixes.length]).toEqual([null, null, 2]);
+
+    // An accepted fix is one undo step, and ends the failure.
+    await core.invoke('fix_preview', { index: 0 });
+    await core.invoke('fix_accept', { label: 'Smaller' });
+    now = await slices();
+    expect(now.fixes).toBeNull();
+    expect(now.history.undo[0]).toBe('Smaller');
+    await expect(core.invoke('fix_accept', { label: 'Again' })).rejects.toMatchObject({ code: 'no_fix' });
+    await core.invoke('edit_undo', { based_on: 1 });
+    expect((await slices()).parts).toEqual(good.parts);
+  });
+
+  it('looks for the fixes of a part that was broken when its project opened (F-104, F-214)', async () => {
+    const core = createMockCore();
+    await core.invoke('project_open', { folder: '/projects/broken' });
+    await expect(core.invoke('fix_search', { part: 'spur_gear' })).rejects.toMatchObject({ code: 'no_failure' });
+    await core.invoke('fix_search', { part: 'motor_mount' });
+    await expect
+      .poll(async () => (await core.invoke('project_snapshot')).slices.fixes)
+      .toMatchObject({ change: null, searching: false, fixes: [{ kind: 'smaller', change: null }, { kind: 'remove' }] });
+    // A message waits for a previewed fix, and ends the others: it may change what they are for.
+    core.connectModel('Mock model');
+    await core.invoke('fix_preview', { index: 0 });
+    await expect(core.invoke('chat_send', { text: 'Fix it' })).rejects.toMatchObject({ code: 'fix_waiting' });
+    await core.invoke('fix_back');
+    await core.invoke('chat_send', { text: 'Fix it' });
+    expect((await core.invoke('project_snapshot')).slices.fixes).toBeNull();
+  });
 });
