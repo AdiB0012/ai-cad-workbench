@@ -20,6 +20,7 @@ From R1, the schema in `schemas/` is generated from the Rust definition, and it 
 
 | Area | Change |
 | --- | --- |
+| 5.4 | A hole may start over a coaxial round hole of its face that it covers, such as a second bearing seat over the first one's opening. A copy that only covers holes already there may cut nothing new. |
 | 4.3 | The faces each hole kind makes (ACW-56, F-503). A captive nut's hole goes through, and its pocket's faces are `.nut`. A bearing seat's floor is `.seat`, the shoulder its bearing sits on, and the hole through the shoulder is the new role `.opening`. Which kinds take a depth, and what decides it for the others. |
 | 5.1 | The grammar takes the role `opening`. |
 | 8 | Point 3: pins, snap fits, dovetails and alignment pins are defined now, from published design rules (agent decision, not the owner's). |
@@ -171,7 +172,7 @@ A hole is a cylinder drilled from its face into the part, against the face's out
 
 List entries that make faces carry ids: a hole's points, and a fillet's or chamfer's edge references. Names use these ids, never positions in a list. Deleting an entry therefore leaves the other names alone, and a reference to the deleted entry is `REF_NOT_FOUND`.
 
-Hole kinds follow F-503: `plain`, `clearance`, `heat_insert`, `tapped`, `captive_nut`, `bearing_seat`. Only `plain` and `clearance` take a `depth`; a missing one means through. The core takes the other kinds' depths from the standard part and the fit table of `targets.lock`, and refuses a `depth` on them. A heat insert's hole is as deep as its maker's hole, a tapped hole goes twice its thread's diameter deep, and a bearing seat is as deep as its bearing is wide. A captive nut's hole goes through, with a hexagonal pocket at its start as deep as the nut. A bearing seat leaves a shoulder under its bearing, with a smaller hole through it.
+Hole kinds follow F-503: `plain`, `clearance`, `heat_insert`, `tapped`, `captive_nut`, `bearing_seat`. Only `plain` and `clearance` take a `depth`; a missing one means through. The core takes the other kinds' depths from the standard part and the fit table of `targets.lock`, and refuses a `depth` on them. A heat insert's hole is as deep as its maker's hole, a tapped hole goes twice its thread's diameter deep, and a bearing seat is as deep as its bearing is wide. A captive nut's hole goes through, with a hexagonal pocket at its start as deep as the nut. A bearing seat leaves a shoulder under its bearing, with a smaller hole through it. A hole's centre may lie in a round hole of its face that the new hole covers, coaxial and no wider, so a part can hold a bearing seat on each side of one shoulder (section 5.4).
 
 Section 8 lists the feature types that are not defined yet.
 
@@ -246,7 +247,7 @@ A reference resolves to the faces or edges that carry its name at that point in 
 
 - **None:** the rebuild stops at the feature with `REF_NOT_FOUND`. The error names the feature that deleted the faces, or says that no feature made them. A reference to a suppressed feature's names is `REF_NOT_FOUND` too.
 - **Several, when it expects one:** the rebuild stops with `REF_AMBIGUOUS` and the number of pieces.
-- **A position off its face:** every boss centre, hole centre and pattern copy must lie inside the face it is placed on. Otherwise the rebuild stops with `INVALID_INPUT` at the feature. A copy is placed on whichever face of the body it lands on: a copied hole must start inside a planar face that faces the copy's way. The right face is not enough: after an upstream edit, a point can fall into a slot or an earlier hole. ACW-17 found this; see rule 7 in `spike/references/README.md`. A copy that adds must join the body rather than stand apart from it, and a copy that cuts must take material away.
+- **A position off its face:** every boss centre, hole centre and pattern copy must lie inside the face it is placed on. A hole, or a copy of one, may also start over a round hole of the face that it covers: centred on its point and no wider than the new hole, as a second bearing seat starts over the first one's opening. Such a copy may cut nothing new. Otherwise the rebuild stops with `INVALID_INPUT` at the feature. A copy is placed on whichever face of the body it lands on: a copied hole must start inside a planar face that faces the copy's way. The right face is not enough: after an upstream edit, a point can fall into a slot or an earlier hole. ACW-17 found this; see rule 7 in `spike/references/README.md`. A copy that adds must join the body rather than stand apart from it, and a copy that cuts must take material away.
 - **A blind hole that runs out of the part:** its floor would not exist, and a feature that uses the floor would fail far from the cause. The rebuild stops with `INVALID_INPUT` at the hole, or at the pattern or mirror that copied it. Drill it through, or make it shallower.
 
 Both start guided recovery (F-214). Nothing falls back to the nearest face (F-106).

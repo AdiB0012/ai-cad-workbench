@@ -248,10 +248,43 @@ fn a_hole_by_kind_without_a_usable_table_is_refused_at_its_kind() {
         "{msg}"
     );
 
+    // And the table of another printer.
+    let p1p = default_table("bambu-lab-p1p", "pla").unwrap().unwrap();
+    let (_, _, msg) = refused(&state(graph(json!({})), Some(target(&p1p))));
+    assert!(
+        msg.contains(
+            "its fit table is for printer bambu-lab-p1p, and its printer is bambu-lab-p1s"
+        ),
+        "{msg}"
+    );
+
     let mut no_table = target(&pla_default());
     no_table.as_object_mut().unwrap().remove("fit_table");
     let (_, _, msg) = refused(&state(graph(json!({})), Some(no_table)));
     assert!(msg.contains("it has no fit_table"), "{msg}");
+}
+
+#[test]
+fn an_imported_printer_builds_with_the_tables_of_its_fit_printer() {
+    // F-501, ACW-53: an imported printer names a built-in one in
+    // fit_printer, and builds with that printer's default tables.
+    let mut imported = target(&pla_default());
+    imported["printer"] = json!({ "id": "user-my-p1s", "fit_printer": "bambu-lab-p1s" });
+    let state = state(graph(json!({})), Some(imported));
+    let values = state.params().evaluate();
+    let build = part_build(&state, "plate", &values).unwrap().unwrap();
+    assert_eq!(build.request["features"][2]["diameter_mm"], json!(4.372));
+
+    // A table calibrated for the imported printer is its own.
+    let mut table = pla_default();
+    table.printer = "user-my-p1s".into();
+    table.calibration = Calibration::Calibrated;
+    let mut calibrated = target(&table);
+    calibrated["printer"] = json!({ "id": "user-my-p1s", "fit_printer": "bambu-lab-p1s" });
+    let state = self::state(graph(json!({})), Some(calibrated));
+    let values = state.params().evaluate();
+    let build = part_build(&state, "plate", &values).unwrap().unwrap();
+    assert_eq!(build.fits[0].fit_source, "calibrated:user-my-p1s/pla");
 }
 
 #[test]

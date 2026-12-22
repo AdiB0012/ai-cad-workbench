@@ -22,12 +22,19 @@
 //! | bearing seat | outer diameter + 2 x press | the bearing's width; then an opening through |
 //!
 //! A clearance hole and a bearing seat follow the spec's table in section
-//! 4.5. The others hold a metal part in the size its maker or standard
-//! gives, and a printed hole comes out smaller than designed by the hole
-//! shrink, so their designed size adds it (owner decision on ACW-54). A
-//! captive nut's pocket and a bearing seat's opening follow the same rule:
-//! the pocket so the nut slides in with no play, the opening so it comes
-//! out at the middle of the bearing's shoulder range.
+//! 4.5, with their fit value alone: neither adds the hole shrink. A heat
+//! insert's hole and a tap drill hold a metal part in the size its maker
+//! or standard gives, and a printed hole comes out smaller than designed by
+//! the hole shrink, so their designed size adds it (owner decision on
+//! ACW-54). A captive nut's pocket and a bearing seat's opening follow the
+//! same rule: the pocket so the nut slides in with no play, the opening so
+//! it comes out at the middle of the bearing's shoulder range.
+//!
+//! A bearing is metal too, but its seat follows the spec: outer diameter
+//! plus the press value, which is measured between printed parts. With the
+//! P1S default for PLA, a 608 seat is drawn 22.2 mm; if it shrinks by the
+//! table's hole shrink, it prints about 21.83 mm. Whether a seat should take the hole shrink into account is an
+//! open question for the owner (docs/architecture.md, "Open questions").
 //!
 //! The result lists which values of the table it used ([`HoleSize::uses`]),
 //! so a flag on default fits (F-501), a re-check after a target change
@@ -203,6 +210,8 @@ pub fn hole(
                 bearing: name.to_string(),
                 seated: seated(parts),
             })?;
+            // Spec 4.5: the outer diameter plus the press value, and no
+            // hole shrink (see the module's notes).
             HoleSize {
                 depth_mm: Some(step(bearing.width_mm)),
                 opening_d_mm: Some(step((shoulder.min + shoulder.max) / 2.0 + shrink)),

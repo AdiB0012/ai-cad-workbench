@@ -23,7 +23,8 @@ const AT: &str = "2026-12-22T10:00:00Z";
 /// mm² times its distance and names `<id>.start`, `<id>.end` and
 /// `<id>.side[<entity>]`. A hole takes 1 mm³ per point and names
 /// `<id>[<point>].wall` for each, with `.floor` when it is blind, `.nut`
-/// for a captive nut, and `.seat` and `.opening` for a bearing seat.
+/// for a captive nut, and `.seat` and `.opening` for a bearing seat. A
+/// pattern or a mirror names `<id>.face` and changes nothing.
 struct Kernel;
 
 impl Geometry for Kernel {
@@ -82,6 +83,7 @@ impl Geometry for Kernel {
                         }
                     }
                 }
+                "pattern" | "mirror" => names.push(format!("{id}.face")),
                 other => panic!("the stand-in builds no {other}"),
             }
             made.push(json!({ "id": id, "faces_made": names }));
@@ -480,4 +482,60 @@ fn an_agent_turn_adds_a_tapped_hole_and_set_feature_reads_it_back() {
         registry.read("add_hole", &read).unwrap(),
         registry.read("add_hole", &input).unwrap()
     );
+}
+
+#[test]
+fn an_edit_or_a_copy_of_a_hole_on_default_fits_is_flagged_too() {
+    // F-501: set_feature that makes a plain hole a heat insert, and a
+    // pattern that copies it, are flagged as add_hole is.
+    for calibrated in [false, true] {
+        let mut path = plate(true, calibrated);
+        ok(
+            &mut path,
+            "add_hole",
+            hole("vents", json!({ "kind": "plain", "diameter_mm": 2.5 })),
+        );
+        let edited = ok(
+            &mut path,
+            "set_feature",
+            json!({ "part": "plate", "id": "vents",
+                    "set": { "kind": "heat_insert", "size": "M3",
+                             "diameter_mm": null, "depth_mm": null } }),
+        );
+        let copied = ok(
+            &mut path,
+            "add_pattern",
+            json!({ "part": "plate", "id": "rows", "intent": "A second row",
+                    "features": ["vents"],
+                    "linear": { "direction": { "axis": "Y" }, "count": 2, "spacing_mm": 15 } }),
+        );
+        for (envelope, at) in [(&edited, "vents"), (&copied, "rows")] {
+            let flags: Vec<_> = envelope
+                .warnings
+                .iter()
+                .filter(|w| w.code == "FIT_UNCALIBRATED")
+                .collect();
+            if calibrated {
+                assert!(flags.is_empty(), "{at}: {flags:?}");
+            } else {
+                assert_eq!(flags.len(), 1, "{at}: {:?}", envelope.warnings);
+                assert_eq!(flags[0].part.as_deref(), Some("plate"));
+                assert_eq!(flags[0].feature.as_deref(), Some(at));
+            }
+        }
+    }
+    // A plain hole, and a copy of one, have no fit table to flag.
+    let mut path = plate(true, false);
+    let plain = ok(
+        &mut path,
+        "add_hole",
+        hole("vents", json!({ "kind": "plain", "diameter_mm": 2.5 })),
+    );
+    assert!(plain.warnings.is_empty(), "{:?}", plain.warnings);
+    let wider = ok(
+        &mut path,
+        "set_feature",
+        json!({ "part": "plate", "id": "vents", "set": { "diameter_mm": 3 } }),
+    );
+    assert!(wider.warnings.is_empty(), "{:?}", wider.warnings);
 }

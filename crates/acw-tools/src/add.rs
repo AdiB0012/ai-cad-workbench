@@ -57,7 +57,62 @@ pub fn feature<I: Serialize>(
     model: &ProjectState,
 ) -> Result<Outcome, ToolError> {
     let added = added(kind, input, ctx, model)?;
-    Ok(rebuilt(added, false))
+    let warning = copies_on_default_fits(model, &added, input);
+    let mut outcome = rebuilt(added, false);
+    outcome.warnings.extend(warning);
+    Ok(outcome)
+}
+
+/// `FIT_UNCALIBRATED` for a pattern or a mirror whose copies include a
+/// hole by kind sized from a default fit table (F-501): the copies are
+/// drilled with the same numbers.
+fn copies_on_default_fits<I: Serialize>(
+    model: &ProjectState,
+    added: &Added,
+    input: &I,
+) -> Option<Warning> {
+    let fields = serde_json::to_value(input).ok()?;
+    let copied: Vec<&str> = fields
+        .get("features")?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    fit_warning(model, &added.part, &added.id, &added.change, &copied)
+}
+
+/// `FIT_UNCALIBRATED` at feature `at` of `part` when, after `change`, one
+/// of the holes by kind `holes` takes its numbers from a default fit table
+/// (F-501). None when every one is calibrated, or the part's request
+/// cannot be made: the gate then says why.
+pub(crate) fn fit_warning(
+    model: &ProjectState,
+    part: &str,
+    at: &str,
+    change: &ChangeSet,
+    holes: &[&str],
+) -> Option<Warning> {
+    let mut after = model.clone();
+    after.apply(change).ok()?;
+    let values = after.params().evaluate();
+    let build = acw_core::rebuild::part_build(&after, part, &values).ok()??;
+    let fit = build
+        .fits
+        .iter()
+        .find(|f| !f.calibrated && holes.contains(&f.feature.as_str()))?;
+    Some(uncalibrated(part, at, &fit.target))
+}
+
+/// The warning that a hole's numbers come from target `target`'s default
+/// fit table, not one measured on the user's printer (F-501).
+fn uncalibrated(part: &str, feature: &str, target: &str) -> Warning {
+    Warning::new("FIT_UNCALIBRATED")
+        .in_part(part)
+        .at_feature(feature)
+        .saying(format!(
+            "the hole's numbers come from target {target:?}, whose fit table is a default, \
+             not measured on the user's printer (F-501)"
+        ))
 }
 
 /// `add_pattern@1`: as [`feature`], and the number of copies, from the
@@ -73,7 +128,9 @@ pub fn pattern(
         let count = layout.get("count")?.as_u64()?;
         count.checked_sub(1)
     });
+    let warning = copies_on_default_fits(model, &added, input);
     let mut outcome = rebuilt(added, false);
+    outcome.warnings.extend(warning);
     if let Some(copies) = copies {
         outcome.measure.insert("copies".into(), json!(copies));
     }
@@ -122,16 +179,9 @@ pub fn hole(
             measure.insert("fit_source".into(), json!(fit.fit_source));
             if !fit.calibrated {
                 let part = outcome.affected.first().cloned().unwrap_or_default();
-                outcome.warnings.push(
-                    Warning::new("FIT_UNCALIBRATED")
-                        .in_part(part)
-                        .at_feature(input.id.as_str())
-                        .saying(format!(
-                            "the hole's numbers come from target {:?}, whose fit table is a \
-                             default, not measured on the user's printer (F-501)",
-                            fit.target
-                        )),
-                );
+                outcome
+                    .warnings
+                    .push(uncalibrated(&part, input.id.as_str(), &fit.target));
             }
         }
         // A plain hole's diameter is the call's own.

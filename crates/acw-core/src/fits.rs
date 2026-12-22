@@ -10,10 +10,12 @@
 //!
 //! `targets.lock` is part of the project, and anyone may have edited it.
 //! A table is used only when it keeps its rules and belongs to the
-//! target's material, by the material's fit key (F-501); otherwise a hole
-//! by kind is refused, naming the reason. The printer profile's own rules
-//! are checked where targets are set and summarised (`acw-print`): they
-//! decide no hole size.
+//! target's printer and material: the printer's id, or the built-in printer
+//! an imported one names in `fit_printer`, and the material's fit key
+//! (F-501), as `acw-print` checks a target. Otherwise a hole by kind is
+//! refused, naming the reason. The printer profile's other rules are
+//! checked where targets are set and summarised (`acw-print`): they decide
+//! no hole size.
 
 use acw_rules::Material;
 use acw_rules::fit::FitTable;
@@ -62,13 +64,24 @@ impl Fits {
 }
 
 /// The fit table a target pins, when it keeps its rules and is the table
-/// of the target's material.
+/// of the target's printer and material.
 fn read_table(target: &Value) -> Result<FitTable, String> {
     let table = target
         .get("fit_table")
         .ok_or_else(|| "it has no fit_table".to_string())
         .and_then(|t| FitTable::deserialize(t).map_err(|e| format!("its fit table: {e}")))?;
     table.validate().map_err(|e| e.to_string())?;
+    let printer = target.get("printer");
+    let text = |key: &str| printer.and_then(|p| p.get(key)).and_then(Value::as_str);
+    let id = text("id").ok_or_else(|| "its printer has no id".to_string())?;
+    // An imported printer builds with the tables of the built-in one it
+    // names; a calibration belongs to its own id.
+    if table.printer != id && Some(table.printer.as_str()) != text("fit_printer") {
+        return Err(format!(
+            "its fit table is for printer {}, and its printer is {id}",
+            table.printer
+        ));
+    }
     let material = target
         .get("material")
         .ok_or_else(|| "it has no material".to_string())

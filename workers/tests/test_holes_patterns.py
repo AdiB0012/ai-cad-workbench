@@ -280,6 +280,65 @@ def test_a_bearing_seat_deeper_than_the_part_is_refused() -> None:
     assert "the part is thinner there than the bearing's seat" in stopped.detail
 
 
+def hub() -> list[dict[str, Any]]:
+    """A 40 x 40 x 20 mm block on XY, thick enough for a 608 seat on each
+    side."""
+    return [sketch("outline", rect("e", -20, -20, 20, 20)), extrude("plate", "outline", 20.0)]
+
+
+def two_seats_mm3() -> float:
+    """The hub less a 608 seat on each side and the opening between them."""
+    return 40 * 40 * 20 - 2 * drilled(11.1, 7) - drilled(19.972 / 2, 6)
+
+
+def test_a_second_seat_on_the_far_side_covers_the_first_one_s_opening() -> None:
+    # A hub with two bearings: the first seat's opening runs through, and
+    # the second seat starts round it on the bottom, so a shoulder stays.
+    second = seat()
+    second["id"] = "b2"
+    second["on"] = {"face": "plate.start", "expect": "one"}
+    params = part(*hub(), seat(), second)
+    result = rebuild_part(params)
+    body = main(result)
+    assert body["volume_mm3"] == pytest.approx(two_seats_mm3())
+    assert body["names"]["b[a].seat"] == 1
+    assert body["names"]["b2[a].seat"] == 1
+    assert body["names"]["b2[a].wall"] == 1
+    assert box_of(faces_named(params, "b2[a].seat")) == pytest.approx(
+        (-11.1, -11.1, 7.0, 11.1, 11.1, 7.0), abs=1e-3)
+    # Both openings are the one wall between the shoulders.
+    state, _ = replay(params)
+    named = state.bodies["main"].names.faces
+    assert len(named["b[a].opening"]) == len(named["b2[a].opening"]) == 1
+    assert named["b[a].opening"][0].IsSame(named["b2[a].opening"][0])
+
+
+def test_a_mirrored_seat_covers_the_opening_of_the_one_it_copies() -> None:
+    params = part(*hub(), seat(), mirror("flip", ["b"], {"plane": "XY", "offset_mm": 10.0}))
+    body = main(rebuild_part(params))
+    assert body["volume_mm3"] == pytest.approx(two_seats_mm3())
+    assert body["names"]["flip[1]/b[a].seat"] == 1
+    assert box_of(faces_named(params, "flip[1]/b[a].seat")) == pytest.approx(
+        (-11.1, -11.1, 7.0, 11.1, 11.1, 7.0), abs=1e-3)
+
+
+def test_a_seat_may_start_round_a_narrower_screw_hole() -> None:
+    params = part(*block(), hole("screw", [("a", 0.0, 0.0)], 3.8), seat())
+    body = main(rebuild_part(params))
+    expected = 40 * 40 * 10 - drilled(11.1, 7) - drilled(19.972 / 2, 3)
+    assert body["volume_mm3"] == pytest.approx(expected)
+
+
+def test_a_seat_over_a_wider_hole_is_refused() -> None:
+    # A 688 seat, 16.2 mm wide, cannot start over a 608's 19.972 mm opening:
+    # nothing would be left for its bearing to sit on.
+    small = sized("bearing_seat", "small", [("a", 0.0, 0.0)], 16.2, 5.0,
+                  on="plate.start", opening_d_mm=14.772)
+    stopped = stops(part(*hub(), seat(), small))
+    assert stopped.code == "INVALID_INPUT"
+    assert "lies off the face it is drilled into" in stopped.detail
+
+
 def test_a_seat_opening_must_leave_a_shoulder() -> None:
     bad = seat()
     bad["opening_d_mm"] = 22.2

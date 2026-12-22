@@ -55,6 +55,7 @@ from OCP.BRepTools import BRepTools
 from OCP.collections import List_TopoDS_Shape
 from OCP.GeomAbs import (
     GeomAbs_BezierSurface,
+    GeomAbs_Circle,
     GeomAbs_BSplineSurface,
     GeomAbs_Cone,
     GeomAbs_Cylinder,
@@ -140,6 +141,9 @@ class Anchor:
     # as a captive nut's pocket around its screw hole. That cut's copy
     # already landed, and took the face away under the point.
     follows: bool = False
+    # A hole's radius: a hole may start over a round hole of the face that
+    # is no wider, centred on its point (see `_around`).
+    radius: float | None = None
 
 
 @dataclass
@@ -928,18 +932,50 @@ def _inside(faces: list[TopoDS_Face], point: gp_Pnt) -> bool:
                for face in faces)
 
 
-def _lands(shape: TopoDS_Shape, anchor: Anchor) -> bool:
-    """Whether `anchor` lies inside a planar face of `shape` that faces its way."""
+def _around(face: TopoDS_Face, point: gp_Pnt, radius: float) -> bool:
+    """Whether `point` is the centre of a round hole through `face` no wider
+    than `radius`. A hole of that radius drilled there covers the old one
+    and still starts in the face: a bearing seat over the opening of a seat
+    on the far side, or a seat over a screw hole (F-503)."""
+    outer = BRepTools.OuterWire_s(face)
+    for wire in subshapes(face, TopAbs_WIRE):
+        if wire.IsSame(outer):
+            continue
+        curves = [BRepAdaptor_Curve(edge) for edge in edges_of(wire)]
+        if curves and all(
+                c.GetType() == GeomAbs_Circle
+                and c.Circle().Location().Distance(point) <= PLACE_MM
+                and c.Circle().Radius() <= radius + PLACE_MM for c in curves):
+            return True
+    return False
+
+
+def _starts_in(faces: list[TopoDS_Face], point: gp_Pnt, radius: float | None) -> str | None:
+    """Where a hole of `radius` at `point` starts in `faces`: `"in"` when
+    the point lies inside one of them, `"around"` when it is the centre of a
+    round hole of one that the new hole covers (`_around`), else None."""
+    if _inside(faces, point):
+        return "in"
+    if radius is not None and any(_around(face, point, radius) for face in faces):
+        return "around"
+    return None
+
+
+def _lands(shape: TopoDS_Shape, anchor: Anchor) -> str | None:
+    """Where `anchor` lands on a planar face of `shape` that faces its way:
+    `"in"` or `"around"`, as `_starts_in` says, or None when it lands on
+    none."""
     for face in faces_of(shape):
         surface = BRepAdaptor_Surface(face)
         if surface.GetType() != GeomAbs_Plane:
             continue
         plane = surface.Plane()
         normal = gp_Dir(*outward_normal(face, plane))
-        if (normal.IsEqual(anchor.normal, 1e-9) and plane.Distance(anchor.point) <= PLACE_MM
-                and _inside([face], anchor.point)):
-            return True
-    return False
+        if normal.IsEqual(anchor.normal, 1e-9) and plane.Distance(anchor.point) <= PLACE_MM:
+            landed = _starts_in([face], anchor.point, anchor.radius)
+            if landed is not None:
+                return landed
+    return None
 
 
 def _at(point: gp_Pnt) -> str:
@@ -1037,7 +1073,7 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
     tools: list[TopoDS_Shape] = []
     anchors: list[Anchor] = []
     for pid, point in points:
-        if not _inside(faces, point):
+        if _starts_in(faces, point, radius) is None:
             raise RebuildError(
                 "INVALID_INPUT", fid,
                 f"point {pid!r} at {_at(point)} lies off the face it is drilled into",
@@ -1055,7 +1091,8 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
             floor = f"{fid}[{pid}].{'seat' if seat else 'floor'}"
             names.add(floor, [cylinder.TopFace()])
         tools.append(maker.Shape())
-        anchors.append(Anchor(f"{fid}[{pid}]", point, outward, floor, kind=kind))
+        anchors.append(Anchor(f"{fid}[{pid}]", point, outward, floor, kind=kind,
+                              radius=radius))
     combine(replay, fid, body_name, "cut", _compound(tools), names, anchors=anchors)
     _floors_kept(replay.body(body_name, fid), anchors, fid)
     if kind == "captive_nut":
@@ -1195,15 +1232,23 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
                           a.normal.Transformed(trsf),
                           None if a.floor is None else f"{prefix}/{a.floor}",
                           None if a.pocket is None else f"{prefix}/{a.pocket}", a.kind,
-                          a.follows)
+                          a.follows, a.radius)
                    for a in item.anchors]
         body = replay.body(body_name, fid)
+        # A copy that only covers holes already there, or follows a cut of
+        # its own that did, may cut nothing new: a mirrored bearing seat's
+        # opening, or a captive nut's screw hole on the far side.
+        covers = bool(anchors)
         for anchor in anchors:
-            if not anchor.follows and not _lands(body.shape, anchor):
+            if anchor.follows:
+                continue
+            landed = _lands(body.shape, anchor)
+            if landed is None:
                 raise RebuildError(
                     "INVALID_INPUT", fid,
                     f"copy {anchor.label} lands at {_at(anchor.point)}, outside every face "
                     f"of body {body_name!r} that faces its way")
+            covers = covers and landed == "around"
         solids, volume = len(subshapes(body.shape, TopAbs_SOLID)), _volume(body.shape)
         combine(replay, fid, body_name, item.operation, mover.Shape(), names, anchors=anchors)
         body = replay.body(body_name, fid)
@@ -1214,7 +1259,7 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
                 "INVALID_INPUT", fid,
                 f"copy {prefix} of {item.feature!r} lies apart from body {body_name!r}; "
                 "it would add a loose solid")
-        if item.operation == "cut" and volume - _volume(body.shape) <= CUT_MM3:
+        if item.operation == "cut" and not covers and volume - _volume(body.shape) <= CUT_MM3:
             raise RebuildError(
                 "INVALID_INPUT", fid,
                 f"copy {prefix} of {item.feature!r} cuts nothing from body {body_name!r}; "
