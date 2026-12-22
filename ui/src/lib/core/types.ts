@@ -1129,6 +1129,19 @@ export interface MenuTool {
 /** The formats `export@1` writes (F-702). */
 export type ExportFormat = 'step' | 'stl' | '3mf';
 
+/** What the export menu offers: a format of `export@1`, or the 3MF for the slicer of `export_slicer_3mf@1` (F-509). */
+export type ExportKind = ExportFormat | 'slicer';
+
+/** The settings `export_slicer_3mf@1` suggests for the part's target (F-509). */
+export interface SlicerSettings {
+  layer_height_mm: number;
+  line_width_mm: number;
+  wall_count: number;
+  top_layer_count: number;
+  bottom_layer_count: number;
+  sparse_infill_pct: number;
+}
+
 /** Why a command did not work. `code` picks the message the UI shows. */
 export interface Failure {
   code: string;

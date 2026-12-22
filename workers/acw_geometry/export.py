@@ -20,6 +20,13 @@ the part and the body, so the same part gives the same bytes. An STL holds
 every body in one binary file. Every body must mesh to a closed, outward
 surface, so a slicer opens the file without repair (AC-04).
 
+A 3MF for a slicer (`print` in the request, F-509) holds the same meshes,
+named after the part. Its build items place the bodies on the plate as
+they were modeled to each other: the lowest point on the plate, and the
+middle of their box over the point of the plate the core names. The file
+names this app as its maker, and the core's metadata goes under the app's
+own namespace, which slicers leave alone.
+
 A STEP file (AP214, millimetres) holds the exact solids: the part as one
 product with a child for each body, named after them, so another CAD tool
 shows the same names. Its header carries a fixed time stamp instead of the
@@ -52,6 +59,7 @@ from acw_geometry.errors import RebuildError
 from acw_geometry.mesh import write_file
 from acw_geometry.naming import faces_of
 from acw_geometry.rebuild import measure, replay
+from acw_geometry.slicer import print_layout
 
 # Fixed export tolerances (NF-09).
 LINEAR_MM = 0.01
@@ -61,6 +69,11 @@ ANGULAR_DEG = 5.0
 WELD_DIGITS = 6
 # The namespace of the UUIDs in a 3MF (RFC 4122, name-based).
 UUID_ROOT = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/AdiB0012/ai-cad-workbench/export")
+# The XML namespace of the metadata a 3MF for a slicer carries (F-509).
+PRINT_NAMESPACE = "https://github.com/AdiB0012/ai-cad-workbench/slicer-3mf/1"
+# The maker a 3MF for a slicer names. Slicers apply their own settings only
+# from files their own name is on, so this one names the app that wrote it.
+APPLICATION = "AI CAD Workbench"
 # The time stamp in a STEP file's header. ISO 10303-21 asks for one; the
 # clock's would make every export of the same part differ (NF-09).
 STEP_TIME_STAMP = "1970-01-01T00:00:00"
@@ -112,20 +125,51 @@ def _uuid(part: str, *names: str) -> str:
     return str(uuid.uuid5(UUID_ROOT, "/".join((part, *names))))
 
 
-def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str) -> tuple[bytes, dict[str, int]]:
+def _placement(meshes: dict[str, tuple[list[tuple[float, float, float]], Any]],
+               centre: list[float]) -> tuple[float, float, float]:
+    """The move that puts `meshes` on the plate: their lowest point at zero,
+    the middle of their box over `centre`. Rounded like the points, so the
+    same part gives the same bytes."""
+    points = [p for mesh_points, _ in meshes.values() for p in mesh_points]
+    low = [min(p[i] for p in points) for i in range(3)]
+    high = [max(p[i] for p in points) for i in range(3)]
+    # Adding 0.0 turns a negative zero into zero, so it reads "0" in the file.
+    return (round(centre[0] - (low[0] + high[0]) / 2, WELD_DIGITS) + 0.0,
+            round(centre[1] - (low[1] + high[1]) / 2, WELD_DIGITS) + 0.0,
+            round(-low[2], WELD_DIGITS) + 0.0)
+
+
+def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str,
+                layout: dict[str, Any] | None = None) -> tuple[bytes, dict[str, int]]:
     """The file of `bodies` in `file_format`, and each body's number of
-    triangles. Raises `RebuildError` when a body does not mesh to a closed,
-    outward surface."""
+    triangles. With `layout`, a checked `print` field, the 3MF is the one
+    for a slicer: placed on the plate, named after the part, with the
+    core's metadata. Raises `RebuildError` when a body does not mesh to a
+    closed, outward surface."""
     wrapper = _wrapper()
     model = wrapper.CreateModel()
     model.SetUnit(Lib3MF.ModelUnit.MilliMeter)
     counts: dict[str, int] = {}
     position = Lib3MF.Position
     triangle = Lib3MF.Triangle
-    for name, shape in sorted(bodies.items()):
-        points, tris = triangles(shape)
+    meshes = {name: triangles(shape) for name, shape in sorted(bodies.items())}
+    if layout is None:
+        transform = wrapper.GetIdentityTransform()
+    else:
+        transform = wrapper.GetTranslationTransform(
+            *_placement(meshes, layout["plate_center_mm"]))
+        metadata = model.GetMetaDataGroup()
+        metadata.AddMetaData("", "Application", APPLICATION, "string", False)
+        metadata.AddMetaData("", "Title", part, "string", False)
+        for key, text in sorted(layout["metadata"].items()):
+            metadata.AddMetaData(PRINT_NAMESPACE, key, text, "string", False)
+    for name, (points, tris) in meshes.items():
         mesh = model.AddMeshObject()
-        mesh.SetName(name)
+        if layout is None:
+            mesh.SetName(name)
+        else:
+            # The slicer lists the part, which is what the user knows.
+            mesh.SetName(part if len(meshes) == 1 else f"{part} {name}")
         mesh.SetUUID(_uuid(part, "body", name))
         mesh.SetGeometry([position((ctypes.c_float * 3)(*p)) for p in points],
                          [triangle((ctypes.c_uint * 3)(*t)) for t in tris])
@@ -134,7 +178,7 @@ def model_bytes(part: str, bodies: dict[str, TopoDS_Shape], file_format: str) ->
                 "KERNEL_FAILED", None,
                 f"body {name!r} does not mesh to a closed surface, so a slicer would have to"
                 " repair it")
-        item = model.AddBuildItem(mesh, wrapper.GetIdentityTransform())
+        item = model.AddBuildItem(mesh, transform)
         item.SetUUID(_uuid(part, "item", name))
         counts[name] = len(tris)
     model.SetBuildUUID(_uuid(part, "build"))
@@ -164,9 +208,13 @@ def step_bytes(part: str, bodies: dict[str, TopoDS_Shape]) -> bytes:
 def export_part(params: dict[str, Any]) -> dict[str, Any]:
     """Replay the features of `params`, write its bodies as one file in
     `params["format"]` to the folder `params["out_dir"]` names, and describe
-    the file. A STEP file holds no triangles, so its result counts none."""
+    the file. A STEP file holds no triangles, so its result counts none.
+    With `params["print"]`, the 3MF is the one for a slicer (F-509)."""
     file_format = params["format"]
     folder: Path = export_folder(params["out_dir"])
+    layout = print_layout(params["print"]) if "print" in params else None
+    if layout is not None and file_format != "3mf":
+        raise ValueError("print takes the 3mf format")
     state, _features = replay(params)
     shapes = {name: body.shape for name, body in state.bodies.items()}
     if not shapes:
@@ -176,7 +224,7 @@ def export_part(params: dict[str, Any]) -> dict[str, Any]:
         data = step_bytes(params["part"], shapes)
         counts = None
     else:
-        data, counts = model_bytes(params["part"], shapes, file_format)
+        data, counts = model_bytes(params["part"], shapes, file_format, layout)
     handle = write_file(data, folder, f".{file_format}")
     result: dict[str, Any] = {
         "part": params["part"],

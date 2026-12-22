@@ -3,7 +3,7 @@
 // a command to the core and waits for its patch; none changes the window's
 // state itself (F-107).
 import type { Actions } from './actions';
-import type { ExportFormat, ModelProvider, ModelsView } from './core';
+import type { ExportKind, ModelProvider, ModelsView } from './core';
 import type { CoreState } from './core-state.svelte';
 import { t, type MessageKey } from './i18n/index.svelte';
 import type { View } from './view.svelte';
@@ -44,29 +44,35 @@ export function cutOff(models: ModelsView, provider: ModelProvider, localOnly: b
   return localOnly && (provider !== 'openai_compatible' || !models.openai_compatible.local);
 }
 
-/** The formats a part exports to (F-702), as the menu lists them, and what each is for. */
-export const EXPORT_FORMATS: readonly { id: ExportFormat; name: string; use: MessageKey }[] = [
-  { id: '3mf', name: '3MF', use: 'export.use.3mf' },
-  { id: 'step', name: 'STEP', use: 'export.use.step' },
-  { id: 'stl', name: 'STL', use: 'export.use.stl' },
+/**
+ * What a part exports to, as the menu lists them, and what each is for: the
+ * 3MF for the slicer, on its target's plate (F-509), then the formats of
+ * `export` (F-702).
+ */
+export const EXPORT_KINDS: readonly { id: ExportKind; name: MessageKey; use: MessageKey }[] = [
+  { id: 'slicer', name: 'export.name.slicer', use: 'export.use.slicer' },
+  { id: '3mf', name: 'export.name.3mf', use: 'export.use.3mf' },
+  { id: 'step', name: 'export.name.step', use: 'export.use.step' },
+  { id: 'stl', name: 'export.name.stl', use: 'export.use.stl' },
 ];
 
 /**
- * Registers the exports of `part`, one action per format, and returns what
+ * Registers the exports of `part`, one action per kind, and returns what
  * takes them out again. The palette lists them whatever the panels show
  * (NF-20). The part's row says how an export went, so the project panel
  * opens for it.
  */
 export function registerExportActions(actions: Actions, state: CoreState, view: View, part: string): () => void {
-  const removes = EXPORT_FORMATS.map((format) => {
-    const params = () => ({ part, format: format.name });
+  const removes = EXPORT_KINDS.map((kind) => {
+    const label: MessageKey = kind.id === 'slicer' ? 'export.forSlicer' : 'export.as';
+    const params = () => ({ part, format: t(kind.name) });
     return actions.register({
-      id: `export.${format.id}.${part}`,
-      label: () => 'export.as',
+      id: `export.${kind.id}.${part}`,
+      label: () => label,
       params,
       run: () => {
         view.expand('project');
-        void state.exportPart(part, format.id, t('export.as', params()));
+        void state.exportPart(part, kind.id, t(label, params()));
       },
     });
   });

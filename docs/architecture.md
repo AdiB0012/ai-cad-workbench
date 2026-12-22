@@ -4,7 +4,18 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.62, draft. It implements Pflichtenheft version 0.13. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.63, draft. It implements Pflichtenheft version 0.13. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.63
+
+Version 0.63 hands a part to the slicer as a 3MF on its target's plate (ACW-58, F-509, AC-04).
+
+| Area | Change |
+| --- | --- |
+| Executors | `export_slicer_3mf@1` runs as `export` does, with the part's target: the core places the part on the plate clear of the exclusion zones, warns when it does not fit, and gives the worker that point and what the file records. |
+| Geometry worker | `export` takes `print` for a 3MF: the part moves onto the plate, and the file records the target and the settings. |
+| Printer paths | What the file handoff writes, and what the user still picks in the slicer. |
+| Layout, modes and languages | The export menu offers the file for the slicer first. Its line names the target and the suggested settings. |
 
 ### Changes in version 0.62
 
@@ -831,6 +842,11 @@ Every error names where it happened (part, feature, reference). An error of a pa
   - `export@1` lists no `KERNEL_FAILED` and no reference errors, so the core reports a part that does not rebuild as `INVALID_INPUT`, and a file that could not be made or written as `CHECK_FAILED`. The text of a file error gives the kind of error and never the path (NF-13).
   - `orientation` takes only `as_modeled` until orientations are scored (F-506). `best` is `INVALID_INPUT`.
 - **`check_printability`** runs on the rebuild gate (F-504, F-802): its core checks read the part's kept rebuild, and its worker checks go to the geometry worker's `check`, on the part as the caller sees it ("Checks and targets"). It lists no `KERNEL_FAILED`, so a part that does not rebuild is `INVALID_INPUT` and a fault of a check is `CHECK_FAILED`. A check this version does not run is `INVALID_INPUT` at its place in `checks`.
+- **`export_slicer_3mf`** goes the same way, with what the part is made for: its own target or the project's (F-509, F-800). The core looks the target up before it asks the worker. A part made for no printer, or for a target that cannot be read, is `INVALID_INPUT`, since the file would have no plate to go on.
+  - The core places the part from the box of its kept rebuild: on the middle of the printer's usable area, or on the free place nearest it when an exclusion zone is in the way (F-802). A part with no place on the plate, or too tall, goes on the middle with the warning `DOES_NOT_FIT` and the fit check's reason ("Checks and targets").
+  - The core gives the worker that point and what the file records ("Geometry worker", `export`). It copies the file to `exports/<part>-<version>-print.3mf`, by the rules of `export`.
+  - The answer names the target, its line and the settings the printer profile suggests for its nozzle, when it suggests some. The user picks them in the slicer (Appendix A, 2.14).
+  - `orientation` takes only `as_modeled` until F-506. The part prints as it was modeled: +Z is the build direction.
 - **A tool without an executor** is refused with `DENIED`, which names the tool. The registry validates its input first, so every tool in the catalogue keeps its schema, whether it runs or not.
 
 ## Geometry worker, feature graph and stable references
@@ -1022,6 +1038,11 @@ The request is a `rebuild_part` request without `mesh_dir`, plus `format` (`step
 - The tolerances are fixed and finer than the viewport's (NF-09): a facet strays from the surface by at most 0.01 mm, and neighbouring facets differ by at most 5°. Points that round to the same millionth of a millimetre are one vertex, so the mesh is closed. `triangles` counts the facets of a mesh, for each body and in all; a STEP file has none, so its answer leaves them out.
 - A 3MF holds one object per body, named after the body, in millimetres, with fixed UUIDs, so the same part gives the same bytes. A body whose mesh is not closed and oriented stops the export with `KERNEL_FAILED`. An STL is binary and holds every body.
 - A STEP file holds the exact surfaces, in millimetres, as one assembly named after the part with one product per body, named after the body. The same part gives the same bytes (NF-09): the time in the file's header is fixed at 1970-01-01, and the numbers the kernel gives the assembly's links, which it counts over the life of the process, start at 1 in every file.
+- A 3MF request may carry `print`, for the slicer (F-509). It holds `plate_center_mm`, two numbers, and `metadata`, at most 64 names in lower snake case with text values.
+  - The worker moves every body by one translation: the part's bounding box is centred on that point, and its lowest point lies on the plate. It does not turn the part.
+  - The file names the app as `Application` and the part as `Title`. Each entry of `metadata` goes in the namespace `https://github.com/AdiB0012/ai-cad-workbench/slicer-3mf/1`. An object is named after the part, or `<part> <body>` when the part has more than one body.
+  - The file holds no colours, no materials and no slicer settings. Bambu Studio reads only the shapes of a file another program wrote, and asks about its colours. OrcaSlicer lays a settings file it finds over the user's presets, so a partial one would change them.
+  - A `print` with another format, or one the worker cannot read, is `-32602`.
 - A part without a body is `INVALID_INPUT`. A file that cannot be made or written is `KERNEL_FAILED` with the reason and no path. A kernel that did not load, or a fault of the worker's own, is `WORKER_CRASHED`: it says nothing about the part. These errors name no feature; one that names a feature is the part's own, from its replay. A malformed request, or a folder the worker refuses, is `-32602`.
 
 #### `check`
@@ -1320,7 +1341,7 @@ The next step for a part is derived the same way, from its status, its open warn
 
 | Path | How it works | Release |
 | --- | --- | --- |
-| File handoff | Writes the 3MF with plates, orientation and material, then opens it in Bambu Studio or OrcaSlicer | R1 |
+| File handoff | Writes a 3MF of the part on its target's plate, clear of the exclusion zones, with the target and the suggested settings, then opens it in Bambu Studio or OrcaSlicer. The file is no slicer project, so the user picks the printer, filament, plate and process there | R1 |
 | Bambu Connect | Slices on the command line, then opens the job with `bambu-connect://import-file` | R2 |
 | Direct LAN | Reads status and AMS filaments over MQTT, uploads over FTP, starts after the user clicks Start | R3 |
 
@@ -1389,7 +1410,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - Four areas from section 7 of the spec: project tree, viewport, AI panel, issues and history.
 - Mode tabs: Design and Print prep in R1; Assemble arrives with R2, Analyze with R3. A mode changes the toolbar, the checks that run and what the side panels show, never the data. Its panels read the same stores as every other view.
 - The project tree with lifecycle status and the AI panel stay in every mode. When an AI turn shows a preview, the AI panel comes to the front (spec section 7): a minimized or hidden panel opens. The plan card lists the changes, with the value before and after, above Reject and Accept.
-- **Export menu** (F-702). Each part's row in the project tree has an Export button. It opens a small menu under it with 3MF, STEP and STL, each with what it is for. A line under the row then names the file and its size, or says why there is none; it goes once the model changes, since the file is then of an earlier version. Each format of each part is a registered action, so the palette exports without the menu (NF-20), also while the project panel is closed; the panel then opens for the answer.
+- **Export menu** (F-702). Each part's row in the project tree has an Export button. It opens a small menu under it with the file for the slicer, then 3MF, STEP and STL, each with what it is for. A line under the row then names the file and its size, or says why there is none. For the slicer, it also names what the part is made for and the suggested settings, to pick in the slicer, and says when the part does not fit the plate as modeled, with the core's reason as its tooltip (F-509). The line goes once the model changes, since the file is then of an earlier version. Each entry of each part is a registered action, so the palette exports without the menu (NF-20), also while the project panel is closed; the panel then opens for the answer.
 - **Model menu** (F-300, F-313). A button beside Send names the model in use and where it runs, such as "Sonnet 5.5 Claude plan". A small menu opens right above it, as menus open in a desktop app. At the top it lists the models of the source in use, with the one in use checked; the digits 1 to 9 pick them. Below, each other source has a row: Claude plan, Claude API and Local (Server when the address is not this computer). The row names the source's saved model and opens a submenu with its models and one line on its state. For the source in use, that line shows only when it needs the user: Claude Code missing or signed out, no key saved, a server that did not answer, or a list cut to the first 100 of all. A click picks the model through `model_set`. Opening the menu or a submenu asks Claude Code or the server once. The arrows, Right, Left and Escape move through it as through a desktop menu. Local-only mode turns off the models that are not on this computer. Each model is a registered action, so the palette can switch to it too, except the models of a server that is not on this computer (NF-20). "Model settings…" opens Settings, AI providers, with one card for each way: its state, its key or server address, and a model field with a Use button.
 - **Capabilities** (F-302). Each card in Settings, AI providers ends with a table of what its model can do. A yes-or-no value has a list: Auto, which shows what detection found or the app assumes, Yes and No. A token count has a field; empty is Auto. A value the adapter decides shows as text. Each row says where its value comes from, and the table says whom detection asked; Detect again asks anew. A value the core refuses shows under the table with the reason. A card detects its model once when it shows it. While the model in use reads no images, the paperclip is off and says why, and a note above the message box says the conversation's images are not sent to it. While it calls no tools, a note says it can talk about the model but not change it. While a reply streams, "Thinking…" shows when its model reasons.
 - **Printers** (F-500, F-801). Settings, Printers and calibration lists the printers first: each with its size, nozzles and layer heights, where it comes from, and which one new projects start with. "Import from a slicer…" opens a panel under it that calls `printers_scan` and lists the presets per slicer, the user's own first. A preset can be imported; one that was imported already says so, or offers an update when the slicer's values differ from the kept ones, which the window finds by comparing the two profiles without their ids. A preset that makes no printer shows why, and files that did not read are listed by name. Removing an imported printer asks first, as its calibrations go with it (F-209). Below are the fit tables, which start at the printer for new projects. An imported printer without a calibration names the built-in one whose defaults it shows. The wizard closes when its printer is removed.

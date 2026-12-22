@@ -30,7 +30,7 @@ use acw_core::transaction::NoJournal;
 use acw_store::session::load_state;
 use acw_store::{Project, layout};
 use acw_tools::{
-    CommandPath, CoreExecutor, Envelope, ErrorCode, MemoryLog, Registry, Request, Sinks,
+    CommandPath, Context, CoreExecutor, Envelope, ErrorCode, MemoryLog, Registry, Request, Sinks,
 };
 use acw_workers::Supervisor;
 use common::{copy_dir, golden, open};
@@ -1258,4 +1258,83 @@ fn verify_measures_a_plan_on_the_staged_build_with_the_kernel() {
         verdict.checks[3].detail.as_deref(),
         Some("the diameter of holes.side[b] is 3.4 mm; the plan wants at most 3 mm")
     );
+}
+
+/// ACW-58, "Done when" (AC-04): the file for the slicer lands in
+/// `exports/`, made for the part's target, through the same path as the
+/// window's command and the agent's call (F-509). The worker's tests check
+/// where the part sits in it; opening it in the slicers is checked by hand.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_part_goes_to_the_slicer_made_for_its_target() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("split", scratch.path());
+    let root = scratch.path().join("split");
+    let mut call = |tool: &str, input: Value, based_on: u64| {
+        // Setting the target asks the user first (F-209): this is the click.
+        let click = path.user_clicked(&Context::user(), tool, &input);
+        let envelope = path.hand(
+            Request {
+                tool,
+                input: &input,
+                confirmation: click.as_ref(),
+                at: "2026-12-22T10:00:00Z",
+            },
+            tool,
+            based_on,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        );
+        path.registry().conforms(tool, &envelope).unwrap();
+        envelope
+    };
+    let part = json!({ "part": "grooved" });
+    // The golden project is made for no printer, so the file has no plate.
+    let refused = call("export_slicer_3mf", part.clone(), 1);
+    let error = refused.error.expect("refused");
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert!(error.message.contains("set_target"), "{}", error.message);
+    let set = call(
+        "set_target",
+        json!({ "printer": "bambu-lab-p1s", "material": "pla" }),
+        1,
+    );
+    assert!(set.ok, "{set:?}");
+    let exported = call("export_slicer_3mf", part.clone(), 2);
+    assert!(exported.ok, "{exported:?}");
+    let measure = &exported.measure;
+    let version = measure["version"].as_str().unwrap();
+    let file = measure["file"].as_str().unwrap();
+    assert_eq!(file, format!("exports/grooved-{version}-print.3mf"));
+    let data = std::fs::read(root.join(file)).unwrap();
+    assert!(data.starts_with(b"PK\x03\x04"));
+    assert_eq!(measure["bytes"], data.len());
+    assert_eq!(
+        measure["target"],
+        "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla"
+    );
+    assert_eq!(
+        measure["made_for"],
+        "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate"
+    );
+    let volume = measure["volume_mm3"].as_f64().unwrap();
+    assert!((volume - 14_161.0).abs() <= 14_161.0 * 1e-4, "{volume}");
+    // The P1S profile's settings for its 0.4 mm nozzle (ACW-51), and a part
+    // that fits the plate.
+    assert_eq!(measure["settings"]["layer_height_mm"], 0.2);
+    assert_eq!(measure["settings"]["wall_count"], 2);
+    assert!(exported.warnings.is_empty(), "{exported:?}");
+    // The same part again is the same file (NF-09), beside a plain 3MF.
+    assert_eq!(call("export_slicer_3mf", part, 2).measure, *measure);
+    let plain = call("export", json!({ "part": "grooved", "format": "3mf" }), 2);
+    assert!(plain.ok, "{plain:?}");
+    assert_ne!(
+        std::fs::read(root.join(plain.measure["file"].as_str().unwrap())).unwrap(),
+        data
+    );
+    let files = std::fs::read_dir(root.join(layout::EXPORTS)).unwrap();
+    assert_eq!(files.count(), 2);
+    assert_eq!(path.transactions().revision(), 2);
 }

@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.9: full definitions of the 29 most-used R1 tools. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.15: full definitions of the 30 most-used R1 tools. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -4221,6 +4221,138 @@
           "volume_mm3": 61740.0
         }
       }
+    },
+    {
+      "name": "export_slicer_3mf",
+      "version": 1,
+      "group": "export",
+      "effect": "io",
+      "risk": "safe",
+      "executor": [
+        "worker",
+        "core"
+      ],
+      "summary": "A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as modeled, on its target's plate clear of the no-go zones, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer.",
+      "requirements": [
+        "F-509",
+        "F-800"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "orientation": {
+            "enum": [
+              "as_modeled",
+              "best"
+            ],
+            "description": "Default: as_modeled. best is refused until orientations are scored (F-506)."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "file",
+          "version",
+          "bytes",
+          "target",
+          "made_for"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "triangles": {
+            "type": "integer"
+          },
+          "volume_mm3": {
+            "type": "number"
+          },
+          "target": {
+            "type": "string",
+            "description": "The name of the target the file is made for (F-800)."
+          },
+          "made_for": {
+            "type": "string",
+            "description": "Printer, nozzle, material and plate: what to pick in the slicer."
+          },
+          "settings": {
+            "type": "object",
+            "description": "The settings to pick in the slicer: the defaults of the target's printer for its nozzle. Left out when the target pins none.",
+            "required": [
+              "layer_height_mm",
+              "line_width_mm",
+              "wall_count",
+              "top_layer_count",
+              "bottom_layer_count",
+              "sparse_infill_pct"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "layer_height_mm": {
+                "type": "number"
+              },
+              "line_width_mm": {
+                "type": "number"
+              },
+              "wall_count": {
+                "type": "integer"
+              },
+              "top_layer_count": {
+                "type": "integer"
+              },
+              "bottom_layer_count": {
+                "type": "integer"
+              },
+              "sparse_infill_pct": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "CHECK_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "motor_mount"
+        },
+        "measure": {
+          "file": "exports/motor_mount-3f9a2c1e-print.3mf",
+          "version": "3f9a2c1e",
+          "bytes": 96211,
+          "triangles": 4380,
+          "volume_mm3": 18420.5,
+          "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla",
+          "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
+          "settings": {
+            "layer_height_mm": 0.2,
+            "line_width_mm": 0.42,
+            "wall_count": 2,
+            "top_layer_count": 5,
+            "bottom_layer_count": 3,
+            "sparse_infill_pct": 15.0
+          }
+        }
+      }
     }
   ],
   "catalogue_only": [
@@ -4357,21 +4489,6 @@
         "AD-13"
       ],
       "summary": "Move the project to a newer fit table; lists the parts it changes."
-    },
-    {
-      "name": "export_slicer_3mf",
-      "version": 1,
-      "group": "export",
-      "effect": "io",
-      "risk": "safe",
-      "executor": [
-        "worker",
-        "core"
-      ],
-      "requirements": [
-        "F-509"
-      ],
-      "summary": "A 3MF with plates, orientation, material and suggested settings for OrcaSlicer, Bambu Studio or PrusaSlicer."
     },
     {
       "name": "open_in_slicer",
