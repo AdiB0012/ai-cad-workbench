@@ -182,6 +182,8 @@
   "preview.targetDefault": "follows the project",
   "target.nozzle": "{mm} mm nozzle",
   "target.nozzleHardened": "{mm} mm hardened steel nozzle",
+  "target.nozzleBrass": "{mm} mm brass nozzle",
+  "target.nozzleCarbide": "{mm} mm tungsten carbide nozzle",
   "target.unreadable": "target {name}, which cannot be read",
   "viewport.label": "3D view",
   "viewport.tools": "View tools",
