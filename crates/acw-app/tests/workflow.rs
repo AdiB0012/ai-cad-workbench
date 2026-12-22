@@ -321,9 +321,18 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
     let data = std::fs::read(&file).unwrap();
     assert!(data.starts_with(b"PK\x03\x04"), "a 3MF is a zip");
     assert_eq!(status(&run, "mount")["status"], "print_ready");
-    // ACW-65: the user marks the part as printed, and the print record
-    //   keeps its version, target and material (F-903). The part's status
-    //   is then Printed (F-900).
+    // The user marks the part as printed: the record keeps its version and
+    // target, and the part is Printed (F-903, F-900).
+    let based_on = run.slices()["project"]["revision"].clone();
+    let printed = run
+        .invoke(
+            "edit_call",
+            json!({ "tool": "record_print", "input": { "part": "mount", "result": "ok" },
+                    "label": "Mark as printed", "based_on": based_on }),
+        )
+        .unwrap();
+    assert_eq!(printed["result"]["ok"], true, "{printed}");
+    assert_eq!(status(&run, "mount")["status"], "printed");
 
     // Report the fit: the fit coupon's report calibrates the fit table of
     // the project's printer and material (F-501).
@@ -357,8 +366,8 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
     // ACW-66: the user reports a screw hole as too tight; the app proposes
     //   a correction and lists the parts it changes (F-904, AC-17).
     // ACW-82: the parts built on the default fits move to the calibrated
-    //   table in one undoable step (F-501).
-    // ACW-63: the reprinted part's old print shows as outdated (F-900).
+    //   table in one undoable step (F-501). The mount's screw holes then
+    //   change, so its print shows as outdated (F-903).
 
     // The project opens again with the part as it was accepted.
     run.invoke("project_close", json!({})).unwrap();
@@ -375,6 +384,9 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
         .map(|f| f["id"].as_str().unwrap())
         .collect();
     assert_eq!(features, ["outline", "plate", "boss", "screws"], "{parts}");
+    let prints = parts[0]["prints"].as_array().unwrap();
+    assert_eq!(prints.len(), 1, "{parts}");
+    assert_eq!(prints[0]["outdated"], false, "{parts}");
 
     assert_eq!(
         model.requests().len(),
@@ -384,9 +396,9 @@ fn a_single_part_goes_from_words_to_a_print_and_a_fit_report() {
     runtime.block_on(run.supervisor.shutdown());
 }
 
-// The flow "Print feedback" (spec section 2, R1; UC-09) goes here once its
-// steps exist: a printed part that does not fit (ACW-65's print record),
-// the user's fit report and the app's correction of the fit table or the
-// part (ACW-66, AC-17), and the reprint of what is outdated (ACW-63). Its
-// test starts from the single part above, printed, and ends with the part
+// The flow "Print feedback" (spec section 2, R1; UC-09) goes here once
+// ACW-66 builds its middle: a printed part that does not fit, the user's
+// fit report and the app's correction of the fit table or the part
+// (F-904, AC-17), and the reprint of what is outdated (F-900). Its test
+// starts from the single part above, printed, and ends with the part
 // rebuilt on the corrected fit and its old print outdated.
