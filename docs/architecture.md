@@ -4,19 +4,31 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.47, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.48, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.47
+### Changes in version 0.48
 
-Version 0.47 imports printer profiles from OrcaSlicer and PrusaSlicer (ACW-53, F-500).
+Version 0.48 imports printer profiles from OrcaSlicer and PrusaSlicer (ACW-53, F-500).
 
 | Area | Change |
 | --- | --- |
-| Checks and targets | What the import reads in each slicer's files, how a preset becomes a profile, and which presets are refused. A profile holds the layer heights of each nozzle. What a slicer does not say stays unknown. |
+| Checks and targets | What the import reads in each slicer's files, how a preset becomes a profile, and which presets are refused. A profile holds the layer heights of each nozzle. What a slicer does not say stays unknown. A target pinned with a version 1 profile takes the layer heights when it is read. |
 | Rules engine | An imported printer builds with the default fit tables of a built-in one until it is calibrated (a working choice on ACW-53 that the owner can change). |
 | Data and storage | The library's third table holds the imported printers. |
 | Files | `settings.json` schema 6 keeps the printer new projects start with. |
 | UI architecture | The printer commands and the printers slice. |
+
+### Changes in version 0.47
+
+Version 0.47 exports a part to the project as STEP, STL or 3MF (ACW-52, F-702, AC-04).
+
+| Area | Change |
+| --- | --- |
+| Executors | `export@1` runs on the geometry worker, on the part as the caller sees it. The core copies the file to `exports/` and never replaces one that differs. |
+| Geometry worker | `export` writes STEP too: named bodies in millimetres, the same bytes for the same part. An error of the export itself names no feature. |
+| Part lifecycle | What a part's version is hashed from, and that a file name carries its first 8 digits. |
+| Talking to the core | `export_call` runs an export tool for the window. |
+| Layout, modes and languages | Each part's row in the project tree has an Export menu. |
 
 ### Changes in version 0.46
 
@@ -645,6 +657,12 @@ Every error names where it happened (part, feature, reference) and carries up to
 - **Edits of a part's graph** run in the core too: `set_feature`, `delete_feature`, `set_alias`, and `create_part` for a new part. The rebuild gate checks the part each one changes, so a deletion that a later feature depends on is refused at that feature, with its error (Appendix A, 2.7). A deletion is measured like an edit, over the whole part. `delete_part` takes a whole part out, so nothing is left to rebuild; it reports the features the part held.
 - **`set_target`** runs in the core and pins from the printers, materials and fit tables of the app's library (Appendix A, 2.9). The app shares them with the executor as a catalog, and replaces it whenever the library changes. The library is not part of the model, so a replay of an action log gives the same target only with the same library; the change itself, the journal and undo hold every value.
 - **`measure` and `find_faces`** go to the geometry worker's `query`, on the part as the caller sees it: the committed model for a read, the staged one inside a turn.
+- **`export`** goes to the geometry worker too, on the part as the caller sees it (F-702). The worker writes the file to the project's `.cache/export/`, and the core copies it to `exports/<part>-<version>.<format>`, since a worker writes no project file. `<version>` is the first 8 digits of the part's version ("Manufacturing, printer and part lifecycle").
+  - The core never replaces a file that differs (F-209), such as one a slicer saved the user's work over. The copy then takes the next free name, `<part>-<version>-2.<format>` and so on. A file with the same bytes is the export itself, so exporting a part twice leaves one file.
+  - Inside a turn, the export shows what the turn has built so far. Its file stays when the user rejects the change: the version in its name tells it apart from an export of the committed part.
+  - `exports/` may not be a link: the file would leave the project without the user's say (F-209). The core refuses it as `INVALID_INPUT`.
+  - `export@1` lists no `KERNEL_FAILED` and no reference errors, so the core reports a part that does not rebuild as `INVALID_INPUT`, and a file that could not be made or written as `CHECK_FAILED`. The text of a file error gives the kind of error and never the path (NF-13).
+  - `orientation` takes only `as_modeled` until orientations are scored (F-506). `best` is `INVALID_INPUT`.
 - **A tool without an executor** is refused with `DENIED`, which names the tool. The registry validates its input first, so every tool in the catalogue keeps its schema, whether it runs or not.
 
 ## Geometry worker, feature graph and stable references
@@ -698,7 +716,7 @@ The core rebuilds before a hand edit commits, and before a call of a turn is sta
 | `preview_change` | The same replay for a staged revision; returns meshes and measurements and commits nothing |
 | `query` | Measure named faces and edges for `measure@1` (F-109), and list face names for `find_faces@1` (F-106); mass properties follow (F-600) |
 | `check` | Printability checks against the target’s nozzle, material and volume (F-504, F-802) |
-| `export` | STEP, STL and 3MF geometry (F-702); 3MF and STL so far |
+| `export` | STEP, STL and 3MF geometry (F-702) |
 | `health`, `shutdown` | Heartbeat and clean stop for the supervisor |
 
 The worker keeps no model between calls. Every call carries the full feature list with its hashes, so a restarted worker needs nothing restored, a preview needs no code path of its own, and any worker in the R2 pool can take any part. Cache keys add the worker build and the OCP version, so an app update never reuses solids from another kernel.
@@ -784,7 +802,7 @@ A request the worker cannot read is `-32602`. A measurement that cannot be made,
 
 #### `export`
 
-The request is a `rebuild_part` request without `mesh_dir`, plus `format` (`3mf` or `stl`) and `out_dir`, the absolute path of a `.cache/export` folder ("Caches and meshes"). The worker replays the part and writes it:
+The request is a `rebuild_part` request without `mesh_dir`, plus `format` (`step`, `3mf` or `stl`) and `out_dir`, the absolute path of a `.cache/export` folder ("Caches and meshes"). The worker replays the part and writes it:
 
 ```json
 {"part": "fit_coupon", "format": "3mf", "file": "<64 hex digits>.3mf", "bytes": 93482, "triangles": 7284,
@@ -792,9 +810,10 @@ The request is a `rebuild_part` request without `mesh_dir`, plus `format` (`3mf`
 ```
 
 - The file is named by the SHA-256 of its bytes and the format, and the core reads it from the folder it named. It never takes a path from the worker.
-- The tolerances are fixed and finer than the viewport's (NF-09): a facet strays from the surface by at most 0.01 mm, and neighbouring facets differ by at most 5°. Points that round to the same millionth of a millimetre are one vertex, so the mesh is closed.
+- The tolerances are fixed and finer than the viewport's (NF-09): a facet strays from the surface by at most 0.01 mm, and neighbouring facets differ by at most 5°. Points that round to the same millionth of a millimetre are one vertex, so the mesh is closed. `triangles` counts the facets of a mesh, for each body and in all; a STEP file has none, so its answer leaves them out.
 - A 3MF holds one object per body, named after the body, in millimetres, with fixed UUIDs, so the same part gives the same bytes. A body whose mesh is not closed and oriented stops the export with `KERNEL_FAILED`. An STL is binary and holds every body.
-- A part without a body is `INVALID_INPUT`. A file that cannot be written is `KERNEL_FAILED` with the system's reason and no path. A malformed request, or a folder the worker refuses, is `-32602`.
+- A STEP file holds the exact surfaces, in millimetres, as one assembly named after the part with one product per body, named after the body. The same part gives the same bytes (NF-09): the time in the file's header is fixed at 1970-01-01, and the numbers the kernel gives the assembly's links, which it counts over the life of the process, start at 1 in every file.
+- A part without a body is `INVALID_INPUT`. A file that cannot be made or written is `KERNEL_FAILED` with the reason and no path. A kernel that did not load, or a fault of the worker's own, is `WORKER_CRASHED`: it says nothing about the part. These errors name no feature; one that names a feature is the part's own, from its replay. A malformed request, or a folder the worker refuses, is `-32602`.
 
 ### Caches and meshes
 
@@ -803,7 +822,7 @@ The request is a `rebuild_part` request without `mesh_dir`, plus `format` (`3mf`
 - The worker writes meshes only to the folder the request names ("Runtime processes"). It refuses the folder unless the path is absolute, holds no `..`, and ends in `.cache/mesh` inside a folder that holds `project.toml`. Neither `.cache` nor `mesh` may be a link.
 - A mesh file is written under a temporary name, flushed to disk and then renamed, so a crash cannot leave a short file under a handle. A file of the wrong size is written again. The first write to a folder in a worker's life deletes temporary files older than ten minutes, which a killed worker left behind.
 - A mesh is a view. One that cannot be made or written does not fail the rebuild: the body carries `mesh_error` in place of `mesh`.
-- Exports go to `.cache/export/<hash>.<format>`, written the same way as meshes. The worker refuses the folder unless it passes the same checks, ends in `.cache/export`, and lies in a project folder or in the app cache folder the core named at start.
+- Exports go to `.cache/export/<hash>.<format>`, written the same way as meshes. The core copies a project's exports from there to `exports/` ("Executors"). The worker refuses the folder unless it passes the same checks, ends in `.cache/export`, and lies in a project folder or in the app cache folder the core named at start.
 - A mesh is for the viewport only, and its tolerances are fixed (NF-09): a facet strays from the surface by at most 0.1% of the body's diagonal, but the limit is never below 0.01 mm, and neighbouring facets differ by at most 20°. The worker drops any mesh a shape already carries before it meshes it, so the bytes depend on the body alone. Export uses its own, finer tolerances (F-702).
 - A mesh file holds these sections, little-endian, each 4-byte aligned:
 
@@ -859,6 +878,7 @@ The project folder on disk is the durable truth. The core holds one in-memory co
 | `checks/` | JSON, latest result per part and target | Yes | R1 |
 | `logs/agent/` | JSON Lines, one file per session | Optional | R1 |
 | `skeleton.json`, `interfaces.json`, `assembly.json`, `plan.json`, `components.lock` | JSON | Yes | R2 |
+| `exports/` | Exported parts: STEP, STL and 3MF | Optional | R1 |
 | `.cache/` | Meshes and solids; safe to delete | No | R1 |
 | `.acw/` | Journal and project lock | No | R1 |
 
@@ -867,7 +887,7 @@ The app keeps its own settings, apart from any project, in `settings.json` in th
 ### Rules
 
 - The core is the only writer. If files change on disk from outside (a git checkout, a hand edit), a file watcher notices and the app offers to reload. If unsaved edits exist at that moment, the app asks which side wins and never merges silently.
-- A lock file in `.acw/` keeps a second app instance from opening the same project. Every file is saved by writing a temporary file and renaming it, so a crash during a save cannot leave half a file.
+- A lock file in `.acw/` keeps a second app instance from opening the same project. Every file is saved by writing a temporary file and renaming it, so a crash during a save cannot leave half a file. A temporary file that is there already is removed first: it may be a link out of the project.
 - Every file carries `schema_version`. On open, the core backs the project up and runs ordered migrations (NF-22).
 - Secrets never enter the folder or the library database. API keys and the printer access code live in the OS keychain (F-306, F-811).
 
@@ -966,7 +986,7 @@ Manufacturing knowledge lives in the Rust rules engine and in data, never in the
 
 A geometry edit on any later state returns the part to Modeled; a fit correction does the same for every part it touches.
 
-A part’s version is the hash at the end of its feature chain, which covers the resolved inputs and the fit values. A print record stores that hash, and a print is outdated when the two differ. Undoing back to the printed geometry makes the print current again, and renaming an alias or rewording an intent changes nothing.
+A part’s version is the hash at the end of its feature chain, which covers the resolved inputs and the fit values. The core works it out from the rebuild request, without the worker: the SHA-256 of the part's id and the `hash` of each feature in order. The whole hash is the version; a file name and a tool's answer carry its first 8 digits (Appendix A, 2.10). A print record stores that hash, and a print is outdated when the two differ. Undoing back to the printed geometry makes the print current again, and renaming an alias or rewording an intent changes nothing.
 
 The next step for a part is derived the same way, from its status, its open warnings and its fit state (F-906).
 
@@ -1009,14 +1029,15 @@ The next step for a part is derived the same way, from its status, its open warn
   - A target nothing is made for any more leaves the file. A print record therefore keeps the values it was printed with, not only the target's name (F-903, D-15).
 - **Printer profiles:** the Bambu Lab P1P and P1S profiles ship as data. Profiles from OrcaSlicer and PrusaSlicer are imported from their profile files into the library database (F-500, F-801).
   - The built-in profiles are TOML files in `crates/acw-print/data/printers/`, compiled into the app. Each holds the build volume, the usable area (printable area, edge margin, exclusion zones and printable height, as the vendor's slicer limits a stock printer), the enclosure, the nozzles and the plates, with the nozzle and plate that ship with the printer marked.
-  - A profile also holds the thinnest and the thickest layer each nozzle prints (F-500). The built-in ones take them from Bambu Studio's printer presets.
+  - A profile also holds the thinnest and the thickest layer each nozzle prints (F-500). The built-in ones take them from Bambu Studio's printer presets. Profiles got them with schema version 2. A target that a project pinned with version 1 takes them, and nothing else, from the built-in profile when it is read (NF-22).
+  - A profile lists no materials, though F-500 names them. The materials are the library's (F-502), and each printer has a fit table for each of them (D-07). Whether F-500 means more, such as the filaments a slicer lists for a printer, is an open question below.
   - Every group of a built-in profile's values cites its sources: a title, an address and the day the values were last compared with it. A built-in profile whose values cite nothing, or cite a source it does not list, is refused. The checks are the rules engine's, shared with materials and fit tables.
 - **Printer import:** `acw-print` reads the presets of an installed OrcaSlicer or PrusaSlicer from the slicer's settings folder: the system's folder for app settings, or the one its Flatpak uses on Linux (F-500). It only reads files, as data: the slicer never runs, and nothing is written there (NF-25). It reads on a blocking thread, outside the command queue (NF-05).
   - The import lists the presets the user saved, and the slicer's own presets for the printers the user added in it. One preset gives one profile, so a printer the slicer lists per nozzle size is imported per nozzle size. Importing a preset again takes its new values and keeps the printer's id, and so its calibrations.
-  - A preset names only what it changes, so its settings are worked out through the presets it builds on. OrcaSlicer keeps its own presets as JSON files up to version 2.4, and from 2.5 in one binary cache per vendor (`.opc`). The import reads both, and of two copies the newer one. It knows layout version 2 of the cache, the one every 2.5 release writes; another version is refused by its number, never guessed. PrusaSlicer keeps INI files.
+  - A preset names only what it changes, so its settings are worked out through the presets it builds on. A vendor's preset builds on that vendor's alone, since vendors share names. OrcaSlicer keeps its own presets as JSON files up to version 2.4, and from 2.5 in one binary cache per vendor (`.opc`). The import reads both, and of two copies the newer one. It knows layout version 2 of the cache, the one every 2.5 release writes; another version is refused by its number, never guessed. PrusaSlicer keeps INI files.
   - The build volume is the slicer's printable area and height. The usable area is what every extruder reaches, less the excluded areas, which become rectangles; a slanted one takes the box around it. A layer height the preset leaves open is worked out as the slicers do.
   - What a slicer does not say stays unknown: the enclosure, and the nozzle's material where the preset leaves it open. A check that needs it says so. The one plate of an imported printer stands for the plate the user sets in the slicer. An imported profile cites nothing; it names its slicer and preset.
-  - A resin printer, and a bed that is no rectangle, such as a delta printer's, are refused with the reason, since the size and fit checks need a rectangle. So is a preset that builds on one the slicer does not have, or whose values make no sense. A file that does not read is named, and the other printers are still listed.
+  - A resin printer, and a bed that is no rectangle, such as a delta printer's, are refused with the reason, since the size and fit checks need a rectangle. So is a preset that builds on one the slicer does not have, or whose values make no sense. A file that does not read is named, and the other printers are still listed. So is a preset that says neither what it holds nor which printer it is for.
 - After each committed rebuild, `acw-checks` runs the live fit check against the usable volume (F-802) and the R1 printability checks: overhangs, minimum wall, smallest feature (F-504).
 - A failed rebuild blocks the commit; a check finding never does. It holds the part at Modeled and shows as a warning, so unfinished work can always be saved.
 - Check results are keyed by part hash and target, so an unchanged part is never checked twice. An AI turn runs the same checks on its staged revision before the preview, and the size check reads the bounding box that the rebuild returns, so an oversized part is flagged at once (F-802).
@@ -1042,6 +1063,7 @@ The Svelte UI is a thin view. It renders state the core pushes, sends commands b
 - **Commands** (Tauri `invoke`) for requests: run a tool, accept or reject a preview, undo, send a chat message.
 - **Hand edits** go through `edit_call`, with the tool, its input, the label for the history and the model revision the window showed. The core takes only a tool whose effect is `propose`, runs it through the registry like any other call and answers with the tool's result; a refusal is the result's error, not a failed command. `edit_preview` answers the same for a live preview and commits nothing (F-107, F-902). For a tool whose risk is `confirm`, the window first shows a confirmation dialog and sends `confirmed: true` only after the user's click there. The core makes the call's confirmation from it, bound to that tool and input, and only for a call that waits for one (F-209). Without it, the registry refuses the tool with `DENIED`.
 - **Tools** go through `tools_list`. It answers with the tools the right-click menu may offer: the `propose` and `read` tools a model may call too while it builds, so neither `ask_questions` nor `submit_plan`, which only a turn can use. A tool without an executor in this build is left out until it has one. Each comes with its `name@version`, effect, risk and input schema (F-120). A tool version never changes (tool layer rule 3), so the window asks once at start and holds no model state by keeping the answer (AD-01). It needs no open project.
+- **Exports** go through `export_call`, with the tool, its input and the label for the action log (F-702). The core takes only a tool of the `export` group whose effect is `io` and refuses any other as `not_an_export`. It runs the tool on the committed model in its turn of the queue (AD-16). The answer is the tool's result, which names the file from the project folder. An export changes no model, so it makes no undo step; the action log keeps it (F-213).
 - **Selection** goes through `selection_set`, with what the window clicked: a face or an edge of a body's mesh, by the mesh's handle and its face numbers, or a part by its id, and whether to add it. The core names it from the meshes slice (F-110). `selection_clear` selects nothing.
 - **Chat** goes through `chat_send` with the message's text; the core adds the attached images and the selection (F-200). The answer comes once the message is in the conversation. The reply streams on the async runtime, apart from the command queue, so a rebuild never holds up a piece. Each piece goes out as an `agent:stream` event, `{turn, seq, text, thinking}`: `turn` is the reply's message id, and `seq` counts its pieces from 0. A piece with `thinking` and no text says the model has started to reason; text that follows ends it (F-302). Before a turn's first request, the core detects its model if detection has no answer for it yet, and waits 2 seconds for it at most. The reply's end comes as a patch. The reply starts in the same change that adds the message, so a stop or a project closing right after the message finds it. `chat_stop` stops the turn: the reply, keeping what it said and dropping the provider's call (F-309), a tool call or Verify that runs, or a wait for a click (F-209). `chat_confirm`, with `allow`, is the user's click on the call that waits; without one waiting it is `no_confirmation`, and a message while one waits is `confirmation_waiting`. `chat_approve` approves the plan card of a reply, with the user's edit of the plan or without one, and its build streams like a message's reply. `chat_accept`, with the label of the undo step in the window's language, and `chat_reject` decide on the build's change (F-204, F-205). `chat_attach_image` opens the system's file picker over the window, and `chat_detach_image` takes an image off the next message. Connecting a model is a change of its own, so the window's first snapshot names the model.
 - **Keys** go through `keys_save`, with the provider and the key, and `keys_remove`, with the provider (F-306). The core hands the key to the OS keychain on a blocking thread, outside the command queue, since the keychain may wait for the user to unlock it. The answer and the patch say only whether a key is saved.
@@ -1088,6 +1110,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - Four areas from section 7 of the spec: project tree, viewport, AI panel, issues and history.
 - Mode tabs: Design and Print prep in R1; Assemble arrives with R2, Analyze with R3. A mode changes the toolbar, the checks that run and what the side panels show, never the data. Its panels read the same stores as every other view.
 - The project tree with lifecycle status and the AI panel stay in every mode. When an AI turn shows a preview, the AI panel comes to the front (spec section 7): a minimized or hidden panel opens. The plan card lists the changes, with the value before and after, above Reject and Accept.
+- **Export menu** (F-702). Each part's row in the project tree has an Export button. It opens a small menu under it with 3MF, STEP and STL, each with what it is for. A line under the row then names the file and its size, or says why there is none; it goes once the model changes, since the file is then of an earlier version. Each format of each part is a registered action, so the palette exports without the menu (NF-20), also while the project panel is closed; the panel then opens for the answer.
 - **Model menu** (F-300, F-313). A button beside Send names the model in use and where it runs, such as "Sonnet 5.5 Claude plan". A small menu opens right above it, as menus open in a desktop app. At the top it lists the models of the source in use, with the one in use checked; the digits 1 to 9 pick them. Below, each other source has a row: Claude plan, Claude API and Local (Server when the address is not this computer). The row names the source's saved model and opens a submenu with its models and one line on its state. For the source in use, that line shows only when it needs the user: Claude Code missing or signed out, no key saved, a server that did not answer, or a list cut to the first 100 of all. A click picks the model through `model_set`. Opening the menu or a submenu asks Claude Code or the server once. The arrows, Right, Left and Escape move through it as through a desktop menu. Local-only mode turns off the models that are not on this computer. Each model is a registered action, so the palette can switch to it too, except the models of a server that is not on this computer (NF-20). "Model settings…" opens Settings, AI providers, with one card for each way: its state, its key or server address, and a model field with a Use button.
 - **Capabilities** (F-302). Each card in Settings, AI providers ends with a table of what its model can do. A yes-or-no value has a list: Auto, which shows what detection found or the app assumes, Yes and No. A token count has a field; empty is Auto. A value the adapter decides shows as text. Each row says where its value comes from, and the table says whom detection asked; Detect again asks anew. A value the core refuses shows under the table with the reason. A card detects its model once when it shows it. While the model in use reads no images, the paperclip is off and says why, and a note above the message box says the conversation's images are not sent to it. While it calls no tools, a note says it can talk about the model but not change it. While a reply streams, "Thinking…" shows when its model reasons.
 - **Materials** (F-502). Settings, Materials lists the materials on the left; the user's own and the edited ones carry a badge. The one picked shows in a form: name, the filament it is based on, density, strength along and across the layers with how the test bars were treated, the heat limit with its ISO 75 load, the shrinkage and the minimum wall in perimeters. The heat limit and the shrinkage each have a box that says whether they are known. Under each group a line names its sources as text, with title, address and the day they were checked, or says the user entered it; the window loads nothing from the address (F-810). A comma counts as the decimal point. Save sends the values; Add a copy adds a copy of the material shown and shows it. Restore, on an edited material, and Delete, on an added one, ask in the form first. Each button is a registered action (NF-20).
@@ -1263,6 +1286,7 @@ Each decision has one status. **From spec:** taken from the Pflichtenheft. **Acc
 - Do release builds offer Claude on the user's plan? AD-22 covers the owner's own use; for anyone else the API key is the default.
 - How do the app's tools reach Claude on the user's plan (F-313)? The adapter turns Claude Code's tools off, so the plan only chats. The app's MCP server (F-310, R3) could offer them to Claude Code; until the owner decides, the agent's tool steps need the API key or a local model.
 - Where do detected capabilities live across sessions (F-302)? This document puts them in the library database, which has no table for them yet; until it has, the core keeps them for the session and detects again after a restart. Values set by hand are kept in `settings.json`.
+- What does F-500 ask of a printer profile with "materials"? This version reads it as the library's materials with a fit table each. It could also mean the filaments a slicer lists for a printer, or the ones the printer's nozzle temperature allows; neither is imported.
 - May the user set every capability by hand, as F-302 says? The adapters decide some themselves: Claude on the plan calls no tools while its tools are off (AD-22), and both Claude adapters only stream. Setting those would change nothing the adapter sends, so the settings show them as set by the app.
 - Does an edge reference take `expect`? Appendix B, 5.2 says it does, as for faces; the tool type `EdgeRef` takes only `edge`. Until the owner decides, the selection names an edge only by faces with names of their own.
 - Which kinds of assertion does the plan card need beyond size, hole diameter, clearance and passed checks? The R1 evaluation tasks will show.

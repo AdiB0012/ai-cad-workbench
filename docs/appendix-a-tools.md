@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.8, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.10, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,22 @@ Dec 22, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.10
+
+Version 0.10 lets `set_target` name every nozzle an imported printer has (ACW-53, F-500).
+
+| Area | Change |
+| --- | --- |
+| 2.9 Manufacturing targets | `nozzle_material` takes `brass`, `tungsten_carbide` and `unknown`. |
+
+### Changes in version 0.9
+
+Version 0.9 says what `export` does beyond its schema (ACW-52, F-702).
+
+| Area | Change |
+| --- | --- |
+| 2.10 Exporting a part | New: the version in the file's name, when a file is kept, what `orientation` takes until F-506, and which errors an export gives. |
 
 ### Changes in version 0.8
 
@@ -197,7 +213,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 - **A target holds values, not only ids.** `targets.lock` keeps the whole printer profile, the whole material and the fit table (AD-13). They come from the app's library and built-in data, never from the model (AD-04).
 - **A call names only what changes.** The other choices stay as they are. A part without a target of its own starts from the project's default. When the project has no target yet, the call names the printer and the material, and the nozzle and the plate are those the printer ships with.
-- **A choice must fit the printer.** A nozzle or a plate the printer does not take is `INVALID_INPUT` at its field, and the message lists the ones it takes. Moving to a printer that does not take the current nozzle or plate is refused at `printer`, so the call names both. Two nozzles of one diameter need `nozzle_material`, unless the current one or the one the printer ships with settles it.
+- **A choice must fit the printer.** A nozzle or a plate the printer does not take is `INVALID_INPUT` at its field, and the message lists the ones it takes. Moving to a printer that does not take the current nozzle or plate is refused at `printer`, so the call names both. Two nozzles of one diameter need `nozzle_material`, unless the current one or the one the printer ships with settles it. An imported printer's nozzle is `unknown` where its slicer does not say what it is made of (F-500).
 - **`part`** gives that part a target of its own. Without it the project's default changes, for every part that has no target of its own. `follow_default` drops the part's own target.
 - **Values change only when asked.** A target the project has already keeps its values, so using it for one more part changes no other. `refresh` takes them from the library again, such as after a calibration or an edited material, for every part made for this target. It gives a part that follows the default no target of its own.
 - **A new target takes the library's values.** A printer or a material the library lacks comes from the project's own targets, as after a project moved to another machine.
@@ -206,6 +222,17 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **The result** gives the "made for" line before and after, where the fit table comes from, and the parts whose target or whose values changed. A part the change rebuilds differently rebuilds in the gate, as after any edit. A default fit table carries the `FIT_UNCALIBRATED` warning (F-501).
 - **`get_model_summary`** gives the project's line, and a line for each part with a target of its own. `NO_TARGET` warns of a project without a default, and `TARGET_UNREADABLE` of a target that is missing from `targets.lock` or breaks a rule.
 - `set_target` is `confirm`: a model's call waits for the user's click (F-209).
+
+### 2.10 Exporting a part
+
+`export` writes one part, with all its bodies, to the project's `exports/` folder (F-702).
+
+- **Name.** The file is `<part>-<version>.<format>`. `<version>` is the first 8 digits of the part's version, its geometry hash (AD-14), in the name and in the answer.
+- **No overwriting** (F-209). An export never replaces a file that differs. If such a file has the name, the export takes the next free one, `<part>-<version>-2.<format>`, and `file` says so. Exporting the same version again gives the same bytes and the same file.
+- **What is exported.** A call by hand exports the committed model. A call inside a turn exports the turn's workspace, and its file stays when the user rejects the change.
+- **Orientation.** The part goes out as modeled. `best` is `INVALID_INPUT` until orientations are scored (F-506).
+- **Measurements.** `volume_mm3` is the exact volume of the bodies. `triangles` is there for STL and 3MF only: a STEP file holds exact surfaces.
+- **Errors.** A part that does not rebuild is `INVALID_INPUT` and names the feature. A file that cannot be made or written is `CHECK_FAILED`. A failure of the worker itself is `WORKER_CRASHED`.
 
 ## 3. Catalogue
 

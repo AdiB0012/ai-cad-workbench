@@ -27,7 +27,7 @@ use acw_rules::Material;
 use acw_rules::fit::{self, FitTable};
 
 use crate::error::Error;
-use crate::profile::{NozzleMaterial, PrinterProfile};
+use crate::profile::{self, NozzleMaterial, PrinterProfile};
 
 /// A nozzle of a printer, by its diameter and what it is made of.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -109,6 +109,10 @@ impl Target {
     /// file is part of the project, so anyone may have edited it by hand: a
     /// target that breaks a rule is refused, never used.
     pub fn read(name: &str, value: &serde_json::Value) -> Result<Self, Error> {
+        let mut value = value.clone();
+        if let Some(printer) = value.get_mut("printer") {
+            profile::migrate(printer);
+        }
         let target = Self::deserialize(value).map_err(|e| Error::Target {
             target: name.to_string(),
             message: format!("does not read: {e}"),

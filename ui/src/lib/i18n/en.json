@@ -611,5 +611,13 @@
   "edit.unused": "No feature uses it",
   "edit.volume": "Volume {volume} mm³, change {change} mm³",
   "edit.refused": "Refused: {message}",
-  "edit.warning": "{code}: {message}"
+  "edit.warning": "{code}: {message}",
+  "export.menu": "Export {part}",
+  "export.as": "Export {part} as {format}",
+  "export.use.3mf": "for slicers",
+  "export.use.step": "exact, for CAD",
+  "export.use.stl": "plain mesh",
+  "export.running": "Exporting…",
+  "export.saved": "Saved {file} ({size} kB)",
+  "failure.not_an_export": "That tool does not export."
 }

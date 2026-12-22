@@ -486,6 +486,54 @@ fn positive(field: &str, value: f64) -> Result<(), String> {
     }
 }
 
+/// Turns a pinned profile of schema version 1 into one of
+/// [`SCHEMA_VERSION`] (NF-22). Version 1 had built-in printers alone, and
+/// lacks only the layer heights: each nozzle takes them, with their source,
+/// from the built-in profile as it is now. Every other value stays as the
+/// project pinned it (AD-13). Anything else is left as it is, and fails the
+/// profile's checks by name.
+pub(crate) fn migrate(profile: &mut serde_json::Value) {
+    if profile["schema_version"] != 1 {
+        return;
+    }
+    let id = profile["id"].as_str().unwrap_or_default();
+    let Ok(Some(builtin)) = crate::builtin_profile(id) else {
+        return;
+    };
+    let mut cited = Vec::new();
+    for nozzle in profile["nozzles"].as_array_mut().into_iter().flatten() {
+        let Some(nozzle) = nozzle.as_object_mut() else {
+            return;
+        };
+        let Some(now) = builtin.nozzles.iter().find(|n| {
+            nozzle.get("diameter_mm") == Some(&n.diameter_mm.into())
+                && nozzle.get("material") == serde_json::to_value(n.material).ok().as_ref()
+        }) else {
+            continue;
+        };
+        nozzle.insert("min_layer_mm".into(), now.min_layer_mm.into());
+        nozzle.insert("max_layer_mm".into(), now.max_layer_mm.into());
+        if let Some(cite) = nozzle.get_mut("cite").and_then(|c| c.as_array_mut()) {
+            for key in &now.cite {
+                if !cite.contains(&key.as_str().into()) {
+                    cite.push(key.as_str().into());
+                    cited.push(key);
+                }
+            }
+        }
+    }
+    if let Some(sources) = profile["sources"].as_object_mut() {
+        for key in cited {
+            if let Some(source) = builtin.sources.get(key)
+                && let Ok(source) = serde_json::to_value(source)
+            {
+                sources.entry(key.clone()).or_insert(source);
+            }
+        }
+    }
+    profile["schema_version"] = SCHEMA_VERSION.into();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
