@@ -306,7 +306,7 @@ describe("the mocked core's checks", () => {
   });
 
   it('reports what a test made a part find, and the checks that could not run', () => {
-    const parts: PartView[] = [{ id: 'bracket', made_for: P1S, aliases: {}, features: [] }];
+    const parts: PartView[] = [{ id: 'bracket', made_for: P1S, lifecycle: MOCK_MODELED, aliases: {}, features: [] }];
     const found = new Map([
       [
         'bracket',
