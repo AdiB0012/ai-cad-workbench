@@ -33,9 +33,7 @@ test('each part shows its lifecycle status beside its name', async ({ page }) =>
   expect(errors).toEqual([]);
 });
 
-test('a geometry edit returns a printed part to Modeled, an edit elsewhere leaves it, undo brings it back', async ({
-  page,
-}) => {
+test('a geometry edit outdates a print, an edit elsewhere leaves it, undo brings it back', async ({ page }) => {
   await openProject(page, '/projects/workshop');
   const features = panel(page).getByRole('listbox', { name: 'Features of spur_gear' });
   await features.getByRole('option', { name: /^blank/ }).click();
@@ -43,32 +41,55 @@ test('a geometry edit returns a printed part to Modeled, an edit elsewhere leave
   const distance = properties.getByRole('textbox', { name: 'distance_mm of spur_gear.blank' });
   await distance.fill('10');
   await distance.press('Enter');
-  // The gear's print is of the version before (F-903); the motor mount
-  // keeps its status, as its geometry did not change.
-  await expect(statuses(page)).toHaveText(['Modeled · 1 warning', 'Modeled · print outdated', 'Planned']);
+  // The gear's print is of the version before (F-903). Its checks pass, so
+  // it is back at Checked. The motor mount keeps its status, as its
+  // geometry did not change.
+  await expect(statuses(page)).toHaveText(['Modeled · 1 warning', 'Checked · print outdated', 'Planned']);
   await expect(statuses(page).nth(1)).toHaveAttribute('title', /An earlier version was printed/);
 
   // Undo goes back to the printed version: its print counts again.
   await page.getByRole('banner').getByRole('button', { name: 'Undo' }).click();
   await expect(statuses(page).nth(1)).toHaveText('Printed');
 
-  // base_t shapes the motor mount alone: its check finding was on the
-  // version before, so it no longer counts, and the gear stays Printed.
+  // base_t shapes the motor mount alone: the gear stays Printed.
   const base = panel(page).getByRole('list', { name: 'Parameters' }).getByRole('textbox', { name: 'Expression of base_t' });
   await base.fill('5 mm');
   await base.press('Enter');
-  await expect(statuses(page)).toHaveText(['Modeled', 'Printed', 'Planned']);
+  await expect(statuses(page)).toHaveText(['Modeled · 1 warning', 'Printed', 'Planned']);
 });
 
-test('parts that rebuild are Modeled until checks and prints come in', async ({ page }) => {
-  await openProject(page, '/projects/gearbox');
-  await expect(statuses(page)).toHaveText(['Modeled', 'Modeled']);
-  await expect(statuses(page).first()).toHaveAttribute('data-status', 'modeled');
+test('passing checks make a part Checked, its slicer file Print-ready, and a finding holds it', async ({ page }) => {
+  const { errors } = await openProject(page, '/projects/gearbox');
+  await expect(statuses(page)).toHaveText(['Checked', 'Checked']);
+  await expect(statuses(page).first()).toHaveAttribute('data-status', 'checked');
+
+  // F-509: a file for the slicer holds this version of the motor mount.
+  await panel(page).getByRole('button', { name: 'Export motor_mount' }).click();
+  await page.getByRole('menu', { name: 'Export motor_mount' }).getByRole('menuitem', { name: /^For the slicer/ }).click();
+  await expect(statuses(page)).toHaveText(['Print-ready', 'Checked']);
+  await expect(statuses(page).first()).toHaveAttribute('title', 'Checked, and placed in a 3MF for the slicer.');
+
+  // A geometry edit makes the file an earlier version's; undo brings it back.
+  const base = panel(page).getByRole('list', { name: 'Parameters' }).getByRole('textbox', { name: 'Expression of base_t' });
+  await base.fill('5 mm');
+  await base.press('Enter');
+  await expect(statuses(page)).toHaveText(['Checked', 'Checked']);
+  await page.getByRole('banner').getByRole('button', { name: 'Undo' }).click();
+  await expect(statuses(page)).toHaveText(['Print-ready', 'Checked']);
+
+  // A check finding holds the gear at Modeled as a warning (AD-17).
+  await page.evaluate(() =>
+    window.__acwMockCore?.checkAs('spur_gear', [
+      { check: 'overhang', status: 'warn', angle_deg: 90, limit_deg: 45, faces: ['blank.end'] },
+    ]),
+  );
+  await expect(statuses(page)).toHaveText(['Print-ready', 'Modeled · 1 warning']);
+  expect(errors).toEqual([]);
 });
 
 test('a part that does not rebuild is Planned, and says why', async ({ page }) => {
   await openProject(page, '/projects/stuck');
-  await expect(statuses(page)).toHaveText(['Modeled', 'Modeled', 'Planned · does not rebuild']);
+  await expect(statuses(page)).toHaveText(['Checked', 'Checked', 'Planned · does not rebuild']);
   await expect(statuses(page).nth(2)).toHaveAttribute(
     'title',
     'The part does not rebuild, so it has no geometry to build on.',

@@ -9,11 +9,13 @@
 use std::path::Path;
 
 use acw_core::ProjectState;
-use acw_core::lifecycle::{self, Check, Facts, Geometry, Lifecycle, Print};
+use acw_core::lifecycle::{self, Check, Facts, Geometry, Lifecycle, Outcome, Print};
 use acw_core::params::Evaluation;
 use acw_core::prints::PrintResult;
 use acw_core::rebuild;
 use acw_store::layout;
+
+use crate::checks::PartChecksView;
 
 /// The number of a version's hex digits a file name in `exports/` carries
 /// (architecture, "Manufacturing, printer and part lifecycle").
@@ -60,13 +62,14 @@ pub fn prepared<'a>(part: &str, files: &'a [String]) -> Vec<&'a str> {
 }
 
 /// The lifecycle of `part` in `state`. `values` are the state's
-/// parameters, `geometry` how its rebuild went, and `files` the names in
-/// `exports/`.
+/// parameters, `geometry` how its rebuild went, `checks` the part's row of
+/// the checks slice, and `files` the names in `exports/`.
 pub fn of(
     state: &ProjectState,
     part: &str,
     values: &Evaluation,
     geometry: Geometry,
+    checks: Option<&PartChecksView>,
     files: &[String],
 ) -> Lifecycle {
     let version = rebuild::part_version(state, part, values).ok().flatten();
@@ -74,9 +77,34 @@ pub fn of(
     let target = state
         .target_of(part)
         .filter(|name| acw_tools::target::pinned(state, name).is_ok());
-    // The checks (ACW-57) join here.
-    let required: &[&str] = &[];
-    let checks: &[Check<'_>] = &[];
+    // F-504: every check this version runs must have its result. A check
+    // that waits, or cannot measure, has none, and the part stays Modeled.
+    let required: Vec<&str> = acw_checks::Check::ALL
+        .into_iter()
+        .filter(|check| check.runs())
+        .map(acw_checks::Check::name)
+        .collect();
+    // The checks slice holds only results for the version the part has now:
+    // the gate keeps them by version and target, and the slice is read
+    // again for every patch. Each was measured against the target it names.
+    let results: Vec<Check<'_>> = match (version.as_deref(), checks) {
+        (Some(version), Some(view)) => view
+            .made_for
+            .as_ref()
+            .map(|made_for| {
+                view.results
+                    .iter()
+                    .map(|result| Check {
+                        version,
+                        target: &made_for.name,
+                        check: result.check.name(),
+                        outcome: outcome(result.status),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
     // F-903: every print of the part. Fit feedback (F-904) is not in the
     // records yet, so no part is Fit confirmed.
     let prints: Vec<Print<'_>> = state
@@ -92,11 +120,21 @@ pub fn of(
         version: version.as_deref(),
         target,
         geometry,
-        required,
-        checks,
+        required: &required,
+        checks: &results,
         prepared: &prepared,
         prints: &prints,
     })
+}
+
+/// A check's status as the lifecycle counts it: a warning and a failure
+/// are both findings (AD-17).
+fn outcome(status: acw_checks::Status) -> Outcome {
+    match status {
+        acw_checks::Status::Pass => Outcome::Pass,
+        acw_checks::Status::Warn => Outcome::Warn,
+        acw_checks::Status::Fail => Outcome::Fail,
+    }
 }
 
 #[cfg(test)]

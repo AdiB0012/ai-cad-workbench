@@ -2345,6 +2345,7 @@ impl Workbench {
                                 id,
                                 &evaluation,
                                 self.geometry_of(id),
+                                self.checks.iter().find(|c| c.part == id),
                                 &exports,
                             ),
                             aliases: aliases_of(state.part(id)),
@@ -2950,6 +2951,8 @@ mod tests {
         /// with, if any (F-504).
         checks: Arc<std::sync::Mutex<u32>>,
         check_fails: Arc<std::sync::Mutex<Option<ToolError>>>,
+        /// The plate prints without an overhang, so its check passes.
+        flat: Arc<std::sync::Mutex<bool>>,
     }
 
     impl Meshes {
@@ -3004,6 +3007,10 @@ mod tests {
                 request["checks"],
                 serde_json::json!({ "overhang": { "max_deg": 45.0 } })
             );
+            if *self.flat.lock().unwrap() {
+                return Ok(serde_json::json!({ "part": request["part"],
+                    "overhang": { "angle_deg": 0.0, "faces": [], "unnamed": 0 } }));
+            }
             Ok(serde_json::json!({ "part": request["part"],
                 "overhang": { "angle_deg": 90.0, "faces": ["body.start"], "unnamed": 0 } }))
         }
@@ -3077,7 +3084,9 @@ mod tests {
         assert_eq!(geometry.checks(), 0);
         assert!(wb.build_checks());
         let patch = wb.publish().unwrap();
-        assert_eq!(keys(&patch), ["checks"]);
+        // The finding also holds the part at Modeled as a warning (F-900).
+        assert_eq!(keys(&patch), ["checks", "parts"]);
+        assert_eq!(lifecycle_of(&wb, "plate").warnings, 1);
         let checked = checks_of(&wb);
         assert_eq!(checked.state, ChecksState::Checked);
         assert_eq!(checked.worst, Some(acw_checks::Status::Warn));
@@ -3335,6 +3344,92 @@ mod tests {
         assert_eq!(lifecycle_of(&wb, "plate"), modeled);
     }
 
+    /// The version of `part` in the committed model (AD-14).
+    fn version_of(wb: &Workbench, part: &str) -> String {
+        let Phase::Open(open) = &wb.phase else {
+            panic!("a project is open");
+        };
+        let state = open.path.transactions().state();
+        acw_core::rebuild::part_version(state, part, &state.params().evaluate())
+            .unwrap()
+            .unwrap()
+    }
+
+    /// A part counts as Checked once every check has passed for its version
+    /// and target, and as Print-ready once a slicer 3MF holds that version.
+    /// A finding holds it at Modeled as a warning (F-900, F-504, AD-17).
+    #[test]
+    fn checks_and_a_slicer_file_move_a_part_up_and_a_finding_holds_it() {
+        use acw_core::lifecycle::Status;
+
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.flat.lock().unwrap() = true;
+        let mut wb = meshed(&dir, geometry.clone());
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        let modeled = Lifecycle {
+            status: Status::Modeled,
+            warnings: 0,
+            failed: false,
+            outdated: false,
+        };
+        // The checks wait for the meshes, and the part for its checks.
+        assert!(wb.build_view());
+        wb.publish();
+        assert_eq!(lifecycle_of(&wb, "plate"), modeled);
+        assert!(wb.build_checks());
+        let patch = wb.publish().unwrap();
+        assert_eq!(keys(&patch), ["checks", "parts"]);
+        let checked = Lifecycle {
+            status: Status::Checked,
+            ..modeled.clone()
+        };
+        assert_eq!(lifecycle_of(&wb, "plate"), checked);
+
+        // F-509: the slicer 3MF of this version, as `export_slicer_3mf`
+        // names it. One of another version does not count.
+        let version = version_of(&wb, "plate");
+        let exports = folder.join(acw_store::layout::EXPORTS);
+        fs::create_dir_all(&exports).unwrap();
+        fs::write(exports.join("plate-00000000-print.3mf"), b"3mf").unwrap();
+        assert!(wb.publish().is_none());
+        fs::write(
+            exports.join(format!("plate-{}-print.3mf", &version[..8])),
+            b"3mf",
+        )
+        .unwrap();
+        wb.publish();
+        let ready = Lifecycle {
+            status: Status::PrintReady,
+            ..modeled.clone()
+        };
+        assert_eq!(lifecycle_of(&wb, "plate"), ready);
+
+        // A geometry edit leaves the file behind, and its check finds an
+        // overhang: Modeled, with one warning.
+        *geometry.flat.lock().unwrap() = false;
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        wb.publish();
+        assert_eq!(lifecycle_of(&wb, "plate"), modeled);
+        while wb.build_view() {}
+        assert!(wb.build_checks());
+        wb.publish();
+        assert_eq!(
+            lifecycle_of(&wb, "plate"),
+            Lifecycle {
+                warnings: 1,
+                ..modeled.clone()
+            }
+        );
+
+        // Undo brings back the version the file holds, with its checks.
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        while wb.build_view() {}
+        wb.publish();
+        assert!(!wb.checks_waiting());
+        assert_eq!(lifecycle_of(&wb, "plate"), ready);
+    }
+
     /// The rule of spec section 4.9, end to end: a print of the part's
     /// version makes it Printed; an edit of its geometry returns it to
     /// Modeled with its print outdated; undo makes the print count again;
@@ -3346,23 +3441,21 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let mut wb = plate(&dir);
         let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
-        let version = {
-            let Phase::Open(open) = &wb.phase else {
-                panic!("the plate is open");
-            };
-            let state = open.path.transactions().state();
-            acw_core::rebuild::part_version(state, "plate", &state.params().evaluate())
-                .unwrap()
-                .unwrap()
-        };
+        let version = version_of(&wb, "plate");
         wb.close().unwrap();
         let line = serde_json::json!({ "schema_version": 1, "id": 1, "part": "plate",
             "version": version, "target": "p1s", "pinned": {}, "result": "ok", "at": AT });
         fs::write(folder.join("prints.jsonl"), format!("{line}\n")).unwrap();
-        wb.set_geometry(Arc::new(|_: &Path| Box::new(Meshes::default())));
+        wb.set_geometry(Arc::new(|root: &Path| {
+            Box::new(Meshes {
+                root: Some(root.to_path_buf()),
+                ..Meshes::default()
+            })
+        }));
         wb.open(&folder, AT).unwrap();
         while wb.build_view() {}
         wb.publish();
+        assert!(!lifecycle_of(&wb, "plate").failed);
         let printed = Lifecycle {
             status: Status::Printed,
             warnings: 0,
@@ -3409,7 +3502,7 @@ mod tests {
         let mut wb = meshed(&dir, geometry);
         assert!(wb.build_view());
         let patch = wb.publish().unwrap();
-        assert_eq!(keys(&patch), ["meshes", "parts"]);
+        assert_eq!(keys(&patch), ["checks", "meshes", "parts"]);
         let life = lifecycle_of(&wb, "plate");
         assert_eq!(life.status, Status::Planned);
         assert!(life.failed);

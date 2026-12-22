@@ -1,23 +1,27 @@
 // The mocked core's part lifecycle (F-900): the rules of
 // crates/acw-core/src/lifecycle.rs, on a stand-in for the part's version.
-// The mock runs no checks and records no prints yet; a mock project names
-// the ones it starts with, on the parts as they open.
-import type { InputValue, Lifecycle, ParameterView, PartMesh, PartView } from './types';
+// The check results come from the mock's checks slice, which holds those of
+// the model as it is. The prints and the slicer 3MFs are kept by version, as
+// the project's records and file names keep them.
+import type { CheckName, InputValue, Lifecycle, ParameterView, PartChecks, PartMesh, PartView } from './types';
 
-/** What the mocked core knows of a project's checks and prints, by part and version. */
+/** What the mocked core knows of a project's prints and slicer files, by part and version. */
 export interface MockLifecycleFacts {
-  /** The versions of each part that have a print recorded. */
+  /** The versions of each part that have a print recorded (F-903). */
   prints: Map<string, Set<string>>;
-  /** The findings of each part's checks, on the version they ran on; 0 means every check passed. */
-  checks: Map<string, { version: string; warnings: number }>;
+  /** The versions of each part that a slicer 3MF holds (F-509). */
+  prepared: Map<string, Set<string>>;
 }
 
 export function noLifecycleFacts(): MockLifecycleFacts {
-  return { prints: new Map(), checks: new Map() };
+  return { prints: new Map(), prepared: new Map() };
 }
 
 /** What every part starts with until the mocked core derives its own. */
 export const MOCK_MODELED: Lifecycle = { status: 'modeled', warnings: 0, failed: false, outdated: false };
+
+/** The checks this version runs, as `acw_checks::CORE` and `WORKER` list them. */
+export const REQUIRED_CHECKS: CheckName[] = ['overhang'];
 
 /**
  * A stand-in for a part's version (AD-14): its features as a rebuild reads
@@ -37,43 +41,50 @@ export function mockVersion(part: PartView, parameters: ParameterView[]): string
   return JSON.stringify([part.id, features]);
 }
 
-/** The facts a mock project starts with: `printed` parts have a print, `findings` count each part's warnings. */
-export function openingFacts(
-  parts: PartView[],
-  parameters: ParameterView[],
-  printed: string[] = [],
-  findings: Record<string, number> = {},
-): MockLifecycleFacts {
+function add(by: Map<string, Set<string>>, part: string, version: string): void {
+  by.set(part, new Set([...(by.get(part) ?? []), version]));
+}
+
+/** The facts a mock project starts with: `printed` parts have a print of the version they open with. */
+export function openingFacts(parts: PartView[], parameters: ParameterView[], printed: string[] = []): MockLifecycleFacts {
   const facts = noLifecycleFacts();
   for (const part of parts) {
-    const version = mockVersion(part, parameters);
-    if (printed.includes(part.id)) facts.prints.set(part.id, new Set([version]));
-    if (part.id in findings) facts.checks.set(part.id, { version, warnings: findings[part.id] ?? 0 });
+    if (printed.includes(part.id)) add(facts.prints, part.id, mockVersion(part, parameters));
   }
   return facts;
 }
 
-/** The part's lifecycle, as the core derives it. */
+/** Note that a slicer 3MF now holds the part's version, as `export_slicer_3mf` writes it. */
+export function prepare(facts: MockLifecycleFacts, part: PartView, parameters: ParameterView[]): void {
+  add(facts.prepared, part.id, mockVersion(part, parameters));
+}
+
+/** The part's lifecycle, as the core derives it from its rebuild, its checks, its files and its prints. */
 export function mockLifecycle(
   part: PartView,
   mesh: PartMesh | undefined,
+  checks: PartChecks | undefined,
   parameters: ParameterView[],
   facts: MockLifecycleFacts,
 ): Lifecycle {
   const version = mockVersion(part, parameters);
   const prints = facts.prints.get(part.id) ?? new Set<string>();
   const printed = prints.has(version);
-  const check = facts.checks.get(part.id);
-  const current = check?.version === version;
-  const warnings = current ? (check?.warnings ?? 0) : 0;
+  const results = checks?.results ?? [];
+  const warnings = results.filter((r) => r.status !== 'pass').length;
+  const checked = warnings === 0 && REQUIRED_CHECKS.every((c) => results.some((r) => r.check === c));
+  const prepared = facts.prepared.get(part.id)?.has(version) ?? false;
   const failed = mesh?.state === 'failed';
-  const bodiless = mesh?.state === 'ready' && mesh.bodies.length === 0;
+  // Standard parts are references, no body of the part (F-401).
+  const bodiless = mesh?.state === 'ready' && !mesh.bodies.some((b) => !b.standard_part);
   const status = printed
     ? 'printed'
     : failed || bodiless
       ? 'planned'
-      : current && warnings === 0
-        ? 'checked'
-        : 'modeled';
+      : !checked
+        ? 'modeled'
+        : prepared
+          ? 'print_ready'
+          : 'checked';
   return { status, warnings, failed, outdated: !printed && prints.size > 0 };
 }

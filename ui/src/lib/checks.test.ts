@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { checksError, facesNamed, resultDetail, resultLabel, selectionOf, statusName } from './checks';
 import type { CheckResult, MadeFor, PartMesh, PartView } from './core';
 import { mockChecks, worstOf } from './core/mock-checks';
+import { MOCK_MODELED } from './core/mock-lifecycle';
 import { setLocale } from './i18n/index.svelte';
 
 const P1S: MadeFor = {
@@ -159,6 +160,7 @@ describe("the mocked core's checks", () => {
     const parts: PartView[] = ['bracket', 'lid', 'sketch_only', 'loose'].map((id) => ({
       id,
       made_for: id === 'loose' ? null : P1S,
+      lifecycle: MOCK_MODELED,
       aliases: {},
       features: [],
     }));

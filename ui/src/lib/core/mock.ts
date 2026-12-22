@@ -47,7 +47,7 @@ import type {
   Verdict,
 } from './types';
 import { mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
-import { MOCK_MODELED, mockLifecycle, noLifecycleFacts, openingFacts } from './mock-lifecycle';
+import { MOCK_MODELED, mockLifecycle, noLifecycleFacts, openingFacts, prepare } from './mock-lifecycle';
 import MENU_TOOLS from './mock-tools.json';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
 import { mockCalibrate, mockFits } from './mock-fits';
@@ -90,8 +90,8 @@ export interface MockProject {
   recovery?: Pick<RecoveryView, 'edits' | 'damaged' | 'can_discard'>;
   /** The parts with a print of the version they open with (F-903). */
   printed?: string[];
-  /** The check findings of each part's version as it opens; 0 means its checks pass (F-504). */
-  findings?: Record<string, number>;
+  /** What each part's checks find as the project opens (F-504). */
+  checks?: Record<string, CheckResult[]>;
 }
 
 /** The model as the mocked core keeps it: what an edit changes and undo puts back. */
@@ -639,6 +639,7 @@ export function mockProjects(): Record<string, MockProject> {
       {
         id: 'axle_plate',
         made_for,
+        lifecycle: MOCK_MODELED,
         aliases: {},
         features: [
           feature('outline', 'sketch', {
@@ -724,7 +725,11 @@ export function mockProjects(): Record<string, MockProject> {
         },
       ],
       printed: ['spur_gear'],
-      findings: { motor_mount: 1 },
+      checks: {
+        motor_mount: [
+          { check: 'overhang', status: 'warn', angle_deg: 90, limit_deg: 45, faces: ['base.side[front]'] },
+        ],
+      },
     },
     // A part that does not rebuild, as a project can open from disk (F-900).
     '/projects/stuck': {
@@ -1410,13 +1415,19 @@ export function createMockCore(
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
+    // F-504: the core checks each part after its rebuild; here at once.
+    state.checks = mockChecks(state.meshes, state.parts, found);
     // F-900: each part's lifecycle, derived again for every patch, never kept.
     state.parts = state.parts.map((part) => ({
       ...part,
-      lifecycle: mockLifecycle(part, state.meshes.find((m) => m.part === part.id), state.parameters, lifecycleFacts),
+      lifecycle: mockLifecycle(
+        part,
+        state.meshes.find((m) => m.part === part.id),
+        state.checks.find((c) => c.part === part.id),
+        state.parameters,
+        lifecycleFacts,
+      ),
     }));
-    // F-504: the core checks each part after its rebuild; here at once.
-    state.checks = mockChecks(state.meshes, state.parts, found);
     // The fixes are for the model they were found on (F-214).
     if (failed && failed.revision !== modelRevision) dropFixes();
     state.fixes = failed && {
@@ -1495,7 +1506,8 @@ export function createMockCore(
   }
 
   function showOpen(project: MockProject, at: string, saved: boolean): void {
-    lifecycleFacts = openingFacts(project.parts, project.parameters, project.printed, project.findings);
+    lifecycleFacts = openingFacts(project.parts, project.parameters, project.printed);
+    for (const [part, results] of Object.entries(project.checks ?? {})) found.set(part, structuredClone(results));
     steps = { undo: project.history.undo.map(() => null), redo: project.history.redo.map(() => null) };
     state = {
       project: {
@@ -2229,6 +2241,9 @@ export function createMockCore(
         settings: MOCK_SLICER_SETTINGS,
       };
       const warnings = misfitReason ? [{ code: 'DOES_NOT_FIT', part, message: misfitReason }] : [];
+      // F-900: the file holds the part's version, so it can be Print-ready.
+      prepare(lifecycleFacts, state.parts.find((p) => p.id === part) as PartView, state.parameters);
+      publish();
       return Promise.resolve({ ok: true, measure, warnings, affected: [part], error: null });
     },
     edit_preview: ({ tool, input, based_on }) => {

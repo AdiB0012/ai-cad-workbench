@@ -7,7 +7,7 @@ paths:
 
 The UI is a thin view: it renders the state the core pushes and sends commands back. It holds no model logic and no geometry. Details: `docs/architecture.md`, "UI architecture"; layout: spec section 7.
 
-- Requests go to the core as Tauri commands (`invoke`). State arrives as events: `state:patch`, `agent:stream`, `checks:update`, `lifecycle:update`. Drop a patch older than the revision you hold; if a revision is missing in between, ask the core for a full snapshot.
+- Requests go to the core as Tauri commands (`invoke`). State arrives as events: `state:patch`, `agent:stream`, `checks:update`. Each part's lifecycle status travels in the parts slice of `state:patch`. Drop a patch older than the revision you hold; if a revision is missing in between, ask the core for a full snapshot.
 - The UI never edits its own copy of the model. A slider drag or a field edit sends a tool call and waits for the patch (F-107, F-902).
 - One Svelte store per slice, fed only by events.
 - Meshes load from `mesh://<hash>` as binary buffers, never through JSON.
