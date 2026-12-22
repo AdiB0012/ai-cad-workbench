@@ -2,16 +2,21 @@
 //! change it (architecture, "Data and storage", "Layers").
 //!
 //! A [`ChangeSet`] says what each touched item becomes: a parameter's
-//! expression, a part's feature graph, an intent record, or nothing when
-//! it goes away. Applying one returns its exact inverse, so undo restores
-//! the state before it, item by item (F-105).
+//! expression, a part's feature graph, an intent record, a manufacturing
+//! target, or nothing when it goes away. Applying one returns its exact
+//! inverse, so undo restores the state before it, item by item (F-105).
+//!
+//! The core keeps a manufacturing target as `targets.lock` holds it: a
+//! name and the values it pins (F-800, AD-13). What the values mean is
+//! `acw-print`'s to say.
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::error::Error;
+use crate::names::is_identifier;
 use crate::params::ParameterSet;
 
 /// Who wrote an intent record (D-09).
@@ -47,11 +52,32 @@ pub struct ChangeSet {
     pub parts: BTreeMap<String, Option<Value>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub intents: BTreeMap<String, Option<Intent>>,
+    /// The targets of `targets.lock`, by name, with every value they pin.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub targets: BTreeMap<String, Option<Value>>,
+    /// The project's default target, when the change sets it: the target's
+    /// name, or `Some(None)` to leave the project without one (F-800).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    pub default_target: Option<Option<String>>,
+}
+
+/// Reads a field that is there, so a `null` stays apart from a field the
+/// change set leaves out.
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
 }
 
 impl ChangeSet {
     pub fn is_empty(&self) -> bool {
-        self.parameters.is_empty() && self.parts.is_empty() && self.intents.is_empty()
+        self.parameters.is_empty()
+            && self.parts.is_empty()
+            && self.intents.is_empty()
+            && self.targets.is_empty()
+            && self.default_target.is_none()
     }
 
     pub fn set_parameter(mut self, name: &str, expression: &str) -> Self {
@@ -80,6 +106,23 @@ impl ChangeSet {
         self
     }
 
+    pub fn set_target(mut self, name: &str, target: Value) -> Self {
+        self.targets.insert(name.to_string(), Some(target));
+        self
+    }
+
+    pub fn remove_target(mut self, name: &str) -> Self {
+        self.targets.insert(name.to_string(), None);
+        self
+    }
+
+    /// Make `name` the project's default target, or leave the project
+    /// without one.
+    pub fn set_default_target(mut self, name: Option<&str>) -> Self {
+        self.default_target = Some(name.map(str::to_string));
+        self
+    }
+
     /// `later` applied after `self`, as one change set: for each item, the
     /// last word wins.
     pub fn then(mut self, later: &ChangeSet) -> Self {
@@ -92,6 +135,12 @@ impl ChangeSet {
         for (k, v) in &later.intents {
             self.intents.insert(k.clone(), v.clone());
         }
+        for (k, v) in &later.targets {
+            self.targets.insert(k.clone(), v.clone());
+        }
+        if later.default_target.is_some() {
+            self.default_target.clone_from(&later.default_target);
+        }
         self
     }
 }
@@ -103,6 +152,8 @@ pub struct ProjectState {
     params: ParameterSet,
     parts: BTreeMap<String, Value>,
     intents: BTreeMap<String, Intent>,
+    targets: BTreeMap<String, Value>,
+    default_target: Option<String>,
 }
 
 impl ProjectState {
@@ -128,6 +179,36 @@ impl ProjectState {
 
     pub fn intents(&self) -> impl Iterator<Item = (&str, &Intent)> {
         self.intents.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
+    /// A manufacturing target of `targets.lock`: the values it pins.
+    pub fn target(&self, name: &str) -> Option<&Value> {
+        self.targets.get(name)
+    }
+
+    pub fn targets(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.targets.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
+    /// The name of the target every part builds with that names none of
+    /// its own (F-800).
+    pub fn default_target(&self) -> Option<&str> {
+        self.default_target.as_deref()
+    }
+
+    /// The name of the target a part's feature graph names in place of
+    /// the project's default (Appendix B, section 2).
+    pub fn own_target(&self, part: &str) -> Option<&str> {
+        self.parts.get(part)?.get("target")?.as_str()
+    }
+
+    /// The name of the target a part is made for: its own, or else the
+    /// project's default. `None` for a part the project does not have, and
+    /// while neither names one. The name may be missing from
+    /// `targets.lock`, as after a hand edit of the files.
+    pub fn target_of(&self, part: &str) -> Option<&str> {
+        self.parts.get(part)?;
+        self.own_target(part).or(self.default_target())
     }
 
     /// Apply a change set and return its inverse. Items already as the
@@ -174,6 +255,31 @@ impl ProjectState {
                 inverse.intents.insert(id.clone(), before);
             }
         }
+        for (name, target) in &change.targets {
+            check_target_name(name)?;
+            // As for a part, null would read back from the journal as
+            // "remove" (NF-08).
+            if let Some(target) = target
+                && !target.is_object()
+            {
+                return Err(Error::BadTarget {
+                    name: name.clone(),
+                    reason: "a manufacturing target is a JSON object",
+                });
+            }
+            let before = self.targets.get(name).cloned();
+            if before.as_ref() != target.as_ref() {
+                inverse.targets.insert(name.clone(), before);
+            }
+        }
+        if let Some(name) = &change.default_target {
+            if let Some(name) = name {
+                check_target_name(name)?;
+            }
+            if *name != self.default_target {
+                inverse.default_target = Some(self.default_target.clone());
+            }
+        }
         self.params = params;
         for (id, graph) in &change.parts {
             match graph {
@@ -186,6 +292,15 @@ impl ProjectState {
                 Some(intent) => self.intents.insert(id.clone(), intent.clone()),
                 None => self.intents.remove(id),
             };
+        }
+        for (name, target) in &change.targets {
+            match target {
+                Some(target) => self.targets.insert(name.clone(), target.clone()),
+                None => self.targets.remove(name),
+            };
+        }
+        if let Some(name) = &change.default_target {
+            self.default_target.clone_from(name);
         }
         Ok(inverse)
     }
@@ -206,7 +321,24 @@ impl ProjectState {
         }
         diff_maps(&self.parts, &after.parts, &mut change.parts);
         diff_maps(&self.intents, &after.intents, &mut change.intents);
+        diff_maps(&self.targets, &after.targets, &mut change.targets);
+        if self.default_target != after.default_target {
+            change.default_target = Some(after.default_target.clone());
+        }
         change
+    }
+}
+
+/// A target's name is an id, as a part's feature graph names it (Appendix
+/// B, section 3).
+fn check_target_name(name: &str) -> Result<(), Error> {
+    if is_identifier(name) {
+        Ok(())
+    } else {
+        Err(Error::BadTarget {
+            name: name.to_string(),
+            reason: "a target's name is a lower-case letter, then a-z, 0-9 or _",
+        })
     }
 }
 
@@ -260,6 +392,68 @@ mod tests {
         assert_eq!(inverse.parts["chassis"], None);
         state.apply(&inverse).unwrap();
         assert_eq!(state, before);
+    }
+
+    #[test]
+    fn a_target_change_has_an_exact_inverse_and_journals_as_it_is() {
+        let mut state = ProjectState::new();
+        let first = ChangeSet::default()
+            .set_target("p1s_petg", json!({"plate": "cool"}))
+            .set_default_target(Some("p1s_petg"));
+        state.apply(&first).unwrap();
+        let before = state.clone();
+        let change = ChangeSet::default()
+            .set_target("p1s_pla", json!({"plate": "textured_pei"}))
+            .remove_target("p1s_petg")
+            .set_default_target(None);
+        let mut after = state.clone();
+        let inverse = after.apply(&change).unwrap();
+        assert_eq!(after.default_target(), None);
+        assert_eq!(after.target("p1s_petg"), None);
+        assert_eq!(before.diff(&after), change);
+
+        // "No default" is not the same as "the default stays", also once
+        // the change went through the journal (NF-08).
+        for set in [&first, &change, &inverse, &ChangeSet::default()] {
+            let text = serde_json::to_string(set).unwrap();
+            let back: ChangeSet = serde_json::from_str(&text).unwrap();
+            assert_eq!(&back, set, "{text}");
+        }
+        after.apply(&inverse).unwrap();
+        assert_eq!(after, before);
+        assert!(state.apply(&first).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_part_is_made_for_its_own_target_or_the_default() {
+        let mut state = ProjectState::new();
+        let parts = ChangeSet::default()
+            .set_part("lid", json!({"features": []}))
+            .set_part("tyre", json!({"features": [], "target": "p1s_tpu"}));
+        state.apply(&parts).unwrap();
+        assert_eq!(state.target_of("lid"), None);
+        assert_eq!(state.target_of("tyre"), Some("p1s_tpu"));
+        let default = ChangeSet::default().set_default_target(Some("p1s_pla"));
+        state.apply(&default).unwrap();
+        assert_eq!(state.target_of("lid"), Some("p1s_pla"));
+        assert_eq!(state.own_target("lid"), None);
+        assert_eq!(state.target_of("tyre"), Some("p1s_tpu"));
+        assert_eq!(state.target_of("wing"), None);
+    }
+
+    #[test]
+    fn a_target_has_an_id_for_a_name_and_an_object_for_its_values() {
+        let mut state = ProjectState::new();
+        for bad in [
+            ChangeSet::default().set_target("P1S", json!({})),
+            ChangeSet::default().set_target("p1s", json!(null)),
+            ChangeSet::default().set_target("p1s", json!("petg")),
+            ChangeSet::default().set_default_target(Some("p1s/petg")),
+        ] {
+            let err = state.apply(&bad).unwrap_err();
+            assert!(matches!(err, Error::BadTarget { .. }), "{err:?}");
+        }
+        assert_eq!(state, ProjectState::new());
     }
 
     #[test]
@@ -343,9 +537,20 @@ mod tests {
         let second = ChangeSet::default()
             .remove_parameter("a")
             .set_parameter("c", "3 mm");
-        let both = first.then(&second);
+        let both = first.clone().then(&second);
         assert_eq!(both.parameters["a"], None);
         assert_eq!(both.parameters["b"].as_deref(), Some("2 mm"));
         assert_eq!(both.parameters["c"].as_deref(), Some("3 mm"));
+
+        let set = ChangeSet::default()
+            .set_target("t", json!({"v": 1}))
+            .set_default_target(Some("t"));
+        assert_eq!(set.clone().then(&first).default_target, set.default_target);
+        let unset = ChangeSet::default()
+            .remove_target("t")
+            .set_default_target(None);
+        let both = set.then(&unset);
+        assert_eq!(both.targets["t"], None);
+        assert_eq!(both.default_target, Some(None));
     }
 }

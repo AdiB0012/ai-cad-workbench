@@ -33,7 +33,7 @@ impl Format {
 }
 
 /// How many hex digits of a part's version an export carries, in the
-/// file's name and in its answer (Appendix A, 2.9). Two versions that share
+/// file's name and in its answer (Appendix A, 2.10). Two versions that share
 /// them still get two files: no export replaces a file that differs.
 pub const VERSION_DIGITS: usize = 8;
 

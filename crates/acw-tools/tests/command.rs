@@ -568,5 +568,6 @@ fn a_summary_of_names_says_they_are_not_there_yet() {
         .iter()
         .filter_map(|w| w["code"].as_str())
         .collect();
-    assert_eq!(codes, ["FACE_NAMES_UNAVAILABLE"]);
+    // The mount's project has no default target either (F-800).
+    assert_eq!(codes, ["NO_TARGET", "FACE_NAMES_UNAVAILABLE"]);
 }
