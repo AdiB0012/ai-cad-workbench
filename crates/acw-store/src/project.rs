@@ -46,6 +46,16 @@ pub struct Params {
     pub parameters: BTreeMap<String, String>,
 }
 
+/// `targets.lock`: the project's manufacturing targets by name, each with
+/// the values it pins (F-800, AD-13). What the values mean is decided by
+/// `acw-print`, not here.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TargetsLock {
+    schema_version: u32,
+    targets: BTreeMap<String, serde_json::Value>,
+}
+
 /// A project folder, opened.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Project {
@@ -55,8 +65,19 @@ pub struct Project {
 }
 
 impl Project {
-    /// Make a new project in `root`, which must not exist or be empty.
+    /// Make a new project in `root`, which must not exist or be empty. It
+    /// has no manufacturing target yet.
     pub fn create(root: &Path, name: &str) -> Result<Self, Error> {
+        Self::create_for(root, name, None)
+    }
+
+    /// [`Project::create`], made for `target`: its name and the values
+    /// `targets.lock` pins (F-800, AD-13).
+    pub fn create_for(
+        root: &Path,
+        name: &str,
+        target: Option<(&str, serde_json::Value)>,
+    ) -> Result<Self, Error> {
         if root.exists() {
             let mut entries = fs::read_dir(root).map_err(io(root))?;
             if entries.next().is_some() {
@@ -65,6 +86,10 @@ impl Project {
                 });
             }
         }
+        let targets: BTreeMap<String, serde_json::Value> = target
+            .into_iter()
+            .map(|(name, values)| (name.to_string(), values))
+            .collect();
         let project = Self {
             root: root.to_path_buf(),
             manifest: Manifest {
@@ -72,7 +97,7 @@ impl Project {
                 name: name.to_string(),
                 units: "mm".into(),
                 scale: 1.0,
-                target: None,
+                target: targets.keys().next().cloned(),
             },
             params: Params {
                 schema_version: SCHEMA_VERSION,
@@ -82,9 +107,7 @@ impl Project {
         project.check()?;
         fs::create_dir_all(root).map_err(io(root))?;
         project.make_folders()?;
-        let targets = root.join(layout::TARGETS);
-        let empty_targets = serde_json::json!({ "schema_version": SCHEMA_VERSION, "targets": {} });
-        write_atomic(&targets, &to_json(&targets, &empty_targets)?)?;
+        project.write_targets(targets)?;
         for file in [layout::INTENT, layout::PRINTS] {
             write_atomic(&root.join(file), "")?;
         }
@@ -192,6 +215,61 @@ impl Project {
         write_atomic(&path, &to_json(&path, graph)?)
     }
 
+    /// The manufacturing targets in `targets.lock`, by name (F-800). A
+    /// project without the file has none. A target is an object under a
+    /// name a part can name (Appendix B, section 2); what its values mean
+    /// is not checked here.
+    pub fn read_targets(&self) -> Result<BTreeMap<String, serde_json::Value>, Error> {
+        let path = self.root.join(layout::TARGETS);
+        if !path.is_file() {
+            return Ok(BTreeMap::new());
+        }
+        let invalid = |message: String| Error::Invalid {
+            path: path.clone(),
+            message,
+        };
+        let file: serde_json::Value = from_json(&path, &read_text(&path)?)?;
+        // The version first: a newer file may hold fields this app does
+        // not know (NF-22).
+        let version = file
+            .get("schema_version")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or_else(|| invalid("schema_version is missing or not a whole number".into()))?;
+        if version != SCHEMA_VERSION {
+            return Err(Error::UnsupportedVersion {
+                path: path.clone(),
+                found: version,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        let lock: TargetsLock = serde_json::from_value(file).map_err(|e| Error::Json {
+            path: path.clone(),
+            message: e.to_string(),
+        })?;
+        for (name, target) in &lock.targets {
+            if !layout::is_name(name) {
+                return Err(invalid(format!(
+                    "{name:?} is not a target name: a lower-case letter, then a-z, 0-9 or _"
+                )));
+            }
+            if !target.is_object() {
+                return Err(invalid(format!("target {name:?} is not an object")));
+            }
+        }
+        Ok(lock.targets)
+    }
+
+    /// Write `targets.lock`, pretty and with sorted keys.
+    pub fn write_targets(&self, targets: BTreeMap<String, serde_json::Value>) -> Result<(), Error> {
+        let path = self.root.join(layout::TARGETS);
+        let lock = TargetsLock {
+            schema_version: SCHEMA_VERSION,
+            targets,
+        };
+        write_atomic(&path, &to_json(&path, &lock)?)
+    }
+
     /// Remove a part's feature graph and its generated script.
     pub fn remove_part(&self, id: &str) -> Result<(), Error> {
         let path = self.part_path(id)?;
@@ -258,6 +336,14 @@ impl Project {
             return Err(invalid(
                 layout::PROJECT,
                 "schema versions are out of step".into(),
+            ));
+        }
+        if let Some(target) = &m.target
+            && !layout::is_name(target)
+        {
+            return Err(invalid(
+                layout::PROJECT,
+                format!("{target:?} is not a target name: a lower-case letter, then a-z, 0-9 or _"),
             ));
         }
         for name in self.params.parameters.keys() {

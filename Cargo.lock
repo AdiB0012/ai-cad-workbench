@@ -78,6 +78,7 @@ version = "0.1.0"
 dependencies = [
  "acw-rules",
  "serde",
+ "serde_json",
  "toml",
 ]
 
@@ -107,6 +108,7 @@ name = "acw-tools"
 version = "0.1.0"
 dependencies = [
  "acw-core",
+ "acw-print",
  "jsonschema",
  "schemars 1.2.3",
  "serde",

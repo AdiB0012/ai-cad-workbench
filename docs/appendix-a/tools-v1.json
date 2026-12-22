@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.7: full definitions of the 28 most-used R1 tools. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.9: full definitions of the 29 most-used R1 tools. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -428,7 +428,12 @@
             "type": "array",
             "items": {
               "type": "object"
-            }
+            },
+            "description": "Each part. `made_for` is there for a part with a target of its own."
+          },
+          "made_for": {
+            "type": "string",
+            "description": "What the project's parts are made for: printer, nozzle, material and plate (F-800). None while the project has no target."
           },
           "parameters": {
             "type": "object"
@@ -467,6 +472,7 @@
               ]
             }
           ],
+          "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate",
           "parameters": {
             "floor_t": "3 mm"
           },
@@ -1122,6 +1128,127 @@
         "measure": {
           "part": "motor_mount"
         }
+      }
+    },
+    {
+      "name": "set_target",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "confirm",
+      "executor": [
+        "core"
+      ],
+      "summary": "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes.",
+      "requirements": [
+        "F-800",
+        "F-805"
+      ],
+      "input": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id",
+            "description": "The part that gets a target of its own. Leave it out to change the project's default, which every part without its own follows."
+          },
+          "printer": {
+            "type": "string",
+            "description": "The printer profile's id, such as bambu-lab-p1s. A choice left out, here and below, stays as it is."
+          },
+          "nozzle_mm": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "The diameter of one of the printer's nozzles."
+          },
+          "nozzle_material": {
+            "enum": [
+              "stainless_steel",
+              "hardened_steel"
+            ],
+            "description": "Which nozzle of that diameter, where the printer takes two."
+          },
+          "plate": {
+            "type": "string",
+            "description": "The id of one of the printer's plates, such as textured_pei."
+          },
+          "material": {
+            "type": "string",
+            "description": "The material's id, such as petg."
+          },
+          "follow_default": {
+            "type": "boolean",
+            "description": "true: the part drops its own target and follows the project's default again. Takes a part and nothing else."
+          },
+          "refresh": {
+            "type": "boolean",
+            "description": "true: take the printer, material and fit table values from the library again, for every part made for this target. Without it a target the project has keeps the values it pinned."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "target",
+          "made_for",
+          "fit_source",
+          "parts"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "The target's name in targets.lock."
+          },
+          "made_for": {
+            "type": "string",
+            "description": "The printer, nozzle, material and plate, as a line of text."
+          },
+          "was": {
+            "type": "string",
+            "description": "The line before the call; none when there was no target."
+          },
+          "fit_source": {
+            "type": "string",
+            "description": "Where the fit table comes from (F-501)."
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The parts whose target, or its values, the call changed."
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "motor_mount",
+          "material": "petg"
+        },
+        "measure": {
+          "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg",
+          "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate",
+          "was": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
+          "fit_source": "default:bambu-lab-p1s/petg",
+          "parts": [
+            "motor_mount"
+          ]
+        },
+        "warnings": [
+          {
+            "code": "FIT_UNCALIBRATED",
+            "part": "motor_mount"
+          }
+        ]
       }
     },
     {
@@ -4155,21 +4282,6 @@
         "F-503"
       ],
       "summary": "What a hole kind and size, or a fit class, resolves to in the part's targets.lock, with its source."
-    },
-    {
-      "name": "set_target",
-      "version": 1,
-      "group": "project",
-      "effect": "propose",
-      "risk": "confirm",
-      "executor": [
-        "core"
-      ],
-      "requirements": [
-        "F-800",
-        "F-805"
-      ],
-      "summary": "Change the project's or a part's manufacturing target; every check runs again and the app lists what changed."
     },
     {
       "name": "propose_fit_correction",

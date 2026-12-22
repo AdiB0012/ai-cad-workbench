@@ -32,6 +32,7 @@ pub mod measure;
 pub mod set_alias;
 pub mod set_feature;
 mod set_parameter;
+pub mod set_target;
 pub mod submit_plan;
 
 pub use add_extrude::{AddExtrude, AddExtrudeInput, Direction};
@@ -113,6 +114,7 @@ catalogue! {
     AskQuestions => ask_questions::AskQuestions,
     SubmitPlan => submit_plan::SubmitPlan,
     CreatePart => create_part::CreatePart,
+    SetTarget => set_target::SetTarget,
     DeletePart => delete_part::DeletePart,
     // Modeling
     SetParameter => SetParameter,

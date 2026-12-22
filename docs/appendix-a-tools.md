@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.7, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.9, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,27 @@ Dec 22, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.9
+
+Version 0.9 defines `add_standard_part` in full (ACW-50, F-401).
+
+| Area | Change |
+| --- | --- |
+| 2.6 Finding faces | A standard part's faces are listed only to a call that names its feature. |
+| 2.10 Standard parts | New: what the tool takes and reports, where its sizes come from, and what a reference part is good for. |
+| 3. Catalogue | `add_standard_part` is full: 29 full definitions. |
+| 4. Open points | Point 5 has an answer for R1: a standard part is a reference inside the part. An agent chose it, and the owner can still change it. |
+
+### Changes in version 0.8
+
+Version 0.8 defines `set_target` in full (ACW-59, F-800, F-805).
+
+| Area | Change |
+| --- | --- |
+| 2.8 Plans and Verify | `fits_target` waits for the check against the usable volume (F-802), no longer for the targets. |
+| 2.9 Manufacturing targets | New: what a target pins, which choices a call keeps, and when a target takes newer values. |
+| 3. Catalogue | `set_target` is full: 28 full definitions. `get_model_summary` says what the project and its parts are made for. |
 
 ### Changes in version 0.7
 
@@ -150,6 +171,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - `normal` keeps planar faces whose outward normal lies within 1e-6 rad of that axis.
 - `near_mm` keeps the names nearest the point: those whose faces lie within 0.01 mm of the nearest (NF-21). A point on an edge finds the faces on both sides.
 - A name that several faces carry, such as a split face, is one entry. Its area is theirs together, and it has a normal only when they all face one way. A face that no feature named is not listed, because no reference can name it.
+- A standard part's faces are listed only when `feature` names the feature that placed it, or the pattern or mirror that copied it. A search for a face to drill or to round then never answers with a screw's.
 - The list is sorted by name, and each entry carries the aliases that point at its name.
 
 ### 2.7 Removing, naming and new parts
@@ -176,14 +198,41 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `size` takes `axis`, `min_mm` and `max_mm`. The part's bounding box along the axis lies within them.
   - `hole` takes `feature` and at least one of `hole_kind`, `size`, `min_mm` and `max_mm`, and may take `point`. The feature is an `add_hole` feature, or an `add_extrude` that cuts the circles of its profile. Every hole of the feature, or its hole at `point`, is built, of the kind and size given, with its diameter within the bounds. A cut of circles makes `plain` holes without a size.
   - `clearance` takes `ref`, `to` and `min_mm`, and may take `max_mm`. The shortest distance between the two faces lies within them. Faces are named as Appendix B, 5.1 names them, or by an alias.
-  - `checks_pass` and `fits_target` take nothing more. This version has no print checks (F-504) and no manufacturing targets (F-800), so Verify reports them as not checked.
+  - `checks_pass` and `fits_target` take nothing more. This version has no print checks (F-504) and no check against the usable volume of the part's target (F-802), so Verify reports them as not checked.
 - **After each step** of Act, the core checks the assertions about the parts the call changed, from the rebuild the gate kept, and adds the result to the call's result. Sizes, and whether a hole is built and of what kind and size, are checked then. Diameters and distances need the kernel, so they wait for Verify, and so does a hole feature that a later step makes. A failed check after a step may belong to a step still to come: Verify decides.
 - **Verify** runs when a reply of Act makes no call. It measures every assertion on the staged workspace, with the kernel. A bound holds within 1e-6 mm. The model gets the verdict and cannot overrule it. A failed check sends the model back to fix the build, up to 3 rounds in all. Then the change waits for the user's decision (F-205).
 - **Done** means every check passed. A check that could not be measured, or that this version does not check, keeps the work from counting as done.
 
+### 2.9 Manufacturing targets
+
+`set_target` changes what the project or one part is made for: the printer, its nozzle, its plate and the material (F-800). The fit table follows from the printer and the material, so no call names it.
+
+- **A target holds values, not only ids.** `targets.lock` keeps the whole printer profile, the whole material and the fit table (AD-13). They come from the app's library and built-in data, never from the model (AD-04).
+- **A call names only what changes.** The other choices stay as they are. A part without a target of its own starts from the project's default. When the project has no target yet, the call names the printer and the material, and the nozzle and the plate are those the printer ships with.
+- **A choice must fit the printer.** A nozzle or a plate the printer does not take is `INVALID_INPUT` at its field, and the message lists the ones it takes. Moving to a printer that does not take the current nozzle or plate is refused at `printer`, so the call names both. Two nozzles of one diameter need `nozzle_material`, unless the current one or the one the printer ships with settles it.
+- **`part`** gives that part a target of its own. Without it the project's default changes, for every part that has no target of its own. `follow_default` drops the part's own target.
+- **Values change only when asked.** A target the project has already keeps its values, so using it for one more part changes no other. `refresh` takes them from the library again, such as after a calibration or an edited material, for every part made for this target. It gives a part that follows the default no target of its own.
+- **A new target takes the library's values.** A printer or a material the library lacks comes from the project's own targets, as after a project moved to another machine.
+- **A target that breaks a rule** can be set again. The call keeps the choices its entry still shows. When none can be read, the call names the printer and the material.
+- **Two parts with the same choices share a target.** Its name comes from the choices. A target nothing is made for any more leaves `targets.lock` in the same change, also when `delete_part` takes the last part made for it.
+- **The result** gives the "made for" line before and after, where the fit table comes from, and the parts whose target or whose values changed. A part the change rebuilds differently rebuilds in the gate, as after any edit. A default fit table carries the `FIT_UNCALIBRATED` warning (F-501).
+- **`get_model_summary`** gives the project's line, and a line for each part with a target of its own. `NO_TARGET` warns of a project without a default, and `TARGET_UNREADABLE` of a target that is missing from `targets.lock` or breaks a rule.
+- `set_target` is `confirm`: a model's call waits for the user's click (F-209).
+
+### 2.10 Standard parts
+
+`add_standard_part` places screws, nuts, heat inserts, ball bearings and shafts (F-401). They are references: they show what is meant to go there, and give clearances and seats something to be measured against. Appendix B, 4.3 says how each kind seats and what its faces are called.
+
+- **The model names a kind and a size**, never a dimension (AD-04). The dimensions come from the app's tables of standard parts, whose values each cite a source. The result gives them (`nominal`), with the size's name in the tables and the standard they come from.
+- **A size there is no table for** is `INVALID_INPUT` at `size`, and the message lists the sizes there are. A screw comes in the lengths it is sold in; another length is refused at `length_mm` with those lengths. A shaft is cut to any length. The other kinds have the length their size gives, so they refuse one.
+- **The dimensions are nominal.** They carry no fit: the clearance of a hole or a seat comes from the fit table, through `add_hole` (F-503). The tool is therefore not `fit_critical`.
+- **It cuts nothing.** A screw through a plate needs its hole from `add_hole`. `at` can name that hole feature, and the parts then stand on the centres of its holes under the ids of its points.
+- **It is no part of the print.** Volume, bounding box, mass, checks and exports leave standard parts out. So the result gives no volume, and a part of standard parts only has no body yet.
+- **Measuring against it.** `measure` and a plan's `clearance` take its faces like any other: the distance from `screws[a].head` to a wall, or from `wheel[b].outer` to its seat.
+
 ## 3. Catalogue
 
-"Full" marks the 27 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part and removing one, holes, checks and export. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 29 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, checks, standard parts and export. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -191,7 +240,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | --- | --- | --- | --- | --- | --- |
 | `get_model_summary@1` | yes | read | safe | The compact model summary the agent works from: parts, feature trees with names, parameters, targets, open warnings (F-307). | F-307, F-110 |
 | `measure@1` | yes | read | safe | Exact measurements of named faces, edges or a whole part from the kernel, never from the mesh (F-109): size, distance, angle, radius, area. | F-109, F-201 |
-| `find_faces@1` | yes | read | safe | Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106). | F-106, F-110 |
+| `find_faces@1` | yes | read | safe | Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106). A standard part's faces are listed only when feature names the add_standard_part feature, or the pattern or mirror that copied it. | F-106, F-110 |
 
 ### 3.2 Analysis
 
@@ -238,7 +287,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `add_standard_part@1` |  | propose | safe | A screw, nut, heat insert, bearing or shaft from the built-in generators. | F-401 |
+| `add_standard_part@1` | yes | propose | safe | Screws, nuts, heat inserts, ball bearings and shafts from the built-in generators, at points, a sketch's points or earlier holes (F-401). They are references: measure clearances and seats against their faces f[<point>].<role>. They are in no volume, no check and no export, and they cut no hole. | F-401 |
 
 ### 3.6 Export
 
@@ -255,7 +304,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | `ask_questions@1` | yes | read | safe | Clarify phase: at most 3 focused questions, each with a proposed default. The turn ends and waits for the user (F-203). | F-203 |
 | `submit_plan@1` | yes | read | safe | Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). Assertions may name parts, features and faces the plan's steps will make: they resolve in Verify, after the build. The turn waits for the user's approval. | F-204 |
 | `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100 |
-| `set_target@1` |  | propose | confirm | Change the project's or a part's manufacturing target; every check runs again and the app lists what changed. | F-800, F-805 |
+| `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes. | F-800, F-805 |
 | `record_print@1` |  | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
 | `report_fit@1` |  | propose | never_ai | The user reports for each hole, seat or joint: fits, too tight or too loose. | F-904 |
 | `delete_part@1` | yes | propose | confirm | Remove a part file. | F-209 |
@@ -266,4 +315,4 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 2. **Pins, snap fits, dovetails and alignment pins** (F-503). Their inputs are defined after the first prints, together with their feature types in Appendix B.
 3. **Clarify and plan as tools.** This draft makes `ask_questions` and `submit_plan` tool calls, so every model reports them the same way, and Verify reads the plan's assertions as data. The assertion kinds follow the architecture's open question: size, hole, clearance, passed checks, fit in the build volume. The R1 evaluation tasks will show which are missing.
 4. **Export file names.** A name with the version hash never overwrites another version (F-209), but it is not easy to read. A readable name would need a confirmation before it overwrites.
-5. **Standard parts in R1** (F-401). They could be reference bodies inside a part, or wait for assemblies in R2.
+5. **Standard parts in R1** (F-401). They are references inside a part (section 2.10; Appendix B, 4.3), so a hole or a seat can be checked in R1. An agent chose this for ACW-50, and the owner has not confirmed it. The other choice is to let them wait for assemblies in R2. Assemblies can still place them as parts of their own.

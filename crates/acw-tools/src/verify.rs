@@ -14,9 +14,9 @@
 //!   hole's wall. `clearance` is the kernel's
 //!   shortest distance between two named faces.
 //! - **What this version cannot check is said, not passed.** `checks_pass`
-//!   needs the print checks (F-504) and `fits_target` the part's
-//!   manufacturing target (F-800). Verify reports them as not checked, so
-//!   a plan that holds one is never shown as done.
+//!   needs the print checks (F-504) and `fits_target` the check against
+//!   the usable volume of the part's target (F-802). Verify reports them
+//!   as not checked, so a plan that holds one is never shown as done.
 //! - **After each step, only what is kept.** [`Depth::Quick`] reads the
 //!   rebuilds the gate kept and asks the kernel nothing, so it is cheap
 //!   enough to run after every call of a turn. What needs the kernel, and
@@ -157,7 +157,7 @@ fn check(a: &Assertion, state: &ProjectState, gate: &mut Gate, depth: Depth) -> 
                 id,
                 Status::Unchecked,
                 None,
-                Some("parts have no manufacturing target (F-800) in this version".into()),
+                Some("this version has no check against the usable volume (F-802)".into()),
             );
         }
         AssertionKind::Size | AssertionKind::Hole | AssertionKind::Clearance => {}
