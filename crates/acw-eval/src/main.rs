@@ -1,0 +1,309 @@
+//! `acw-eval`: the agent evaluation suite from the command line (spec
+//! section 10; `eval/README.md`).
+//!
+//! ```text
+//! acw-eval list
+//! acw-eval run --model anthropic:claude-sonnet-5-5 --min-pass 0.70
+//! acw-eval run --model reference --task plate-two-holes
+//! acw-eval estimate
+//! ```
+//!
+//! Exit codes: 0 when the run worked and met `--min-pass`, 1 when it
+//! missed it, 2 when it could not run (a missing key, worker or task file).
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use acw_app::clock;
+use acw_app::report::{line, say};
+use acw_eval::Error;
+use acw_eval::harness::{Harness, Setup, Window};
+use acw_eval::models::{ANTHROPIC_KEY_VAR, ModelSpec, OPENAI_KEY_VAR};
+use acw_eval::report::{Comparison, RunResult, summary};
+use acw_eval::task::Suite;
+
+const USAGE: &str = "\
+acw-eval: the agent evaluation suite (spec section 10)
+
+  acw-eval list                    the tasks and their groups
+  acw-eval run [options]           run the suite on one model
+  acw-eval estimate [options]      what a run costs, from the reference solutions
+
+Options:
+  --model M         reference (default), anthropic:<model>, claude-code:<model>,
+                    or openai-compatible:<model>@<base url>
+  --task ID         only this task; give it again for more
+  --suite DIR       the suite's folder (default: eval)
+  --out DIR         where runs go (default: target/eval)
+  --python FILE     the geometry worker's Python (default: ACW_PYTHON, or
+                    target/python-runtime)
+  --window W        the context window the turns go by: detected (default),
+                    unknown (no sizing), or a number of tokens
+  --min-pass R      fail the run below this pass rate, from 0 to 1
+  --compare FILE    compare with this results file (default: the model's last run)
+  --runs N          estimate: nightly runs a month (default 30)
+
+Keys come from the environment: ACW_LIVE_ANTHROPIC_KEY for anthropic:,
+ACW_EVAL_OPENAI_KEY for a server that takes one.";
+
+#[derive(Debug, Default)]
+struct Args {
+    command: String,
+    model: Option<String>,
+    tasks: Vec<String>,
+    suite: Option<PathBuf>,
+    out: Option<PathBuf>,
+    python: Option<PathBuf>,
+    window: Option<String>,
+    min_pass: Option<f64>,
+    compare: Option<PathBuf>,
+    runs: Option<u32>,
+}
+
+fn parse(args: impl Iterator<Item = String>) -> Result<Args, Error> {
+    let mut parsed = Args::default();
+    let mut args = args.peekable();
+    parsed.command = args.next().ok_or_else(|| Error::Usage(USAGE.to_string()))?;
+    while let Some(flag) = args.next() {
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| Error::Usage(format!("{flag} needs a value")))
+        };
+        match flag.as_str() {
+            "--model" => parsed.model = Some(value()?),
+            "--task" => parsed.tasks.push(value()?),
+            "--suite" => parsed.suite = Some(value()?.into()),
+            "--out" => parsed.out = Some(value()?.into()),
+            "--python" => parsed.python = Some(value()?.into()),
+            "--window" => parsed.window = Some(value()?),
+            "--compare" => parsed.compare = Some(value()?.into()),
+            "--min-pass" => {
+                let text = value()?;
+                let rate: f64 = text
+                    .parse()
+                    .ok()
+                    .filter(|r: &f64| (0.0..=1.0).contains(r))
+                    .ok_or_else(|| {
+                        Error::Usage(format!("--min-pass {text}: give a rate from 0 to 1"))
+                    })?;
+                parsed.min_pass = Some(rate);
+            }
+            "--runs" => {
+                let text = value()?;
+                parsed.runs =
+                    Some(text.parse().map_err(|_| {
+                        Error::Usage(format!("--runs {text}: give a whole number"))
+                    })?);
+            }
+            "--help" | "-h" => return Err(Error::Usage(USAGE.to_string())),
+            other => return Err(Error::Usage(format!("{other}: no such option\n\n{USAGE}"))),
+        }
+    }
+    Ok(parsed)
+}
+
+fn main() -> ExitCode {
+    acw_app::report::redact_panics();
+    let outcome = parse(std::env::args().skip(1)).and_then(|args| match args.command.as_str() {
+        "list" => list(&args),
+        "run" => run(&args),
+        "estimate" => estimate(&args),
+        "--help" | "-h" | "help" => Err(Error::Usage(USAGE.to_string())),
+        other => Err(Error::Usage(format!("{other}: no such command\n\n{USAGE}"))),
+    });
+    match outcome {
+        Ok(code) => ExitCode::from(code),
+        Err(err) => {
+            line(&err.to_string());
+            ExitCode::from(u8::try_from(err.exit_code()).unwrap_or(2))
+        }
+    }
+}
+
+fn suite(args: &Args) -> Result<Suite, Error> {
+    Suite::load(args.suite.as_deref().unwrap_or(Path::new("eval")))
+}
+
+fn list(args: &Args) -> Result<u8, Error> {
+    let suite = suite(args)?;
+    for task in &suite.tasks {
+        say(&format!(
+            "{:<10} {:<28} {} ({} round(s))",
+            task.group.name(),
+            task.id,
+            task.title,
+            task.rounds.len()
+        ));
+    }
+    say(&format!("{} tasks", suite.tasks.len()));
+    Ok(0)
+}
+
+/// The worker's Python: `--python`, `ACW_PYTHON`, or the runtime that
+/// `workers/stage_runtime.py` stages in `target/python-runtime`.
+fn python(args: &Args) -> PathBuf {
+    if let Some(path) = &args.python {
+        return path.clone();
+    }
+    if let Some(path) = std::env::var_os("ACW_PYTHON").filter(|p| !p.is_empty()) {
+        return path.into();
+    }
+    let runtime = Path::new("target").join("python-runtime").join("python");
+    if cfg!(windows) {
+        runtime.join("python.exe")
+    } else {
+        runtime.join("bin").join("python3")
+    }
+}
+
+fn window(args: &Args) -> Result<Window, Error> {
+    match args.window.as_deref() {
+        None | Some("detected") => Ok(Window::Detected),
+        Some("unknown") => Ok(Window::Unknown),
+        Some(text) => text
+            .parse()
+            .ok()
+            .filter(|t| *t > 0)
+            .map(Window::Tokens)
+            .ok_or_else(|| {
+                Error::Usage(format!(
+                    "--window {text}: give detected, unknown or a number of tokens"
+                ))
+            }),
+    }
+}
+
+fn var(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+}
+
+/// Runs the suite on `model` and writes its results in a folder of its
+/// own under `out`.
+fn run_suite(args: &Args, model: ModelSpec) -> Result<(RunResult, PathBuf), Error> {
+    let suite = suite(args)?;
+    let tasks = suite.select(&args.tasks)?;
+    let started = clock::now();
+    let out = args
+        .out
+        .clone()
+        .unwrap_or_else(|| Path::new("target").join("eval"));
+    let folder = out.join(model.slug()).join(started.replace(':', "-"));
+    std::fs::create_dir_all(&folder).map_err(|e| Error::io(&folder, &e))?;
+    let setup = Setup {
+        python: python(args),
+        out: folder.clone(),
+        model: model.clone(),
+        window: window(args)?,
+        anthropic_key: var(ANTHROPIC_KEY_VAR),
+        openai_key: var(OPENAI_KEY_VAR),
+    };
+    let mut harness = Harness::start(&setup)?;
+    let mut results = Vec::new();
+    for (n, task) in tasks.iter().enumerate() {
+        say(&format!("[{}/{}] {} ...", n + 1, tasks.len(), task.id));
+        let result = harness.run_task(&suite, task);
+        say(&format!(
+            "[{}/{}] {}: {} ({} replies, {} calls, {} tokens, {:.0} s)",
+            n + 1,
+            tasks.len(),
+            task.id,
+            if result.passed { "pass" } else { "fail" },
+            result.usage.requests,
+            result.usage.tool_calls,
+            result.usage.input_tokens + result.usage.output_tokens,
+            result.usage.seconds
+        ));
+        results.push(result);
+    }
+    let window_tokens = harness.window_tokens();
+    harness.shutdown();
+    let run = RunResult::new(
+        model.label(),
+        started,
+        window_tokens,
+        var("GITHUB_SHA"),
+        results,
+    );
+    run.write(&folder.join("results.json"))?;
+    Ok((run, out.join(model.slug())))
+}
+
+fn run(args: &Args) -> Result<u8, Error> {
+    let model = ModelSpec::parse(args.model.as_deref().unwrap_or("reference"))?;
+    let (run, folder) = run_suite(args, model)?;
+    let latest = folder.join("latest.json");
+    let before = args.compare.clone().unwrap_or_else(|| latest.clone());
+    let comparison = if before.exists() {
+        match RunResult::read(&before) {
+            Ok(earlier) => Comparison::of(&earlier, &run),
+            Err(err) => {
+                line(&format!("not compared: {err}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let text = summary(&run, comparison.as_ref(), args.min_pass);
+    let stamp = run.started.replace(':', "-");
+    let summary_path = folder.join(&stamp).join("summary.md");
+    std::fs::write(&summary_path, &text).map_err(|e| Error::io(&summary_path, &e))?;
+    run.write(&latest)?;
+    say(&text);
+    say(&format!("Results: {}", folder.join(&stamp).display()));
+    let missed = args.min_pass.is_some_and(|m| run.pass_rate() + 1e-9 < m);
+    Ok(u8::from(missed))
+}
+
+fn estimate(args: &Args) -> Result<u8, Error> {
+    let (run, folder) = run_suite(args, ModelSpec::Reference)?;
+    if run.total.passed != run.total.tasks {
+        line(&format!(
+            "{} of {} reference solutions failed their hidden checks; the estimate counts them anyway",
+            run.total.tasks - run.total.passed,
+            run.total.tasks
+        ));
+    }
+    let text = acw_eval::estimate::render(&run, args.runs.unwrap_or(30));
+    let path = folder
+        .join(run.started.replace(':', "-"))
+        .join("estimate.md");
+    std::fs::write(&path, &text).map_err(|e| Error::io(&path, &e))?;
+    say(&text);
+    Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(text: &str) -> Result<Args, Error> {
+        parse(text.split_whitespace().map(str::to_string))
+    }
+
+    #[test]
+    fn the_command_line_reads_its_options() {
+        let a = args("run --model anthropic:claude-sonnet-5-5 --task a --task b --min-pass 0.7 --window 32768")
+            .unwrap();
+        assert_eq!(a.command, "run");
+        assert_eq!(a.model.as_deref(), Some("anthropic:claude-sonnet-5-5"));
+        assert_eq!(a.tasks, ["a", "b"]);
+        assert_eq!(a.min_pass, Some(0.7));
+        assert_eq!(window(&a).unwrap(), Window::Tokens(32768));
+        assert_eq!(window(&args("run").unwrap()).unwrap(), Window::Detected);
+        assert_eq!(
+            window(&args("run --window unknown").unwrap()).unwrap(),
+            Window::Unknown
+        );
+        for wrong in [
+            "",
+            "run --min-pass 1.5",
+            "run --min-pass",
+            "run --colour",
+            "run --runs many",
+        ] {
+            assert!(args(wrong).is_err(), "{wrong}");
+        }
+        assert!(window(&args("run --window 0").unwrap()).is_err());
+    }
+}

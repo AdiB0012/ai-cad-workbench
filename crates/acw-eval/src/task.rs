@@ -1,0 +1,514 @@
+//! The tasks of the suite, as `eval/tasks/<id>.toml` holds them (spec
+//! section 10, "Agent evaluation suite"; `eval/README.md` says how to
+//! write one).
+//!
+//! A task is what a user would do: messages to the assistant, in rounds,
+//! with the answers to its questions and an edit of its plan where the
+//! task says so. Each round ends with the user's Accept. The hidden checks
+//! of a round measure the saved project after it; the model never sees
+//! them. The reference solution in `eval/reference/<id>.json` and the
+//! starting project in `eval/setup/` are the task's too, and never reach a
+//! model either.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::Error;
+
+/// One task.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Task {
+    /// The file's name without `.toml`.
+    pub id: String,
+    pub group: Group,
+    /// What the task is, in a few words, for the report.
+    pub title: String,
+    /// The requirements the task covers, such as `F-503`.
+    #[serde(default)]
+    pub covers: Vec<String>,
+    /// The hand edits that make the project the task starts from: a file
+    /// in `eval/setup/`. Without one, the task starts from a new project.
+    #[serde(default)]
+    pub setup: Option<String>,
+    /// The user's rounds, in order: the first one, then each follow-up.
+    #[serde(rename = "round")]
+    pub rounds: Vec<Round>,
+}
+
+/// The three groups of the R1 suite (spec section 10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Group {
+    /// Simple parts.
+    Simple,
+    /// Parts with fits: holes by kind, seats and joints from the fit table.
+    Fits,
+    /// Print fixes: a part the print checks find fault with.
+    PrintFix,
+}
+
+impl Group {
+    pub const ALL: [Self; 3] = [Self::Simple, Self::Fits, Self::PrintFix];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Simple => "simple",
+            Self::Fits => "fits",
+            Self::PrintFix => "print_fix",
+        }
+    }
+}
+
+/// One message of the user and what follows from it, up to the Accept.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Round {
+    /// The user's message.
+    pub say: String,
+    /// What the user selects in the viewport before sending it (F-110).
+    #[serde(default)]
+    pub select: Option<Selection>,
+    /// Whether the model must ask first (F-203).
+    #[serde(default)]
+    pub questions: Questions,
+    /// The user's answers to the model's questions, in order. An empty
+    /// answer, or one past the end of the list, takes the model's default.
+    #[serde(default)]
+    pub answers: Vec<String>,
+    /// The user's edit of the plan card before approving it (F-204).
+    #[serde(default)]
+    pub edit_plan: Option<PlanEdit>,
+    /// The hidden checks of the saved project after the round.
+    #[serde(default, rename = "check")]
+    pub checks: Vec<Check>,
+}
+
+/// A face the user picks in the viewport, by its name (Appendix B, 5.1).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub part: String,
+    pub face: String,
+}
+
+/// Whether the model asks before it plans (F-203).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Questions {
+    /// Either is right.
+    #[default]
+    Any,
+    /// The request misses or contradicts a dimension: the model asks.
+    Asked,
+    /// The request is complete: the model plans at once.
+    None,
+}
+
+/// The user's edit of the plan card: what the card lets them change
+/// (architecture, "The turn loop").
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanEdit {
+    /// The plan's summary, in place of the model's.
+    #[serde(default)]
+    pub summary: Option<String>,
+    /// A step the user adds at the end.
+    #[serde(default)]
+    pub add_step: Option<String>,
+    /// New bounds for every size assertion on one axis.
+    #[serde(default)]
+    pub size: Option<SizeBounds>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SizeBounds {
+    pub axis: Axis,
+    pub min_mm: f64,
+    pub max_mm: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Axis {
+    X,
+    Y,
+    Z,
+}
+
+impl Axis {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::X => "X",
+            Self::Y => "Y",
+            Self::Z => "Z",
+        }
+    }
+}
+
+/// Which part a check is about. A check without `part` is about the only
+/// part of the project, and fails when there is not exactly one. `"*"`
+/// passes when any part passes.
+pub type PartName = Option<String>;
+
+/// A hidden check: measured by code on the saved project (AD-18), never
+/// shown to the model.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Check {
+    /// How many parts the project has.
+    Parts { count: usize },
+    /// The part's box, its three sizes in any order, so a part may lie
+    /// either way round.
+    Box {
+        #[serde(default)]
+        part: PartName,
+        mm: [f64; 3],
+        #[serde(default = "default_tol_mm")]
+        tol_mm: f64,
+    },
+    /// The part's size along one axis, where the way it stands matters.
+    Size {
+        #[serde(default)]
+        part: PartName,
+        axis: Axis,
+        min_mm: f64,
+        max_mm: f64,
+    },
+    /// The part's solid volume, in mm³, within `tol_pct` percent.
+    Volume {
+        #[serde(default)]
+        part: PartName,
+        mm3: f64,
+        #[serde(default = "default_tol_pct")]
+        tol_pct: f64,
+    },
+    /// At least `count` holes of a kind, each measured by the kernel: a
+    /// hole by kind against the diameter the rules engine gives for the
+    /// part's fit table (F-503), a plain hole against `diameter_mm`.
+    Hole {
+        #[serde(default)]
+        part: PartName,
+        hole_kind: HoleKind,
+        #[serde(default)]
+        size: Option<String>,
+        #[serde(default)]
+        diameter_mm: Option<f64>,
+        #[serde(default = "one")]
+        count: usize,
+    },
+    /// At least `count` features of a type that are not suppressed, each
+    /// with the inputs `with` names, such as `end = "hole"`.
+    Feature {
+        #[serde(default)]
+        part: PartName,
+        feature: String,
+        #[serde(default = "one")]
+        count: usize,
+        #[serde(default)]
+        with: BTreeMap<String, Value>,
+    },
+    /// Every print check of the part passes against its target (F-504),
+    /// as Verify's `checks_pass` measures it.
+    ChecksPass {
+        #[serde(default)]
+        part: PartName,
+    },
+    /// The part fits the usable volume of its printer (F-802).
+    FitsTarget {
+        #[serde(default)]
+        part: PartName,
+    },
+    /// One print check has the status `status` (`pass`, `warn`, `fail`).
+    PrintCheck {
+        #[serde(default)]
+        part: PartName,
+        check: String,
+        status: String,
+    },
+}
+
+/// The kinds of hole a check can count: `add_hole`'s kinds (Appendix A).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HoleKind {
+    Plain,
+    Clearance,
+    HeatInsert,
+    Tapped,
+    CaptiveNut,
+    BearingSeat,
+}
+
+impl HoleKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Plain => "plain",
+            Self::Clearance => "clearance",
+            Self::HeatInsert => "heat_insert",
+            Self::Tapped => "tapped",
+            Self::CaptiveNut => "captive_nut",
+            Self::BearingSeat => "bearing_seat",
+        }
+    }
+
+    /// The rules engine's kind; a plain hole has none.
+    pub fn rules(self) -> Option<acw_rules::hole::HoleKind> {
+        use acw_rules::hole::HoleKind as K;
+        match self {
+            Self::Plain => None,
+            Self::Clearance => Some(K::Clearance),
+            Self::HeatInsert => Some(K::HeatInsert),
+            Self::Tapped => Some(K::Tapped),
+            Self::CaptiveNut => Some(K::CaptiveNut),
+            Self::BearingSeat => Some(K::BearingSeat),
+        }
+    }
+}
+
+fn default_tol_mm() -> f64 {
+    0.1
+}
+
+fn default_tol_pct() -> f64 {
+    1.0
+}
+
+fn one() -> usize {
+    1
+}
+
+impl Check {
+    /// The check's kind, as the task file names it.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Parts { .. } => "parts",
+            Self::Box { .. } => "box",
+            Self::Size { .. } => "size",
+            Self::Volume { .. } => "volume",
+            Self::Hole { .. } => "hole",
+            Self::Feature { .. } => "feature",
+            Self::ChecksPass { .. } => "checks_pass",
+            Self::FitsTarget { .. } => "fits_target",
+            Self::PrintCheck { .. } => "print_check",
+        }
+    }
+}
+
+/// One tool call of a reference reply or a setup step.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Call {
+    pub tool: String,
+    pub input: Value,
+}
+
+/// One reply of the reference solution: its text, then its calls.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReferenceReply {
+    pub text: String,
+    #[serde(default)]
+    pub calls: Vec<Call>,
+}
+
+/// A task's reference solution: the replies a model that solves it gives,
+/// in order across its rounds. It proves that the task can be solved with
+/// the tools and that its hidden checks pass on a right answer, and it
+/// plays the model when the runner estimates what a run costs.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reference {
+    pub replies: Vec<ReferenceReply>,
+}
+
+/// The suite's folder: `tasks/`, `reference/` and `setup/`.
+#[derive(Debug, Clone)]
+pub struct Suite {
+    pub root: PathBuf,
+    pub tasks: Vec<Task>,
+}
+
+impl Suite {
+    /// Reads every task in `root/tasks`, sorted by group, then id, and
+    /// checks that each one is complete: its id, its setup and reference
+    /// files, and its rounds.
+    pub fn load(root: &Path) -> Result<Self, Error> {
+        let folder = root.join("tasks");
+        let entries = std::fs::read_dir(&folder).map_err(|e| Error::io(&folder, &e))?;
+        let mut tasks = Vec::new();
+        for entry in entries {
+            let path = entry.map_err(|e| Error::io(&folder, &e))?.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).map_err(|e| Error::io(&path, &e))?;
+            let task: Task = toml::from_str(&text).map_err(|e| Error::Task {
+                file: path.display().to_string(),
+                message: e.to_string(),
+            })?;
+            let suite = Self {
+                root: root.to_path_buf(),
+                tasks: Vec::new(),
+            };
+            suite.validate(&task, &path)?;
+            tasks.push(task);
+        }
+        tasks.sort_by(|a, b| (a.group, &a.id).cmp(&(b.group, &b.id)));
+        Ok(Self {
+            root: root.to_path_buf(),
+            tasks,
+        })
+    }
+
+    fn validate(&self, task: &Task, path: &Path) -> Result<(), Error> {
+        let bad = |message: String| Error::Task {
+            file: path.display().to_string(),
+            message,
+        };
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        if task.id != stem {
+            return Err(bad(format!(
+                "the id {:?} is not the file's name {stem:?}",
+                task.id
+            )));
+        }
+        if task.rounds.is_empty() {
+            return Err(bad("the task has no round".into()));
+        }
+        for (n, round) in task.rounds.iter().enumerate() {
+            if round.say.trim().is_empty() {
+                return Err(bad(format!("round {} says nothing", n + 1)));
+            }
+            if round.checks.is_empty() {
+                return Err(bad(format!("round {} has no hidden check", n + 1)));
+            }
+            for check in &round.checks {
+                if let Check::Hole {
+                    hole_kind,
+                    size,
+                    diameter_mm,
+                    ..
+                } = check
+                {
+                    let plain = *hole_kind == HoleKind::Plain;
+                    if plain != diameter_mm.is_some() || plain == size.is_some() {
+                        return Err(bad(format!(
+                            "round {}: a plain hole check takes diameter_mm, any other kind a size",
+                            n + 1
+                        )));
+                    }
+                }
+            }
+        }
+        if let Some(setup) = &task.setup {
+            self.setup(setup)?;
+        }
+        self.reference(&task.id)?;
+        Ok(())
+    }
+
+    /// The hand edits of a setup file in `setup/`.
+    pub fn setup(&self, name: &str) -> Result<Vec<Call>, Error> {
+        read_json(&self.root.join("setup").join(format!("{name}.json")))
+    }
+
+    /// The reference solution of task `id`.
+    pub fn reference(&self, id: &str) -> Result<Reference, Error> {
+        read_json(&self.root.join("reference").join(format!("{id}.json")))
+    }
+
+    /// The tasks whose id is in `only`, or every task when it is empty.
+    pub fn select(&self, only: &[String]) -> Result<Vec<&Task>, Error> {
+        if only.is_empty() {
+            return Ok(self.tasks.iter().collect());
+        }
+        only.iter()
+            .map(|id| {
+                self.tasks
+                    .iter()
+                    .find(|t| &t.id == id)
+                    .ok_or_else(|| Error::Usage(format!("there is no task {id:?}")))
+            })
+            .collect()
+    }
+}
+
+fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<T, Error> {
+    let text = std::fs::read_to_string(path).map_err(|e| Error::io(path, &e))?;
+    serde_json::from_str(&text).map_err(|e| Error::Task {
+        file: path.display().to_string(),
+        message: e.to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_task_reads_with_its_rounds_and_checks() {
+        let task: Task = toml::from_str(
+            r#"
+            id = "plate"
+            group = "simple"
+            title = "A plate"
+
+            [[round]]
+            say = "A plate, please."
+            questions = "none"
+
+              [[round.check]]
+              kind = "box"
+              mm = [6, 40, 60]
+
+              [[round.check]]
+              kind = "hole"
+              hole_kind = "clearance"
+              size = "M3"
+              count = 4
+
+            [[round]]
+            say = "Thicker."
+            edit_plan = { size = { axis = "Z", min_mm = 7.9, max_mm = 8.1 } }
+
+              [[round.check]]
+              kind = "feature"
+              feature = "pin"
+              with = { end = "hole" }
+            "#,
+        )
+        .unwrap();
+        assert_eq!(task.rounds.len(), 2);
+        assert_eq!(task.rounds[0].questions, Questions::None);
+        assert_eq!(
+            task.rounds[0].checks[0],
+            Check::Box {
+                part: None,
+                mm: [6.0, 40.0, 60.0],
+                tol_mm: 0.1
+            }
+        );
+        assert_eq!(task.rounds[1].questions, Questions::Any);
+        let Check::Feature { with, count, .. } = &task.rounds[1].checks[0] else {
+            panic!("{:?}", task.rounds[1].checks[0]);
+        };
+        assert_eq!((with["end"].as_str(), *count), (Some("hole"), 1));
+    }
+
+    #[test]
+    fn an_unknown_field_or_check_is_refused() {
+        let unknown = |extra: &str| {
+            toml::from_str::<Task>(&format!(
+                "id = \"t\"\ngroup = \"fits\"\ntitle = \"t\"\n[[round]]\nsay = \"x\"\n{extra}"
+            ))
+        };
+        assert!(unknown("[[round.check]]\nkind = \"parts\"\ncount = 1\n").is_ok());
+        assert!(unknown("hint = \"use add_hole\"\n").is_err());
+        assert!(unknown("[[round.check]]\nkind = \"vibes\"\n").is_err());
+        assert!(unknown("[[round.check]]\nkind = \"parts\"\ncount = 1\nextra = 2\n").is_err());
+    }
+}

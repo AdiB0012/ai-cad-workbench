@@ -1,0 +1,285 @@
+//! Which model a run evaluates, and how it is connected: as the app
+//! connects it from the settings (F-300), with the key in a keychain that
+//! lives in memory for the run (F-306), or the reference solutions.
+
+use std::sync::{Arc, Mutex, PoisonError};
+
+use acw_gateway::{Chat, ChatRequest, Detect, Part, Provider, Reply, Sink, Usage};
+use acw_net::keychain::KeyStore;
+use acw_net::{NetError, Secret};
+
+use crate::Error;
+
+/// The variable that holds the Anthropic key: the same secret as the
+/// weekly live check (`crates/acw-app/tests/live.rs`).
+pub const ANTHROPIC_KEY_VAR: &str = "ACW_LIVE_ANTHROPIC_KEY";
+
+/// The variable that holds a key for an OpenAI-compatible server, if it
+/// takes one. Ollama on this computer takes none.
+pub const OPENAI_KEY_VAR: &str = "ACW_EVAL_OPENAI_KEY";
+
+/// A model to evaluate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelSpec {
+    /// Each task's reference solution, played by a scripted model: it
+    /// costs nothing, and proves the suite and the machine work.
+    Reference,
+    /// A Claude model through the Messages API, with an API key.
+    Anthropic { model: String },
+    /// A model on an OpenAI-compatible server, such as Ollama.
+    OpenaiCompatible { model: String, base_url: String },
+    /// Claude on the user's own plan, through their Claude Code (AD-22).
+    ClaudeCode { model: String },
+}
+
+impl ModelSpec {
+    /// Reads `reference`, `anthropic:<model>`, `claude-code:<model>` or
+    /// `openai-compatible:<model>@<base url>`. A model id may hold a
+    /// colon, as Ollama's do (`qwen3-vl:8b`).
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        let bad = || {
+            Error::Usage(format!(
+                "{text:?} is not a model: give reference, anthropic:<model>, \
+                 claude-code:<model> or openai-compatible:<model>@<base url>"
+            ))
+        };
+        if text == "reference" {
+            return Ok(Self::Reference);
+        }
+        let (provider, rest) = text.split_once(':').ok_or_else(bad)?;
+        if rest.is_empty() {
+            return Err(bad());
+        }
+        let model = rest.to_string();
+        match provider {
+            "anthropic" => Ok(Self::Anthropic { model }),
+            "claude-code" => Ok(Self::ClaudeCode { model }),
+            "openai-compatible" => {
+                let (model, base_url) = rest.rsplit_once('@').ok_or_else(bad)?;
+                if model.is_empty() || base_url.is_empty() {
+                    return Err(bad());
+                }
+                Ok(Self::OpenaiCompatible {
+                    model: model.to_string(),
+                    base_url: base_url.to_string(),
+                })
+            }
+            _ => Err(bad()),
+        }
+    }
+
+    /// The adapter's name in the app's settings, or `reference`.
+    pub fn provider(&self) -> &'static str {
+        match self {
+            Self::Reference => "reference",
+            Self::Anthropic { .. } => acw_gateway::anthropic::PROVIDER,
+            Self::OpenaiCompatible { .. } => acw_gateway::openai::PROVIDER,
+            Self::ClaudeCode { .. } => acw_gateway::claude_code::PROVIDER,
+        }
+    }
+
+    /// The model's id, or `reference`.
+    pub fn model(&self) -> &str {
+        match self {
+            Self::Reference => "reference",
+            Self::Anthropic { model }
+            | Self::OpenaiCompatible { model, .. }
+            | Self::ClaudeCode { model } => model,
+        }
+    }
+
+    /// The model as the report names it, such as `anthropic:claude-sonnet-5-5`.
+    pub fn label(&self) -> String {
+        match self {
+            Self::Reference => "reference".into(),
+            Self::Anthropic { model } => format!("anthropic:{model}"),
+            Self::ClaudeCode { model } => format!("claude-code:{model}"),
+            Self::OpenaiCompatible { model, base_url } => {
+                format!("openai-compatible:{model}@{base_url}")
+            }
+        }
+    }
+
+    /// A name for the model's folder of results: letters, digits, `-`,
+    /// `_` and `.` only.
+    pub fn slug(&self) -> String {
+        let label = match self {
+            Self::OpenaiCompatible { model, .. } => format!("openai-compatible-{model}"),
+            other => other.label(),
+        };
+        label
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect()
+    }
+}
+
+/// One key in memory, for the run: the app reads it at the moment of use,
+/// as from the OS keychain (F-306). Nothing is written to disk.
+#[derive(Default)]
+pub struct MemoryKeys {
+    keys: Mutex<Vec<(String, Secret)>>,
+}
+
+impl KeyStore for MemoryKeys {
+    fn set(&self, account: &str, key: &Secret) -> Result<(), NetError> {
+        let mut keys = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
+        keys.retain(|(a, _)| a != account);
+        keys.push((account.to_string(), key.clone()));
+        Ok(())
+    }
+
+    fn get(&self, account: &str) -> Result<Option<Secret>, NetError> {
+        let keys = self.keys.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(keys
+            .iter()
+            .find(|(a, _)| a == account)
+            .map(|(_, k)| k.clone()))
+    }
+
+    fn has(&self, account: &str) -> Result<bool, NetError> {
+        Ok(self.get(account)?.is_some())
+    }
+
+    fn delete(&self, account: &str) -> Result<(), NetError> {
+        self.keys
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|(a, _)| a != account);
+        Ok(())
+    }
+}
+
+/// A provider whose replies report the tokens the context builder
+/// estimates (F-307), in place of what it reports itself: the reference
+/// solutions' scripted model reports none, and a run of them estimates
+/// what a real model's run would send.
+pub struct Estimating<P> {
+    inner: P,
+}
+
+impl<P: Provider> Estimating<P> {
+    pub fn new(inner: P) -> Self {
+        Self { inner }
+    }
+}
+
+/// The tokens a reply's content takes, by the context builder's estimate:
+/// its text and its calls' names and inputs.
+pub fn reply_tokens(reply: &Reply) -> u64 {
+    reply
+        .content
+        .iter()
+        .map(|part| match part {
+            Part::Text(text) => acw_agent::context::text_tokens(text),
+            Part::ToolCall(call) => {
+                acw_agent::context::text_tokens(&call.name)
+                    + acw_agent::context::text_tokens(&call.input.to_string())
+            }
+            other => acw_agent::context::part_tokens(other),
+        })
+        .sum()
+}
+
+impl<P: Provider> Provider for Estimating<P> {
+    fn model(&self) -> &str {
+        self.inner.model()
+    }
+
+    fn chat<'a>(&'a self, request: &'a ChatRequest, sink: &'a mut Sink<'_>) -> Chat<'a> {
+        let input_tokens = acw_agent::context::request_tokens(request);
+        let reply = self.inner.chat(request, sink);
+        Box::pin(async move {
+            let mut reply = reply.await?;
+            reply.usage = Usage {
+                input_tokens,
+                output_tokens: reply_tokens(&reply),
+            };
+            Ok(reply)
+        })
+    }
+
+    fn end_turn(&self) {
+        self.inner.end_turn();
+    }
+
+    fn capabilities(&self) -> Detect<'_> {
+        self.inner.capabilities()
+    }
+}
+
+/// Shares a provider behind an `Arc` as a provider.
+pub struct Shared(pub Arc<dyn Provider>);
+
+impl Provider for Shared {
+    fn model(&self) -> &str {
+        self.0.model()
+    }
+
+    fn chat<'a>(&'a self, request: &'a ChatRequest, sink: &'a mut Sink<'_>) -> Chat<'a> {
+        self.0.chat(request, sink)
+    }
+
+    fn end_turn(&self) {
+        self.0.end_turn();
+    }
+
+    fn capabilities(&self) -> Detect<'_> {
+        self.0.capabilities()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn models_read_from_their_names() {
+        assert_eq!(ModelSpec::parse("reference").unwrap(), ModelSpec::Reference);
+        assert_eq!(
+            ModelSpec::parse("anthropic:claude-sonnet-5-5").unwrap(),
+            ModelSpec::Anthropic {
+                model: "claude-sonnet-5-5".into()
+            }
+        );
+        let ollama =
+            ModelSpec::parse("openai-compatible:qwen3-vl:8b@http://localhost:11434/v1").unwrap();
+        assert_eq!(
+            ollama,
+            ModelSpec::OpenaiCompatible {
+                model: "qwen3-vl:8b".into(),
+                base_url: "http://localhost:11434/v1".into()
+            }
+        );
+        assert_eq!(ollama.slug(), "openai-compatible-qwen3-vl-8b");
+        assert_eq!(ollama.provider(), acw_gateway::openai::PROVIDER);
+        for wrong in [
+            "",
+            "claude",
+            "anthropic:",
+            "openai-compatible:qwen3",
+            "openai-compatible:@http://x",
+            "gemini:pro",
+        ] {
+            assert!(ModelSpec::parse(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_memory_keychain_keeps_one_key_per_account() {
+        let keys = MemoryKeys::default();
+        assert!(!keys.has("a").unwrap());
+        keys.set("a", &Secret::new("one").unwrap()).unwrap();
+        keys.set("a", &Secret::new("two").unwrap()).unwrap();
+        assert!(keys.has("a").unwrap());
+        assert_eq!(keys.keys.lock().unwrap().len(), 1);
+        keys.delete("a").unwrap();
+        assert!(keys.get("a").unwrap().is_none());
+    }
+}

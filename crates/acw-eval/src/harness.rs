@@ -1,0 +1,807 @@
+//! The headless app and the user it plays (docs/architecture.md,
+//! "Evaluation": same agent, same tools, no UI).
+//!
+//! [`Harness`] holds the app's [`Workbench`] with the real geometry worker,
+//! a library and settings folder of its own, and the model under test. It
+//! streams each reply as the window's turn driver does
+//! (`acw_app::commands::Bench`), and after each change builds the view and
+//! the print checks as the app does in the background, so each turn starts
+//! from what a user's would.
+//!
+//! The user it plays is cooperative and plain: it takes every default the
+//! model proposes unless the task gives an answer, approves the plan as it
+//! is unless the task edits it, declines any call that waits for a click,
+//! and accepts the build whatever Verify found. Whether the result is right
+//! is for the hidden checks to say.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use acw_agent::{Cause, Limit, Outcome};
+use acw_app::chat::ChatView;
+use acw_app::clock;
+use acw_app::geometry::{WorkerGeometry, with_app_cache, worker_spec};
+use acw_app::models::{CapabilityValue, ClaudeCodeFound};
+use acw_app::selection::Target;
+use acw_app::settings::AppSettings;
+use acw_app::workbench::{ChatTurn, Failure, Workbench};
+use acw_gateway::testing::{Script, Scripted};
+use acw_gateway::{ChatRequest, Part, Piece, Price, Provider};
+use acw_net::{Keychain, Net, Secret};
+use acw_store::{Library, layout};
+use acw_tools::verify::Verdict;
+use acw_workers::Supervisor;
+use serde_json::Value;
+
+use crate::Error;
+use crate::hidden;
+use crate::models::{Estimating, MemoryKeys, ModelSpec, Shared};
+use crate::report::{Finding, RoundResult, TaskResult, Usage};
+use crate::task::{PlanEdit, Questions, Reference, Round, Selection, Suite, Task};
+
+/// How long the worker may take for one call: the first waits for the
+/// kernel to load.
+const WORKER_CALL: Duration = Duration::from_secs(180);
+
+/// The most user actions in one round: the message, the answers, the
+/// approval, and a declined click or two. A round that needs more is
+/// going in circles.
+const MAX_ACTIONS: usize = 8;
+
+/// The undo step a round's Accept makes.
+const ACCEPT_LABEL: &str = "Assistant: evaluation task";
+
+/// Where the runner finds keys and folders.
+#[derive(Debug, Clone)]
+pub struct Setup {
+    /// The worker's Python, as `ACW_PYTHON` names it for a debug build.
+    pub python: PathBuf,
+    /// The run's folder: the projects, transcripts and app folders go in
+    /// it.
+    pub out: PathBuf,
+    pub model: ModelSpec,
+    pub window: Window,
+    /// The Anthropic key, for `anthropic:` models.
+    pub anthropic_key: Option<String>,
+    /// A key for an OpenAI-compatible server that takes one.
+    pub openai_key: Option<String>,
+}
+
+/// Which context window the turns go by (F-307): the ACW-48 comparison
+/// runs the same tasks with each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Window {
+    /// What capability detection reports, as in the app.
+    Detected,
+    /// A window set by hand, as in Settings, AI providers.
+    Tokens(u32),
+    /// No detection: the window stays unknown and nothing is cut.
+    Unknown,
+}
+
+/// The app without its window, with the model under test.
+pub struct Harness {
+    /// The worker's client and the model's stream run here. The driver
+    /// itself runs on the caller's thread, as the app's commands run off
+    /// the runtime, since tool calls wait for the worker.
+    runtime: tokio::runtime::Runtime,
+    supervisor: Arc<Supervisor>,
+    wb: Workbench,
+    out: PathBuf,
+    model: ModelSpec,
+    /// What the model's tokens cost, for the report.
+    price: Option<Price>,
+    /// The context window the turns go by, once known.
+    window_tokens: Option<u32>,
+}
+
+impl Harness {
+    /// Starts the worker and the app's workbench in `setup.out`, and
+    /// connects the model.
+    pub fn start(setup: &Setup) -> Result<Self, Error> {
+        let app = setup.out.join("app");
+        for folder in ["settings", "library", "cache"] {
+            let path = app.join(folder);
+            std::fs::create_dir_all(&path).map_err(|e| Error::io(&path, &e))?;
+        }
+        if !setup.python.exists() {
+            return Err(Error::Setup(format!(
+                "the worker's Python is not at {}: stage it with workers/stage_runtime.py \
+                 or name it with --python or ACW_PYTHON",
+                setup.python.display()
+            )));
+        }
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .map_err(|e| Error::Setup(format!("the async runtime did not start: {e}")))?;
+        let supervisor = {
+            let _entered = runtime.enter();
+            let mut spec =
+                with_app_cache(worker_spec(setup.python.clone(), None), &app.join("cache"));
+            spec.call_limit = WORKER_CALL;
+            Arc::new(Supervisor::new([spec]))
+        };
+        let mut wb = Workbench::new();
+        let (geometry, handle) = (Arc::clone(&supervisor), runtime.handle().clone());
+        wb.set_geometry(Arc::new(move |project: &Path| {
+            Box::new(
+                WorkerGeometry::new(Arc::clone(&geometry), handle.clone())
+                    .with_meshes(&layout::mesh_dir(project))
+                    .with_exports(project),
+            )
+        }));
+        let library = app.join("library").join(acw_store::library::FILE_NAME);
+        wb.set_library(Library::open(&library).map_err(Failure::from));
+        let net = Net::new(false, clock::now)
+            .map_err(|e| Error::Setup(format!("the network client did not start: {e}")))?;
+        wb.set_net(
+            Some(Arc::new(net)),
+            Some(app.join("settings")),
+            AppSettings::default(),
+            None,
+        );
+        let mut harness = Self {
+            runtime,
+            supervisor,
+            wb,
+            out: setup.out.clone(),
+            model: setup.model.clone(),
+            price: None,
+            window_tokens: None,
+        };
+        harness.connect(setup)?;
+        Ok(harness)
+    }
+
+    /// Connects the model as the app's settings would, and sets its
+    /// context window (F-300, F-302).
+    fn connect(&mut self, setup: &Setup) -> Result<(), Error> {
+        let keys = Keychain::with_store(Arc::new(MemoryKeys::default()));
+        let save = |provider: &str, key: &Option<String>, required: bool| -> Result<(), Error> {
+            match key {
+                Some(key) => {
+                    let secret = Secret::new(key)
+                        .map_err(|e| Error::Setup(format!("the {provider} key: {e}")))?;
+                    keys.save(provider, &secret)
+                        .map_err(|e| Error::Setup(format!("the {provider} key: {e}")))
+                }
+                None if required => Err(Error::Setup(format!(
+                    "no key for {provider}: set {}",
+                    crate::models::ANTHROPIC_KEY_VAR
+                ))),
+                None => Ok(()),
+            }
+        };
+        let (provider, model, base_url) = match &setup.model {
+            ModelSpec::Reference => return Ok(()),
+            ModelSpec::Anthropic { model } => {
+                save(acw_gateway::anthropic::PROVIDER, &setup.anthropic_key, true)?;
+                self.price = acw_gateway::price::claude(model);
+                (acw_gateway::anthropic::PROVIDER, model.clone(), None)
+            }
+            ModelSpec::OpenaiCompatible { model, base_url } => {
+                save(acw_gateway::openai::PROVIDER, &setup.openai_key, false)?;
+                // A server on this computer costs nothing per token; the
+                // price of another is unknown (architecture, "Guardrails").
+                self.price = acw_net::endpoint(base_url)
+                    .is_ok_and(|e| e.this_computer)
+                    .then_some(Price::FREE);
+                (
+                    acw_gateway::openai::PROVIDER,
+                    model.clone(),
+                    Some(base_url.clone()),
+                )
+            }
+            ModelSpec::ClaudeCode { model } => {
+                // Claude on the plan costs nothing per token (AD-22).
+                self.price = Some(Price::FREE);
+                let program = (self.wb.claude_code_finder())();
+                if program.is_none() {
+                    return Err(Error::Setup(
+                        "Claude Code is not installed where the app looks for it".into(),
+                    ));
+                }
+                self.wb.claude_code_checked(ClaudeCodeFound {
+                    looked: true,
+                    program,
+                    status: None,
+                });
+                (acw_gateway::claude_code::PROVIDER, model.clone(), None)
+            }
+        };
+        self.wb.start_models(keys);
+        self.wb
+            .set_model(provider, &model, base_url.as_deref())
+            .map_err(|f| Error::Setup(format!("the model did not connect: {}", f.detail)))?;
+        match setup.window {
+            Window::Unknown => {}
+            Window::Detected => {
+                let wanted = self
+                    .wb
+                    .detection_wanted(None, true)
+                    .map_err(|f| Error::Setup(f.detail))?;
+                if let Some((settings, kind, net, keychain)) = wanted {
+                    let found = self
+                        .runtime
+                        .block_on(acw_app::models::detect(&settings, kind, net, keychain));
+                    if let Err(f) = &found {
+                        acw_app::report::line(&format!(
+                            "the model's capabilities were not detected, the run goes by \
+                             what the app assumes: {}",
+                            f.detail
+                        ));
+                    }
+                    self.wb.capabilities_detected(&settings, kind, found);
+                }
+            }
+            Window::Tokens(tokens) => {
+                self.wb
+                    .set_capability(
+                        provider,
+                        "context_tokens",
+                        Some(CapabilityValue::Tokens(tokens)),
+                    )
+                    .map_err(|f| Error::Setup(f.detail))?;
+            }
+        }
+        if !self.wb.snapshot().slices.chat.model.is_some() {
+            return Err(Error::Setup("no model is connected".into()));
+        }
+        self.window_tokens = self.wb.abilities().context_tokens;
+        Ok(())
+    }
+
+    /// The context window the turns go by, or `None` while it is unknown.
+    pub fn window_tokens(&self) -> Option<u32> {
+        self.window_tokens
+    }
+
+    /// Ends the worker.
+    pub fn shutdown(self) {
+        self.runtime.block_on(self.supervisor.shutdown());
+    }
+
+    /// Runs `task` in a new project of its own, with its reference
+    /// solution playing the model when the run is of the reference.
+    pub fn run_task(&mut self, suite: &Suite, task: &Task) -> TaskResult {
+        let started = Instant::now();
+        let mut usage = Usage {
+            cost_usd: self.price.map(|_| 0.0),
+            ..Usage::default()
+        };
+        let mut result = TaskResult {
+            id: task.id.clone(),
+            group: task.group,
+            title: task.title.clone(),
+            passed: false,
+            rounds: Vec::new(),
+            usage: Usage::default(),
+            error: None,
+        };
+        match self.task_rounds(suite, task, &mut usage) {
+            Ok(rounds) => {
+                result.passed =
+                    rounds.len() == task.rounds.len() && rounds.iter().all(|r| r.passed);
+                result.rounds = rounds;
+            }
+            Err(error) => result.error = Some(acw_tools::log::redact_text(&error)),
+        }
+        usage.failed_calls = failed_calls(&self.wb.snapshot().slices.chat);
+        self.keep_transcript(&task.id);
+        let _ = self.wb.close();
+        usage.seconds = started.elapsed().as_secs_f64();
+        result.usage = usage;
+        result
+    }
+
+    fn task_rounds(
+        &mut self,
+        suite: &Suite,
+        task: &Task,
+        usage: &mut Usage,
+    ) -> Result<Vec<RoundResult>, String> {
+        if self.model == ModelSpec::Reference {
+            let reference = suite.reference(&task.id).map_err(|e| e.to_string())?;
+            self.wb.set_provider(Some(reference_model(&reference)));
+        }
+        let folder = self.out.join("projects").join(&task.id);
+        if folder.exists() {
+            std::fs::remove_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+        }
+        if let Some(parent) = folder.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        self.wb
+            .create(&folder, &clock::now())
+            .map_err(|f| format!("the project was not created: {}", f.detail))?;
+        self.settle();
+        if let Some(name) = &task.setup {
+            for call in suite.setup(name).map_err(|e| e.to_string())? {
+                let based_on = self.revision();
+                let done = self
+                    .wb
+                    .edit(
+                        &call.tool,
+                        &call.input,
+                        "Setup",
+                        true,
+                        based_on,
+                        &clock::now(),
+                    )
+                    .map_err(|f| format!("setup step {} was refused: {}", call.tool, f.detail))?;
+                if !done.ok {
+                    return Err(format!(
+                        "setup step {} failed: {}",
+                        call.tool,
+                        done.error.map(|e| e.message.clone()).unwrap_or_default()
+                    ));
+                }
+                self.settle();
+            }
+        }
+        let mut rounds = Vec::new();
+        for round in &task.rounds {
+            let result = self.round(round, &folder, usage);
+            let accepted = result.ended == "accepted";
+            rounds.push(result);
+            // A round that built nothing leaves nothing for the next one
+            // to change.
+            if !accepted {
+                break;
+            }
+        }
+        Ok(rounds)
+    }
+
+    /// The model's revision, which hand edits are based on.
+    fn revision(&self) -> u64 {
+        self.wb.snapshot().slices.project.map_or(0, |p| p.revision)
+    }
+
+    /// Builds the view and the print checks of what changed, as the app
+    /// does after each command.
+    fn settle(&mut self) {
+        self.wb.publish();
+        while self.wb.build_view() || self.wb.build_checks() {
+            self.wb.publish();
+        }
+    }
+
+    /// Plays one round: the message, then answers, approval and Accept as
+    /// the model's turns call for them. Measures the saved project after.
+    fn round(&mut self, round: &Round, folder: &Path, usage: &mut Usage) -> RoundResult {
+        let before = self.wb.snapshot().slices.chat.messages.len();
+        let mut trace = Trace::default();
+        if let Some(selection) = &round.select
+            && let Err(why) = self.select(selection)
+        {
+            return ended(round, format!("not started: {why}"), Vec::new());
+        }
+        let mut action = Action::Send(round.say.clone());
+        for _ in 0..MAX_ACTIONS {
+            let at = clock::now();
+            let started = match &action {
+                Action::Send(text) => self.wb.chat_send(text, &at).map(Some),
+                Action::Answer(answers) => self.wb.chat_answer(answers, &at).map(Some),
+                Action::Approve(reply, edited) => {
+                    self.wb.chat_approve(*reply, edited.as_ref(), &at).map(Some)
+                }
+                Action::Decline => self.wb.chat_confirm(false, &at),
+            };
+            let turn = match started {
+                Ok(turn) => turn,
+                Err(f) => {
+                    trace.ended = Some(format!("refused by the app: {}", f.detail));
+                    break;
+                }
+            };
+            if let Some(turn) = turn {
+                self.drive(turn, usage);
+            }
+            self.settle();
+            let chat = self.wb.snapshot().slices.chat;
+            trace.asked.get_or_insert(chat.waiting == Some("answers"));
+            match chat.waiting {
+                Some("answers") => {
+                    let count = chat.questions.as_ref().map_or(0, |q| q.items.len());
+                    trace.questions = count;
+                    action = Action::Answer(answers(&round.answers, count));
+                }
+                Some("approval") => {
+                    trace.planned = true;
+                    let Some(plan) = chat.plans.last() else {
+                        trace.ended = Some("waits for an approval without a plan".into());
+                        break;
+                    };
+                    let edited = round.edit_plan.as_ref().map(|e| edit(&plan.proposed, e));
+                    action = Action::Approve(plan.reply, edited);
+                }
+                Some("review") => {
+                    let plan = chat.plans.iter().rev().find(|p| p.state == "review");
+                    trace.verdict = plan.and_then(|p| p.verdict.clone());
+                    trace.verify_rounds = plan.map_or(0, |p| p.rounds);
+                    match self.wb.chat_accept(ACCEPT_LABEL, &clock::now()) {
+                        Ok(()) => trace.ended = Some("accepted".into()),
+                        Err(f) => trace.ended = Some(format!("not accepted: {}", f.detail)),
+                    }
+                    self.settle();
+                    break;
+                }
+                Some("confirmation") => {
+                    trace.declined += 1;
+                    action = Action::Decline;
+                }
+                _ => {
+                    trace.ended = Some(if trace.planned {
+                        "the build ended before Verify".into()
+                    } else if trace.asked == Some(true) {
+                        "no plan after the answers".into()
+                    } else {
+                        "no plan".into()
+                    });
+                    break;
+                }
+            }
+        }
+        let chat = self.wb.snapshot().slices.chat;
+        trace.failed_plans = chat.messages[before.min(chat.messages.len())..]
+            .iter()
+            .flat_map(|m| &m.calls)
+            .filter(|c| c.tool == "submit_plan" && c.state != "ok")
+            .count();
+        let ended_as = trace
+            .ended
+            .clone()
+            .unwrap_or_else(|| format!("after {MAX_ACTIONS} actions without an end"));
+        let behaviour = behaviour(round, &trace);
+        let checks = if ended_as == "accepted" {
+            match self.wb.autosave() {
+                Ok(()) => hidden::measure(
+                    &round.checks,
+                    folder,
+                    &self.supervisor,
+                    self.runtime.handle(),
+                ),
+                Err(f) => vec![Finding::fail(
+                    "saved",
+                    format!("the project was not saved: {}", f.detail),
+                )],
+            }
+        } else {
+            round
+                .checks
+                .iter()
+                .map(|c| Finding::fail(hidden::name(c), "nothing was accepted to measure"))
+                .collect()
+        };
+        let passed = ended_as == "accepted"
+            && behaviour.iter().all(|f| f.passed)
+            && checks.iter().all(|f| f.passed);
+        RoundResult {
+            say: round.say.clone(),
+            ended: ended_as,
+            behaviour,
+            checks,
+            passed,
+        }
+    }
+
+    /// Selects the face `selection` names, as a click in the viewport does
+    /// (F-110): by its number in the part's mesh.
+    fn select(&mut self, selection: &Selection) -> Result<(), String> {
+        self.settle();
+        let slices = self.wb.snapshot().slices;
+        let mesh = slices
+            .meshes
+            .iter()
+            .find(|m| m.part == selection.part)
+            .ok_or_else(|| format!("the view shows no part {:?}", selection.part))?;
+        for body in &mesh.bodies {
+            if let Some(face) = body
+                .faces
+                .iter()
+                .position(|names| names.iter().any(|n| n == &selection.face))
+            {
+                let target = Target::Face {
+                    handle: body.handle.clone(),
+                    face,
+                };
+                return self.wb.select(&target, false).map_err(|f| f.detail);
+            }
+        }
+        Err(format!(
+            "part {:?} shows no face {:?}",
+            selection.part, selection.face
+        ))
+    }
+
+    /// Streams the turn's replies until it ends or waits for the user, as
+    /// the window's turn driver does. The turn's time limit holds (F-209).
+    fn drive(&mut self, turn: ChatTurn, usage: &mut Usage) {
+        let minutes = self.wb.turn_limits().minutes;
+        let deadline = Instant::now() + Duration::from_secs(u64::from(minutes) * 60);
+        let provider = Arc::clone(&turn.provider);
+        let mut next = Some((turn.id, turn.request));
+        while let Some((id, request)) = next {
+            let (outcome, said) = self.reply(&provider, &request, deadline);
+            if let Outcome::Ended(reply) = &outcome {
+                usage.requests += 1;
+                usage.input_tokens += reply.usage.input_tokens;
+                usage.output_tokens += reply.usage.output_tokens;
+                usage.tool_calls += reply
+                    .content
+                    .iter()
+                    .filter(|p| matches!(p, Part::ToolCall(_)))
+                    .count() as u64;
+                if let (Some(price), Some(cost)) = (self.price, usage.cost_usd.as_mut()) {
+                    *cost += price.cost_usd(reply.usage);
+                }
+            } else {
+                usage.requests += 1;
+            }
+            next = self
+                .wb
+                .chat_finish(id, said, outcome, &clock::now())
+                .map(|n| (n.id, n.request));
+            self.settle();
+        }
+    }
+
+    /// One reply, with what it said, ended early at the turn's deadline.
+    fn reply(
+        &self,
+        provider: &Arc<dyn Provider>,
+        request: &ChatRequest,
+        deadline: Instant,
+    ) -> (Outcome, String) {
+        let left = deadline.saturating_duration_since(Instant::now());
+        self.runtime.block_on(async {
+            let mut said = String::new();
+            let mut sink = |piece: Piece<'_>| {
+                if let Piece::Text(text) = piece {
+                    said.push_str(text);
+                }
+            };
+            let outcome = match tokio::time::timeout(left, provider.chat(request, &mut sink)).await
+            {
+                Ok(Ok(reply)) => Outcome::Ended(reply),
+                Ok(Err(err)) => Outcome::Failed(err),
+                Err(_) => Outcome::Stopped(Cause::Limit(Limit::Time)),
+            };
+            (outcome, said)
+        })
+    }
+
+    /// Writes the conversation of the task, as the window shows it, to
+    /// `transcripts/<id>.json` for a person to read.
+    fn keep_transcript(&self, id: &str) {
+        let chat = self.wb.snapshot().slices.chat;
+        let folder = self.out.join("transcripts");
+        let text = serde_json::to_string_pretty(&chat).unwrap_or_default();
+        if std::fs::create_dir_all(&folder).is_ok() {
+            let path = folder.join(format!("{id}.json"));
+            if let Err(err) = std::fs::write(&path, acw_tools::log::redact_text(&text)) {
+                acw_app::report::line(&format!("{}: {err}", path.display()));
+            }
+        }
+    }
+}
+
+/// The scripted model that plays a reference solution, reporting the
+/// tokens a real model's replies would take.
+pub fn reference_model(reference: &Reference) -> Arc<dyn Provider> {
+    let scripts = reference.replies.iter().map(|reply| {
+        reply
+            .calls
+            .iter()
+            .fold(Script::reply(&[reply.text.as_str()]), |script, call| {
+                script.calling(&call.tool, call.input.clone())
+            })
+    });
+    Arc::new(Estimating::new(Shared(Arc::new(Scripted::new(
+        "reference",
+        scripts,
+    )))))
+}
+
+/// What the user does next.
+enum Action {
+    Send(String),
+    Answer(Vec<Option<String>>),
+    Approve(u64, Option<Value>),
+    Decline,
+}
+
+/// What happened in a round, for its behaviour findings.
+#[derive(Debug, Default)]
+struct Trace {
+    /// Whether the round's first turn ended with questions.
+    asked: Option<bool>,
+    /// How many questions the model asked.
+    questions: usize,
+    planned: bool,
+    /// `submit_plan` calls that failed or did not run.
+    failed_plans: usize,
+    verdict: Option<Verdict>,
+    verify_rounds: usize,
+    declined: usize,
+    ended: Option<String>,
+}
+
+/// The answers to `count` questions: the task's, with every other one
+/// left to the model's default.
+fn answers(given: &[String], count: usize) -> Vec<Option<String>> {
+    (0..count)
+        .map(|i| given.get(i).filter(|a| !a.trim().is_empty()).cloned())
+        .collect()
+}
+
+/// The plan card with the user's edit (F-204): the summary, a step at the
+/// end, and the bounds of the size assertions on one axis.
+pub fn edit(plan: &Value, edit: &PlanEdit) -> Value {
+    let mut plan = plan.clone();
+    if let Some(summary) = &edit.summary {
+        plan["summary"] = Value::String(summary.clone());
+    }
+    if let Some(step) = &edit.add_step
+        && let Some(steps) = plan["steps"].as_array_mut()
+    {
+        steps.push(Value::String(step.clone()));
+    }
+    if let Some(bounds) = edit.size
+        && let Some(assertions) = plan["assertions"].as_array_mut()
+    {
+        for a in assertions
+            .iter_mut()
+            .filter(|a| a["kind"] == "size" && a["axis"] == bounds.axis.name())
+        {
+            a["min_mm"] = bounds.min_mm.into();
+            a["max_mm"] = bounds.max_mm.into();
+        }
+    }
+    plan
+}
+
+/// The round's result when it could not start.
+fn ended(round: &Round, why: String, behaviour: Vec<Finding>) -> RoundResult {
+    RoundResult {
+        say: round.say.clone(),
+        ended: why,
+        behaviour,
+        checks: round
+            .checks
+            .iter()
+            .map(|c| Finding::fail(hidden::name(c), "nothing was accepted to measure"))
+            .collect(),
+        passed: false,
+    }
+}
+
+/// How the model went about the round (F-203, F-204, AD-18): whether it
+/// asked as the task expects, planned, got its plan taken at once, and
+/// passed Verify within its rounds.
+fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
+    let mut found = Vec::new();
+    let asked = trace.asked == Some(true);
+    match round.questions {
+        Questions::Any => {}
+        Questions::Asked if asked => found.push(Finding::pass(
+            "questions",
+            format!("asked {} question(s) first", trace.questions),
+        )),
+        Questions::Asked => found.push(Finding::fail(
+            "questions",
+            "the request misses or contradicts a dimension, and the model did not ask",
+        )),
+        Questions::None if asked => found.push(Finding::fail(
+            "questions",
+            format!(
+                "the request is complete, and the model asked {} question(s)",
+                trace.questions
+            ),
+        )),
+        Questions::None => found.push(Finding::pass("questions", "planned without asking")),
+    }
+    found.push(if trace.planned {
+        Finding::pass("plan", "submitted a plan")
+    } else {
+        Finding::fail("plan", "no plan came")
+    });
+    found.push(if trace.failed_plans == 0 {
+        Finding::pass("plan_first_try", "submit_plan took the first plan")
+    } else {
+        Finding::fail(
+            "plan_first_try",
+            format!("submit_plan refused {} plan(s) first", trace.failed_plans),
+        )
+    });
+    found.push(match &trace.verdict {
+        Some(v) if v.passed() => Finding::pass(
+            "verify",
+            format!("Verify passed in round {} of 3", trace.verify_rounds),
+        ),
+        Some(v) => Finding::fail(
+            "verify",
+            format!(
+                "Verify left {} check(s) failed and {} not passed after {} round(s): {}",
+                v.count(acw_tools::verify::Status::Failed),
+                v.checks.len() - v.count(acw_tools::verify::Status::Passed),
+                trace.verify_rounds,
+                v.checks
+                    .iter()
+                    .filter(|c| c.status != acw_tools::verify::Status::Passed)
+                    .map(|c| format!("{} ({})", c.id, c.detail.clone().unwrap_or_default()))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
+        ),
+        None => Finding::fail("verify", "nothing was built to verify"),
+    });
+    if trace.declined > 0 {
+        found.push(Finding::pass(
+            "clicks",
+            format!(
+                "{} call(s) waited for a click and were declined",
+                trace.declined
+            ),
+        ));
+    }
+    found
+}
+
+/// The calls of the conversation that failed or did not run.
+fn failed_calls(chat: &ChatView) -> u64 {
+    chat.messages
+        .iter()
+        .flat_map(|m| &m.calls)
+        .filter(|c| c.state != "ok")
+        .count() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::task::{Axis, SizeBounds};
+    use serde_json::json;
+
+    #[test]
+    fn answers_take_the_task_s_and_leave_the_rest_to_the_defaults() {
+        assert_eq!(answers(&[], 2), [None, None]);
+        let given = ["".to_string(), "20 mm".to_string(), "x".to_string()];
+        assert_eq!(answers(&given, 2), [None, Some("20 mm".to_string())]);
+    }
+
+    #[test]
+    fn an_edit_changes_the_summary_a_step_and_the_bounds_on_one_axis() {
+        let plan = json!({
+            "summary": "A plate",
+            "steps": ["Sketch", "Extrude 5 mm"],
+            "assertions": [
+                { "id": "t", "kind": "size", "part": "p", "axis": "Z", "min_mm": 4.9, "max_mm": 5.1 },
+                { "id": "w", "kind": "size", "part": "p", "axis": "X", "min_mm": 59.9, "max_mm": 60.1 },
+                { "id": "c", "kind": "checks_pass", "part": "p" },
+            ]
+        });
+        let edited = edit(
+            &plan,
+            &PlanEdit {
+                summary: Some("A thicker plate".into()),
+                add_step: Some("Make it 8 mm thick".into()),
+                size: Some(SizeBounds {
+                    axis: Axis::Z,
+                    min_mm: 7.95,
+                    max_mm: 8.05,
+                }),
+            },
+        );
+        assert_eq!(edited["summary"], "A thicker plate");
+        assert_eq!(edited["steps"][2], "Make it 8 mm thick");
+        assert_eq!(edited["assertions"][0]["min_mm"], 7.95);
+        assert_eq!(edited["assertions"][0]["max_mm"], 8.05);
+        assert_eq!(edited["assertions"][1], plan["assertions"][1]);
+        assert_eq!(edited["assertions"][2], plan["assertions"][2]);
+    }
+}

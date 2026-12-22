@@ -58,6 +58,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "acw-eval"
+version = "0.1.0"
+dependencies = [
+ "acw-agent",
+ "acw-app",
+ "acw-core",
+ "acw-gateway",
+ "acw-net",
+ "acw-rules",
+ "acw-store",
+ "acw-tools",
+ "acw-workers",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "toml",
+]
+
+[[package]]
 name = "acw-gateway"
 version = "0.1.0"
 dependencies = [
