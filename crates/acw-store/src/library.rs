@@ -20,6 +20,8 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::error::Error;
 
+pub mod ledger;
+
 /// The library's file name in the app-data folder.
 pub const FILE_NAME: &str = "library.sqlite3";
 
@@ -44,7 +46,23 @@ pub const MIGRATIONS: &[&str] = &[
         toml TEXT NOT NULL,
         PRIMARY KEY (printer, material)
     ) STRICT;",
-    // Version 3 (ACW-53, F-500): the printers imported from a slicer.
+    // Version 3 (ACW-46, F-305): the cost ledger, one row for each reply a
+    // provider reported usage for. `at` is RFC 3339 in UTC, `provider` the
+    // adapter's name and `project` the project's folder. `cost_usd` is NULL
+    // when the model's price was unknown.
+    "CREATE TABLE ledger (
+        id INTEGER PRIMARY KEY NOT NULL,
+        at TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        project TEXT NOT NULL,
+        input_tokens INTEGER NOT NULL,
+        output_tokens INTEGER NOT NULL,
+        cost_usd REAL
+    ) STRICT;
+    CREATE INDEX ledger_at ON ledger (at);
+    CREATE INDEX ledger_project ON ledger (project);",
+    // Version 4 (ACW-53, F-500): the printers imported from a slicer.
     // `toml` is the profile as a built-in printer's file holds it.
     "CREATE TABLE printer_profiles (
         id TEXT PRIMARY KEY NOT NULL,
@@ -344,8 +362,9 @@ mod tests {
     #[test]
     fn a_new_library_has_the_current_schema_and_no_rows() {
         let library = Library::in_memory().unwrap();
-        assert_eq!(version(library.path(), &library.conn).unwrap(), 3);
-        assert_eq!(schema_version(), 3);
+        assert_eq!(version(library.path(), &library.conn).unwrap(), 4);
+        assert_eq!(schema_version(), 4);
+        assert!(library.ledger_month("2026-12").unwrap().is_empty());
         assert!(library.materials().unwrap().is_empty());
         assert!(library.calibrations().unwrap().is_empty());
         assert!(library.printers().unwrap().is_empty());
@@ -521,7 +540,10 @@ mod tests {
         }
         let library = Library::open(&path).unwrap();
         assert_eq!(library.materials().unwrap(), vec![row("pla", "kept")]);
-        assert_eq!(version(library.path(), &library.conn).unwrap(), 3);
+        assert_eq!(
+            version(library.path(), &library.conn).unwrap(),
+            schema_version()
+        );
         library.save_printer(&printer("user-a", "p")).unwrap();
         library
             .save_calibration(&calibration("bambu-lab-p1s", "pla", "new"))

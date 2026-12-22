@@ -9,6 +9,7 @@ pub mod calibration;
 pub mod chat;
 pub mod clock;
 pub mod commands;
+pub mod costs;
 pub mod coupon;
 mod error;
 pub mod geometry;
@@ -158,6 +159,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::chat_stop,
             commands::chat_confirm,
             commands::limits_set,
+            commands::price_set,
+            commands::budget_set,
             commands::chat_attach_image,
             commands::chat_detach_image,
             commands::privacy_set_local_only,
@@ -233,6 +236,9 @@ fn autosave_in_background<R: Runtime>(app: AppHandle<R>, bench: Bench) -> JoinHa
             if let Err(err) = autosave_if_due(&app, &bench, &mut clock, Instant::now()) {
                 eprintln!("autosave failed: {}", err.detail);
             }
+            if let Err(err) = follow_month(&app, &bench) {
+                eprintln!("the month's costs are not added up: {}", err.detail);
+            }
         }
     })
 }
@@ -258,6 +264,20 @@ fn autosave_if_due<R: Runtime>(
     }
     clock.saved(now);
     bench.change(app, |wb, _| wb.autosave()).map(|_| ())
+}
+
+/// Adds the ledger up again once a new month begins, so an app left open
+/// shows no budget of the month before (F-305).
+fn follow_month<R: Runtime>(app: &AppHandle<R>, bench: &Bench) -> Result<(), workbench::Failure> {
+    if !bench.read(|wb| wb.month_ended(&clock::now())) {
+        return Ok(());
+    }
+    bench
+        .change(app, |wb, at| {
+            wb.refresh_costs(at);
+            Ok(())
+        })
+        .map(|_| ())
 }
 
 /// Saves and closes the open project when the app ends, so its files hold

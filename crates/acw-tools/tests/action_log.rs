@@ -559,6 +559,41 @@ fn replay_repeats_clicks_and_exports_only_when_asked() {
     assert_eq!(events, log.events);
 }
 
+/// F-305: what a reply cost is in the log. It names no secret, a replay
+/// spends nothing, and the replayed session's log keeps it.
+#[test]
+fn a_replys_cost_is_kept_and_changes_no_model() {
+    let mut log = MemoryLog::default();
+    let mut path = start();
+    session(&mut path, &mut log);
+    let used = Event::Usage {
+        at: at(59),
+        provider: "anthropic".into(),
+        model: "claude-sonnet-5-5".into(),
+        input_tokens: 1200,
+        output_tokens: 300,
+        cost_usd: Some(0.0054),
+    };
+    log.record(&used);
+    let line = to_line(&used);
+    assert_eq!(from_lines(&line).unwrap(), std::slice::from_ref(&used));
+
+    let mut replayed = start();
+    let mut again = MemoryLog::default();
+    replayed
+        .replay(
+            &log.events,
+            ReplayPolicy::default(),
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut again,
+            },
+        )
+        .unwrap();
+    assert_eq!(replayed.transactions().state(), path.transactions().state());
+    assert_eq!(again.events.last(), Some(&used));
+}
+
 /// A turn that began after reading outside text replays with the same
 /// NF-12 hold on its io calls.
 #[test]
