@@ -166,7 +166,9 @@ pub fn weigh_bodies(
     let settings = print_settings(target).ok_or_else(|| {
         Unweighed::Refused(format!(
             "the printer {} has no print settings for its {} mm nozzle, so the walls are not known",
-            target.printer.name, target.nozzle.diameter_mm
+            // NF-12: an imported printer's name came from a slicer's file.
+            target.printer.label(),
+            target.nozzle.diameter_mm
         ))
     })?;
     let infill_pct = infill_pct.unwrap_or(settings.sparse_infill_pct);

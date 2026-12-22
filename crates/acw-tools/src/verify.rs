@@ -41,7 +41,7 @@ use acw_print::VolumeVerdict;
 
 use crate::error::ErrorCode;
 use crate::geometry::{Gate, all_names, part_size};
-use crate::target::made_for;
+use crate::target::{imported_printer, made_for};
 use crate::tools::submit_plan::{Assertion, AssertionKind, SubmitPlanInput};
 use crate::types::BaseAxis;
 
@@ -194,6 +194,13 @@ fn checks_pass(id: &str, part: &str, state: &ProjectState, gate: &mut Gate, dept
     let unchecked = |detail: String| Check::new(id, Status::Unchecked, None, Some(detail));
     match made_for(state, part) {
         Some((_, Ok(_))) => {}
+        // NF-12: as in fits_target, a verdict quotes no outside text.
+        Some((name, Err(_))) if imported_printer(state, &name) => {
+            return unchecked(format!(
+                "part {part:?} is made for a target whose imported printer cannot be used \
+                 until the target is set again"
+            ));
+        }
         Some((name, Err(err))) => {
             return unchecked(format!(
                 "part {part:?} is made for the target {name:?}, which cannot be used until \
@@ -300,6 +307,15 @@ fn fits_target(id: &str, part: &str, state: &ProjectState, result: &Value) -> Ch
     let unchecked = |detail: String| Check::new(id, Status::Unchecked, None, Some(detail));
     let target = match made_for(state, part) {
         Some((_, Ok(target))) => target,
+        // NF-12: an imported printer's name and plates came from a
+        // slicer's file, and the error may quote them. A verdict comes from
+        // the core and quotes no outside text, so it leaves the error out.
+        Some((name, Err(_))) if imported_printer(state, &name) => {
+            return unchecked(format!(
+                "part {part:?} is made for a target whose imported printer cannot be used \
+                 until the target is set again"
+            ));
+        }
         Some((name, Err(err))) => {
             return unchecked(format!(
                 "part {part:?} is made for the target {name:?}, which cannot be used until \
@@ -317,10 +333,10 @@ fn fits_target(id: &str, part: &str, state: &ProjectState, result: &Value) -> Ch
     };
     let size = [0, 1, 2].map(|i| bbox["size"][i].as_f64().unwrap_or(f64::NAN));
     let fit = target.printer.usable.fit(size);
-    let problem = || {
-        fit.problem()
-            .map(|p| format!("on the {}, {p}", target.printer.name))
-    };
+    // NF-12: the name of a printer imported from a slicer came from the
+    // slicer's file, so the verdict calls it the imported printer.
+    let printer = target.printer.label();
+    let problem = || fit.problem().map(|p| format!("on the {printer}, {p}"));
     match fit.verdict {
         // A part that fits only once turned says so.
         VolumeVerdict::Fits => Check::new(id, Status::Passed, None, fit.note()),

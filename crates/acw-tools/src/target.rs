@@ -87,12 +87,62 @@ pub fn pinned(model: &ProjectState, name: &str) -> Result<Target, Error> {
     }
 }
 
-/// `set_target@1`, pinning from `catalog`.
+/// Whether the target `targets.lock` holds under `name` pins a printer
+/// imported from a slicer. Its name came from the slicer's file, so a
+/// result that quotes it quotes outside text (NF-12). An entry that does
+/// not read counts by what it says, since its error quotes it too.
+pub fn imported_printer(model: &ProjectState, name: &str) -> bool {
+    model
+        .target(name)
+        .and_then(|target| target.get("printer"))
+        .and_then(|printer| printer.get("imported"))
+        .is_some_and(|imported| !imported.is_null())
+}
+
+/// `set_target@1`, pinning from `catalog`. Its result and its errors quote
+/// the printer's name, so a call that reads an imported printer quotes
+/// outside text (NF-12): the one the part or project is made for now, the
+/// one the call names, or the one it pins.
 pub fn set_target(
     input: &SetTargetInput,
     model: &ProjectState,
     catalog: &Catalog,
 ) -> Result<Outcome, ToolError> {
+    let part = input.part.as_ref().map(|p| p.as_str());
+    let current = match part {
+        Some(part) => model.target_of(part),
+        None => model.default_target(),
+    };
+    let named = input.printer.as_deref().is_some_and(|id| {
+        catalog.printer(id).is_some_and(|p| p.imported.is_some())
+            || model
+                .targets()
+                .any(|(name, value)| imported_printer(model, name) && value["printer"]["id"] == id)
+    });
+    let follows = input.follow_default == Some(true);
+    let quotes = named
+        || current.is_some_and(|name| imported_printer(model, name))
+        || (follows
+            && model
+                .default_target()
+                .is_some_and(|n| imported_printer(model, n)));
+    match pin(input, model, catalog) {
+        Ok((mut outcome, imported)) => {
+            outcome.quotes_outside_text = quotes || imported;
+            Ok(outcome)
+        }
+        Err(err) if quotes => Err(err.quoting_outside_text()),
+        Err(err) => Err(err),
+    }
+}
+
+/// [`set_target`]'s work: the outcome, and whether the target it pins is
+/// an imported printer's.
+fn pin(
+    input: &SetTargetInput,
+    model: &ProjectState,
+    catalog: &Catalog,
+) -> Result<(Outcome, bool), ToolError> {
     let part = input.part.as_ref().map(|p| p.as_str());
     if let Some(part) = part
         && model.part(part).is_none()
@@ -206,7 +256,7 @@ pub fn set_target(
     outcome.affected = parts;
     outcome.affected.extend(part.map(str::to_string));
     outcome.change = serde_json::to_value(&change).ok();
-    Ok(outcome)
+    Ok((outcome, target.printer.imported.is_some()))
 }
 
 /// The project's default target, for a part that drops its own.

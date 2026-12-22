@@ -47,3 +47,5 @@ acw-net = { path = "../acw-net", features = ["testing"] }
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 tauri = { version = "2.13.1", features = ["test"] }
 tempfile = "3.27.0"
+# Reads the lock files and manifests in tests/dependencies.rs (NF-14).
+toml = "1.2.3"

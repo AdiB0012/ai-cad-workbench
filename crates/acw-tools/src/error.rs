@@ -113,6 +113,10 @@ pub struct ErrorDetail {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<String>,
     pub fixes: Vec<Fix>,
+    /// The message quotes text from outside, such as an imported printer's
+    /// name (NF-12). It is never serialised: the command path reads it.
+    #[serde(skip)]
+    pub quotes_outside_text: bool,
 }
 
 impl std::ops::Deref for ToolError {
@@ -139,6 +143,7 @@ impl ToolError {
             reference: None,
             field: None,
             fixes: Vec::new(),
+            quotes_outside_text: false,
         }))
     }
 
@@ -164,6 +169,13 @@ impl ToolError {
 
     pub fn at_reference(mut self, reference: impl Into<String>) -> Self {
         self.reference = Some(reference.into());
+        self
+    }
+
+    /// Mark the error as quoting text from outside, such as an imported
+    /// printer's name (NF-12).
+    pub fn quoting_outside_text(mut self) -> Self {
+        self.quotes_outside_text = true;
         self
     }
 

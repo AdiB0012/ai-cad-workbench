@@ -497,7 +497,7 @@ impl WorkerGeometry {
         self.meshes = mesh_dir_text(folder);
         if self.meshes.is_none() {
             // No path in the log: it may hold the user's name (NF-13).
-            eprintln!(
+            crate::report!(
                 "this project shows no meshes: its folder's path is not Unicode, \
                  so it cannot be sent to the geometry worker"
             );
@@ -785,13 +785,13 @@ pub fn run_check(package_info: &tauri::PackageInfo) -> i32 {
         match tauri::utils::platform::resource_dir(package_info, &tauri::Env::default()) {
             Ok(dir) => dir,
             Err(err) => {
-                eprintln!("the app's resource folder is unknown: {err}");
+                crate::report!("the app's resource folder is unknown: {err}");
                 return EXIT_FAILED;
             }
         };
     let python = python(&resource_dir, python_override());
     if !python.exists() {
-        eprintln!(
+        crate::report!(
             "no Python at {}: the installer ships one; a debug build reads {PYTHON_ENV}",
             python.display()
         );
@@ -804,18 +804,18 @@ pub fn run_check(package_info: &tauri::PackageInfo) -> i32 {
     let code = match result {
         Ok(report) => match serde_json::to_string(&report) {
             Ok(line) => {
-                println!("{line}");
+                crate::report::say(&line);
                 EXIT_OK
             }
             Err(err) => {
-                eprintln!("the report could not be written: {err}");
+                crate::report!("the report could not be written: {err}");
                 EXIT_FAILED
             }
         },
         Err(err) => {
-            eprintln!("{err}");
+            crate::report!("{err}");
             if let Ok(text) = std::fs::read_to_string(&log) {
-                eprintln!("worker log:\n{text}");
+                crate::report!("worker log:\n{text}");
             }
             EXIT_FAILED
         }

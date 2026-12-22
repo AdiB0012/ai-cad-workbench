@@ -510,6 +510,7 @@ mod tests {
             },
             ran: Ran::Answered(envelope),
             check: None,
+            quotes_outside_text: false,
         })
     }
 
