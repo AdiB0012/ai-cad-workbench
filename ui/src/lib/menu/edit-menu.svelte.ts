@@ -1,0 +1,80 @@
+// The right-click menu's state (F-120): which menu is open and where, the
+// form or the question it opened, and what "Measure" measured. It belongs to
+// the window (AD-01): a change goes to the core as one `edit_call`, and comes
+// back as a patch.
+import type { CoreState } from '../core-state.svelte';
+import type { MessageKey } from '../i18n/index.svelte';
+import { measure, type Line, type Picked } from '../viewport/measure';
+import type { Target, ToolForm } from './forms';
+
+/** An open menu: about the selection or the picked feature, at a point of the window. */
+export interface OpenMenu {
+  about: 'selection' | 'feature';
+  x: number;
+  y: number;
+}
+
+/** A call that waits for the user's OK (`risk: confirm`, F-209), in the window's language. */
+export interface Question {
+  tool: string;
+  input: unknown;
+  /** What the history calls it. */
+  label: string;
+  title: string;
+  /** What the call does, before the user says yes. */
+  text: string;
+  /** What the button that runs it says. */
+  yes: MessageKey;
+}
+
+export class EditMenu {
+  open = $state.raw<OpenMenu | null>(null);
+  form = $state.raw<ToolForm | null>(null);
+  question = $state.raw<Question | null>(null);
+  /** What "Measure" measured on the selection, until the selection or the model changes. */
+  measured = $state.raw<Line[]>([]);
+  /** Counts what was asked, so only the newest answer shows. */
+  private asked = 0;
+  /** Counts what a menu that waits for the core must not outlive. */
+  private waiting = 0;
+
+  /** Opens the menu at a point of the window. */
+  show(about: OpenMenu['about'], x: number, y: number): void {
+    this.open = { about, x, y };
+  }
+
+  /**
+   * Opens the menu once `ready` says that the core selected what was
+   * clicked. The core may answer late, after a rebuild: a press, a key or
+   * another menu in between drops this one, so it never comes up under a
+   * later action.
+   */
+  async showOnce(ready: Promise<boolean>, about: OpenMenu['about'], x: number, y: number): Promise<void> {
+    const ticket = (this.waiting += 1);
+    if ((await ready) && ticket === this.waiting) {
+      this.show(about, x, y);
+    }
+  }
+
+  /** Closes the menu, and drops one that waits for the core. */
+  hide(): void {
+    this.waiting += 1;
+    this.open = null;
+  }
+
+  /** Measures the selected faces or edges with the core's `measure@1` (F-109). */
+  async measure(core: CoreState, target: Target): Promise<void> {
+    const ticket = (this.asked += 1);
+    const picks: Picked[] = target.references.map((ref) => ({ part: target.part, ref }));
+    const lines = await measure(picks, (input) => core.read('measure', input));
+    if (ticket === this.asked) {
+      this.measured = lines;
+    }
+  }
+
+  /** Drops what was measured: it was about another selection or model. */
+  clearMeasured(): void {
+    this.asked += 1;
+    this.measured = [];
+  }
+}

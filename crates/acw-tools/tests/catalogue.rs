@@ -911,3 +911,46 @@ fn the_menu_gets_the_propose_and_read_tools_a_model_may_call() {
         "confirm"
     );
 }
+
+/// The mocked core of the UI's tests offers the menu the core's own list
+/// (F-120), so the forms the browser tests fill in come from the real
+/// schemas. `add_hole@1` is on it from the start: the click path of AC-23
+/// makes a hole, also before a build has the tool's executor.
+#[test]
+fn the_ui_mock_offers_the_core_s_menu_tools() {
+    let registry = Registry::new();
+    let mut tools = catalogue::menu_tools(&registry);
+    if !tools.iter().any(|t| t["id"] == "add_hole@1") {
+        let generated = catalogue::generate(&registry);
+        let mut hole = generated["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["id"] == "add_hole@1")
+            .unwrap()
+            .clone();
+        let fields: Vec<String> = tools[0].as_object().unwrap().keys().cloned().collect();
+        hole.as_object_mut()
+            .unwrap()
+            .retain(|field, _| fields.contains(field));
+        hole["input"] = inlined_input(&generated, "add_hole@1").unwrap();
+        tools.push(hole);
+        tools.sort_by_key(|t| t["id"].as_str().unwrap().to_string());
+    }
+    // One tool a line: short enough to read, and a diff names the tool.
+    let lines: Vec<String> = tools
+        .iter()
+        .map(|t| format!("  {}", serde_json::to_string(t).unwrap()))
+        .collect();
+    let text = format!("[\n{}\n]\n", lines.join(",\n"));
+    let path = repo_root().join("ui/src/lib/core/mock-tools.json");
+    if std::env::var_os("ACW_UPDATE_SCHEMAS").is_some() {
+        std::fs::write(&path, &text).unwrap();
+    }
+    let committed = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        committed == text,
+        "{} is out of date: run ACW_UPDATE_SCHEMAS=1 cargo test -p acw-tools",
+        path.display()
+    );
+}

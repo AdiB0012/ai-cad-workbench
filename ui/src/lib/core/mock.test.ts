@@ -528,7 +528,7 @@ describe('mocked core', () => {
       ['spur_gear', 'ready'],
     ]);
     const mount = before[0]?.bodies[0];
-    expect(mount).toMatchObject({ body: 'base', triangles: 12 });
+    expect(mount).toMatchObject({ body: 'main', triangles: 12 });
     expect(mount?.faces[1]).toEqual(['base.end']);
     expect(mount?.handle).toMatch(/^[0-9a-f]{64}$/);
     const mesh = parseMesh(await core.mesh(mount?.handle ?? ''));
