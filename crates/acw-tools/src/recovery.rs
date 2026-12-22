@@ -86,6 +86,10 @@ pub struct Size {
     pub field: &'static str,
     pub was_mm: f64,
     pub value_mm: f64,
+    /// The expression the number takes the place of, such as `wall / 2`,
+    /// when the size followed parameters: it no longer does (F-102).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expression: Option<String>,
 }
 
 /// What a fix does, as data: the window words it in the user's language
@@ -347,7 +351,12 @@ impl Search {
         while self.is_searching() {
             let candidate = self.waiting.pop_front()?;
             if candidate.way == Way::LookForFaces {
-                for face in self.faces_like_the_lost_one(bench).into_iter().rev() {
+                let Ok(faces) = self.faces_like_the_lost_one(bench) else {
+                    // As in a trial: a worker that dies ends the search.
+                    self.waiting.clear();
+                    return None;
+                };
+                for face in faces.into_iter().rev() {
                     self.waiting.push_front(Candidate::new(Way::Repick {
                         face,
                         aside: Vec::new(),
@@ -470,9 +479,9 @@ impl Search {
 
     /// The sizes behind the failure at `place`, each made smaller: to
     /// `factor` of the way up from the size that worked, or of the whole
-    /// size when it did not grow. They are a blend's, a shell's wall, the depth of a cut, or that of the
-    /// helper body a boolean cuts with. Empty when the feature has none, or
-    /// one would vanish.
+    /// size when it did not grow. They are a blend's, a shell's wall, the
+    /// depth of a cut, or that of the helper body a boolean cuts with.
+    /// Empty when the feature has none, or one would vanish.
     fn sizes(&self, place: &Place, factor: f64) -> Vec<Size> {
         let features = features_of(&self.after, &place.part);
         let Some(index) = position(features, &place.feature) else {
@@ -500,8 +509,6 @@ impl Search {
             }
             _ => return Vec::new(),
         };
-        let values = self.after.params().evaluate();
-        let values_before = self.base.params().evaluate();
         let earlier = features_of(&self.base, &place.part);
         let before = text(owner, "id")
             .and_then(|id| position(earlier, id))
@@ -511,34 +518,23 @@ impl Search {
             let Some(source) = text(owner, field) else {
                 continue;
             };
-            let Ok(was_mm) = values.resolve(source, Dimension::LENGTH) else {
-                return Vec::new();
-            };
-            // A size that worked and grew stays above the one that worked.
-            let worked = before
-                .and_then(|f| {
-                    values_before
-                        .resolve(text(f, field)?, Dimension::LENGTH)
-                        .ok()
-                })
-                .filter(|worked| *worked < was_mm)
-                .unwrap_or(0.0);
-            // Whole hundredths, as values show (NF-21).
-            let value_mm = worked + (was_mm - worked) * factor;
-            let value_mm = (value_mm * 100.0 + 1e-6).floor() / 100.0;
-            if value_mm <= 0.0 || value_mm >= was_mm {
-                return Vec::new();
-            }
-            let parameter = self.whole_parameter(source, &place.part, owner);
-            let size = Size {
-                part: parameter.is_none().then(|| place.part.clone()),
-                feature: parameter
-                    .is_none()
-                    .then(|| text(owner, "id").unwrap_or_default().to_string()),
-                field: if parameter.is_some() { "value" } else { field },
-                parameter,
-                was_mm,
-                value_mm,
+            let size = match self.sized_parameter(source, &place.part, owner, factor) {
+                Some(size) => size,
+                None => {
+                    let worked = before.and_then(|f| text(f, field));
+                    let Some((was_mm, value_mm)) = self.smaller(source, worked, factor) else {
+                        return Vec::new();
+                    };
+                    Size {
+                        part: Some(place.part.clone()),
+                        feature: Some(text(owner, "id").unwrap_or_default().to_string()),
+                        parameter: None,
+                        field,
+                        was_mm,
+                        value_mm,
+                        expression: expression(source),
+                    }
+                }
             };
             if !sizes.contains(&size) {
                 sizes.push(size);
@@ -547,29 +543,94 @@ impl Search {
         sizes
     }
 
-    /// The parameter a size is, when making it smaller says it best: the
-    /// one the change sets, or one that only `feature` uses. The size then
-    /// stays tied to its parameter (F-102). A parameter that others use
-    /// too keeps its value.
-    fn whole_parameter(&self, source: &str, part: &str, feature: &Value) -> Option<String> {
-        let name = source.trim();
+    /// The length `source` gives in the failed model, and the smaller one
+    /// to try. `worked` is the source it had in the last good state: a size
+    /// that worked and grew stays above the one that worked.
+    fn smaller(&self, source: &str, worked: Option<&str>, factor: f64) -> Option<(f64, f64)> {
+        let length = |state: &ProjectState, source: &str| {
+            let values = state.params().evaluate();
+            values.resolve(source, Dimension::LENGTH).ok()
+        };
+        let was = length(&self.after, source)?;
+        let worked = worked
+            .and_then(|source| length(&self.base, source))
+            .filter(|worked| *worked < was)
+            .unwrap_or(0.0);
+        // Whole hundredths, as values show (NF-21).
+        let value = worked + (was - worked) * factor;
+        let value = (value * 100.0 + 1e-6).floor() / 100.0;
+        (value > 0.0 && value < was).then_some((was, value))
+    }
+
+    /// The smaller size of a parameter, where that says it best, so the
+    /// size stays tied to its parameters (F-102): the one the change sets,
+    /// when it grew and `source` follows it, or one that is the whole size
+    /// and that only `feature` uses. A parameter that others use too keeps
+    /// its value.
+    fn sized_parameter(
+        &self,
+        source: &str,
+        part: &str,
+        feature: &Value,
+        factor: f64,
+    ) -> Option<Size> {
         let params = self.after.params();
-        params.source(name)?;
-        if self.sets_parameter(name) {
-            return Some(name.to_string());
+        let sized = |name: &str, expression: Option<String>| {
+            let worked = self.base.params().source(name).map(|_| name);
+            let (was_mm, value_mm) = self.smaller(name, worked, factor)?;
+            Some(Size {
+                part: None,
+                feature: None,
+                parameter: Some(name.to_string()),
+                field: "value",
+                was_mm,
+                value_mm,
+                expression,
+            })
+        };
+        let whole = params.source(source.trim()).map(|_| source.trim());
+        if let Some(set) = self.parameter_set() {
+            if whole == Some(set) {
+                return sized(set, None);
+            }
+            let follows = params.dependents(set);
+            let used = acw_core::expr::parse(source).ok()?.names();
+            if !used.is_disjoint(&follows) && self.grew(set) {
+                return sized(set, None);
+            }
         }
+        let name = whole?;
         let used = params.dependents(name);
         let users = features_using(&self.after, &used);
         let only = format!("{part}/{}", text(feature, "id")?);
-        (used == BTreeSet::from([name.to_string()]) && users == [only]).then(|| name.to_string())
+        if used == BTreeSet::from([name.to_string()]) && users == [only] {
+            return sized(name, expression(params.source(name)?));
+        }
+        None
+    }
+
+    /// Whether the length `name` is larger with the change than before it.
+    fn grew(&self, name: &str) -> bool {
+        let length = |state: &ProjectState| {
+            let values = state.params().evaluate();
+            values.resolve(name, Dimension::LENGTH).ok()
+        };
+        matches!((length(&self.base), length(&self.after)), (Some(a), Some(b)) if a < b)
+    }
+
+    /// The parameter the refused change sets, if it sets one.
+    fn parameter_set(&self) -> Option<&str> {
+        self.change
+            .as_ref()
+            .filter(|change| change.name() == "set_parameter")?
+            .input
+            .get("name")?
+            .as_str()
     }
 
     /// Whether the refused change sets the parameter `name`.
     fn sets_parameter(&self, name: &str) -> bool {
-        self.change.as_ref().is_some_and(|change| {
-            change.name() == "set_parameter"
-                && change.input.get("name").and_then(Value::as_str) == Some(name)
-        })
+        self.parameter_set() == Some(name)
     }
 
     /// Other places for the failed feature. It moves before a feature that
@@ -949,16 +1010,17 @@ impl Search {
     /// the same kind, for planar faces facing the same way, the nearest to
     /// where the lost one lay first (Appendix B, 5.1, rule 6). What the
     /// lost one was comes from the last good state, so a part that has none
-    /// gets no proposal.
-    fn faces_like_the_lost_one(&self, bench: &mut dyn Bench) -> Vec<String> {
+    /// gets no proposal. A worker that dies or runs out of time is an error.
+    fn faces_like_the_lost_one(&self, bench: &mut dyn Bench) -> Result<Vec<String>, ToolError> {
         let (Some(at), Some(lost)) = (&self.at, self.reference()) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let lost = self.resolved(&lost);
-        let Ok(listed) = bench.query(&self.base, &at.part, json!({ "what": "faces" })) else {
-            return Vec::new();
+        let faces = json!({ "what": "faces" });
+        let Some(listed) = answered(bench.query(&self.base, &at.part, faces))? else {
+            return Ok(Vec::new());
         };
-        let report = bench.rebuilt(&self.base, &at.part).ok().flatten();
+        let report = answered(bench.rebuilt(&self.base, &at.part))?.flatten();
         let reported = report.as_ref().and_then(|r| {
             let entries = r.get("references")?.as_array()?;
             let names = |e: &&Value| text(e, "reference") == Some(lost.as_str());
@@ -981,31 +1043,25 @@ impl Search {
                 .iter()
                 .find(|e| text(e, "name") == Some(lost.as_str()))
         }) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
-        let centre = bench
-            .query(
-                &self.base,
-                &at.part,
-                json!({ "what": "bbox", "refs": [{ "face": lost, "expect": "all" }] }),
-            )
-            .ok()
-            .and_then(|m| {
-                let bbox = m.get("bbox_mm")?;
-                let (min, max) = (vector(bbox.get("min")?)?, vector(bbox.get("max")?)?);
-                Some([0, 1, 2].map(|i| (min[i] + max[i]) / 2.0))
-            });
+        let around = json!({ "what": "bbox", "refs": [{ "face": lost, "expect": "all" }] });
+        let centre = answered(bench.query(&self.base, &at.part, around))?.and_then(|m| {
+            let bbox = m.get("bbox_mm")?;
+            let (min, max) = (vector(bbox.get("min")?)?, vector(bbox.get("max")?)?);
+            Some([0, 1, 2].map(|i| (min[i] + max[i]) / 2.0))
+        });
         // The part as the failed feature meets it: that feature and all
         // after it left out.
         let Some(probe) = self.up_to(at) else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let mut what = json!({ "what": "faces" });
         if let Some(centre) = centre {
             what["near_mm"] = json!(centre);
         }
-        let Ok(listed) = bench.query(&probe, &at.part, what) else {
-            return Vec::new();
+        let Some(listed) = answered(bench.query(&probe, &at.part, what))? else {
+            return Ok(Vec::new());
         };
         let mut alike: Vec<(f64, String)> = entries(&listed)
             .iter()
@@ -1025,7 +1081,7 @@ impl Search {
             .filter(|(_, name)| *name != lost)
             .collect();
         alike.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        alike.into_iter().take(FACES).map(|(_, n)| n).collect()
+        Ok(alike.into_iter().take(FACES).map(|(_, n)| n).collect())
     }
 
     /// The model with the change, and the failed part only up to the
@@ -1092,6 +1148,30 @@ fn about_the_part(err: &ToolError) -> bool {
         ErrorCode::KernelFailed => err.feature.is_some(),
         _ => true,
     }
+}
+
+/// The answer to a question about the part, or `None` when the part has
+/// none. Only a worker that died or ran out of time is an error: asked
+/// again, it might have answered (NF-09).
+fn answered<T>(asked: Result<T, ToolError>) -> Result<Option<T>, ToolError> {
+    match asked {
+        Ok(answer) => Ok(Some(answer)),
+        Err(err)
+            if matches!(
+                err.code,
+                ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded
+            ) =>
+        {
+            Err(err)
+        }
+        Err(_) => Ok(None),
+    }
+}
+
+/// `source` when it is an expression of parameters, not a plain size.
+fn expression(source: &str) -> Option<String> {
+    let names = acw_core::expr::parse(source).ok()?.names();
+    (!names.is_empty()).then(|| source.trim().to_string())
 }
 
 /// Whether two states hold the same parts and parameters, whatever their
@@ -1185,7 +1265,13 @@ fn label(action: &FixAction, change: Option<ChangeFate>) -> String {
                     (Some(feature), _) => format!("{feature}'s {}", s.field),
                     (None, parameter) => parameter.clone().unwrap_or_default(),
                 };
-                format!("{name} to {} mm instead of {} mm", s.value_mm, s.was_mm)
+                match &s.expression {
+                    None => format!("{name} to {} mm instead of {} mm", s.value_mm, s.was_mm),
+                    Some(expression) => format!(
+                        "{name} to {} mm instead of {expression} ({} mm)",
+                        s.value_mm, s.was_mm
+                    ),
+                }
             });
             format!("Set {}", joined(each.collect()))
         }
@@ -1247,6 +1333,7 @@ mod tests {
             field: "radius",
             was_mm: 3.0,
             value_mm,
+            expression: None,
         };
         let smaller = FixAction::Smaller {
             sizes: vec![size("rim", 1.5), size("foot", 0.75)],

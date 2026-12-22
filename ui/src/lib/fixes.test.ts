@@ -43,6 +43,12 @@ describe('what a fix does (F-214)', () => {
       'wall auf 4,5 mm statt 9 mm und Wand von rounds auf 2 mm statt 4 mm setzen',
     ],
     [
+      // The size followed a parameter, and no longer does.
+      { kind: 'smaller', sizes: [{ ...radius, expression: 'wall / 2' }] },
+      'Set the radius of rounds to 11.5 mm instead of wall / 2 (30 mm)',
+      'Radius von rounds auf 11,5 mm statt wall / 2 (30 mm) setzen',
+    ],
+    [
       { kind: 'repick', features: ['boss', 'rib'], reference: 'pad.end', face: 'base.end' },
       'Put boss and rib on base.end instead of pad.end',
       'boss und rib auf base.end statt pad.end setzen',

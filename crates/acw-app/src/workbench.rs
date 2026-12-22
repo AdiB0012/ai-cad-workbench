@@ -1834,6 +1834,13 @@ impl Workbench {
             }
             _ => {}
         }
+        // So does a fix under preview (F-214).
+        if self.failed.as_ref().and_then(Failed::previewing).is_some() {
+            return Err(Failure::new(
+                "fix_waiting",
+                "apply the previewed fix, or go back to the last good state first",
+            ));
+        }
         // F-305: a month whose budget is used up starts no turn that costs
         // money. A turn that runs stops at the budget as at a limit.
         self.refresh_costs(at);
@@ -4623,6 +4630,20 @@ mod tests {
         settle(&mut wb);
         assert!(wb.snapshot().slices.fixes.is_none());
         assert_eq!(parameter(&wb, "base_t"), "4 mm");
+
+        assert!(!wb.set_parameter("rim_r", "8 mm", AT));
+        settle(&mut wb);
+        let model = acw_gateway::testing::Scripted::new("scripted", []);
+        wb.set_provider(Some(Arc::new(model)));
+        // A previewed fix holds the workspace, as a build's change does.
+        wb.fix_preview(0, AT).unwrap();
+        let waiting = wb.chat_send("Hi", AT).err().map(|f| f.code);
+        assert_eq!(waiting, Some("fix_waiting"));
+        assert_eq!(fixes(&wb).previewing, Some(0));
+        wb.fix_back(AT).unwrap();
+        wb.chat_send("Hi", AT).unwrap();
+        wb.publish();
+        assert!(wb.snapshot().slices.fixes.is_none());
     }
 
     #[test]

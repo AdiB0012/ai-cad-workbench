@@ -33,6 +33,8 @@ struct Kernel {
     asked: Arc<Mutex<Vec<Vec<String>>>>,
     /// Crashes from this many rebuilds on.
     crash_after: Arc<Mutex<Option<usize>>>,
+    /// Crashes on the next query about this, such as `bbox`.
+    crash_on: Arc<Mutex<Option<&'static str>>>,
 }
 
 /// A planar face: the way it faces, and its centre.
@@ -171,6 +173,10 @@ impl Geometry for Kernel {
     fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
         let faces = Self::build(request)?;
         let measure = &request["measure"];
+        let crashes = |on: &mut &str| measure["what"] == **on;
+        if self.crash_on.lock().unwrap().take_if(crashes).is_some() {
+            return Err(ToolError::new(ErrorCode::WorkerCrashed, "the worker died"));
+        }
         if measure["what"] == "bbox" {
             let centre = faces[measure["refs"][0]["face"].as_str().unwrap()].1;
             return Ok(json!({ "bbox_mm": { "min": centre, "max": centre } }));
@@ -418,7 +424,7 @@ fn a_size_two_features_share_changes_only_at_the_one_that_fails() {
     assert_eq!(
         labels(&search.fixes()),
         [
-            "Set rim's radius to 2.6 mm instead of 8 mm",
+            "Set rim's radius to 2.6 mm instead of rim_r * 4 (8 mm)",
             "Remove rim, and leave the change out"
         ]
     );
@@ -590,6 +596,71 @@ fn a_crash_ends_the_search_with_the_fixes_found() {
         labels(&search.fixes()),
         ["Set rim_r to 2.6 mm instead of 8 mm"]
     );
+}
+
+/// Asked again, the worker might have named another face, so the search
+/// stops there instead of going on without it (NF-09).
+#[test]
+fn a_crash_while_it_looks_for_faces_ends_the_search_too() {
+    let redrawn = json!({ "part": "plate", "id": "outline",
+        "set": { "entities": rectangle(["front2", "right", "back", "left"]) } });
+    for on in ["faces", "bbox"] {
+        let kernel = Kernel::default();
+        let mut path = plate(&kernel, &["rim"]);
+        assert!(!hand(&mut path, "set_feature", &redrawn).ok);
+        let mut search = path.take_search().unwrap();
+        *kernel.crash_on.lock().unwrap() = Some(on);
+        let before = kernel.rebuilds();
+        while path.search(&mut search) {}
+        assert!(kernel.crash_on.lock().unwrap().is_none(), "{on}");
+        assert!(search.fixes().is_empty(), "{on}: {:?}", search.fixes());
+        assert_eq!(kernel.rebuilds(), before, "{on}");
+    }
+}
+
+/// F-102: a size that follows the changed parameter keeps following it.
+#[test]
+fn a_size_that_follows_the_changed_parameter_is_fixed_there() {
+    let mut path = plate(&Kernel::default(), &["rim"]);
+    let half = json!({ "expr": "rim_r / 2" });
+    let edit = json!({ "part": "plate", "id": "rim", "set": { "radius_mm": half } });
+    made(&mut path, "set_feature", &edit);
+    let (_, search) = refused(&mut path, "set_parameter", &rim_r("16 mm"));
+    let fixes = search.fixes();
+    assert_eq!(
+        labels(&fixes),
+        [
+            "Set rim_r to 5.5 mm instead of 16 mm",
+            "Remove rim, and make the change"
+        ]
+    );
+    assert_eq!(fixes[0].change, Some(ChangeFate::Corrected));
+    every_fix_works(&mut path, &search);
+}
+
+/// A number that takes an expression's place says so.
+#[test]
+fn a_fix_names_the_expression_it_replaces() {
+    let kernel = Kernel::default();
+    let whole = plate(&kernel, &["rim"]);
+    let mut state = whole.transactions().state().clone();
+    let broken = ChangeSet::default()
+        .set_parameter("wall", "4 mm")
+        .set_parameter("rim_r", "wall * 2");
+    state.apply(&broken).unwrap();
+    let mut path = CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(kernel),
+        Transactions::new(state, 1),
+    );
+    let mut search = path.broken("plate").unwrap();
+    while path.search(&mut search) {}
+    assert_eq!(
+        labels(&search.fixes()),
+        ["Set rim_r to 2 mm instead of wall * 2 (8 mm)", "Remove rim"]
+    );
+    every_fix_works(&mut path, &search);
 }
 
 #[test]

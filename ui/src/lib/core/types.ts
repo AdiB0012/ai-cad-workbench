@@ -173,6 +173,8 @@ export interface FixSize {
   field: string;
   was_mm: number;
   value_mm: number;
+  /** The expression the number takes the place of, such as `wall / 2`: the size no longer follows it. */
+  expression?: string;
 }
 
 /** What a fix does, as data: the window words it in the user's language (NF-19). */

@@ -625,8 +625,11 @@ describe('mocked core', () => {
     await expect
       .poll(async () => (await core.invoke('project_snapshot')).slices.fixes)
       .toMatchObject({ change: null, searching: false, fixes: [{ kind: 'smaller', change: null }, { kind: 'remove' }] });
-    // A message to the assistant may change what they are for.
+    // A message waits for a previewed fix, and ends the others: it may change what they are for.
     core.connectModel('Mock model');
+    await core.invoke('fix_preview', { index: 0 });
+    await expect(core.invoke('chat_send', { text: 'Fix it' })).rejects.toMatchObject({ code: 'fix_waiting' });
+    await core.invoke('fix_back');
     await core.invoke('chat_send', { text: 'Fix it' });
     expect((await core.invoke('project_snapshot')).slices.fixes).toBeNull();
   });

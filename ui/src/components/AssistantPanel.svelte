@@ -140,6 +140,7 @@
           chat.model !== null &&
           !replying &&
           !locked &&
+          !core.fixPreviewed &&
           confirming === null &&
           !sending &&
           (text.trim() !== '' || chat.draft.length > 0),
@@ -149,14 +150,14 @@
         id: 'chat.answer',
         label: () => 'chat.answer',
         title: () => 'chat.answerTitle',
-        enabled: () => questions !== null && chat.model !== null && !replying && !answering,
+        enabled: () => questions !== null && chat.model !== null && !replying && !answering && !core.fixPreviewed,
         run: () => void answer(false),
       }),
       actions.register({
         id: 'chat.answerDefaults',
         label: () => 'chat.answerDefaults',
         title: () => 'chat.answerDefaultsTitle',
-        enabled: () => questions !== null && chat.model !== null && !replying && !answering,
+        enabled: () => questions !== null && chat.model !== null && !replying && !answering && !core.fixPreviewed,
         run: () => void answer(true),
       }),
       actions.register({
@@ -459,6 +460,10 @@
         <ActionButton id="chat.accept" variant="text" tone="primary" />
       </div>
     {/if}
+    {#if core.fixPreviewed}
+      <!-- F-214: the fix's own card, over the model, has the buttons. -->
+      <p class="note" role="status">{t('fix.locked')}</p>
+    {/if}
     <!-- The message box is a raised card: what goes with the message, the text, and its buttons. -->
     <div class="box">
       {#if core.selectedRefs.length > 0 || chat.draft.length > 0}
@@ -484,7 +489,7 @@
         rows="3"
         placeholder={t('chat.placeholder')}
         aria-label={t('chat.message')}
-        disabled={!open || chat.model === null || locked || confirming !== null}
+        disabled={!open || chat.model === null || locked || core.fixPreviewed || confirming !== null}
         {onkeydown}
       ></textarea>
       <div class="row">

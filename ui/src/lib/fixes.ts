@@ -38,7 +38,9 @@ function sizeText(size: FixSize, t: Translate): string {
   };
   const name = size.parameter ?? t(names[size.field] ?? 'fix.size.distance', { feature: size.feature ?? '' });
   const mm = new Intl.NumberFormat(locale(), { maximumFractionDigits: 3, useGrouping: false });
-  return t('fix.size', { name, value: mm.format(size.value_mm), was: mm.format(size.was_mm) });
+  const values = { name, value: mm.format(size.value_mm), was: mm.format(size.was_mm) };
+  // F-102: a number that takes an expression's place says so.
+  return size.expression ? t('fix.sizeOf', { ...values, expression: size.expression }) : t('fix.size', values);
 }
 
 /** What a fix does. */

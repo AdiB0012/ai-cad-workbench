@@ -124,6 +124,10 @@ export class CoreState {
   pendingChange = $state<PreviewView | null>(null);
   /** The last failure and the fixes the core found for it (F-214): the core's fixes slice. */
   fixes = $state<FixesView | null>(null);
+  /** A fix is under preview: it holds the staged workspace, so no turn and no edit starts until the user applies it or goes back. */
+  get fixPreviewed(): boolean {
+    return this.fixes !== null && this.fixes.previewing !== null;
+  }
   /** Each printer and material's fit table, and the calibration coupon (F-501): the core's fits slice. */
   fits = $state<FitsView>({ printers: [], materials: [], tables: [], coupon: { steps_mm: [], peg_mm: 0 }, error: null, library_error: null });
   /**

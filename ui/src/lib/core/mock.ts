@@ -1326,6 +1326,7 @@ export function createMockCore(
         return fail('empty_message', 'the message has no text and no image');
       }
       // F-305: a used-up budget starts no turn that costs money.
+      if (failed && failed.previewing !== null) return fail('fix_waiting', 'apply the previewed fix, or go back first');
       const held = costs.startTurn(models, limits);
       if (held) return Promise.reject(held);
       // F-302: the core detects what the model in use can do before its first turn.
@@ -1374,6 +1375,7 @@ export function createMockCore(
           `the assistant asked ${questions.items.length} questions, and ${answers.length} answers came`,
         );
       }
+      if (failed && failed.previewing !== null) return fail('fix_waiting', 'apply the previewed fix, or go back first');
       const held = costs.startTurn(models, limits);
       if (held) return Promise.reject(held);
       // The turn may change what the fixes are for (F-214).
@@ -1421,6 +1423,7 @@ export function createMockCore(
       }
       const invalid = edited ? planInvalid(edited) : null;
       if (invalid) return fail('plan_invalid', invalid);
+      if (failed && failed.previewing !== null) return fail('fix_waiting', 'apply the previewed fix, or go back first');
       const held = costs.startTurn(models, limits);
       if (held) return Promise.reject(held);
       // An edit that changes nothing is no edit.

@@ -94,9 +94,14 @@ test('the last good state is always one click away', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Preview fix' }).first().click();
   await expect(page.locator('canvas')).toHaveAttribute('data-ghost', '1');
+  // The preview holds the workspace, so the assistant waits for the decision.
+  const message = page.getByRole('textbox', { name: 'Message to the assistant' });
+  await expect(message).toBeDisabled();
+  await expect(page.getByText('Locked while a fix is in the preview.')).toBeVisible();
   // Closing the card drops the preview too.
   await card(page).locator('header').getByRole('button', { name: 'Keep the last good state' }).click();
   await expect(card(page)).toHaveCount(0);
+  await expect(message).toBeEnabled();
   await expect(page.locator('canvas')).toHaveAttribute('data-ghost', '0');
   await expect(await history(page)).toHaveText(['Set plate_h', 'Set base_t']);
 });
