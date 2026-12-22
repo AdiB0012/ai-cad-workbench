@@ -42,6 +42,8 @@ pub enum Role {
     Floor,
     Nut,
     Seat,
+    /// A bearing seat's opening through its shoulder (F-503).
+    Opening,
     /// The faces of a standard part (F-401).
     Top,
     Bottom,
@@ -56,13 +58,14 @@ pub enum Role {
 }
 
 /// The roles a name writes as one word, without a key.
-const WORDS: [Role; 16] = [
+const WORDS: [Role; 17] = [
     Role::Start,
     Role::End,
     Role::Wall,
     Role::Floor,
     Role::Nut,
     Role::Seat,
+    Role::Opening,
     Role::Top,
     Role::Bottom,
     Role::Outer,
@@ -88,6 +91,7 @@ impl Role {
             Self::Floor => "floor",
             Self::Nut => "nut",
             Self::Seat => "seat",
+            Self::Opening => "opening",
             Self::Top => "top",
             Self::Bottom => "bottom",
             Self::Outer => "outer",
@@ -239,8 +243,8 @@ impl<'t> Parser<'t> {
                     self.at = start;
                     return Err(self.fail(
                         "expected a role: start, end, side[..], face, face[..], inner[..], wall, \
-                         floor, nut or seat, or a standard part's top, bottom, outer, bore, \
-                         flats, chamfer, head, under, shank or socket",
+                         floor, nut, seat or opening, or a standard part's top, bottom, outer, \
+                         bore, flats, chamfer, head, under, shank or socket",
                     ));
                 }
             },

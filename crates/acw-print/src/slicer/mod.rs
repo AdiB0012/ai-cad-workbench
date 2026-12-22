@@ -165,10 +165,14 @@ fn scan_folder(slicer: Slicer, folder: &Path) -> Scan {
         root: folder,
         problems: Vec::new(),
     };
-    let presets = match slicer {
+    let mut presets = match slicer {
         Slicer::OrcaSlicer => orca::presets(&mut files),
         Slicer::PrusaSlicer => prusa::presets(&mut files),
     };
+    // An import names its preset, so each name is listed once: the user's
+    // own preset, as the slicers do.
+    let mut names = BTreeSet::new();
+    presets.retain(|p| names.insert(p.preset.clone()));
     Scan {
         slicer,
         presets,
