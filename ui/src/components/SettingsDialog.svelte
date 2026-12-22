@@ -436,12 +436,16 @@
                   type="text"
                   inputmode="decimal"
                   autocomplete="off"
+                  aria-invalid={typedNumber(field.name) === null || notWhole(field.name)}
                   bind:value={() => limitText(field.name), (value) => (typedLimits[field.name] = value)}
                   onkeydown={onLimitKeydown}
                 />
               </div>
             {/each}
             <p class="note">{t('limits.cost.about')}</p>
+            {#if LIMIT_FIELDS.some((f) => typedNumber(f.name) === null)}
+              <p class="bad" role="alert">{t('costs.number')}</p>
+            {/if}
             {#if LIMIT_FIELDS.some((f) => notWhole(f.name))}
               <p class="bad" role="alert">{t('limits.whole')}</p>
             {/if}

@@ -53,7 +53,10 @@
   /** The number in `field`; `null` when it is empty, `NaN` when it holds no number. */
   function number(field: Field): number | null {
     const written = text(field).trim().replace(',', '.');
-    return written === '' ? null : Number(written);
+    if (written === '') return null;
+    const value = Number(written);
+    // JSON has no infinity: it would go to the core as no number at all.
+    return Number.isFinite(value) ? value : Number.NaN;
   }
 
   /** A field holds text that is no number: nothing is saved then. */

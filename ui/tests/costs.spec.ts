@@ -146,6 +146,8 @@ test('a typed amount stays as it is typed, and text that is no number is not sav
   await expect(save).toBeDisabled();
   await budget.press('Enter');
   expect(await calls(page, 'budget_set')).toHaveLength(1);
+  await budget.fill('1e999');
+  await expect(save).toBeDisabled();
   // A comma works as the decimal sign too. An empty field is no budget.
   await budget.fill('');
   await budget.pressSequentially('10,01');
@@ -167,6 +169,10 @@ test('a typed amount stays as it is typed, and text that is no number is not sav
   await cost.fill('');
   await cost.pressSequentially('0.05');
   await expect(cost).toHaveValue('0.05');
+  await cost.fill('2 USD');
+  const limits = settings(page).getByRole('group', { name: 'Limits per request' });
+  await expect(limits.getByRole('alert')).toContainText('Enter a number');
+  await expect(limits.getByRole('button', { name: 'Save limits' })).toBeDisabled();
 });
 
 test('a request near its cost limit warns while it runs', async ({ page }) => {
