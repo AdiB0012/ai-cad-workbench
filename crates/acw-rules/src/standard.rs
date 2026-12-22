@@ -90,7 +90,7 @@ pub struct ScrewHead {
     /// The socket's width across flats.
     pub hex_mm: f64,
     pub hex_depth_mm: f64,
-    /// The nominal lengths, shortest first. A countersunk screw's length
+    /// The lengths sold, shortest first. A countersunk screw's length
     /// includes its head; the others count from under the head.
     pub lengths_mm: Vec<f64>,
     pub cite: Vec<String>,
@@ -249,7 +249,7 @@ impl StandardParts {
     }
 
     /// The head of a screw with this thread. Not every head comes in every
-    /// thread: ISO 7380-1 and ISO 10642 start at M3.
+    /// thread: ISO 7380-1 starts at M3.
     pub fn screw(&self, head: Head, size: &str) -> Result<Named<'_, ScrewHead>, Error> {
         self.screws
             .heads
@@ -299,9 +299,9 @@ impl StandardParts {
 
     /// The heat-set inserts, thinnest first and short before long.
     pub fn inserts(&self) -> Vec<Named<'_, Insert>> {
-        by_size(&self.inserts.inserts, |i| {
-            i.outer_d_mm * 1000.0 + i.length_mm
-        })
+        // The checks refuse an insert whose thread is not in the table.
+        let d_mm = |i: &Insert| self.screws.threads.get(&i.thread).map_or(0.0, |t| t.d_mm);
+        by_size(&self.inserts.inserts, |i| d_mm(i) * 1000.0 + i.length_mm)
     }
 
     /// The insert with this name, such as `M3x5.7`, or the one its thread
@@ -327,13 +327,16 @@ impl StandardParts {
 
     /// The bearing with this number. A shielded or sealed bearing, such as
     /// `608ZZ` or `608-2RS`, is the open one where a source shows that the
-    /// sizes agree, and unknown where none does.
+    /// sizes agree, and unknown where none does. `ZZ` and `2Z` both say
+    /// shielded, so `688-2Z` is the `688ZZ`.
     pub fn bearing(&self, size: &str) -> Result<Named<'_, Bearing>, Error> {
         let bearings = &self.bearings.bearings;
         find(bearings, size)
             .or_else(|| {
-                let open = open_number(size)?;
-                find(bearings, open).filter(|(_, b)| b.capped_same_size)
+                let (open, shielded) = open_number(size)?;
+                find(bearings, open)
+                    .filter(|(_, b)| b.capped_same_size)
+                    .or_else(|| find(bearings, &format!("{open}ZZ")).filter(|_| shielded))
             })
             .ok_or_else(|| unknown("bearing", size, names(&self.bearings())))
     }
@@ -386,18 +389,26 @@ struct Texts<'a> {
     shafts: &'a str,
 }
 
-/// The endings a shielded or sealed bearing's number has. The longer ones
-/// come first, so `-2RS1` is not read as `-2RS` with a `1` left over.
-const CAPPED: [&str; 7] = ["-2RS1", "-2RSH", "-2RS", "-2Z", "2RS", "ZZ", "2Z"];
+/// The endings a shielded or sealed bearing's number has, and whether they
+/// say shielded. An ending comes before the shorter one it ends in.
+const CAPPED: [(&str, bool); 7] = [
+    ("-2RS1", false),
+    ("-2RSH", false),
+    ("-2RS", false),
+    ("2RS", false),
+    ("-2Z", true),
+    ("2Z", true),
+    ("ZZ", true),
+];
 
-/// The open bearing's number in a shielded or sealed one's: `608` in
-/// `608ZZ` and `608-2RS`.
-fn open_number(size: &str) -> Option<&str> {
+/// The open bearing's number in a shielded or sealed one's, such as `608`
+/// in `608ZZ` and `608-2RS`, and whether it is shielded.
+fn open_number(size: &str) -> Option<(&str, bool)> {
     let size = size.trim();
-    CAPPED.iter().find_map(|end| {
+    CAPPED.iter().find_map(|(end, shielded)| {
         let at = size.len().checked_sub(end.len())?;
         let (open, rest) = size.split_at_checked(at)?;
-        (!open.is_empty() && rest.eq_ignore_ascii_case(end)).then_some(open)
+        (!open.is_empty() && rest.eq_ignore_ascii_case(end)).then_some((open, *shielded))
     })
 }
 

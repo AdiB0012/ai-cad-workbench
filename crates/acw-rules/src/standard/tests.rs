@@ -61,10 +61,11 @@ fn names_are_found_in_any_case_and_never_rounded() {
 fn a_head_that_starts_at_m3_has_no_m2() {
     let parts = builtin().unwrap();
     parts.screw(Head::SocketHead, "M2").unwrap();
-    let err = parts.screw(Head::Countersunk, "M2").unwrap_err();
+    parts.screw(Head::Countersunk, "M2.5").unwrap();
+    let err = parts.screw(Head::ButtonHead, "M2").unwrap_err();
     assert_eq!(
         err.to_string(),
-        "there is no countersunk screw \"M2\"; the sizes are M3, M4, M5, M6, M8"
+        "there is no button_head screw \"M2\"; the sizes are M3, M4, M5, M6, M8"
     );
     assert!(parts.screw(Head::ButtonHead, "M2.5").is_err());
 }
@@ -94,8 +95,16 @@ fn a_capped_bearing_is_the_open_one_only_where_a_source_shows_it() {
     ] {
         assert_eq!(parts.bearing(size).unwrap().0, "608", "{size}");
     }
+    for (size, name) in [
+        ("688-2Z", "688ZZ"),
+        ("6882Z", "688ZZ"),
+        ("MR115-2z", "MR115ZZ"),
+    ] {
+        assert_eq!(parts.bearing(size).unwrap().0, name, "{size}");
+    }
     // The table shows no capped 6000, and an open 688 is thinner than a
     // 688ZZ, so neither name stands for the other.
+    // No source shows a sealed 688 either.
     for size in ["6000ZZ", "688", "688-2RS", "MR115", "ZZ", "608X", "608-"] {
         let err = parts.bearing(size).unwrap_err().to_string();
         assert!(err.contains("the sizes are 623, 694, 624"), "{size}: {err}");
@@ -127,7 +136,7 @@ fn rows_come_smallest_first() {
     assert_eq!(
         inserts,
         [
-            "M2x3", "M3x3", "M2.5x4", "M3x5.7", "M4x4", "M4x8.1", "M5x5.8", "M5x9.5", "M6x12.7"
+            "M2x3", "M2.5x4", "M3x3", "M3x5.7", "M4x4", "M4x8.1", "M5x5.8", "M5x9.5", "M6x12.7"
         ]
     );
     let nuts: Vec<&str> = parts.nuts(NutStyle::Thin).iter().map(|(n, _)| *n).collect();
@@ -192,7 +201,19 @@ fn a_table_that_breaks_a_rule_is_refused_with_the_size_it_breaks_at() {
             "nuts",
             "flats_mm = 5.5",
             "flats_mm = 55000.0",
-            "flats must be above 0 and at most 200 mm",
+            "flats must be above 0 and at most 100 mm",
+        ),
+        (
+            "nuts",
+            "[styles.thin]\nstandard = \"ISO 4035\"",
+            "[styles.thick]\nstandard = \"ISO 4035\"",
+            "unknown variant `thick`",
+        ),
+        (
+            "bearings",
+            "[bearings.MR85ZZ]",
+            "[bearings.688zz]",
+            "bearing 688zz is listed twice, in another case",
         ),
         (
             "inserts",
@@ -250,4 +271,21 @@ fn a_thread_has_one_default_insert() {
         "[inserts.M3x3]\nthread = \"M3\"\ndefault = true",
     );
     assert!(err.contains("M3 has two default inserts"), "{err}");
+}
+
+#[test]
+fn every_head_and_nut_style_has_a_table() {
+    let nuts = texts().nuts;
+    let thin = nuts.find("[styles.thin]").unwrap();
+    let sources = nuts.find("[sources.").unwrap();
+    let without = format!("{}{}", &nuts[..thin], &nuts[sources..]);
+    let err = StandardParts::parse(Texts {
+        nuts: &without,
+        ..texts()
+    })
+    .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "standard parts nuts.toml: there is no thin nut table"
+    );
 }

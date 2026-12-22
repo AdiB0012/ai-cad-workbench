@@ -1,21 +1,22 @@
 # ISO metric screws with coarse thread, M2 to M8 (F-401).
 #
-# Every value is in mm and nominal: the largest size the standard allows,
-# except the socket's depth, which is the smallest.
+# Every value is in mm.
 #
-# - head_d_mm is the head's diameter dk, for a plain head. A knurled socket
+# - head_d_mm is the head's largest diameter dk, for a plain head. A knurled socket
 #   head may be up to 0.27 mm wider. On a countersunk head it is the
 #   theoretical diameter, where the 90 degree cone would end in a sharp
 #   edge: the size a countersink has to clear. A real head is a little
 #   smaller.
-# - head_h_mm is the head's height k.
-# - hex_mm is the socket's width across flats s, and hex_depth_mm its depth t.
-# - lengths_mm are the nominal lengths the size is made in. A countersunk
-#   screw's length includes its head; every other screw's length counts
-#   from under the head.
+# - head_h_mm is the head's largest height k.
+# - hex_mm is the socket's nominal width across flats s, and hex_depth_mm
+#   its least depth t.
+# - lengths_mm are the nominal lengths a fastener shop sells in stainless
+#   steel, up to 100 mm: they decide which screw there is to buy, and shops
+#   sell more than the standards list. A countersunk screw's length
+#   includes its head; every other screw's length counts from under the
+#   head.
 #
-# ISO 7380-1 and ISO 10642 start at M3, so button heads and countersunk
-# heads do too.
+# ISO 7380-1 starts at M3, so button heads do too.
 #
 # ISO sells its standards and publishes no free tables, so the values come
 # from pages that reproduce them. Where ISO's own sample pages show a value,
@@ -58,7 +59,7 @@ d_mm = 8.0
 pitch_mm = 1.25
 cite = ["fasten-iso-4762"]
 
-# ISO 4762, hexagon socket head cap screw
+# ISO 4762, hexagon socket head cap screw.
 [heads.socket_head]
 standard = "ISO 4762"
 
@@ -67,58 +68,78 @@ head_d_mm = 3.8
 head_h_mm = 2.0
 hex_mm = 1.5
 hex_depth_mm = 1.0
-lengths_mm = [3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0]
-cite = ["fasten-iso-4762", "iso-4762-sample", "bd-warehouse-lengths", "bd-warehouse-socket-head"]
+lengths_mm = [3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 30.0]
+cite = ["fasten-iso-4762", "iso-4762-sample", "westfield-cap-m2"]
 
 [heads.socket_head.sizes."M2.5"]
 head_d_mm = 4.5
 head_h_mm = 2.5
 hex_mm = 2.0
 hex_depth_mm = 1.1
-lengths_mm = [4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 25.0]
-cite = ["fasten-iso-4762", "iso-4762-sample", "bd-warehouse-lengths", "bd-warehouse-socket-head"]
+lengths_mm = [
+    3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0,
+    30.0, 35.0, 40.0,
+]
+cite = ["fasten-iso-4762", "iso-4762-sample", "westfield-cap-m2-5"]
 
 [heads.socket_head.sizes.M3]
 head_d_mm = 5.5
 head_h_mm = 3.0
 hex_mm = 2.5
 hex_depth_mm = 1.3
-lengths_mm = [5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 25.0, 30.0]
-cite = ["fasten-iso-4762", "iso-4762-sample", "bd-warehouse-lengths", "bd-warehouse-socket-head"]
+lengths_mm = [
+    3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0,
+    30.0, 35.0, 40.0, 45.0, 50.0, 55.0, 60.0, 65.0, 70.0,
+]
+cite = ["fasten-iso-4762", "iso-4762-sample", "westfield-cap-m3"]
 
 [heads.socket_head.sizes.M4]
 head_d_mm = 7.0
 head_h_mm = 4.0
 hex_mm = 3.0
 hex_depth_mm = 2.0
-lengths_mm = [6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 25.0, 30.0, 35.0, 40.0]
-cite = ["fasten-iso-4762", "iso-4762-sample", "bd-warehouse-lengths", "bd-warehouse-socket-head"]
+lengths_mm = [
+    4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 30.0,
+    35.0, 40.0, 45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 90.0, 100.0,
+]
+cite = ["fasten-iso-4762", "iso-4762-sample", "westfield-cap-m4"]
 
 [heads.socket_head.sizes.M5]
 head_d_mm = 8.5
 head_h_mm = 5.0
 hex_mm = 4.0
 hex_depth_mm = 2.5
-lengths_mm = [8.0, 10.0, 12.0, 16.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0]
-cite = ["fasten-iso-4762", "iso-4762-sample", "bd-warehouse-lengths", "bd-warehouse-socket-head"]
+lengths_mm = [
+    5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 30.0, 35.0,
+    40.0, 45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 85.0, 90.0, 95.0,
+    100.0,
+]
+cite = ["fasten-iso-4762", "iso-4762-sample", "westfield-cap-m5"]
 
 [heads.socket_head.sizes.M6]
 head_d_mm = 10.0
 head_h_mm = 6.0
 hex_mm = 5.0
 hex_depth_mm = 3.0
-lengths_mm = [8.0, 10.0, 12.0, 16.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 55.0, 60.0]
-cite = ["fasten-iso-4762", "iso-4762-sample", "bd-warehouse-lengths", "bd-warehouse-socket-head"]
+lengths_mm = [
+    6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 30.0, 35.0,
+    40.0, 45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 85.0, 90.0, 95.0,
+    100.0,
+]
+cite = ["fasten-iso-4762", "iso-4762-sample", "westfield-cap-m6"]
 
 [heads.socket_head.sizes.M8]
 head_d_mm = 13.0
 head_h_mm = 8.0
 hex_mm = 6.0
 hex_depth_mm = 4.0
-lengths_mm = [10.0, 12.0, 16.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 80.0]
-cite = ["fasten-iso-4762", "iso-4762-sample", "bd-warehouse-lengths", "bd-warehouse-socket-head"]
+lengths_mm = [
+    8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 30.0, 35.0, 40.0,
+    45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 85.0, 90.0, 95.0, 100.0,
+]
+cite = ["fasten-iso-4762", "iso-4762-sample", "westfield-cap-m8"]
 
-# ISO 7380-1, hexagon socket button head screw
+# ISO 7380-1, hexagon socket button head screw.
 [heads.button_head]
 standard = "ISO 7380-1"
 
@@ -127,84 +148,130 @@ head_d_mm = 5.7
 head_h_mm = 1.65
 hex_mm = 2.0
 hex_depth_mm = 1.04
-lengths_mm = [6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 25.0, 30.0]
-cite = ["fasten-iso-7380-1", "bd-warehouse-lengths", "bd-warehouse-button-head"]
+lengths_mm = [
+    3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0,
+    30.0, 35.0, 40.0, 50.0,
+]
+cite = ["fasten-iso-7380-1", "westfield-btn-m3"]
 
 [heads.button_head.sizes.M4]
 head_d_mm = 7.6
 head_h_mm = 2.2
 hex_mm = 2.5
 hex_depth_mm = 1.3
-lengths_mm = [6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 25.0, 30.0, 35.0, 40.0]
-cite = ["fasten-iso-7380-1", "bd-warehouse-lengths", "bd-warehouse-button-head"]
+lengths_mm = [
+    4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 30.0,
+    35.0, 40.0, 45.0, 50.0, 55.0, 60.0,
+]
+cite = ["fasten-iso-7380-1", "westfield-btn-m4"]
 
 [heads.button_head.sizes.M5]
 head_d_mm = 9.5
 head_h_mm = 2.75
 hex_mm = 3.0
 hex_depth_mm = 1.56
-lengths_mm = [8.0, 10.0, 12.0, 16.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0]
-cite = ["fasten-iso-7380-1", "bd-warehouse-lengths", "bd-warehouse-button-head"]
+lengths_mm = [
+    5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 30.0, 35.0,
+    40.0, 45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0,
+]
+cite = ["fasten-iso-7380-1", "westfield-btn-m5"]
 
 [heads.button_head.sizes.M6]
 head_d_mm = 10.5
 head_h_mm = 3.3
 hex_mm = 4.0
 hex_depth_mm = 2.08
-lengths_mm = [10.0, 12.0, 16.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 55.0, 60.0]
-cite = ["fasten-iso-7380-1", "bd-warehouse-lengths", "bd-warehouse-button-head"]
+lengths_mm = [
+    6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 30.0, 35.0,
+    40.0, 45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 90.0, 100.0,
+]
+cite = ["fasten-iso-7380-1", "westfield-btn-m6"]
 
 [heads.button_head.sizes.M8]
 head_d_mm = 14.0
 head_h_mm = 4.4
 hex_mm = 5.0
 hex_depth_mm = 2.6
-lengths_mm = [12.0, 16.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 80.0]
-cite = ["fasten-iso-7380-1", "bd-warehouse-lengths", "bd-warehouse-button-head"]
+lengths_mm = [
+    8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 30.0, 35.0, 40.0,
+    45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 90.0, 100.0,
+]
+cite = ["fasten-iso-7380-1", "westfield-btn-m8"]
 
-# ISO 10642, hexagon socket countersunk head screw
+# ISO 10642, hexagon socket countersunk head screw.
 [heads.countersunk]
 standard = "ISO 10642"
+
+[heads.countersunk.sizes.M2]
+head_d_mm = 4.7
+head_h_mm = 1.35
+hex_mm = 1.3
+hex_depth_mm = 0.75
+lengths_mm = [3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 20.0]
+cite = ["fasten-iso-10642", "westfield-csk-m2"]
+
+[heads.countersunk.sizes."M2.5"]
+head_d_mm = 5.88
+head_h_mm = 1.69
+hex_mm = 1.5
+hex_depth_mm = 1.0
+lengths_mm = [3.0, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 20.0]
+cite = ["fasten-iso-10642", "westfield-csk-m2-5"]
 
 [heads.countersunk.sizes.M3]
 head_d_mm = 6.72
 head_h_mm = 1.86
 hex_mm = 2.0
 hex_depth_mm = 1.1
-lengths_mm = [8.0, 10.0, 12.0, 16.0, 20.0, 25.0, 30.0]
-cite = ["fasten-iso-10642", "bd-warehouse-lengths", "bd-warehouse-countersunk"]
+lengths_mm = [
+    4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 30.0,
+    35.0, 40.0, 45.0, 50.0,
+]
+cite = ["fasten-iso-10642", "westfield-csk-m3"]
 
 [heads.countersunk.sizes.M4]
 head_d_mm = 8.96
 head_h_mm = 2.48
 hex_mm = 2.5
 hex_depth_mm = 1.4
-lengths_mm = [8.0, 10.0, 12.0, 16.0, 20.0, 25.0, 30.0, 35.0, 40.0]
-cite = ["fasten-iso-10642", "bd-warehouse-lengths", "bd-warehouse-countersunk"]
+lengths_mm = [
+    5.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 30.0, 35.0,
+    40.0, 45.0, 50.0, 55.0, 60.0,
+]
+cite = ["fasten-iso-10642", "westfield-csk-m4"]
 
 [heads.countersunk.sizes.M5]
 head_d_mm = 11.2
 head_h_mm = 3.1
 hex_mm = 3.0
 hex_depth_mm = 1.75
-lengths_mm = [8.0, 10.0, 12.0, 16.0, 20.0, 25.0, 30.0, 35.0, 40.0, 50.0]
-cite = ["fasten-iso-10642", "bd-warehouse-lengths", "bd-warehouse-countersunk"]
+lengths_mm = [
+    6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 30.0, 35.0,
+    40.0, 45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 90.0, 100.0,
+]
+cite = ["fasten-iso-10642", "westfield-csk-m5"]
 
 [heads.countersunk.sizes.M6]
 head_d_mm = 13.44
 head_h_mm = 3.72
 hex_mm = 4.0
 hex_depth_mm = 2.2
-lengths_mm = [8.0, 10.0, 12.0, 16.0, 20.0, 25.0, 30.0, 35.0, 40.0, 50.0, 60.0]
-cite = ["fasten-iso-10642", "bd-warehouse-lengths", "bd-warehouse-countersunk"]
+lengths_mm = [
+    8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 30.0, 35.0, 40.0,
+    45.0, 50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 90.0, 100.0,
+]
+cite = ["fasten-iso-10642", "westfield-csk-m6"]
 
 [heads.countersunk.sizes.M8]
 head_d_mm = 17.92
 head_h_mm = 4.96
 hex_mm = 5.0
 hex_depth_mm = 2.9
-lengths_mm = [10.0, 12.0, 16.0, 20.0, 25.0, 30.0, 35.0, 40.0, 50.0, 60.0, 70.0, 80.0]
-cite = ["fasten-iso-10642", "bd-warehouse-lengths", "bd-warehouse-countersunk"]
+lengths_mm = [
+    10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 25.0, 30.0, 35.0, 40.0, 45.0,
+    50.0, 55.0, 60.0, 65.0, 70.0, 75.0, 80.0, 90.0, 100.0,
+]
+cite = ["fasten-iso-10642", "westfield-csk-m8"]
 
 [sources.fasten-iso-4762]
 title = "DIN EN ISO 4762, dimensions of hexagon socket head cap screws (fasten.it): d, P, dk max plain, k max, s nom, t min"
@@ -212,7 +279,7 @@ url = "https://fasten.it/norms/norm/din_en_iso_4762"
 checked = "2026-12-22"
 
 [sources.iso-4762-sample]
-title = "ISO 4762:1997, sample pages with table 1 (iTeh Standards): P, dk max, k max, s"
+title = "ISO 4762:1997, sample pages with table 1 (iTeh Standards): P, dk max, k max, s nom"
 url = "https://cdn.standards.iteh.ai/samples/24643/ff479778e7af4f3eb742ad5ca38881f2/ISO-4762-1997.pdf"
 checked = "2026-12-22"
 
@@ -226,22 +293,97 @@ title = "DIN EN ISO 10642, edition 02/2020, dimensions of hexagon socket counter
 url = "https://fasten.it/norms/norm/din_en_iso_10642"
 checked = "2026-12-22"
 
-[sources.bd-warehouse-lengths]
-title = "bd_warehouse, the parts library of build123d (nominal_screw_lengths.csv): the nominal lengths of ISO 4762, ISO 7380-1 and ISO 10642"
-url = "https://github.com/gumyr/bd_warehouse/blob/27da3e2a1c9377f7731a4931f0e45a2f0751b9ed/src/bd_warehouse/data/nominal_screw_lengths.csv"
+[sources.westfield-cap-m2]
+title = "M2 hexagon socket head cap screws to ISO 4762, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHCap-M2.html"
 checked = "2026-12-22"
 
-[sources.bd-warehouse-socket-head]
-title = "bd_warehouse (socket_head_cap_parameters.csv): the shortest and longest ISO 4762 screw per size"
-url = "https://github.com/gumyr/bd_warehouse/blob/27da3e2a1c9377f7731a4931f0e45a2f0751b9ed/src/bd_warehouse/data/socket_head_cap_parameters.csv"
+[sources.westfield-cap-m2-5]
+title = "M2.5 hexagon socket head cap screws to ISO 4762, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHCap-M2.5.html"
 checked = "2026-12-22"
 
-[sources.bd-warehouse-button-head]
-title = "bd_warehouse (button_head_parameters.csv): the shortest and longest ISO 7380-1 screw per size"
-url = "https://github.com/gumyr/bd_warehouse/blob/27da3e2a1c9377f7731a4931f0e45a2f0751b9ed/src/bd_warehouse/data/button_head_parameters.csv"
+[sources.westfield-cap-m3]
+title = "M3 hexagon socket head cap screws to ISO 4762, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHCap-M3.html"
 checked = "2026-12-22"
 
-[sources.bd-warehouse-countersunk]
-title = "bd_warehouse (countersunk_head_parameters.csv): the shortest and longest ISO 10642 screw per size"
-url = "https://github.com/gumyr/bd_warehouse/blob/27da3e2a1c9377f7731a4931f0e45a2f0751b9ed/src/bd_warehouse/data/countersunk_head_parameters.csv"
+[sources.westfield-cap-m4]
+title = "M4 hexagon socket head cap screws to ISO 4762, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHCap-M4.html"
+checked = "2026-12-22"
+
+[sources.westfield-cap-m5]
+title = "M5 hexagon socket head cap screws to ISO 4762, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHCap-M5.html"
+checked = "2026-12-22"
+
+[sources.westfield-cap-m6]
+title = "M6 hexagon socket head cap screws to ISO 4762, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHCap-M6.html"
+checked = "2026-12-22"
+
+[sources.westfield-cap-m8]
+title = "M8 hexagon socket head cap screws to ISO 4762, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHCap-M8.html"
+checked = "2026-12-22"
+
+[sources.westfield-btn-m3]
+title = "M3 hexagon socket button head screws to ISO 7380-1, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHBtn-M3.html"
+checked = "2026-12-22"
+
+[sources.westfield-btn-m4]
+title = "M4 hexagon socket button head screws to ISO 7380-1, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHBtn-M4.html"
+checked = "2026-12-22"
+
+[sources.westfield-btn-m5]
+title = "M5 hexagon socket button head screws to ISO 7380-1, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHBtn-M5.html"
+checked = "2026-12-22"
+
+[sources.westfield-btn-m6]
+title = "M6 hexagon socket button head screws to ISO 7380-1, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHBtn-M6.html"
+checked = "2026-12-22"
+
+[sources.westfield-btn-m8]
+title = "M8 hexagon socket button head screws to ISO 7380-1, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHBtn-M8.html"
+checked = "2026-12-22"
+
+[sources.westfield-csk-m2]
+title = "M2 hexagon socket countersunk head screws to ISO 10642, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHCsk-M2.html"
+checked = "2026-12-22"
+
+[sources.westfield-csk-m2-5]
+title = "M2.5 hexagon socket countersunk head screws to ISO 10642, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHCsk-M2.5.html"
+checked = "2026-12-22"
+
+[sources.westfield-csk-m3]
+title = "M3 hexagon socket countersunk head screws to ISO 10642, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHCsk-M3.html"
+checked = "2026-12-22"
+
+[sources.westfield-csk-m4]
+title = "M4 hexagon socket countersunk head screws to ISO 10642, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHCsk-M4.html"
+checked = "2026-12-22"
+
+[sources.westfield-csk-m5]
+title = "M5 hexagon socket countersunk head screws to ISO 10642, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHCsk-M5.html"
+checked = "2026-12-22"
+
+[sources.westfield-csk-m6]
+title = "M6 hexagon socket countersunk head screws to ISO 10642, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHCsk-M6.html"
+checked = "2026-12-22"
+
+[sources.westfield-csk-m8]
+title = "M8 hexagon socket countersunk head screws to ISO 10642, stainless steel A2 (Westfield Fasteners): the lengths sold"
+url = "https://www.westfieldfasteners.co.uk/A2-ScrewBolt-SHCsk-M8.html"
 checked = "2026-12-22"

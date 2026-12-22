@@ -4,13 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::de::DeserializeOwned;
 
-use super::{Bearing, Head, Insert, Nut, SCHEMA_VERSION, ScrewHead, StandardParts, Texts, Thread};
+use super::{
+    Bearing, Head, Insert, Nut, NutStyle, SCHEMA_VERSION, ScrewHead, StandardParts, Texts, Thread,
+};
 use crate::error::Error;
 use crate::source::{self, Source};
 
-/// The largest value a table may hold, in mm. The longest screw is 80 mm;
-/// a value far past it is a typing error.
-const MAX_MM: f64 = 200.0;
+/// The largest value a table may hold, in mm: the longest screw the table
+/// takes. A larger value is a typing error.
+const MAX_MM: f64 = 100.0;
 
 /// How far a countersunk head's height may lie from its 90 degree cone's,
 /// in mm: ISO 10642 rounds both to 0.01 mm.
@@ -22,6 +24,8 @@ impl StandardParts {
     /// - its layout version is the one this crate reads;
     /// - every value is a finite number above zero, and no larger than
     ///   [`MAX_MM`];
+    /// - every head and every nut style is there, and no two names of a
+    ///   table differ in case alone, since a lookup ignores case;
     /// - the values of a size fit together: a socket fits in its head, a
     ///   bore in its bearing, a thread in its nut;
     /// - every size cites at least one source, every cited source is
@@ -64,6 +68,8 @@ impl StandardParts {
                 .ok_or_else(|| format!("there is no {} table", head.name()))?
                 .sizes;
             for (name, s) in sizes {
+                // Every size is a thread, so names that differ in case
+                // alone fail here.
                 let label = format!("{} {name}", head.name());
                 let thread = self.known_thread(name, &label)?;
                 check_head(head, thread, s).map_err(|m| format!("{label}: {m}"))?;
@@ -77,8 +83,13 @@ impl StandardParts {
         let file = &self.nuts;
         version(file.schema_version)?;
         let mut cited = Cited::default();
-        for (style, table) in &file.styles {
-            for (name, nut) in &table.sizes {
+        for style in [NutStyle::Hex, NutStyle::Thin] {
+            let sizes = &file
+                .styles
+                .get(&style)
+                .ok_or_else(|| format!("there is no {} nut table", style.name()))?
+                .sizes;
+            for (name, nut) in sizes {
                 let label = format!("{} nut {name}", style.name());
                 let thread = self.known_thread(name, &label)?;
                 check_nut(thread, nut).map_err(|m| format!("{label}: {m}"))?;
@@ -120,8 +131,12 @@ impl StandardParts {
         let file = &self.bearings;
         version(file.schema_version)?;
         let mut cited = Cited::default();
+        let mut names = BTreeSet::new();
         for (name, bearing) in &file.bearings {
             let label = format!("bearing {name}");
+            if !names.insert(name.to_ascii_uppercase()) {
+                return Err(format!("{label} is listed twice, in another case"));
+            }
             check_bearing(bearing).map_err(|m| format!("{label}: {m}"))?;
             cited.add(label, &bearing.cite);
         }
