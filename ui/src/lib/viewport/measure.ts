@@ -10,10 +10,15 @@ export interface FaceRef {
   expect?: 'all';
 }
 
-/** One picked face: its part and the reference that names it, or `null` when none can. */
-export interface Picked {
+/** An edge reference: the names of the two faces it lies between. */
+export interface EdgeRef {
+  edge: [string, string];
+}
+
+/** One picked face or edge: its part and the reference that names it, or `null` when none can. */
+export interface Picked<Ref = FaceRef | EdgeRef> {
   part: string;
-  ref: FaceRef | null;
+  ref: Ref | null;
 }
 
 /** One line of the result: a message and its values, or why it failed. */
@@ -44,17 +49,32 @@ export function refFor(names: string[][], face: number): FaceRef | null {
   return first ? { face: first, expect: 'all' } : null;
 }
 
-/** A value as the window shows it: to 0.01 (NF-21). */
+/** A value as the window shows it: to 0.01 (NF-21). A box shows its size along X, Y and Z. */
 function shown(value: unknown): string {
+  const size = (value as { size?: unknown } | null)?.size;
+  if (Array.isArray(size)) {
+    return size.map(shown).join(' × ');
+  }
   return typeof value === 'number' ? value.toFixed(2) : String(value);
 }
 
+/** One thing to ask: what to measure, the field that holds it, its message, and whether the picks may not have it. */
+type Ask = [what: string, field: string, key: MessageKey, optional: boolean];
+
+const BETWEEN: Ask[] = [
+  ['distance', 'distance_mm', 'viewport.measureDistance', false],
+  ['angle', 'angle_deg', 'viewport.measureAngle', true],
+];
+const RADIUS: Ask = ['radius', 'radius_mm', 'viewport.measureRadius', true];
+const OF_FACE: Ask[] = [['area', 'area_mm2', 'viewport.measureArea', false], RADIUS];
+const OF_EDGE: Ask[] = [['bbox', 'bbox_mm', 'viewport.measureSize', false], RADIUS];
+
 /**
- * What to show for the faces picked: one face's area and, if it is round,
- * its radius; two faces' distance and, if they are flat, their angle.
- * `read` runs `measure@1` on the core. A measurement the face cannot give,
- * such as the radius of a flat face, is left out; any other refusal says
- * why.
+ * What to show for the picks: one face's area, or one edge's size along X, Y
+ * and Z, and if it is round, its radius; for two, their distance and, if
+ * they are straight or flat, their angle. `read` runs `measure@1` on the
+ * core. A measurement the picks cannot give, such as the radius of a flat
+ * face, is left out; any other refusal says why.
  */
 export async function measure(
   picks: Picked[],
@@ -74,15 +94,7 @@ export async function measure(
     return [{ key: 'viewport.measureOnePart', params: {} }];
   }
   const refs = picks.map((p) => p.ref);
-  const asks: [string, string, MessageKey, boolean][] = second
-    ? [
-        ['distance', 'distance_mm', 'viewport.measureDistance', false],
-        ['angle', 'angle_deg', 'viewport.measureAngle', true],
-      ]
-    : [
-        ['area', 'area_mm2', 'viewport.measureArea', false],
-        ['radius', 'radius_mm', 'viewport.measureRadius', true],
-      ];
+  const asks = second ? BETWEEN : first.ref && 'edge' in first.ref ? OF_EDGE : OF_FACE;
   const answers = await Promise.all(asks.map(([what]) => read({ part: first.part, what, refs })));
   const lines: Line[] = [];
   answers.forEach((answer, i) => {

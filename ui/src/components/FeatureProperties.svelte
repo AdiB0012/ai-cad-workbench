@@ -6,6 +6,7 @@
   // Fields the tool cannot change in this version stay read-only
   // (Appendix A, 2.1).
   import { getContext } from 'svelte';
+  import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import { fieldText, fieldValue, isScalar, type PropertyRow, propertyRows, setFor } from '../lib/edit/fields';
   import { t } from '../lib/i18n/index.svelte';
@@ -14,20 +15,36 @@
   import EditResultLine from './EditResultLine.svelte';
 
   const core = getContext<CoreState>('core');
+  const actions = getContext<Actions>('actions');
   const selection = $derived(core.selection);
   const name = $derived(selection ? `${selection.part}.${selection.feature.id}` : '');
   /** The inputs the panel lists, a group's fields each on a row of their own. */
   const rows = $derived(selection ? propertyRows(selection.feature.inputs) : []);
   /** Whether a row is shown as text only: lists, and anything else the panel cannot edit as one line. */
   const fixed = (row: PropertyRow) => !selection?.feature.settable || !isScalar(row.value);
-  /** The core's answer to the last edit, if it was made on this feature. */
+  /**
+   * The core's answer to the last edit, if it was made on this feature, or
+   * made the feature (F-120). A refused `add_` made none: its form says why,
+   * also when it asked for this feature's id.
+   */
   const last = $derived.by(() => {
     const answer = core.answer;
     const input = answer?.input as { part?: unknown; id?: unknown } | undefined;
-    return answer?.tool === 'set_feature' && selection && input?.part === selection.part && input.id === selection.feature.id
-      ? answer.result
-      : null;
+    if (!answer || !selection || input?.part !== selection.part || input.id !== selection.feature.id) return null;
+    return answer.result.ok || !answer.tool.startsWith('add_') ? answer.result : null;
   });
+  let panel = $state<HTMLElement>();
+
+  // Where the menu's "Edit" goes: the first field to change, or the panel
+  // when the feature has none.
+  $effect.pre(() =>
+    actions.register({
+      id: 'properties.focus',
+      label: () => 'properties.title',
+      palette: false,
+      run: () => (panel?.querySelector<HTMLElement>('input') ?? panel)?.focus(),
+    }),
+  );
 
   async function onfield(event: Event, row: PropertyRow, shown: string): Promise<void> {
     const input = event.currentTarget as HTMLInputElement;
@@ -47,7 +64,7 @@
   }
 </script>
 
-<section class="properties" aria-labelledby="feature-properties">
+<section class="properties" bind:this={panel} tabindex="-1" aria-labelledby="feature-properties">
   <h3 id="feature-properties">{t('properties.title')}</h3>
   {#if selection}
     <p class="which">
@@ -101,6 +118,13 @@
 </section>
 
 <style>
+  .properties:focus {
+    outline: none;
+  }
+  .properties:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 4px;
+  }
   h3 {
     margin: 0 0 6px;
     font-size: 12px;

@@ -1,0 +1,269 @@
+// The right-click menu's tools for a selection, and the short form each asks
+// for its values with (F-120; docs/architecture.md, "Right-click menu"). Both
+// come from the tool's input schema: the selection fills the field that takes
+// references, and the form asks for the rest. The form invents no numbers.
+import type { FeatureView, InputValue, MenuTool, PartMesh, PartView, Selected } from '../core/types';
+import { quantityValue } from '../edit/fields';
+import { deciding, fieldKind, holds, namesField, rulesOf, type FieldKind, type Schema } from './schema';
+
+/** A face or an edge by name, as tools take it (Appendix B, 5). */
+export type Reference = NonNullable<Selected['reference']>;
+
+/** What a menu's tools work on: the selected faces and edges, all of one part. */
+export interface Target {
+  part: string;
+  /** The body the references lie on, or `null` when they lie on several. */
+  body: string | null;
+  references: Reference[];
+}
+
+/** The body a part's features build when they name none (Appendix B, 4). */
+const MAIN_BODY = 'main';
+
+function namesOf(reference: Reference): string[] {
+  return 'face' in reference ? [reference.face] : [...reference.edge];
+}
+
+/**
+ * The selected faces and edges, when they are all the selection holds and
+ * lie on one part. A part is no reference, so a selection with a whole part
+ * in it gives none.
+ */
+export function targetOf(selection: Selected[], meshes: PartMesh[]): Target | null {
+  const part = selection[0]?.part;
+  const references = selection.flatMap((s) => (s.part === part && s.reference ? [s.reference] : []));
+  if (part === undefined || references.length !== selection.length) {
+    return null;
+  }
+  const bodies = meshes.find((m) => m.part === part)?.bodies ?? [];
+  const carrying = bodies.filter((body) => {
+    const names = new Set(body.faces.flat());
+    return references.every((reference) => namesOf(reference).every((name) => names.has(name)));
+  });
+  // A part that waits for its rebuild may show no bodies: its main one then.
+  const found = bodies.length === 0 ? [MAIN_BODY] : carrying.map((body) => body.body);
+  return { part, body: found.includes(MAIN_BODY) ? MAIN_BODY : (found[0] ?? null), references };
+}
+
+/** The value a field takes for the whole selection, or `undefined` when it does not take it. */
+function valueFor(name: string, schema: Schema, references: Reference[]): InputValue | undefined {
+  const [only, ...others] = references;
+  if (!only) {
+    return undefined;
+  }
+  // Some tools take a face's bare name, as naming a face does.
+  if (name === 'face' && others.length === 0 && 'face' in only && only.expect === undefined && holds(schema, only.face)) {
+    return only.face;
+  }
+  if (!namesField(schema, ['face', 'edge'])) {
+    return undefined;
+  }
+  const ways: InputValue[] = [references, references.map((r, i) => ('edge' in r ? { id: `e${i + 1}`, ...r } : r))];
+  return [...ways, ...(others.length === 0 ? [only] : [])].find((way) => holds(schema, way));
+}
+
+/** Whether `tool` takes every reference of `target` in its field `refs`, as `measure` does. */
+export function takesReferences(tool: MenuTool | undefined, target: Target | null): boolean {
+  const field = tool ? fieldsOf(tool.input).refs : undefined;
+  return target !== null && field !== undefined && valueFor('refs', field, target.references) !== undefined;
+}
+
+/** A field the form asks for. */
+export interface AskedField {
+  name: string;
+  kind: FieldKind;
+}
+
+/** A tool with the selection filled in, and what its form asks for. */
+export interface ToolForm {
+  tool: MenuTool;
+  target: Target;
+  /** The field that takes the selection. */
+  field: string;
+  value: InputValue;
+  asks: AskedField[];
+}
+
+/** Fields the form fills in itself: where the feature goes, its id and its reason. */
+const OWN_FIELDS = ['part', 'body', 'id', 'intent'];
+
+function fieldsOf(schema: Schema): Record<string, Schema> {
+  return (schema.properties ?? {}) as Record<string, Schema>;
+}
+
+/** Every field some input needs: the schema's own `required`, and what each branch of its rules adds. */
+function everNeeded(schema: Schema): string[] {
+  const branches = ((schema.allOf ?? []) as Schema[]).flatMap((rule) => [rule.then, rule.else]);
+  return [schema, ...branches].flatMap((s) => ((s as Schema | undefined)?.required ?? []) as string[]);
+}
+
+/**
+ * The form for `tool` on the selection, or `null` when the menu does not
+ * offer it: it takes no such selection, or it needs a value that a short
+ * form cannot ask for, such as a sketch's entities.
+ */
+export function formFor(tool: MenuTool, target: Target): ToolForm | null {
+  const schema = tool.input;
+  const fields = fieldsOf(schema);
+  if (tool.effect !== 'propose' || !('part' in fields) || ('body' in fields && target.body === null)) {
+    return null;
+  }
+  // Alternatives between whole sets of fields are more than a short form.
+  if ('oneOf' in schema || 'anyOf' in schema) {
+    return null;
+  }
+  const needed = everNeeded(schema);
+  const rank = (name: string) => (needed.includes(name) ? needed.indexOf(name) : needed.length);
+  const others = Object.keys(fields)
+    .filter((name) => !OWN_FIELDS.includes(name))
+    .sort((a, b) => rank(a) - rank(b));
+  const field = others.find((name) => valueFor(name, fields[name]!, target.references) !== undefined);
+  if (field === undefined) {
+    return null;
+  }
+  const asks: AskedField[] = [];
+  for (const name of others.filter((name) => name !== field)) {
+    const kind = fieldKind(name, fields[name]!);
+    if (kind?.kind === 'choice' && name === 'operation' && 'body' in fields) {
+      // The selection lies on a body, so the feature makes no new one (Appendix B, 6, rule 4).
+      kind.options = kind.options.filter((word) => word !== 'new');
+    }
+    if (kind) {
+      asks.push({ name, kind });
+    } else if (needed.includes(name)) {
+      return null;
+    }
+  }
+  // What decides the other fields comes first, and a position last.
+  const first = deciding(schema);
+  const place = ({ name, kind }: AskedField) => (first.includes(name) ? 0 : kind.kind === 'position' ? 2 : 1);
+  asks.sort((a, b) => place(a) - place(b));
+  return { tool, target, field, value: valueFor(field, fields[field]!, target.references)!, asks };
+}
+
+/** The order the menu lists its tools in; the others follow by name. */
+const ORDER = ['add_fillet', 'add_chamfer', 'add_hole', 'add_shell', 'add_mirror', 'add_revolve'];
+
+/** The forms the menu offers for `target`, in the menu's order. */
+export function formsFor(tools: MenuTool[], target: Target | null): ToolForm[] {
+  const rank = (form: ToolForm) => (ORDER.includes(form.tool.name) ? ORDER.indexOf(form.tool.name) : ORDER.length);
+  return tools
+    .flatMap((tool) => (target && formFor(tool, target)) || [])
+    .sort((a, b) => rank(a) - rank(b) || a.tool.name.localeCompare(b.tool.name));
+}
+
+/** What the user has typed, by field. A position is its X and Y, `features` the ticked ids. */
+export type Values = Record<string, string | boolean | string[]>;
+
+/** The feature types a mirror copies (Appendix B, 4.3). */
+const COPIED = ['extrude', 'revolve', 'loft', 'sweep', 'hole', 'pattern', 'mirror'];
+
+/**
+ * The features of `part` that a field naming one offers, by id: the
+ * sketches, or what a mirror on the form's body copies. A suppressed one
+ * makes nothing to use or copy (F-107).
+ */
+export function choicesOf(kind: 'sketch' | 'features', form: ToolForm, part: PartView | undefined): string[] {
+  const copied = (f: FeatureView) =>
+    COPIED.includes(f.kind) && f.inputs.operation !== 'intersect' && (f.inputs.body ?? MAIN_BODY) === form.target.body;
+  return (part?.features ?? [])
+    .filter((f) => !f.suppressed && (kind === 'sketch' ? f.kind === 'sketch' : copied(f)))
+    .map((f) => f.id);
+}
+
+/**
+ * The face the typed alias stands for now, when that is not the selected
+ * one: `set_alias` then moves the name, and with it every feature that uses
+ * it. `null` when the name is free.
+ */
+export function movedFrom(form: ToolForm, values: Values, part: PartView | undefined): string | null {
+  const alias = String(values.alias ?? '').trim();
+  const face = Object.entries(part?.aliases ?? {}).find(([name]) => name === alias)?.[1];
+  return face !== undefined && face !== form.value ? face : null;
+}
+
+/** The type of the feature `tool` adds, such as `fillet`. */
+function typeOf(tool: MenuTool): string {
+  return tool.name.replace(/^add_/, '');
+}
+
+/** The feature's type with the lowest number no feature of the part uses, such as `fillet_1`. */
+export function freeId(tool: MenuTool, features: FeatureView[]): string {
+  const used = new Set(features.map((f) => f.id));
+  let n = 1;
+  while (used.has(`${typeOf(tool)}_${n}`)) n += 1;
+  return `${typeOf(tool)}_${n}`;
+}
+
+/**
+ * What the form starts with: the feature's id, `reason` as why it exists,
+ * and the first word of a choice that decides which fields follow. Every
+ * other field starts empty.
+ */
+export function startValues(form: ToolForm, part: PartView | undefined, reason: string): Values {
+  const values: Values = { id: freeId(form.tool, part?.features ?? []), intent: reason };
+  const first = deciding(form.tool.input);
+  for (const { name, kind } of form.asks) {
+    if (kind.kind === 'switch') values[name] = false;
+    else if (kind.kind === 'features') values[name] = [];
+    else if (kind.kind === 'position') values[name] = ['', ''];
+    else values[name] = kind.kind === 'choice' && first.includes(name) ? (kind.options[0] ?? '') : '';
+  }
+  return values;
+}
+
+/** A field's value as the tool takes it, or `undefined` while it is empty. */
+function given({ kind }: AskedField, typed: Values[string] | undefined, parameters: string[]): InputValue | undefined {
+  if (typed === undefined || typeof typed === 'boolean') {
+    return typed;
+  }
+  if (Array.isArray(typed)) {
+    if (kind.kind !== 'position') return typed.length > 0 ? typed : undefined;
+    if (typed.some((text) => text.trim() === '')) return undefined;
+    return [{ id: 'p1', at_mm: typed.map((text) => quantityValue(text, parameters)) }];
+  }
+  const text = typed.trim();
+  if (text === '') return undefined;
+  return kind.kind === 'quantity' ? quantityValue(text, parameters) : text;
+}
+
+/** A field of the form as it shows now. */
+export interface ShownField extends AskedField {
+  required: boolean;
+}
+
+/** The fields the form shows for `values`: the ones the schema's rules take, and which it needs. */
+export function shownFields(form: ToolForm, values: Values): ShownField[] {
+  const typed = Object.fromEntries(form.asks.map((ask) => [ask.name, given(ask, values[ask.name], [])]));
+  const input = Object.fromEntries(Object.entries(typed).filter(([, value]) => value !== undefined));
+  const { required, refused } = rulesOf(form.tool.input, input);
+  return form.asks
+    .filter(({ name }) => !refused.includes(name))
+    .map((ask) => ({ ...ask, required: required.includes(ask.name) }));
+}
+
+/**
+ * The call the form makes: the tool's input, with `parameters` the names an
+ * expression may use. It is the input the AI would send for the same
+ * feature (F-902, AC-23). `null` while a field it needs is empty.
+ */
+export function inputOf(form: ToolForm, values: Values, parameters: string[]): Record<string, InputValue> | null {
+  const { tool, target } = form;
+  const fields = fieldsOf(tool.input);
+  const input: Record<string, InputValue> = { part: target.part, [form.field]: form.value };
+  for (const name of ['id', 'intent']) {
+    if (!(name in fields)) continue;
+    const text = String(values[name] ?? '').trim();
+    if (text === '') return null;
+    input[name] = text;
+  }
+  if ('body' in fields && target.body !== null && target.body !== MAIN_BODY) {
+    input.body = target.body;
+  }
+  for (const field of shownFields(form, values)) {
+    const value = given(field, values[field.name], parameters);
+    if (value !== undefined) input[field.name] = value;
+    else if (field.required) return null;
+  }
+  return input;
+}
