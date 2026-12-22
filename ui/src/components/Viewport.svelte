@@ -21,6 +21,7 @@
   import { selectionLabel } from '../lib/selection-label';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
+  import TargetLine from './TargetLine.svelte';
 
   let { theme }: { theme: Theme } = $props();
 
@@ -52,6 +53,16 @@
   let asked = 0;
   /** Which button went down where, to tell a click from a turn or a move of the view. */
   let down: { button: number; x: number; y: number } | null = null;
+
+  /**
+   * The part whose target the "made for" line shows (F-800): the one
+   * selected last, else the picked feature's; without one, the line shows
+   * the project's.
+   */
+  const shownPart = $derived.by(() => {
+    const id = core.selectedRefs.at(-1)?.part ?? core.selection?.part;
+    return core.parts.find((p) => p.id === id);
+  });
 
   /** How many faces and edges the selection marks in the scene, for tests. */
   let marked = $state(0);
@@ -601,6 +612,9 @@
   {:else}
     <p class="no-webgl" role="alert">{t('viewport.noWebgl')}</p>
   {/if}
+  {#if core.project}
+    <TargetLine part={shownPart?.id ?? null} made={(shownPart ?? core.project).made_for} place="viewport" />
+  {/if}
 </div>
 
 <style>
@@ -695,7 +709,7 @@
   .measure {
     position: absolute;
     right: 12px;
-    bottom: 12px;
+    bottom: 40px;
     max-width: min(360px, calc(100% - 24px));
     padding: 8px 10px;
     background: var(--panel);
@@ -724,10 +738,11 @@
     color: var(--bad);
     overflow-wrap: anywhere;
   }
+  /* Above the "made for" line. */
   .status {
     position: absolute;
     left: 12px;
-    bottom: 12px;
+    bottom: 40px;
     max-width: min(480px, calc(100% - 24px));
     margin: 0;
     padding: 6px 10px;

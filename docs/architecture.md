@@ -4,15 +4,24 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.51, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.52, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.51
+### Changes in version 0.52
 
-Version 0.51 says how a part's fit in its target's usable volume is measured, and lets Verify measure `fits_target` (ACW-61, F-802; Appendix A version 0.11).
+Version 0.52 says how a part's fit in its target's usable volume is measured, and lets Verify measure `fits_target` (ACW-61, F-802; Appendix A version 0.11).
 
 | Area | Change |
 | --- | --- |
 | Checks and targets | The fit check puts the part's box, as modeled or turned a quarter turn about Z, in the usable volume: the excess along each axis, and the exclusion zones that leave the box no place on the plate. |
+
+### Changes in version 0.51
+
+Version 0.51 shows what each part is made for, and changes it in the window (ACW-59, F-800).
+
+| Area | Change |
+| --- | --- |
+| Talking to the core | The target picker's Change button is the click that `set_target` waits for (F-209). |
+| State in the UI | A targets slice with the picker's choices. The project slice and each part carry what they are made for. The "made for" line, and the picker beside it. |
 
 ### Changes in version 0.50
 
@@ -1100,7 +1109,7 @@ The Svelte UI is a thin view. It renders state the core pushes, sends commands b
 ### Talking to the core
 
 - **Commands** (Tauri `invoke`) for requests: run a tool, accept or reject a preview, undo, send a chat message.
-- **Hand edits** go through `edit_call`, with the tool, its input, the label for the history and the model revision the window showed. The core takes only a tool whose effect is `propose`, runs it through the registry like any other call and answers with the tool's result; a refusal is the result's error, not a failed command. `edit_preview` answers the same for a live preview and commits nothing (F-107, F-902). For a tool whose risk is `confirm`, the window first shows a confirmation dialog and sends `confirmed: true` only after the user's click there. The core makes the call's confirmation from it, bound to that tool and input, and only for a call that waits for one (F-209). Without it, the registry refuses the tool with `DENIED`.
+- **Hand edits** go through `edit_call`, with the tool, its input, the label for the history and the model revision the window showed. The core takes only a tool whose effect is `propose`, runs it through the registry like any other call and answers with the tool's result; a refusal is the result's error, not a failed command. `edit_preview` answers the same for a live preview and commits nothing (F-107, F-902). For a tool whose risk is `confirm`, the window first shows a confirmation dialog and sends `confirmed: true` only after the user's click there. The target picker is such a dialog: it names every choice and the parts that change with it, so its Change button sends `set_target` confirmed (F-800). The core makes the call's confirmation from it, bound to that tool and input, and only for a call that waits for one (F-209). Without it, the registry refuses the tool with `DENIED`.
 - **Tools** go through `tools_list`. It answers with the tools the right-click menu may offer: the `propose` and `read` tools a model may call too while it builds, so neither `ask_questions` nor `submit_plan`, which only a turn can use. A tool without an executor in this build is left out until it has one. Each comes with its `name@version`, effect, risk and input schema (F-120). A tool version never changes (tool layer rule 3), so the window asks once at start and holds no model state by keeping the answer (AD-01). It needs no open project.
 - **Exports** go through `export_call`, with the tool, its input and the label for the action log (F-702). The core takes only a tool of the `export` group whose effect is `io` and refuses any other as `not_an_export`. It runs the tool on the committed model in its turn of the queue (AD-16). The answer is the tool's result, which names the file from the project folder. An export changes no model, so it makes no undo step; the action log keeps it (F-213).
 - **Selection** goes through `selection_set`, with what the window clicked: a face or an edge of a body's mesh, by the mesh's handle and its face numbers, or a part by its id, and whether to add it. The core names it from the meshes slice (F-110). `selection_clear` selects nothing.
@@ -1133,6 +1142,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 - **Fits.** The fits slice lists the built-in printers and materials, and a fit table for each pair: its four values, whether it is calibrated, and the sources of a default table's values. A pair whose kept calibration cannot be read shows its default and says why. The slice holds the coupon's steps and peg size for the report, and why the library's calibrations could not be read (F-501).
 - **Printers.** The printers slice lists the built-in printers, then the imported ones, by name (F-500). Each gives its id, its origin (`built_in` or `imported`) and its profile, or why the library's row cannot be read. The slice names the printer new projects start with: the one the settings hold, or the Bambu Lab P1S when they hold none that is there. Every printer that can be read is one a target can take, so an import or a removal also changes what `set_target` offers (F-800). A project keeps the values it pinned from a printer that was removed since (AD-13). It also says whether an import can be kept, and why the library could not be opened.
 - **Meshes.** The meshes slice lists each part in the model's order with its state: `ready`, `building` while it waits for its rebuild (still with the meshes it had), or `failed`. Each body with a mesh gives its handle, its triangle count and the names of each face in the mesh's order. `error` says why a part failed or a body has no mesh.
+- **Targets.** The project slice and each part carry what they are made for (F-800): the target's name in `targets.lock`, whether it is the part's own, and the names of its printer, nozzle, material and plate, or why it cannot be used and which choices it still names. The window words them as the "made for" line in the user's language. The project tree shows it under each part. The viewport shows the one of the part selected last, or the project's while no part is selected. A click on a line opens the target picker beside it. The targets slice holds the picker's choices: the library's printers, each with its nozzles and plates, and the materials, with those that only the project's own targets still hold. The picker sends `set_target` with every choice, so what the user saw is what is set, or with `follow_default` for a part that follows the project again. Where the model's targets change while it is open, as after an undo, it starts again from the model.
 - **Preview.** While a build's change waits for Accept or Reject, the preview slice says what it alters; otherwise it is empty (F-205). The core compares the staged workspace with the committed model. It lists the project's target and each part's own where the change alters its choices or its values (F-800). It lists each named parameter whose expression or value changes, with both before and after, so a parameter that follows a changed one is listed too. It lists each part the change adds, removes or alters: its own fields, such as an alias, and its features added, removed, moved or changed, each changed input before and after, as the feature's add tool takes it. A part that uses a changed parameter counts as altered, though its graph is the same. An altered part gives its size along X, Y and Z and its volume from each rebuild. The slice holds the ghost: the staged meshes of each part whose rebuild request the change alters, as the meshes slice holds them. The gate rebuilt those parts when each call was staged, so the ghost needs no rebuild of its own. A ghost whose result is gone waits as `building` and is rebuilt after the model's waiting parts. No value in the slice comes from the model.
 - **Sliders.** A parameter written as a plain number with a unit gets a slider. Its range is a view choice, not model data: from zero to twice the value, so it moves back to the middle after each commit.
 
