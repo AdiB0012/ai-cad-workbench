@@ -171,7 +171,7 @@ export function partMeshes(
     return {
       part: part.id,
       state: 'ready',
-      bodies: [{ body: extrude.id, handle, triangles: 12, faces: boxFaceNames(extrude.id), edges: boxEdges() }],
+      bodies: [{ body: 'main', handle, triangles: 12, faces: boxFaceNames(extrude.id), edges: boxEdges() }],
       error: null,
     };
   });
@@ -208,16 +208,32 @@ function refuse(code: string, message: string, reference?: string): EditResult {
   };
 }
 
+/** The axis and side of the box's face `name`, or `undefined` when the box has no such face. */
+export function mockSide(box: MockBox, name: string): [0 | 1 | 2, 1 | -1] | undefined {
+  return name.startsWith(`${box.feature}.`) ? SIDES[name.slice(box.feature.length + 1)] : undefined;
+}
+
+/** The box around an edge of `box`, which runs along the axis neither of its faces looks along. */
+function edgeBox(box: MockBox, faces: [0 | 1 | 2, 1 | -1][]): { min: number[]; max: number[]; size: number[] } {
+  const [min, max] = [[...box.min], [...box.max]];
+  for (const [axis, side] of faces) {
+    if (side === 1) min[axis] = max[axis]!;
+    else max[axis] = min[axis]!;
+  }
+  return { min, max, size: max.map((v, i) => v - min[i]!) };
+}
+
 /**
  * `measure@1` as the mocked core answers it, on the boxes {@link partMeshes}
- * made: the area of a face, the distance and angle between two faces, and
- * a refusal for a radius, since a box has no round face.
+ * made: the area of a face, the box around an edge, the distance and angle
+ * between two faces, and a refusal for a radius, since a box has nothing
+ * round.
  */
 export function mockMeasure(input: unknown, boxes: Map<string, MockBox>): EditResult {
   const args = (typeof input === 'object' && input !== null ? input : {}) as {
     part?: string;
     what?: string;
-    refs?: { face?: string }[];
+    refs?: { face?: string; edge?: [string, string] }[];
   };
   const box = boxes.get(args.part ?? '');
   if (!box || !args.part) {
@@ -225,9 +241,8 @@ export function mockMeasure(input: unknown, boxes: Map<string, MockBox>): EditRe
   }
   const size = [0, 1, 2].map((i) => box.max[i]! - box.min[i]!);
   const faces: [0 | 1 | 2, 1 | -1][] = [];
-  for (const ref of args.refs ?? []) {
-    const name = ref.face ?? '';
-    const side = name.startsWith(`${box.feature}.`) ? SIDES[name.slice(box.feature.length + 1)] : undefined;
+  for (const name of (args.refs ?? []).flatMap((ref) => ref.edge ?? [ref.face ?? ''])) {
+    const side = mockSide(box, name);
     if (!side) {
       return refuse('REF_NOT_FOUND', 'no feature made a face with this name', name);
     }
@@ -244,6 +259,8 @@ export function mockMeasure(input: unknown, boxes: Map<string, MockBox>): EditRe
     case 'angle':
       if (!a || !b) return refuse('INVALID_INPUT', 'an angle takes two references');
       return answer(args.part, { angle_deg: a[0] !== b[0] ? 90 : a[1] === b[1] ? 0 : 180 });
+    case 'bbox':
+      return answer(args.part, { bbox_mm: edgeBox(box, faces) });
     case 'radius':
       return refuse('INVALID_INPUT', 'a radius needs a cylindrical or spherical face, or a circular edge', args.refs?.[0]?.face);
     default:

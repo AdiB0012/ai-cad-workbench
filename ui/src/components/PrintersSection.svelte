@@ -62,7 +62,7 @@
     const nozzles =
       sizes.length === 1
         ? nozzleLine(nozzle.diameter_mm, nozzle.material, t)
-        : t('printers.nozzles', { sizes: new Intl.ListFormat(locale()).format(sizes.map(num)) });
+        : t('printers.nozzles', { sizes: new Intl.ListFormat(locale(), { type: 'unit' }).format(sizes.map(num)) });
     const layers = t(sizes.length === 1 ? 'printers.layers' : 'printers.layersWith', {
       min: num(nozzle.min_layer_mm),
       max: num(nozzle.max_layer_mm),
@@ -252,45 +252,9 @@
   {:else if !core.printers.editable}
     <p class="note">{t('printers.opening')}</p>
   {/if}
-  <ul class="rows card" aria-label={t('printers.title')}>
-    {#each core.printers.printers as p (p.id)}
-      <li>
-        <div class="what">
-          <span class="name">
-            {p.profile?.name ?? p.id}
-            <span class="badge plain">
-              {p.profile?.imported
-                ? t('printers.from', { slicer: SLICERS[p.profile.imported.slicer] })
-                : t(p.origin === 'built_in' ? 'printers.builtIn' : 'printers.imported')}
-            </span>
-            {#if p.id === core.printers.default}<span class="badge">{t('printers.isDefault')}</span>{/if}
-          </span>
-          {#if p.profile}
-            <span class="facts">{facts(p.profile)}</span>
-          {:else}
-            <span class="bad">{t('printers.unreadable', { detail: p.error ?? '' })}</span>
-          {/if}
-        </div>
-        {#if p.profile && p.id !== core.printers.default}
-          <ActionButton id={`printers.default.${p.id}`} variant="text" />
-        {/if}
-        {#if p.origin === 'imported'}
-          <ActionButton id={`printers.remove.${p.id}`} variant="text" />
-        {/if}
-        {#if asking === p.id}
-          <div class="ask" role="group" aria-labelledby="printer-ask">
-            <p id="printer-ask">{t('printers.ask', { name: nameOf(p.id) })}</p>
-            <ActionButton id="printers.confirm" variant="text" tone="primary" />
-            <ActionButton id="printers.cancel" variant="text" tone="secondary" />
-          </div>
-        {/if}
-      </li>
-    {/each}
-  </ul>
   {#if refused}
     <p class="bad" role="alert">{failureMessage(refused.code)} {refused.detail}</p>
   {/if}
-
   {#if importing}
     <section class="card import" aria-labelledby="import-title">
       <div class="head">
@@ -335,6 +299,41 @@
       {/if}
     </section>
   {/if}
+  <ul class="rows card" aria-label={t('printers.title')}>
+    {#each core.printers.printers as p (p.id)}
+      <li>
+        <div class="what">
+          <span class="name">
+            {p.profile?.name ?? p.id}
+            <span class="badge plain">
+              {p.profile?.imported
+                ? t('printers.from', { slicer: SLICERS[p.profile.imported.slicer] })
+                : t(p.origin === 'built_in' ? 'printers.builtIn' : 'printers.imported')}
+            </span>
+            {#if p.id === core.printers.default}<span class="badge">{t('printers.isDefault')}</span>{/if}
+          </span>
+          {#if p.profile}
+            <span class="facts">{facts(p.profile)}</span>
+          {:else}
+            <span class="bad">{t('printers.unreadable', { detail: p.error ?? '' })}</span>
+          {/if}
+        </div>
+        {#if p.profile && p.id !== core.printers.default}
+          <ActionButton id={`printers.default.${p.id}`} variant="text" />
+        {/if}
+        {#if p.origin === 'imported'}
+          <ActionButton id={`printers.remove.${p.id}`} variant="text" />
+        {/if}
+        {#if asking === p.id}
+          <div class="ask" role="group" aria-labelledby="printer-ask">
+            <p id="printer-ask">{t('printers.ask', { name: nameOf(p.id) })}</p>
+            <ActionButton id="printers.confirm" variant="text" tone="primary" />
+            <ActionButton id="printers.cancel" variant="text" tone="secondary" />
+          </div>
+        {/if}
+      </li>
+    {/each}
+  </ul>
 </section>
 
 <style>
