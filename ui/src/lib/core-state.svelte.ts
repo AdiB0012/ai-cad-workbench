@@ -36,6 +36,7 @@ import type {
   Price,
   PrintersView,
   SelectTarget,
+  TargetChoices,
   Selected,
   ProjectInfo,
   RecoveryView,
@@ -129,6 +130,8 @@ export class CoreState {
   pendingChange = $state<PreviewView | null>(null);
   /** Each printer and material's fit table, and the calibration coupon (F-501): the core's fits slice. */
   fits = $state<FitsView>({ printers: [], materials: [], tables: [], coupon: { steps_mm: [], peg_mm: 0 }, error: null, library_error: null });
+  /** What the open project and its parts can be made for (F-800): the core's targets slice. */
+  targets = $state<TargetChoices>({ printers: [], materials: [] });
   /**
    * The pieces of the reply under way that came after the chat slice, as
    * `agent:stream` events (F-309). A piece that skips one stops it: the
@@ -304,6 +307,7 @@ export class CoreState {
     if (set.preview !== undefined) this.pendingChange = set.preview;
     if (set.fits !== undefined) this.fits = set.fits;
     if (set.costs !== undefined) this.costs = set.costs;
+    if (set.targets !== undefined) this.targets = set.targets;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {

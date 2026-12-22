@@ -114,6 +114,29 @@ test('an imported printer becomes the default and is removed only after a questi
   expect(errors).toEqual([]);
 });
 
+test('a new project starts with the picked printer, and an open one can be made for it (F-800)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openImport(page);
+  await preset(page, 'Beta Mini').getByRole('button', { name: 'Import' }).click();
+  await preset(page, 'Workshop Ender').getByRole('button', { name: 'Import' }).click();
+  await row(page, 'Beta Mini').getByRole('button', { name: 'Use for new projects' }).click();
+  await expect(row(page, 'Beta Mini')).toContainText('For new projects');
+  await settings(page).getByRole('button', { name: 'Close settings' }).click();
+
+  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/bracket'));
+  await page.getByRole('button', { name: 'New project…' }).click();
+  await expect(page.getByRole('banner')).toContainText('bracket');
+  const line = page.locator('[data-target-line="viewport"]');
+  await expect(line).toHaveText('Made for Beta Mini 0.25 nozzle · 0.25 mm nozzle · PLA · Standard plate');
+
+  await line.click();
+  const picker = page.getByRole('dialog', { name: /made for/ });
+  await picker.getByLabel('Printer').selectOption({ label: 'Workshop Ender' });
+  await picker.getByRole('button', { name: 'Change', exact: true }).click();
+  await expect(line).toHaveText('Made for Workshop Ender · 0.4 mm brass nozzle · PLA · Standard plate');
+  expect(errors).toEqual([]);
+});
+
 test('without a slicer the import says so and can look again', async ({ page }) => {
   const { errors } = await open(page);
   await page.evaluate(() => window.__acwMockCore?.installSlicers([]));

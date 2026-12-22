@@ -24,10 +24,11 @@ const EMPTY: Slices = {
   fits: mockFits(PRINTERS.view().printers, new Map()),
   costs: { month: null, providers: [], project: { tokens: 0, cost_usd: 0, unpriced_tokens: 0 }, error: null },
   materials: { materials: [], editable: false, error: null },
+  targets: { printers: [], materials: [] },
 };
 
 function project(name: string, revision = 0): Slices['project'] {
-  return { name, folder: `/projects/${name}`, revision, saved: true, save_error: null };
+  return { name, folder: `/projects/${name}`, revision, saved: true, save_error: null, made_for: null };
 }
 
 /** A core whose snapshots and patches the test hands out. */

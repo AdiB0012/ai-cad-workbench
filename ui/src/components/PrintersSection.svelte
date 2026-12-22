@@ -11,7 +11,7 @@
   import type { Failure, PresetRefusal, PresetView, PrinterProfile, PrinterView, Slicer, SlicerView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { failureMessage, locale, t } from '../lib/i18n/index.svelte';
-  import { nozzleLine } from '../lib/target';
+  import { nozzleLabel } from '../lib/target';
   import ActionButton from './ActionButton.svelte';
 
   const core = getContext<CoreState>('core');
@@ -61,7 +61,7 @@
     if (!nozzle) return size;
     const nozzles =
       sizes.length === 1
-        ? nozzleLine(nozzle.diameter_mm, nozzle.material, t)
+        ? nozzleLabel(nozzle.diameter_mm, nozzle.material, t)
         : t('printers.nozzles', { sizes: new Intl.ListFormat(locale(), { type: 'unit' }).format(sizes.map(num)) });
     const layers = t(sizes.length === 1 ? 'printers.layers' : 'printers.layersWith', {
       min: num(nozzle.min_layer_mm),

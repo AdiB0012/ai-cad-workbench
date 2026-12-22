@@ -22,6 +22,7 @@ function madeFor(material: string, own = false): MadeFor {
       calibrated: false,
     },
     error: null,
+    kept: null,
   };
 }
 
@@ -64,11 +65,11 @@ describe('the preview list (F-205)', () => {
       t,
     );
     expect(rows).toEqual([
-      { label: 'preview.target', before: line('PLA'), after: line('PETG'), note: null },
-      { label: 'preview.targetOf(tyre)', before: null, after: line('TPU'), note: null },
-      { label: 'preview.targetOf(lid)', before: null, after: line('PLA'), note: 'preview.targetOwn' },
-      { label: 'preview.targetOf(wing)', before: null, after: line('PLA'), note: 'preview.targetDefault' },
-      { label: 'preview.targetOf(nose)', before: null, after: line('PLA'), note: 'preview.targetValues' },
+      { label: 'target.madeFor', before: line('PLA'), after: line('PETG'), note: null },
+      { label: 'target.madeForOf(tyre)', before: null, after: line('TPU'), note: null },
+      { label: 'target.madeForOf(lid)', before: null, after: line('PLA'), note: 'target.own' },
+      { label: 'target.madeForOf(wing)', before: null, after: line('PLA'), note: 'preview.targetDefault' },
+      { label: 'target.madeForOf(nose)', before: null, after: line('PLA'), note: 'preview.targetValues' },
     ]);
   });
 

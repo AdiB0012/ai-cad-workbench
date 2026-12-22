@@ -13,6 +13,7 @@
   import SessionCost from './components/SessionCost.svelte';
   import SidePanel from './components/SidePanel.svelte';
   import StatusBar from './components/StatusBar.svelte';
+  import TargetPicker from './components/TargetPicker.svelte';
   import ToolForm from './components/ToolForm.svelte';
   import Viewport from './components/Viewport.svelte';
   import { Actions } from './lib/actions';
@@ -134,6 +135,7 @@
     </SidePanel>
   </div>
   <StatusBar {info} />
+  <TargetPicker />
   <ContextMenu />
   {#if view.dialog === 'recovery' && coreState.recovery}
     <RecoveryDialog recovery={coreState.recovery} />

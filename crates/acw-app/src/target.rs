@@ -1,11 +1,14 @@
 //! What a part or the project is made for, as the window shows it (F-800):
 //! the "made for" line's pieces, which the window words in the user's
-//! language (NF-19).
+//! language (NF-19), and the choices its target picker offers.
 //!
-//! Every value is the one `targets.lock` pins (AD-13), not the library's.
+//! Every value of a target is the one `targets.lock` pins (AD-13), not the
+//! library's.
+
+use std::collections::BTreeMap;
 
 use acw_core::ProjectState;
-use acw_print::{NozzleMaterial, Target};
+use acw_print::{Catalog, NozzleMaterial, PrinterProfile, Selection, Target};
 use serde::Serialize;
 
 /// The target a part or the project is made for.
@@ -20,6 +23,9 @@ pub struct MadeFor {
     /// why.
     pub target: Option<TargetView>,
     pub error: Option<String>,
+    /// The ids a target that cannot be used still names. The picker starts
+    /// from them, as `set_target` does.
+    pub kept: Option<Selection>,
 }
 
 /// A target's choices, by id and by the name a person reads.
@@ -40,39 +46,44 @@ pub struct Choice {
     pub name: String,
 }
 
+impl Choice {
+    fn new(id: &str, name: &str) -> Self {
+        Self {
+            id: id.to_string(),
+            name: name.to_string(),
+        }
+    }
+}
+
 impl TargetView {
     fn of(target: &Target) -> Self {
         let plate = target.printer.plate(&target.plate);
         Self {
-            printer: Choice {
-                id: target.printer.id.clone(),
-                name: target.printer.name.clone(),
-            },
+            printer: Choice::new(&target.printer.id, &target.printer.name),
             nozzle_mm: target.nozzle.diameter_mm,
             nozzle_material: target.nozzle.material,
-            plate: Choice {
-                id: target.plate.clone(),
-                name: plate.map_or_else(|| target.plate.clone(), |p| p.name.clone()),
-            },
-            material: Choice {
-                id: target.material.id.clone(),
-                name: target.material.name.clone(),
-            },
+            plate: Choice::new(&target.plate, plate.map_or(&target.plate, |p| &p.name)),
+            material: Choice::new(&target.material.id, &target.material.name),
             calibrated: target.fit_table.is_calibrated(),
         }
     }
 }
 
 fn view(model: &ProjectState, name: &str, own: bool) -> MadeFor {
-    let (target, error) = match acw_tools::target::pinned(model, name) {
-        Ok(target) => (Some(TargetView::of(&target)), None),
-        Err(err) => (None, Some(err.to_string())),
-    };
-    MadeFor {
+    let made = |target, error, kept| MadeFor {
         name: name.to_string(),
         own,
         target,
         error,
+        kept,
+    };
+    match acw_tools::target::pinned(model, name) {
+        Ok(target) => made(Some(TargetView::of(&target)), None, None),
+        Err(err) => made(
+            None,
+            Some(err.to_string()),
+            model.target(name).and_then(Selection::read),
+        ),
     }
 }
 
@@ -85,6 +96,117 @@ pub fn of_project(model: &ProjectState) -> Option<MadeFor> {
 pub fn of_part(model: &ProjectState, part: &str) -> Option<MadeFor> {
     let own = model.own_target(part).is_some();
     Some(view(model, model.target_of(part)?, own))
+}
+
+/// What each part is made for, in the model's order; `None` for a part
+/// without a target. Parts share targets, so each target is read once.
+pub fn of_parts(model: &ProjectState) -> Vec<Option<MadeFor>> {
+    let mut read: BTreeMap<&str, MadeFor> = BTreeMap::new();
+    model
+        .part_ids()
+        .map(|part| {
+            let name = model.target_of(part)?;
+            let shared = read
+                .entry(name)
+                .or_insert_with(|| view(model, name, false))
+                .clone();
+            Some(MadeFor {
+                own: model.own_target(part).is_some(),
+                ..shared
+            })
+        })
+        .collect()
+}
+
+/// What the target picker offers (F-800): the printers with the nozzles
+/// and plates they take, and the materials. `set_target` takes the same.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct TargetChoices {
+    pub printers: Vec<PrinterChoice>,
+    pub materials: Vec<Choice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PrinterChoice {
+    pub id: String,
+    pub name: String,
+    pub nozzles: Vec<NozzleChoice>,
+    pub plates: Vec<PlateChoice>,
+}
+
+/// A nozzle the printer takes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NozzleChoice {
+    pub diameter_mm: f64,
+    pub material: NozzleMaterial,
+    /// Ships with the printer.
+    pub included: bool,
+}
+
+/// A plate the printer takes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PlateChoice {
+    pub id: String,
+    pub name: String,
+    /// Ships with the printer.
+    pub included: bool,
+}
+
+impl PrinterChoice {
+    fn of(printer: &PrinterProfile) -> Self {
+        Self {
+            id: printer.id.clone(),
+            name: printer.name.clone(),
+            nozzles: printer
+                .nozzles
+                .iter()
+                .map(|n| NozzleChoice {
+                    diameter_mm: n.diameter_mm,
+                    material: n.material,
+                    included: n.included,
+                })
+                .collect(),
+            plates: printer
+                .plates
+                .iter()
+                .map(|p| PlateChoice {
+                    id: p.id.clone(),
+                    name: p.name.clone(),
+                    included: p.included,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl TargetChoices {
+    /// What `catalog` holds, and the printers and materials that only the
+    /// project's own targets have: `set_target` takes those too.
+    pub fn of(catalog: &Catalog, model: &ProjectState) -> Self {
+        let mut choices = Self {
+            printers: catalog.printers().iter().map(PrinterChoice::of).collect(),
+            materials: catalog
+                .materials()
+                .iter()
+                .map(|m| Choice::new(&m.id, &m.name))
+                .collect(),
+        };
+        let pinned = model
+            .targets()
+            .filter_map(|(name, value)| Target::read(name, value).ok());
+        for target in pinned {
+            if !choices.printers.iter().any(|p| p.id == target.printer.id) {
+                choices.printers.push(PrinterChoice::of(&target.printer));
+            }
+            if !choices.materials.iter().any(|m| m.id == target.material.id) {
+                let material = &target.material;
+                choices
+                    .materials
+                    .push(Choice::new(&material.id, &material.name));
+            }
+        }
+        choices
+    }
 }
 
 /// A target that a waiting change alters (F-205).
@@ -131,4 +253,67 @@ pub fn changes(committed: &ProjectState, staged: &ProjectState) -> Vec<TargetCha
         }
     }
     changes
+}
+
+#[cfg(test)]
+mod tests {
+    use acw_core::ChangeSet;
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn pinned(catalog: &Catalog) -> Value {
+        let selection = catalog.default_selection("bambu-lab-p1s").unwrap();
+        serde_json::to_value(catalog.resolve(&selection).unwrap()).unwrap()
+    }
+
+    /// F-800: a target that breaks a rule shows why on every part made for
+    /// it, and the picker still has the library's choices.
+    #[test]
+    fn a_damaged_target_says_why_on_each_part_and_adds_no_choice() {
+        let catalog = Catalog::builtin().unwrap();
+        let mut broken = pinned(&catalog);
+        broken["plate"] = json!("glass");
+        let mut model = ProjectState::default();
+        model
+            .apply(
+                &ChangeSet::default()
+                    .set_target("good", pinned(&catalog))
+                    .set_target("mine", broken)
+                    .set_default_target(Some("good"))
+                    .set_part("lid", json!({ "part": "lid", "features": [] }))
+                    .set_part(
+                        "base",
+                        json!({ "part": "base", "target": "mine", "features": [] }),
+                    ),
+            )
+            .unwrap();
+        let shown: BTreeMap<_, _> = model.part_ids().zip(of_parts(&model)).collect();
+        let base = shown["base"].as_ref().unwrap();
+        assert!(base.own && base.target.is_none());
+        assert!(base.error.as_ref().unwrap().contains("glass"), "{base:?}");
+        let kept = base.kept.as_ref().unwrap();
+        assert_eq!(
+            (kept.printer.as_str(), kept.material.as_str()),
+            ("bambu-lab-p1s", "pla")
+        );
+        assert_eq!(shown["lid"], of_project(&model));
+        assert_eq!(shown["lid"].as_ref().unwrap().kept, None);
+        assert_eq!(shown["base"], of_part(&model, "base"));
+        assert_eq!(
+            TargetChoices::of(&catalog, &model),
+            TargetChoices::of(&catalog, &ProjectState::default())
+        );
+    }
+
+    /// Without a target anywhere, a part shows none (`NO_TARGET`).
+    #[test]
+    fn a_project_without_a_target_shows_none() {
+        let mut model = ProjectState::default();
+        model
+            .apply(&ChangeSet::default().set_part("lid", json!({ "part": "lid", "features": [] })))
+            .unwrap();
+        assert_eq!(of_project(&model), None);
+        assert_eq!(of_parts(&model), [None]);
+    }
 }
