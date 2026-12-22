@@ -252,8 +252,8 @@ fn a_heat_insert_takes_its_numbers_from_the_pinned_fit_table() {
         hole("inserts", json!({ "kind": "heat_insert", "size": "M3" })),
     );
     // M3 insert (M3x5.7): maker's hole 4.0 mm plus twice P1S PLA's hole
-    // shrink (0.186 mm), as deep as the maker's hole, 6.7 mm.
-    assert_eq!(made.measure["hole_d_mm"], json!(4.372));
+    // shrink at 4 mm (0.202 mm), as deep as the maker's hole, 6.7 mm.
+    assert_eq!(made.measure["hole_d_mm"], json!(4.404));
     assert_eq!(made.measure["hole_depth_mm"], json!(6.7));
     assert_eq!(
         made.measure["fit_source"],
@@ -298,7 +298,7 @@ fn a_calibrated_table_changes_the_numbers_and_drops_the_flag() {
         "add_hole",
         hole("inserts", json!({ "kind": "heat_insert", "size": "M3" })),
     );
-    assert_eq!(made.measure["hole_d_mm"], json!(4.2));
+    assert_eq!(made.measure["hole_d_mm"], json!(4.217));
     assert_eq!(
         made.measure["fit_source"],
         json!("calibrated:bambu-lab-p1s/pla")
@@ -342,11 +342,11 @@ fn a_captive_nut_reports_its_pocket_and_a_clearance_hole_goes_through() {
         "add_hole",
         hole("nuts", json!({ "kind": "captive_nut", "size": "M3" })),
     );
-    // Clearance hole 3 + 2 x 0.4; pocket across flats 5.5 + 2 x 0.186,
-    // as deep as an ISO 4032 M3 nut, 2.4 mm.
+    // Clearance hole 3 + 2 x 0.4; pocket across flats 5.5 + 2 x 0.19,
+    // the hole shrink at 5.5 mm, as deep as an ISO 4032 M3 nut, 2.4 mm.
     assert_eq!(nut.measure["hole_d_mm"], json!(3.8));
     assert!(nut.measure.get("hole_depth_mm").is_none());
-    assert_eq!(nut.measure["nut_flats_mm"], json!(5.872));
+    assert_eq!(nut.measure["nut_flats_mm"], json!(5.88));
     assert_eq!(nut.measure["nut_depth_mm"], json!(2.4));
     assert_eq!(nut.warnings[0].code, "FIT_UNCALIBRATED");
 
@@ -374,11 +374,12 @@ fn a_bearing_seat_at_a_sketch_s_points_reports_its_opening() {
                 "on": { "face": "plate.end" }, "at": { "sketch": "marks" },
                 "kind": "bearing_seat", "size": "608ZZ" }),
     );
-    // 608: outer 22 + 2 x 0.10 press, as deep as it is wide (7 mm), the
-    // opening at the shoulder's middle, 19.6, plus 2 x 0.186.
-    assert_eq!(seat.measure["hole_d_mm"], json!(22.2));
+    // 608: outer 22 + 2 x (0.088 hole shrink at 22 mm - 0.05 press), as
+    // deep as it is wide (7 mm), the opening at the shoulder's middle,
+    // 19.6, plus 2 x 0.088.
+    assert_eq!(seat.measure["hole_d_mm"], json!(22.076));
     assert_eq!(seat.measure["hole_depth_mm"], json!(7.0));
-    assert_eq!(seat.measure["opening_d_mm"], json!(19.972));
+    assert_eq!(seat.measure["opening_d_mm"], json!(19.776));
     assert_eq!(seat.measure["holes"], json!(["left", "right"]));
     assert_eq!(
         seat.measure["faces_made"],
@@ -464,8 +465,9 @@ fn an_agent_turn_adds_a_tapped_hole_and_set_feature_reads_it_back() {
     let input = hole("taps", json!({ "kind": "tapped", "size": "M3" }));
     let made = path.call(&agent, request("add_hole", &input, None), &mut log);
     assert!(made.ok, "{made:?}");
-    // Tap drill M3 - 0.5 mm pitch, plus 2 x 0.186; two diameters deep.
-    assert_eq!(made.measure["hole_d_mm"], json!(2.872));
+    // Tap drill M3 - 0.5 mm pitch, plus 2 x 0.214, the hole shrink at
+    // 2.5 mm; two diameters deep.
+    assert_eq!(made.measure["hole_d_mm"], json!(2.928));
     assert_eq!(made.measure["hole_depth_mm"], json!(6.0));
 
     let feature = path.transactions().view().part("plate").unwrap()["features"]

@@ -366,10 +366,15 @@ fn missing_dimensions_bring_questions_and_the_defaults_a_plan() {
         assert!(!tools(plan_request).contains(&"ask_questions"));
         assert!(tools(plan_request).contains(&"submit_plan"));
     }
-    // The answers follow the questions' result, defaults marked.
+    // The answers follow the questions' result, defaults marked. They
+    // start a turn, so the core's summary of the model comes first (F-307).
     let parts = &requests[2].messages.last().unwrap().parts;
     assert!(matches!(&parts[0], acw_gateway::Part::ToolResult(r) if !r.is_error));
-    let acw_gateway::Part::Text(text) = &parts[1] else {
+    assert!(
+        matches!(&parts[1], acw_gateway::Part::Text(t) if t.starts_with("The model as it stood")),
+        "{parts:?}"
+    );
+    let acw_gateway::Part::Text(text) = &parts[2] else {
         panic!("the answers go as text: {parts:?}");
     };
     assert!(text.contains("540 can (your default)"), "{text}");

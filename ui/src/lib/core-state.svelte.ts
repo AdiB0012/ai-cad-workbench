@@ -12,7 +12,7 @@ import type {
   Core,
   CouponReport,
   EditResult,
-  ExportFormat,
+  ExportKind,
   Failure,
   FeatureView,
   FitTableView,
@@ -151,6 +151,12 @@ export class CoreState {
   streamed = $state<{ turn: number; seq: number; text: string; gap: boolean; thinking: boolean } | null>(null);
   /** Commands sent and not answered yet. */
   pending = $state(0);
+  /**
+   * Set from the user's Stop until the core has answered it, so the window
+   * says at once that the turn stops, also while the core ends a tool call
+   * first (F-309, NF-05).
+   */
+  stopping = $state(false);
   /** The last command that failed, until the next one works or the user dismisses it. */
   failure = $state<Failure | null>(null);
   /**
@@ -545,9 +551,31 @@ export class CoreState {
     return this.run('fix_dismiss');
   }
 
-  /** Stops the turn under way, also a tool call it runs or a click it waits for; what it said stays (F-309, F-209). */
-  stopReply(): Promise<boolean> {
-    return this.run('chat_stop');
+  /**
+   * Stops the turn under way, also a tool call it runs or a click it waits
+   * for; what it said stays (F-309, F-209). It skips the queue: a command
+   * sent before it, such as a selection, waits in the core while the turn's
+   * tool call runs, and the stop must reach the turn now to end that call.
+   * It needs no revision. A second Stop while one is under way sends
+   * nothing. Resolves to whether it worked.
+   */
+  async stopReply(): Promise<boolean> {
+    if (this.stopping) return false;
+    this.stopping = true;
+    this.pending += 1;
+    try {
+      const applied = await this.core.invoke('chat_stop');
+      // As after any command that worked: the last failure goes.
+      this.failure = null;
+      await this.caughtUp(applied.revision);
+      return true;
+    } catch (err) {
+      this.failed(err);
+      return false;
+    } finally {
+      this.pending -= 1;
+      this.stopping = false;
+    }
   }
 
   /** The user's click on the tool call that waits: `allow` runs it; otherwise it does not run (F-209, NF-12). */
@@ -751,15 +779,20 @@ export class CoreState {
 
   /**
    * Writes `part` of the committed model to the project's `exports/`
-   * (F-702). `exported` holds the tool's result, which names the file or
-   * carries a refusal; a command that failed shows as `failure`.
+   * (F-702), or, for `slicer`, as a 3MF on its target's plate (F-509).
+   * `exported` holds the tool's result, which names the file or carries a
+   * refusal; a command that failed shows as `failure`.
    */
-  async exportPart(part: string, format: ExportFormat, label: string): Promise<void> {
+  async exportPart(part: string, kind: ExportKind, label: string): Promise<void> {
+    const call =
+      kind === 'slicer'
+        ? { tool: 'export_slicer_3mf', input: { part } }
+        : { tool: 'export', input: { part, format: kind } };
     await this.send(async () => {
       this.exporting = part;
       this.exported = null;
       try {
-        const result = await this.core.invoke('export_call', { tool: 'export', input: { part, format }, label });
+        const result = await this.core.invoke('export_call', { ...call, label });
         this.failure = null;
         this.exported = { part, result };
       } catch (err) {

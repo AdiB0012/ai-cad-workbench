@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use acw_store::{files, layout};
 use acw_tools::tools::export::{Exported, Format};
+use acw_tools::tools::export_slicer_3mf;
 use acw_tools::{ErrorCode, Geometry, ToolError};
 use acw_workers::{Supervisor, WorkerError, WorkerSpec, rpc};
 use serde::Serialize;
@@ -266,27 +267,38 @@ pub fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>, halt: Halt) -> Result
     if let Some(folder) = &app_cache {
         spec = with_app_cache(spec, folder);
     }
+    let (supervisor, make) = session(spec, halt);
+    let exporter = Exporter::new(supervisor, app_cache.as_deref());
+    Ok(Started { make, exporter })
+}
+
+/// The supervisor of the worker `spec` runs, and what makes each project's
+/// geometry with it. `halt` is connected to the supervisor, and each
+/// project's geometry watches it too, so a stopped AI turn ends the
+/// worker's running call (F-209, F-309). [`start`] uses it for the app's
+/// session; a test can give its own worker the same wiring.
+pub fn session(spec: WorkerSpec, halt: Halt) -> (Arc<Supervisor>, MakeGeometry) {
     let runtime = tauri::async_runtime::handle().inner().clone();
     let supervisor = {
         // The supervisor's heartbeat runs on the app's runtime.
         let _entered = runtime.enter();
         Arc::new(Supervisor::new([spec]))
     };
-    let exporter = Exporter::new(Arc::clone(&supervisor), app_cache.as_deref());
     let cancel = Arc::clone(&supervisor);
     halt.connect(move || {
         // The only error is an unknown worker, and this one is known.
         let _ = cancel.cancel(WORKER);
     });
+    let worker = Arc::clone(&supervisor);
     let make: MakeGeometry = Arc::new(move |root: &Path| {
         Box::new(
-            WorkerGeometry::new(Arc::clone(&supervisor), runtime.clone())
+            WorkerGeometry::new(Arc::clone(&worker), runtime.clone())
                 .with_halt(halt.clone())
                 .with_meshes(&layout::mesh_dir(root))
                 .with_exports(root),
         )
     });
-    Ok(Started { make, exporter })
+    (supervisor, make)
 }
 
 /// The worker's method that writes a part's bodies as one file (F-702).
@@ -581,6 +593,33 @@ impl Geometry for WorkerGeometry {
         format: Format,
         version: &str,
     ) -> Result<Exported, ToolError> {
+        self.write_export(request, format.extension(), version, None)
+    }
+
+    /// As [`WorkerGeometry::export`], with the core's placement and
+    /// metadata in the request (F-509), under a name of its own.
+    fn export_for_slicer(
+        &mut self,
+        request: &Value,
+        layout: &Value,
+        version: &str,
+    ) -> Result<Exported, ToolError> {
+        self.write_export(request, "3mf", version, Some(layout))
+    }
+}
+
+impl WorkerGeometry {
+    /// Has the worker write the part of `request` as `extension` to the
+    /// project's `.cache/export/`, and copies the file to `exports/` as
+    /// `<part>-<version>.<extension>`. With `print`, the worker's field of
+    /// that name, the file is the one for a slicer, `<part>-<version>-print.3mf`.
+    fn write_export(
+        &mut self,
+        request: &Value,
+        extension: &str,
+        version: &str,
+        print: Option<&Value>,
+    ) -> Result<Exported, ToolError> {
         let root = self.project.as_deref().ok_or_else(|| {
             ToolError::new(
                 ErrorCode::InvalidInput,
@@ -588,9 +627,11 @@ impl Geometry for WorkerGeometry {
             )
         })?;
         let exports = exports_dir(root)?;
-        let extension = format.extension();
         let cache = layout::export_cache_dir(root);
-        let params = export_params(request, extension, &cache)?;
+        let mut params = export_params(request, extension, &cache)?;
+        if let (Some(print), Some(fields)) = (print, params.as_object_mut()) {
+            fields.insert("print".into(), print.clone());
+        }
         let result = self
             .call_method(EXPORT, params, true)
             .map_err(|err| tool_error(&err))?;
@@ -599,21 +640,22 @@ impl Geometry for WorkerGeometry {
             .get("part")
             .and_then(Value::as_str)
             .unwrap_or("part");
-        let (name, bytes) =
-            place_export(&cached, &exports, &format!("{part}-{version}"), extension).map_err(
-                |err| {
-                    // The kind, not the text, which may hold the path and in it
-                    // the user's name (NF-13).
-                    ToolError::new(
-                        ErrorCode::KernelFailed,
-                        format!(
-                            "the file could not be written to {}/: {}",
-                            layout::EXPORTS,
-                            err.kind()
-                        ),
-                    )
-                },
-            )?;
+        let stem = match print {
+            None => format!("{part}-{version}"),
+            Some(_) => format!("{part}-{version}-{}", export_slicer_3mf::SUFFIX),
+        };
+        let (name, bytes) = place_export(&cached, &exports, &stem, extension).map_err(|err| {
+            // The kind, not the text, which may hold the path and in it
+            // the user's name (NF-13).
+            ToolError::new(
+                ErrorCode::KernelFailed,
+                format!(
+                    "the file could not be written to {}/: {}",
+                    layout::EXPORTS,
+                    err.kind()
+                ),
+            )
+        })?;
         Ok(Exported {
             file: format!("{}/{name}", layout::EXPORTS),
             version: version.to_owned(),

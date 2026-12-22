@@ -337,7 +337,28 @@ impl CommandPath {
         envelope
     }
 
+    /// A read of the core's own, such as the model summary the context
+    /// builder puts at the start of each AI turn (F-307). It is checked
+    /// and dispatched like the reads the user's window calls, but on the
+    /// model a turn sees: the workspace while one is open. It is no one's
+    /// call, so the action log does not keep it.
+    pub fn core_read(&mut self, tool: &str, input: &Value) -> Envelope {
+        let request = Request {
+            tool,
+            input,
+            confirmation: None,
+            at: "",
+        };
+        self.read_on(request, true)
+    }
+
     fn read_inner(&mut self, request: Request<'_>) -> Envelope {
+        self.read_on(request, false)
+    }
+
+    /// Runs a read on the committed model, or with `workspace` on the
+    /// model a turn sees.
+    fn read_on(&mut self, request: Request<'_>, workspace: bool) -> Envelope {
         let ctx = Context::user();
         let checked = match self.registry.check(&ctx, request.tool, request.input) {
             Ok(checked) => checked,
@@ -353,13 +374,13 @@ impl CommandPath {
             core: self.executor.as_ref(),
             gate: RefCell::new(&mut self.gate),
         };
-        self.registry.dispatch(
-            &checked,
-            &ctx,
-            request.confirmation,
-            &routed,
-            self.transactions.state(),
-        )
+        let model = if workspace {
+            self.transactions.view()
+        } else {
+            self.transactions.state()
+        };
+        self.registry
+            .dispatch(&checked, &ctx, request.confirmation, &routed, model)
     }
 
     /// The tool as the log names it: `name@version` when it exists.
@@ -1155,7 +1176,7 @@ pub(crate) fn runs(call: &Call) -> bool {
 }
 
 /// The executor of every call on the command path: the tools that read the
-/// kernel's shapes, `measure`, `find_faces`, `export` and
+/// kernel's shapes, `measure`, `find_faces`, the exports and
 /// `check_printability`, run on the gate's
 /// worker (Appendix A: executor `worker`), for the user's window and for a
 /// turn alike; every other tool goes to the core's executor.
@@ -1170,6 +1191,7 @@ impl Executor for Routed<'_> {
             Call::Measure(input) => self.gate.borrow_mut().measure_part(model, input),
             Call::FindFaces(input) => self.gate.borrow_mut().find_faces(model, input),
             Call::Export(input) => self.gate.borrow_mut().export_part(model, input),
+            Call::ExportSlicer3mf(input) => self.gate.borrow_mut().export_slicer_part(model, input),
             Call::CheckPrintability(input) => {
                 self.gate.borrow_mut().check_printability(model, input)
             }

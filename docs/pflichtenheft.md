@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.12, draft |
+| Document | Pflichtenheft, version 0.13, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,15 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.13
+
+Version 0.13 records two owner decisions: a bearing seat follows published practice for a metal bearing in a printed part (ACW-56), and the owner's printer is a P1S.
+
+| Area | Change |
+| --- | --- |
+| Manufacturing intelligence | Section 4.5: a bearing seat is the outer diameter plus the measured hole shrink, less a press interference from published practice. The press value is measured between printed parts, and a printed peg comes out larger than designed while a metal bearing does not. |
+| Assumptions, open decisions | The printer is a P1S. Whether an AMS is attached is still open. |
 
 ### Changes in version 0.12
 
@@ -377,7 +386,7 @@ This area closes the gap that current text-to-CAD tools leave: they output nomin
 | --- | --- | --- |
 | `add_hole(kind="heat_insert", size="M3")` | Hole diameter and depth | Insert spec plus the printer's measured hole shrink |
 | `add_hole(kind="clearance", size="M3")` | Through-hole diameter | 3 mm plus the calibrated loose fit |
-| `add_bearing_seat(bearing="608")` | Seat diameter for a press fit | 22 mm outer diameter plus the calibrated press fit |
+| `add_bearing_seat(bearing="608")` | Seat diameter for a press fit | 22 mm outer diameter plus the measured hole shrink, less the press that published practice gives for a metal bearing in a printed seat |
 | `add_pin_joint(fit="sliding")` | Pin and hole diameters | The calibrated sliding fit |
 
 Until the printer is calibrated, these numbers come from the default fit table (F-501).
@@ -811,7 +820,7 @@ The biggest risk is not the AI but stable references: if an upstream edit rename
 - One developer, 10–15 hours a week. Claude writes most of the code; the owner reviews, tests and prints.
 - Hobby use, FDM printing first.
 - The owner works on Windows or Linux.
-- The printer is the owner's Bambu Lab P1, with a 256 × 256 × 256 mm build volume. Whether it is a P1P or a P1S, and whether an AMS is attached, is still to confirm.
+- The printer is the owner's Bambu Lab P1S, with a 256 × 256 × 256 mm build volume. Whether an AMS is attached is still to confirm.
 - Cloud models are used during development. Local models are supported from R1 but are not the main path.
 - The owner owns or buys the components of the reference project and measures them for the starter library (F-414).
 - Hours are logged per phase, so every gate can estimate the rest again (section 9).
@@ -843,7 +852,7 @@ All except the product name should be settled during the R0 spike.
 
 | Decision | Recommendation | Reason |
 | --- | --- | --- |
-| Printer for development and tests | Bambu Lab P1, decided. Still to confirm: P1P or P1S, and whether an AMS is attached | Its 256 mm plate sets the size and split tests (AC-08, AC-14) |
+| Printer for development and tests | Bambu Lab P1S, decided. Still to confirm: whether an AMS is attached | Its 256 mm plate sets the size and split tests (AC-08, AC-14) |
 | Daily printer connection path | Bambu Connect; Developer Mode only if the owner accepts losing Bambu cloud and the Handy app | Keeps cloud features unless the owner opts out |
 | UI technology | Tauri with a web viewport (Three.js), decided | Mature 3D viewer, fast UI work, Rust backend; native egui and wgpu is the fallback |
 | Source of truth for parts | Typed feature graph in JSON (section 5) | Tools can validate and edit it safely |

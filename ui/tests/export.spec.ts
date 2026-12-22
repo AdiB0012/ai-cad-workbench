@@ -8,11 +8,11 @@ const panel = (page: Page) => page.getByRole('complementary', { name: 'Project',
 const menu = (page: Page) => page.getByRole('menu', { name: 'Export motor_mount' });
 const trigger = (page: Page) => panel(page).getByRole('button', { name: 'Export motor_mount' });
 
-async function openGearbox(page: Page) {
+async function openGearbox(page: Page, folder = '/projects/gearbox') {
   const opened = await open(page);
-  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/gearbox'));
+  await page.evaluate((path) => window.__acwMockCore?.pickFolder(path), folder);
   await panel(page).getByRole('button', { name: 'Open project…' }).click();
-  await expect(page.getByRole('banner')).toContainText('gearbox');
+  await expect(page.getByRole('banner')).toContainText(folder.split('/').pop() ?? '');
   return opened;
 }
 
@@ -29,7 +29,7 @@ test('the menu exports the part and the row names the file', async ({ page }) =>
   await expect(steps).not.toHaveCount(0);
   const before = await steps.allTextContents();
   await trigger(page).click();
-  await expect(menu(page).getByRole('menuitem')).toHaveText([/^3MF/, /^STEP/, /^STL/]);
+  await expect(menu(page).getByRole('menuitem')).toHaveText([/^For the slicer/, /^3MF/, /^STEP/, /^STL/]);
   // The whole menu is in the window, over the panel's edge if need be.
   const box = await menu(page).boundingBox();
   const size = page.viewportSize();
@@ -56,7 +56,10 @@ test('the keyboard works the menu, and Escape gives the focus back', async ({ pa
   await openGearbox(page);
   await trigger(page).focus();
   await page.keyboard.press('Enter');
-  await expect(menu(page).getByRole('menuitem', { name: '3MF' })).toBeFocused();
+  await expect(menu(page).getByRole('menuitem', { name: /^For the slicer/ })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(menu(page).getByRole('menuitem', { name: /^3MF/ })).toBeFocused();
+  await page.keyboard.press('Home');
   await page.keyboard.press('ArrowUp');
   await expect(menu(page).getByRole('menuitem', { name: 'STL' })).toBeFocused();
   await page.keyboard.press('Escape');
@@ -75,7 +78,73 @@ test('the palette exports without the menu', async ({ page }) => {
   await page.keyboard.press('Control+k');
   await page.keyboard.type('motor_mount as 3MF');
   await page.keyboard.press('Enter');
-  await expect(panel(page).getByText(/^Saved exports\/motor_mount-.*\.3mf/)).toBeVisible();
+  await expect(panel(page).getByText(/^Saved exports\/motor_mount-[0-9a-f]{8}\.3mf/)).toBeVisible();
+});
+
+test('the file for the slicer says what to pick in the slicer', async ({ page }) => {
+  const { errors, outside } = await openGearbox(page);
+  await trigger(page).click();
+  await menu(page).getByRole('menuitem', { name: /^For the slicer/ }).click();
+  await expect(panel(page).getByText(/^Saved exports\/motor_mount-[0-9a-f]{8}-print\.3mf \(48 kB\)$/)).toBeVisible();
+  // F-509: the file is no slicer project, so the row names what it is made
+  // for and the settings it suggests.
+  await expect(
+    panel(page).getByText(
+      'In the slicer, pick the printer, filament and plate it is made for: Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate.',
+    ),
+  ).toBeVisible();
+  await expect(
+    panel(page).getByText(
+      'Suggested settings: 0.2 mm layers, 0.42 mm lines, 2 walls, 5 top and 3 bottom layers, 15 % infill.',
+    ),
+  ).toBeVisible();
+  await expect(panel(page).getByText(/does not fit the plate/)).toBeHidden();
+  expect(await exports(page)).toEqual([
+    { tool: 'export_slicer_3mf', input: { part: 'motor_mount' }, label: 'Export motor_mount for the slicer' },
+  ]);
+  // The palette finds it by what it is for.
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('motor_mount for the slicer');
+  await expect(
+    page.getByRole('dialog', { name: 'Command palette' }).locator('[data-action-id="export.slicer.motor_mount"]'),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+  // A plain export says nothing of the slicer.
+  await trigger(page).click();
+  await menu(page).getByRole('menuitem', { name: /^STL/ }).click();
+  await expect(panel(page).getByText(/^Saved exports\/motor_mount-.*\.stl/)).toBeVisible();
+  await expect(panel(page).getByText(/^In the slicer/)).toBeHidden();
+  await expect(panel(page).getByText(/^Suggested settings/)).toBeHidden();
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+});
+
+test('a part that does not fit the plate still gets its file, and the row says so', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  const reason = 'on the Bambu Lab P1S, its box of 300 x 20 x 10 mm reaches past the usable 256 x 256 x 250 mm by 44 mm along X';
+  await page.evaluate((why) => window.__acwMockCore?.misfit(why), reason);
+  await trigger(page).click();
+  await menu(page).getByRole('menuitem', { name: /^For the slicer/ }).click();
+  await expect(panel(page).getByText(/^Saved exports\/motor_mount-.*-print\.3mf/)).toBeVisible();
+  const said = panel(page).getByText('It does not fit the plate as modeled. Turn, scale or split it in the slicer.');
+  await expect(said).toBeVisible();
+  // The core's reason, in English, is its tooltip.
+  await expect(said).toHaveAttribute('title', reason);
+  // A plain export says nothing of the plate.
+  await trigger(page).click();
+  await menu(page).getByRole('menuitem', { name: /^STEP/ }).click();
+  await expect(panel(page).getByText(/^Saved exports\/motor_mount-.*\.step/)).toBeVisible();
+  await expect(said).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test('a part made for no printer gets no file for the slicer, and the row says why', async ({ page }) => {
+  const { errors } = await openGearbox(page, '/projects/no-target');
+  await trigger(page).click();
+  await menu(page).getByRole('menuitem', { name: /^For the slicer/ }).click();
+  await expect(panel(page).getByText(/motor_mount is made for no printer, so the file has no plate to go on/)).toBeVisible();
+  await expect(panel(page).getByText(/^Saved /)).toBeHidden();
+  expect(errors).toEqual([]);
 });
 
 test('the palette opens the menu with the focus in it', async ({ page }) => {
@@ -84,7 +153,7 @@ test('the palette opens the menu with the focus in it', async ({ page }) => {
   await page.keyboard.type('Export motor_mount');
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await palette.locator('[data-action-id="export.menu.motor_mount"]').click();
-  await expect(menu(page).getByRole('menuitem', { name: '3MF' })).toBeFocused();
+  await expect(menu(page).getByRole('menuitem', { name: /^For the slicer/ })).toBeFocused();
 });
 
 test('the menu closes when its panel scrolls, not when another list does', async ({ page }) => {
@@ -92,7 +161,7 @@ test('the menu closes when its panel scrolls, not when another list does', async
   await trigger(page).click();
   // The chat scrolls by itself while a reply comes in.
   await page.getByRole('list', { name: 'Conversation' }).dispatchEvent('scroll');
-  await expect(menu(page).getByRole('menuitem', { name: '3MF' })).toBeFocused();
+  await expect(menu(page).getByRole('menuitem', { name: /^For the slicer/ })).toBeFocused();
   await panel(page).locator('.content').dispatchEvent('scroll');
   await expect(menu(page)).toBeHidden();
   await expect(trigger(page)).toBeFocused();

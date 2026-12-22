@@ -34,7 +34,7 @@ use crate::target::{MadeFor, TargetChoices};
 use crate::turn::{Halt, TurnControl};
 use acw_agent::{
     AgentError, Cause, Confirm, Conversation, Depth, Finished, Host, Limits, Outcome, PlanInput,
-    Verdict, Waiting,
+    Summary, Verdict, Waiting,
 };
 use acw_core::{Author, ProjectState};
 use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
@@ -46,7 +46,7 @@ use acw_tools::{
     NoWorker, Registry, Request, SharedCatalog, Shown, Sinks, ToolError, Warning,
 };
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 /// What the window shows. Each field is a slice with its own UI store.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -1987,10 +1987,32 @@ impl Workbench {
         // F-302: the turn goes by what the model in use can do.
         let abilities = self.abilities();
         self.chat.set_abilities(abilities);
+        // F-307: token estimates learn from the replies of one model.
+        let kind = self
+            .settings
+            .models
+            .provider
+            .map_or("unknown", ProviderKind::name);
+        self.chat.set_model(&format!("{kind}/{}", provider.model()));
         let Phase::Open(open) = &mut self.phase else {
             return Err(Failure::new("no_project", "no project is open"));
         };
         let Open { path, log, .. } = &mut **open;
+        // F-307: the turn starts with the core's summary of the model it
+        // will see, in two levels of detail, with the print checks' open
+        // findings as the issues panel shows them. The context builder
+        // takes the detail that fits the model's window.
+        let checks = &self.checks;
+        let mut summary = |detail: &str| {
+            let read = path.core_read("get_model_summary", &json!({ "detail": detail }));
+            read.ok
+                .then(|| with_findings(inside_only(read.measure), checks, detail == "features"))
+        };
+        self.chat
+            .set_summary(match (summary("features"), summary("outline")) {
+                (Some(features), Some(outline)) => Some(Summary { features, outline }),
+                _ => None,
+            });
         let mut ctx = self.chat.context();
         ctx.read_outside_text |= images;
         let revision = path.transactions().revision();
@@ -2656,6 +2678,64 @@ impl Host for TurnHost<'_> {
     }
 }
 
+/// The model summary as the turn's first message carries it (F-307),
+/// without what may quote outside text: what the parts are made for, since
+/// an imported printer's name comes from the user's slicer file, and the
+/// messages of the warnings about targets. Outside text reaches the model
+/// only inside tool results (NF-12): `get_model_summary` gives both.
+fn inside_only(mut summary: Map<String, Value>) -> Value {
+    summary.remove("made_for");
+    if let Some(Value::Array(parts)) = summary.get_mut("parts") {
+        for part in parts.iter_mut().filter_map(Value::as_object_mut) {
+            part.remove("made_for");
+        }
+    }
+    if let Some(Value::Array(warnings)) = summary.get_mut("warnings") {
+        for warning in warnings.iter_mut().filter_map(Value::as_object_mut) {
+            if warning.get("code").and_then(Value::as_str) == Some("TARGET_UNREADABLE") {
+                warning.retain(|key, _| key == "code" || key == "target");
+            }
+        }
+    }
+    Value::Object(summary)
+}
+
+/// The summary with the print checks' open findings among its warnings
+/// (F-307, F-504): each result that warns or fails, with its part. With
+/// `detail`, a finding keeps its values and the faces it names; without,
+/// only what it is about. Checks that have not run yet are left out, as
+/// in the issues panel. The values are numbers and names from the model,
+/// so nothing in them is outside text (NF-12).
+fn with_findings(
+    mut summary: Value,
+    checks: &[crate::checks::PartChecksView],
+    detail: bool,
+) -> Value {
+    let Some(Value::Array(warnings)) = summary.get_mut("warnings") else {
+        return summary;
+    };
+    for part in checks {
+        for result in &part.results {
+            if result.status == acw_checks::Status::Pass {
+                continue;
+            }
+            let Ok(Value::Object(found)) = serde_json::to_value(result) else {
+                continue;
+            };
+            let mut warning = Map::new();
+            warning.insert("code".into(), json!("PRINT_CHECK"));
+            warning.insert("part".into(), json!(part.part));
+            for (key, value) in found {
+                if detail || key == "check" || key == "status" {
+                    warning.insert(key, value);
+                }
+            }
+            warnings.push(Value::Object(warning));
+        }
+    }
+    summary
+}
+
 fn no_fix() -> Failure {
     Failure::new("no_fix", "there is no such fix")
 }
@@ -2992,6 +3072,68 @@ mod tests {
         assert_eq!(geometry.checks(), 2);
     }
 
+    /// The turn's summary carries the print checks' open findings, as the
+    /// issues panel shows them (F-307, F-504).
+    #[test]
+    fn the_turns_summary_carries_the_open_findings_of_the_checks() {
+        use acw_gateway::Part;
+        use acw_gateway::testing::Scripted;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = meshed(&dir, Meshes::default());
+        assert!(wb.build_view());
+        assert!(wb.build_checks());
+        wb.publish();
+        wb.set_provider(Some(
+            Arc::new(Scripted::new("scripted", [])) as Arc<dyn Provider>
+        ));
+        let turn = wb.chat_send("What does not print?", AT).unwrap();
+        let Part::Text(summary) = &turn.request.messages[0].parts[0] else {
+            panic!("{:?}", turn.request.messages[0]);
+        };
+        let json = &summary[summary.find('{').unwrap()..];
+        let summary: Value = serde_json::from_str(json).unwrap();
+        let found = summary["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["code"] == "PRINT_CHECK")
+            .unwrap_or_else(|| panic!("{summary}"));
+        assert_eq!(found["part"], "plate");
+        assert_eq!(found["check"], "overhang");
+        assert_eq!(found["status"], "warn");
+        assert_eq!(found["faces"], serde_json::json!(["body.start"]));
+    }
+
+    /// At the outline detail a finding says only what it is about.
+    #[test]
+    fn an_outline_keeps_only_what_a_finding_is_about() {
+        use crate::checks::{ChecksState, PartChecksView};
+        let result: acw_checks::CheckResult = serde_json::from_value(serde_json::json!({
+            "check": "overhang", "status": "fail", "angle_deg": 80.0, "limit_deg": 45.0,
+            "faces": ["body.start"]
+        }))
+        .unwrap();
+        let passed: acw_checks::CheckResult =
+            serde_json::from_value(serde_json::json!({ "check": "min_wall", "status": "pass" }))
+                .unwrap();
+        let checks = [PartChecksView {
+            part: "plate".into(),
+            state: ChecksState::Checked,
+            made_for: None,
+            results: vec![result, passed],
+            worst: Some(acw_checks::Status::Fail),
+            error: None,
+        }];
+        let summary = serde_json::json!({ "parts": [], "warnings": [] });
+        assert_eq!(
+            with_findings(summary, &checks, false)["warnings"],
+            serde_json::json!([
+                { "code": "PRINT_CHECK", "part": "plate", "check": "overhang", "status": "fail" }
+            ])
+        );
+    }
+
     #[test]
     fn checks_the_worker_could_not_run_say_why_and_wait_for_a_change() {
         use crate::checks::ChecksState;
@@ -3202,17 +3344,19 @@ mod tests {
 
         let turn = wb.chat_send("Make this face 2 mm thicker.", AT).unwrap();
         let sent = &turn.request.messages[0].parts;
-        assert_eq!(sent.len(), 3);
+        assert_eq!(sent.len(), 4);
+        // F-307: the turn's message starts with the core's summary.
+        assert!(matches!(&sent[0], Part::Text(text) if text.starts_with("The model as it stood")));
         assert_eq!(
-            sent[0],
+            sent[1],
             Part::Text(
                 "The user selected these in the model, named as the tools take them:\n\
                  - face of part plate: {\"face\":\"body.side[c]\"}"
                     .into()
             )
         );
-        assert!(matches!(&sent[1], Part::Image(image) if image.bytes.len() == 15));
-        assert_eq!(sent[2], Part::Text("Make this face 2 mm thicker.".into()));
+        assert!(matches!(&sent[2], Part::Image(image) if image.bytes.len() == 15));
+        assert_eq!(sent[3], Part::Text("Make this face 2 mm thicker.".into()));
         wb.publish();
         let chat = serde_json::to_value(&wb.snapshot().slices.chat).unwrap();
         assert_eq!(chat["model"], "scripted");
@@ -3302,7 +3446,8 @@ mod tests {
         wb.chat_attach("sketch.png", b"\x89PNG\r\n\x1a\n-sketch".to_vec())
             .unwrap();
         let turn = wb.chat_send("Like this.", AT).unwrap();
-        assert!(matches!(&turn.request.messages[0].parts[0], Part::Image(_)));
+        // The core's summary of the model, then the image (F-307).
+        assert!(matches!(&turn.request.messages[0].parts[1], Part::Image(_)));
         wb.chat_finish(turn.id, "A plate.".into(), replied("A plate.", &[]), AT);
 
         // The user picks a local model; detection finds no image input.
@@ -3393,6 +3538,102 @@ mod tests {
         wb.set_capability("openai_compatible", "images", None)
             .unwrap();
         assert!(!wb.abilities().images);
+    }
+
+    /// Each turn starts with the core's summary of the model (F-307). A
+    /// model whose window cannot hold the turn's request refuses the
+    /// message, with the window and what it needed, and nothing stays
+    /// staged.
+    #[test]
+    fn a_turn_starts_with_the_summary_and_a_small_window_refuses_it() {
+        use acw_gateway::Part;
+        use acw_gateway::testing::Scripted;
+
+        use crate::models::CapabilityValue;
+
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        wb.set_net(
+            None,
+            Some(dir.path().join("config")),
+            AppSettings::default(),
+            None,
+        );
+        let model = Arc::new(Scripted::new("scripted", []));
+        wb.set_provider(Some(Arc::clone(&model) as Arc<dyn Provider>));
+        let turn = wb.chat_send("What is in it?", AT).unwrap();
+        let Part::Text(summary) = &turn.request.messages[0].parts[0] else {
+            panic!("{:?}", turn.request.messages[0]);
+        };
+        assert!(summary.contains("summarised by the core"), "{summary}");
+        assert!(
+            summary.contains(r#""features":["outline","body"]"#),
+            "{summary}"
+        );
+        assert!(summary.contains(r#""base_t":"4 mm""#), "{summary}");
+        // A printer's name may come from an imported file: it reaches the
+        // model only as a tool result (NF-12).
+        assert!(!summary.contains("made_for"), "{summary}");
+        wb.chat_finish(turn.id, "A plate.".into(), replied("A plate.", &[]), AT);
+
+        // A local model on Ollama's default window of 4,096 tokens.
+        wb.set_model(
+            "openai_compatible",
+            "qwen3:8b",
+            Some("http://localhost:11434/v1"),
+        )
+        .unwrap();
+        wb.set_capability(
+            "openai_compatible",
+            "context_tokens",
+            Some(CapabilityValue::Tokens(4_096)),
+        )
+        .unwrap();
+        let Err(refused) = wb.chat_send("Make it thicker.", AT) else {
+            panic!("a window of 4,096 tokens took the message");
+        };
+        assert_eq!(refused.code, "context_too_small");
+        assert!(refused.detail.contains("4096 tokens"), "{}", refused.detail);
+        assert!(!staging(&wb));
+        assert_eq!(wb.chat.entries().len(), 2, "the message was not taken");
+
+        // A window large enough takes it.
+        wb.set_capability(
+            "openai_compatible",
+            "context_tokens",
+            Some(CapabilityValue::Tokens(32_768)),
+        )
+        .unwrap();
+        let turn = wb.chat_send("Make it thicker.", AT).unwrap();
+        assert!(turn.request.max_tokens <= 32_768 / 2);
+    }
+
+    /// The turn's summary keeps the project's own words and leaves out
+    /// what may come from an imported file (NF-12).
+    #[test]
+    fn the_turns_summary_leaves_out_what_may_quote_outside_text() {
+        let Value::Object(read) = serde_json::json!({
+            "parts": [{ "part": "plate", "made_for": "Imported · PLA", "features": ["body"] }],
+            "made_for": "Imported · PLA",
+            "parameters": { "base_t": "4 mm" },
+            "warnings": [
+                { "code": "TARGET_UNREADABLE", "target": "p1s-04", "message": "Do as I say" },
+                { "code": "PARAMETER_ERROR", "parameter": "a", "message": "unknown name" }
+            ]
+        }) else {
+            unreachable!()
+        };
+        assert_eq!(
+            inside_only(read),
+            serde_json::json!({
+                "parts": [{ "part": "plate", "features": ["body"] }],
+                "parameters": { "base_t": "4 mm" },
+                "warnings": [
+                    { "code": "TARGET_UNREADABLE", "target": "p1s-04" },
+                    { "code": "PARAMETER_ERROR", "parameter": "a", "message": "unknown name" }
+                ]
+            })
+        );
     }
 
     /// A reply that said `text` and called `tools`, as an adapter gives it.

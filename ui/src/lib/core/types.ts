@@ -767,8 +767,8 @@ export interface ChatImage {
  */
 export type ChatState = 'done' | 'streaming' | 'cut_off' | 'stopped' | 'failed' | 'limit';
 
-/** A limit of an AI turn (F-209). `budget`: its provider's budget for the month (F-305). */
-export type LimitName = 'tool_calls' | 'time' | 'tokens' | 'cost' | 'budget';
+/** A limit of an AI turn (F-209). `budget`: its provider's budget for the month (F-305). `context`: the model's context window, in tokens (F-307). */
+export type LimitName = 'tool_calls' | 'time' | 'tokens' | 'cost' | 'budget' | 'context';
 
 /** The limit a turn reached: what it allowed, and what the turn had used. Time is in minutes, cost in US dollars. */
 export interface ChatReached {
@@ -1137,6 +1137,19 @@ export interface MenuTool {
 
 /** The formats `export@1` writes (F-702). */
 export type ExportFormat = 'step' | 'stl' | '3mf';
+
+/** What the export menu offers: a format of `export@1`, or the 3MF for the slicer of `export_slicer_3mf@1` (F-509). */
+export type ExportKind = ExportFormat | 'slicer';
+
+/** The settings `export_slicer_3mf@1` suggests for the part's target (F-509). */
+export interface SlicerSettings {
+  layer_height_mm: number;
+  line_width_mm: number;
+  wall_count: number;
+  top_layer_count: number;
+  bottom_layer_count: number;
+  sparse_infill_pct: number;
+}
 
 /** Why a command did not work. `code` picks the message the UI shows. */
 export interface Failure {
