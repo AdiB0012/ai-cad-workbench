@@ -1,0 +1,125 @@
+# Heat-set inserts, M2 to M6 (F-401): the CNC Kitchen inserts that Prusa
+# Research sells. No standard covers heat inserts, and other makers' sizes
+# differ, so the table names one maker.
+#
+# Every value is in mm, from the maker's drawing:
+#
+# - outer_d_mm is the diameter over the knurls, and pilot_d_mm that of the
+#   smooth end that goes in first;
+# - length_mm is the insert's length;
+# - hole_d_mm is the hole the maker asks for, before the printer's hole
+#   shrink (spec section 4.5), hole_depth_mm how deep it is at least, and
+#   wall_mm the thinnest wall around it.
+#
+# An insert is named by its thread and length, such as M3x5.7. The one
+# marked default is what the thread alone, such as M3, stands for: the
+# longer of the maker's two, which holds best.
+
+schema_version = 1
+maker = "CNC Kitchen"
+
+[inserts.M2x3]
+thread = "M2"
+default = true
+length_mm = 3.0
+outer_d_mm = 3.6
+pilot_d_mm = 3.1
+hole_d_mm = 3.2
+hole_depth_mm = 4.0
+wall_mm = 1.3
+cite = ["cnc-kitchen-chart", "prusa-inserts"]
+
+[inserts."M2.5x4"]
+thread = "M2.5"
+default = true
+length_mm = 4.0
+outer_d_mm = 4.6
+pilot_d_mm = 3.9
+hole_d_mm = 4.0
+hole_depth_mm = 5.0
+wall_mm = 1.6
+cite = ["cnc-kitchen-chart", "prusa-inserts"]
+
+[inserts.M3x3]
+thread = "M3"
+length_mm = 3.0
+outer_d_mm = 4.6
+pilot_d_mm = 3.9
+hole_d_mm = 4.0
+hole_depth_mm = 4.0
+wall_mm = 1.6
+cite = ["cnc-kitchen-chart", "prusa-inserts"]
+
+[inserts."M3x5.7"]
+thread = "M3"
+default = true
+length_mm = 5.7
+outer_d_mm = 4.6
+pilot_d_mm = 3.9
+hole_d_mm = 4.0
+hole_depth_mm = 6.7
+wall_mm = 1.6
+cite = ["cnc-kitchen-chart", "prusa-inserts"]
+
+[inserts.M4x4]
+thread = "M4"
+length_mm = 4.0
+outer_d_mm = 6.3
+pilot_d_mm = 5.5
+hole_d_mm = 5.6
+hole_depth_mm = 5.0
+wall_mm = 2.1
+cite = ["cnc-kitchen-chart", "prusa-inserts"]
+
+[inserts."M4x8.1"]
+thread = "M4"
+default = true
+length_mm = 8.1
+outer_d_mm = 6.3
+pilot_d_mm = 5.5
+hole_d_mm = 5.6
+hole_depth_mm = 9.1
+wall_mm = 2.1
+cite = ["cnc-kitchen-chart", "prusa-inserts"]
+
+[inserts."M5x5.8"]
+thread = "M5"
+length_mm = 5.8
+outer_d_mm = 7.1
+pilot_d_mm = 6.3
+hole_d_mm = 6.4
+hole_depth_mm = 6.8
+wall_mm = 2.1
+cite = ["cnc-kitchen-chart", "prusa-inserts"]
+
+[inserts."M5x9.5"]
+thread = "M5"
+default = true
+length_mm = 9.5
+outer_d_mm = 7.1
+pilot_d_mm = 6.3
+hole_d_mm = 6.4
+hole_depth_mm = 10.5
+wall_mm = 2.6
+cite = ["cnc-kitchen-chart", "prusa-inserts"]
+
+[inserts."M6x12.7"]
+thread = "M6"
+default = true
+length_mm = 12.7
+outer_d_mm = 8.7
+pilot_d_mm = 7.9
+hole_d_mm = 8.0
+hole_depth_mm = 13.7
+wall_mm = 3.3
+cite = ["cnc-kitchen-chart", "prusa-inserts"]
+
+[sources.cnc-kitchen-chart]
+title = "CNC Kitchen's drawing of its inserts and their holes, on Prusa Research's product pages"
+url = "https://www.prusa3d.com/content/wysiwyg/fotky/cnc-k/sizes_chart.png"
+checked = "2026-12-22"
+
+[sources.prusa-inserts]
+title = "Heat Set Inserts - M3 standard 100 pcs (Prusa Research): the maker, the standard and short sizes"
+url = "https://www.prusa3d.com/en/product/heat-set-inserts-m3-standard-100-pcs/"
+checked = "2026-12-22"

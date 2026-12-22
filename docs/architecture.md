@@ -4,17 +4,26 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.44, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.45, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.44
+### Changes in version 0.45
 
-Version 0.44 builds the manufacturing targets: the project's default, a part's own, and the values `targets.lock` pins (ACW-59, F-800, AD-13).
+Version 0.45 builds the manufacturing targets: the project's default, a part's own, and the values `targets.lock` pins (ACW-59, F-800, AD-13).
 
 | Area | Change |
 | --- | --- |
 | Data and storage | What `targets.lock` holds: one entry per target in use, with the whole printer profile, the whole material and the fit table. `project.toml` names the default. |
 | Executors | `set_target` runs in the core, on a catalog the app keeps from the library. |
 | Checks and targets | How a target is chosen, named, read back and refreshed, and what a new project starts with. |
+| UI | The preview of a change lists the targets it alters. |
+
+### Changes in version 0.44
+
+Version 0.44 says what the tables of standard parts hold (ACW-50, F-401).
+
+| Area | Change |
+| --- | --- |
+| Rules engine | Screws, nuts, heat inserts, ball bearings and shafts are cited tables in `acw-rules`. How a size is named, and which names stand for another size. |
 
 ### Changes in version 0.43
 
@@ -958,6 +967,9 @@ The next step for a part is derived the same way, from its status, its open warn
   - A material the user adds starts as a copy of another, with its sources, under a new name. Its id comes from the name: lowercase words joined by hyphens after `user-`, which no built-in id starts with, so a material a later version ships never takes its place. Restoring a built-in material and deleting an added one ask first.
 - **Mechanisms, from R2:** gear centre distance from module and tooth counts plus backlash; layout checks for wheelbase, track width and ride height (F-410, F-411). Steering geometry follows in R3 (F-412).
 - **Standard parts:** ISO metric screws and nuts, heat inserts, common ball bearings and shafts are dimension tables in `acw-rules`. The geometry worker builds them from those finished numbers like any other feature (F-401).
+  - The tables are TOML files in `crates/acw-rules/data/standard/`, compiled into the app. Every size cites its sources the way materials and fit tables do. The values are nominal, the part's own size: what a printed fit adds comes from the fit table (F-503).
+  - Screws come with a socket head (ISO 4762), a button head (ISO 7380-1) or a countersunk head (ISO 10642), each with the lengths a fastener shop sells. Nuts are the regular (ISO 4032) and the thin one (ISO 4035). No standard covers heat inserts, so the table names one maker, and holds the hole that maker asks for. A shaft has a diameter from the table and any length.
+  - A size goes by the name people use: `M3`, `M3x5.7` for an insert, `608` for a bearing, `8` for a shaft. A thread alone stands for that maker's longer insert. A shielded or sealed bearing, such as `608ZZ`, stands for the open one only where a source shows that the two have the same size; an open 688 is thinner than a 688ZZ, so `688` alone is refused. A name the tables lack is refused with the names there are, never rounded to the nearest.
 - **Fit feedback:** a report of fits, too tight or too loose, with a measured value if known, becomes a proposed correction: a new fit-table version, or a local change to the part. A fit-table correction lists the parts it affects, and each project moves to it in its own transaction (F-904, AD-13).
 - Pure functions with unit tests. The geometry worker receives finished numbers, never a fit rule.
 

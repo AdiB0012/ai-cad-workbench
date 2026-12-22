@@ -18,6 +18,8 @@
 //! - [`fit`]: fit tables (F-501), with the default table every built-in
 //!   printer ships per built-in material, and the calibration that turns
 //!   a fit-test coupon report into a measured table.
+//! - [`standard`]: the nominal sizes of standard parts (F-401): screws,
+//!   nuts, heat-set inserts, ball bearings and shafts.
 //!
 //! A project pins the material it builds with in `targets.lock`, values
 //! included (AD-13). The materials the user edits and adds live in the
@@ -30,6 +32,7 @@ pub mod error;
 pub mod fit;
 pub mod material;
 pub mod source;
+pub mod standard;
 
 pub use catalog::{Entry, Origin, catalog};
 pub use edit::{HeatValues, ShrinkageValues, Values};

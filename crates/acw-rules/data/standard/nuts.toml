@@ -1,0 +1,105 @@
+# ISO metric hexagon nuts with coarse thread, M2 to M8 (F-401).
+#
+# Every value is in mm and nominal, the largest the standard allows:
+#
+# - flats_mm is the width across flats s, the size of the spanner;
+# - height_mm is the nut's height m.
+#
+# fasten.it gives an M6 nut of ISO 4032 a height of 5 mm. The standard's
+# own sample page says 5.2 mm, so M5, M6 and M8 take that page's values.
+# It starts at M5; the smaller sizes come from fasten.it.
+
+schema_version = 1
+
+# The regular nut, style 1.
+[styles.hex]
+standard = "ISO 4032"
+
+[styles.hex.sizes.M2]
+flats_mm = 4.0
+height_mm = 1.6
+cite = ["fasten-iso-4032"]
+
+[styles.hex.sizes."M2.5"]
+flats_mm = 5.0
+height_mm = 2.0
+cite = ["fasten-iso-4032"]
+
+[styles.hex.sizes.M3]
+flats_mm = 5.5
+height_mm = 2.4
+cite = ["fasten-iso-4032"]
+
+[styles.hex.sizes.M4]
+flats_mm = 7.0
+height_mm = 3.2
+cite = ["fasten-iso-4032"]
+
+[styles.hex.sizes.M5]
+flats_mm = 8.0
+height_mm = 4.7
+cite = ["iso-4032-sample"]
+
+[styles.hex.sizes.M6]
+flats_mm = 10.0
+height_mm = 5.2
+cite = ["iso-4032-sample"]
+
+[styles.hex.sizes.M8]
+flats_mm = 13.0
+height_mm = 6.8
+cite = ["iso-4032-sample"]
+
+# The thin nut, style 0, also called a jam nut.
+[styles.thin]
+standard = "ISO 4035"
+
+[styles.thin.sizes.M2]
+flats_mm = 4.0
+height_mm = 1.2
+cite = ["fasten-iso-4035"]
+
+[styles.thin.sizes."M2.5"]
+flats_mm = 5.0
+height_mm = 1.6
+cite = ["fasten-iso-4035"]
+
+[styles.thin.sizes.M3]
+flats_mm = 5.5
+height_mm = 1.8
+cite = ["fasten-iso-4035"]
+
+[styles.thin.sizes.M4]
+flats_mm = 7.0
+height_mm = 2.2
+cite = ["fasten-iso-4035"]
+
+[styles.thin.sizes.M5]
+flats_mm = 8.0
+height_mm = 2.7
+cite = ["fasten-iso-4035"]
+
+[styles.thin.sizes.M6]
+flats_mm = 10.0
+height_mm = 3.2
+cite = ["fasten-iso-4035"]
+
+[styles.thin.sizes.M8]
+flats_mm = 13.0
+height_mm = 4.0
+cite = ["fasten-iso-4035"]
+
+[sources.fasten-iso-4032]
+title = "DIN EN ISO 4032, dimensions of hexagon nuts (fasten.it): s nom, m max"
+url = "https://fasten.it/norms/norm/din_en_iso_4032"
+checked = "2026-12-22"
+
+[sources.iso-4032-sample]
+title = "ISO 4032:2023, sample pages with table 1 (iTeh Standards): s nom, m max from M5"
+url = "https://cdn.standards.iteh.ai/samples/75016/5b1f83bd2dc44fc199973e9957a75086/ISO-4032-2023.pdf"
+checked = "2026-12-22"
+
+[sources.fasten-iso-4035]
+title = "DIN EN ISO 4035, dimensions of hexagon thin nuts (fasten.it): s nom, m max"
+url = "https://fasten.it/norms/norm/din_en_iso_4035"
+checked = "2026-12-22"
