@@ -1,0 +1,591 @@
+//! Manufacturing targets (F-800, D-12): the printer, nozzle, plate,
+//! material and fit table a part is made for.
+//!
+//! A project's targets live in `targets.lock`. Each holds the values it
+//! builds with: the whole printer profile, the whole material and the fit
+//! table, so the same folder builds the same parts on any machine and print
+//! records stay traceable (AD-13). A project names one target as its
+//! default in `project.toml`, and a part may name its own in its feature
+//! graph (Appendix B, section 2).
+//!
+//! - A [`Selection`] is what the user picks: a printer, one of its nozzles,
+//!   one of its plates and a material, each by id.
+//! - The [`Catalog`] is what the app can pin from: the printer profiles,
+//!   the materials and the calibrated fit tables of the library, with the
+//!   built-in data. [`Catalog::select`] turns a change of some choices into
+//!   a whole selection, and [`Catalog::resolve`] pins its values as a
+//!   [`Target`].
+//! - [`Target::read`] reads a pinned target back from `targets.lock` and
+//!   checks it.
+//!
+//! A target is named after its selection ([`target_name`]), so two parts
+//! with the same choices share one entry in `targets.lock`.
+
+use serde::{Deserialize, Serialize};
+
+use acw_rules::Material;
+use acw_rules::fit::{self, FitTable};
+
+use crate::error::Error;
+use crate::profile::{NozzleMaterial, PrinterProfile};
+
+/// A nozzle of a printer, by its diameter and what it is made of.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NozzleChoice {
+    pub diameter_mm: f64,
+    pub material: NozzleMaterial,
+}
+
+/// How a print reaches the printer (spec section 4.8). R1 has the file
+/// handoff alone; Bambu Connect (R2) and the direct LAN connection (R3)
+/// add their own values.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Connection {
+    /// The project's 3MF opens in the slicer, and the user prints from
+    /// there.
+    #[default]
+    FileHandoff,
+}
+
+/// What a target is made of, each by id: a printer, one of its nozzles,
+/// one of its plates and a material.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub printer: String,
+    pub nozzle: NozzleChoice,
+    pub plate: String,
+    pub material: String,
+}
+
+/// Some choices of a selection to change; the others keep their value.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SelectionChange {
+    pub printer: Option<String>,
+    pub nozzle_mm: Option<f64>,
+    pub nozzle_material: Option<NozzleMaterial>,
+    pub plate: Option<String>,
+    pub material: Option<String>,
+}
+
+/// A manufacturing target with every value it builds with (D-12, AD-13).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    /// The whole printer profile, as it was when the target was set.
+    pub printer: PrinterProfile,
+    /// One of the printer's nozzles.
+    pub nozzle: NozzleChoice,
+    /// The id of one of the printer's plates.
+    pub plate: String,
+    /// The whole material, as it was when the target was set.
+    pub material: Material,
+    /// The fit table for the printer and the material, default or
+    /// calibrated (F-501).
+    pub fit_table: FitTable,
+    #[serde(default)]
+    pub connection: Connection,
+}
+
+impl Target {
+    /// The target `targets.lock` holds under `name`, read and checked. The
+    /// file is part of the project, so anyone may have edited it by hand: a
+    /// target that breaks a rule is refused, never used.
+    pub fn read(name: &str, value: &serde_json::Value) -> Result<Self, Error> {
+        let target = Self::deserialize(value).map_err(|e| Error::Target {
+            target: name.to_string(),
+            message: format!("does not read: {e}"),
+        })?;
+        target.validate(name)?;
+        Ok(target)
+    }
+
+    /// What the target is made of.
+    pub fn selection(&self) -> Selection {
+        Selection {
+            printer: self.printer.id.clone(),
+            nozzle: self.nozzle,
+            plate: self.plate.clone(),
+            material: self.material.id.clone(),
+        }
+    }
+
+    /// The name the project's files know the target by.
+    pub fn name(&self) -> String {
+        target_name(&self.selection())
+    }
+
+    /// The "made for" line, in English, as a tool reports it: for example
+    /// `Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate`.
+    /// The window writes its own line in the user's language (NF-19).
+    pub fn made_for(&self) -> String {
+        let nozzle = match self.nozzle.material {
+            NozzleMaterial::StainlessSteel => format!("{} mm nozzle", self.nozzle.diameter_mm),
+            NozzleMaterial::HardenedSteel => {
+                format!("{} mm hardened steel nozzle", self.nozzle.diameter_mm)
+            }
+        };
+        let plate = self
+            .printer
+            .plate(&self.plate)
+            .map_or(self.plate.as_str(), |p| p.name.as_str());
+        format!(
+            "{} · {nozzle} · {} · {plate}",
+            self.printer.name, self.material.name
+        )
+    }
+
+    /// Check a target read back from `targets.lock`:
+    ///
+    /// - the printer profile keeps its rules, and the nozzle and the plate
+    ///   are the printer's;
+    /// - the material keeps its rules; values the user entered may cite
+    ///   nothing, as in the library;
+    /// - the fit table keeps its rules, and is the printer's table for the
+    ///   material, found by the material's fit key (F-501).
+    ///
+    /// `name` names the target in errors.
+    pub fn validate(&self, name: &str) -> Result<(), Error> {
+        let invalid = |message: String| Error::Target {
+            target: name.to_string(),
+            message,
+        };
+        self.printer
+            .validate()
+            .map_err(|e| invalid(e.to_string()))?;
+        if self
+            .printer
+            .nozzle(self.nozzle.diameter_mm, self.nozzle.material)
+            .is_none()
+        {
+            return Err(invalid(format!(
+                "{} takes no {}",
+                self.printer.name,
+                nozzle_label(self.nozzle)
+            )));
+        }
+        if self.printer.plate(&self.plate).is_none() {
+            return Err(invalid(format!(
+                "{} takes no plate {:?}",
+                self.printer.name, self.plate
+            )));
+        }
+        self.material
+            .validate_edited()
+            .map_err(|e| invalid(e.to_string()))?;
+        self.fit_table
+            .validate()
+            .map_err(|e| invalid(e.to_string()))?;
+        let table = &self.fit_table;
+        let printers = [self.printer.id.as_str(), fit_printer(&self.printer)];
+        if !printers.contains(&table.printer.as_str()) || table.material != self.material.fit_key()
+        {
+            return Err(invalid(format!(
+                "the fit table is that of {} {}, not of {} {}",
+                table.printer,
+                table.material,
+                self.printer.id,
+                self.material.fit_key()
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// The printer whose default fit tables a printer builds with: its own
+/// id for every built-in printer.
+pub fn fit_printer(printer: &PrinterProfile) -> &str {
+    &printer.id
+}
+
+/// The name of the target a selection makes: its ids joined by `_`, in
+/// the form of an id (Appendix B, section 3), such as
+/// `bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg`. The same
+/// choices always give the same name.
+pub fn target_name(selection: &Selection) -> String {
+    let diameter = selection.nozzle.diameter_mm.to_string().replace('.', "_");
+    let name = format!(
+        "{}_{diameter}_{}_{}_{}",
+        selection.printer,
+        nozzle_material_id(selection.nozzle.material),
+        selection.plate,
+        selection.material
+    )
+    .replace('-', "_");
+    if name.starts_with(|c: char| c.is_ascii_lowercase()) {
+        name
+    } else {
+        format!("target_{name}")
+    }
+}
+
+fn nozzle_material_id(material: NozzleMaterial) -> &'static str {
+    match material {
+        NozzleMaterial::StainlessSteel => "stainless_steel",
+        NozzleMaterial::HardenedSteel => "hardened_steel",
+    }
+}
+
+fn nozzle_label(nozzle: NozzleChoice) -> String {
+    let material = match nozzle.material {
+        NozzleMaterial::StainlessSteel => "stainless steel",
+        NozzleMaterial::HardenedSteel => "hardened steel",
+    };
+    format!("{} mm {material} nozzle", nozzle.diameter_mm)
+}
+
+/// What the app can pin into a target: printer profiles, materials and
+/// the fit tables the user calibrated, as the library holds them, with the
+/// built-in data.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Catalog {
+    printers: Vec<PrinterProfile>,
+    materials: Vec<Material>,
+    calibrated: Vec<FitTable>,
+}
+
+impl Catalog {
+    /// A catalog of these printers, materials and calibrated fit tables.
+    pub fn new(
+        printers: Vec<PrinterProfile>,
+        materials: Vec<Material>,
+        calibrated: Vec<FitTable>,
+    ) -> Self {
+        Self {
+            printers,
+            materials,
+            calibrated,
+        }
+    }
+
+    /// The built-in printers and materials, with no calibration: what the
+    /// app pins from before the library opens. An error means broken
+    /// built-in data, which the tests rule out.
+    pub fn builtin() -> Result<Self, Error> {
+        Ok(Self::new(
+            crate::builtin()?,
+            acw_rules::builtin().map_err(Error::Rules)?,
+            Vec::new(),
+        ))
+    }
+
+    pub fn printers(&self) -> &[PrinterProfile] {
+        &self.printers
+    }
+
+    pub fn materials(&self) -> &[Material] {
+        &self.materials
+    }
+
+    pub fn printer(&self, id: &str) -> Option<&PrinterProfile> {
+        self.printers.iter().find(|p| p.id == id)
+    }
+
+    pub fn material(&self, id: &str) -> Option<&Material> {
+        self.materials.iter().find(|m| m.id == id)
+    }
+
+    /// The fit table a part on this printer and material builds with: the
+    /// user's calibration where there is one, otherwise the default table.
+    /// Both are found by the material's fit key, so a material the user
+    /// added takes the tables of the built-in material it was copied from
+    /// (owner decision on ACW-54). `None` when there is neither.
+    pub fn fit_table(
+        &self,
+        printer: &PrinterProfile,
+        material: &Material,
+    ) -> Result<Option<FitTable>, Error> {
+        let key = material.fit_key();
+        if let Some(table) = self
+            .calibrated
+            .iter()
+            .find(|t| t.printer == printer.id && t.material == key)
+        {
+            return Ok(Some(table.clone()));
+        }
+        fit::default_table(fit_printer(printer), key).map_err(Error::Rules)
+    }
+
+    /// The selection `change` makes of `current`: each choice it names
+    /// replaces the current one, and the others stay where the printer
+    /// still takes them (F-800).
+    ///
+    /// - The printer and the material come from the change or the current
+    ///   selection; without either, the change must name them.
+    /// - The nozzle keeps its diameter unless the change names one. Of
+    ///   the printer's nozzles of that diameter, it keeps the material the
+    ///   change names, or the current one; otherwise the only one, or the
+    ///   one that ships with the printer. Two others and no choice are
+    ///   refused, naming both.
+    /// - The plate is the change's, or the current one.
+    /// - Without a current selection, a nozzle and a plate the change does
+    ///   not name are the ones that ship with the printer.
+    ///
+    /// An error names the field of the choice that does not fit.
+    pub fn select(
+        &self,
+        current: Option<&Selection>,
+        change: &SelectionChange,
+    ) -> Result<Selection, Error> {
+        let choice = |field: &str, message: String| Error::Choice {
+            field: field.to_string(),
+            message,
+        };
+        let printer_id = change
+            .printer
+            .as_deref()
+            .or(current.map(|c| c.printer.as_str()))
+            .ok_or_else(|| {
+                choice(
+                    "printer",
+                    "name a printer: there is no target to start from".into(),
+                )
+            })?;
+        let printer = self.printer(printer_id).ok_or_else(|| {
+            choice(
+                "printer",
+                format!(
+                    "there is no printer {printer_id:?}; the printers are {}",
+                    self.printer_list()
+                ),
+            )
+        })?;
+        // Where a choice that the printer does not take came from: the
+        // change's own field, or the printer it moved to.
+        let blame = |field: &'static str, named: bool| if named { field } else { "printer" };
+
+        let nozzle = match (change.nozzle_mm, current) {
+            (None, None) => {
+                let included = printer
+                    .included_nozzle()
+                    .ok_or_else(|| choice("printer", format!("{} has no nozzle", printer.name)))?;
+                let material = change.nozzle_material.unwrap_or(included.material);
+                let nozzle = NozzleChoice {
+                    diameter_mm: included.diameter_mm,
+                    material,
+                };
+                self.nozzle_of(printer, nozzle.diameter_mm, Some(material), None)
+                    .map_err(|m| choice("nozzle_material", m))?;
+                nozzle
+            }
+            (diameter, current) => {
+                let named = diameter.is_some();
+                let diameter_mm = diameter
+                    .or(current.map(|c| c.nozzle.diameter_mm))
+                    .unwrap_or_default();
+                let kept = current.map(|c| c.nozzle.material);
+                let material = self
+                    .nozzle_of(printer, diameter_mm, change.nozzle_material, kept)
+                    .map_err(|m| {
+                        let field = if change.nozzle_material.is_some() {
+                            "nozzle_material"
+                        } else {
+                            blame("nozzle_mm", named)
+                        };
+                        choice(field, m)
+                    })?;
+                NozzleChoice {
+                    diameter_mm,
+                    material,
+                }
+            }
+        };
+
+        let plate = match (change.plate.as_deref(), current) {
+            (Some(plate), _) => plate.to_string(),
+            (None, Some(current)) => current.plate.clone(),
+            (None, None) => printer
+                .included_plate()
+                .map(|p| p.id.clone())
+                .ok_or_else(|| choice("printer", format!("{} has no plate", printer.name)))?,
+        };
+        if printer.plate(&plate).is_none() {
+            return Err(choice(
+                blame("plate", change.plate.is_some()),
+                format!(
+                    "{} takes no plate {plate:?}; its plates are {}",
+                    printer.name,
+                    list(printer.plates.iter().map(|p| p.id.as_str()))
+                ),
+            ));
+        }
+
+        let material_id = change
+            .material
+            .as_deref()
+            .or(current.map(|c| c.material.as_str()))
+            .ok_or_else(|| {
+                choice(
+                    "material",
+                    "name a material: there is no target to start from".into(),
+                )
+            })?;
+        if self.material(material_id).is_none() {
+            return Err(choice(
+                "material",
+                format!(
+                    "there is no material {material_id:?}; the materials are {}",
+                    list(self.materials.iter().map(|m| m.id.as_str()))
+                ),
+            ));
+        }
+
+        Ok(Selection {
+            printer: printer.id.clone(),
+            nozzle,
+            plate,
+            material: material_id.to_string(),
+        })
+    }
+
+    /// The nozzle material of the printer's nozzle of this diameter: the
+    /// one `named`, else `kept` where the printer has it, else the only
+    /// one, else the one that ships with the printer.
+    fn nozzle_of(
+        &self,
+        printer: &PrinterProfile,
+        diameter_mm: f64,
+        named: Option<NozzleMaterial>,
+        kept: Option<NozzleMaterial>,
+    ) -> Result<NozzleMaterial, String> {
+        let fits: Vec<_> = printer
+            .nozzles
+            .iter()
+            .filter(|n| n.diameter_mm == diameter_mm)
+            .collect();
+        let takes = || {
+            list(
+                printer
+                    .nozzles
+                    .iter()
+                    .map(|n| {
+                        nozzle_label(NozzleChoice {
+                            diameter_mm: n.diameter_mm,
+                            material: n.material,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+                    .iter()
+                    .map(String::as_str),
+            )
+        };
+        if fits.is_empty() {
+            return Err(format!(
+                "{} takes no {diameter_mm} mm nozzle; it takes {}",
+                printer.name,
+                takes()
+            ));
+        }
+        if let Some(named) = named {
+            return fits
+                .iter()
+                .find(|n| n.material == named)
+                .map(|n| n.material)
+                .ok_or_else(|| {
+                    format!(
+                        "{} takes no {}; it takes {}",
+                        printer.name,
+                        nozzle_label(NozzleChoice {
+                            diameter_mm,
+                            material: named,
+                        }),
+                        takes()
+                    )
+                });
+        }
+        if let Some(kept) = kept
+            && fits.iter().any(|n| n.material == kept)
+        {
+            return Ok(kept);
+        }
+        if let [only] = fits.as_slice() {
+            return Ok(only.material);
+        }
+        if let Some(included) = fits.iter().find(|n| n.included) {
+            return Ok(included.material);
+        }
+        Err(format!(
+            "{} takes {} nozzles of {diameter_mm} mm: name the nozzle_material, {}",
+            printer.name,
+            fits.len(),
+            list(fits.iter().map(|n| nozzle_material_id(n.material)))
+        ))
+    }
+
+    /// Pin a selection's values as a target: the printer profile, the
+    /// material and the fit table, as the catalog holds them now (AD-13).
+    /// An error names the field of the choice that does not fit.
+    pub fn resolve(&self, selection: &Selection) -> Result<Target, Error> {
+        let choice = |field: &str, message: String| Error::Choice {
+            field: field.to_string(),
+            message,
+        };
+        let printer = self.printer(&selection.printer).ok_or_else(|| {
+            choice(
+                "printer",
+                format!("there is no printer {:?}", selection.printer),
+            )
+        })?;
+        let material = self.material(&selection.material).ok_or_else(|| {
+            choice(
+                "material",
+                format!("there is no material {:?}", selection.material),
+            )
+        })?;
+        let fit_table = self.fit_table(printer, material)?.ok_or_else(|| {
+            choice(
+                "material",
+                format!(
+                    "{} has no fit table for {} (F-501)",
+                    printer.name, material.name
+                ),
+            )
+        })?;
+        let target = Target {
+            printer: printer.clone(),
+            nozzle: selection.nozzle,
+            plate: selection.plate.clone(),
+            material: material.clone(),
+            fit_table,
+            connection: Connection::FileHandoff,
+        };
+        let name = target_name(selection);
+        target.validate(&name).map_err(|e| match e {
+            Error::Target { message, .. } => choice("printer", message),
+            other => other,
+        })?;
+        Ok(target)
+    }
+
+    /// What a new project is made for: the printer's own nozzle and plate,
+    /// and PLA, the material the owner prints most (owner decision on
+    /// ACW-54).
+    pub fn default_selection(&self, printer: &str) -> Result<Selection, Error> {
+        self.select(
+            None,
+            &SelectionChange {
+                printer: Some(printer.to_string()),
+                material: Some(DEFAULT_MATERIAL.to_string()),
+                ..SelectionChange::default()
+            },
+        )
+    }
+
+    fn printer_list(&self) -> String {
+        list(self.printers.iter().map(|p| p.id.as_str()))
+    }
+}
+
+/// The material a new project is made for.
+pub const DEFAULT_MATERIAL: &str = "pla";
+
+fn list<'a>(items: impl Iterator<Item = &'a str>) -> String {
+    let items: Vec<&str> = items.collect();
+    if items.is_empty() {
+        "none".into()
+    } else {
+        items.join(", ")
+    }
+}

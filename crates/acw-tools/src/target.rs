@@ -1,0 +1,260 @@
+//! `set_target@1`: what the project or one part is made for (F-800; spec
+//! section 4.8; Appendix A, 2.9).
+//!
+//! The call names what changes, and the other choices stay. The new target
+//! is pinned into `targets.lock` with the values the app's library holds
+//! (AD-13): the printer profile, the material and the fit table. The model
+//! never gives one of those numbers (AD-04).
+//!
+//! - A target the project has already keeps its values, so setting it for
+//!   one more part changes no other. `refresh` takes them from the library
+//!   again, for every part made for the target.
+//! - A target nothing is made for any more leaves `targets.lock` in the
+//!   same change.
+//! - The rebuild gate rebuilds a part whose request the new target changes,
+//!   as for any edit.
+//!
+//! The library is not part of the model, so the same call gives the same
+//! change only with the same library. The change holds every value it
+//! pinned: undo, the journal and other machines never ask the library.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, PoisonError, RwLock};
+
+use acw_core::{ChangeSet, ProjectState};
+use acw_print::{Catalog, Error, Selection, SelectionChange, Target};
+use serde_json::{Value, json};
+
+use crate::core_executor::CoreExecutor;
+use crate::envelope::{Outcome, Warning};
+use crate::error::ToolError;
+use crate::policy::Context;
+use crate::registry::Executor;
+use crate::tools::Call;
+use crate::tools::set_target::{SetTargetInput, TargetMeasure};
+
+/// The catalog the app shares with the tools: it writes a new one whenever
+/// the library's printers, materials or calibrations change.
+pub type SharedCatalog = Arc<RwLock<Catalog>>;
+
+/// The [`CoreExecutor`] with the app's library behind it: `set_target` pins
+/// the user's own materials and calibrations too, not only built-in data.
+pub struct LibraryExecutor {
+    catalog: SharedCatalog,
+}
+
+impl LibraryExecutor {
+    pub fn new(catalog: SharedCatalog) -> Self {
+        Self { catalog }
+    }
+}
+
+impl Executor for LibraryExecutor {
+    fn run(&self, call: &Call, ctx: &Context, model: &ProjectState) -> Result<Outcome, ToolError> {
+        match call {
+            Call::SetTarget(input) => {
+                // A catalog is replaced whole, so one whose writer panicked
+                // is still whole.
+                let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+                set_target(input, model, &catalog)
+            }
+            other => CoreExecutor.run(other, ctx, model),
+        }
+    }
+}
+
+/// The target `part` is made for, read from the values `targets.lock`
+/// pins: its name, and the target or why it cannot be used. `None` when
+/// neither the part nor the project names one.
+pub fn made_for(model: &ProjectState, part: &str) -> Option<(String, Result<Target, Error>)> {
+    let name = model.target_of(part)?;
+    Some((name.to_string(), pinned(model, name)))
+}
+
+/// The target `targets.lock` holds under `name`.
+pub fn pinned(model: &ProjectState, name: &str) -> Result<Target, Error> {
+    match model.target(name) {
+        Some(value) => Target::read(name, value),
+        None => Err(Error::Target {
+            target: name.to_string(),
+            message: "is not in targets.lock".into(),
+        }),
+    }
+}
+
+/// `set_target@1`, pinning from `catalog`.
+pub fn set_target(
+    input: &SetTargetInput,
+    model: &ProjectState,
+    catalog: &Catalog,
+) -> Result<Outcome, ToolError> {
+    let part = input.part.as_ref().map(|p| p.as_str());
+    if let Some(part) = part
+        && model.part(part).is_none()
+    {
+        return Err(ToolError::invalid(
+            "part",
+            format!("there is no part {part:?}"),
+        ));
+    }
+    let current = match part {
+        Some(part) => model.target_of(part),
+        None => model.default_target(),
+    };
+    let current = current.and_then(|name| pinned(model, name).ok());
+
+    let mut change = ChangeSet::default();
+    let (name, target) = if input.follow_default == Some(true) {
+        default_for(part.unwrap_or_default(), model)?
+    } else {
+        let wanted = catalog
+            .select(
+                current.as_ref().map(Target::selection).as_ref(),
+                &SelectionChange {
+                    printer: input.printer.clone(),
+                    nozzle_mm: input.nozzle_mm,
+                    nozzle_material: input.nozzle_material.map(Into::into),
+                    plate: input.plate.clone(),
+                    material: input.material.clone(),
+                },
+            )
+            .map_err(refused)?;
+        let held = held(model, &wanted);
+        match held {
+            Some(held) if input.refresh != Some(true) => held,
+            held => {
+                let target = catalog.resolve(&wanted).map_err(refused)?;
+                let name = held.map_or_else(|| free_name(model, &target), |(name, _)| name);
+                let value = serde_json::to_value(&target)
+                    .map_err(|e| ToolError::denied(format!("the target cannot be written: {e}")))?;
+                change = change.set_target(&name, value);
+                (name, target)
+            }
+        }
+    };
+    change = match part {
+        Some(part) => change.set_part(
+            part,
+            retargeted(
+                model,
+                part,
+                (input.follow_default != Some(true)).then_some(&name),
+            )?,
+        ),
+        None => change.set_default_target(Some(&name)),
+    };
+
+    let mut after = model.clone();
+    after
+        .apply(&change)
+        .map_err(|e| ToolError::invalid("printer", e.to_string()))?;
+    for unused in in_use(model).difference(&in_use(&after)) {
+        change = change.remove_target(unused);
+    }
+    let parts: Vec<String> = after
+        .part_ids()
+        .filter(|id| values_for(model, id) != values_for(&after, id))
+        .map(str::to_string)
+        .collect();
+
+    let mut outcome = Outcome::measured(&TargetMeasure {
+        target: name,
+        made_for: target.made_for(),
+        was: current.map(|t| t.made_for()),
+        fit_source: target.fit_table.fit_source(),
+        parts: parts.clone(),
+    });
+    if !target.fit_table.is_calibrated() {
+        let mut warning = Warning::new("FIT_UNCALIBRATED")
+            .saying("the fit table is a default, not measured on the user's printer (F-501)");
+        warning.part = part.map(str::to_string);
+        outcome.warnings.push(warning);
+    }
+    outcome.affected = parts;
+    outcome.affected.extend(part.map(str::to_string));
+    outcome.change = serde_json::to_value(&change).ok();
+    Ok(outcome)
+}
+
+/// The project's default target, for a part that drops its own.
+fn default_for(part: &str, model: &ProjectState) -> Result<(String, Target), ToolError> {
+    let refuse = |message: String| ToolError::invalid("follow_default", message);
+    if model.own_target(part).is_none() {
+        return Err(refuse(format!(
+            "part {part:?} has no target of its own, so it follows the project's default already"
+        )));
+    }
+    let name = model
+        .default_target()
+        .ok_or_else(|| refuse("the project has no default target to follow".into()))?;
+    let target = pinned(model, name).map_err(|e| refuse(e.to_string()))?;
+    Ok((name.to_string(), target))
+}
+
+/// A target the project has already for these choices.
+fn held(model: &ProjectState, wanted: &Selection) -> Option<(String, Target)> {
+    model.targets().find_map(|(name, value)| {
+        let target = Target::read(name, value).ok()?;
+        (target.selection() == *wanted).then(|| (name.to_string(), target))
+    })
+}
+
+/// The name `targets.lock` gets a new target under: the one its choices
+/// make. When the file holds other choices under it, as after a hand edit,
+/// a number follows. A target that cannot be read gives up its name.
+fn free_name(model: &ProjectState, target: &Target) -> String {
+    let base = target.name();
+    let mut name = base.clone();
+    let mut n = 2u32;
+    while model
+        .target(&name)
+        .is_some_and(|value| Target::read(&name, value).is_ok())
+    {
+        name = format!("{base}_{n}");
+        n += 1;
+    }
+    name
+}
+
+/// The part's graph with `target` as its own, or with none.
+fn retargeted(
+    model: &ProjectState,
+    part: &str,
+    target: Option<&String>,
+) -> Result<Value, ToolError> {
+    let mut graph = model.part(part).cloned().unwrap_or_default();
+    let fields = graph
+        .as_object_mut()
+        .ok_or_else(|| ToolError::invalid("part", format!("part {part:?} is not a graph")))?;
+    match target {
+        Some(name) => fields.insert("target".into(), json!(name)),
+        None => fields.remove("target"),
+    };
+    Ok(graph)
+}
+
+/// The names of the targets something is made for: the project's default,
+/// and each part's own.
+fn in_use(model: &ProjectState) -> BTreeSet<String> {
+    model
+        .part_ids()
+        .filter_map(|id| model.own_target(id))
+        .chain(model.default_target())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The target a part is made for with its values, to tell whether a change
+/// touches the part.
+fn values_for<'m>(model: &'m ProjectState, part: &str) -> Option<(&'m str, Option<&'m Value>)> {
+    let name = model.target_of(part)?;
+    Some((name, model.target(name)))
+}
+
+/// A choice that does not fit names the call's own field.
+fn refused(err: Error) -> ToolError {
+    match err {
+        Error::Choice { field, message } => ToolError::invalid(field, message),
+        other => ToolError::invalid("printer", other.to_string()),
+    }
+}

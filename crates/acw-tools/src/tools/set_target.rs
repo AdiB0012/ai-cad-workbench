@@ -1,0 +1,162 @@
+//! `set_target@1`: what the project or one part is made for (F-800,
+//! F-805).
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::registry::{Example, Problem, Tool, Validate};
+use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
+use crate::tools::add_extrude::FEATURE_ERRORS;
+use crate::types::*;
+
+/// What a nozzle is made of. Abrasive filaments need hardened steel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum NozzleMaterial {
+    StainlessSteel,
+    HardenedSteel,
+}
+
+impl From<NozzleMaterial> for acw_print::NozzleMaterial {
+    fn from(material: NozzleMaterial) -> Self {
+        match material {
+            NozzleMaterial::StainlessSteel => Self::StainlessSteel,
+            NozzleMaterial::HardenedSteel => Self::HardenedSteel,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetTargetInput {
+    /// The part that gets a target of its own. Leave it out to change the
+    /// project's default, which every part without its own follows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<Id>,
+    /// The printer profile's id, such as bambu-lab-p1s. A choice left out,
+    /// here and below, stays as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub printer: Option<String>,
+    /// The diameter of one of the printer's nozzles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("exclusiveMinimum" = 0))]
+    pub nozzle_mm: Option<f64>,
+    /// Which nozzle of that diameter, where the printer takes two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nozzle_material: Option<NozzleMaterial>,
+    /// The id of one of the printer's plates, such as textured_pei.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plate: Option<String>,
+    /// The material's id, such as petg.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    /// true: the part drops its own target and follows the project's
+    /// default again. Takes a part and nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_default: Option<bool>,
+    /// true: take the printer, material and fit table values from the
+    /// library again, for every part made for this target. Without it a
+    /// target the project has keeps the values it pinned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh: Option<bool>,
+}
+
+impl SetTargetInput {
+    /// Whether the call names a printer, nozzle, plate or material.
+    fn names_a_choice(&self) -> bool {
+        self.printer.is_some()
+            || self.nozzle_mm.is_some()
+            || self.nozzle_material.is_some()
+            || self.plate.is_some()
+            || self.material.is_some()
+    }
+}
+
+impl Validate for SetTargetInput {
+    fn validate(&self) -> Result<(), Problem> {
+        if let Some(diameter) = self.nozzle_mm
+            && !(diameter.is_finite() && diameter > 0.0)
+        {
+            return Err(Problem::new(
+                "nozzle_mm",
+                format!("{diameter} mm must be above 0"),
+            ));
+        }
+        if self.follow_default == Some(true) {
+            if self.part.is_none() {
+                return Err(Problem::new(
+                    "part",
+                    "name the part that follows the project's default again",
+                ));
+            }
+            if self.names_a_choice() || self.refresh == Some(true) {
+                return Err(Problem::new(
+                    "follow_default",
+                    "a part that follows the project's default takes no choice of its own",
+                ));
+            }
+            return Ok(());
+        }
+        if !self.names_a_choice() && self.refresh != Some(true) {
+            return Err(Problem::new(
+                "printer",
+                "name what changes: a printer, nozzle, plate or material",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// What `set_target@1` reports.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TargetMeasure {
+    /// The target's name in targets.lock.
+    pub target: String,
+    /// The printer, nozzle, material and plate, as a line of text.
+    pub made_for: String,
+    /// The line before the call; none when there was no target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<String>,
+    /// Where the fit table comes from (F-501).
+    pub fit_source: String,
+    /// The parts whose target, or its values, the call changed.
+    pub parts: Vec<String>,
+}
+
+pub struct SetTarget;
+
+impl Tool for SetTarget {
+    const SPEC: ToolSpec = ToolSpec {
+        name: "set_target",
+        version: 1,
+        group: Group::Project,
+        effect: Effect::Propose,
+        risk: Risk::Confirm,
+        executor: &[Runs::Core],
+        fit_critical: false,
+        summary: "Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes.",
+        requirements: &["F-800", "F-805"],
+        // A part whose holes take their size from the fit table rebuilds
+        // for a new target (F-503), so it can fail as any edit can.
+        errors: &FEATURE_ERRORS,
+    };
+    type Input = SetTargetInput;
+    type Measure = TargetMeasure;
+
+    fn example() -> Example {
+        Example {
+            input: json!({ "part": "motor_mount", "material": "petg" }),
+            measure: json!({
+                "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg",
+                "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate",
+                "was": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
+                "fit_source": "default:bambu-lab-p1s/petg",
+                "parts": ["motor_mount"]
+            }),
+            warnings: vec![json!({ "code": "FIT_UNCALIBRATED", "part": "motor_mount" })],
+        }
+    }
+}

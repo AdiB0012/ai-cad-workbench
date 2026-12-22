@@ -331,6 +331,64 @@ fn broken_or_wrong_files_name_the_file_and_the_problem() {
 }
 
 #[test]
+fn a_project_made_for_a_target_starts_with_it_pinned() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("car");
+    let values = serde_json::json!({ "plate": "textured_pei" });
+    Project::create_for(&root, "car", Some(("p1s_petg", values.clone()))).unwrap();
+    let project = Project::open(&root).unwrap();
+    assert_eq!(project.manifest.target.as_deref(), Some("p1s_petg"));
+    let targets = project.read_targets().unwrap();
+    assert_eq!(
+        targets.into_iter().collect::<Vec<_>>(),
+        [("p1s_petg".to_string(), values)]
+    );
+    let text = fs::read_to_string(root.join(layout::PROJECT)).unwrap();
+    assert!(text.contains("target = \"p1s_petg\""), "{text}");
+}
+
+#[test]
+fn a_broken_targets_lock_names_the_file_and_the_problem() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, project) = new_project(&dir);
+    let path = root.join(layout::TARGETS);
+    for (text, expected) in [
+        (r#"{"targets": {}}"#, "schema_version is missing"),
+        (r#"{"schema_version": 1}"#, "targets"),
+        (
+            r#"{"schema_version": 1, "targets": {}, "colour": "red"}"#,
+            "colour",
+        ),
+        (
+            r#"{"schema_version": 1, "targets": {"P1S": {}}}"#,
+            "not a target name",
+        ),
+        (
+            r#"{"schema_version": 1, "targets": {"p1s": null}}"#,
+            "not an object",
+        ),
+        (r#"{"schema_version": 1, "targets": "#, "EOF"),
+        (
+            r#"{"schema_version": 2, "targets": {}, "new": 1}"#,
+            "written by a newer app",
+        ),
+    ] {
+        fs::write(&path, text).unwrap();
+        let err = project.read_targets().unwrap_err().to_string();
+        assert!(err.contains("targets.lock"), "{err}");
+        assert!(err.contains(expected), "{text}: {err}");
+    }
+    // A project from before the file, or one that lost it, has no targets.
+    fs::remove_file(&path).unwrap();
+    assert!(project.read_targets().unwrap().is_empty());
+
+    let bad = "schema_version = 1\nname = \"car\"\nunits = \"mm\"\ntarget = \"P1S/PETG\"\n";
+    fs::write(root.join(layout::PROJECT), bad).unwrap();
+    let err = Project::open(&root).unwrap_err().to_string();
+    assert!(err.contains("not a target name"), "{err}");
+}
+
+#[test]
 fn a_bad_parameter_name_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let (root, mut project) = new_project(&dir);

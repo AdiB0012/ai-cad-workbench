@@ -1,10 +1,20 @@
 # AI CAD Workbench system architecture
 
-Dec 21, 2026
+Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.43, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.44, draft. It implements Pflichtenheft version 0.11. A change to this document bumps the version and adds a row to the change table.
+
+### Changes in version 0.44
+
+Version 0.44 builds the manufacturing targets: the project's default, a part's own, and the values `targets.lock` pins (ACW-59, F-800, AD-13).
+
+| Area | Change |
+| --- | --- |
+| Data and storage | What `targets.lock` holds: one entry per target in use, with the whole printer profile, the whole material and the fit table. `project.toml` names the default. |
+| Executors | `set_target` runs in the core, on a catalog the app keeps from the library. |
+| Checks and targets | How a target is chosen, named, read back and refreshed, and what a new project starts with. |
 
 ### Changes in version 0.43
 
@@ -602,6 +612,7 @@ Every error names where it happened (part, feature, reference) and carries up to
 - **Feature tools** run in the core. The executor turns the input into the graph's form (Appendix A, 2.1), appends the feature to its part, declares the body a sketch or a `new` operation names, and writes the intent record. The rebuild gate then rebuilds the part, and the tool's measurements come from that rebuild, never from the executor.
 - **Sketches** have no solid, so the core measures them from the rebuild request: its loops, its open chains and the area they bound (Appendix A, 2.2).
 - **Edits of a part's graph** run in the core too: `set_feature`, `delete_feature`, `set_alias`, and `create_part` for a new part. The rebuild gate checks the part each one changes, so a deletion that a later feature depends on is refused at that feature, with its error (Appendix A, 2.7). A deletion is measured like an edit, over the whole part.
+- **`set_target`** runs in the core and pins from the printers, materials and fit tables of the app's library (Appendix A, 2.9). The app shares them with the executor as a catalog, and replaces it whenever the library changes. The library is not part of the model, so a replay of an action log gives the same target only with the same library; the change itself, the journal and undo hold every value.
 - **`measure` and `find_faces`** go to the geometry worker's `query`, on the part as the caller sees it: the committed model for a read, the staged one inside a turn.
 - **A tool without an executor** is refused with `DENIED`, which names the tool. The registry validates its input first, so every tool in the catalogue keeps its schema, whether it runs or not.
 
@@ -809,7 +820,7 @@ The project folder on disk is the durable truth. The core holds one in-memory co
 | File | Format | In git | Release |
 | --- | --- | --- | --- |
 | `project.toml`, `params.toml` | TOML | Yes | R1 |
-| `targets.lock` | JSON; the pinned fit table, material and printer profile | Yes | R1 |
+| `targets.lock` | JSON; each target in use, by name, with its printer profile, nozzle, plate, material and fit table. `project.toml` names the default | Yes | R1 |
 | `parts/*.feat.json` | JSON, Appendix B schema | Yes | R1 |
 | `parts/*.py` | Generated build123d script, read-only | Yes | R1 |
 | `intent.jsonl`, `prints.jsonl` | JSON Lines | Yes | R1 |
@@ -953,6 +964,12 @@ The next step for a part is derived the same way, from its status, its open warn
 ### Checks and targets
 
 - Every part has a manufacturing target: printer, nozzle, plate, material and fit table, from the project default or a per-part override (F-800).
+  - `targets.lock` holds each target something is made for, with the whole printer profile, the whole material and the fit table, and how the print reaches the printer. `target` in `project.toml` names the default, and `target` in a part's file its own (Appendix B, section 2).
+  - `set_target` is the only way to change one (Appendix A, 2.9). It keeps the values a target has pinned until the user asks for the library's, so a new calibration or an edited material changes no project by itself (AD-13).
+  - The fit table is the user's calibration for the printer and the material where there is one, else the default. Both are found by the material's fit key, so a material the user added uses the tables of the one it was copied from.
+  - The file is part of the project, and anyone may have edited it. The core checks a target each time it reads one. A target that breaks a rule is never used: the model summary names it with the reason, and setting the target again mends it.
+  - A new project starts with a Bambu Lab P1S, the nozzle and plate it ships with, and PLA. A project from before this version has no target until the user sets one.
+  - A target nothing is made for any more leaves the file. A print record therefore keeps the values it was printed with, not only the target's name (F-903, D-15).
 - **Printer profiles:** the Bambu Lab P1P and P1S profiles ship as data. Profiles from OrcaSlicer and PrusaSlicer are imported from their profile files into the library database (F-500, F-801).
   - The built-in profiles are TOML files in `crates/acw-print/data/printers/`, compiled into the app. Each holds the build volume, the usable area (printable area, edge margin, exclusion zones and printable height, as the vendor's slicer limits a stock printer), the enclosure, the nozzles and the plates, with the nozzle and plate that ship with the printer marked.
   - Every group of values cites its sources: a title, an address and the day the values were last compared with it. A profile whose values cite nothing, or cite a source it does not list, is refused. The checks are the rules engine's, shared with materials and fit tables.
