@@ -3,7 +3,8 @@
 //! parents apply in order, a later one over an earlier one, and the
 //! preset's own settings win over all of them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use super::Refusal;
 use super::convert::Settings;
@@ -11,6 +12,10 @@ use super::convert::Settings;
 /// How many presets may build on each other in one line. The deepest line
 /// OrcaSlicer 2.5 ships has under ten.
 const MAX_DEPTH: usize = 64;
+
+/// How many presets are searched for one text, which bounds how deep the
+/// search goes.
+const MAX_SEARCHED: usize = 256;
 
 /// One preset as its file holds it.
 #[derive(Debug, Clone, PartialEq)]
@@ -22,8 +27,10 @@ pub(super) struct Preset {
     pub parents: Vec<String>,
     /// Whether the slicer offers it. Others exist only to be built on.
     pub selectable: bool,
-    /// Its own settings, or why they do not read.
-    pub settings: Result<Settings, String>,
+    /// Its own settings, as far as they read.
+    pub settings: Settings,
+    /// Why one of them does not read, which refuses the preset.
+    pub wrong: Option<String>,
 }
 
 /// The presets of one vendor, or the user's own.
@@ -33,6 +40,8 @@ pub(super) struct Bundle {
     pub id: String,
     /// The vendor's name, as the slicer shows it.
     pub vendor: String,
+    /// The file that lists the presets.
+    pub file: PathBuf,
     presets: Vec<Preset>,
     by_name: HashMap<String, usize>,
     by_old_name: HashMap<String, usize>,
@@ -51,10 +60,16 @@ impl Bundle {
         Self {
             id,
             vendor,
+            file: PathBuf::new(),
             presets,
             by_name,
             by_old_name,
         }
+    }
+
+    /// The bundle, with the file that lists its presets.
+    pub(super) fn listed_in(self, file: PathBuf) -> Self {
+        Self { file, ..self }
     }
 
     pub(super) fn presets(&self) -> &[Preset] {
@@ -71,29 +86,52 @@ impl Bundle {
     }
 }
 
-/// Finds a preset by name.
-type Find<'a> = Box<dyn Fn(&str) -> Option<&'a Preset> + 'a>;
-
-/// Works out presets' full settings, each one once.
+/// Works out presets' full settings, each one once. A preset is always
+/// given with the bundle it is in, since vendors use the same names for
+/// different presets, such as `fdm_machine_common`.
 pub(super) struct Resolver<'a> {
-    /// Where a parent is looked up.
-    find: Find<'a>,
+    vendors: &'a [Bundle],
+    /// The user's own presets, which may build on any vendor's.
+    own: Option<&'a Bundle>,
     /// By the preset itself, since a user's preset may share its name with
     /// a vendor's.
     done: HashMap<*const Preset, Settings>,
 }
 
 impl<'a> Resolver<'a> {
-    pub(super) fn new(find: impl Fn(&str) -> Option<&'a Preset> + 'a) -> Self {
+    /// For the presets of `vendors`, and the user's `own` where they build
+    /// on others.
+    pub(super) fn new(vendors: &'a [Bundle], own: Option<&'a Bundle>) -> Self {
         Self {
-            find: Box::new(find),
+            vendors,
+            own,
             done: HashMap::new(),
         }
     }
 
-    /// The preset's settings, its parents' included.
-    pub(super) fn settings(&mut self, preset: &'a Preset) -> Result<Settings, Refusal> {
-        self.resolve(preset, &mut Vec::new())
+    /// The preset `name` that one in `home` builds on, with the bundle it
+    /// is in. A vendor's preset builds on that vendor's alone. A user's
+    /// names its parent without the vendor, so every vendor is searched,
+    /// then the user's own presets.
+    pub(super) fn parent(&self, home: &'a Bundle, name: &str) -> Option<(&'a Preset, &'a Bundle)> {
+        let within = |bundle: &'a Bundle| bundle.find(name).map(|preset| (preset, bundle));
+        if self.own.is_some_and(|own| std::ptr::eq(own, home)) {
+            self.vendors
+                .iter()
+                .find_map(within)
+                .or_else(|| within(home))
+        } else {
+            within(home)
+        }
+    }
+
+    /// The settings of a preset in `home`, its parents' included.
+    pub(super) fn settings(
+        &mut self,
+        preset: &'a Preset,
+        home: &'a Bundle,
+    ) -> Result<Settings, Refusal> {
+        self.resolve(preset, home, &mut Vec::new())
     }
 
     /// `line` holds the presets that build on this one. The
@@ -102,12 +140,15 @@ impl<'a> Resolver<'a> {
     fn resolve(
         &mut self,
         preset: &'a Preset,
+        home: &'a Bundle,
         line: &mut Vec<*const Preset>,
     ) -> Result<Settings, Refusal> {
-        let own = preset
-            .settings
-            .clone()
-            .map_err(|detail| Refusal::Unreadable { detail })?;
+        if let Some(detail) = &preset.wrong {
+            return Err(Refusal::Unreadable {
+                detail: detail.clone(),
+            });
+        }
+        let own = preset.settings.clone();
         if preset.parents.is_empty() {
             return Ok(own);
         }
@@ -122,15 +163,49 @@ impl<'a> Resolver<'a> {
         line.push(preset);
         let mut settings = Settings::default();
         for name in &preset.parents {
-            let parent = (self.find)(name).ok_or_else(|| Refusal::MissingParent {
-                parent: name.clone(),
-            })?;
-            settings = self.resolve(parent, line)?.over(settings);
+            let (parent, home) = self
+                .parent(home, name)
+                .ok_or_else(|| Refusal::MissingParent {
+                    parent: name.clone(),
+                })?;
+            settings = self.resolve(parent, home, line)?.over(settings);
         }
         line.pop();
         let settings = own.over(settings);
         self.done.insert(preset, settings.clone());
         Ok(settings)
+    }
+
+    /// One text setting of a preset in `home`, as [`Self::settings`] would
+    /// give it, also where another setting does not read or a parent is
+    /// missing.
+    pub(super) fn text(
+        &self,
+        preset: &'a Preset,
+        home: &'a Bundle,
+        get: fn(&Settings) -> Option<&String>,
+    ) -> Option<&'a String> {
+        self.search(preset, home, get, &mut HashSet::new())
+    }
+
+    /// A preset that is in `seen` has been searched, and has no value.
+    fn search(
+        &self,
+        preset: &'a Preset,
+        home: &'a Bundle,
+        get: fn(&Settings) -> Option<&String>,
+        seen: &mut HashSet<*const Preset>,
+    ) -> Option<&'a String> {
+        if !seen.insert(preset) || seen.len() > MAX_SEARCHED {
+            return None;
+        }
+        get(&preset.settings).or_else(|| {
+            // The later parent wins.
+            preset.parents.iter().rev().find_map(|name| {
+                let (parent, home) = self.parent(home, name)?;
+                self.search(parent, home, get, seen)
+            })
+        })
     }
 }
 
@@ -194,14 +269,16 @@ mod tests {
             renamed_from: Vec::new(),
             parents: parents.iter().map(|p| p.to_string()).collect(),
             selectable: true,
-            settings: Ok(settings),
+            settings,
+            wrong: None,
         }
     }
 
     fn resolve(presets: Vec<Preset>, name: &str) -> Result<Settings, Refusal> {
         let bundle = Bundle::new("x".into(), "X".into(), presets);
-        let mut resolver = Resolver::new(|name| bundle.find(name));
-        resolver.settings(bundle.find(name).unwrap())
+        let bundles = [bundle];
+        let mut resolver = Resolver::new(&bundles, None);
+        resolver.settings(bundles[0].find(name).unwrap(), &bundles[0])
     }
 
     #[test]
@@ -282,7 +359,7 @@ mod tests {
     #[test]
     fn a_parent_that_does_not_read_refuses_the_preset() {
         let mut broken = preset("broken", &[], &[]);
-        broken.settings = Err("printable_height is not a number".into());
+        broken.wrong = Some("printable_height is not a number".into());
         let refusal = resolve(vec![broken, preset("mine", &["broken"], &[])], "mine");
         assert_eq!(
             refusal,
@@ -290,6 +367,50 @@ mod tests {
                 detail: "printable_height is not a number".into()
             })
         );
+    }
+
+    #[test]
+    fn a_vendors_presets_build_on_that_vendors_alone() {
+        let vendor = |id: &str, height: &str| {
+            let common = preset("fdm_common", &[], &[("printable_height", height)]);
+            let one = preset(&format!("{id} One"), &["fdm_common"], &[]);
+            Bundle::new(id.into(), id.into(), vec![common, one])
+        };
+        let vendors = [vendor("Aaa", "100"), vendor("Zzz", "300")];
+        let own = Bundle::new(
+            "user".into(),
+            String::new(),
+            vec![
+                preset("Mine", &["Zzz One"], &[]),
+                preset("Mine too", &["Mine"], &[]),
+            ],
+        );
+        let mut resolver = Resolver::new(&vendors, Some(&own));
+        for mine in own.presets() {
+            let settings = resolver.settings(mine, &own).unwrap();
+            assert_eq!(settings.height, Some(300.0), "{}", mine.name);
+        }
+    }
+
+    #[test]
+    fn a_text_is_found_past_what_does_not_read() {
+        let mut common = preset("common", &[], &[("printer_model", "Common")]);
+        common.wrong = Some("printable_height is not a number".into());
+        let first = preset("first", &[], &[("printer_model", "First")]);
+        let mine = preset("mine", &["first", "gone", "common", "none"], &[]);
+        let none = preset("none", &["none"], &[]);
+        let bundles = [Bundle::new(
+            "x".into(),
+            "X".into(),
+            vec![common, first, mine, none],
+        )];
+        let resolver = Resolver::new(&bundles, None);
+        let model = |name: &str| {
+            let preset = bundles[0].find(name).unwrap();
+            resolver.text(preset, &bundles[0], |s| s.model.as_ref())
+        };
+        assert_eq!(model("mine").map(String::as_str), Some("Common"));
+        assert_eq!(model("none"), None);
     }
 
     #[test]

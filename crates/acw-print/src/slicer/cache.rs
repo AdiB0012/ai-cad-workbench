@@ -227,7 +227,8 @@ impl<'a> Reader<'a> {
                 .chain(includes)
                 .collect(),
             selectable: instantiation == "true",
-            settings: wrong.map_or(Ok(settings), Err),
+            settings,
+            wrong,
         })
     }
 
@@ -579,14 +580,14 @@ mod tests {
         let [common, model] = cache.bundle.presets() else {
             panic!("two printers");
         };
-        let settings = common.settings.as_ref().unwrap();
+        let settings = &common.settings;
         assert!(!common.selectable);
         assert!(common.parents.is_empty());
         assert_eq!(settings.technology.as_deref(), Some("FFF"));
         assert_eq!(settings.height, Some(250.0));
         assert_eq!(settings.min_layers, Some(vec![0.08]));
 
-        let settings = model.settings.as_ref().unwrap();
+        let settings = &model.settings;
         assert!(model.selectable);
         assert_eq!(model.parents, ["common", "gcode"]);
         assert_eq!(model.renamed_from, ["Old 0.4 nozzle"]);
@@ -607,8 +608,8 @@ mod tests {
         list[1].values = vec![("nozzle_diameter", Value::Text("wide"))];
         let cache = read("Acme", &file(&body("Acme", "1", &list))).unwrap();
         let presets = cache.bundle.presets();
-        assert!(presets[0].settings.is_ok());
-        assert!(presets[1].settings.as_ref().unwrap_err().contains("wide"));
+        assert_eq!(presets[0].wrong, None);
+        assert!(presets[1].wrong.as_ref().unwrap().contains("wide"));
     }
 
     fn error(bytes: &[u8]) -> String {

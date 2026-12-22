@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use super::convert::{self, Raw, Settings};
 use super::presets::{Bundle, Preset, split_list};
-use super::{Files, Found, Models, added_presets, stem};
+use super::{Files, Found, Models, Refusal, added_presets, stem};
 use crate::profile::Slicer;
 
 /// Every printer preset the user has in PrusaSlicer.
@@ -37,9 +37,10 @@ pub(super) fn presets(files: &mut Files<'_>) -> Vec<Found> {
             .iter()
             .find_map(|parent| vendors.iter().find(|b| b.find(parent).is_some()))
             .map_or("", |bundle| bundle.vendor.as_str());
-        let printer = settings(&fields)
-            .map_err(|detail| super::Refusal::Unreadable { detail })
-            .and_then(|s| convert::printer(Slicer::PrusaSlicer, &name, vendor, &s));
+        let printer = match settings(&fields) {
+            (settings, None) => convert::printer(Slicer::PrusaSlicer, &name, vendor, &settings),
+            (_, Some(detail)) => Err(Refusal::Unreadable { detail }),
+        };
         found.push(Found {
             preset: name,
             own: true,
@@ -49,7 +50,7 @@ pub(super) fn presets(files: &mut Files<'_>) -> Vec<Found> {
     }
     found.sort_by_cached_key(|f| f.preset.to_lowercase());
 
-    found.extend(added_presets(Slicer::PrusaSlicer, &vendors, &models));
+    found.extend(added_presets(files, Slicer::PrusaSlicer, &vendors, &models));
     found
 }
 
@@ -97,27 +98,33 @@ fn vendors(files: &mut Files<'_>) -> Vec<Bundle> {
             .into_iter()
             .map(|(name, fields)| {
                 let list = |key| split_list(fields.get(key).copied().unwrap_or_default());
+                let (settings, wrong) = settings(&fields);
                 Preset {
                     name: name.to_string(),
                     renamed_from: list("renamed_from"),
                     parents: list("inherits"),
                     selectable: !name.starts_with('*'),
-                    settings: settings(&fields),
+                    settings,
+                    wrong,
                 }
             })
             .collect();
-        bundles.push(Bundle::new(id, vendor, presets));
+        bundles.push(Bundle::new(id, vendor, presets).listed_in(path));
     }
     bundles.sort_by_cached_key(|b| (b.vendor.to_lowercase(), b.id.clone()));
     bundles
 }
 
-fn settings(fields: &BTreeMap<&str, &str>) -> Result<Settings, String> {
+/// The settings that read, and why one does not.
+fn settings(fields: &BTreeMap<&str, &str>) -> (Settings, Option<String>) {
     let mut settings = Settings::default();
+    let mut wrong = None;
     for (key, value) in fields {
-        settings.set(key, Raw::Text(vec![value.to_string()]))?;
+        if let Err(detail) = settings.set(key, Raw::Text(vec![value.to_string()])) {
+            wrong = Some(detail);
+        }
     }
-    Ok(settings)
+    (settings, wrong)
 }
 
 /// One `key = value` line of an INI file and the section it is in.

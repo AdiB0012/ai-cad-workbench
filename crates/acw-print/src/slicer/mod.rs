@@ -31,7 +31,6 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::profile::{PrinterProfile, Slicer};
-use convert::Settings;
 use presets::{Bundle, Resolver};
 
 /// The largest preset file that is read. The largest one OrcaSlicer 2.5
@@ -183,30 +182,39 @@ type Models = BTreeSet<(String, String, String)>;
 
 /// The vendors' own presets for the printers the user added. The slicers
 /// ship hundreds more, which they do not show either.
-fn added_presets(slicer: Slicer, vendors: &[Bundle], models: &Models) -> Vec<Found> {
+fn added_presets(
+    files: &mut Files<'_>,
+    slicer: Slicer,
+    vendors: &[Bundle],
+    models: &Models,
+) -> Vec<Found> {
     let mut found = Vec::new();
+    let mut resolver = Resolver::new(vendors, None);
     for bundle in vendors {
-        let mut resolver = Resolver::new(|name| bundle.find(name));
+        if !models.iter().any(|(vendor, ..)| *vendor == bundle.id) {
+            continue;
+        }
         for preset in bundle.presets().iter().filter(|p| p.selectable) {
-            let settings = resolver.settings(preset);
-            // A preset whose parent is missing still says which printer it
+            // A preset that does not resolve may still say which printer it
             // is for, so the user learns why it cannot be imported.
-            let of = |s: &Settings| {
-                let text = |t: &Option<String>| t.clone().unwrap_or_default();
-                (bundle.id.clone(), text(&s.model), text(&s.variant))
+            let model = resolver.text(preset, bundle, |s| s.model.as_ref());
+            let variant = resolver.text(preset, bundle, |s| s.variant.as_ref());
+            let (Some(model), Some(variant)) = (model, variant) else {
+                // It may be one of the user's, so its file is named.
+                if let Err(refusal) = resolver.settings(preset, bundle) {
+                    files.problem(&bundle.file, format!("{}: {refusal}", preset.name));
+                }
+                continue;
             };
-            let added = match (&settings, &preset.settings) {
-                (Ok(settings), _) | (Err(_), Ok(settings)) => models.contains(&of(settings)),
-                (Err(_), Err(_)) => false,
-            };
-            if added {
+            if models.contains(&(bundle.id.clone(), model.clone(), variant.clone())) {
+                let printer = resolver.settings(preset, bundle).and_then(|settings| {
+                    convert::printer(slicer, &preset.name, &bundle.vendor, &settings)
+                });
                 found.push(Found {
                     preset: preset.name.clone(),
                     own: false,
                     vendor: bundle.vendor.clone(),
-                    printer: settings.and_then(|settings| {
-                        convert::printer(slicer, &preset.name, &bundle.vendor, &settings)
-                    }),
+                    printer,
                 });
             }
         }

@@ -29,20 +29,13 @@ pub(super) fn presets(files: &mut Files<'_>) -> Vec<Found> {
     let vendors = vendors(files);
     let own = own_presets(files, &user_folder);
 
-    // A user's preset names its parent alone, so every vendor is searched,
-    // then the user's own presets.
-    let vendor_of = |name: &str| vendors.iter().find(|b| b.find(name).is_some());
-    let mut resolver = Resolver::new(|name| {
-        vendor_of(name)
-            .and_then(|bundle| bundle.find(name))
-            .or_else(|| own.find(name))
-    });
+    let mut resolver = Resolver::new(&vendors, Some(&own));
     let mut found: Vec<Found> = own
         .presets()
         .iter()
         .map(|preset| {
-            let vendor = vendor_behind(preset, &own, &vendor_of);
-            let printer = resolver.settings(preset).and_then(|settings| {
+            let vendor = vendor_behind(preset, &own, &resolver);
+            let printer = resolver.settings(preset, &own).and_then(|settings| {
                 convert::printer(Slicer::OrcaSlicer, &preset.name, vendor, &settings)
             });
             Found {
@@ -54,24 +47,21 @@ pub(super) fn presets(files: &mut Files<'_>) -> Vec<Found> {
         })
         .collect();
 
-    found.extend(added_presets(Slicer::OrcaSlicer, &vendors, &models));
+    found.extend(added_presets(files, Slicer::OrcaSlicer, &vendors, &models));
     found
 }
 
 /// The vendor whose preset the user's one builds on in the end, or nothing
 /// if it builds on none.
-fn vendor_behind<'a>(
-    preset: &Preset,
-    own: &Bundle,
-    vendor_of: &dyn Fn(&str) -> Option<&'a Bundle>,
-) -> &'a str {
+fn vendor_behind<'a>(preset: &Preset, own: &'a Bundle, resolver: &Resolver<'a>) -> &'a str {
     let mut seen = BTreeSet::new();
-    let mut parent = preset.parents.first().cloned();
-    while let Some(name) = parent.filter(|name| seen.insert(name.clone())) {
-        if let Some(bundle) = vendor_of(&name) {
-            return &bundle.vendor;
+    let mut parent = preset.parents.first();
+    while let Some(name) = parent.filter(|name| seen.insert(*name)) {
+        match resolver.parent(own, name) {
+            Some((_, home)) if !std::ptr::eq(home, own) => return &home.vendor,
+            Some((next, _)) => parent = next.parents.first(),
+            None => break,
         }
-        parent = own.find(&name).and_then(|p| p.parents.first().cloned());
     }
     ""
 }
@@ -150,6 +140,7 @@ fn vendors(files: &mut Files<'_>) -> Vec<Bundle> {
 
     let mut bundles = Vec::new();
     for (id, (json, opc)) in sources {
+        let list = json.clone();
         let index = json.and_then(|path| {
             let read = read_text(&path).and_then(|text| {
                 serde_json::from_str::<Value>(&text).map_err(|err| err.to_string())
@@ -164,7 +155,10 @@ fn vendors(files: &mut Files<'_>) -> Vec<Bundle> {
         });
         let binary = opc.and_then(|path| {
             match read_bytes(&path).and_then(|bytes| cache::read(&id, &bytes)) {
-                Ok(cache) => Some(cache),
+                Ok(mut cache) => {
+                    cache.bundle.file = path;
+                    Some(cache)
+                }
                 Err(detail) => {
                     files.problem(&path, detail);
                     None
@@ -179,7 +173,9 @@ fn vendors(files: &mut Files<'_>) -> Vec<Bundle> {
             {
                 binary.bundle
             }
-            (Some(index), _) => vendor_files(files, &system, id, &index),
+            (Some(index), _) => {
+                vendor_files(files, &system, id, &index).listed_in(list.unwrap_or_default())
+            }
         });
     }
     bundles.sort_by_cached_key(|b| (b.vendor.to_lowercase(), b.id.clone()));
@@ -251,7 +247,8 @@ fn read_preset(text: &str) -> Result<Preset, String> {
             .filter(|parent| !parent.is_empty())
             .collect(),
         selectable: string(&json["instantiation"]) == "true",
-        settings: wrong.map_or(Ok(settings), Err),
+        settings,
+        wrong,
     })
 }
 
@@ -579,6 +576,79 @@ mod tests {
         let scan = folder.scan();
         assert_eq!(height(&scan, name), 260.0);
         assert!(scan.problems[0].file.ends_with("Acme.json"));
+    }
+
+    #[test]
+    fn a_users_preset_stays_with_its_vendor() {
+        let folder = Folder::new();
+        folder.write("OrcaSlicer.conf", conf("", &[]));
+        // Both vendors have an `fdm_common`, as OrcaSlicer's do.
+        for (vendor, height) in [("Aaa", "100"), ("Zzz", "300")] {
+            folder
+                .write(
+                    &format!("system/{vendor}.json"),
+                    serde_json::json!({ "name": vendor, "version": "1", "machine_list": [
+                        { "name": "fdm_common", "sub_path": "common.json" },
+                        { "name": format!("{vendor} One"), "sub_path": "one.json" },
+                    ] })
+                    .to_string(),
+                )
+                .write(
+                    &format!("system/{vendor}/common.json"),
+                    serde_json::json!({
+                        "name": "fdm_common",
+                        "printable_area": ["0x0", "200x0", "200x200", "0x200"],
+                        "printable_height": height,
+                        "nozzle_diameter": ["0.4"],
+                    })
+                    .to_string(),
+                )
+                .write(
+                    &format!("system/{vendor}/one.json"),
+                    serde_json::json!({
+                        "name": format!("{vendor} One"),
+                        "inherits": "fdm_common",
+                        "instantiation": "true",
+                    })
+                    .to_string(),
+                );
+        }
+        folder.write(
+            "user/default/machine/Mine.json",
+            r#"{ "inherits": "Zzz One" }"#,
+        );
+        let scan = folder.scan();
+        assert_eq!(names(&scan), [("Mine", true, "Zzz")]);
+        assert_eq!(height(&scan, "Mine"), 300.0);
+    }
+
+    #[test]
+    fn an_added_printer_that_does_not_resolve_is_still_listed() {
+        let folder = Folder::new();
+        folder.write(
+            "OrcaSlicer.conf",
+            conf("", &[("Acme", "Acme One", "0.4;0.6")]),
+        );
+        acme(&folder, "1", "tall");
+        let scan = folder.scan();
+        // The 0.6 mm preset takes its model from the 0.4 mm one.
+        for name in ["Acme One 0.4 nozzle", "Acme One 0.6 nozzle"] {
+            let refusal = scan.preset(name).unwrap().printer.clone().unwrap_err();
+            assert!(refusal.to_string().contains("printable_height"), "{name}");
+        }
+        assert_eq!(scan.problems, []);
+
+        // Without its parent, nothing says which printer the 0.6 mm one is.
+        folder.write("system/Acme/machine/one-4.json", "{");
+        let scan = folder.scan();
+        assert_eq!(names(&scan), []);
+        let detail = |file: &str| {
+            let mut problems = scan.problems.iter();
+            let problem = problems.find(|p| p.file.replace('\\', "/") == file);
+            problem.map(|p| p.detail.as_str()).unwrap_or_default()
+        };
+        assert!(detail("system/Acme.json").contains("Acme One 0.6 nozzle"));
+        assert!(!detail("system/Acme/machine/one-4.json").is_empty());
     }
 
     #[test]
