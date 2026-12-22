@@ -30,6 +30,7 @@ use crate::printers::{DEFAULT_PRINTER, Printers, PrintersView};
 use crate::privacy::PrivacyView;
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, LimitSettings, ProviderKind};
+use crate::target::{MadeFor, TargetChoices};
 use crate::turn::{Halt, TurnControl};
 use acw_agent::{
     AgentError, Cause, Confirm, Conversation, Depth, Finished, Host, Limits, Outcome, PlanInput,
@@ -89,6 +90,8 @@ pub struct Slices {
     /// What the assistant's replies cost, per provider and project, with
     /// the budgets and prices (F-305).
     pub costs: crate::costs::CostsView,
+    /// What the open project and its parts can be made for (F-800).
+    pub targets: TargetChoices,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -102,11 +105,17 @@ pub struct ProjectInfo {
     pub saved: bool,
     /// Why the last save did not work, until a save works again.
     pub save_error: Option<Failure>,
+    /// The project's default target, which every part without its own
+    /// follows (F-800). `None` while the project has none.
+    pub made_for: Option<MadeFor>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PartView {
     pub id: String,
+    /// What the part is made for: its own target, or the project's
+    /// default (F-800).
+    pub made_for: Option<MadeFor>,
     /// The part's short names for faces, such as `top`, and the face name
     /// each stands for (Appendix B, 5.1, rule 5).
     pub aliases: BTreeMap<String, String>,
@@ -1324,6 +1333,7 @@ impl Workbench {
         self.chat = chat;
         if let Some(turn) = self.live.take() {
             turn.control.stop(Cause::User);
+            turn.provider.end_turn();
         }
     }
 
@@ -1483,6 +1493,14 @@ impl Workbench {
         self.failed = None;
         self.new_conversation();
         Ok(())
+    }
+
+    /// Save and close the open project as the app ends. The AI turn ends
+    /// first, so nothing it started outlives the app, also when the save
+    /// fails (F-309).
+    pub fn close_for_good(&mut self) -> Result<(), Failure> {
+        self.new_conversation();
+        self.close()
     }
 
     /// Write committed edits to the project files (NF-10). The autosave
@@ -2052,11 +2070,16 @@ impl Workbench {
     /// What a step of the turn leaves: the next reply, or a turn that has
     /// ended or waits for the user. A turn that has ended closes its
     /// workspace, unless its change waits for Accept or Reject; one that
-    /// waits for a click keeps it open.
+    /// waits for a click keeps it open. Either way its model stops what it
+    /// ran for the turn, such as Claude Code on the user's plan (F-309,
+    /// AD-23).
     fn settle(&mut self, finished: Finished, ctx: &Context, at: &str) -> Option<NextReply> {
         match finished {
             Finished::Next { id, request } => Some(NextReply { id, request }),
             Finished::Idle => {
+                if let Some(turn) = &self.live {
+                    turn.provider.end_turn();
+                }
                 let keep = matches!(
                     self.chat.waiting(),
                     Some(Waiting::Review | Waiting::Confirmation)
@@ -2228,13 +2251,16 @@ impl Workbench {
                         revision: transactions.revision(),
                         saved: !open.session.unsaved(transactions),
                         save_error: self.save_error.clone(),
+                        made_for: crate::target::of_project(state),
                     }),
                     meshes: self.view.iter().map(|v| v.mesh.clone()).collect(),
                     selection: self.selection.clone(),
                     parts: state
                         .part_ids()
-                        .map(|id| PartView {
+                        .zip(crate::target::of_parts(state))
+                        .map(|(id, made_for)| PartView {
                             id: id.to_string(),
+                            made_for,
                             aliases: aliases_of(state.part(id)),
                             features: features_of(state.part(id), state),
                         })
@@ -2264,6 +2290,10 @@ impl Workbench {
                     fixes: self.failed.as_ref().map(Failed::view),
                     fits: crate::calibration::FitsView::default(),
                     costs: crate::costs::CostsView::default(),
+                    targets: TargetChoices::of(
+                        &self.catalog.read().unwrap_or_else(PoisonError::into_inner),
+                        state,
+                    ),
                 }
             }
         }
@@ -3529,7 +3559,8 @@ mod tests {
 
         let dir = TempDir::new().unwrap();
         let mut wb = plate(&dir);
-        wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
+        let model = Arc::new(Scripted::new("scripted", []));
+        wb.set_provider(Some(Arc::clone(&model) as Arc<dyn Provider>));
         let turn = wb.chat_send("What is in it?", AT).unwrap();
         assert!(staging(&wb));
         let next = wb
@@ -3541,6 +3572,7 @@ mod tests {
             )
             .unwrap();
         assert!(staging(&wb), "the turn goes on");
+        assert_eq!(model.turns_ended(), 0, "and so does its model");
         let calls = &wb.chat.entries()[1].calls;
         assert!(calls[0].ok(), "{calls:?}");
         assert!(
@@ -3548,6 +3580,7 @@ mod tests {
                 .is_none()
         );
         assert!(!staging(&wb), "the turn ended and closed its workspace");
+        assert_eq!(model.turns_ended(), 1, "its model heard so");
 
         // A message the conversation refuses leaves no workspace open.
         assert_eq!(
@@ -3580,6 +3613,7 @@ mod tests {
         // the reply that ends late changes nothing.
         let turn = wb.chat_send("Again?", AT).unwrap();
         wb.close().unwrap();
+        assert_eq!(model.turns_ended(), 2, "its model stops with it");
         let late = replied("", &["get_model_summary"]);
         assert!(wb.chat_finish(turn.id, String::new(), late, AT).is_none());
         assert!(wb.chat.entries().is_empty());
@@ -4047,7 +4081,8 @@ mod tests {
             cancel.1.notify_all();
         });
         wb.open(&folder, AT).unwrap();
-        wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
+        let model = Arc::new(Scripted::new("scripted", []));
+        wb.set_provider(Some(Arc::clone(&model) as Arc<dyn Provider>));
         let plan = serde_json::json!({
             "summary": "A thicker plate",
             "steps": ["Set the base to 5 mm"],
@@ -4059,6 +4094,7 @@ mod tests {
             wb.chat_finish(turn.id, String::new(), planned, AT)
                 .is_none()
         );
+        assert_eq!(model.turns_ended(), 1, "the plan waits for the user");
         let reply = wb.chat.plans()[0].reply;
         let turn = wb.chat_approve(reply, None, AT).unwrap();
         let control = wb.turn_control().unwrap();
@@ -4077,6 +4113,7 @@ mod tests {
         let took = asked.elapsed();
         assert!(took < Duration::from_millis(100), "the stop took {took:?}");
         assert!(next.is_none(), "no reply follows a stop");
+        assert_eq!(model.turns_ended(), 2, "the model stops as well");
         assert!(!halt.held(), "the next call may start the worker again");
         let entry = wb.chat.entries().last().unwrap();
         assert_eq!(entry.state, acw_agent::State::Stopped);
@@ -4249,6 +4286,83 @@ mod tests {
         let based_on = open.path.transactions().revision();
         let refused = open.path.preview(request, based_on).error.unwrap();
         assert!(refused.message.contains("user-red-pla"), "{refused:?}");
+    }
+
+    /// F-800: each part shows what it is made for, and the picker's click
+    /// changes it as one undo step.
+    #[test]
+    fn each_part_shows_what_it_is_made_for_and_the_picker_changes_it() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = plate(&dir);
+        let shown = wb.snapshot().slices;
+        let materials = |slices: &Slices| {
+            let name = |made: &Option<MadeFor>| {
+                let made = made.as_ref().unwrap();
+                (made.target.as_ref().unwrap().material.id.clone(), made.own)
+            };
+            (
+                name(&project(slices).made_for),
+                name(&slices.parts[0].made_for),
+            )
+        };
+        let follows = (("pla".into(), false), ("pla".into(), false));
+        assert_eq!(materials(&shown), follows);
+        let printer = &shown.targets.printers[0];
+        assert!(!printer.nozzles.is_empty() && !printer.plates.is_empty());
+        assert!(shown.targets.materials.iter().any(|m| m.id == "petg"));
+
+        let input = serde_json::json!({
+            "part": "plate", "printer": "bambu-lab-p1s", "nozzle_mm": 0.4,
+            "nozzle_material": "stainless_steel", "plate": "textured_pei", "material": "petg"
+        });
+        let based_on = shown_revision(&wb);
+        let refused = wb
+            .edit("set_target", &input, "Target", false, based_on, AT)
+            .unwrap();
+        assert_eq!(
+            refused.error.as_ref().map(|e| e.code),
+            Some(acw_tools::ErrorCode::Denied)
+        );
+        let set = wb
+            .edit("set_target", &input, "Target", true, based_on, AT)
+            .unwrap();
+        assert!(set.ok, "{:?}", set.error);
+        let patch = wb.publish().unwrap();
+        assert_eq!(keys(&patch), ["history", "parts", "project"]);
+        let shown = wb.snapshot().slices;
+        assert_eq!(
+            materials(&shown),
+            (("pla".into(), false), ("petg".into(), true))
+        );
+
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        wb.publish();
+        assert_eq!(materials(&wb.snapshot().slices), follows);
+    }
+
+    /// F-502, F-800: the picker offers the user's materials as soon as the
+    /// library has them, and keeps one that only the project still holds.
+    #[test]
+    fn the_picker_offers_the_library_s_materials_and_the_project_s_own() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = Workbench::new();
+        wb.set_library(Ok(Library::in_memory().unwrap()));
+        wb.publish();
+        assert_eq!(wb.snapshot().slices.targets, TargetChoices::default());
+        wb.create(&dir.path().join("gearbox"), AT).unwrap();
+        let id = wb.material_add("pla", "Red PLA").unwrap();
+        let offered = |wb: &mut Workbench| {
+            wb.publish();
+            let materials = wb.snapshot().slices.targets.materials;
+            materials.iter().filter(|m| m.name == "Red PLA").count()
+        };
+        assert_eq!(offered(&mut wb), 1);
+        retarget(&mut wb, serde_json::json!({ "material": id }));
+        assert_eq!(offered(&mut wb), 1);
+        wb.material_remove(&id).unwrap();
+        assert_eq!(offered(&mut wb), 1);
+        retarget(&mut wb, serde_json::json!({ "material": "pla" }));
+        assert_eq!(offered(&mut wb), 0);
     }
 
     /// F-500, F-800: an imported printer is one a target can take, with the
@@ -4986,8 +5100,9 @@ mod tests {
 
         let patch = wb.publish().unwrap();
         assert_eq!((patch.base, patch.revision), (0, 1));
-        // An empty project changes only the project slice.
-        assert_eq!(keys(&patch), ["project"]);
+        // An empty project changes only the project slice, and what it can
+        // be made for (F-800).
+        assert_eq!(keys(&patch), ["project", "targets"]);
         let shown = wb.snapshot();
         assert_eq!(shown.revision, 1);
         let info = project(&shown.slices);

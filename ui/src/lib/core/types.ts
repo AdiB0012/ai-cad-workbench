@@ -24,6 +24,8 @@ export interface ProjectInfo {
   saved: boolean;
   /** Why the last save did not work, until a save works again. */
   save_error: Failure | null;
+  /** The project's default target, which every part without its own follows; `null` for none (F-800). */
+  made_for: MadeFor | null;
 }
 
 /** A value as a tool takes it: a number in the field's unit, an expression, or a word. */
@@ -53,6 +55,8 @@ export interface IntentView {
 
 export interface PartView {
   id: string;
+  /** What the part is made for: its own target, or the project's default (F-800). */
+  made_for: MadeFor | null;
   /** The part's short names for faces, such as `top`, and the face name each stands for. */
   aliases: Record<string, string>;
   features: FeatureView[];
@@ -158,6 +162,8 @@ export interface Slices {
   costs: CostsView;
   /** The built-in materials, the user's edits and the materials the user added (F-502). */
   materials: MaterialsView;
+  /** What the open project and its parts can be made for (F-800). */
+  targets: TargetChoices;
 }
 
 /** A feature, by its part and id. */
@@ -308,6 +314,13 @@ export interface MadeFor {
   /** `null` when the target cannot be used; `error` then says why. */
   target: TargetView | null;
   error: string | null;
+  /** The ids a target that cannot be used still names: the picker starts from them. */
+  kept: {
+    printer: string;
+    nozzle: { diameter_mm: number; material: NozzleMaterial };
+    plate: string;
+    material: string;
+  } | null;
 }
 
 export type NozzleMaterial = 'stainless_steel' | 'hardened_steel' | 'brass' | 'tungsten_carbide' | 'unknown';
@@ -327,6 +340,29 @@ export interface TargetView {
 export interface Named {
   id: string;
   name: string;
+}
+
+/** What the target picker offers (F-800). `set_target` takes the same. */
+export interface TargetChoices {
+  printers: PrinterChoice[];
+  materials: Named[];
+}
+
+export interface PrinterChoice extends Named {
+  nozzles: NozzleChoice[];
+  plates: PlateChoice[];
+}
+
+/** A nozzle the printer takes. `included`: it ships with the printer. */
+export interface NozzleChoice {
+  diameter_mm: number;
+  material: NozzleMaterial;
+  included: boolean;
+}
+
+/** A plate the printer takes. `included`: it ships with the printer. */
+export interface PlateChoice extends Named {
+  included: boolean;
 }
 
 /** A source a default fit table's values come from. Shown as text (F-810). */

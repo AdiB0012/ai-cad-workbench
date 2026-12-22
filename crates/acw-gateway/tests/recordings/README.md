@@ -32,6 +32,12 @@ Lines that start with `//` are comments the stand-in skips.
 API on this computer, so no account was involved. The session id and the
 message uuids are replaced with made-up ones, the working folder is `/work`,
 and the timing fields and Claude Code's own summary frame are left out.
+`tools.jsonl` was recorded the same way from Claude Code 2.1.355 with an MCP
+server on this computer: a step that calls two tools, one that calls one, and
+the answer. With `--mcp-config`, the stand-in is a client of the server named
+there: it lists the server's tools in the `init` frame, and where the
+recording gives the model a tool's result, it makes that call and gives the
+call's own result.
 `not_signed_in.jsonl` keeps the frames Claude Code printed without a
 sign-in, with Claude Code's usual message. `max_tokens.jsonl` and
 `rate_limited.jsonl` are edited by hand from those, in the shape the Agent

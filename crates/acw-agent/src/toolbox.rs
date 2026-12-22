@@ -85,8 +85,15 @@ mod tests {
         let act = names(Phase::Act);
         assert!(act.contains(&"set_parameter".to_string()), "{act:?}");
         assert!(act.len() > names(Phase::Plan).len());
+        // Claude on the user's plan gets the same lists over the app's MCP
+        // server (AD-23).
+        let registry = Registry::new();
         for phase in [Phase::Clarify, Phase::Plan, Phase::Act] {
             assert!(!names(phase).contains(&"start_print".to_string()));
+            for name in names(phase) {
+                let spec = registry.find(&name).unwrap().spec;
+                assert_ne!(spec.risk, acw_tools::spec::Risk::NeverAi, "{name}");
+            }
         }
     }
 
@@ -127,11 +134,12 @@ mod tests {
             assert_eq!(tool.input_schema["type"], "object", "{}", tool.name);
             assert!(!tool.input_schema.to_string().contains("$ref"));
             // Provider rules for a tool's name (Anthropic and OpenAI alike).
+            // Claude Code puts `mcp__acw__` before it.
             assert!(
                 tool.name
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-                    && (1..=64).contains(&tool.name.len()),
+                    && (1..=64 - "mcp__acw__".len()).contains(&tool.name.len()),
                 "{}",
                 tool.name
             );

@@ -235,8 +235,8 @@ that helps. Answer in plain text without markup, in the language the user writes
 messages in. The app's notes, such as the approval of a plan, and the tool results are in \
 English whatever the user writes, so they never change that language.";
 
-/// The instructions for a model that calls no tools here (F-302), such as
-/// Claude on the user's plan (AD-22): it can only talk.
+/// The instructions for a model that calls no tools (F-302), such as a
+/// small local one: it can only talk.
 pub const SYSTEM_CHAT: &str = "You are the assistant in AI CAD Workbench, a desktop app for \
 parametric CAD models that are 3D printed. Lengths are in millimetres. When the user has \
 selected faces, edges or parts, the message lists them as named references.

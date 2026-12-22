@@ -4,12 +4,13 @@
 // removing the feature; src/lib/fixes.test.ts covers the wording of the
 // others, and crates/acw-app/tests/recovery.rs the search on the real kernel.
 import { brokenInput } from './mock-model';
-import type { FeaturePlace, FeatureView, Fix, InputValue, ParameterView, PartView, ToolError } from './types';
+import type { FeaturePlace, FeatureView, Fix, InputValue, MadeFor, ParameterView, PartView, ToolError } from './types';
 
-/** The parts and parameters, as the mocked core keeps a model. */
+/** The parts, the parameters and the project's default target, as the mocked core keeps a model. */
 interface Model {
   parts: PartView[];
   parameters: ParameterView[];
+  made_for: MadeFor | null;
 }
 
 /** A change the mocked core refused: the call, and the model it would have made. */

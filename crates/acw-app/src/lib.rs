@@ -287,11 +287,11 @@ fn follow_month<R: Runtime>(app: &AppHandle<R>, bench: &Bench) -> Result<(), wor
 }
 
 /// Saves and closes the open project when the app ends, so its files hold
-/// every committed edit.
+/// every committed edit, and stops the AI turn under way.
 fn save_on_exit<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
     if let RunEvent::Exit = event
         && let Some(bench) = tauri::Manager::try_state::<Bench>(app)
-        && let Err(err) = bench.change(app, |wb, _| wb.close())
+        && let Err(err) = bench.close_for_good(app)
     {
         eprintln!("the project was not saved on exit: {}", err.detail);
     }
