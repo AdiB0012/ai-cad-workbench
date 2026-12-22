@@ -14,9 +14,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use acw_gateway::claude_code::{self, ClaudeCode};
-use acw_gateway::{GatewayError, Part, Piece, Provider, Reply, Stop, Usage};
+use acw_gateway::{
+    ChatRequest, GatewayError, Message, Part, Piece, Provider, Reply, Role, Stop, ToolCall,
+    ToolDef, ToolResult, Usage,
+};
 use acw_net::Net;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const FAKE: &str = env!("CARGO_BIN_EXE_acw-fake-claude-code");
 
@@ -142,7 +145,10 @@ fn recording(name: &str) -> PathBuf {
 }
 
 async fn ask(provider: &dyn Provider, max_tokens: u32) -> Outcome {
-    let request = common::conversation(true, max_tokens);
+    ask_for(provider, &common::conversation(true, max_tokens)).await
+}
+
+async fn ask_for(provider: &dyn Provider, request: &ChatRequest) -> Outcome {
     let mut text = String::new();
     let mut pieces = 0;
     let mut thought = false;
@@ -153,7 +159,7 @@ async fn ask(provider: &dyn Provider, max_tokens: u32) -> Outcome {
         }
         Piece::Thinking => thought = true,
     };
-    let result = provider.chat(&request, &mut sink).await;
+    let result = provider.chat(request, &mut sink).await;
     Outcome {
         text,
         pieces,
@@ -554,4 +560,390 @@ async fn stopping_a_reply_stops_what_the_program_started() {
     switch.await.unwrap();
     assert_eq!(outcome.result.unwrap_err().code(), "model_unreachable");
     assert!(ends(pid_of(&cut_pid)).await, "the launcher's child ended");
+}
+
+/// The first request of a turn with tools: the two the recording
+/// `tools.jsonl` calls.
+fn tool_request() -> ChatRequest {
+    let tool = |name: &str| ToolDef {
+        name: name.into(),
+        description: format!("The app's {name}."),
+        input_schema: json!({ "type": "object", "properties": {} }),
+    };
+    ChatRequest {
+        system: "Be brief.".into(),
+        messages: vec![Message {
+            role: Role::User,
+            parts: vec![Part::Text("How thick is the plate?".into())],
+        }],
+        max_tokens: 1000,
+        tools: vec![tool("measure"), tool("get_model_summary")],
+    }
+}
+
+/// `request` as the agent loop goes on from it: with the reply, and a
+/// result for each of its calls. The result of a `lid` is a failure.
+fn answered(mut request: ChatRequest, reply: &Reply) -> ChatRequest {
+    let results = reply
+        .calls()
+        .map(|call| {
+            Part::ToolResult(ToolResult {
+                call_id: call.id.clone(),
+                content: format!("{} of {}", call.name, call.input["part"]),
+                is_error: call.input["part"] == "lid",
+            })
+        })
+        .collect();
+    request.messages.push(Message {
+        role: Role::Assistant,
+        parts: reply.content.clone(),
+    });
+    request.messages.push(Message {
+        role: Role::User,
+        parts: results,
+    });
+    request
+}
+
+fn call(id: &str, name: &str, input: Value) -> Part {
+    Part::ToolCall(ToolCall {
+        id: id.into(),
+        name: name.into(),
+        input,
+    })
+}
+
+fn tokens(input_tokens: u64, output_tokens: u64) -> Usage {
+    Usage {
+        input_tokens,
+        output_tokens,
+    }
+}
+
+/// Claude Code calls the app's tools over the app's MCP server, and each
+/// step of the model comes back to the agent loop as a reply of its own
+/// (AD-23).
+#[tokio::test]
+async fn each_step_that_calls_tools_is_a_reply_and_the_next_brings_its_results() {
+    let setup = Setup::new();
+    let net = common::net(false);
+    let adapter = setup.adapter(&net, Some(&recording("tools.jsonl")), None);
+    let first = tool_request();
+    let one = ask_for(&adapter, &first).await;
+    assert_eq!(one.text, "Let me look.");
+    let one = one.result.unwrap();
+    assert_eq!(
+        one,
+        Reply {
+            stop: Stop::ToolUse,
+            usage: tokens(100, 20),
+            content: vec![
+                Part::Text("Let me look.".into()),
+                call(
+                    "toolu_01MadeUpCallId0000000001",
+                    "measure",
+                    json!({ "part": "plate", "of": "bbox" })
+                ),
+                call(
+                    "toolu_01MadeUpCallId0000000002",
+                    "measure",
+                    json!({ "part": "lid" })
+                ),
+            ],
+            thought: false,
+        }
+    );
+    assert_eq!(setup.left().len(), 2, "its files stay while it waits");
+
+    let second = answered(first, &one);
+    let two = ask_for(&adapter, &second).await.result.unwrap();
+    assert_eq!(
+        two,
+        Reply {
+            stop: Stop::ToolUse,
+            usage: tokens(101, 21),
+            content: vec![call(
+                "toolu_01MadeUpCallId0000000003",
+                "get_model_summary",
+                json!({})
+            )],
+            thought: false,
+        }
+    );
+    let third = answered(second, &two);
+    let three = ask_for(&adapter, &third).await;
+    assert_eq!(three.text, "It is 4 mm thick.");
+    // The program's result counts the whole run; the reply has its share.
+    assert_eq!(
+        three.result,
+        Ok(Reply {
+            stop: Stop::End,
+            usage: tokens(102, 22),
+            content: vec![Part::Text("It is 4 mm thick.".into())],
+            thought: false,
+        })
+    );
+
+    let got = setup.got();
+    // It started once, on the first request.
+    assert_eq!(got["input"], ClaudeCode::input(&tool_request()));
+    let listed: Vec<&str> = got["listed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, ["measure", "get_model_summary"], "nothing else");
+    // Each call got the result the agent loop gave it.
+    let given: Vec<(&str, &str, bool)> = got["calls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|call| {
+            let result = &call["answer"]["result"];
+            (
+                call["id"].as_str().unwrap(),
+                result["content"][0]["text"].as_str().unwrap(),
+                result["isError"].as_bool().unwrap_or(false),
+            )
+        })
+        .collect();
+    assert_eq!(
+        given,
+        [
+            (
+                "toolu_01MadeUpCallId0000000001",
+                "measure of \"plate\"",
+                false
+            ),
+            ("toolu_01MadeUpCallId0000000002", "measure of \"lid\"", true),
+            (
+                "toolu_01MadeUpCallId0000000003",
+                "get_model_summary of null",
+                false
+            ),
+        ]
+    );
+    // The model's requests are in the connection log, one for each reply.
+    let log = net.log().connections;
+    assert_eq!(log.len(), 3);
+    assert!(
+        log.iter()
+            .all(|c| c.allowed && c.host == "api.anthropic.com" && c.purpose == "claude_code")
+    );
+    assert!(setup.left().is_empty(), "nothing is left in the folder");
+}
+
+/// The token goes to Claude Code in a variable: it is on no command line
+/// and in no file (NF-13, NF-15).
+#[tokio::test]
+async fn the_tool_server_s_token_is_in_the_environment_only() {
+    let setup = Setup::new();
+    let adapter = setup.adapter(
+        &common::net(false),
+        Some(&recording("tools.jsonl")),
+        Some("hang"),
+    );
+    let reply = ask_for(&adapter, &tool_request()).await.result.unwrap();
+    assert_eq!(reply.stop, Stop::ToolUse);
+    let got = setup.got();
+    assert_eq!(got["token_chars"], 64, "256 bits");
+    assert_eq!(got["token_on_the_command_line"], false);
+    assert_eq!(got["token_in_the_file"], false);
+    let file: Value = serde_json::from_str(got["tools_file"].as_str().unwrap()).unwrap();
+    let servers = file["mcpServers"].as_object().unwrap();
+    assert_eq!(servers.len(), 1, "the app's server and nothing else");
+    let server = &servers["acw"];
+    assert_eq!(
+        server["headers"]["Authorization"],
+        "Bearer ${ACW_MCP_TOKEN}"
+    );
+    assert!(
+        server["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("http://127.0.0.1:"),
+        "{server}"
+    );
+    #[cfg(unix)]
+    assert_eq!(got["tools_file_mode"], 0o600);
+    // A proxy of the user's does not get the calls.
+    assert!(
+        got["env"]["NO_PROXY"]
+            .as_str()
+            .unwrap()
+            .contains("127.0.0.1")
+    );
+    assert_eq!(got["env"]["ENABLE_TOOL_SEARCH"], "false");
+    // A run without tools has neither server nor token.
+    let adapter = setup.adapter(&common::net(false), Some(&recording("text.jsonl")), None);
+    ask(&adapter, 10).await.result.unwrap();
+    let got = setup.got();
+    assert_eq!(got["token_chars"], Value::Null);
+    assert_eq!(got["tools_file"], Value::Null);
+}
+
+/// A Claude Code that did not take the app's tools would only talk.
+#[tokio::test]
+async fn a_claude_code_without_the_app_s_tools_says_so_and_stops() {
+    let setup = Setup::new();
+    let lines = std::fs::read_to_string(recording("tools.jsonl")).unwrap();
+    let failed = setup.dir.path().join("failed.jsonl");
+    std::fs::write(
+        &failed,
+        lines
+            .replace(r#""status":"connected""#, r#""status":"failed""#)
+            .replace(
+                r#""tools":["mcp__acw__get_model_summary","mcp__acw__measure"]"#,
+                r#""tools":[]"#,
+            ),
+    )
+    .unwrap();
+    let adapter = setup.adapter(&common::net(false), Some(&failed), Some("hang"));
+    let err = ask_for(&adapter, &tool_request()).await.result.unwrap_err();
+    assert_eq!(err.code(), "model_setup");
+    assert!(
+        err.to_string().contains("did not take the app's tools"),
+        "{err}"
+    );
+    assert!(setup.left().is_empty());
+}
+
+/// The agent loop goes on with other tools, such as in the next phase, or
+/// with a message of the user's: a new Claude Code gets the conversation.
+#[tokio::test]
+async fn a_request_that_is_not_the_waiting_step_s_starts_claude_code_anew() {
+    let setup = Setup::new();
+    let net = common::net(false);
+    let adapter = setup.adapter(&net, Some(&recording("tools.jsonl")), None);
+    let first = tool_request();
+    let one = ask_for(&adapter, &first).await.result.unwrap();
+    let results = answered(first, &one);
+    let mut other_tools = results.clone();
+    other_tools.tools.pop();
+    other_tools.tools.push(ToolDef {
+        name: "get_model_summary".into(),
+        description: "Another description.".into(),
+        input_schema: json!({ "type": "object" }),
+    });
+    let mut a_note_more = results.clone();
+    a_note_more.messages[2]
+        .parts
+        .push(Part::Text("And the lid?".into()));
+    let mut a_result_less = results.clone();
+    a_result_less.messages[2].parts.pop();
+    for request in [other_tools, a_note_more, a_result_less] {
+        let again = ask_for(&adapter, &request).await.result.unwrap();
+        // The stand-in starts over with its recording.
+        assert_eq!(again, one);
+        let got = setup.got();
+        assert_eq!(got["input"], ClaudeCode::input(&request));
+        assert_eq!(got["calls"], json!([]), "no result went to the new one");
+        assert_eq!(setup.left().len(), 2, "the one before is gone");
+    }
+}
+
+/// Ending the turn ends a Claude Code that waits, with what it started and
+/// its tool server (F-309). So does turning local-only mode on (F-304).
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_waiting_claude_code_ends_with_the_turn_and_in_local_only_mode() {
+    let setup = Setup::new();
+    let launcher = setup.launcher("claude", "");
+    for by_mode in [false, true] {
+        let net = common::net(false);
+        let pid = setup.dir.path().join(format!("{by_mode}.pid"));
+        let adapter = ClaudeCode::new(
+            Arc::clone(&net),
+            launcher.clone(),
+            setup.workdir(),
+            "claude-opus-5-5",
+        )
+        .with_env("ACW_FAKE_CLAUDE_LOG", setup.log().to_str().unwrap())
+        .with_env(
+            "ACW_FAKE_CLAUDE_REPLAY",
+            recording("tools.jsonl").to_str().unwrap(),
+        )
+        .with_env("ACW_FAKE_CLAUDE_PID", pid.to_str().unwrap());
+        let first = tool_request();
+        let one = ask_for(&adapter, &first).await.result.unwrap();
+        let pid = std::fs::read_to_string(&pid).unwrap().parse().unwrap();
+        assert!(runs(pid), "it waits for the results");
+        let file: Value =
+            serde_json::from_str(setup.got()["tools_file"].as_str().unwrap()).unwrap();
+        let address = file["mcpServers"]["acw"]["url"]
+            .as_str()
+            .unwrap()
+            .trim_start_matches("http://")
+            .trim_end_matches("/mcp")
+            .to_string();
+        assert!(tokio::net::TcpStream::connect(&address).await.is_ok());
+
+        if by_mode {
+            net.set_local_only(true);
+        } else {
+            adapter.end_turn();
+        }
+        assert!(ends(pid).await, "the launcher's child ended");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(tokio::net::TcpStream::connect(&address).await.is_err());
+        assert!(setup.left().is_empty());
+
+        let next = ask_for(&adapter, &answered(first, &one)).await.result;
+        if by_mode {
+            assert_eq!(next.unwrap_err().code(), "model_unreachable");
+            let log = net.log().connections;
+            assert!(log.iter().any(|c| !c.allowed), "the log has the refusal");
+        } else {
+            assert_eq!(next, Ok(one), "the next request starts it anew");
+        }
+    }
+}
+
+/// A stop while a step streams, and one while the reply that was kept goes
+/// on, end the program (F-309). A turn that ends while its reply does
+/// leaves none behind.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn stopping_a_later_step_stops_claude_code() {
+    let setup = Setup::new();
+    // The second step's message, up to its first call, never ends.
+    let lines = std::fs::read_to_string(recording("tools.jsonl")).unwrap();
+    let half = setup.dir.path().join("second.jsonl");
+    std::fs::write(&half, lines.lines().take(24).collect::<Vec<_>>().join("\n")).unwrap();
+    let pid = setup.dir.path().join("claude.pid");
+    let adapter = setup
+        .adapter(&common::net(false), Some(&half), Some("hang"))
+        .with_env("ACW_FAKE_CLAUDE_PID", pid.to_str().unwrap());
+    let first = tool_request();
+    let one = ask_for(&adapter, &first).await.result.unwrap();
+    let second = answered(first, &one);
+    let dropped =
+        tokio::time::timeout(Duration::from_millis(1000), ask_for(&adapter, &second)).await;
+    assert!(dropped.is_err(), "the second step never ends");
+    let pid = std::fs::read_to_string(&pid).unwrap().parse().unwrap();
+    assert!(ends(pid).await);
+    assert!(setup.left().is_empty());
+}
+
+#[tokio::test]
+async fn a_turn_that_ends_during_its_reply_leaves_no_claude_code_waiting() {
+    let setup = Setup::new();
+    let adapter = setup.adapter(
+        &common::net(false),
+        Some(&recording("tools.jsonl")),
+        Some("hang"),
+    );
+    let request = tool_request();
+    let mut ended = false;
+    let mut sink = |_: Piece| {
+        // The turn ends while the reply streams.
+        if !ended {
+            ended = true;
+            adapter.end_turn();
+        }
+    };
+    let reply = adapter.chat(&request, &mut sink).await.unwrap();
+    assert_eq!(reply.stop, Stop::ToolUse);
+    assert!(setup.left().is_empty(), "nothing waits for results");
 }

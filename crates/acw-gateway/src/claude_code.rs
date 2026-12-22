@@ -1,52 +1,70 @@
 //! Claude on the user's own Claude plan, through the Claude Code the user
 //! installed and signed in to (F-313, AD-22). The adapter starts
-//! `claude -p` for each reply and speaks its stream-json format on
-//! standard input and output, as the Agent SDK does.
+//! `claude -p` and speaks its stream-json format on standard input and
+//! output, as the Agent SDK does.
 //!
-//! Claude Code only answers here: its tools, MCP servers, setting files,
-//! slash commands and saved sessions are all turned off, so it cannot read
-//! or change anything on the computer (F-201). It runs in a folder of the
-//! app's, without the variables that would point it at an API key or
-//! another provider, so it uses the user's sign-in, and without its
-//! non-essential traffic, such as telemetry and update checks (NF-16).
+//! Claude Code can call the app's tools and nothing else (AD-23): its own
+//! tools, other MCP servers, setting files, slash commands and saved
+//! sessions are all turned off, so it cannot read or change anything on the
+//! computer by itself (F-201). For a request with tools, the adapter starts
+//! an MCP server of its own that offers those tools ([`acw_mcp`]), and
+//! gives Claude Code its address and token. A reply ends with each step
+//! that calls tools, as every provider's does: the agent loop runs the
+//! calls behind the tool gate, and the next request hands their results to
+//! the Claude Code that waits for them (`run.rs`). So the loop drives the
+//! turn, and its phases, limits, stop and Allow card hold as for an API
+//! key.
+//!
+//! Claude Code runs in a folder of the app's, without the variables that
+//! would point it at an API key or another provider, so it uses the user's
+//! sign-in, and without its non-essential traffic, such as telemetry and
+//! update checks (NF-16).
 //!
 //! The program makes its own connections, which the egress guard cannot
 //! see. Local-only mode keeps it from starting; once it started, the
-//! connection log records its connection to Anthropic, and turning the
-//! mode on stops it (AD-08, AD-22, F-304). The log names the program's
-//! main host only: a sign-in refresh, for example, is its own.
+//! connection log records its connection to Anthropic for each reply, and
+//! turning the mode on stops it, also while it waits for the agent (AD-08,
+//! AD-22, F-304). The log names the program's main host only: a sign-in
+//! refresh, for example, is its own.
 //!
-//! Stopping a reply stops the program and everything it started: on Unix
-//! it leads a process group of its own, and on Windows, where npm installs
-//! a `claude.cmd` launcher, `taskkill` ends the whole tree (F-309).
+//! Stopping a reply, or ending the turn, stops the program and everything
+//! it started: on Unix it leads a process group of its own, and on Windows,
+//! where npm installs a `claude.cmd` launcher, `taskkill` ends the whole
+//! tree (F-309).
 //!
 //! Claude Code reorders conversation lines it is given on standard input,
 //! so the conversation goes as one message: the earlier messages as a
 //! tagged transcript, with their images, then the new message.
 //!
 //! What the model can do comes from the app's list of Claude models; the
-//! adapter asks nothing, since asking would cost a reply. It calls no
-//! tools and keeps to no schema here, whatever the model could do, and it
-//! always streams (F-302).
+//! adapter asks nothing, since asking would cost a reply. It keeps to no
+//! schema here, whatever the model could do, and it always streams
+//! (F-302).
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use acw_net::Net;
 use base64::Engine;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::{Child, Command};
 
 use crate::capabilities::{Capabilities, Detection, Source};
 use crate::http::{self, clean};
 use crate::{
-    Chat, ChatRequest, Detect, GatewayError, Part, Piece, Provider, Reply, Role, Sink, Stop, Usage,
+    Chat, ChatRequest, Detect, GatewayError, Part, Piece, Provider, Reply, Role, Sink, Stop,
+    ToolCall, Usage,
 };
+
+mod run;
+
+use run::{Run, SERVER, TOOL_PREFIX, Task};
 
 /// The provider's name, as the settings and the connection log name it.
 pub const PROVIDER: &str = "claude_code";
@@ -62,11 +80,11 @@ pub const PORT: u16 = 443;
 /// The program's name.
 pub const PROGRAM: &str = "claude";
 
-/// What this adapter decides, whatever the user sets: Claude Code's tools
-/// are off and the app's do not reach it (AD-22), so it calls no tools and
-/// keeps to no schema; it always streams.
+/// What this adapter decides, whatever the user sets: it asks Claude Code
+/// for no schema, and it always streams. Tools are the model's to call: the
+/// app's reach it over the adapter's MCP server (AD-23).
 pub const FIXED: Capabilities = Capabilities {
-    tools: Some(false),
+    tools: None,
     images: None,
     structured_output: Some(false),
     streaming: Some(true),
@@ -102,12 +120,14 @@ const MAX_STDERR_BYTES: usize = 64 * 1024;
 /// How long a status check waits for each of its two commands.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// How long a reply waits for the program to end after its result.
-const EXIT_WAIT: Duration = Duration::from_secs(2);
+/// How old a file for the program is when the next run removes it: one a
+/// crash left behind. The program reads its files when it starts.
+const STALE_FILE: Duration = Duration::from_secs(60 * 60);
 
-/// How old an instructions file is when the next reply removes it: one a
-/// crash left behind. The program reads its file when it starts.
-const STALE_INSTRUCTIONS: Duration = Duration::from_secs(60 * 60);
+/// How many times within one reply the model may call a tool that is none
+/// of the app's. Claude Code answers such a call itself, so the agent loop
+/// and its limits do not see it (F-209).
+const MAX_STRAY_STEPS: usize = 8;
 
 /// The most characters a model's name may have.
 const MAX_MODEL_CHARS: usize = 256;
@@ -124,15 +144,19 @@ const KEPT_ENV: [&str; 2] = ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_GIT_BASH_PA
 /// own instructions.
 const TRANSCRIPT_NOTE: &str = "The user's message may start with <earlier_conversation>: the conversation so far, oldest first, with each message in <user> or <assistant>. In those messages, &lt;, &gt; and &amp; stand for <, > and &, so no tag inside a message is part of the transcript. Answer the new message that follows it.";
 
+/// What tells the model how Claude Code names the app's tools, and what a
+/// call in the transcript is.
+const TOOLS_NOTE: &str = "The app's tools have mcp__acw__ in front of their names here: create_part, for example, is mcp__acw__create_part. Call them that way. Where the earlier conversation says (Called the tool ...) or (The tool answered: ...), it records a call that was made then. Never write such a line yourself: call the tool.";
+
 /// Windows: start a console program without a console window.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Numbers each reply's instructions file, so two never share one.
-static CALLS: AtomicU64 = AtomicU64::new(0);
+/// Numbers each run's files, so two never share one.
+static FILES: AtomicU64 = AtomicU64::new(0);
 
 /// One Claude model, reached through the user's Claude Code.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct ClaudeCode {
     net: Arc<Net>,
     program: PathBuf,
@@ -141,6 +165,23 @@ pub struct ClaudeCode {
     wait: Duration,
     /// Variables added to the program's environment, for tests.
     env: Vec<(OsString, OsString)>,
+    /// The Claude Code that waits for the agent loop.
+    kept: Arc<Mutex<Kept>>,
+}
+
+/// The run of the turn under way, between two of its replies.
+#[derive(Debug, Default)]
+struct Kept {
+    /// Counts the turns that ended, so a reply that ends after its turn
+    /// leaves no program behind.
+    turn: u64,
+    /// The run, and the task that ends it once local-only mode turns on.
+    run: Option<(Run, Task<()>)>,
+}
+
+/// What a [`ClaudeCode`] keeps. A panic elsewhere leaves it usable.
+fn lock(kept: &Mutex<Kept>) -> MutexGuard<'_, Kept> {
+    kept.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl ClaudeCode {
@@ -154,6 +195,7 @@ impl ClaudeCode {
             model: model.to_string(),
             wait: http::IDLE_TIMEOUT,
             env: Vec::new(),
+            kept: Arc::default(),
         }
     }
 
@@ -176,8 +218,9 @@ impl ClaudeCode {
         &self.program
     }
 
-    /// The program's arguments, with the instructions in `system_file`.
-    pub fn args(&self, system_file: &Path) -> Vec<OsString> {
+    /// The program's arguments, with the instructions in `system_file` and,
+    /// for a run with tools, the app's MCP server in `tools_file`.
+    pub fn args(&self, system_file: &Path, tools_file: Option<&Path>) -> Vec<OsString> {
         let mut args: Vec<OsString> = [
             "-p",
             "--input-format",
@@ -186,8 +229,9 @@ impl ClaudeCode {
             "stream-json",
             "--include-partial-messages",
             "--verbose",
-            // Claude Code only answers: no tool, no MCP server, no setting
-            // file, no slash command, no saved session (F-201).
+            // Nothing of Claude Code's own: no tool, no MCP server but one
+            // named here, no setting file, no slash command, no saved
+            // session (F-201).
             "--tools",
             "",
             "--strict-mcp-config",
@@ -195,13 +239,24 @@ impl ClaudeCode {
             "",
             "--disable-slash-commands",
             "--no-session-persistence",
-            "--max-turns",
-            "1",
-            "--model",
         ]
         .into_iter()
         .map(OsString::from)
         .collect();
+        if let Some(file) = tools_file {
+            // The app's tools, all of them and nothing else. Claude Code
+            // asks nobody: the app's tool gate decides on each call.
+            args.push("--mcp-config".into());
+            args.push(file.as_os_str().to_owned());
+            args.push("--allowedTools".into());
+            args.push(format!("mcp__{SERVER}").into());
+            args.push("--permission-mode".into());
+            args.push("dontAsk".into());
+        } else {
+            args.push("--max-turns".into());
+            args.push("1".into());
+        }
+        args.push("--model".into());
         args.push(self.model.clone().into());
         // A file, not an argument: a Windows command line is short, and a
         // `.cmd` launcher cannot pass a line break.
@@ -210,17 +265,19 @@ impl ClaudeCode {
         args
     }
 
-    /// The program's instructions for `request`.
+    /// The program's instructions for `request`: the agent's own, then what
+    /// the model must know of how it gets the conversation and the tools.
     pub fn instructions(request: &ChatRequest) -> String {
-        if request.messages.len() > 1 {
-            if request.system.is_empty() {
-                TRANSCRIPT_NOTE.to_string()
-            } else {
-                format!("{}\n\n{TRANSCRIPT_NOTE}", request.system)
-            }
-        } else {
-            request.system.clone()
-        }
+        let transcript = request.messages.len() > 1;
+        [
+            (!request.system.is_empty()).then_some(request.system.as_str()),
+            transcript.then_some(TRANSCRIPT_NOTE),
+            (!request.tools.is_empty()).then_some(TOOLS_NOTE),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n\n")
     }
 
     /// The one stream-json line the program reads for `request`: the
@@ -253,124 +310,63 @@ impl ClaudeCode {
         })
     }
 
-    async fn stream(
+    /// The reply to `request`: from the Claude Code that waits for its
+    /// results, where it brings them, or else from a new one.
+    async fn reply(
         &self,
         request: &ChatRequest,
         sink: &mut Sink<'_>,
     ) -> Result<Reply, GatewayError> {
         checked_model(&self.model)?;
-        // Local-only mode keeps the program from starting, and the log
-        // has the refusal.
-        let mut outside = self
-            .net
-            .outside(PROVIDER, HOST, PORT)
-            .map_err(http::net_failure)?;
-        let system = Instructions::write(&self.workdir, &Self::instructions(request))?;
-        let mut line = serde_json::to_vec(&Self::input(request))
-            .map_err(|err| GatewayError::Setup(err.to_string()))?;
-        line.push(b'\n');
-        let mut command = self.command(&self.args(&system.path));
-        command
-            .env(
-                "CLAUDE_CODE_MAX_OUTPUT_TOKENS",
-                request.max_tokens.to_string(),
-            )
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut running = Running::start(&mut command).map_err(|err| self.start_failure(&err))?;
-        // The program runs: the log has its connection, unless local-only
-        // mode turned on meanwhile, which stops it again.
-        outside.started().map_err(http::net_failure)?;
-        let missing = || GatewayError::Setup("Claude Code's input or output is not a pipe".into());
-        let mut stdin = running.child.stdin.take().ok_or_else(missing)?;
-        let stdout = running.child.stdout.take().ok_or_else(missing)?;
-        let stderr = running.child.stderr.take().ok_or_else(missing)?;
+        let (kept, turn) = {
+            let mut kept = lock(&self.kept);
+            (kept.run.take(), kept.turn)
+        };
+        let resumed = match kept {
+            Some((mut run, _)) => match run.answered_by(request) {
+                Some(results) => {
+                    run.go_on(results)?;
+                    Some(run)
+                }
+                // Another conversation, or other tools: that Claude Code
+                // stops here.
+                None => None,
+            },
+            None => None,
+        };
+        let mut run = match resumed {
+            Some(run) => run,
+            None => Run::start(self, request).await?,
+        };
+        let (reply, waits) = run.reply(sink, self.wait).await?;
+        if waits {
+            self.keep(run, turn);
+        }
+        Ok(reply)
+    }
 
-        let writing = async move {
-            let written = stdin.write_all(&line).await;
-            // Closing standard input ends the program after its reply.
-            drop(stdin);
-            written
-        };
-        tokio::pin!(writing);
-        let mut written = false;
-        let errors = read_stderr(stderr);
-        tokio::pin!(errors);
-        let mut stderr_text: Option<String> = None;
-        // Each future below lives across the loop or keeps what it read
-        // outside itself, so whichever branch wins, nothing is lost.
-        let idle = tokio::time::sleep(self.wait);
-        tokio::pin!(idle);
-        let mut out = BufReader::new(stdout);
-        let mut next = Vec::new();
-        let mut read = Read::default();
-        let mut lines_read = 0usize;
-        loop {
-            tokio::select! {
-                // A program that ended early cannot take its input; what
-                // it printed says why.
-                _ = &mut writing, if !written => written = true,
-                text = &mut errors, if stderr_text.is_none() => stderr_text = Some(text),
-                cut = outside.cut() => return Err(GatewayError::Network(cut.to_string())),
-                () = &mut idle => {
-                    return Err(GatewayError::Network(format!(
-                        "Claude Code sent nothing for {} s",
-                        self.wait.as_secs_f64()
-                    )));
-                }
-                more = next_line(&mut out, &mut next) => {
-                    if !more? {
-                        break;
-                    }
-                    idle.as_mut().reset(tokio::time::Instant::now() + self.wait);
-                    let bytes = std::mem::take(&mut next);
-                    if bytes.iter().all(u8::is_ascii_whitespace) {
-                        continue;
-                    }
-                    lines_read += 1;
-                    let frame: Value = serde_json::from_slice(&bytes).map_err(|err| {
-                        GatewayError::Protocol(format!("a line of Claude Code's output is not JSON: {err}"))
-                    })?;
-                    if let Some(reply) = read.frame(&frame, sink)? {
-                        // The program ends after its result; whatever
-                        // still runs then is stopped with it.
-                        let _ = tokio::time::timeout(EXIT_WAIT, running.child.wait()).await;
-                        return Ok(reply);
-                    }
-                }
+    /// Keeps `run` for the next reply of the turn `turn`, unless the turn
+    /// ended meanwhile. Local-only mode that turns on ends it (F-304).
+    fn keep(&self, run: Run, turn: u64) {
+        let mut mode = run.connection();
+        let shelf = Arc::downgrade(&self.kept);
+        let watch = Task::spawn(async move {
+            mode.cut().await;
+            if let Some(shelf) = shelf.upgrade() {
+                // Stopped after the lock is free: that can take a moment.
+                let ended = lock(&shelf).run.take();
+                drop(ended);
             }
-        }
-        // The output ended without a result: the program failed.
-        let status = tokio::time::timeout(EXIT_WAIT, running.child.wait())
-            .await
-            .ok();
-        let stderr_text = match stderr_text {
-            Some(text) => text,
-            None => tokio::time::timeout(EXIT_WAIT, errors)
-                .await
-                .unwrap_or_default(),
+        });
+        let ended = {
+            let mut kept = lock(&self.kept);
+            if kept.turn == turn {
+                kept.run.replace((run, watch))
+            } else {
+                Some((run, watch))
+            }
         };
-        let exit = match status {
-            Some(Ok(status)) => format!(" ({status})"),
-            _ => String::new(),
-        };
-        let said = if stderr_text.trim().is_empty() {
-            String::new()
-        } else {
-            format!(": {}", clean(&stderr_text, None))
-        };
-        if lines_read == 0 {
-            // It never started a session, such as an older Claude Code
-            // that does not know an option.
-            Err(GatewayError::Setup(format!(
-                "Claude Code did not start{exit}{said}. Update it with `claude update`, then try again"
-            )))
-        } else {
-            Err(GatewayError::Protocol(format!(
-                "Claude Code ended before its reply did{exit}{said}"
-            )))
-        }
+        drop(ended);
     }
 
     /// The command that starts the program with `args`: in the app's
@@ -392,7 +388,16 @@ impl Provider for ClaudeCode {
     }
 
     fn chat<'a>(&'a self, request: &'a ChatRequest, sink: &'a mut Sink<'_>) -> Chat<'a> {
-        http::boxed(self.stream(request, sink))
+        http::boxed(self.reply(request, sink))
+    }
+
+    fn end_turn(&self) {
+        let ended = {
+            let mut kept = lock(&self.kept);
+            kept.turn += 1;
+            kept.run.take()
+        };
+        drop(ended);
     }
 
     fn capabilities(&self) -> Detect<'_> {
@@ -457,6 +462,10 @@ fn command(
         }
     }
     command.env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+    // A stream that breaks is asked for again as a stream: without this,
+    // Claude Code asks for the answer in one piece, which the adapter does
+    // not see come in.
+    command.env("CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK", "1");
     for (name, value) in env {
         command.env(name, value);
     }
@@ -474,6 +483,7 @@ fn command(
 /// A started program. Dropping it stops the program and everything it
 /// started, unless they ended already (F-309, F-304). Tokio's
 /// `kill_on_drop` ends the program itself; a launcher's child needs more.
+#[derive(Debug)]
 struct Running {
     child: Child,
     /// The program's process id, which is its process group's id on Unix.
@@ -567,9 +577,9 @@ fn text(text: &str) -> Value {
 }
 
 /// A part as a content block; an empty text is left out, as the API asks.
-/// An `escaped` text has `&`, `<` and `>` written as entities. Claude Code
-/// gets no tools here, so the tool calls and results of a conversation that
-/// began on another model go as text, and another provider's opaque pieces
+/// An `escaped` text has `&`, `<` and `>` written as entities. A new run
+/// takes no calls it did not make itself, so the calls and results of the
+/// conversation so far go as text, and another provider's opaque pieces
 /// stay behind.
 fn block(part: &Part, escaped: bool) -> Option<Value> {
     let said = |t: &str| {
@@ -620,18 +630,26 @@ fn make_folder(workdir: &Path) -> Result<(), GatewayError> {
     })
 }
 
-/// The instructions of one reply, in a file of their own that goes with
-/// the reply. The program reads it when it starts.
-struct Instructions {
+/// A file made for one run of the program, which reads it when it starts:
+/// its instructions, or the configuration of its tools. It goes with the
+/// run.
+#[derive(Debug)]
+struct OwnFile {
     path: PathBuf,
 }
 
-impl Instructions {
-    fn write(workdir: &Path, text: &str) -> Result<Self, GatewayError> {
+/// The kinds of files the app makes for the program: how their names start,
+/// and end.
+const FILE_KINDS: [(&str, &str); 2] = [("instructions", "md"), ("tools", "json")];
+
+impl OwnFile {
+    /// Writes `text` to a new file of `kind` in `workdir`.
+    fn write(workdir: &Path, kind: (&str, &str), text: &str) -> Result<Self, GatewayError> {
         make_folder(workdir)?;
         sweep(workdir);
-        let n = CALLS.fetch_add(1, Ordering::Relaxed);
-        let path = workdir.join(format!("instructions-{}-{n}.md", std::process::id()));
+        let (name, ending) = kind;
+        let n = FILES.fetch_add(1, Ordering::Relaxed);
+        let path = workdir.join(format!("{name}-{}-{n}.{ending}", std::process::id()));
         // A file a crash left under this name goes first, so the new one
         // is made afresh: on Unix, for its user only.
         let _ = std::fs::remove_file(&path);
@@ -645,22 +663,21 @@ impl Instructions {
         if let Err(err) = written {
             let _ = std::fs::remove_file(&path);
             return Err(GatewayError::Setup(format!(
-                "the instructions for Claude Code could not be written: {err}"
+                "the {name} for Claude Code could not be written: {err}"
             )));
         }
         Ok(Self { path })
     }
 }
 
-impl Drop for Instructions {
+impl Drop for OwnFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
     }
 }
 
-/// Removes the instructions files in `workdir` that a crash left behind:
-/// those older than [`STALE_INSTRUCTIONS`]. A reply under way read its own
-/// file long before.
+/// Removes the app's files in `workdir` that a crash left behind: those
+/// older than [`STALE_FILE`]. A run under way read its own long before.
 fn sweep(workdir: &Path) {
     let Ok(entries) = std::fs::read_dir(workdir) else {
         return;
@@ -668,15 +685,17 @@ fn sweep(workdir: &Path) {
     let now = SystemTime::now();
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let ours = name
-            .to_str()
-            .is_some_and(|n| n.starts_with("instructions-") && n.ends_with(".md"));
+        let ours = name.to_str().is_some_and(|n| {
+            FILE_KINDS.iter().any(|(kind, ending)| {
+                n.starts_with(&format!("{kind}-")) && n.ends_with(&format!(".{ending}"))
+            })
+        });
         let stale = entry
             .metadata()
             .and_then(|m| m.modified())
             .ok()
             .and_then(|modified| now.duration_since(modified).ok())
-            .is_some_and(|age| age > STALE_INSTRUCTIONS);
+            .is_some_and(|age| age > STALE_FILE);
         if ours && stale {
             let _ = std::fs::remove_file(entry.path());
         }
@@ -737,12 +756,51 @@ async fn read_stderr(stderr: impl tokio::io::AsyncRead + Unpin) -> String {
     String::from_utf8_lossy(&kept).into_owned()
 }
 
-/// What the program's output said so far.
-#[derive(Default)]
+/// How a reply ended in the program's output.
+#[derive(Debug, PartialEq)]
+enum Step {
+    /// The model called the app's tools; Claude Code waits for the results.
+    Calls(Reply),
+    /// The model reached its token limit in a run with tools. Claude Code
+    /// would have it go on; the agent loop decides that, as for every
+    /// provider.
+    CutOff(Reply),
+    /// The model ended its turn, and Claude Code ends with it.
+    Ended(Reply),
+}
+
+/// A call of one of the app's tools, while its input streams.
+#[derive(Debug)]
+struct Calling {
+    id: String,
+    name: String,
+    json: String,
+}
+
+/// What the program's output said so far. It reads one reply after another
+/// from a run with tools.
+#[derive(Debug, Default)]
 struct Read {
+    /// The app's tools, by the names Claude Code must list them under when
+    /// it starts; none in a run without tools.
+    offered: Vec<String>,
+    /// The reply so far: its text, as the sink got it, and its calls.
+    content: Vec<Part>,
+    /// The calls whose input still streams, by their block's index.
+    calling: BTreeMap<u64, Calling>,
+    /// Where in `content` the model's message under way starts; `None`
+    /// between messages.
+    message: Option<usize>,
+    /// Why the model ended its last message.
+    stop: Option<String>,
+    /// The messages of this reply whose calls were none of the app's.
+    strays: usize,
+    /// The tokens of the reply's earlier messages, and of the last one.
+    /// Claude Code asks the model again when a message broke off.
+    spent: Usage,
     usage: Usage,
-    /// The reply's text so far, as the sink got it.
-    text: String,
+    /// What the run's earlier replies used, which its result counts too.
+    reported: Usage,
     /// The model reasoned: a thinking block came.
     thought: bool,
     /// The last piece was reasoning, so the window heard that the model
@@ -754,23 +812,86 @@ struct Read {
 }
 
 impl Read {
-    /// Takes one frame; answers the reply once the result came.
-    fn frame(&mut self, frame: &Value, sink: &mut Sink<'_>) -> Result<Option<Reply>, GatewayError> {
-        // A subagent's frames are not the reply; with no tools there are
-        // none, and any that come are left out.
+    /// Reads a run that offers the tools `offered`.
+    fn new(offered: &[crate::ToolDef]) -> Self {
+        Self {
+            offered: offered
+                .iter()
+                .map(|tool| format!("{TOOL_PREFIX}{}", tool.name))
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Takes one frame; answers the reply once it has ended.
+    fn frame(&mut self, frame: &Value, sink: &mut Sink<'_>) -> Result<Option<Step>, GatewayError> {
+        // A subagent's frames are not the reply; Claude Code has no tool
+        // that starts one here, and any that come are left out.
         if !frame["parent_tool_use_id"].is_null() {
             return Ok(None);
         }
         match frame["type"].as_str() {
-            Some("stream_event") => {
-                let event = &frame["event"];
-                match event["type"].as_str() {
-                    Some("content_block_start")
-                        if matches!(
-                            event["content_block"]["type"].as_str(),
-                            Some("thinking" | "redacted_thinking")
-                        ) =>
-                    {
+            Some("system") if frame["subtype"] == "init" => self.listed(frame)?,
+            Some("stream_event") => return self.event(&frame["event"], sink),
+            Some("assistant") => {
+                if let Some(kind) = frame["error"].as_str() {
+                    self.error = Some(kind.to_string());
+                }
+            }
+            Some("result") => return self.result(frame).map(|reply| Some(Step::Ended(reply))),
+            // Its status, the results it gives the model, and frames added
+            // later.
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    /// Checks that Claude Code took every tool of the app's: the session's
+    /// start lists the tools the model gets. Without them the model would
+    /// talk about a change nobody makes.
+    fn listed(&self, frame: &Value) -> Result<(), GatewayError> {
+        let listed = |name: &String| {
+            frame["tools"]
+                .as_array()
+                .is_some_and(|tools| tools.iter().any(|tool| tool == name))
+        };
+        if self.offered.iter().all(listed) {
+            return Ok(());
+        }
+        let status = frame["mcp_servers"]
+            .as_array()
+            .and_then(|servers| servers.iter().find(|server| server["name"] == SERVER))
+            .and_then(|server| server["status"].as_str())
+            .map(|status| format!(" (its connection to the app: {})", clean(status, None)))
+            .unwrap_or_default();
+        Err(GatewayError::Setup(format!(
+            "Claude Code did not take the app's tools{status}. Update it with `claude update`, then try again"
+        )))
+    }
+
+    /// Takes an event of the model's own stream, as the Messages API sends
+    /// it.
+    fn event(&mut self, event: &Value, sink: &mut Sink<'_>) -> Result<Option<Step>, GatewayError> {
+        let index = event["index"].as_u64().unwrap_or(0);
+        match event["type"].as_str() {
+            Some("message_start") => {
+                // A message that never ended broke off, and Claude Code
+                // asked again: its calls are not made. Its text was shown.
+                if let Some(start) = self.message {
+                    let broken = self.content.split_off(start.min(self.content.len()));
+                    self.content
+                        .extend(broken.into_iter().filter(|p| matches!(p, Part::Text(_))));
+                }
+                self.message = Some(self.content.len());
+                self.calling.clear();
+                self.stop = None;
+                self.spent = sum(self.spent, std::mem::take(&mut self.usage));
+                self.take_usage(&event["message"]["usage"]);
+            }
+            Some("content_block_start") => {
+                let block = &event["content_block"];
+                match block["type"].as_str() {
+                    Some("thinking" | "redacted_thinking") => {
                         // Its text, if any, is not the reply's; the window
                         // hears that the model thinks.
                         self.thought = true;
@@ -779,34 +900,124 @@ impl Read {
                             sink(Piece::Thinking);
                         }
                     }
-                    Some("content_block_delta") => {
-                        let delta = &event["delta"];
-                        // Thinking and anything added later are not the
-                        // reply's text.
-                        if delta["type"] == "text_delta"
-                            && let Some(text) = delta["text"].as_str()
+                    Some("tool_use") => {
+                        // Claude Code itself refuses any tool but the
+                        // app's, so the agent loop must not run one either.
+                        if let Some(name) = block["name"]
+                            .as_str()
+                            .and_then(|name| name.strip_prefix(TOOL_PREFIX))
+                        {
+                            let calling = Calling {
+                                id: block["id"].as_str().unwrap_or("").to_string(),
+                                name: name.to_string(),
+                                json: String::new(),
+                            };
+                            self.calling.insert(index, calling);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Some("content_block_delta") => {
+                let delta = &event["delta"];
+                match delta["type"].as_str() {
+                    Some("text_delta") => {
+                        if let Some(text) = delta["text"].as_str()
                             && !text.is_empty()
                         {
                             self.thinking = false;
                             sink(Piece::Text(text));
-                            self.text.push_str(text);
+                            match self.content.last_mut() {
+                                Some(Part::Text(all)) => all.push_str(text),
+                                _ => self.content.push(Part::Text(text.to_string())),
+                            }
                         }
                     }
-                    Some("message_start") => self.take_usage(&event["message"]["usage"]),
-                    Some("message_delta") => self.take_usage(&event["usage"]),
+                    Some("input_json_delta") => {
+                        if let Some(calling) = self.calling.get_mut(&index) {
+                            calling
+                                .json
+                                .push_str(delta["partial_json"].as_str().unwrap_or(""));
+                        }
+                    }
+                    // Thinking and anything added later are not the
+                    // reply's text.
                     _ => {}
                 }
             }
-            Some("assistant") => {
-                if let Some(kind) = frame["error"].as_str() {
-                    self.error = Some(kind.to_string());
+            Some("content_block_stop") => {
+                if let Some(Calling { id, name, json }) = self.calling.remove(&index) {
+                    // A call without input streams no JSON at all. What is
+                    // no JSON goes on as text: the tool refuses it, and the
+                    // model reads why.
+                    let input = if json.trim().is_empty() {
+                        json!({})
+                    } else {
+                        serde_json::from_str(&json).unwrap_or(Value::String(json))
+                    };
+                    self.content
+                        .push(Part::ToolCall(ToolCall { id, name, input }));
                 }
             }
-            Some("result") => return self.result(frame).map(Some),
-            // The session's start, its status, and frames added later.
+            Some("message_delta") => {
+                self.take_usage(&event["usage"]);
+                if let Some(stop) = event["delta"]["stop_reason"].as_str() {
+                    self.stop = Some(stop.to_string());
+                }
+            }
+            Some("message_stop") => {
+                self.message = None;
+                self.calling.clear();
+                return self.message_ended();
+            }
             _ => {}
         }
         Ok(None)
+    }
+
+    /// What the end of a message means: in a run with tools, a reply ends
+    /// with each step that called one, and at the token limit. Otherwise
+    /// the program goes on to its result.
+    fn message_ended(&mut self) -> Result<Option<Step>, GatewayError> {
+        if self.offered.is_empty() {
+            return Ok(None);
+        }
+        if matches!(
+            self.stop.as_deref(),
+            Some("max_tokens" | "model_context_window_exceeded")
+        ) {
+            return Ok(Some(Step::CutOff(self.take_reply(Stop::MaxTokens))));
+        }
+        if self.content.iter().any(|p| matches!(p, Part::ToolCall(_))) {
+            return Ok(Some(Step::Calls(self.take_reply(Stop::ToolUse))));
+        }
+        if self.stop.as_deref() == Some("tool_use") {
+            self.strays += 1;
+            if self.strays > MAX_STRAY_STEPS {
+                return Err(GatewayError::Protocol(format!(
+                    "the model called tools the app does not have {} times",
+                    self.strays
+                )));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The reply so far, ended by `stop`. What follows is the next one's.
+    fn take_reply(&mut self, stop: Stop) -> Reply {
+        let usage = sum(
+            std::mem::take(&mut self.spent),
+            std::mem::take(&mut self.usage),
+        );
+        self.reported = sum(self.reported, usage);
+        self.thinking = false;
+        self.strays = 0;
+        Reply {
+            stop,
+            usage,
+            content: std::mem::take(&mut self.content),
+            thought: std::mem::take(&mut self.thought),
+        }
     }
 
     /// The reply a result frame ends, or why it failed.
@@ -816,8 +1027,18 @@ impl Read {
         if failed {
             return Err(self.failure(frame));
         }
-        // The result has the turn's totals.
-        self.take_usage(&frame["usage"]);
+        // The result has the run's totals: this reply's share is what the
+        // earlier ones did not report.
+        if frame["usage"].is_object() {
+            let before = self.reported;
+            self.spent = Usage::default();
+            self.take_usage(&frame["usage"]);
+            let left = |all: u64, reported: u64| all.saturating_sub(reported);
+            self.usage = Usage {
+                input_tokens: left(self.usage.input_tokens, before.input_tokens),
+                output_tokens: left(self.usage.output_tokens, before.output_tokens),
+            };
+        }
         let stop = match frame["stop_reason"].as_str() {
             Some("max_tokens" | "model_context_window_exceeded") => Stop::MaxTokens,
             Some("refusal") => {
@@ -828,17 +1049,7 @@ impl Read {
             }
             _ => Stop::End,
         };
-        let text = std::mem::take(&mut self.text);
-        Ok(Reply {
-            stop,
-            usage: self.usage,
-            thought: self.thought,
-            content: if text.is_empty() {
-                Vec::new()
-            } else {
-                vec![Part::Text(text)]
-            },
-        })
+        Ok(self.take_reply(stop))
     }
 
     /// The failure a result frame reports.
@@ -883,8 +1094,9 @@ impl Read {
         GatewayError::Provider { status, message }
     }
 
-    /// Takes the counts a usage object gives. Claude Code caches its
-    /// prompt, so the cache's tokens count as input (F-305).
+    /// Takes the counts a usage object gives for the message under way, or
+    /// for the run. Claude Code caches its prompt, so the cache's tokens
+    /// count as input (F-305).
     fn take_usage(&mut self, usage: &Value) {
         let input: Option<u64> = [
             "input_tokens",
@@ -900,6 +1112,14 @@ impl Read {
         if let Some(output) = usage["output_tokens"].as_u64() {
             self.usage.output_tokens = output;
         }
+    }
+}
+
+/// What two parts of a reply used together.
+fn sum(a: Usage, b: Usage) -> Usage {
+    Usage {
+        input_tokens: a.input_tokens.saturating_add(b.input_tokens),
+        output_tokens: a.output_tokens.saturating_add(b.output_tokens),
     }
 }
 
@@ -1246,7 +1466,7 @@ mod tests {
     fn a_full_context_window_cuts_the_reply_off() {
         for reason in ["max_tokens", "model_context_window_exceeded"] {
             let mut read = Read {
-                text: "Part".into(),
+                content: vec![Part::Text("Part".into())],
                 ..Read::default()
             };
             let frame = json!({
@@ -1259,34 +1479,245 @@ mod tests {
         }
     }
 
-    #[test]
-    fn claude_code_only_answers_and_reads_its_instructions_from_a_file() {
+    /// The arguments of a run, with its tools' file if given.
+    fn args(tools_file: Option<&Path>) -> Vec<String> {
         let net = Arc::new(Net::new(true, String::new).unwrap());
         let adapter = ClaudeCode::new(net, "claude".into(), "/tmp/acw".into(), "claude-sonnet-5-5");
-        let args: Vec<String> = adapter
-            .args(Path::new("/tmp/acw/instructions-1.md"))
+        assert_eq!(adapter.model(), "claude-sonnet-5-5");
+        adapter
+            .args(Path::new("/tmp/acw/instructions-1.md"), tools_file)
             .into_iter()
             .map(|a| a.into_string().unwrap())
-            .collect();
-        let at = |flag: &str| args.iter().position(|a| a == flag).unwrap();
-        assert_eq!(args[at("--tools") + 1], "", "no tools");
-        assert_eq!(args[at("--setting-sources") + 1], "", "no setting files");
-        assert_eq!(args[at("--max-turns") + 1], "1");
-        assert_eq!(args[at("--model") + 1], "claude-sonnet-5-5");
-        assert_eq!(
-            args[at("--system-prompt-file") + 1],
-            "/tmp/acw/instructions-1.md"
-        );
-        for flag in [
-            "-p",
-            "--strict-mcp-config",
-            "--disable-slash-commands",
-            "--no-session-persistence",
-            "--include-partial-messages",
-        ] {
-            assert!(args.iter().any(|a| a == flag), "{flag}");
+            .collect()
+    }
+
+    /// What follows `flag` in `args`.
+    fn value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+        let at = args.iter().position(|a| a == flag)?;
+        args.get(at + 1).map(String::as_str)
+    }
+
+    #[test]
+    fn claude_code_has_nothing_of_its_own_and_reads_its_instructions_from_a_file() {
+        let tools_file = Path::new("/tmp/acw/tools-2.json");
+        for args in [args(None), args(Some(tools_file))] {
+            assert_eq!(value(&args, "--tools"), Some(""), "no tools of its own");
+            assert_eq!(value(&args, "--setting-sources"), Some(""));
+            assert_eq!(value(&args, "--model"), Some("claude-sonnet-5-5"));
+            assert_eq!(
+                value(&args, "--system-prompt-file"),
+                Some("/tmp/acw/instructions-1.md")
+            );
+            for flag in [
+                "-p",
+                "--strict-mcp-config",
+                "--disable-slash-commands",
+                "--no-session-persistence",
+                "--include-partial-messages",
+            ] {
+                assert!(args.iter().any(|a| a == flag), "{flag}");
+            }
         }
-        assert_eq!(adapter.model(), "claude-sonnet-5-5");
+    }
+
+    #[test]
+    fn a_run_with_tools_may_call_the_app_s_and_one_without_only_answers() {
+        let without = args(None);
+        assert_eq!(value(&without, "--max-turns"), Some("1"));
+        assert_eq!(value(&without, "--mcp-config"), None);
+        assert_eq!(value(&without, "--allowedTools"), None);
+        let with = args(Some(Path::new("/tmp/acw/tools-2.json")));
+        assert_eq!(value(&with, "--mcp-config"), Some("/tmp/acw/tools-2.json"));
+        assert_eq!(value(&with, "--allowedTools"), Some("mcp__acw"));
+        // Claude Code refuses anything else without asking.
+        assert_eq!(value(&with, "--permission-mode"), Some("dontAsk"));
+        assert_eq!(value(&with, "--max-turns"), None, "the agent loop counts");
+        assert!(
+            !with.iter().any(|a| a.contains("skip-permissions")),
+            "nothing is allowed wholesale"
+        );
+        // Both flags take a list of values, which another flag must end.
+        for flag in ["--mcp-config", "--allowedTools"] {
+            let at = with.iter().position(|a| a == flag).unwrap();
+            assert!(with[at + 2].starts_with("--"), "{flag}");
+        }
+    }
+
+    #[test]
+    fn the_model_is_told_how_its_tools_are_named_here() {
+        let mut request = ChatRequest {
+            system: "Be brief.".into(),
+            messages: vec![user(vec![Part::Text("Hi".into())])],
+            max_tokens: 100,
+            tools: vec![crate::ToolDef {
+                name: "measure".into(),
+                description: String::new(),
+                input_schema: json!({ "type": "object" }),
+            }],
+        };
+        assert_eq!(
+            ClaudeCode::instructions(&request),
+            format!("Be brief.\n\n{TOOLS_NOTE}")
+        );
+        assert!(TOOLS_NOTE.contains(&format!("{TOOL_PREFIX}create_part")));
+        request.messages.push(user(Vec::new()));
+        assert_eq!(
+            ClaudeCode::instructions(&request),
+            format!("Be brief.\n\n{TRANSCRIPT_NOTE}\n\n{TOOLS_NOTE}")
+        );
+    }
+
+    /// A reader of a run that offers `measure`.
+    fn reader() -> Read {
+        Read::new(&[crate::ToolDef {
+            name: "measure".into(),
+            description: String::new(),
+            input_schema: json!({ "type": "object" }),
+        }])
+    }
+
+    /// Feeds `events` of the model's stream to `read`; answers the last
+    /// one's step.
+    fn feed(read: &mut Read, events: &[Value]) -> Result<Option<Step>, GatewayError> {
+        let mut sink = |_: Piece| {};
+        let mut last = Ok(None);
+        for event in events {
+            assert!(
+                matches!(last, Ok(None)),
+                "the reply ended before {event}: {last:?}"
+            );
+            last = read.frame(
+                &json!({ "type": "stream_event", "event": event }),
+                &mut sink,
+            );
+        }
+        last
+    }
+
+    fn message(input: u64) -> Value {
+        json!({ "type": "message_start", "message": { "usage": { "input_tokens": input, "output_tokens": 1 } } })
+    }
+
+    /// The events of a call: its start, its input and its end.
+    fn call(index: u64, id: &str, name: &str, input: &str) -> [Value; 3] {
+        [
+            json!({ "type": "content_block_start", "index": index, "content_block": { "type": "tool_use", "id": id, "name": name, "input": {} } }),
+            json!({ "type": "content_block_delta", "index": index, "delta": { "type": "input_json_delta", "partial_json": input } }),
+            json!({ "type": "content_block_stop", "index": index }),
+        ]
+    }
+
+    fn end(stop: &str, output: u64) -> [Value; 2] {
+        [
+            json!({ "type": "message_delta", "delta": { "stop_reason": stop }, "usage": { "output_tokens": output } }),
+            json!({ "type": "message_stop" }),
+        ]
+    }
+
+    #[test]
+    fn a_message_that_broke_off_leaves_its_text_but_none_of_its_calls() {
+        let mut read = reader();
+        let mut events = vec![
+            message(10),
+            json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Let me" } }),
+        ];
+        events.extend(call(1, "c1", "mcp__acw__measure", "{\"part\":\"lid\"}"));
+        // Claude Code asks again, without an end of the first message.
+        events.push(message(10));
+        events.extend(call(0, "c2", "mcp__acw__measure", ""));
+        events.extend(end("tool_use", 5));
+        assert_eq!(
+            feed(&mut read, &events),
+            Ok(Some(Step::Calls(Reply {
+                stop: Stop::ToolUse,
+                usage: Usage {
+                    input_tokens: 20,
+                    output_tokens: 6
+                },
+                content: vec![
+                    Part::Text("Let me".into()),
+                    Part::ToolCall(ToolCall {
+                        id: "c2".into(),
+                        name: "measure".into(),
+                        // A call without input streams none.
+                        input: json!({}),
+                    }),
+                ],
+                thought: false,
+            })))
+        );
+    }
+
+    #[test]
+    fn a_step_at_the_token_limit_is_cut_off_and_leaves_claude_code_nothing_to_do() {
+        for call_first in [false, true] {
+            let mut read = reader();
+            let mut events = vec![message(10)];
+            if call_first {
+                events.extend(call(0, "c1", "mcp__acw__measure", "{\"part\":"));
+            }
+            events.extend(end("max_tokens", 100));
+            let Ok(Some(Step::CutOff(reply))) = feed(&mut read, &events) else {
+                panic!("not cut off");
+            };
+            assert_eq!(reply.stop, Stop::MaxTokens);
+            // What was cut goes on as the text it is.
+            let inputs: Vec<&Value> = reply.calls().map(|c| &c.input).collect();
+            if call_first {
+                assert_eq!(inputs, [&json!("{\"part\":")]);
+            } else {
+                assert!(inputs.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_call_of_a_tool_that_is_not_the_app_s_never_reaches_the_agent_loop() {
+        // Claude Code answers it that there is no such tool, and the model
+        // goes on within the reply; but not for ever (F-209).
+        for name in ["Bash", "measure", "mcp__other__measure"] {
+            let mut read = reader();
+            for round in 0..=MAX_STRAY_STEPS {
+                let mut events = vec![message(1)];
+                events.extend(call(0, "c1", name, "{}"));
+                events.extend(end("tool_use", 1));
+                let step = feed(&mut read, &events);
+                if round < MAX_STRAY_STEPS {
+                    assert_eq!(step, Ok(None), "{name}");
+                } else {
+                    assert_eq!(step.unwrap_err().code(), "model_garbled", "{name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn claude_code_must_take_every_tool_the_app_offers() {
+        let mut sink = |_: Piece| {};
+        let init = |tools: &[&str], status: &str| {
+            json!({
+                "type": "system", "subtype": "init", "tools": tools,
+                "mcp_servers": [{ "name": "acw", "status": status }],
+            })
+        };
+        assert_eq!(
+            reader().frame(&init(&["mcp__acw__measure"], "connected"), &mut sink),
+            Ok(None)
+        );
+        // Without tools, nothing is asked of its list.
+        assert_eq!(
+            Read::new(&[]).frame(&init(&[], "failed"), &mut sink),
+            Ok(None)
+        );
+        let err = reader()
+            .frame(&init(&["measure"], "failed"), &mut sink)
+            .unwrap_err();
+        assert_eq!(
+            err,
+            GatewayError::Setup(
+                "Claude Code did not take the app's tools (its connection to the app: failed). Update it with `claude update`, then try again".into()
+            )
+        );
     }
 
     #[test]
@@ -1297,10 +1728,15 @@ mod tests {
         for name in REMOVED_ENV {
             assert!(envs.contains(&(OsStr::new(name), None)), "{name}");
         }
-        assert!(envs.contains(&(
-            OsStr::new("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"),
-            Some(OsStr::new("1"))
-        )));
+        for name in [
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+            "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK",
+        ] {
+            assert!(
+                envs.contains(&(OsStr::new(name), Some(OsStr::new("1")))),
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -1339,7 +1775,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "acw-claude-code-{}-{}",
             std::process::id(),
-            CALLS.fetch_add(1, Ordering::Relaxed)
+            FILES.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir

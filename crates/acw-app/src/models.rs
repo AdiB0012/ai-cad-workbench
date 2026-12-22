@@ -231,7 +231,7 @@ pub struct Detected {
 }
 
 /// The values `kind`'s adapter decides itself, which no setting changes:
-/// Claude on the plan calls no tools (AD-22), and both Claude adapters
+/// Claude on the plan keeps to no schema (AD-22), and both Claude adapters
 /// stream.
 pub fn fixed(kind: ProviderKind) -> Capabilities {
     match kind {
@@ -1052,7 +1052,11 @@ mod tests {
             let value = view.values.iter().find(|v| v.name == name).unwrap();
             (value.value, value.origin, value.detected)
         };
-        assert_eq!(by_name(&plan, "tools"), (Some(Flag(false)), "fixed", None));
+        assert_eq!(by_name(&plan, "tools"), (Some(Flag(true)), "assumed", None));
+        assert_eq!(
+            by_name(&plan, "structured_output"),
+            (Some(Flag(false)), "fixed", None)
+        );
         assert_eq!(
             by_name(&plan, "images"),
             (Some(Flag(true)), "assumed", None)
@@ -1200,7 +1204,15 @@ mod tests {
             );
         }
         // What the adapter decides itself (AD-22).
-        assert!(refused(&settings, "claude_code", "tools", Some(Flag(true))).contains("decides"));
+        assert!(
+            refused(
+                &settings,
+                "claude_code",
+                "structured_output",
+                Some(Flag(true))
+            )
+            .contains("decides")
+        );
         assert!(
             refused(&settings, "anthropic", "streaming", Some(Flag(false))).contains("decides")
         );
@@ -1232,7 +1244,7 @@ mod tests {
             tauri::async_runtime::block_on(detect(&settings, ProviderKind::ClaudeCode, None, None))
                 .unwrap();
         assert_eq!(plan.source, Some(acw_gateway::Source::ClaudeList));
-        assert_eq!(plan.found.tools, Some(false));
+        assert_eq!(plan.found.tools, Some(true), "over the app's server");
         // The others need the guard.
         let offline =
             tauri::async_runtime::block_on(detect(&settings, ProviderKind::Anthropic, None, None));
