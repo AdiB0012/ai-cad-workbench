@@ -48,6 +48,7 @@ describe('mocked core', () => {
       'parameters',
       'parts',
       'project',
+      'targets',
     ]);
     // Undoing `Set plate_h` puts back the parameter it changed.
     expect(Object.keys(patches[1]?.set ?? {}).sort()).toEqual(['history', 'parameters', 'project']);
