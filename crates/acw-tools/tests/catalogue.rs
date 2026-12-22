@@ -186,6 +186,11 @@ fn the_schema_and_the_rust_checks_agree() {
         "on": { "face": "rail.end" }, "at": [{ "id": "rear", "at_mm": [30, -34] }],
         "kind": "heat_insert", "size": "M3"
     });
+    let screw = json!({
+        "part": "chassis", "id": "screws", "intent": "The screws that hold the tray",
+        "on": { "face": "tray.end" }, "at": [{ "id": "rear", "at_mm": [30, -34] }],
+        "kind": "screw", "size": "M3", "length_mm": 8
+    });
     let with = |base: &Value, key: &str, value: Value| {
         let mut v = base.clone();
         v[key] = value;
@@ -318,6 +323,55 @@ fn the_schema_and_the_rust_checks_agree() {
         (
             "set_parameter@1",
             json!({"name": "Floor", "value": "3 mm"}),
+            false,
+        ),
+        // A standard part's kind decides its style and its length (F-401).
+        ("add_standard_part@1", screw.clone(), true),
+        (
+            "add_standard_part@1",
+            with(&screw, "style", json!("countersunk")),
+            true,
+        ),
+        (
+            "add_standard_part@1",
+            with(&screw, "style", json!("thin")),
+            false,
+        ),
+        ("add_standard_part@1", without(&screw, "length_mm"), false),
+        (
+            "add_standard_part@1",
+            with(&screw, "length_mm", json!(0)),
+            false,
+        ),
+        (
+            "add_standard_part@1",
+            with(&screw, "kind", json!("bearing")),
+            false,
+        ),
+        (
+            "add_standard_part@1",
+            with(&screw, "at", json!({ "hole": "servo_inserts" })),
+            true,
+        ),
+        (
+            "add_standard_part@1",
+            with(&screw, "at", json!({ "hole": "a", "sketch": "b" })),
+            false,
+        ),
+        ("add_standard_part@1", with(&screw, "at", json!({})), false),
+        (
+            "add_standard_part@1",
+            with(&screw, "on", json!({ "plane": "XY", "offset_mm": -2 })),
+            true,
+        ),
+        (
+            "add_standard_part@1",
+            with(&screw, "body", json!("main")),
+            false,
+        ),
+        (
+            "add_standard_part@1",
+            with(&screw, "size", json!("M3 x 8")),
             false,
         ),
         ("get_model_summary@1", json!({}), true),
@@ -914,29 +968,13 @@ fn the_menu_gets_the_propose_and_read_tools_a_model_may_call() {
 
 /// The mocked core of the UI's tests offers the menu the core's own list
 /// (F-120), so the forms the browser tests fill in come from the real
-/// schemas. `add_hole@1` is on it from the start: the click path of AC-23
-/// makes a hole, also before a build has the tool's executor.
+/// schemas. The click path of AC-23 makes a hole, so `add_hole@1` must be
+/// on it.
 #[test]
 fn the_ui_mock_offers_the_core_s_menu_tools() {
     let registry = Registry::new();
-    let mut tools = catalogue::menu_tools(&registry);
-    if !tools.iter().any(|t| t["id"] == "add_hole@1") {
-        let generated = catalogue::generate(&registry);
-        let mut hole = generated["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|t| t["id"] == "add_hole@1")
-            .unwrap()
-            .clone();
-        let fields: Vec<String> = tools[0].as_object().unwrap().keys().cloned().collect();
-        hole.as_object_mut()
-            .unwrap()
-            .retain(|field, _| fields.contains(field));
-        hole["input"] = inlined_input(&generated, "add_hole@1").unwrap();
-        tools.push(hole);
-        tools.sort_by_key(|t| t["id"].as_str().unwrap().to_string());
-    }
+    let tools = catalogue::menu_tools(&registry);
+    assert!(tools.iter().any(|t| t["id"] == "add_hole@1"));
     // One tool a line: short enough to read, and a diff names the tool.
     let lines: Vec<String> = tools
         .iter()

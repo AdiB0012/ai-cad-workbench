@@ -253,3 +253,132 @@ def test_a_file_that_cannot_be_written_names_no_path(tmp_path: Path) -> None:
     error = reply["error"]
     assert error["data"]["message"].startswith("the file could not be written")
     assert str(tmp_path) not in error["message"]
+
+
+ACW = "{https://github.com/AdiB0012/ai-cad-workbench/slicer-3mf/1}"
+
+
+def print_layout_of(centre: list[float] | None = None) -> dict[str, Any]:
+    """A `print` field as the core sends it for a P1S and PLA."""
+    return {"plate_center_mm": centre or [128.0, 128.0],
+            "metadata": {"material": "pla", "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PLA",
+                         "layer_height_mm": "0.2"}}
+
+
+def model_root(data: bytes) -> ET.Element:
+    return ET.fromstring(zipfile.ZipFile(io.BytesIO(data)).read("3D/3dmodel.model"))
+
+
+def metadata(data: bytes) -> dict[str, str]:
+    """The model's metadata by name, with the prefix resolved to its namespace."""
+    text = zipfile.ZipFile(io.BytesIO(data)).read("3D/3dmodel.model").decode()
+    prefixes = dict(re.findall(r'xmlns:(\w+)="([^"]+)"', text))
+    found = {}
+    for entry in ET.fromstring(text).findall(f"{CORE}metadata"):
+        name = entry.get("name", "")
+        if ":" in name:
+            prefix, local = name.split(":", 1)
+            name = "{" + prefixes[prefix] + "}" + local
+        found[name] = entry.text or ""
+    return found
+
+
+def placed_points(root: ET.Element) -> np.ndarray:
+    """Every vertex of the build, moved by its item's transform."""
+    objects_by_id = {o.get("id"): o for o in root.iter(f"{CORE}object")}
+    out = []
+    for item in root.iter(f"{CORE}item"):
+        values = [float(v) for v in item.get("transform", "1 0 0 0 1 0 0 0 1 0 0 0").split()]
+        matrix = np.array(values).reshape(4, 3)
+        obj = objects_by_id[item.get("objectid")]
+        for v in obj.iter(f"{CORE}vertex"):
+            p = np.array([float(v.get(k)) for k in "xyz"])  # type: ignore[arg-type]
+            out.append(p @ matrix[:3] + matrix[3])
+    return np.array(out)
+
+
+def test_a_3mf_for_a_slicer_sits_on_the_plate_centred_where_the_core_says(tmp_path: Path) -> None:
+    folder = project(tmp_path)
+    plain = export_part({**two_bodies(), "format": "3mf", "out_dir": str(folder)})
+    result = export_part({**two_bodies(), "format": "3mf", "out_dir": str(folder),
+                          "print": print_layout_of()})
+    assert result["file"] != plain["file"]
+    # The same meshes: placing the part changes no triangle.
+    assert result["bodies"] == plain["bodies"]
+    root = model_root((folder / result["file"]).read_bytes())
+    points = placed_points(root)
+    # As modeled the bodies span x -20..40, y -10..10, z 0..10; on the plate
+    # their lowest point is at zero and their middle over (128, 128).
+    assert points.min(axis=0) == pytest.approx([98.0, 118.0, 0.0], abs=1e-6)
+    assert points.max(axis=0) == pytest.approx([158.0, 138.0, 10.0], abs=1e-6)
+    # Orientation as modeled: the items move the bodies and turn nothing.
+    for item in root.iter(f"{CORE}item"):
+        assert item.get("transform", "").split()[:9] == "1 0 0 0 1 0 0 0 1".split()
+    # The slicer lists the part, body by body when there are several.
+    assert {o.get("name") for o in objects((folder / result["file"]).read_bytes())} == {
+        "test main", "test cube"}
+
+
+def test_a_3mf_for_a_slicer_names_its_maker_and_carries_the_core_s_metadata(
+        tmp_path: Path) -> None:
+    folder = project(tmp_path)
+    result = export_part({**part(*plate()), "format": "3mf", "out_dir": str(folder),
+                          "print": print_layout_of()})
+    data = (folder / result["file"]).read_bytes()
+    found = metadata(data)
+    assert found["Application"] == "AI CAD Workbench"
+    assert found["Title"] == "test"
+    assert found[f"{ACW}material"] == "pla"
+    assert found[f"{ACW}made_for"] == "Bambu Lab P1S · 0.4 mm nozzle · PLA"
+    assert found[f"{ACW}layer_height_mm"] == "0.2"
+    # One body: the object is the part.
+    assert [o.get("name") for o in objects(data)] == ["test"]
+    # A plate centre that leaves no part below zero: a lowered part rises.
+    sunk = {**part(*plate()), "format": "3mf", "out_dir": str(folder),
+            "print": print_layout_of([0.0, 0.0])}
+    points = placed_points(model_root((folder / export_part(sunk)["file"]).read_bytes()))
+    assert points.min(axis=0)[2] == 0.0
+
+
+def test_a_3mf_for_a_slicer_gives_the_same_bytes_every_time(tmp_path: Path) -> None:
+    folder = project(tmp_path)
+    params = {**two_bodies(), "format": "3mf", "out_dir": str(folder), "print": print_layout_of()}
+    first = export_part(params)
+    data = (folder / first["file"]).read_bytes()
+    (folder / first["file"]).unlink()
+    assert export_part(params) == first
+    assert (folder / first["file"]).read_bytes() == data
+    # Another value is another file.
+    other = {**params, "print": {**print_layout_of(), "metadata": {"material": "petg"}}}
+    assert export_part(other)["file"] != first["file"]
+
+
+@pytest.mark.parametrize("bad", [
+    None, [], {}, {"plate_center_mm": [128.0, 128.0]},
+    {"plate_center_mm": [128.0], "metadata": {}},
+    {"plate_center_mm": [128.0, "128"], "metadata": {}},
+    {"plate_center_mm": [128.0, True], "metadata": {}},
+    {"plate_center_mm": [128.0, float("nan")], "metadata": {}},
+    {"plate_center_mm": [128.0, 128.0], "metadata": {"Material": "pla"}},
+    {"plate_center_mm": [128.0, 128.0], "metadata": {"a:b": "pla"}},
+    {"plate_center_mm": [128.0, 128.0], "metadata": {"material": 1}},
+    {"plate_center_mm": [128.0, 128.0], "metadata": {"material": "p\x01la"}},
+    {"plate_center_mm": [128.0, 128.0], "metadata": {"material": "x" * 513}},
+    {"plate_center_mm": [128.0, 128.0], "metadata": {}, "extra": 1},
+])
+def test_the_server_refuses_a_malformed_print_field(tmp_path: Path, bad: object) -> None:
+    folder = project(tmp_path)
+    params = {**part(*plate()), "format": "3mf", "out_dir": str(folder), "print": bad}
+    reply = server.export(10, params, ready_kernel())
+    assert reply["error"]["code"] == server.INVALID_PARAMS, bad
+
+
+def test_only_a_3mf_takes_a_print_field(tmp_path: Path) -> None:
+    folder = project(tmp_path)
+    for file_format in ("step", "stl"):
+        params = {**part(*plate()), "format": file_format, "out_dir": str(folder),
+                  "print": print_layout_of()}
+        reply = server.export(11, params, ready_kernel())
+        assert reply["error"]["code"] == server.INVALID_PARAMS
+    good = {**part(*plate()), "format": "3mf", "out_dir": str(folder), "print": print_layout_of()}
+    assert (folder / server.export(12, good, ready_kernel())["result"]["file"]).is_file()

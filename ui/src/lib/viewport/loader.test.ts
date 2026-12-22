@@ -8,7 +8,7 @@ function part(name: string, handles: string[], state: PartMesh['state'] = 'ready
   return {
     part: name,
     state,
-    bodies: handles.map((handle) => ({ body: 'main', handle, triangles: 12, faces: [], edges: [] })),
+    bodies: handles.map((handle) => ({ body: 'main', standard_part: handle.startsWith('bolt'), handle, triangles: 12, faces: [], edges: [] })),
     error: null,
   };
 }
@@ -57,6 +57,17 @@ describe('MeshLoader', () => {
       ['h2', true],
     ]);
     expect(loaded?.failed).toEqual([]);
+  });
+
+  it('says which bodies are standard parts, so the scene can colour them (F-401)', async () => {
+    const c = core();
+    const view = new MeshLoader(c.read).view([part('a', ['h1', 'bolt'])]);
+    await c.finish('h1');
+    await c.finish('bolt');
+    expect((await view)?.bodies.map((b) => [b.handle, b.standard])).toEqual([
+      ['h1', false],
+      ['bolt', true],
+    ]);
   });
 
   it('drops a view that a newer one overtook, and reads each mesh once', async () => {

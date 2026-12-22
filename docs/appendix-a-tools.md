@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.11, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.17, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,64 @@ Dec 22, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.17
+
+Version 0.17 adds the minimum wall and the smallest feature to `check_printability`, and lets Verify measure `checks_pass` (ACW-57, F-504, AD-18).
+
+| Area | Change |
+| --- | --- |
+| 2.8 Plans and Verify | `checks_pass` holds when every print check of the part passes against its target. A warning fails it. It is not checked when a check could not run. |
+| 2.12 Print checks | The checks `min_wall` and `smallest_feature`: what they measure, against which limit, and which is a warning and which a failure. A check the target cannot measure is listed under `not_checked` with why. |
+| `check_printability@1` | The answer may list `not_checked`. Every check the input takes now runs. |
+
+### Changes in version 0.16
+
+Version 0.16 lets `check_printability` run the fit in the usable volume (ACW-61, F-802, AC-14).
+
+| Area | Change |
+| --- | --- |
+| 2.12 Print checks | `build_volume` runs: what it reads, when it passes, warns or fails, and what its result gives. A part with no body is refused before the worker is asked. |
+| `check_printability@1` | A `build_volume` result gives `size_mm`, `usable_mm`, `excess_mm` on a fail, `zones` on a warning and `turned`. The example adds one. |
+
+### Changes in version 0.15
+
+Version 0.15 defines `export_slicer_3mf` in full, so a part goes to the slicer on its target's plate (ACW-58, F-509).
+
+| Area | Change |
+| --- | --- |
+| 2.14 Handing a part to the slicer | New: what the file holds, where the part sits, what it records of the target and the settings, and what the user still picks in the slicer. |
+| 3. Catalogue | `export_slicer_3mf` is full: 30 full definitions. |
+
+### Changes in version 0.14
+
+Version 0.14 says what `add_hole` does beyond its schema, now that it runs (ACW-56, F-503, F-501).
+
+| Area | Change |
+| --- | --- |
+| 2.13 Holes by kind | New: where the numbers come from, what a hole needs first, what the measurements give, and when the numbers change. |
+| 3. Catalogue | `add_hole` reports a captive nut's pocket and a bearing seat's opening, and `fit_source` is `input` for a plain hole. |
+| 4. Open points | Point 2: pins, snap fits, dovetails and alignment pins are defined now from published design rules. This is an agent decision, not the owner's. |
+
+### Changes in version 0.13
+
+Version 0.13 says what `check_printability` does beyond its schema, and adds to its answer (ACW-57, F-504).
+
+| Area | Change |
+| --- | --- |
+| 2.12 Print checks | New: which checks run, what a result holds, which version of the part was checked, what `orientation` takes until F-506, and which errors the tool gives. |
+| `check_printability@1` | The answer gives the part's `version`. A result names its check from the list the input takes, and the overhang check gives its limit in `limit_deg`. |
+
+### Changes in version 0.12
+
+Version 0.12 defines `add_standard_part` in full (ACW-50, F-401).
+
+| Area | Change |
+| --- | --- |
+| 2.6 Finding faces | A standard part's faces are listed only to a call that names its feature. |
+| 2.11 Standard parts | New: what the tool takes and reports, where its sizes come from, and what a reference part is good for. |
+| 3. Catalogue | `add_standard_part` is full: 29 full definitions. |
+| 4. Open points | Point 5 has an answer for R1: a standard part is a reference inside the part. An agent chose it, and the owner can still change it. |
 
 ### Changes in version 0.11
 
@@ -146,7 +204,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 - **The envelope** is the architecture's: `ok`, `change`, `measure`, `warnings`, `affected`.
 - **Measurements.** Each definition fixes its `measure` fields, with their units in their names, so Verify can compare them with the plan's assertions (AD-18).
 - **Feature tools** report the part's volume and its change, the bounding box, and `faces_made`: the names the feature made. The agent refers to faces by those names in later calls.
-- **Edits** report the same fields, measured on the rebuild that checked the edit. The volume and box are the part's, over every body it holds after the edit: a helper body that a `boolean` used up counts in the body it went into. A part with no body left has no measurements, and the edit carries `MEASURE_MISSING`. `faces_made` lists only the names the edit made: none when an edit keeps the feature's names, all of them when a suppressed feature comes back.
+- **Edits** report the same fields, measured on the rebuild that checked the edit. The volume and box are the part's, over every body it holds after the edit: a helper body that a `boolean` used up counts in the body it went into. A part with no body left has no measurements, and the edit carries `MEASURE_MISSING`. A part of standard parts alone never had one, so the edit reports `faces_made` only (2.11). `faces_made` lists only the names the edit made: none when an edit keeps the feature's names, all of them when a suppressed feature comes back.
 - **Sketches** are measured by the core, from the sketch as the rebuild request resolves it: its closed loops, its open chains, and the area its closed loops bound. The core follows the rebuild's rules: two points closer than 1e-6 mm are one, a circle is a loop by itself, and a loop inside an odd number of loops is a hole. A sketch whose arc has its three points on one line gets no area; the rebuild refuses it.
 - **`edit_sketch`** reports the part's volume and box like an edit. Its `faces_made` lists every name new to the part, because the names an edit of a sketch makes belong to the features that use the sketch: a new entity gives the extrude a new side.
 - **Fit-critical tools** report where their numbers came from (`fit_source`). They warn with `FIT_UNCALIBRATED` while the fit table is still a default (F-501).
@@ -184,6 +242,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - `normal` keeps planar faces whose outward normal lies within 1e-6 rad of that axis.
 - `near_mm` keeps the names nearest the point: those whose faces lie within 0.01 mm of the nearest (NF-21). A point on an edge finds the faces on both sides.
 - A name that several faces carry, such as a split face, is one entry. Its area is theirs together, and it has a normal only when they all face one way. A face that no feature named is not listed, because no reference can name it.
+- A standard part's faces are listed only when `feature` names the feature that placed it, or the pattern or mirror that copied it. A search for a face to drill or to round then never answers with a screw's.
 - The list is sorted by name, and each entry carries the aliases that point at its name.
 
 ### 2.7 Removing, naming and new parts
@@ -210,7 +269,8 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `size` takes `axis`, `min_mm` and `max_mm`. The part's bounding box along the axis lies within them.
   - `hole` takes `feature` and at least one of `hole_kind`, `size`, `min_mm` and `max_mm`, and may take `point`. The feature is an `add_hole` feature, or an `add_extrude` that cuts the circles of its profile. Every hole of the feature, or its hole at `point`, is built, of the kind and size given, with its diameter within the bounds. A cut of circles makes `plain` holes without a size.
   - `clearance` takes `ref`, `to` and `min_mm`, and may take `max_mm`. The shortest distance between the two faces lies within them. Faces are named as Appendix B, 5.1 names them, or by an alias.
-  - `checks_pass` and `fits_target` take nothing more. This version has no print checks (F-504), so Verify reports `checks_pass` as not checked.
+  - `checks_pass` and `fits_target` take nothing more.
+  - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
   - `fits_target` holds when the part's bounding box, as modeled or turned a quarter turn about Z, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis as modeled. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
 - **After each step** of Act, the core checks the assertions about the parts the call changed, from the rebuild the gate kept, and adds the result to the call's result. Sizes, the fit in the target's usable volume, and whether a hole is built and of what kind and size, are checked then. Diameters and distances need the kernel, so they wait for Verify, and so does a hole feature that a later step makes. A failed check after a step may belong to a step still to come: Verify decides.
 - **Verify** runs when a reply of Act makes no call. It measures every assertion on the staged workspace, with the kernel. A bound holds within 1e-6 mm. The model gets the verdict and cannot overrule it. A failed check sends the model back to fix the build, up to 3 rounds in all. Then the change waits for the user's decision (F-205).
@@ -243,9 +303,59 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Measurements.** `volume_mm3` is the exact volume of the bodies. `triangles` is there for STL and 3MF only: a STEP file holds exact surfaces.
 - **Errors.** A part that does not rebuild is `INVALID_INPUT` and names the feature. A file that cannot be made or written is `CHECK_FAILED`. A failure of the worker itself is `WORKER_CRASHED`.
 
+### 2.11 Standard parts
+
+`add_standard_part` places screws, nuts, heat inserts, ball bearings and shafts (F-401). They are references: they show what is meant to go there, and give clearances and seats something to be measured against. Appendix B, 4.3 says how each kind seats and what its faces are called.
+
+- **The model names a kind and a size**, never a dimension (AD-04). The dimensions come from the app's tables of standard parts, whose values each cite a source. The result gives them (`nominal`), with the size's name in the tables and the standard they come from.
+- **A size there is no table for** is `INVALID_INPUT` at `size`, and the message lists the sizes there are. A screw comes in the lengths it is sold in; another length is refused at `length_mm` with those lengths. A shaft is cut to any length. The other kinds have the length their size gives, so they refuse one.
+- **The dimensions are nominal.** They carry no fit: the clearance of a hole or a seat comes from the fit table, through `add_hole` (F-503). The tool is therefore not `fit_critical`.
+- **It cuts nothing.** A screw through a plate needs its hole from `add_hole`. `at` can name that hole feature, and the parts then stand on the centres of its holes under the ids of its points.
+- **It is no part of the print.** Volume, bounding box, mass, checks and exports leave standard parts out. So the result gives no volume, and a part of standard parts only has no body yet. Editing, copying or deleting in such a part gives `faces_made` alone.
+- **Measuring against it.** `measure` and a plan's `clearance` take its faces like any other: the distance from `screws[a].head` to a wall, or from `wheel[b].outer` to its seat.
+
+### 2.12 Print checks
+
+`check_printability` checks a part against the target it is made for (F-504, F-802). The limits come from the target and the rules engine, never from the model (AD-04). A finding is a warning or a failure; it never stops a change (AD-17).
+
+- **Which checks.** Without `checks`, every check. This version runs all four that `checks` takes: `overhang`, `min_wall`, `smallest_feature` and `build_volume`.
+- **The answer.** `target` names the target, and `version` the version of the part that was checked, its geometry hash (AD-14). `results` holds one result for each check, in the order of the check list: `overhang`, `min_wall`, `smallest_feature`, `build_volume`. A result says `pass`, `warn` or `fail`, with what was measured and its limit.
+- **Overhang.** The part is checked as modeled, standing on the plate at its lowest point. `angle_deg` is its steepest overhang from the vertical, and `limit_deg` the steepest that prints without support. A face past the limit is a warning, and `faces` lists those faces by name, sorted; a face no feature named is not listed. A face exactly at the limit passes.
+- **Walls.** `min_wall` and `smallest_feature` measure how thick the part is across faces that stand within 45 degrees of the vertical, level, as a nozzle draws a layer. They measure at points at most 0.5 mm apart, along each face's edges too; a large part spreads its points to stay within 20,000. A corner blunter than 45 degrees is not a thin wall, since the part of it under a limit is shorter than the limit; a sharper corner or a gentle taper is. `value_mm` is the thinnest wall found, left out when nothing was measured, such as on a part with no wall, and `limit_mm` the limit. `faces` lists by name, sorted, the faces on both sides of a wall under the limit. A wall exactly at the limit passes.
+  - `min_wall` is the material's minimum wall in perimeters times the line width of the target's print settings, such as 2 × 0.42 = 0.84 mm for PLA on a P1S with a 0.4 mm nozzle. A thinner wall is a warning: it prints, but weak.
+  - `smallest_feature` is one nozzle diameter. A thinner detail is a failure: the nozzle cannot draw it.
+- **Build volume.** The box around the part's bodies, as modeled or turned a quarter turn about Z, against the usable volume of the target's printer (architecture, "Checks and targets"). `size_mm` is the box and `usable_mm` the usable volume, along X, Y and Z. A box past a limit fails, and `excess_mm` gives the excess along each axis as modeled, 0 where it fits. A box that fits but finds no place on the plate clear of the exclusion zones warns, and `zones` names them: the part fits only if its outline clears them. `turned` is true when the box fits only turned. The check reads the kept rebuild, so it needs no worker.
+- **Not checked.** A check the target cannot measure gives no result. `not_checked` names it with the reason, such as a printer imported from a slicer, which holds no line width. It is left out when every check ran.
+- **Orientation.** `orientation` takes only `as_modeled` until orientations are scored (F-506). `best` is `INVALID_INPUT`.
+- **Errors.** A part that does not exist, is made for no printer, has a target that cannot be read, has no body, or does not rebuild is `INVALID_INPUT`. A check that could not measure the part is `CHECK_FAILED`. A worker that crashed, whose kernel did not load or that ran out of time is `WORKER_CRASHED` or `LIMIT_EXCEEDED`, and the next call tries again.
+
+### 2.13 Holes by kind
+
+`add_hole` drills holes at named points or at a sketch's points (F-503). The call names the kind and the size; the graph keeps only those, never the numbers (AD-04).
+
+- **Where the numbers come from.** The core resolves each hole when it makes the part's rebuild request. The size names a standard part of the F-401 tables, such as `M3`, `M3x5.7`, `608` or `608ZZ`. The rules engine (`acw-rules`) takes its nominal size and adds the values of the fit table of the part's target in `targets.lock`: the part's own target, or the project's default (AD-13). The worker gets finished numbers. The rules for each kind are in the architecture, "Rules engine".
+- **A hole by kind needs a target.** A part with no target, or one whose target is missing from `targets.lock` or breaks a rule, refuses the hole with `INVALID_INPUT` at `kind`, and the message names `set_target`. A plain hole needs no target.
+- **Sizes the tables lack** are `INVALID_INPUT` at `size`, and the message lists the sizes there are. A bearing seat needs the bearing's shoulder: a bearing the tables give no shoulder for has no seat.
+- **The measurements** give the numbers the rebuild drilled: `hole_d_mm`, `hole_depth_mm` for a blind hole, `nut_flats_mm` and `nut_depth_mm` for a captive nut's pocket, `opening_d_mm` for a bearing seat's opening, and `holes`, the ids of the points. `fit_source` says where they came from, such as `default:bambu-lab-p1s/pla`. It is `input` for a plain hole, whose diameter the call gives.
+- **A default fit table** gives each hole the `FIT_UNCALIBRATED` warning, with the part and the feature (F-501). `set_feature` on a hole by kind gives it too, and so does a pattern or a mirror that copies one, at the copying feature.
+- **The numbers follow the target.** A new target, a `refresh` after a calibration or an edit of a parameter changes them at the next rebuild, with the part's version (AD-14). Nothing in the graph changes.
+- **Faces.** Each hole names its faces by its point: `<id>[<point>].wall`, and `.floor` for a blind hole. A captive nut adds `.nut`, the faces of its pocket. A bearing seat names its floor `.seat`, the shoulder the bearing sits on, and the hole through it `.opening` (Appendix B, 5.1).
+
+### 2.14 Handing a part to the slicer
+
+`export_slicer_3mf` writes one part as a 3MF for the slicer, on its target's plate, in the project's `exports/` folder (F-509). It names and keeps files as `export` does (2.10), and fails with the same errors.
+
+- **Name.** The file is `<part>-<version>-print.3mf`, so it never takes the name of the plain 3MF of the same version.
+- **Target.** The file is made for the target the part is made for (F-800). A part made for no target is `INVALID_INPUT`: the file would have no plate to go on. So is a target that breaks a rule (2.9); setting it again mends it.
+- **Plate and orientation.** The part goes out as modeled: its +Z is the build direction, and its lowest point sits on the plate. Its bodies keep their places to each other. The middle of their box sits over the middle of the printer's printable area, if the box lies there inside the edge margin and clear of every exclusion zone (F-802). Otherwise it sits over the free place nearest the middle, so a part that `fits_target` passes goes where the printer can print it. The part is not turned. The file holds that one plate. `best` is `INVALID_INPUT` until orientations are scored (F-506).
+- **A part that does not fit** goes on the middle of the plate all the same, with the warning `DOES_NOT_FIT` and the reason, as the fit check words it: too big along an axis, no place clear of an exclusion zone, or a fit only once turned a quarter turn about Z. The user can turn, scale or split it in the slicer. A finding never stops the export (AD-17).
+- **What the file records.** The file names this app as its maker and the part as its title. It records the target's printer, nozzle, plate and material, the filament the material is based on, the part's whole version, and the suggested settings, each as metadata under the app's own namespace.
+- **What the user picks.** Bambu Studio, OrcaSlicer and PrusaSlicer apply a printer, a filament, a plate type and print settings only from project files they wrote themselves. So they open the part where the file puts it, and the user picks the rest in the slicer, if it is not set already. The answer lists it: `made_for` names the printer, nozzle, material and plate, and `settings` the layer height, line width, walls, solid layers and infill.
+- **Settings.** They are the slicer's defaults for the target's printer and nozzle, from the printer profile the target pins (AD-13): layer height, line width, wall loops, top and bottom shell layers and sparse infill. A printer without them, such as an imported one, or a target pinned before profiles carried them, gives none, so `settings` is left out; for the latter, `set_target` with `refresh` takes them from the library.
+
 ## 3. Catalogue
 
-"Full" marks the 28 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, checks and export. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 30 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, checks, standard parts, export and the file for the slicer. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -253,7 +363,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | --- | --- | --- | --- | --- | --- |
 | `get_model_summary@1` | yes | read | safe | The compact model summary the agent works from: parts, feature trees with names, parameters, targets, open warnings (F-307). | F-307, F-110 |
 | `measure@1` | yes | read | safe | Exact measurements of named faces, edges or a whole part from the kernel, never from the mesh (F-109): size, distance, angle, radius, area. | F-109, F-201 |
-| `find_faces@1` | yes | read | safe | Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106). | F-106, F-110 |
+| `find_faces@1` | yes | read | safe | Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106). A standard part's faces are listed only when feature names the add_standard_part feature, or the pattern or mirror that copied it. | F-106, F-110 |
 
 ### 3.2 Analysis
 
@@ -300,14 +410,14 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `add_standard_part@1` |  | propose | safe | A screw, nut, heat insert, bearing or shaft from the built-in generators. | F-401 |
+| `add_standard_part@1` | yes | propose | safe | Screws, nuts, heat inserts, ball bearings and shafts from the built-in generators, at points, a sketch's points or earlier holes (F-401). They are references: measure clearances and seats against their faces f[<point>].<role>. They are in no volume, no check and no export, and they cut no hole. | F-401 |
 
 ### 3.6 Export
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `export@1` | yes | io | safe | Write a part as STEP, STL or 3MF to exports/ (F-702). The file name carries the part's version hash, so an export never overwrites another version (AD-14, F-209). | F-702, F-509 |
-| `export_slicer_3mf@1` |  | io | safe | A 3MF with plates, orientation, material and suggested settings for OrcaSlicer, Bambu Studio or PrusaSlicer. | F-509 |
+| `export_slicer_3mf@1` | yes | io | safe | A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as modeled, on its target's plate clear of the no-go zones, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer. | F-509, F-800 |
 | `open_in_slicer@1` |  | io | confirm | Open the project's 3MF in the installed slicer. | F-509, section 4.8 |
 
 ### 3.7 Project and agent flow
@@ -325,7 +435,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 ## 4. Open points for the owner
 
 1. **Spike inputs.** ACW-14 and ACW-15 will show which tools are missing and which are used most. A later version revisits the catalogue and its full definitions.
-2. **Pins, snap fits, dovetails and alignment pins** (F-503). Their inputs are defined after the first prints, together with their feature types in Appendix B.
+2. **Pins, snap fits, dovetails and alignment pins** (F-503). They are defined now, from published design rules, together with their feature types in Appendix B (ACW-56). This was an agent decision, not the owner's, made on 2026-12-22 so the work need not wait for the first prints. The ACW-15 prints can still change them, and the owner can reverse the decision.
 3. **Clarify and plan as tools.** This draft makes `ask_questions` and `submit_plan` tool calls, so every model reports them the same way, and Verify reads the plan's assertions as data. The assertion kinds follow the architecture's open question: size, hole, clearance, passed checks, fit in the build volume. The R1 evaluation tasks will show which are missing.
 4. **Export file names.** A name with the version hash never overwrites another version (F-209), but it is not easy to read. A readable name would need a confirmation before it overwrites.
-5. **Standard parts in R1** (F-401). They could be reference bodies inside a part, or wait for assemblies in R2.
+5. **Standard parts in R1** (F-401). They are references inside a part (section 2.11; Appendix B, 4.3), so a hole or a seat can be checked in R1. An agent chose this for ACW-50, and the owner has not confirmed it. The other choice is to let them wait for assemblies in R2. Assemblies can still place them as parts of their own.

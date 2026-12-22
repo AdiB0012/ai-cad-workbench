@@ -277,8 +277,9 @@ fn a_reply_calls_a_tool_and_the_turn_goes_on_with_its_result() {
 }
 
 /// A plan as the model submits it with `submit_plan`. Its one assertion
-/// is one this version does not check, so the build waits for the user
-/// whatever the stand-in kernel builds.
+/// cannot be checked in this session, which has no geometry worker to run
+/// the print checks (F-504), so the build waits for the user whatever it
+/// builds. [`with_mount`] gives the project the part it names.
 fn plan() -> Value {
     json!({
         "summary": "A motor mount",
@@ -365,10 +366,15 @@ fn missing_dimensions_bring_questions_and_the_defaults_a_plan() {
         assert!(!tools(plan_request).contains(&"ask_questions"));
         assert!(tools(plan_request).contains(&"submit_plan"));
     }
-    // The answers follow the questions' result, defaults marked.
+    // The answers follow the questions' result, defaults marked. They
+    // start a turn, so the core's summary of the model comes first (F-307).
     let parts = &requests[2].messages.last().unwrap().parts;
     assert!(matches!(&parts[0], acw_gateway::Part::ToolResult(r) if !r.is_error));
-    let acw_gateway::Part::Text(text) = &parts[1] else {
+    assert!(
+        matches!(&parts[1], acw_gateway::Part::Text(t) if t.starts_with("The model as it stood")),
+        "{parts:?}"
+    );
+    let acw_gateway::Part::Text(text) = &parts[2] else {
         panic!("the answers go as text: {parts:?}");
     };
     assert!(text.contains("540 can (your default)"), "{text}");
@@ -589,9 +595,31 @@ fn base() -> Value {
     json!({ "name": "base_t", "value": "3 mm", "intent": "The base plate" })
 }
 
+/// Gives the project an empty part `mount`, written as its file and opened
+/// again: without a geometry worker no tool can make one.
+fn with_mount(s: &Session) {
+    let folder = s._dir.path().join("gearbox");
+    let part = json!({ "aliases": {}, "bodies": ["main"], "features": [],
+                       "part": "mount", "schema_version": 1 });
+    std::fs::write(
+        folder.join(acw_store::layout::part_file("mount")),
+        serde_json::to_string_pretty(&part).unwrap(),
+    )
+    .unwrap();
+    s.invoke("project_close", json!({})).unwrap();
+    s.invoke(
+        "project_open",
+        json!({ "folder": folder.to_str().unwrap() }),
+    )
+    .unwrap();
+    // What the window was sent so far is about opening, not the chat.
+    while s.patches.recv_timeout(Duration::from_millis(200)).is_ok() {}
+}
+
 /// Sends a request whose reply submits the model's plan; answers the chat
 /// slice with the plan card waiting.
 fn planned(s: &Session) -> Value {
+    with_mount(s);
     s.invoke("chat_send", json!({ "text": "Make a motor mount." }))
         .unwrap();
     s.next_chat();

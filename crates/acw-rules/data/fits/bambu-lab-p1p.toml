@@ -29,6 +29,9 @@
 # printers such as the H2D carry values per filament. Per side it is
 # 0.23415 - 0.008 x d mm, held between 0.088 and 0.22 mm: 0.18615 mm at
 # d = 6 mm, kept to the micrometre as 0.186 mm.
+# A hole of another size shrinks along the same curve, scaled to the
+# table's value (FitTable::hole_shrink_at_mm), so a 22 mm hole shrinks
+# 0.088 mm.
 #
 # The hole shrink assumes the slicer adds no hole compensation of its own.
 # Bambu Studio adds none by default: its circle compensation is off and

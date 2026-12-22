@@ -4,7 +4,8 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
-  import type { Theme } from '../lib/view.svelte';
+  import { facesNamed } from '../lib/checks';
+  import type { Theme, View } from '../lib/view.svelte';
   import { MeshLoader } from '../lib/viewport/loader';
   import { measure, refFor, type FaceRef, type Line, type Picked } from '../lib/viewport/measure';
   import { at, share, snapped, stepFor } from '../lib/viewport/section';
@@ -28,13 +29,14 @@
   const actions = getContext<Actions>('actions');
   const core = getContext<CoreState>('core');
   const menu = getContext<EditMenu>('menu');
+  const view = getContext<View>('view');
   let host: HTMLDivElement;
   let canvas: HTMLCanvasElement;
   // A class instance: Svelte tracks the reference, not the scene's insides.
   let scene = $state.raw<ViewportScene | null>(null);
   let webgl = $state(true);
   /** What the scene draws, for the status line and for tests. */
-  let drawn = $state({ bodies: 0, triangles: 0 });
+  let drawn = $state({ bodies: 0, triangles: 0, standardParts: 0 });
   /** Meshes that did not load, as `[part, why]`. */
   let unloaded = $state<[string, string][]>([]);
   /**
@@ -266,6 +268,7 @@
       grid: style.getPropertyValue('--grid').trim() || '#D9D9DE',
       gridMajor: style.getPropertyValue('--edge').trim() || '#8A8A93',
       model: style.getPropertyValue('--model').trim() || '#B8BCC6',
+      standardPart: style.getPropertyValue('--standard-part').trim() || '#7C8494',
       modelEdge: style.getPropertyValue('--model-edge').trim() || '#3A3D45',
       modelCut: style.getPropertyValue('--model-cut').trim() || '#7EA2F0',
       picked: style.getPropertyValue('--accent').trim() || '#2563EB',
@@ -438,6 +441,21 @@
     marked = scene?.marked ?? 0;
   });
 
+  // F-504: a click on a check's finding frames its faces, once they are drawn.
+  $effect(() => {
+    void drawn;
+    const focus = view.focus;
+    const current = scene;
+    if (!focus || !current) {
+      return;
+    }
+    untrack(() => {
+      if (current.frameFaces(facesNamed(core.meshes, focus.part, focus.faces))) {
+        view.focus = null;
+      }
+    });
+  });
+
   // The picked faces show over their bodies, and the core measures them.
   $effect(() => {
     scene?.setPicked(picks.map((p) => p.at));
@@ -499,6 +517,7 @@
     aria-label={t('viewport.label')}
     data-bodies={drawn.bodies}
     data-triangles={drawn.triangles}
+    data-standard-parts={drawn.standardParts}
     data-section={section ? `${section.axis}:${section.at.toFixed(2)}` : undefined}
     data-transparent={transparent}
     data-picked={picks.length}

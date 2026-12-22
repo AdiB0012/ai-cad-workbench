@@ -271,6 +271,9 @@ pub(super) fn printer(
             included: true,
             cite: Vec::new(),
         }],
+        // A machine preset holds no print settings: those are the
+        // slicer's process presets.
+        print_defaults: Vec::new(),
         imported: Some(Imported {
             slicer,
             preset: preset.to_string(),

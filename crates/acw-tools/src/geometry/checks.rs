@@ -1,0 +1,344 @@
+//! The print checks on the gate (F-504, D-10; architecture, "Checks and
+//! targets").
+//!
+//! A part is checked against the target it is made for, with the limits
+//! that target and the rules engine give (AD-04). Core checks read the
+//! rebuild the gate kept; worker checks go to the geometry worker's
+//! `check` and are kept by the part's version and their limits, so an
+//! unchanged part is never checked twice. A crash or a time limit is not
+//! kept, as a rebuild's is not: the next ask tries again.
+
+use acw_checks::{Check, Kept, Limits, NotChecked, PartChecks};
+use acw_core::ProjectState;
+use acw_core::rebuild::{request_key, version};
+use serde_json::Value;
+
+use super::{Gate, Request};
+use crate::envelope::Outcome as Envelope;
+use crate::error::{ErrorCode, ToolError};
+use crate::target::made_for;
+use crate::tools::check_printability::{CheckPrintabilityInput, Orientation, Printability};
+
+/// What a part's checks came to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartChecked {
+    /// The results there are, with the version and the target.
+    pub checks: PartChecks,
+    /// The checks that have no result yet: their rebuild or their worker
+    /// call waits, as the caller asked.
+    pub waiting: Vec<Check>,
+    /// Why a check that was asked for has no result, such as a worker that
+    /// crashed. Without `run`, a crash is reported until the part changes,
+    /// so a caller that runs what waits does not run it for ever.
+    pub failed: Option<ToolError>,
+}
+
+/// A check's failure as the gate keeps it. One that lasts is the part's
+/// own and is reported each time; a crash or a time limit is tried again
+/// by the next call that runs checks.
+#[derive(Debug, Clone)]
+pub(crate) struct Failed {
+    err: ToolError,
+    lasting: bool,
+}
+
+impl Failed {
+    fn of(err: ToolError) -> Self {
+        let lasting = !matches!(
+            err.code,
+            ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded
+        );
+        Self { err, lasting }
+    }
+}
+
+impl Gate {
+    /// The checks among `wanted` of `part` in `state`, against the target
+    /// the part is made for. With `run`, a rebuild or a worker check that
+    /// is not kept is made now; without, it waits. Only checks this version
+    /// runs are run.
+    ///
+    /// The error says why the part cannot be checked at all: it does not
+    /// exist, its request or its rebuild fails, or it has no target that
+    /// can be used.
+    pub fn part_checks(
+        &mut self,
+        state: &ProjectState,
+        part: &str,
+        wanted: &[Check],
+        run: bool,
+    ) -> Result<PartChecked, ToolError> {
+        let request = match Self::request(state, part, &state.params().evaluate()) {
+            Request::Made(request) => request,
+            Request::Absent => {
+                return Err(ToolError::invalid(
+                    "part",
+                    format!("there is no part {part:?}"),
+                ));
+            }
+            Request::Refused(err) => return Err(not_built(part, err)),
+        };
+        let (target_name, target) = made_for(state, part).ok_or_else(|| {
+            ToolError::invalid(
+                "part",
+                format!("{part} is made for no printer yet; set its target with set_target first"),
+            )
+            .in_part(part)
+        })?;
+        let target = target.map_err(|err| {
+            ToolError::invalid(
+                "part",
+                format!("{part} cannot be checked: {err}; set its target again with set_target"),
+            )
+            .in_part(part)
+        })?;
+        let rules = acw_checks::rules()
+            .map_err(|err| ToolError::new(ErrorCode::CheckFailed, err.to_string()).in_part(part))?;
+        let limits = Limits::of(&target, rules);
+        let version = version(&request);
+        let asked: Vec<Check> = Check::ALL
+            .into_iter()
+            .filter(|c| wanted.contains(c) && c.runs())
+            .collect();
+        // A check whose limit the target lacks does not run, and says why.
+        let not_checked: Vec<NotChecked> = asked
+            .iter()
+            .filter_map(|&check| {
+                let reason = limits.unknown(check)?;
+                Some(NotChecked {
+                    check,
+                    reason: reason.to_string(),
+                })
+            })
+            .collect();
+        let wanted: Vec<Check> = asked
+            .into_iter()
+            .filter(|&c| limits.unknown(c).is_none())
+            .collect();
+        let key = |check: Check| Kept::key(&version, check, &limits);
+        let mut checked = PartChecked {
+            checks: PartChecks {
+                part: part.to_string(),
+                version: version.clone(),
+                target: target_name,
+                results: Vec::new(),
+                not_checked,
+            },
+            waiting: Vec::new(),
+            failed: None,
+        };
+        let rebuilt = if run {
+            Some(self.rebuild(&request))
+        } else {
+            self.kept(&request_key(&request))
+        };
+        match rebuilt {
+            Some(Ok(rebuilt)) => match acw_checks::core_results(&target, &rebuilt, &wanted) {
+                Ok(results) => checked.checks.results = results,
+                // A part with no body is refused as the worker refuses it
+                // for its checks. The worker would find no more, so it is
+                // not asked.
+                Err(err @ acw_checks::Error::NoBody) => {
+                    checked.failed = Some(core_error(part, &err));
+                    return Ok(checked);
+                }
+                // A rebuild result without a box keeps only the core check
+                // from running: the worker checks go on.
+                Err(err) => checked.failed = Some(core_error(part, &err)),
+            },
+            Some(Err(err)) => {
+                // A failure the gate keeps with its rebuilds comes back from
+                // there. Any other, such as a crash or a kernel that did not
+                // load, is kept here for each check, so a call that does not
+                // run reports it rather than waiting for ever; the next call
+                // that runs tries again.
+                let kept_with_rebuild = super::lasting(&err);
+                let err = not_built(part, err);
+                if !kept_with_rebuild {
+                    let failed = Failed {
+                        err: err.clone(),
+                        lasting: false,
+                    };
+                    let room = 3 * self.room;
+                    for &check in &wanted {
+                        self.checks.put(key(check), Err(failed.clone()), room);
+                    }
+                }
+                return Err(err);
+            }
+            None => {
+                for &check in wanted.iter().filter(|c| !c.needs_worker()) {
+                    match self.checks.get(&key(check)) {
+                        Some(Err(failed)) => checked.failed = Some(failed.err),
+                        _ => checked.waiting.push(check),
+                    }
+                }
+            }
+        }
+        // The worker checks: kept, or asked of the worker together.
+        let mut missing = Vec::new();
+        for &check in wanted.iter().filter(|c| c.needs_worker()) {
+            match self.checks.get(&key(check)) {
+                Some(Ok(result)) => checked.checks.results.push(result),
+                Some(Err(failed)) if failed.lasting || !run => checked.failed = Some(failed.err),
+                Some(Err(_)) | None => missing.push(check),
+            }
+        }
+        if !missing.is_empty() {
+            if run {
+                if let Err(err) = self.run_checks(part, &request, &version, &limits, &missing) {
+                    checked.failed = Some(err);
+                }
+                for &check in &missing {
+                    if let Some(Ok(result)) = self.checks.get(&key(check)) {
+                        checked.checks.results.push(result);
+                    }
+                }
+            } else {
+                checked.waiting.extend(missing);
+            }
+        }
+        let order = |check: Check| Check::ALL.iter().position(|&c| c == check);
+        checked.checks.results.sort_by_key(|r| order(r.check));
+        checked.waiting.sort_by_key(|&c| order(c));
+        Ok(checked)
+    }
+
+    /// Ask the worker for `checks` of the part `request` carries, and keep
+    /// what it answers, or why it could not check them.
+    fn run_checks(
+        &mut self,
+        part: &str,
+        request: &Value,
+        version: &str,
+        limits: &Limits,
+        checks: &[Check],
+    ) -> Result<(), ToolError> {
+        let Some(spec) = acw_checks::worker_request(limits, checks) else {
+            return Ok(());
+        };
+        let mut call = request.clone();
+        if let Some(fields) = call.as_object_mut() {
+            fields.insert("checks".into(), spec);
+        }
+        let room = 3 * self.room;
+        let answer = self
+            .geometry
+            .check(&call)
+            .map_err(|err| check_error(part, err));
+        let results = answer.and_then(|answer| {
+            acw_checks::read_answer(limits, checks, &answer).map_err(|err| {
+                ToolError::new(ErrorCode::CheckFailed, err.to_string()).in_part(part)
+            })
+        });
+        match results {
+            Ok(results) => {
+                for result in results {
+                    let key = Kept::key(version, result.check, limits);
+                    self.checks.put(key, Ok(result), room);
+                }
+                Ok(())
+            }
+            Err(err) => {
+                for &check in checks {
+                    let key = Kept::key(version, check, limits);
+                    self.checks.put(key, Err(Failed::of(err.clone())), room);
+                }
+                Err(err)
+            }
+        }
+    }
+
+    /// `check_printability@1` on the worker and the rules, on `input`'s
+    /// part of `state` (F-504). The part is checked as modeled: scoring
+    /// orientations is F-506's, so `best` is refused rather than guessed.
+    pub fn check_printability(
+        &mut self,
+        state: &ProjectState,
+        input: &CheckPrintabilityInput,
+    ) -> Result<Envelope, ToolError> {
+        let part = input.part.as_str();
+        if input.orientation == Some(Orientation::Best) {
+            return Err(ToolError::invalid(
+                "orientation",
+                "this version does not score orientations (F-506); check the part as_modeled",
+            )
+            .in_part(part));
+        }
+        let wanted: Vec<Check> = match &input.checks {
+            None => Check::ALL.into_iter().filter(|c| c.runs()).collect(),
+            Some(asked) => {
+                if let Some((i, check)) = asked.iter().enumerate().find(|(_, c)| !c.runs()) {
+                    return Err(ToolError::invalid(
+                        format!("checks[{i}]"),
+                        format!("this version does not run the {check} check yet"),
+                    )
+                    .in_part(part));
+                }
+                asked.clone()
+            }
+        };
+        let checked = self.part_checks(state, part, &wanted, true)?;
+        if let Some(err) = checked.failed {
+            return Err(err);
+        }
+        let measure = Printability {
+            target: checked.checks.target,
+            version: checked.checks.version,
+            results: checked.checks.results,
+            not_checked: checked.checks.not_checked,
+        };
+        let mut outcome = Envelope::measured(&measure);
+        outcome.affected = vec![part.to_string()];
+        Ok(outcome)
+    }
+}
+
+/// Why a part that does not rebuild cannot be checked: `INVALID_INPUT` at
+/// its feature, as `check_printability@1`'s error list has no kernel
+/// failure. A kernel failure at no feature is the worker's, such as a
+/// kernel that did not load: `WORKER_CRASHED`, which the next call tries
+/// again. A crash or a time limit stays as it is.
+fn not_built(part: &str, err: ToolError) -> ToolError {
+    let mut out = err;
+    out.part = Some(part.to_string());
+    match (out.code, &out.feature) {
+        (ErrorCode::KernelFailed, None) => out.code = ErrorCode::WorkerCrashed,
+        (ErrorCode::KernelFailed | ErrorCode::RefNotFound | ErrorCode::RefAmbiguous, _) => {
+            out.code = ErrorCode::InvalidInput;
+            out.message = format!(
+                "{part} does not rebuild, so it cannot be checked: {}",
+                out.message
+            );
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Why a core check has no result: a part with no body is `INVALID_INPUT`,
+/// as the worker's checks refuse it; a rebuild result that lacks what the
+/// check reads is `CHECK_FAILED`.
+fn core_error(part: &str, err: &acw_checks::Error) -> ToolError {
+    let code = match err {
+        acw_checks::Error::NoBody => ErrorCode::InvalidInput,
+        _ => ErrorCode::CheckFailed,
+    };
+    ToolError::new(code, err.to_string()).in_part(part)
+}
+
+/// A worker check's failure, in the codes `check_printability@1` lists. A
+/// kernel failure at no feature is the check's own: `CHECK_FAILED`. One at
+/// a feature means the part does not rebuild. A part with no body to check
+/// stays `INVALID_INPUT`.
+fn check_error(part: &str, err: ToolError) -> ToolError {
+    match (err.code, &err.feature) {
+        (ErrorCode::KernelFailed, None) => {
+            let mut out = err;
+            out.code = ErrorCode::CheckFailed;
+            out.part = Some(part.to_string());
+            out
+        }
+        _ => not_built(part, err),
+    }
+}

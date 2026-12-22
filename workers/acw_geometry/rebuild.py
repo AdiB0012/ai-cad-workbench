@@ -31,7 +31,11 @@ from OCP.BRepAlgoAPI import (
     BRepAlgoAPI_Fuse,
 )
 from OCP.BRepBndLib import BRepBndLib
-from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+from OCP.BRepBuilderAPI import (
+    BRepBuilderAPI_MakeFace,
+    BRepBuilderAPI_MakePolygon,
+    BRepBuilderAPI_Transform,
+)
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepClass import BRepClass_FaceClassifier
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
@@ -51,6 +55,7 @@ from OCP.BRepTools import BRepTools
 from OCP.collections import List_TopoDS_Shape
 from OCP.GeomAbs import (
     GeomAbs_BezierSurface,
+    GeomAbs_Circle,
     GeomAbs_BSplineSurface,
     GeomAbs_Cone,
     GeomAbs_Cylinder,
@@ -63,7 +68,7 @@ from OCP.GeomAbs import (
     GeomAbs_SurfaceOfRevolution,
     GeomAbs_Torus,
 )
-from OCP.gp import gp_Ax1, gp_Ax2, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
+from OCP.gp import gp_Ax1, gp_Ax2, gp_Ax3, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
 from OCP.Standard import Standard_Failure
@@ -104,10 +109,11 @@ from acw_geometry.sketch import (
     path_wire,
     profile,
 )
+from acw_geometry.standard import generate
 
 # Feature types this worker build replays (F-101).
 SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell",
-             "boolean", "pattern", "mirror", "hole")
+             "boolean", "pattern", "mirror", "hole", "standard_part")
 
 
 @dataclass
@@ -128,12 +134,24 @@ class Anchor:
     normal: gp_Dir
     # A blind hole's floor, which must be left in the body.
     floor: str | None = None
+    # A pocket whose floor must be left in the body: the name of its faces.
+    pocket: str | None = None
+    # The kind of hole, which says why one that runs out is refused.
+    kind: str = "plain"
+    # A second cut at a point an earlier cut of the same feature placed, such
+    # as a captive nut's pocket around its screw hole. That cut's copy
+    # already landed, and took the face away under the point.
+    follows: bool = False
+    # A hole's radius: a hole may start over a round hole of the face that
+    # is no wider, centred on its point (see `_around`).
+    radius: float | None = None
 
 
 @dataclass
 class Copyable:
-    """What a feature added to or cut from its body, as the feature made it,
-    with the names it gave. A pattern or a mirror moves a copy of it."""
+    """What a feature added to or cut from its body, or the standard parts
+    it placed (operation `reference`), as the feature made it, with the
+    names it gave. A pattern or a mirror moves a copy of it."""
 
     feature: str
     shape: TopoDS_Shape
@@ -147,6 +165,13 @@ class Replay:
     """What the features built so far."""
 
     bodies: dict[str, Body] = field(default_factory=dict)
+    # The standard parts each feature placed, a pattern's copies under the
+    # pattern. They are references: no feature changes them, and nothing
+    # that measures, checks or exports the part's bodies meets them (F-401).
+    standard: dict[str, Body] = field(default_factory=dict)
+    # Where each hole feature drilled: every point's id and centre, and the
+    # outward normal of the face, for the parts that stand in its holes.
+    holes: dict[str, tuple[list[tuple[str, gp_Pnt]], gp_Dir]] = field(default_factory=dict)
     sketches: dict[str, tuple[Sketch, dict[str, Any]]] = field(default_factory=dict)
     made: dict[str, list[str]] = field(default_factory=dict)
     # What each feature added or cut, in order, for patterns and mirrors.
@@ -161,12 +186,19 @@ class Replay:
             raise RebuildError("INVALID_INPUT", feature, f"body {name!r} does not exist yet")
         return found
 
+    def solids(self) -> list[Body]:
+        """The part's bodies, then its standard parts, each in the order of
+        their names."""
+        return [*(body for _, body in sorted(self.bodies.items())),
+                *(body for _, body in sorted(self.standard.items()))]
+
     def faces(self, name: str, expect: Expect, feature: str) -> list[TopoDS_Face]:
-        """The faces named `name` in whichever body carries it.
+        """The faces named `name` in whichever body or standard part
+        carries it.
 
         A feature works on one body, so a name lives in one body at a time.
         """
-        for body in self.bodies.values():
+        for body in self.solids():
             if name in body.names.faces:
                 return self.named(body, name, expect, feature)
         for body in self.bodies.values():
@@ -341,8 +373,13 @@ def do_sketch(replay: Replay, f: dict[str, Any]) -> None:
             raise RebuildError("INVALID_INPUT", fid, f"unknown base plane {on['plane']!r}")
         frame = base_frame(on["plane"], on.get("offset_mm", 0.0))
     else:
-        body = replay.body(f.get("body", "main"), fid)
-        faces = replay.named(body, on["face"], _expect(on, fid), fid)
+        if any(on["face"] in held.names.faces for held in replay.standard.values()):
+            # Only the plane of a standard part's face counts: it lies in no
+            # body, so it cannot lie in another body than the sketch's.
+            faces = replay.faces(on["face"], _expect(on, fid), fid)
+        else:
+            body = replay.body(f.get("body", "main"), fid)
+            faces = replay.named(body, on["face"], _expect(on, fid), fid)
         frame = planar_frame(faces, fid, on["face"])
     replay.sketches[fid] = (build_sketch(f, frame), f)
 
@@ -913,45 +950,62 @@ def _inside(faces: list[TopoDS_Face], point: gp_Pnt) -> bool:
                for face in faces)
 
 
-def _lands(shape: TopoDS_Shape, anchor: Anchor) -> bool:
-    """Whether `anchor` lies inside a planar face of `shape` that faces its way."""
+def _around(face: TopoDS_Face, point: gp_Pnt, radius: float) -> bool:
+    """Whether `point` is the centre of a round hole through `face` no wider
+    than `radius`. A hole of that radius drilled there covers the old one
+    and still starts in the face: a bearing seat over the opening of a seat
+    on the far side, or a seat over a screw hole (F-503)."""
+    outer = BRepTools.OuterWire_s(face)
+    for wire in subshapes(face, TopAbs_WIRE):
+        if wire.IsSame(outer):
+            continue
+        curves = [BRepAdaptor_Curve(edge) for edge in edges_of(wire)]
+        if curves and all(
+                c.GetType() == GeomAbs_Circle
+                and c.Circle().Location().Distance(point) <= PLACE_MM
+                and c.Circle().Radius() <= radius + PLACE_MM for c in curves):
+            return True
+    return False
+
+
+def _starts_in(faces: list[TopoDS_Face], point: gp_Pnt, radius: float | None) -> str | None:
+    """Where a hole of `radius` at `point` starts in `faces`: `"in"` when
+    the point lies inside one of them, `"around"` when it is the centre of a
+    round hole of one that the new hole covers (`_around`), else None."""
+    if _inside(faces, point):
+        return "in"
+    if radius is not None and any(_around(face, point, radius) for face in faces):
+        return "around"
+    return None
+
+
+def _lands(shape: TopoDS_Shape, anchor: Anchor) -> str | None:
+    """Where `anchor` lands on a planar face of `shape` that faces its way:
+    `"in"` or `"around"`, as `_starts_in` says, or None when it lands on
+    none."""
     for face in faces_of(shape):
         surface = BRepAdaptor_Surface(face)
         if surface.GetType() != GeomAbs_Plane:
             continue
         plane = surface.Plane()
         normal = gp_Dir(*outward_normal(face, plane))
-        if (normal.IsEqual(anchor.normal, 1e-9) and plane.Distance(anchor.point) <= PLACE_MM
-                and _inside([face], anchor.point)):
-            return True
-    return False
+        if normal.IsEqual(anchor.normal, 1e-9) and plane.Distance(anchor.point) <= PLACE_MM:
+            landed = _starts_in([face], anchor.point, anchor.radius)
+            if landed is not None:
+                return landed
+    return None
 
 
 def _at(point: gp_Pnt) -> str:
     return f"({point.X():.6g}, {point.Y():.6g}, {point.Z():.6g}) mm"
 
 
-def do_hole(replay: Replay, f: dict[str, Any]) -> None:
-    """Plain holes, one at each point, drilled into a planar face.
-
-    A hole's points lie in the face's frame (Appendix B, 4.2), or are a
-    sketch's points, which must lie on the face's plane. Every centre must
-    lie inside the face (Appendix B, 5.4). A hole is named after its point:
-    `f[<id>].wall`, and `f[<id>].floor` when it is blind.
-    """
+def _points(replay: Replay, f: dict[str, Any], frame: Frame,
+            reference: str | None) -> list[tuple[str, gp_Pnt]]:
+    """The points a feature is placed at, with their ids: its own, in
+    `frame`, or a sketch's, which must lie on the frame's plane. `reference`
+    is the face the plane comes from, if it is a face's."""
     fid = f["id"]
-    if f.get("kind") != "plain":
-        raise RebuildError("INVALID_INPUT", fid,
-                           f"this worker build drills plain holes, not {f.get('kind')!r}")
-    body_name = f.get("body", "main")
-    body = replay.body(body_name, fid)
-    on = f["on"]
-    faces = replay.named(body, on["face"], _expect(on, fid), fid)
-    frame = planar_frame(faces, fid, on["face"])
-    radius = f["diameter_mm"] / 2
-    if radius <= 0:
-        raise RebuildError("INVALID_INPUT", fid, "the diameter must be above zero")
-    points: list[tuple[str, gp_Pnt]]
     if "points" in f:
         points = [(p["id"], frame.point(p["at_mm"])) for p in f["points"]]
     elif "sketch" in f:
@@ -960,31 +1014,84 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
                   if "point" in e]
         origin = gp_Pnt(*frame.origin)
         normal = gp_Vec(*frame.normal)
+        plane = "plane" if reference is None else "face's plane"
         for pid, point in points:
             off = abs(gp_Vec(origin, point).Dot(normal))
             if off > PLACE_MM:
                 raise RebuildError(
                     "INVALID_INPUT", fid,
                     f"point {pid!r} of sketch {f['sketch']!r} lies {off:.6g} mm off the "
-                    "face's plane", reference=on["face"])
+                    f"{plane}", reference=reference)
     else:
-        raise RebuildError("INVALID_INPUT", fid, "a hole is placed at points or a sketch's points")
+        raise RebuildError("INVALID_INPUT", fid,
+                           "the feature is placed at points or a sketch's points")
     if not points:
-        raise RebuildError("INVALID_INPUT", fid, "the hole has no points")
-    if f.get("through", False):
-        box = Bnd_Box()
-        BRepBndLib.Add_s(body.shape, box)
-        depth = math.sqrt(box.SquareExtent()) + THROUGH_MARGIN_MM
-    else:
-        depth = f["depth_mm"]
-        if depth <= 0:
-            raise RebuildError("INVALID_INPUT", fid, "the depth must be above zero")
+        raise RebuildError("INVALID_INPUT", fid, "the feature has no points")
+    return points
+
+
+# The kinds of hole (F-503). The core sends each one's finished numbers,
+# from the rules engine and the part's fit table (AD-04).
+HOLE_KINDS = ("plain", "clearance", "heat_insert", "tapped", "captive_nut", "bearing_seat")
+
+
+def _length(f: dict[str, Any], key: str) -> float:
+    """A length the core sent, which must be above zero."""
+    value = f.get(key)
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+        raise RebuildError("INVALID_INPUT", f["id"], f"{key} must be a length above zero")
+    return float(value)
+
+
+def _through_depth(body: Body) -> float:
+    """A length that runs through the whole body from any face."""
+    box = Bnd_Box()
+    BRepBndLib.Add_s(body.shape, box)
+    return math.sqrt(box.SquareExtent()) + THROUGH_MARGIN_MM
+
+
+def do_hole(replay: Replay, f: dict[str, Any]) -> None:
+    """Holes by kind, one at each point, drilled into a planar face (F-503).
+
+    A hole's points lie in the face's frame (Appendix B, 4.2), or are a
+    sketch's points, which must lie on the face's plane. Every centre must
+    lie inside the face (Appendix B, 5.4). A hole is named after its point:
+    `f[<id>].wall`, and `f[<id>].floor` when it is blind.
+
+    Two kinds add a second cut at each point, from the numbers the core
+    sends:
+
+    - a captive nut's hexagon pocket at the face, `nut_flats_mm` across
+      flats and `nut_depth_mm` deep, around its screw hole. Two corners lie
+      on the face frame's first axis, as a standard nut's do. Its sides and
+      floor are `f[<id>].nut`.
+    - a bearing seat's opening, `opening_d_mm` wide, through the floor of
+      the seat. The seat's floor, where the bearing sits, is
+      `f[<id>].seat`, and the opening's wall `f[<id>].opening`.
+    """
+    fid = f["id"]
+    kind = f.get("kind")
+    if kind not in HOLE_KINDS:
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"a hole is one of {', '.join(HOLE_KINDS)}, not {kind!r}")
+    body_name = f.get("body", "main")
+    body = replay.body(body_name, fid)
+    on = f["on"]
+    faces = replay.named(body, on["face"], _expect(on, fid), fid)
+    frame = planar_frame(faces, fid, on["face"])
+    radius = _length(f, "diameter_mm") / 2
+    points = _points(replay, f, frame, on["face"])
+    through = f.get("through", False)
+    depth = _through_depth(body) if through else _length(f, "depth_mm")
+    seat = kind == "bearing_seat"
+    if seat and through:
+        raise RebuildError("INVALID_INPUT", fid, "a bearing seat stops at its shoulder")
     outward = gp_Dir(*frame.normal)
     names = Names()
     tools: list[TopoDS_Shape] = []
     anchors: list[Anchor] = []
     for pid, point in points:
-        if not _inside(faces, point):
+        if _starts_in(faces, point, radius) is None:
             raise RebuildError(
                 "INVALID_INPUT", fid,
                 f"point {pid!r} at {_at(point)} lies off the face it is drilled into",
@@ -996,26 +1103,208 @@ def do_hole(replay: Replay, f: dict[str, Any]) -> None:
         cylinder = maker.Cylinder()
         names.add(f"{fid}[{pid}].wall", [cylinder.LateralFace()])
         floor = None
-        if not f.get("through", False):
-            # The cylinder's far end is the hole's floor.
-            floor = f"{fid}[{pid}].floor"
+        if not through:
+            # The cylinder's far end is the hole's floor: a bearing seat's
+            # shoulder, where the bearing sits.
+            floor = f"{fid}[{pid}].{'seat' if seat else 'floor'}"
             names.add(floor, [cylinder.TopFace()])
         tools.append(maker.Shape())
-        anchors.append(Anchor(f"{fid}[{pid}]", point, outward, floor))
+        anchors.append(Anchor(f"{fid}[{pid}]", point, outward, floor, kind=kind,
+                              radius=radius))
+    combine(replay, fid, body_name, "cut", _compound(tools), names, anchors=anchors)
+    _floors_kept(replay.body(body_name, fid), anchors, fid)
+    if kind == "captive_nut":
+        _nut_pockets(replay, f, body_name, frame, points)
+    elif seat:
+        _seat_openings(replay, f, body_name, outward, points)
+    replay.holes[fid] = (points, outward)
+
+
+def _nut_pockets(replay: Replay, f: dict[str, Any], body_name: str, frame: Frame,
+                 points: list[tuple[str, gp_Pnt]]) -> None:
+    """A captive nut's hexagon pocket at each point, around its screw hole."""
+    fid = f["id"]
+    flats = _length(f, "nut_flats_mm")
+    depth = _length(f, "nut_depth_mm")
+    if flats / 2 <= f["diameter_mm"] / 2:
+        raise RebuildError("INVALID_INPUT", fid,
+                           "the nut pocket must be wider than the screw hole")
+    # A regular hexagon's corners lie flats / sqrt(3) from its centre.
+    corner = flats / math.sqrt(3)
+    x, y = gp_Vec(*frame.x), gp_Vec(*frame.y)
+    down = gp_Vec(*frame.normal).Multiplied(-depth)
+    outward = gp_Dir(*frame.normal)
+    names = Names()
+    tools: list[TopoDS_Shape] = []
+    anchors: list[Anchor] = []
+    for pid, point in points:
+        polygon = BRepBuilderAPI_MakePolygon()
+        for i in range(6):
+            angle = math.pi / 3 * i
+            along = x.Multiplied(corner * math.cos(angle)).Added(
+                y.Multiplied(corner * math.sin(angle)))
+            polygon.Add(point.Translated(along))
+        polygon.Close()
+        face = BRepBuilderAPI_MakeFace(polygon.Wire(), True)
+        prism = BRepPrimAPI_MakePrism(face.Face(), down)
+        prism.Build()
+        if not face.IsDone() or not prism.IsDone():
+            raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no nut pocket at {pid!r}")
+        start = prism.FirstShape()
+        # The pocket's sides and floor; its start lies in the face.
+        made = [face_ for face_ in faces_of(prism.Shape()) if not face_.IsSame(start)]
+        name = f"{fid}[{pid}].nut"
+        names.add(name, made)
+        tools.append(prism.Shape())
+        anchors.append(Anchor(f"{fid}[{pid}]", point, outward, pocket=name, kind="captive_nut",
+                              follows=True))
     combine(replay, fid, body_name, "cut", _compound(tools), names, anchors=anchors)
     _floors_kept(replay.body(body_name, fid), anchors, fid)
 
 
+# How far a hole may lean from the normal of the plane a standard part
+# stands on (rad).
+SQUARE_RAD = 1e-9
+
+
+def _hole_centres(replay: Replay, hole: str, frame: Frame, fid: str,
+                  reference: str | None) -> list[tuple[str, gp_Pnt]]:
+    """The centres of an earlier feature's holes, moved along the holes onto
+    the plane of `frame`, under the ids of the hole's points."""
+    if hole not in replay.holes:
+        raise RebuildError("INVALID_INPUT", fid, f"no earlier hole feature {hole!r}")
+    points, along = replay.holes[hole]
+    normal = gp_Dir(*frame.normal)
+    if not along.IsParallel(normal, SQUARE_RAD):
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"the holes of {hole!r} do not run square to the plane the part "
+                           "stands on", reference=reference)
+    origin = gp_Pnt(*frame.origin)
+    moved = []
+    for pid, point in points:
+        off = gp_Vec(origin, point).Dot(gp_Vec(normal))
+        moved.append((pid, point.Translated(gp_Vec(normal).Multiplied(-off))))
+    return moved
+
+
+def _stand(replay: Replay, fid: str, solids: list[TopoDS_Shape], names: Names) -> None:
+    """Add standard parts to the ones `fid` placed. A pattern or a mirror
+    can copy them, as it copies what a feature adds or cuts."""
+    shape = _compound(solids)
+    _check(shape, fid)
+    names.bind(shape)
+    replay.copies.setdefault(fid, []).append(Copyable(
+        fid, shape, {name: list(faces) for name, faces in names.faces.items()}, "reference", []))
+    held = replay.standard.get(fid)
+    if held is None:
+        replay.standard[fid] = Body(shape, names)
+        return
+    held.shape = _compound([*subshapes(held.shape, TopAbs_SOLID),
+                            *subshapes(shape, TopAbs_SOLID)])
+    held.names.absorb(names)
+
+
+def do_standard_part(replay: Replay, f: dict[str, Any]) -> None:
+    """Standard parts, one at each point, as references beside the bodies.
+
+    A part stands on a base plane or a planar face, at points in its frame
+    (Appendix B, 4.2), at a sketch's points or at the centres of earlier
+    holes. `offset_mm` moves it along the outward normal and `reverse` turns
+    it round the frame's first axis. How each kind seats is in
+    `acw_geometry.standard`. A face is named `f[<id>].<role>`.
+    """
+    fid = f["id"]
+    on = f["on"]
+    reference = on.get("face")
+    if reference is None:
+        if on["plane"] not in ("XY", "XZ", "YZ"):
+            raise RebuildError("INVALID_INPUT", fid, f"unknown base plane {on['plane']!r}")
+        frame = base_frame(on["plane"], on.get("offset_mm", 0.0))
+    else:
+        frame = planar_frame(replay.faces(reference, _expect(on, fid), fid), fid, reference)
+    if "hole" in f:
+        points = _hole_centres(replay, f["hole"], frame, fid, reference)
+    else:
+        points = _points(replay, f, frame, reference)
+    normal = gp_Dir(*frame.normal)
+    out = normal.Reversed() if f.get("reverse", False) else normal
+    lift = gp_Vec(normal).Multiplied(f.get("offset_mm", 0.0))
+    part = generate(f)
+    names = Names()
+    solids = []
+    for pid, point in points:
+        trsf = gp_Trsf()
+        trsf.SetDisplacement(gp_Ax3(), gp_Ax3(point.Translated(lift), out, gp_Dir(*frame.x)))
+        mover = BRepBuilderAPI_Transform(part.shape, trsf, True)
+        solids.append(mover.Shape())
+        for role, faces in part.roles.faces.items():
+            names.add(f"{fid}[{pid}].{role}", [mover.ModifiedShape(face) for face in faces])
+    _stand(replay, fid, solids, names)
+
+
+def _seat_openings(replay: Replay, f: dict[str, Any], body_name: str, outward: gp_Dir,
+                   points: list[tuple[str, gp_Pnt]]) -> None:
+    """A bearing seat's opening through its shoulder at each point."""
+    fid = f["id"]
+    radius = _length(f, "opening_d_mm") / 2
+    if radius >= f["diameter_mm"] / 2:
+        raise RebuildError("INVALID_INPUT", fid,
+                           "the opening must be narrower than the seat, or the bearing has "
+                           "no shoulder to sit on")
+    length = _through_depth(replay.body(body_name, fid))
+    names = Names()
+    tools: list[TopoDS_Shape] = []
+    anchors: list[Anchor] = []
+    for pid, point in points:
+        maker = BRepPrimAPI_MakeCylinder(gp_Ax2(point, outward.Reversed()), radius, length)
+        maker.Build()
+        if not maker.IsDone():
+            raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no opening at {pid!r}")
+        names.add(f"{fid}[{pid}].opening", [maker.Cylinder().LateralFace()])
+        tools.append(maker.Shape())
+        anchors.append(Anchor(f"{fid}[{pid}]", point, outward, kind="bearing_seat",
+                              follows=True))
+    combine(replay, fid, body_name, "cut", _compound(tools), names, anchors=anchors)
+
+
 def _floors_kept(body: Body, anchors: Sequence[Anchor], fid: str) -> None:
-    """Stop where a blind hole ran out of the part: its floor would be gone,
-    and a feature that uses the floor would fail far from the cause."""
+    """Stop where a blind hole, or a captive nut's pocket, ran out of the
+    part: its floor would be gone, and a feature that uses the floor would
+    fail far from the cause."""
     counts = body.names.counts()
     for anchor in anchors:
         if anchor.floor is not None and counts.get(anchor.floor, 0) == 0:
-            raise RebuildError(
-                "INVALID_INPUT", fid,
-                f"hole {anchor.label} runs out of the part, so it has no floor; "
-                "drill it through, or make it shallower")
+            raise RebuildError("INVALID_INPUT", fid, _ran_out(anchor))
+        if anchor.pocket is not None and not _has_floor(body, anchor):
+            raise RebuildError("INVALID_INPUT", fid, _ran_out(anchor))
+
+
+def _ran_out(anchor: Anchor) -> str:
+    """Why a hole that ran out of the part is refused, and what to do
+    instead. Only a plain or clearance hole's depth is the call's."""
+    gone = f"hole {anchor.label} runs out of the part"
+    kind = anchor.kind
+    if kind in ("plain", "clearance"):
+        return f"{gone}, so it has no floor; drill it through, or make it shallower"
+    what = {
+        "heat_insert": "the insert's hole",
+        "tapped": "the screw's thread",
+        "captive_nut": "the nut's pocket",
+        "bearing_seat": "the bearing's seat",
+    }.get(kind, "the hole")
+    return (f"{gone}: the part is thinner there than {what}, whose depth the rules engine "
+            "decides; make the part thicker there, or choose another kind or size")
+
+
+def _has_floor(body: Body, anchor: Anchor) -> bool:
+    """Whether a pocket named `anchor.pocket` still has a floor: a planar
+    face that faces along the pocket's axis."""
+    for face in body.names.faces.get(anchor.pocket or "", []):
+        surface = BRepAdaptor_Surface(face)
+        if surface.GetType() == GeomAbs_Plane and surface.Plane().Axis().Direction().IsParallel(
+                anchor.normal, 1e-9):
+            return True
+    return False
 
 
 def _copied(replay: Replay, features: list[str], fid: str) -> list[Copyable]:
@@ -1031,23 +1320,37 @@ def _copied(replay: Replay, features: list[str], fid: str) -> list[Copyable]:
 
 def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
            trsf: gp_Trsf, prefix: str) -> None:
-    """Add or cut a moved copy of each item, named `<prefix>/<name>`."""
+    """Add or cut a moved copy of each item, named `<prefix>/<name>`. A copy
+    of a standard part stands beside the bodies as its original does."""
     for item in items:
         mover = BRepBuilderAPI_Transform(item.shape, trsf, True)
         names = Names()
         for name, faces in item.names.items():
             names.add(f"{prefix}/{name}", [mover.ModifiedShape(face) for face in faces])
+        if item.operation == "reference":
+            _stand(replay, fid, [mover.Shape()], names)
+            continue
         anchors = [Anchor(f"{prefix}/{a.label}", a.point.Transformed(trsf),
                           a.normal.Transformed(trsf),
-                          None if a.floor is None else f"{prefix}/{a.floor}")
+                          None if a.floor is None else f"{prefix}/{a.floor}",
+                          None if a.pocket is None else f"{prefix}/{a.pocket}", a.kind,
+                          a.follows, a.radius)
                    for a in item.anchors]
         body = replay.body(body_name, fid)
+        # A copy that only covers holes already there, or follows a cut of
+        # its own that did, may cut nothing new: a mirrored bearing seat's
+        # opening, or a captive nut's screw hole on the far side.
+        covers = bool(anchors)
         for anchor in anchors:
-            if not _lands(body.shape, anchor):
+            if anchor.follows:
+                continue
+            landed = _lands(body.shape, anchor)
+            if landed is None:
                 raise RebuildError(
                     "INVALID_INPUT", fid,
                     f"copy {anchor.label} lands at {_at(anchor.point)}, outside every face "
                     f"of body {body_name!r} that faces its way")
+            covers = covers and landed == "around"
         solids, volume = len(subshapes(body.shape, TopAbs_SOLID)), _volume(body.shape)
         combine(replay, fid, body_name, item.operation, mover.Shape(), names, anchors=anchors)
         body = replay.body(body_name, fid)
@@ -1058,7 +1361,7 @@ def _place(replay: Replay, fid: str, body_name: str, items: list[Copyable],
                 "INVALID_INPUT", fid,
                 f"copy {prefix} of {item.feature!r} lies apart from body {body_name!r}; "
                 "it would add a loose solid")
-        if item.operation == "cut" and volume - _volume(body.shape) <= CUT_MM3:
+        if item.operation == "cut" and not covers and volume - _volume(body.shape) <= CUT_MM3:
             raise RebuildError(
                 "INVALID_INPUT", fid,
                 f"copy {prefix} of {item.feature!r} cuts nothing from body {body_name!r}; "
@@ -1133,6 +1436,7 @@ HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "pattern": do_pattern,
     "mirror": do_mirror,
     "hole": do_hole,
+    "standard_part": do_standard_part,
 }
 
 
@@ -1167,7 +1471,7 @@ def measure(shape: TopoDS_Shape) -> dict[str, Any]:
 def _made_by(fid: str, replay: Replay) -> list[str]:
     prefixes = (f"{fid}.", f"{fid}[")
     return sorted({
-        name for body in replay.bodies.values() for name in body.names.faces
+        name for body in replay.solids() for name in body.names.faces
         if name.startswith(prefixes)
     })
 
@@ -1226,13 +1530,24 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
     `mesh_dir`, each body's display mesh is written there and the body gains
     its handle and the names of its faces in the mesh's order. A mesh is a
     view, so one that cannot be made or written leaves `mesh_error` in its
-    place and the rebuild still counts (AD-17)."""
+    place and the rebuild still counts (AD-17).
+
+    Standard parts are no bodies of the part: `standard_parts` describes
+    them the same way, under the feature that placed them, when there are
+    any (F-401)."""
     folder = mesh_folder(params["mesh_dir"]) if params.get("mesh_dir") is not None else None
     state, features = replay(params)
-    bodies = {}
-    for name, body in sorted(state.bodies.items()):
-        bodies[name] = {**measure(body.shape), "names": body.names.counts()}
-        if folder is not None:
-            bodies[name].update(_mesh(body, folder))
-    return {"part": params["part"], "bodies": bodies, "features": features,
-            "references": list(state.references.values())}
+
+    def described(solids: dict[str, Body]) -> dict[str, Any]:
+        out = {}
+        for name, body in sorted(solids.items()):
+            out[name] = {**measure(body.shape), "names": body.names.counts()}
+            if folder is not None:
+                out[name].update(_mesh(body, folder))
+        return out
+
+    result = {"part": params["part"], "bodies": described(state.bodies), "features": features,
+              "references": list(state.references.values())}
+    if state.standard:
+        result["standard_parts"] = described(state.standard)
+    return result

@@ -39,7 +39,7 @@ impl Tool for DeleteFeature {
         errors: &FEATURE_ERRORS,
     };
     type Input = DeleteFeatureInput;
-    type Measure = FeatureMeasure;
+    type Measure = EditMeasure;
 
     fn example() -> Example {
         Example {

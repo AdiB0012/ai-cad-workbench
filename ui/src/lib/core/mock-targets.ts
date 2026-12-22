@@ -4,21 +4,43 @@
 // writes. The tool mirrors crates/acw-tools/src/target.rs as far as the
 // window shows it: pinned values and `refresh` are the core's alone.
 import choices from './mock-targets.json';
-import type { MadeFor, MaterialsView, PartView, PrinterChoice, TargetChange, TargetChoices, TargetView } from './types';
+import { MockPrinters } from './mock-printers';
+import type {
+  MadeFor,
+  MaterialsView,
+  PartView,
+  PrinterChoice,
+  PrintersView,
+  TargetChange,
+  TargetChoices,
+  TargetView,
+} from './types';
 
 const BUILT_IN = choices as TargetChoices;
 
+/** The library's printers as the picker offers them: the imported ones too (F-500). */
+function printerChoices(library: PrintersView): PrinterChoice[] {
+  return library.printers.flatMap(({ id, profile }) => {
+    const known = BUILT_IN.printers.find((p) => p.id === id);
+    if (known) return [known];
+    if (!profile) return [];
+    const nozzles = profile.nozzles.map(({ diameter_mm, material, included }) => ({ diameter_mm, material, included }));
+    const plates = profile.plates.map((p) => ({ id: p.id, name: p.name, included: p.included }));
+    return [{ id, name: profile.name, nozzles, plates }];
+  });
+}
+
 /**
- * The choices as the core offers them: the library's materials, and those
- * that only the targets of `model` still hold.
+ * The choices as the core offers them: the library's printers and
+ * materials, and the materials that only the targets of `model` still hold.
  */
-export function mockTargets(materials: MaterialsView, model: Targeted): TargetChoices {
+export function mockTargets(library: PrintersView, materials: MaterialsView, model: Targeted): TargetChoices {
   const offered = materials.materials.flatMap(({ id, values }) => (values ? [{ id, name: values.name }] : []));
   for (const made of [model.made_for, ...model.parts.map((p) => p.made_for)]) {
     const pinned = made?.target?.material;
     if (pinned && !offered.some((m) => m.id === pinned.id)) offered.push(pinned);
   }
-  return { printers: BUILT_IN.printers, materials: offered };
+  return { printers: printerChoices(library), materials: offered };
 }
 
 function made(target: TargetView, own: boolean): MadeFor {
@@ -27,9 +49,12 @@ function made(target: TargetView, own: boolean): MadeFor {
   return { name, own, target, error: null, kept: null };
 }
 
-/** The target a new project starts with, as the core sets it. */
-export function mockDefaultTarget(material: { id: string; name: string } = { id: 'pla', name: 'PLA' }): MadeFor {
-  const printer = BUILT_IN.printers.find((p) => p.id === 'bambu-lab-p1s') as PrinterChoice;
+/** The target a new project starts with, as the core sets it: for the default printer of `library` (F-500). */
+export function mockDefaultTarget(
+  material: { id: string; name: string } = { id: 'pla', name: 'PLA' },
+  library: PrintersView = new MockPrinters().view(),
+): MadeFor {
+  const printer = printerChoices(library).find((p) => p.id === library.default) as PrinterChoice;
   const nozzle = printer.nozzles.find((n) => n.included);
   const plate = printer.plates.find((p) => p.included);
   if (!nozzle || !plate) throw new Error('the printer ships with a nozzle and a plate');

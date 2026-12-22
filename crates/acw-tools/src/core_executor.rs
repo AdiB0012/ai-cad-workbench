@@ -55,10 +55,13 @@ impl Executor for CoreExecutor {
             Call::AddChamfer(input) => add::feature("chamfer", input, ctx, model),
             Call::AddShell(input) => add::feature("shell", input, ctx, model),
             Call::AddPattern(input) => add::pattern(input, ctx, model),
+            Call::AddHole(input) => add::hole(input, ctx, model),
             Call::AddMirror(input) => add::feature("mirror", input, ctx, model),
             Call::AddLoft(input) => add::feature("loft", input, ctx, model),
             Call::AddSweep(input) => add::feature("sweep", input, ctx, model),
             Call::AddBoolean(input) => add::feature("boolean", input, ctx, model),
+            // Standard parts (F-401).
+            Call::AddStandardPart(input) => add::standard_part(input, ctx, model),
             Call::DeleteFeature(input) => delete::delete_feature(input, ctx, model),
             Call::SetAlias(input) => alias::set_alias(input, model),
             Call::CreatePart(input) => add::create_part(input, model),
@@ -170,7 +173,7 @@ fn set_parameter(
 /// (Appendix B, `quantity`, `count` and `point`). Only these are read for
 /// parameter names, so an operation such as `cut` or an entity id is never
 /// taken for a parameter of the same name.
-const QUANTITY_FIELDS: [&str; 16] = [
+const QUANTITY_FIELDS: [&str; 17] = [
     "angle",
     "at",
     "centre",
@@ -181,6 +184,7 @@ const QUANTITY_FIELDS: [&str; 16] = [
     "distance",
     "distance2",
     "from",
+    "length",
     "offset",
     "radius",
     "spacing",

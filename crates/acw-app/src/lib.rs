@@ -7,6 +7,7 @@
 pub mod args;
 pub mod calibration;
 pub mod chat;
+pub mod checks;
 pub mod clock;
 pub mod commands;
 pub mod costs;
@@ -15,6 +16,7 @@ mod error;
 pub mod fixes;
 pub mod geometry;
 pub mod keys;
+pub mod lifecycle;
 pub mod materials;
 pub mod mesh;
 pub mod models;

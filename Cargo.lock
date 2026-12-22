@@ -16,6 +16,7 @@ name = "acw-app"
 version = "0.1.0"
 dependencies = [
  "acw-agent",
+ "acw-checks",
  "acw-core",
  "acw-gateway",
  "acw-net",
@@ -35,9 +36,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "acw-checks"
+version = "0.1.0"
+dependencies = [
+ "acw-print",
+ "acw-rules",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "acw-core"
 version = "0.1.0"
 dependencies = [
+ "acw-rules",
  "serde",
  "serde_json",
  "sha2",
@@ -123,6 +136,7 @@ dependencies = [
 name = "acw-tools"
 version = "0.1.0"
 dependencies = [
+ "acw-checks",
  "acw-core",
  "acw-print",
  "jsonschema",

@@ -36,6 +36,8 @@ export interface SceneColors {
   gridMajor: string;
   /** The model's faces. */
   model: string;
+  /** The faces of standard parts, such as a screw (F-401). */
+  standardPart: string;
   /** The lines where two faces meet. */
   modelEdge: string;
   /** The inside of a body where the section view cuts it. */
@@ -86,6 +88,8 @@ export interface SceneBody {
   mesh: ParsedMesh;
   /** Its part waits for a rebuild, so the mesh may be out of date. */
   waiting: boolean;
+  /** Standard parts: bought parts shown for reference, in their own colour (F-401). */
+  standard: boolean;
 }
 
 /** What the scene keeps of one body: its faces, its edges and the inside a cut shows. */
@@ -99,6 +103,8 @@ interface Drawn {
   segmentEdge: Uint32Array;
   /** Its part waits for a rebuild. */
   waiting: boolean;
+  /** It shows standard parts. */
+  standard: boolean;
 }
 
 /** How see-through a body is while its part waits for a rebuild. */
@@ -109,6 +115,9 @@ const TRANSPARENT_OPACITY = 0.3;
 
 /** "Fit view" leaves this share of the view around the model. */
 const FIT_MARGIN = 1.15;
+
+/** A face shown from a check's finding is framed as at least this big, so a sliver does not fill the view. */
+const FOCUS_MIN_RADIUS_MM = 5;
 
 /** The build plane: 300 mm across in 10 mm squares. Lengths are millimetres (NF-21). */
 const GRID_SIZE_MM = 300;
@@ -157,6 +166,8 @@ export class ViewportScene {
     polygonOffsetUnits: 1,
   });
   private readonly waitingFaces = this.faces.clone();
+  private readonly standardFaces = this.standardMaterial();
+  private readonly waitingStandardFaces = this.standardMaterial();
   private readonly edges = new LineBasicMaterial();
   private readonly waitingEdges = this.edges.clone();
   /**
@@ -267,6 +278,7 @@ export class ViewportScene {
         this.scene.add(drawn.group);
       }
       drawn.waiting = body.waiting;
+      drawn.standard = body.standard;
       this.dress(body.handle, drawn);
     }
     if (wasEmpty && this.bodies.size > 0) {
@@ -275,10 +287,26 @@ export class ViewportScene {
     this.requestRender();
   }
 
+  /**
+   * The faces of standard parts. They are pushed back less than a body's, so
+   * a screw head flush with the body's top shows, and still less than the
+   * lines.
+   */
+  private standardMaterial(): MeshStandardMaterial {
+    const material = this.faces.clone();
+    material.polygonOffsetFactor = 0.5;
+    material.polygonOffsetUnits = 0.5;
+    return material;
+  }
+
   /** Gives a body the materials of its state: see-through while its part waits or a change replaces it. */
   private dress(handle: string, drawn: Drawn): void {
     const dim = drawn.waiting || this.replaced.has(handle);
-    drawn.mesh.material = dim ? this.waitingFaces : this.faces;
+    if (drawn.standard) {
+      drawn.mesh.material = dim ? this.waitingStandardFaces : this.standardFaces;
+    } else {
+      drawn.mesh.material = dim ? this.waitingFaces : this.faces;
+    }
     drawn.edges.material = dim ? this.waitingEdges : this.edges;
     drawn.cut.material = dim ? this.waitingCut : this.cut;
     drawn.cut.visible = this.showsCut();
@@ -308,13 +336,15 @@ export class ViewportScene {
     return this.ghost.size;
   }
 
-  /** The bodies and triangles drawn, for tests and the status bar. */
-  get drawn(): { bodies: number; triangles: number } {
+  /** The bodies and triangles drawn, and how many of the bodies are standard parts, for tests and the status bar. */
+  get drawn(): { bodies: number; triangles: number; standardParts: number } {
     let triangles = 0;
-    for (const { mesh } of this.bodies.values()) {
+    let standardParts = 0;
+    for (const { mesh, standard } of this.bodies.values()) {
       triangles += (mesh.geometry.index?.count ?? 0) / 3;
+      standardParts += standard ? 1 : 0;
     }
-    return { bodies: this.bodies.size, triangles };
+    return { bodies: this.bodies.size, triangles, standardParts };
   }
 
   /** Cuts the model, or shows it whole with `null`. */
@@ -562,6 +592,8 @@ export class ViewportScene {
     const looks: [Material, ReturnType<typeof faceLook>][] = [
       [this.faces, faceLook(this.transparent, false)],
       [this.waitingFaces, faceLook(this.transparent, true)],
+      [this.standardFaces, faceLook(this.transparent, false)],
+      [this.waitingStandardFaces, faceLook(this.transparent, true)],
       [this.waitingEdges, faceLook(false, true)],
       [this.waitingCut, faceLook(false, true)],
     ];
@@ -571,6 +603,8 @@ export class ViewportScene {
     for (const material of [
       this.faces,
       this.waitingFaces,
+      this.standardFaces,
+      this.waitingStandardFaces,
       this.edges,
       this.waitingEdges,
       this.cut,
@@ -603,7 +637,7 @@ export class ViewportScene {
     const cut = new Mesh(geometry, this.cut);
     cut.visible = this.showsCut();
     group.add(mesh, cut, edges);
-    return { group, mesh, edges, cut, parsed, segmentEdge: segmentEdges(parsed), waiting: false };
+    return { group, mesh, edges, cut, parsed, segmentEdge: segmentEdges(parsed), waiting: false, standard: false };
   }
 
   /** Redraws the plane in the theme's colours. */
@@ -620,6 +654,9 @@ export class ViewportScene {
     this.scene.add(grid);
     for (const material of [this.faces, this.waitingFaces]) {
       material.color.set(colors.model);
+    }
+    for (const material of [this.standardFaces, this.waitingStandardFaces]) {
+      material.color.set(colors.standardPart);
     }
     for (const material of [this.edges, this.waitingEdges]) {
       material.color.set(colors.modelEdge);
@@ -662,6 +699,50 @@ export class ViewportScene {
     this.requestRender();
   }
 
+  /**
+   * Looks at the faces `faces` from where the camera looks now, close
+   * enough that they fill the view, as a click on a check's finding asks
+   * (F-504). A small face is framed as one of a few millimetres. Says
+   * whether a face was drawn to look at.
+   */
+  frameFaces(faces: FaceAt[]): boolean {
+    const box = new Box3();
+    const point = new Vector3();
+    for (const { handle, face } of faces) {
+      const drawn = this.bodies.get(handle);
+      const from = drawn?.parsed.faceStart[face];
+      const to = drawn?.parsed.faceStart[face + 1];
+      if (!drawn || from === undefined || to === undefined) {
+        continue;
+      }
+      drawn.group.updateMatrixWorld();
+      const { positions, triangles } = drawn.parsed;
+      for (let i = from * 3; i < to * 3; i += 1) {
+        const v = triangles[i]!;
+        point.set(positions[3 * v]!, positions[3 * v + 1]!, positions[3 * v + 2]!);
+        box.expandByPoint(point.applyMatrix4(drawn.group.matrixWorld));
+      }
+    }
+    if (box.isEmpty()) {
+      return false;
+    }
+    const sphere = box.getBoundingSphere(new Sphere());
+    const vertical = (this.camera.fov * Math.PI) / 180;
+    const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * this.camera.aspect);
+    const angle = Math.min(vertical, horizontal);
+    const distance = (Math.max(sphere.radius, FOCUS_MIN_RADIUS_MM) * FIT_MARGIN) / Math.sin(angle / 2);
+    const direction = this.camera.position.clone().sub(this.controls.target);
+    if (direction.lengthSq() === 0) {
+      direction.copy(HOME_POSITION).sub(HOME_TARGET);
+    }
+    direction.normalize();
+    this.camera.position.copy(sphere.center).addScaledVector(direction, distance);
+    this.controls.target.copy(sphere.center);
+    this.controls.update();
+    this.requestRender();
+    return true;
+  }
+
   /** Matches the drawing buffer to the canvas's size in CSS pixels. */
   resize(width: number, height: number): void {
     if (width <= 0 || height <= 0) {
@@ -701,6 +782,8 @@ export class ViewportScene {
     for (const material of [
       this.faces,
       this.waitingFaces,
+      this.standardFaces,
+      this.waitingStandardFaces,
       this.edges,
       this.waitingEdges,
       this.cut,

@@ -82,7 +82,15 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
 
   // A hole by kind asks for its size, never for a diameter (AD-04).
   await menuAt(page, TOP);
-  await expect(entries(page)).toHaveText(['Hole…', 'Shell…', 'Mirror…', 'Name the face…', 'Measure', 'Ask the AI']);
+  await expect(entries(page)).toHaveText([
+    'Hole…',
+    'Standard part…',
+    'Shell…',
+    'Mirror…',
+    'Name the face…',
+    'Measure',
+    'Ask the AI',
+  ]);
   await entries(page).filter({ hasText: 'Hole…' }).click();
   const hole = page.getByRole('dialog', { name: 'Hole' });
   await expect(hole.getByLabel('Diameter')).toBeVisible();
@@ -257,6 +265,46 @@ test('a form offers only what its tool can use', async ({ page }) => {
   const hole = page.getByRole('dialog', { name: 'Hole' });
   await expect(hole.getByLabel('Depth')).toHaveAccessibleDescription('Also takes: through');
   await expect(hole.getByLabel('Position X')).toHaveAccessibleDescription("From the part's origin, in the plane of the face");
+});
+
+test('a standard part is added from the menu, with the styles of its kind (F-401)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await menuAt(page, TOP);
+  await entries(page).filter({ hasText: 'Standard part…' }).click();
+  const form = page.getByRole('dialog', { name: 'Standard part' });
+  // The kind decides the fields, and the styles a field offers.
+  await expect(form.getByLabel('Style').getByRole('option')).toHaveText(['Default', 'Socket head', 'Button head', 'Countersunk']);
+  await form.getByLabel('Style').selectOption({ label: 'Countersunk' });
+  await form.getByLabel('Length').fill('10');
+  await form.getByLabel('Kind').selectOption({ label: 'Nut' });
+  await expect(form.getByLabel('Length')).toHaveCount(0);
+  await expect(form.getByLabel('Style').getByRole('option')).toHaveText(['Default', 'Hexagon', 'Thin hexagon']);
+  await expect(form.getByLabel('Style')).toHaveValue('');
+  await form.getByLabel('Size, such as M3').fill('M3');
+  await form.getByLabel('Position X').fill('10');
+  await form.getByLabel('Position Y').fill('0');
+  await form.getByRole('button', { name: 'Add' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(feature(page, 'motor_mount.standard_part_1')).toHaveCount(1);
+  expect(await sent(page, 'edit_call')).toMatchObject([
+    {
+      tool: 'add_standard_part',
+      input: { on: { face: 'base.end' }, kind: 'nut', size: 'M3', at: [{ id: 'p1', at_mm: [10, 0] }] },
+    },
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test("a standard part's face offers no tool that changes a body (F-401)", async ({ page }) => {
+  const { errors } = await open(page);
+  // The bearing stands on a 60 × 40 × 8 mm plate; the mocked core draws it as a box 6 mm high.
+  await page.evaluate(() => window.__acwMockCore?.pickFolder('/projects/axle'));
+  await panel(page).getByRole('button', { name: 'Open project…' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-standard-parts', '1');
+  await menuAt(page, [30, 0, 14]);
+  await expect(entries(page)).toHaveText(['Standard part…', 'Name the face…', 'Measure', 'Ask the AI']);
+  expect(errors).toEqual([]);
 });
 
 test('a menu that waits for the core gives way to the next click or key', async ({ page }) => {

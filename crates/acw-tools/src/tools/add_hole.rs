@@ -45,8 +45,8 @@ impl HoleKind {
     }
 }
 
-/// One hole centre in the face's sketch frame. Its id names the hole's
-/// faces (Appendix B, 5.1).
+/// One point in the plane's frame, such as a hole's centre. Its id names the
+/// faces made there (Appendix B, 5.1).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -120,8 +120,8 @@ impl JsonSchema for HoleAt {
     }
 }
 
-/// A screw or bearing size, such as `M3` or `623`. The rules engine knows
-/// which sizes exist.
+/// A size of a screw, a bearing or another standard part, such as `M3` or
+/// `623`. The rules engine knows which sizes exist.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct Size(String);
@@ -329,22 +329,29 @@ impl Validate for AddHoleInput {
                 "the rules engine takes this kind's depth from the fit table; leave depth_mm out",
             ));
         }
-        if let HoleAt::Points(points) = &self.at {
-            if points.is_empty() {
-                return Err(Problem::new("at", "at names at least one point"));
-            }
-            let mut seen = BTreeSet::new();
-            for (i, point) in points.iter().enumerate() {
-                if !seen.insert(point.id.as_str()) {
-                    return Err(Problem::new(
-                        format!("at[{i}].id"),
-                        format!("the point id {:?} is used twice", point.id.as_str()),
-                    ));
-                }
-            }
+        match &self.at {
+            HoleAt::Points(points) => distinct_points(points),
+            HoleAt::Sketch { .. } => Ok(()),
         }
-        Ok(())
     }
+}
+
+/// The points a call lists in `at`: at least one, each with an id of its
+/// own, since the ids name the faces.
+pub(crate) fn distinct_points(points: &[HolePoint]) -> Result<(), Problem> {
+    if points.is_empty() {
+        return Err(Problem::new("at", "at names at least one point"));
+    }
+    let mut seen = BTreeSet::new();
+    for (i, point) in points.iter().enumerate() {
+        if !seen.insert(point.id.as_str()) {
+            return Err(Problem::new(
+                format!("at[{i}].id"),
+                format!("the point id {:?} is used twice", point.id.as_str()),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -356,12 +363,25 @@ pub struct HoleMeasure {
     pub bbox_mm: BBox,
     /// Names the feature made (Appendix B, 5.1)
     pub faces_made: Vec<String>,
+    /// The diameter drilled: a plain hole's own, or the rules engine's
+    /// from the fit table
     pub hole_d_mm: f64,
+    /// How deep a blind hole goes; none for a through hole
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hole_depth_mm: Option<f64>,
-    /// Where the numbers came from, such as default:P1S/PETG or
-    /// calibrated:P1S/PETG/2026-12-20
+    /// A captive nut's pocket: across its flats
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nut_flats_mm: Option<f64>,
+    /// A captive nut's pocket: how deep it goes
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nut_depth_mm: Option<f64>,
+    /// A bearing seat's opening through its shoulder
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_d_mm: Option<f64>,
+    /// Where the numbers came from, such as default:bambu-lab-p1s/petg; input
+    /// for a plain hole, whose diameter the call gives
     pub fit_source: String,
+    /// The ids of the points the holes are drilled at
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holes: Option<Vec<String>>,
 }
@@ -397,8 +417,8 @@ impl Tool for AddHole {
                 "size": "M3"
             }),
             measure: json!({
-                "volume_mm3": 61740.0,
-                "volume_change_mm3": -110.0,
+                "volume_mm3": 61645.9,
+                "volume_change_mm3": -204.1,
                 "bbox_mm": {
                     "min": [-120.0, -50.0, 0.0],
                     "max": [120.0, 50.0, 3.0],
@@ -408,9 +428,9 @@ impl Tool for AddHole {
                     "servo_inserts[rear].wall", "servo_inserts[rear].floor",
                     "servo_inserts[front].wall", "servo_inserts[front].floor"
                 ],
-                "hole_d_mm": 4.1,
-                "hole_depth_mm": 5.7,
-                "fit_source": "default:P1S/PETG",
+                "hole_d_mm": 4.404,
+                "hole_depth_mm": 6.7,
+                "fit_source": "default:bambu-lab-p1s/petg",
                 "holes": ["rear", "front"]
             }),
             warnings: vec![json!({ "code": "FIT_UNCALIBRATED", "part": "chassis" })],

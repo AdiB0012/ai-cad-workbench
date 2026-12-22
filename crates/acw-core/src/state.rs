@@ -3,7 +3,7 @@
 //!
 //! A [`ChangeSet`] says what each touched item becomes: a parameter's
 //! expression, a part's feature graph, an intent record, a manufacturing
-//! target, or nothing when it goes away. Applying one returns its exact
+//! target, a print record, or nothing when it goes away. Applying one returns its exact
 //! inverse, so undo restores the state before it, item by item (F-105).
 //!
 //! The core keeps a manufacturing target as `targets.lock` holds it: a
@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::error::Error;
 use crate::names::is_identifier;
 use crate::params::ParameterSet;
+use crate::prints::PrintRecord;
 
 /// Who wrote an intent record (D-09).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +64,46 @@ pub struct ChangeSet {
         deserialize_with = "present"
     )]
     pub default_target: Option<Option<String>>,
+    /// The print records of `prints.jsonl`, by id (F-903).
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "print_ids"
+    )]
+    pub prints: BTreeMap<u64, Option<PrintRecord>>,
+}
+
+/// Print record ids as the keys of a JSON object. They are written as
+/// strings and read back from strings, since the journal reads a change set
+/// through a flattened line, and serde reads no number key that way.
+mod print_ids {
+    use std::collections::BTreeMap;
+
+    use serde::de::Error as _;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use crate::prints::PrintRecord;
+
+    pub fn serialize<S: Serializer>(
+        prints: &BTreeMap<u64, Option<PrintRecord>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(prints.iter().map(|(id, record)| (id.to_string(), record)))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<u64, Option<PrintRecord>>, D::Error> {
+        BTreeMap::<String, Option<PrintRecord>>::deserialize(deserializer)?
+            .into_iter()
+            .map(|(id, record)| match id.parse::<u64>() {
+                Ok(n) if n.to_string() == id => Ok((n, record)),
+                _ => Err(D::Error::custom(format!(
+                    "{id:?} is not a print record id: a whole number"
+                ))),
+            })
+            .collect()
+    }
 }
 
 /// Reads a field that is there, so a `null` stays apart from a field the
@@ -78,6 +119,7 @@ impl ChangeSet {
             && self.intents.is_empty()
             && self.targets.is_empty()
             && self.default_target.is_none()
+            && self.prints.is_empty()
     }
 
     pub fn set_parameter(mut self, name: &str, expression: &str) -> Self {
@@ -116,6 +158,12 @@ impl ChangeSet {
         self
     }
 
+    /// Record a print under `id` (F-903).
+    pub fn add_print(mut self, id: u64, record: PrintRecord) -> Self {
+        self.prints.insert(id, Some(record));
+        self
+    }
+
     /// Make `name` the project's default target, or leave the project
     /// without one.
     pub fn set_default_target(mut self, name: Option<&str>) -> Self {
@@ -141,6 +189,9 @@ impl ChangeSet {
         if later.default_target.is_some() {
             self.default_target.clone_from(&later.default_target);
         }
+        for (k, v) in &later.prints {
+            self.prints.insert(*k, v.clone());
+        }
         self
     }
 }
@@ -154,6 +205,7 @@ pub struct ProjectState {
     intents: BTreeMap<String, Intent>,
     targets: BTreeMap<String, Value>,
     default_target: Option<String>,
+    prints: BTreeMap<u64, PrintRecord>,
 }
 
 impl ProjectState {
@@ -209,6 +261,22 @@ impl ProjectState {
     pub fn target_of(&self, part: &str) -> Option<&str> {
         self.parts.get(part)?;
         self.own_target(part).or(self.default_target())
+    }
+
+    /// A print record of `prints.jsonl` (F-903).
+    pub fn print(&self, id: u64) -> Option<&PrintRecord> {
+        self.prints.get(&id)
+    }
+
+    /// Every print record, by id, oldest first.
+    pub fn prints(&self) -> impl Iterator<Item = (u64, &PrintRecord)> {
+        self.prints.iter().map(|(id, record)| (*id, record))
+    }
+
+    /// The print records of one part, oldest first. A part that is gone
+    /// keeps its records.
+    pub fn prints_of<'a>(&'a self, part: &str) -> impl Iterator<Item = (u64, &'a PrintRecord)> {
+        self.prints().filter(move |(_, record)| record.part == part)
     }
 
     /// Apply a change set and return its inverse. Items already as the
@@ -280,6 +348,21 @@ impl ProjectState {
                 inverse.default_target = Some(self.default_target.clone());
             }
         }
+        for (id, record) in &change.prints {
+            if !crate::prints::is_id(*id) {
+                return Err(Error::BadPrint {
+                    id: *id,
+                    reason: "its id is not a whole number from 1 to 2^53 - 1",
+                });
+            }
+            if let Some(reason) = record.as_ref().and_then(PrintRecord::problem) {
+                return Err(Error::BadPrint { id: *id, reason });
+            }
+            let before = self.prints.get(id).cloned();
+            if before.as_ref() != record.as_ref() {
+                inverse.prints.insert(*id, before);
+            }
+        }
         self.params = params;
         for (id, graph) in &change.parts {
             match graph {
@@ -301,6 +384,12 @@ impl ProjectState {
         }
         if let Some(name) = &change.default_target {
             self.default_target.clone_from(name);
+        }
+        for (id, record) in &change.prints {
+            match record {
+                Some(record) => self.prints.insert(*id, record.clone()),
+                None => self.prints.remove(id),
+            };
         }
         Ok(inverse)
     }
@@ -325,6 +414,7 @@ impl ProjectState {
         if self.default_target != after.default_target {
             change.default_target = Some(after.default_target.clone());
         }
+        diff_maps(&self.prints, &after.prints, &mut change.prints);
         change
     }
 }
@@ -342,10 +432,10 @@ fn check_target_name(name: &str) -> Result<(), Error> {
     }
 }
 
-fn diff_maps<T: Clone + PartialEq>(
-    before: &BTreeMap<String, T>,
-    after: &BTreeMap<String, T>,
-    out: &mut BTreeMap<String, Option<T>>,
+fn diff_maps<K: Clone + Ord, T: Clone + PartialEq>(
+    before: &BTreeMap<K, T>,
+    after: &BTreeMap<K, T>,
+    out: &mut BTreeMap<K, Option<T>>,
 ) {
     for (k, b) in after {
         if before.get(k) != Some(b) {

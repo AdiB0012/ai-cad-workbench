@@ -32,7 +32,7 @@ use crate::registry::{Tool, read_input};
 use crate::tools::set_feature::SetFeatureInput;
 use crate::tools::{
     AddExtrude, AddHole, add_boolean, add_chamfer, add_fillet, add_loft, add_mirror, add_pattern,
-    add_revolve, add_shell, add_sketch, add_sweep,
+    add_revolve, add_shell, add_sketch, add_standard_part, add_sweep,
 };
 
 /// `move_after` this, and the feature moves to the start of the part.
@@ -112,6 +112,11 @@ pub fn set_feature(
             },
         );
     }
+    // F-501: a hole by kind the edit sizes from a default fit table is
+    // flagged, as when it was added.
+    let warnings = crate::add::fit_warning(model, part, id, &change, &[id])
+        .into_iter()
+        .collect();
     Ok(Outcome {
         change: serde_json::to_value(&change).ok(),
         affected: vec![part.to_string()],
@@ -119,7 +124,9 @@ pub fn set_feature(
             part: part.to_string(),
             feature: id.to_string(),
             whole_part: false,
+            faces_only: false,
         }),
+        warnings,
         ..Outcome::default()
     })
 }
@@ -214,9 +221,20 @@ fn apply_set(part: &str, feature: &Value, set: &Map<String, Value>) -> Result<Va
 
 /// The feature types whose inputs `set` can change: every type with an add
 /// tool, which is every type of Appendix B, 4.3.
-pub const SETTABLE: [&str; 12] = [
-    "sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell", "boolean",
-    "pattern", "mirror", "hole",
+pub const SETTABLE: [&str; 13] = [
+    "sketch",
+    "extrude",
+    "revolve",
+    "loft",
+    "sweep",
+    "fillet",
+    "chamfer",
+    "shell",
+    "boolean",
+    "pattern",
+    "mirror",
+    "hole",
+    "standard_part",
 ];
 
 /// Read `input` with the add tool of a feature of type `kind`, and give it
@@ -241,6 +259,7 @@ fn read_as(kind: &str, input: &Value) -> Result<Value, ToolError> {
         "pattern" => read::<add_pattern::AddPattern>(input),
         "mirror" => read::<add_mirror::AddMirror>(input),
         "hole" => read::<AddHole>(input),
+        "standard_part" => read::<add_standard_part::AddStandardPart>(input),
         other => Err(invalid(
             "set",
             format!(
@@ -260,7 +279,7 @@ pub(crate) fn plain_name(key: &str) -> &str {
 
 /// Graph fields that hold a length, a point or a list of points, which the
 /// add tools name with `_mm`.
-const LENGTHS: [&str; 13] = [
+const LENGTHS: [&str; 14] = [
     "centre",
     "d",
     "depth",
@@ -268,6 +287,7 @@ const LENGTHS: [&str; 13] = [
     "distance",
     "distance2",
     "from",
+    "length",
     "offset",
     "radius",
     "spacing",

@@ -19,8 +19,8 @@ use serde::Serialize;
 use crate::workbench::Failure;
 
 /// The printer a new project is made for until the user picks another: the
-/// one in the spec's own example of a target (section 4.8). Whether the
-/// owner's P1 is a P1P or a P1S is still open there (section 11).
+/// one in the spec's own example of a target (section 4.8), and the
+/// owner's own printer (section 11).
 pub const DEFAULT_PRINTER: &str = "bambu-lab-p1s";
 
 /// Where the slicers' settings are looked for: in the user's own folders,
@@ -341,13 +341,14 @@ fn invalid(err: acw_print::Error) -> Failure {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use acw_print::{Imported, NozzleMaterial, builtin_ids, builtin_profile};
 
     use super::*;
 
-    /// A profile as a slicer's preset gives it.
-    fn from_slicer(preset: &str) -> PrinterProfile {
+    /// A profile as a slicer's preset gives it, which falls back to the
+    /// P1S's default fits.
+    pub(crate) fn from_slicer(preset: &str) -> PrinterProfile {
         let mut p = builtin_profile("bambu-lab-p1s").unwrap().unwrap();
         p.name = preset.into();
         p.id = "user-any".into();
@@ -364,6 +365,7 @@ mod tests {
         p.nozzles[0].cite.clear();
         p.plates.truncate(1);
         p.plates[0].cite.clear();
+        p.print_defaults.clear();
         p.sources.clear();
         p
     }
