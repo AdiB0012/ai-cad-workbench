@@ -3,9 +3,10 @@
 // a command to the core and waits for its patch; none changes the window's
 // state itself (F-107).
 import type { Actions } from './actions';
-import type { ModelProvider, ModelsView } from './core';
+import type { ExportFormat, ModelProvider, ModelsView } from './core';
 import type { CoreState } from './core-state.svelte';
 import { t, type MessageKey } from './i18n/index.svelte';
+import type { View } from './view.svelte';
 
 /** The providers that take an API key, as the core's keys slice lists them (F-300, F-306). */
 export const KEY_PROVIDERS = ['anthropic', 'openai_compatible'] as const;
@@ -41,6 +42,35 @@ export function modelLabel(models: ModelsView, id: string): string {
  */
 export function cutOff(models: ModelsView, provider: ModelProvider, localOnly: boolean): boolean {
   return localOnly && (provider !== 'openai_compatible' || !models.openai_compatible.local);
+}
+
+/** The formats a part exports to (F-702), as the menu lists them, and what each is for. */
+export const EXPORT_FORMATS: readonly { id: ExportFormat; name: string; use: MessageKey }[] = [
+  { id: '3mf', name: '3MF', use: 'export.use.3mf' },
+  { id: 'step', name: 'STEP', use: 'export.use.step' },
+  { id: 'stl', name: 'STL', use: 'export.use.stl' },
+];
+
+/**
+ * Registers the exports of `part`, one action per format, and returns what
+ * takes them out again. The palette lists them whatever the panels show
+ * (NF-20). The part's row says how an export went, so the project panel
+ * opens for it.
+ */
+export function registerExportActions(actions: Actions, state: CoreState, view: View, part: string): () => void {
+  const removes = EXPORT_FORMATS.map((format) => {
+    const params = () => ({ part, format: format.name });
+    return actions.register({
+      id: `export.${format.id}.${part}`,
+      label: () => 'export.as',
+      params,
+      run: () => {
+        view.expand('project');
+        void state.exportPart(part, format.id, t('export.as', params()));
+      },
+    });
+  });
+  return () => removes.forEach((remove) => remove());
 }
 
 /** Registers the project actions on `actions`. */

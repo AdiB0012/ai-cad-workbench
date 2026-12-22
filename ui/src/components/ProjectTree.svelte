@@ -11,6 +11,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import ActionButton from './ActionButton.svelte';
+  import ExportMenu from './ExportMenu.svelte';
   import FeatureProperties from './FeatureProperties.svelte';
   import ParameterEditor from './ParameterEditor.svelte';
 
@@ -88,7 +89,10 @@
         <ul class="parts">
           {#each core.parts as part (part.id)}
             <li>
-              <span class="part"><ActionButton id={`selection.part.${part.id}`} variant="text">{part.id}</ActionButton></span>
+              <div class="row">
+                <span class="part"><ActionButton id={`selection.part.${part.id}`} variant="text">{part.id}</ActionButton></span>
+                <ExportMenu part={part.id} />
+              </div>
               {#if part.features.length > 0}
                 {@const ids = part.features.map((f) => f.id)}
                 <ul class="features" role="listbox" aria-label={t('project.featuresOf', { part: part.id })}>
@@ -166,6 +170,13 @@
   }
   .parts > li {
     padding: 3px 0;
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 6px;
   }
   .part :global(button) {
     font: inherit;

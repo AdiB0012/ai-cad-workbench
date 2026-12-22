@@ -10,6 +10,7 @@
     variant = 'icon',
     tone,
     role,
+    popup,
     children,
   }: {
     /** The registered action this button runs. */
@@ -24,6 +25,8 @@
     tone?: 'primary' | 'secondary';
     /** `tab` for a tab in a tab list; `aria-selected` then shows the state. */
     role?: 'tab';
+    /** For a button that opens a menu: whether the menu is open. */
+    popup?: boolean;
     children?: Snippet;
   } = $props();
 
@@ -47,6 +50,8 @@
   aria-label={variant === 'icon' ? label : undefined}
   title={tooltip}
   aria-keyshortcuts={action.shortcut ? ariaShortcut(action.shortcut) : undefined}
+  aria-haspopup={popup === undefined ? undefined : 'menu'}
+  aria-expanded={popup}
   aria-pressed={role === 'tab' ? undefined : pressed}
   aria-selected={role === 'tab' ? (pressed ?? false) : undefined}
   disabled={!enabled}

@@ -169,6 +169,80 @@ pub fn request_key(request: &Value) -> String {
     key
 }
 
+/// A part's version: the SHA-256 of its request key, as lowercase hex
+/// (AD-14). The key holds the part and the hash of each feature's resolved
+/// inputs in order, fit values included, so the version follows what the
+/// geometry is built from and nothing else: undoing back to an earlier
+/// state gives that state's version again, and renaming an alias or
+/// rewording an intent changes nothing (architecture, "Manufacturing,
+/// printer and part lifecycle"). Standard parts are not made with the part,
+/// so they do not count, nor do patterns and mirrors of nothing else: a
+/// screw placed for reference leaves a print current (F-401). One that a
+/// feature which counts names does count, such as a bearing whose top
+/// carries a sketch.
+pub fn version(request: &Value) -> String {
+    let mut made = request.clone();
+    if let Some(features) = made.get_mut("features").and_then(Value::as_array_mut) {
+        let mut standard = BTreeSet::new();
+        for feature in features.iter() {
+            if places_only(feature, &standard) {
+                standard.extend(text(feature, "id").map(str::to_string));
+            }
+        }
+        // From the last feature to the first: what a kept one names counts.
+        let mut named = BTreeSet::new();
+        let mut kept = Vec::with_capacity(features.len());
+        while let Some(feature) = features.pop() {
+            let id = text(&feature, "id").unwrap_or_default();
+            if standard.contains(id) && !named.contains(id) {
+                continue;
+            }
+            words(&feature, &mut named);
+            kept.push(feature);
+        }
+        kept.reverse();
+        *features = kept;
+    }
+    sha256_hex(request_key(&made).as_bytes())
+}
+
+/// The text of `feature`'s field `name`.
+fn text<'v>(feature: &'v Value, name: &str) -> Option<&'v str> {
+    feature.get(name).and_then(Value::as_str)
+}
+
+/// Whether the resolved `feature` places standard parts and nothing else:
+/// it is a standard part, or a pattern or mirror of features in `standard`.
+fn places_only(feature: &Value, standard: &BTreeSet<String>) -> bool {
+    match text(feature, "type") {
+        Some("standard_part") => true,
+        Some("pattern" | "mirror") => feature
+            .get("features")
+            .and_then(Value::as_array)
+            .is_some_and(|listed| {
+                !listed.is_empty()
+                    && listed
+                        .iter()
+                        .all(|id| id.as_str().is_some_and(|id| standard.contains(id)))
+            }),
+        _ => false,
+    }
+}
+
+/// Collects every word in the texts of `value`. A reference holds the id of
+/// each feature it names as a word (Appendix B, 5.1).
+fn words(value: &Value, into: &mut BTreeSet<String>) {
+    match value {
+        Value::String(text) => into.extend(
+            text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .map(str::to_string),
+        ),
+        Value::Array(items) => items.iter().for_each(|item| words(item, into)),
+        Value::Object(fields) => fields.values().for_each(|field| words(field, into)),
+        _ => {}
+    }
+}
+
 /// The SHA-256 of a resolved feature, as lowercase hex, over its JSON with
 /// keys in sorted order. The order is fixed here, not left to `serde_json`:
 /// its maps would keep insertion order if any crate in a build turned on its
@@ -176,7 +250,12 @@ pub fn request_key(request: &Value) -> String {
 fn hash(feature: &Value) -> String {
     let mut text = String::new();
     canonical(feature, &mut text);
-    let digest = Sha256::digest(text.as_bytes());
+    sha256_hex(text.as_bytes())
+}
+
+/// The SHA-256 of `bytes` as lowercase hex.
+fn sha256_hex(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
     let mut hex = String::with_capacity(64);
     for byte in digest {
         // Writing to a String cannot fail.
@@ -3281,5 +3360,71 @@ mod tests {
         assert_eq!(pa[1], pb[1]);
         assert_ne!(pa[2], pb[2]);
         assert_ne!(ka, kb);
+    }
+
+    #[test]
+    fn a_part_s_version_follows_its_geometry_inputs_only() {
+        let state = plate_state();
+        let a = part_request(&state, "plate", &ok()).unwrap().unwrap();
+        let first = version(&a);
+        assert_eq!(first.len(), 64);
+        assert!(
+            first
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
+        assert_eq!(version(&a), first);
+        // A value the geometry is built from gives another version...
+        let thicker = values(&[("w", "40 mm"), ("t", "4 mm")]);
+        let b = part_request(&state, "plate", &thicker).unwrap().unwrap();
+        assert_ne!(version(&b), first);
+        // ...an alias does not, since no rebuild reads it (AD-14).
+        let graph = json!({
+            "schema_version": 1, "part": "plate", "bodies": ["main"],
+            "aliases": { "lid": "plate.end" },
+            "features": with(plate(), on_face("plate.end")),
+        });
+        let aliased = part_request(&state_with(graph, &["i-1", "i-2"]), "plate", &ok())
+            .unwrap()
+            .unwrap();
+        assert_eq!(version(&aliased), first);
+    }
+
+    #[test]
+    fn a_standard_part_counts_in_the_version_only_when_a_feature_uses_it() {
+        let of = |features: Vec<Value>| version(&resolved(features));
+        let bare = of(drilled(json!({}), &[]));
+        // A screw for reference, and a row of them, change nothing made.
+        assert_eq!(of(fastened(json!({}), &[])), bare);
+        let row = |listed: Value| {
+            json!({ "type": "pattern", "id": "row", "intent": "i-4", "features": listed,
+                    "linear": { "direction": { "axis": "X" }, "count": 2, "spacing": "10 mm" } })
+        };
+        let screws = || row(json!(["screws"]));
+        assert_eq!(of(fastened(json!({}), &[screws()])), bare);
+        // The result of a rebuild still holds the screw, so its key differs.
+        assert_ne!(
+            request_key(&resolved(fastened(json!({}), &[]))),
+            request_key(&resolved(drilled(json!({}), &[])))
+        );
+        // A row of the hole does.
+        let holes = of(drilled(json!({}), &[row(json!(["h"]))]));
+        assert_ne!(holes, bare);
+        // A sketch on the screw's head moves with the screw, and so does
+        // one on a copy's.
+        for (more, face) in [
+            (None, "screws[a].top"),
+            (Some(screws()), "row[1]/screws[a].top"),
+        ] {
+            let on_head = |length: &str| {
+                let sketch = json!({ "type": "sketch", "id": "cap", "intent": "i-5",
+                    "on": { "face": face },
+                    "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "4 mm" } }] });
+                let more: Vec<Value> = more.iter().cloned().chain([sketch]).collect();
+                of(fastened(json!({ "length": length }), &more))
+            };
+            assert_ne!(on_head("10 mm"), bare);
+            assert_ne!(on_head("10 mm"), on_head("12 mm"));
+        }
     }
 }

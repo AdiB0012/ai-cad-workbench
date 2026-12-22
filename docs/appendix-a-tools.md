@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.9, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.10, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,16 +17,24 @@ Dec 22, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.9
+### Changes in version 0.10
 
-Version 0.9 defines `add_standard_part` in full (ACW-50, F-401).
+Version 0.10 defines `add_standard_part` in full (ACW-50, F-401).
 
 | Area | Change |
 | --- | --- |
 | 2.6 Finding faces | A standard part's faces are listed only to a call that names its feature. |
-| 2.10 Standard parts | New: what the tool takes and reports, where its sizes come from, and what a reference part is good for. |
+| 2.11 Standard parts | New: what the tool takes and reports, where its sizes come from, and what a reference part is good for. |
 | 3. Catalogue | `add_standard_part` is full: 29 full definitions. |
 | 4. Open points | Point 5 has an answer for R1: a standard part is a reference inside the part. An agent chose it, and the owner can still change it. |
+
+### Changes in version 0.9
+
+Version 0.9 says what `export` does beyond its schema (ACW-52, F-702).
+
+| Area | Change |
+| --- | --- |
+| 2.10 Exporting a part | New: the version in the file's name, when a file is kept, what `orientation` takes until F-506, and which errors an export gives. |
 
 ### Changes in version 0.8
 
@@ -219,7 +227,18 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **`get_model_summary`** gives the project's line, and a line for each part with a target of its own. `NO_TARGET` warns of a project without a default, and `TARGET_UNREADABLE` of a target that is missing from `targets.lock` or breaks a rule.
 - `set_target` is `confirm`: a model's call waits for the user's click (F-209).
 
-### 2.10 Standard parts
+### 2.10 Exporting a part
+
+`export` writes one part, with all its bodies, to the project's `exports/` folder (F-702).
+
+- **Name.** The file is `<part>-<version>.<format>`. `<version>` is the first 8 digits of the part's version, its geometry hash (AD-14), in the name and in the answer.
+- **No overwriting** (F-209). An export never replaces a file that differs. If such a file has the name, the export takes the next free one, `<part>-<version>-2.<format>`, and `file` says so. Exporting the same version again gives the same bytes and the same file.
+- **What is exported.** A call by hand exports the committed model. A call inside a turn exports the turn's workspace, and its file stays when the user rejects the change.
+- **Orientation.** The part goes out as modeled. `best` is `INVALID_INPUT` until orientations are scored (F-506).
+- **Measurements.** `volume_mm3` is the exact volume of the bodies. `triangles` is there for STL and 3MF only: a STEP file holds exact surfaces.
+- **Errors.** A part that does not rebuild is `INVALID_INPUT` and names the feature. A file that cannot be made or written is `CHECK_FAILED`. A failure of the worker itself is `WORKER_CRASHED`.
+
+### 2.11 Standard parts
 
 `add_standard_part` places screws, nuts, heat inserts, ball bearings and shafts (F-401). They are references: they show what is meant to go there, and give clearances and seats something to be measured against. Appendix B, 4.3 says how each kind seats and what its faces are called.
 
@@ -315,4 +334,4 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 2. **Pins, snap fits, dovetails and alignment pins** (F-503). Their inputs are defined after the first prints, together with their feature types in Appendix B.
 3. **Clarify and plan as tools.** This draft makes `ask_questions` and `submit_plan` tool calls, so every model reports them the same way, and Verify reads the plan's assertions as data. The assertion kinds follow the architecture's open question: size, hole, clearance, passed checks, fit in the build volume. The R1 evaluation tasks will show which are missing.
 4. **Export file names.** A name with the version hash never overwrites another version (F-209), but it is not easy to read. A readable name would need a confirmation before it overwrites.
-5. **Standard parts in R1** (F-401). They are references inside a part (section 2.10; Appendix B, 4.3), so a hole or a seat can be checked in R1. An agent chose this for ACW-50, and the owner has not confirmed it. The other choice is to let them wait for assemblies in R2. Assemblies can still place them as parts of their own.
+5. **Standard parts in R1** (F-401). They are references inside a part (section 2.11; Appendix B, 4.3), so a hole or a seat can be checked in R1. An agent chose this for ACW-50, and the owner has not confirmed it. The other choice is to let them wait for assemblies in R2. Assemblies can still place them as parts of their own.
