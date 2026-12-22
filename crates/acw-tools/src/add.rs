@@ -16,6 +16,7 @@
 //! measurements come from that rebuild (Appendix A, 2.2), except a
 //! sketch's, which the core takes from the sketch itself ([`sketch`]).
 
+use acw_core::fits::FitUse;
 use acw_core::{ChangeSet, Intent, ProjectState};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -26,6 +27,7 @@ use crate::envelope::{FeatureAt, Outcome, Warning};
 use crate::error::ToolError;
 use crate::policy::Context;
 use crate::sketch;
+use crate::tools::AddHoleInput;
 use crate::tools::add_pattern::AddPatternInput;
 use crate::tools::add_sketch::AddSketchInput;
 use crate::tools::create_part::{CreatePartInput, PartMeasure};
@@ -76,6 +78,92 @@ pub fn pattern(
         outcome.measure.insert("copies".into(), json!(copies));
     }
     Ok(outcome)
+}
+
+/// `add_hole@1`: holes by kind (F-503). The rules engine turns the kind
+/// and size into numbers from the part's fit table, as the rebuild request
+/// does (AD-04, AD-13). The measurements give those numbers beside the
+/// rebuild's: the diameter, the depth of a blind hole, a captive nut's
+/// pocket, a bearing seat's opening, where the numbers came from, and the
+/// ids of the holes' points. A hole sized from a default table carries
+/// `FIT_UNCALIBRATED` (F-501).
+pub fn hole(
+    input: &AddHoleInput,
+    ctx: &Context,
+    model: &ProjectState,
+) -> Result<Outcome, ToolError> {
+    let added = added("hole", input, ctx, model)?;
+    let built = built(model, &added);
+    let mut outcome = rebuilt(added, false);
+    let Some((request, fits)) = built else {
+        // The request cannot be made: the gate refuses the change and says
+        // why.
+        return Ok(outcome);
+    };
+    let Some(Value::Object(hole)) = feature_in(&request, input.id.as_str()) else {
+        return Ok(outcome);
+    };
+    let measure = &mut outcome.measure;
+    if let Some(d) = hole.get("diameter_mm") {
+        measure.insert("hole_d_mm".into(), d.clone());
+    }
+    if let Some(depth) = hole.get("depth_mm").filter(|_| hole["through"] != true) {
+        measure.insert("hole_depth_mm".into(), depth.clone());
+    }
+    for key in ["nut_flats_mm", "nut_depth_mm", "opening_d_mm"] {
+        if let Some(value) = hole.get(key) {
+            measure.insert(key.into(), value.clone());
+        }
+    }
+    measure.insert("holes".into(), json!(point_ids(&request, &hole)));
+    let fit = fits.iter().find(|f| f.feature == input.id.as_str());
+    match fit {
+        Some(fit) => {
+            measure.insert("fit_source".into(), json!(fit.fit_source));
+            if !fit.calibrated {
+                let part = outcome.affected.first().cloned().unwrap_or_default();
+                outcome.warnings.push(
+                    Warning::new("FIT_UNCALIBRATED")
+                        .in_part(part)
+                        .at_feature(input.id.as_str())
+                        .saying(format!(
+                            "the hole's numbers come from target {:?}, whose fit table is a \
+                             default, not measured on the user's printer (F-501)",
+                            fit.target
+                        )),
+                );
+            }
+        }
+        // A plain hole's diameter is the call's own.
+        None => {
+            measure.insert("fit_source".into(), json!(PLAIN_FIT_SOURCE));
+        }
+    }
+    Ok(outcome)
+}
+
+/// The `fit_source` of a plain hole, whose diameter the call gives.
+const PLAIN_FIT_SOURCE: &str = "input";
+
+/// The ids of the points a resolved hole is drilled at: its own, or its
+/// sketch's point entities, in order.
+fn point_ids(request: &Value, hole: &Map<String, Value>) -> Vec<String> {
+    let ids = |list: Option<&Value>, only_points: bool| -> Vec<String> {
+        list.and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|e| !only_points || e.get("point").is_some())
+            .filter_map(|e| e.get("id").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    };
+    if let Some(points) = hole.get("points") {
+        return ids(Some(points), false);
+    }
+    let sketch = hole
+        .get("sketch")
+        .and_then(Value::as_str)
+        .and_then(|sketch| feature_in(request, sketch));
+    ids(sketch.as_ref().and_then(|s| s.get("entities")), true)
 }
 
 /// `create_part@1`: an empty part, with no body and no feature (F-100;
@@ -334,14 +422,26 @@ fn declare_body(graph: &mut Value, body: &str) {
 /// change, with every quantity a number. None when the request cannot be
 /// made.
 fn resolved_feature(model: &ProjectState, added: &Added) -> Option<Value> {
+    let (request, _) = built(model, added)?;
+    feature_in(&request, &added.id)
+}
+
+/// The part's rebuild request after the change, and the fit table values
+/// its holes by kind used (F-503). None when the request cannot be made.
+fn built(model: &ProjectState, added: &Added) -> Option<(Value, Vec<FitUse>)> {
     let mut after = model.clone();
     after.apply(&added.change).ok()?;
     let values = after.params().evaluate();
-    let request = acw_core::rebuild::part_request(&after, &added.part, &values).ok()??;
+    let build = acw_core::rebuild::part_build(&after, &added.part, &values).ok()??;
+    Some((build.request, build.fits))
+}
+
+/// The feature `id` of a rebuild request.
+fn feature_in(request: &Value, id: &str) -> Option<Value> {
     request
         .get("features")?
         .as_array()?
         .iter()
-        .find(|f| f.get("id").and_then(Value::as_str) == Some(added.id.as_str()))
+        .find(|f| f.get("id").and_then(Value::as_str) == Some(id))
         .cloned()
 }

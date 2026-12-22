@@ -42,6 +42,8 @@ pub enum Role {
     Floor,
     Nut,
     Seat,
+    /// A bearing seat's opening through its shoulder (F-503).
+    Opening,
 }
 
 /// Whether `text` matches `[a-z][a-z0-9_]*` (Appendix B, section 3).
@@ -163,6 +165,7 @@ impl<'t> Parser<'t> {
             "floor" => Role::Floor,
             "nut" => Role::Nut,
             "seat" => Role::Seat,
+            "opening" => Role::Opening,
             "side" => {
                 self.expect("[")?;
                 let id = self.identifier()?;
@@ -184,7 +187,7 @@ impl<'t> Parser<'t> {
             _ => {
                 self.at = start;
                 return Err(self.fail(
-                    "expected a role: start, end, side[..], face, face[..], inner[..], wall, floor, nut or seat",
+                    "expected a role: start, end, side[..], face, face[..], inner[..], wall, floor, nut, seat or opening",
                 ));
             }
         };
@@ -213,6 +216,7 @@ impl fmt::Display for FaceName {
                 Role::Floor => write!(f, ".floor"),
                 Role::Nut => write!(f, ".nut"),
                 Role::Seat => write!(f, ".seat"),
+                Role::Opening => write!(f, ".opening"),
             },
         }
     }

@@ -13,6 +13,8 @@
 //! - [`graph`]: a part's feature graph as the file holds it (Appendix B).
 //! - [`names`]: face names (Appendix B, section 5.1).
 //! - [`rebuild`]: the `rebuild_part` request, with every quantity resolved.
+//! - [`fits`]: the fit table a part's holes by kind take their numbers
+//!   from, and what each hole took (F-503).
 //! - [`state`]: the project state in memory, and change sets with exact
 //!   inverses.
 //! - [`transaction`]: the one writer: the staged workspace, commits, and
@@ -20,6 +22,7 @@
 
 pub mod error;
 pub mod expr;
+pub mod fits;
 pub mod graph;
 pub mod names;
 pub mod params;

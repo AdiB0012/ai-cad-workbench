@@ -25,6 +25,9 @@ pub enum Error {
         size: String,
         known: String,
     },
+    /// The tables give no shoulder for this bearing, so it has no seat.
+    /// `seated` lists the bearings that have one.
+    NoSeat { bearing: String, seated: String },
 }
 
 impl fmt::Display for Error {
@@ -44,6 +47,11 @@ impl fmt::Display for Error {
             Self::UnknownSize { kind, size, known } => {
                 write!(f, "there is no {kind} {size:?}; the sizes are {known}")
             }
+            Self::NoSeat { bearing, seated } => write!(
+                f,
+                "the tables give no shoulder for bearing {bearing}, so it has no seat; \
+                 the bearings with a seat are {seated}"
+            ),
         }
     }
 }

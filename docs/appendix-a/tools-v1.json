@@ -3538,20 +3538,35 @@
             "description": "Names the feature made (Appendix B, 5.1)"
           },
           "hole_d_mm": {
-            "type": "number"
+            "type": "number",
+            "description": "The diameter drilled: a plain hole's own, or the rules engine's from the fit table"
           },
           "hole_depth_mm": {
-            "type": "number"
+            "type": "number",
+            "description": "How deep a blind hole goes; none for a through hole"
+          },
+          "nut_flats_mm": {
+            "type": "number",
+            "description": "A captive nut's pocket: across its flats"
+          },
+          "nut_depth_mm": {
+            "type": "number",
+            "description": "A captive nut's pocket: how deep it goes"
+          },
+          "opening_d_mm": {
+            "type": "number",
+            "description": "A bearing seat's opening through its shoulder"
           },
           "fit_source": {
             "type": "string",
-            "description": "Where the numbers came from, such as default:P1S/PETG or calibrated:P1S/PETG/2026-12-20"
+            "description": "Where the numbers came from, such as default:bambu-lab-p1s/petg; input for a plain hole, whose diameter the call gives"
           },
           "holes": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "description": "The ids of the points the holes are drilled at"
           }
         }
       },
@@ -3594,8 +3609,8 @@
           "size": "M3"
         },
         "measure": {
-          "volume_mm3": 61740.0,
-          "volume_change_mm3": -110.0,
+          "volume_mm3": 61648.8,
+          "volume_change_mm3": -201.2,
           "bbox_mm": {
             "min": [
               -120.0,
@@ -3619,9 +3634,9 @@
             "servo_inserts[front].wall",
             "servo_inserts[front].floor"
           ],
-          "hole_d_mm": 4.1,
-          "hole_depth_mm": 5.7,
-          "fit_source": "default:P1S/PETG",
+          "hole_d_mm": 4.372,
+          "hole_depth_mm": 6.7,
+          "fit_source": "default:bambu-lab-p1s/petg",
           "holes": [
             "rear",
             "front"

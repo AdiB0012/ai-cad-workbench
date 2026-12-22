@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.10, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.11, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,16 @@ Dec 22, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.11
+
+Version 0.11 says what `add_hole` does beyond its schema, now that it runs (ACW-56, F-503, F-501).
+
+| Area | Change |
+| --- | --- |
+| 2.11 Holes by kind | New: where the numbers come from, what a hole needs first, what the measurements give, and when the numbers change. |
+| 3. Catalogue | `add_hole` reports a captive nut's pocket and a bearing seat's opening, and `fit_source` is `input` for a plain hole. |
+| 4. Open points | Point 2: pins, snap fits, dovetails and alignment pins are defined now from published design rules. This is an agent decision, not the owner's. |
 
 ### Changes in version 0.10
 
@@ -234,6 +244,18 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Measurements.** `volume_mm3` is the exact volume of the bodies. `triangles` is there for STL and 3MF only: a STEP file holds exact surfaces.
 - **Errors.** A part that does not rebuild is `INVALID_INPUT` and names the feature. A file that cannot be made or written is `CHECK_FAILED`. A failure of the worker itself is `WORKER_CRASHED`.
 
+### 2.11 Holes by kind
+
+`add_hole` drills holes at named points or at a sketch's points (F-503). The call names the kind and the size; the graph keeps only those, never the numbers (AD-04).
+
+- **Where the numbers come from.** The core resolves each hole when it makes the part's rebuild request. The size names a standard part of the F-401 tables, such as `M3`, `M3x5.7`, `608` or `608ZZ`. The rules engine (`acw-rules`) takes its nominal size and adds the values of the fit table of the part's target in `targets.lock`: the part's own target, or the project's default (AD-13). The worker gets finished numbers. The rules for each kind are in the architecture, "Rules engine".
+- **A hole by kind needs a target.** A part with no target, or one whose target is missing from `targets.lock` or breaks a rule, refuses the hole with `INVALID_INPUT` at `kind`, and the message names `set_target`. A plain hole needs no target.
+- **Sizes the tables lack** are `INVALID_INPUT` at `size`, and the message lists the sizes there are. A bearing seat needs the bearing's shoulder: a bearing the tables give no shoulder for has no seat.
+- **The measurements** give the numbers the rebuild drilled: `hole_d_mm`, `hole_depth_mm` for a blind hole, `nut_flats_mm` and `nut_depth_mm` for a captive nut's pocket, `opening_d_mm` for a bearing seat's opening, and `holes`, the ids of the points. `fit_source` says where they came from, such as `default:bambu-lab-p1s/pla`. It is `input` for a plain hole, whose diameter the call gives.
+- **A default fit table** gives each hole the `FIT_UNCALIBRATED` warning, with the part and the feature (F-501).
+- **The numbers follow the target.** A new target, a `refresh` after a calibration or an edit of a parameter changes them at the next rebuild, with the part's version (AD-14). Nothing in the graph changes.
+- **Faces.** Each hole names its faces by its point: `<id>[<point>].wall`, and `.floor` for a blind hole. A captive nut adds `.nut`, the faces of its pocket. A bearing seat names its floor `.seat`, the shoulder the bearing sits on, and the hole through it `.opening` (Appendix B, 5.1).
+
 ## 3. Catalogue
 
 "Full" marks the 28 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, checks and export. The others have one-line entries and get full definitions in a later version.
@@ -316,7 +338,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 ## 4. Open points for the owner
 
 1. **Spike inputs.** ACW-14 and ACW-15 will show which tools are missing and which are used most. A later version revisits the catalogue and its full definitions.
-2. **Pins, snap fits, dovetails and alignment pins** (F-503). Their inputs are defined after the first prints, together with their feature types in Appendix B.
+2. **Pins, snap fits, dovetails and alignment pins** (F-503). They are defined now, from published design rules, together with their feature types in Appendix B (ACW-56). This was an agent decision, not the owner's, made on 2026-12-22 so the work need not wait for the first prints. The ACW-15 prints can still change them, and the owner can reverse the decision.
 3. **Clarify and plan as tools.** This draft makes `ask_questions` and `submit_plan` tool calls, so every model reports them the same way, and Verify reads the plan's assertions as data. The assertion kinds follow the architecture's open question: size, hole, clearance, passed checks, fit in the build volume. The R1 evaluation tasks will show which are missing.
 4. **Export file names.** A name with the version hash never overwrites another version (F-209), but it is not easy to read. A readable name would need a confirmation before it overwrites.
 5. **Standard parts in R1** (F-401). They could be reference bodies inside a part, or wait for assemblies in R2.

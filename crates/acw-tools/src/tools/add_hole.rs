@@ -356,12 +356,25 @@ pub struct HoleMeasure {
     pub bbox_mm: BBox,
     /// Names the feature made (Appendix B, 5.1)
     pub faces_made: Vec<String>,
+    /// The diameter drilled: a plain hole's own, or the rules engine's
+    /// from the fit table
     pub hole_d_mm: f64,
+    /// How deep a blind hole goes; none for a through hole
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hole_depth_mm: Option<f64>,
-    /// Where the numbers came from, such as default:P1S/PETG or
-    /// calibrated:P1S/PETG/2026-12-20
+    /// A captive nut's pocket: across its flats
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nut_flats_mm: Option<f64>,
+    /// A captive nut's pocket: how deep it goes
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nut_depth_mm: Option<f64>,
+    /// A bearing seat's opening through its shoulder
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_d_mm: Option<f64>,
+    /// Where the numbers came from, such as default:bambu-lab-p1s/petg; input
+    /// for a plain hole, whose diameter the call gives
     pub fit_source: String,
+    /// The ids of the points the holes are drilled at
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub holes: Option<Vec<String>>,
 }
@@ -397,8 +410,8 @@ impl Tool for AddHole {
                 "size": "M3"
             }),
             measure: json!({
-                "volume_mm3": 61740.0,
-                "volume_change_mm3": -110.0,
+                "volume_mm3": 61648.8,
+                "volume_change_mm3": -201.2,
                 "bbox_mm": {
                     "min": [-120.0, -50.0, 0.0],
                     "max": [120.0, 50.0, 3.0],
@@ -408,9 +421,9 @@ impl Tool for AddHole {
                     "servo_inserts[rear].wall", "servo_inserts[rear].floor",
                     "servo_inserts[front].wall", "servo_inserts[front].floor"
                 ],
-                "hole_d_mm": 4.1,
-                "hole_depth_mm": 5.7,
-                "fit_source": "default:P1S/PETG",
+                "hole_d_mm": 4.372,
+                "hole_depth_mm": 6.7,
+                "fit_source": "default:bambu-lab-p1s/petg",
                 "holes": ["rear", "front"]
             }),
             warnings: vec![json!({ "code": "FIT_UNCALIBRATED", "part": "chassis" })],

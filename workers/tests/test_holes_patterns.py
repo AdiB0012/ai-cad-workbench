@@ -138,12 +138,180 @@ def test_a_hole_in_an_earlier_hole_is_off_the_face() -> None:
     assert stopped.feature == "h2"
 
 
-def test_only_plain_holes_are_drilled_by_this_build() -> None:
+# ---- Holes by kind (F-503) ----------------------------------------------
+# The core sends each kind's finished numbers (AD-04). Those below are the
+# ones it sends for a P1S's default PLA table: hole shrink 0.186 mm, loose
+# 0.40 mm and press 0.10 mm per side.
+
+
+def sized(kind: str, fid: str, at: list[tuple[str, float, float]], d_mm: float,
+          depth_mm: float | None = None, on: str = "plate.end",
+          **more: float) -> dict[str, Any]:
+    """A hole of `kind` with the numbers the core resolved."""
+    out = hole(fid, at, d_mm, depth_mm, on)
+    out["kind"] = kind
+    out.update(more)
+    return out
+
+
+def hexagon_mm2(flats_mm: float) -> float:
+    return math.sqrt(3) / 2 * flats_mm * flats_mm
+
+
+def faces_named(params: dict[str, Any], name: str) -> list[Any]:
+    state, _ = replay(params)
+    return list(state.bodies["main"].names.faces[name])
+
+
+def box_of(faces: list[Any]) -> tuple[float, float, float, float, float, float]:
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+
+    box = Bnd_Box()
+    for face in faces:
+        BRepBndLib.Add_s(face, box, False)
+    lo, hi = box.CornerMin(), box.CornerMax()
+    return (lo.X(), lo.Y(), lo.Z(), hi.X(), hi.Y(), hi.Z())
+
+
+def test_a_heat_insert_hole_is_blind_at_the_depth_sent() -> None:
+    # An M3x3 insert: a 4.0 mm hole 4.0 mm deep, plus the hole shrink.
+    params = part(*plate(), sized("heat_insert", "h", [("a", -10.0, 0.0)], 4.372, 4.0))
+    body = main(rebuild_part(params))
+    assert body["volume_mm3"] == pytest.approx(PLATE_MM3 - drilled(4.372 / 2, 4.0))
+    assert body["names"]["h[a].wall"] == 1
+    assert body["names"]["h[a].floor"] == 1
+    assert where(params, "h[a].floor") == pytest.approx((-10.0, 0.0, 2.0))
+
+
+@pytest.mark.parametrize(("kind", "what"), [
+    ("heat_insert", "the insert's hole"),
+    ("tapped", "the screw's thread"),
+])
+def test_a_hole_whose_depth_the_rules_decide_says_the_part_is_too_thin(kind: str,
+                                                                       what: str) -> None:
+    # An M3x5.7 insert needs 6.7 mm, and an M3 thread 6 mm and more; the
+    # plate is 6 mm thick.
+    stopped = stops(part(*plate(), sized(kind, "h", [("a", -10.0, 0.0)], 4.0, 6.7)))
+    assert stopped.code == "INVALID_INPUT"
+    assert stopped.feature == "h"
+    assert "hole h[a] runs out of the part: the part is thinner there than" in stopped.detail
+    assert what in stopped.detail
+    assert "make the part thicker there, or choose another kind or size" in stopped.detail
+
+
+def test_a_clearance_hole_runs_through_like_a_plain_one() -> None:
+    result = rebuild_part(part(*plate(), sized("clearance", "h", [("a", -10.0, 0.0)], 3.8)))
+    body = main(result)
+    assert body["volume_mm3"] == pytest.approx(PLATE_MM3 - drilled(1.9, 6))
+    assert result["features"][-1] == {"id": "h", "faces_made": ["h[a].wall"]}
+
+
+def captive(depth_mm: float = 2.4, at: tuple[float, float] = (-10.0, 0.0)) -> dict[str, Any]:
+    """An M3 captive nut: a 3.8 mm screw hole through, and a pocket 5.872 mm
+    across flats."""
+    return sized("captive_nut", "h", [("a", *at)], 3.8, None, nut_flats_mm=5.872,
+                 nut_depth_mm=depth_mm)
+
+
+def test_a_captive_nut_has_a_hexagon_pocket_around_its_screw_hole() -> None:
+    params = part(*plate(), captive())
+    result = rebuild_part(params)
+    body = main(result)
+    pocket = hexagon_mm2(5.872) * 2.4
+    assert body["volume_mm3"] == pytest.approx(PLATE_MM3 - pocket - drilled(1.9, 6 - 2.4))
+    # Six sides and the floor the nut sits on.
+    assert body["names"]["h[a].nut"] == 7
+    assert body["names"]["h[a].wall"] == 1
+    assert "h[a].floor" not in body["names"]
+    assert result["features"][-1] == {"id": "h", "faces_made": ["h[a].nut", "h[a].wall"]}
+    # Two corners lie on the face frame's first axis, X on the top, as a
+    # standard nut's do: the pocket is wider along X than across its flats.
+    corner = 5.872 / math.sqrt(3)
+    assert box_of(faces_named(params, "h[a].nut")) == pytest.approx(
+        (-10.0 - corner, -2.936, 3.6, -10.0 + corner, 2.936, 6.0), abs=1e-3)
+
+
+def test_a_nut_pocket_deeper_than_the_part_is_refused() -> None:
+    stopped = stops(part(*plate(), captive(depth_mm=7.0)))
+    assert stopped.code == "INVALID_INPUT"
+    assert "hole h[a] runs out of the part: the part is thinner there than the nut's pocket" \
+        in stopped.detail
+
+
+def test_a_nut_pocket_must_be_wider_than_its_screw_hole() -> None:
+    bad = captive()
+    bad["nut_flats_mm"] = 3.0
+    stopped = stops(part(*plate(), bad))
+    assert "the nut pocket must be wider than the screw hole" in stopped.detail
+
+
+def block() -> list[dict[str, Any]]:
+    """A 40 x 40 x 10 mm block on XY."""
+    return [sketch("outline", rect("e", -20, -20, 20, 20)), extrude("plate", "outline", 10.0)]
+
+
+def seat(depth_mm: float = 7.0) -> dict[str, Any]:
+    """A 608 bearing seat: 22.2 mm wide and 7 mm deep, with a 19.972 mm
+    opening through its shoulder."""
+    return sized("bearing_seat", "b", [("a", 0.0, 0.0)], 22.2, depth_mm, opening_d_mm=19.972)
+
+
+def test_a_bearing_seat_has_a_shoulder_and_an_opening_through_it() -> None:
+    params = part(*block(), seat())
+    result = rebuild_part(params)
+    body = main(result)
+    expected = 40 * 40 * 10 - drilled(11.1, 7) - drilled(19.972 / 2, 3)
+    assert body["volume_mm3"] == pytest.approx(expected)
+    assert body["names"]["b[a].wall"] == 1
+    assert body["names"]["b[a].seat"] == 1
+    assert body["names"]["b[a].opening"] == 1
+    assert "b[a].floor" not in body["names"]
+    assert result["features"][-1] == {
+        "id": "b", "faces_made": ["b[a].opening", "b[a].seat", "b[a].wall"]}
+    # The bearing sits 7 mm down, on a ring between the opening and the seat.
+    assert box_of(faces_named(params, "b[a].seat")) == pytest.approx(
+        (-11.1, -11.1, 3.0, 11.1, 11.1, 3.0), abs=1e-3)
+
+
+def test_a_bearing_seat_deeper_than_the_part_is_refused() -> None:
+    stopped = stops(part(*plate(), seat()))
+    assert stopped.code == "INVALID_INPUT"
+    assert "the part is thinner there than the bearing's seat" in stopped.detail
+
+
+def test_a_seat_opening_must_leave_a_shoulder() -> None:
+    bad = seat()
+    bad["opening_d_mm"] = 22.2
+    stopped = stops(part(*block(), bad))
+    assert "the opening must be narrower than the seat" in stopped.detail
+
+
+def test_a_pattern_copies_both_cuts_of_a_captive_nut() -> None:
+    params = part(*plate(), captive(at=(-12.0, 0.0)), linear("row", ["h"], 2, 24.0))
+    body = main(rebuild_part(params))
+    pocket = hexagon_mm2(5.872) * 2.4
+    assert body["volume_mm3"] == pytest.approx(
+        PLATE_MM3 - 2 * (pocket + drilled(1.9, 6 - 2.4)))
+    assert body["names"]["row[1]/h[a].nut"] == 7
+    assert body["names"]["row[1]/h[a].wall"] == 1
+
+
+def test_a_hole_of_an_unknown_kind_is_refused() -> None:
     bad = hole("h", [("a", 0.0, 0.0)], 2.0)
-    bad["kind"] = "heat_insert"
+    bad["kind"] = "rivet"
     stopped = stops(part(*plate(), bad))
     assert stopped.code == "INVALID_INPUT"
-    assert "plain holes" in stopped.detail
+    assert "a hole is one of plain, clearance" in stopped.detail
+
+
+def test_a_hole_records_where_it_drilled() -> None:
+    state, _ = replay(part(*plate(), captive()))
+    points, normal = state.holes["h"]
+    assert [pid for pid, _ in points] == ["a"]
+    assert (points[0][1].X(), points[0][1].Y(), points[0][1].Z()) == pytest.approx(
+        (-10.0, 0.0, 6.0))
+    assert (normal.X(), normal.Y(), normal.Z()) == pytest.approx((0.0, 0.0, 1.0))
 
 
 # ---- Booleans ------------------------------------------------------------

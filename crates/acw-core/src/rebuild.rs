@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::error::Error;
+use crate::fits::{FitUse, Fits};
 use crate::graph::{
     AxisRef, BaseAxis, BasePlane, BasePlaneRef, Boolean, BooleanOperation, Chamfer, Count,
     Direction, Entity, Expect, Extrude, FaceRef, Feature, Fillet, Hole, HoleAt, HoleKind, Loft,
@@ -34,6 +35,7 @@ use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
 use crate::state::ProjectState;
 use crate::units::Dimension;
+use acw_rules::hole;
 
 /// A revolve's default angle, and the most it may turn.
 const FULL_TURN_DEG: f64 = 360.0;
@@ -69,9 +71,28 @@ fn norm(a: [f64; 3]) -> f64 {
 }
 
 /// The `rebuild_part` parameters for `graph`, with `values` from the
-/// project's parameters.
+/// project's parameters. Outside a project the part has no manufacturing
+/// target, so a hole by kind is refused; [`part_request`] gives a project's
+/// part its fit table.
 pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
-    let mut r = Resolver::new(graph, values)?;
+    let fits = Fits::Missing(
+        "the request is made outside a project, so the part has no manufacturing target".into(),
+    );
+    build(graph, values, &fits).map(|b| b.request)
+}
+
+/// A part's `rebuild_part` request, and the holes whose numbers came from
+/// its fit table, in the order of the features.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Build {
+    pub request: Value,
+    pub fits: Vec<FitUse>,
+}
+
+/// The `rebuild_part` parameters for `graph`, with `values` from the
+/// project's parameters and `fits` for its holes by kind (F-503).
+pub fn build(graph: &PartGraph, values: &Evaluation, fits: &Fits) -> Result<Build, Error> {
+    let mut r = Resolver::new(graph, values, fits)?;
     let mut features = Vec::new();
     for (at, feature) in graph.features.iter().enumerate() {
         let common = feature.common();
@@ -99,7 +120,10 @@ pub fn request(graph: &PartGraph, values: &Evaluation) -> Result<Value, Error> {
         }
         features.push(resolved);
     }
-    Ok(json!({ "part": graph.part, "features": features }))
+    Ok(Build {
+        request: json!({ "part": graph.part, "features": features }),
+        fits: r.fit_uses,
+    })
 }
 
 /// The `rebuild_part` request for part `id` of `state`, or None when the
@@ -116,6 +140,17 @@ pub fn part_request(
     id: &str,
     values: &Evaluation,
 ) -> Result<Option<Value>, Error> {
+    Ok(part_build(state, id, values)?.map(|b| b.request))
+}
+
+/// As [`part_request`], with the holes whose numbers came from the part's
+/// fit table: the fit table of the target the part is made for, as
+/// `targets.lock` pins it (AD-13).
+pub fn part_build(
+    state: &ProjectState,
+    id: &str,
+    values: &Evaluation,
+) -> Result<Option<Build>, Error> {
     let Some(graph) = state.part(id) else {
         return Ok(None);
     };
@@ -125,7 +160,14 @@ pub fn part_request(
         field: String::new(),
         message: format!("the feature graph does not read: {e}"),
     })?;
-    let request = request(&graph, values)?;
+    // Reading the target costs a little, so only a part with a hole by
+    // kind reads it.
+    let fits = if graph.features.iter().any(takes_fits) {
+        Fits::of_part(state, id)
+    } else {
+        Fits::Missing(format!("part {id:?} has no hole by kind"))
+    };
+    let built = build(&graph, values, &fits)?;
     // Rule 6, after rules 1 to 5: a broken reference is reported before a
     // missing record.
     for feature in &graph.features {
@@ -143,7 +185,12 @@ pub fn part_request(
             });
         }
     }
-    Ok(Some(request))
+    Ok(Some(built))
+}
+
+/// Whether `feature` is a hole that takes its numbers from the fit table.
+fn takes_fits(feature: &Feature) -> bool {
+    matches!(feature, Feature::Hole(h) if h.kind != HoleKind::Plain && !h.suppressed)
 }
 
 /// What a request's rebuild depends on, as one string: the part and the
@@ -275,12 +322,36 @@ fn hole_kind(kind: HoleKind) -> &'static str {
 }
 
 /// Whether a hole runs through the part: its depth is `through`, or a plain
-/// or clearance hole has no depth (Appendix B, 4.3).
+/// or clearance hole has no depth (Appendix B, 4.3). A captive nut's screw
+/// hole runs through too; a heat insert's and a tapped hole stop at the
+/// depth the rules engine gives, and a bearing seat at its shoulder, with
+/// an opening through it.
 fn through(f: &Hole) -> bool {
     match &f.depth {
         Some(depth) => depth.trim() == THROUGH,
-        None => matches!(f.kind, HoleKind::Plain | HoleKind::Clearance),
+        None => matches!(
+            f.kind,
+            HoleKind::Plain | HoleKind::Clearance | HoleKind::CaptiveNut
+        ),
     }
+}
+
+/// The rules engine's kind for a hole by kind, or None for a plain hole.
+fn rules_kind(kind: HoleKind) -> Option<hole::HoleKind> {
+    match kind {
+        HoleKind::Plain => None,
+        HoleKind::Clearance => Some(hole::HoleKind::Clearance),
+        HoleKind::HeatInsert => Some(hole::HoleKind::HeatInsert),
+        HoleKind::Tapped => Some(hole::HoleKind::Tapped),
+        HoleKind::CaptiveNut => Some(hole::HoleKind::CaptiveNut),
+        HoleKind::BearingSeat => Some(hole::HoleKind::BearingSeat),
+    }
+}
+
+/// Whether a kind of hole takes its depth from the rules engine, so the
+/// graph gives none (Appendix B, 4.3).
+fn depth_from_rules(kind: HoleKind) -> bool {
+    !matches!(kind, HoleKind::Plain | HoleKind::Clearance)
 }
 
 struct Resolver<'g> {
@@ -297,10 +368,14 @@ struct Resolver<'g> {
     faces_on: BTreeMap<&'g str, &'g str>,
     /// Bodies a boolean used up, with that boolean's id (rule 4).
     used: BTreeMap<&'g str, &'g str>,
+    /// Where holes by kind take their numbers from.
+    fits: &'g Fits,
+    /// The holes that took numbers from the fit table, in order.
+    fit_uses: Vec<FitUse>,
 }
 
 impl<'g> Resolver<'g> {
-    fn new(graph: &'g PartGraph, values: &'g Evaluation) -> Result<Self, Error> {
+    fn new(graph: &'g PartGraph, values: &'g Evaluation, fits: &'g Fits) -> Result<Self, Error> {
         if graph.schema_version != SCHEMA_VERSION {
             return Err(Error::BadPart {
                 id: graph.part.clone(),
@@ -315,6 +390,8 @@ impl<'g> Resolver<'g> {
             made: BTreeSet::new(),
             faces_on: BTreeMap::new(),
             used: BTreeMap::new(),
+            fits,
+            fit_uses: Vec::new(),
         };
         // Rule 1: ids are identifiers and unique.
         let mut bodies = BTreeSet::new();
@@ -698,7 +775,7 @@ impl<'g> Resolver<'g> {
     /// B, 4.3).
     fn hole_faces(&self, f: &Hole, name: &FaceName) -> Result<(), String> {
         let roles = "a hole makes [<point id>].wall, .floor when it is blind, .nut for a \
-                     captive nut and .seat for a bearing seat";
+                     captive nut, and .seat and .opening for a bearing seat";
         let (Some(Key::Id(point)), Tail::Role(role)) = (&name.key, &name.tail) else {
             return Err(roles.into());
         };
@@ -710,9 +787,12 @@ impl<'g> Resolver<'g> {
         match role {
             Role::Wall => Ok(()),
             Role::Floor if through(f) => Err("a through hole has no floor".into()),
+            Role::Floor if f.kind == HoleKind::BearingSeat => {
+                Err("a bearing seat has no floor: its bearing sits on .seat".into())
+            }
             Role::Floor => Ok(()),
             Role::Nut if f.kind == HoleKind::CaptiveNut => Ok(()),
-            Role::Seat if f.kind == HoleKind::BearingSeat => Ok(()),
+            Role::Seat | Role::Opening if f.kind == HoleKind::BearingSeat => Ok(()),
             _ => Err(roles.into()),
         }
     }
@@ -1149,34 +1229,33 @@ impl<'g> Resolver<'g> {
 
     fn hole(&mut self, f: &'g Hole) -> Result<Value, Error> {
         let id = f.id.as_str();
-        if f.kind != HoleKind::Plain {
-            return Err(self.error(
-                id,
-                "kind",
-                format!(
-                    "{} holes take their numbers from the fit table, which comes with F-503 \
-                     (ACW-56); this build drills plain holes",
-                    hole_kind(f.kind)
-                ),
-            ));
-        }
         // The face first: it says more when its feature is gone.
         let on = self.face(id, "on.face", &f.on)?;
         let body = self.worked_on(id, f.body.as_deref())?;
         self.lies_on(id, "on.face", &on["face"], body)?;
-        let diameter = match (&f.diameter, &f.size) {
-            (_, Some(_)) => {
-                return Err(self.error(id, "size", "a plain hole takes a diameter, not a size"));
-            }
-            (None, None) => {
-                return Err(self.error(id, "diameter", "a plain hole needs a diameter"));
-            }
-            (Some(source), None) => self.positive(id, "diameter", source)?,
-        };
         let mut out = json!({
             "id": id, "type": "hole", "body": body, "on": on, "kind": hole_kind(f.kind),
-            "diameter_mm": diameter, "through": through(f),
+            "through": through(f),
         });
+        match rules_kind(f.kind) {
+            None => {
+                let diameter = match (&f.diameter, &f.size) {
+                    (_, Some(_)) => {
+                        return Err(self.error(
+                            id,
+                            "size",
+                            "a plain hole takes a diameter, not a size",
+                        ));
+                    }
+                    (None, None) => {
+                        return Err(self.error(id, "diameter", "a plain hole needs a diameter"));
+                    }
+                    (Some(source), None) => self.positive(id, "diameter", source)?,
+                };
+                out["diameter_mm"] = json!(diameter);
+            }
+            Some(kind) => self.sized_hole(f, kind, &mut out)?,
+        }
         match &f.at {
             HoleAt::Points(points) => {
                 if points.is_empty() {
@@ -1229,6 +1308,74 @@ impl<'g> Resolver<'g> {
         }
         self.faces_on.insert(id, body);
         Ok(out)
+    }
+
+    /// A hole by kind (F-503): the rules engine turns its kind and size
+    /// into numbers, from the standard part's nominal size and the part's
+    /// fit table (AD-04, AD-13). The graph gives no diameter, and for the
+    /// kinds whose depth the rules engine decides, no depth.
+    fn sized_hole(&mut self, f: &Hole, kind: hole::HoleKind, out: &mut Value) -> Result<(), Error> {
+        let id = f.id.as_str();
+        let name = kind.name();
+        if f.diameter.is_some() {
+            return Err(self.error(
+                id,
+                "diameter",
+                format!(
+                    "only a plain hole takes a diameter; a {name} hole takes its diameter from \
+                     the fit table, so give its size"
+                ),
+            ));
+        }
+        let Some(size) = f.size.as_deref() else {
+            return Err(self.error(
+                id,
+                "size",
+                format!("a {name} hole needs a size, such as M3"),
+            ));
+        };
+        if depth_from_rules(f.kind) && f.depth.is_some() {
+            return Err(self.error(
+                id,
+                "depth",
+                format!("a {name} hole takes its depth from the rules engine; leave depth out"),
+            ));
+        }
+        let (target, table) = match self.fits {
+            Fits::Table { target, table } => (target, table),
+            Fits::Missing(reason) => {
+                return Err(self.error(
+                    id,
+                    "kind",
+                    format!(
+                        "a {name} hole takes its numbers from the part's fit table, and {reason}"
+                    ),
+                ));
+            }
+        };
+        let parts =
+            acw_rules::standard::builtin().map_err(|e| self.error(id, "size", e.to_string()))?;
+        let sized = hole::hole(parts, kind, size, table)
+            .map_err(|e| self.error(id, "size", e.to_string()))?;
+        out["diameter_mm"] = json!(sized.diameter_mm);
+        if let Some(depth) = sized.depth_mm {
+            out["depth_mm"] = json!(depth);
+        }
+        if let Some(nut) = sized.nut {
+            out["nut_flats_mm"] = json!(nut.flats_mm);
+            out["nut_depth_mm"] = json!(nut.depth_mm);
+        }
+        if let Some(opening) = sized.opening_d_mm {
+            out["opening_d_mm"] = json!(opening);
+        }
+        self.fit_uses.push(FitUse {
+            feature: id.to_string(),
+            target: target.clone(),
+            fit_source: table.fit_source(),
+            calibrated: table.is_calibrated(),
+            size: sized,
+        });
+        Ok(())
     }
 
     /// The features a pattern or a mirror copies: earlier, listed once,
@@ -2384,7 +2531,8 @@ mod tests {
             (
                 json!({ "kind": "heat_insert", "size": "M3", "diameter": null }),
                 "kind",
-                "heat_insert holes take their numbers from the fit table",
+                "a heat_insert hole takes its numbers from the part's fit table, and the \
+                 request is made outside a project",
             ),
             (
                 json!({ "size": "M3" }),

@@ -914,29 +914,13 @@ fn the_menu_gets_the_propose_and_read_tools_a_model_may_call() {
 
 /// The mocked core of the UI's tests offers the menu the core's own list
 /// (F-120), so the forms the browser tests fill in come from the real
-/// schemas. `add_hole@1` is on it from the start: the click path of AC-23
-/// makes a hole, also before a build has the tool's executor.
+/// schemas. The click path of AC-23 makes a hole, so `add_hole@1` must be
+/// on it.
 #[test]
 fn the_ui_mock_offers_the_core_s_menu_tools() {
     let registry = Registry::new();
-    let mut tools = catalogue::menu_tools(&registry);
-    if !tools.iter().any(|t| t["id"] == "add_hole@1") {
-        let generated = catalogue::generate(&registry);
-        let mut hole = generated["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|t| t["id"] == "add_hole@1")
-            .unwrap()
-            .clone();
-        let fields: Vec<String> = tools[0].as_object().unwrap().keys().cloned().collect();
-        hole.as_object_mut()
-            .unwrap()
-            .retain(|field, _| fields.contains(field));
-        hole["input"] = inlined_input(&generated, "add_hole@1").unwrap();
-        tools.push(hole);
-        tools.sort_by_key(|t| t["id"].as_str().unwrap().to_string());
-    }
+    let tools = catalogue::menu_tools(&registry);
+    assert!(tools.iter().any(|t| t["id"] == "add_hole@1"));
     // One tool a line: short enough to read, and a diff names the tool.
     let lines: Vec<String> = tools
         .iter()

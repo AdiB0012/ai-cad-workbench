@@ -1,10 +1,10 @@
 # Appendix B – Feature-graph schema
 
-Dec 18, 2026
+Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.5, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.6, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,14 @@ Dec 18, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.6
+
+| Area | Change |
+| --- | --- |
+| 4.3 | The faces each hole kind makes (ACW-56, F-503). A captive nut's hole goes through, and its pocket's faces are `.nut`. A bearing seat's floor is `.seat`, the shoulder its bearing sits on, and the hole through the shoulder is the new role `.opening`. Which kinds take a depth, and what decides it for the others. |
+| 5.1 | The grammar takes the role `opening`. |
+| 8 | Point 3: pins, snap fits, dovetails and alignment pins are defined now, from published design rules (agent decision, not the owner's). |
 
 ### Changes in version 0.5
 
@@ -140,7 +148,7 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | `boolean` | `operation` (`add`, `cut`, `intersect`), `tool` (a body id). The tool body is used up | none; the feature's body takes the names of both bodies |
 | `pattern` | `features` (earlier feature ids), and either `linear` (`direction`, `count`, `spacing`) or `polar` (`axis`, `count`, `angle`, default 360 deg). `count` includes the original | `f[i]/<name>` for copy `i` (1 to count − 1) of every name of the patterned features; the originals keep their names |
 | `mirror` | `features`, `plane` | `f[1]/<name>` for every name of the mirrored features |
-| `hole` | `on` (a face); `at`: a list of points, each with an `id`, or a sketch whose point entities give the points and their ids and lie on the face's plane, or an interface's hole points; `kind`; `size`, or `diameter` (only for `plain`); optional `depth` | `f[<id>].wall`, `f[<id>].floor` (blind holes), `f[<id>].nut` (captive nut pocket), `f[<id>].seat` (bearing shoulder) |
+| `hole` | `on` (a face); `at`: a list of points, each with an `id`, or a sketch whose point entities give the points and their ids and lie on the face's plane, or an interface's hole points; `kind`; `size`, or `diameter` (only for `plain`); optional `depth` | `f[<id>].wall`, `f[<id>].floor` (blind holes but a bearing seat), `f[<id>].nut` (a captive nut's pocket: its sides and its floor), `f[<id>].seat` (a bearing seat's floor, the shoulder its bearing sits on), `f[<id>].opening` (the hole through a bearing seat's shoulder) |
 
 `operation` on a profile feature is `new`, `add`, `cut` or `intersect`:
 
@@ -163,7 +171,7 @@ A hole is a cylinder drilled from its face into the part, against the face's out
 
 List entries that make faces carry ids: a hole's points, and a fillet's or chamfer's edge references. Names use these ids, never positions in a list. Deleting an entry therefore leaves the other names alone, and a reference to the deleted entry is `REF_NOT_FOUND`.
 
-Hole kinds follow F-503: `plain`, `clearance`, `heat_insert`, `tapped`, `captive_nut`, `bearing_seat`. A missing `depth` means through for `plain` and `clearance`, and the depth from `targets.lock` for the other kinds.
+Hole kinds follow F-503: `plain`, `clearance`, `heat_insert`, `tapped`, `captive_nut`, `bearing_seat`. Only `plain` and `clearance` take a `depth`; a missing one means through. The core takes the other kinds' depths from the standard part and the fit table of `targets.lock`, and refuses a `depth` on them. A heat insert's hole is as deep as its maker's hole, a tapped hole goes twice its thread's diameter deep, and a bearing seat is as deep as its bearing is wide. A captive nut's hole goes through, with a hexagonal pocket at its start as deep as the nut. A bearing seat leaves a shoulder under its bearing, with a smaller hole through it.
 
 Section 8 lists the feature types that are not defined yet.
 
@@ -190,7 +198,7 @@ Grammar of a face name:
 ```
 name     = feature, [ "[", key, "]" ], ( ".", role | "/", name )
 role     = "start" | "end" | "side[" identifier "]" | "face" | "face[" identifier "]"
-         | "inner[" name "]" | "wall" | "floor" | "nut" | "seat"
+         | "inner[" name "]" | "wall" | "floor" | "nut" | "seat" | "opening"
 key      = index | identifier      (an index for a pattern copy, an id for a hole)
 feature  = identifier              index = digit, { digit }
 ```
@@ -277,7 +285,7 @@ A failed check is `INVALID_INPUT` and names the feature and the field.
 
 1. **AD-06.** The naming rules in section 5.1 follow the R0 results. Confirming them would move AD-06 from "Confirm in R0" to Accepted. That would include rule 6: the signature only proposes a fix in recovery, and never resolves a reference during a rebuild.
 2. **Split entities.** When a sketch entity is split in two, which piece keeps the id? The draft proposes the piece that holds the entity's start point.
-3. **Pins, snap fits, dovetails and alignment pins** (F-503) are missing from section 4.3. Their inputs depend on their tools, so they come with Appendix A (ACW-20).
+3. **Pins, snap fits, dovetails and alignment pins** (F-503) are missing from section 4.3. They come with their tools in Appendix A, defined now from published design rules (ACW-56). This was an agent decision, not the owner's: the ACW-15 prints can still change them, and the owner can reverse it.
 4. **Script features** (F-116, F-210, R3) get a type `script` with declared output names. They are left out of version 1.
 5. **Body patterns.** `pattern` and `mirror` copy features, not whole bodies. Copying a body would need its own form.
 6. **When the one-body rule holds.** Section 6, rule 4 says an R1 part ends with exactly one body. Checked before every rebuild, it would refuse a part right after `add_sketch@1` (no body yet) and right after a helper body is made (its `boolean` comes in a later call). The core checks the rest of rule 4 before each rebuild, and leaves this sentence out until it is decided. The draft proposes to check it when a turn's transaction commits, as a failed rebuild, so it blocks that commit (AD-17).
