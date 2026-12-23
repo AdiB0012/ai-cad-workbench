@@ -7,6 +7,7 @@ const MOST = 12;
 
 export class MockRecent {
   private items: RecentItem[] = [];
+  private most = MOST;
   /** The pictures, in base64, by folder. */
   private readonly pictures = new Map<string, string>();
   /** Folders that are gone, or on a drive that is not there. */
@@ -21,7 +22,17 @@ export class MockRecent {
   opened(folder: string, name: string, at: string): void {
     const picture = this.find(folder)?.picture ?? null;
     this.gone.delete(folder);
-    this.items = [{ folder, name, opened_at: at, picture, missing: false }, ...this.items.filter((i) => i.folder !== folder)].slice(0, MOST);
+    this.items = [{ folder, name, opened_at: at, picture, missing: false }, ...this.items.filter((i) => i.folder !== folder)].slice(0, this.most);
+  }
+
+  /** A full list has room for one more until `letGo`, while the user shows where a project is now. */
+  hold(): void {
+    this.most = MOST + 1;
+  }
+
+  letGo(): void {
+    this.most = MOST;
+    this.items = this.items.slice(0, MOST);
   }
 
   find(folder: string): RecentItem | undefined {

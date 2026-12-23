@@ -83,6 +83,8 @@ test('an entry goes from the list, and the last one takes the start page along',
   await cards(page).first().getByRole('button', { name: 'Remove gearbox from the list' }).click();
   await expect(cards(page)).toHaveCount(1);
   await expect(cards(page)).toContainText('car');
+  // The card in its place takes the keyboard focus.
+  await expect(cards(page).getByRole('button', { name: 'Open car' })).toBeFocused();
   expect(await argsOf(page, 'recent_remove')).toEqual([{ folder: '/projects/gearbox' }]);
   await cards(page).getByRole('button', { name: 'Remove car from the list' }).click();
   await expect(start(page)).toHaveCount(0);
@@ -100,6 +102,8 @@ test('a project whose folder is gone is marked, and the user can look for it', a
   // A click tries again, and says why it does not open.
   await lost.getByRole('button', { name: 'gearbox: folder not found. Try again' }).click();
   await expect(start(page).getByRole('alert')).toContainText("The project's folder was not found.");
+  // The keyboard focus stays on the card, to try again.
+  await expect(lost.getByRole('button', { name: 'gearbox: folder not found. Try again' })).toBeFocused();
   await start(page).getByRole('alert').getByRole('button', { name: 'Dismiss' }).click();
   await expect(start(page).getByRole('alert')).toHaveCount(0);
 
@@ -128,6 +132,16 @@ test('a drive that wakes up brings its project back', async ({ page }) => {
   await page.evaluate(() => window.__acwMockCore?.folderGone('/projects/gearbox', false));
   await cards(page).getByRole('button', { name: 'gearbox: folder not found. Try again' }).click();
   await expect(banner(page)).toContainText('gearbox');
+});
+
+test('two projects of one name are told apart, also by a screen reader', async ({ page }) => {
+  await open(page);
+  await recent(page, [WING, item('/projects/wing', 'wing')], [WING.folder]);
+  const [stick, disk] = [cards(page).first(), cards(page).nth(1)];
+  await expect(disk.getByRole('button', { name: 'Open wing (projects)' })).toHaveAccessibleDescription(/^\/projects\/wing Opened Dec 22$/);
+  await expect(stick.getByRole('button', { name: 'wing (stick): folder not found. Try again' })).toHaveAccessibleDescription(
+    /^\/media\/stick\/wing Folder not found$/,
+  );
 });
 
 test('while one opens, the card says so and no other one opens', async ({ page }) => {

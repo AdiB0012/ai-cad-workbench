@@ -3,12 +3,13 @@
   // each with a picture of its model, its folder and when it was opened. One
   // click goes on with it. A project whose folder is gone stays, is marked,
   // and can be looked for or taken off the list.
-  import { getContext } from 'svelte';
+  import { getContext, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { usedAt } from '../lib/chats';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { writtenAt } from '../lib/intent';
+  import { recentNames } from '../lib/recent';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
@@ -23,6 +24,24 @@
 
   // What changed while another project was open, such as a stick pulled out.
   $effect(() => core.lookForRecent());
+
+  const names = $derived(recentNames(core.recent.items));
+
+  // A card that leaves the list takes the keyboard focus with it. The card in
+  // its place gets it, so the user goes on from there.
+  let list = $state<HTMLElement>();
+  let focused = -1;
+  $effect.pre(() => {
+    void core.recent.items;
+    const rows = untrack(() => [...(list?.children ?? [])]);
+    focused = rows.findIndex((row) => row.contains(document.activeElement));
+  });
+  $effect(() => {
+    void core.recent.items;
+    if (focused === -1 || !list || list.contains(document.activeElement)) return;
+    const row = list.children[Math.min(focused, list.children.length - 1)];
+    row?.querySelector<HTMLElement>('.open')?.focus();
+  });
 
   // A picture is asked for once, and again when the core names another.
   const asked = new Map<string, string>();
@@ -50,8 +69,8 @@
       </div>
     </div>
     {#if core.failure && view.dialog === null}<div class="failure"><Notice failure={core.failure} /></div>{/if}
-    <ul class="projects" aria-label={t('recent.title')}>
-      {#each core.recent.items as item (item.folder)}
+    <ul bind:this={list} class="projects" aria-label={t('recent.title')}>
+      {#each core.recent.items as item, i (item.folder)}
         {@const { folder, name, missing } = item}
         {@const opening = core.openingRecent === folder}
         {@const picture = pictures[folder]}
@@ -61,10 +80,11 @@
             type="button"
             class="open"
             data-action={`recent.open.${folder}`}
-            aria-label={t(missing ? 'recent.openMissing' : 'recent.open', { name })}
+            aria-label={t(missing ? 'recent.openMissing' : 'recent.open', { name: names.get(folder) ?? name })}
+            aria-describedby={`recent-folder-${i} recent-when-${i}`}
             aria-busy={opening}
+            aria-disabled={core.openingRecent !== null}
             title={folder}
-            disabled={core.openingRecent !== null}
             onclick={() => actions.run(`recent.open.${folder}`)}
           >
             <span class="picture">
@@ -75,8 +95,8 @@
               {/if}
             </span>
             <span class="name">{name}</span>
-            <span class="folder">{folder}</span>
-            <span class="when" title={writtenAt(item.opened_at)}>
+            <span id={`recent-folder-${i}`} class="folder">{folder}</span>
+            <span id={`recent-when-${i}`} class="when" title={writtenAt(item.opened_at)}>
               {#if opening}{t('recent.opening')}{:else if missing}<span class="gone">{t('recent.missing')}</span>{:else}{t('recent.openedAt', { when: usedAt(item.opened_at) })}{/if}
             </span>
           </button>
@@ -167,7 +187,7 @@
     text-align: left;
     cursor: pointer;
   }
-  .card:has(.open:hover:not(:disabled)) {
+  .card:has(.open:hover:not([aria-disabled='true'])) {
     border-color: var(--input-border);
     box-shadow: var(--elev-2);
   }
@@ -175,7 +195,7 @@
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
-  .open:disabled {
+  .open[aria-disabled='true'] {
     cursor: default;
   }
   .picture {

@@ -57,24 +57,28 @@ fn start(data: &Path, has_project: Option<HasProject>) -> Run {
     run
 }
 
+fn invoke(window: &WebviewWindow<MockRuntime>, cmd: &str, args: Value) -> Result<Value, Value> {
+    let request = InvokeRequest {
+        cmd: cmd.into(),
+        callback: CallbackFn(0),
+        error: CallbackFn(1),
+        url: if cfg!(windows) {
+            "http://tauri.localhost"
+        } else {
+            "tauri://localhost"
+        }
+        .parse()
+        .unwrap(),
+        body: InvokeBody::Json(args),
+        headers: Default::default(),
+        invoke_key: INVOKE_KEY.to_string(),
+    };
+    get_ipc_response(window, request).map(|body| body.deserialize().unwrap())
+}
+
 impl Run {
     fn invoke(&self, cmd: &str, args: Value) -> Result<Value, Value> {
-        let request = InvokeRequest {
-            cmd: cmd.into(),
-            callback: CallbackFn(0),
-            error: CallbackFn(1),
-            url: if cfg!(windows) {
-                "http://tauri.localhost"
-            } else {
-                "tauri://localhost"
-            }
-            .parse()
-            .unwrap(),
-            body: InvokeBody::Json(args),
-            headers: Default::default(),
-            invoke_key: INVOKE_KEY.to_string(),
-        };
-        get_ipc_response(&self.window, request).map(|body| body.deserialize().unwrap())
+        invoke(&self.window, cmd, args)
     }
 
     fn slices(&self) -> Value {
@@ -305,4 +309,57 @@ fn a_drive_that_does_not_answer_holds_up_nothing() {
         .unwrap();
     assert_eq!(run.slices()["project"]["folder"], text(&away));
     run.end();
+}
+
+/// A click on a project whose drive takes its time does not take the window
+/// from the one the user opened, or closed, meanwhile.
+#[test]
+fn a_late_drive_does_not_replace_what_the_user_opened_meanwhile() {
+    let dir = TempDir::new().unwrap();
+    let data = dir.path().join("data");
+    let [away, wing] = projects(&dir, ["away", "wing"]);
+    let run = start(&data, None);
+    run.invoke("project_open", json!({ "folder": away }))
+        .unwrap();
+    run.end();
+
+    // The drive of `away` says when it is asked, and answers what the test
+    // tells it to.
+    let (answer, answers) = mpsc::channel::<bool>();
+    let (ask, asked) = mpsc::channel::<()>();
+    let (drive, answers) = (away.clone(), Mutex::new(answers));
+    let run = start(
+        &data,
+        Some(Arc::new(move |folder: &Path| {
+            if folder != drive {
+                return Project::is_in(folder);
+            }
+            ask.send(()).unwrap();
+            answers.lock().unwrap().recv().unwrap_or(false)
+        })),
+    );
+    // The look at the start.
+    asked.recv_timeout(SOON).unwrap();
+    answer.send(true).unwrap();
+
+    for (there, close) in [(true, false), (false, false), (true, true)] {
+        let (window, args) = (run.window.clone(), json!({ "folder": away }));
+        let click = std::thread::spawn(move || invoke(&window, "recent_open", args));
+        asked.recv_timeout(SOON).unwrap();
+        run.invoke("project_open", json!({ "folder": wing }))
+            .unwrap();
+        if close {
+            run.invoke("project_close", json!({})).unwrap();
+        }
+        answer.send(there).unwrap();
+        let late = click.join().unwrap();
+        assert!(late.is_ok(), "{late:?}");
+        let project = run.slices()["project"].take();
+        if close {
+            assert_eq!(project, Value::Null);
+        } else {
+            assert_eq!(project["folder"], text(&wing));
+            run.invoke("project_close", json!({})).unwrap();
+        }
+    }
 }

@@ -22,6 +22,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use crate::Shell;
 use crate::chat::{AGENT_STREAM, Piece};
 use crate::clock;
+use crate::recent::Look;
 use crate::selection::Target;
 use crate::settings::{LimitSettings, PriceSettings};
 use crate::startup::SmokeReport;
@@ -275,22 +276,21 @@ impl Bench {
     /// folder has a thread of its own, since a drive that is not there can
     /// take long to say so (NF-05, NF-06).
     pub fn look_for_recent<R: Runtime>(&self, app: &AppHandle<R>) {
-        let (folders, has_project) = self.read(Workbench::recent_folders);
-        for folder in folders {
+        for look in self.read(Workbench::recent_looks) {
+            let name = look.folder.clone();
             let new = self
                 .looking
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .insert(folder.clone());
+                .insert(name.clone());
             if !new {
                 continue;
             }
-            let (bench, app, name) = (self.clone(), app.clone(), folder.clone());
-            let has_project = Arc::clone(&has_project);
+            let (bench, app) = (self.clone(), app.clone());
             let look = move || {
-                let there = has_project(Path::new(&folder));
-                bench.looked(&folder);
-                bench.recent_found(&app, &folder, there);
+                let there = look.there();
+                bench.looked(&look.folder);
+                bench.recent_found(&app, &look, there);
             };
             if let Err(err) = std::thread::Builder::new()
                 .name("recent project".into())
@@ -309,12 +309,12 @@ impl Bench {
             .remove(folder);
     }
 
-    /// Takes in whether `folder` holds its project. What the window shows
+    /// Takes in whether `look` found the project. What the window shows
     /// already sends it nothing.
-    fn recent_found<R: Runtime>(&self, app: &AppHandle<R>, folder: &str, there: bool) {
-        if self.read(|wb| wb.recent_differs(folder, there)) {
+    fn recent_found<R: Runtime>(&self, app: &AppHandle<R>, look: &Look, there: bool) {
+        if self.read(|wb| wb.recent_differs(look, there)) {
             let _ = self.change(app, |wb, _| {
-                wb.recent_found(folder, there);
+                wb.recent_found(look, there);
                 Ok(())
             });
         }
@@ -322,29 +322,40 @@ impl Bench {
 
     /// Opens a project of the list. Whether it is there is asked off the
     /// command queue and for [`FOLDER_WAIT`] at most, so a drive that does
-    /// not answer holds up nothing else (NF-05).
+    /// not answer holds up nothing else (NF-05). If the user opened or
+    /// closed a project meanwhile, that is what counts, and nothing opens.
     async fn open_recent<R: Runtime>(
         &self,
         app: &AppHandle<R>,
         folder: String,
     ) -> Result<Applied, Failure> {
-        let (bench, name) = (self.clone(), folder.clone());
-        let has_project = blocking(move || bench.read(|wb| wb.recent_ready(&name))).await??;
+        let bench = self.clone();
+        let (look, switches) = blocking(move || {
+            bench.read(|wb| Ok::<_, Failure>((Arc::new(wb.recent_ready(&folder)?), wb.switches())))
+        })
+        .await??;
         let (answer, answered) = tokio::sync::oneshot::channel();
-        let name = folder.clone();
+        let looking = Arc::clone(&look);
         std::thread::Builder::new()
             .name("recent project".into())
-            .spawn(move || answer.send(has_project(Path::new(&name))))
+            .spawn(move || answer.send(looking.there()))
             .map_err(|err| Failure::new("io", err.to_string()))?;
         let there = tokio::time::timeout(FOLDER_WAIT, answered).await;
         let there = matches!(there, Ok(Ok(true)));
         let (bench, app) = (self.clone(), app.clone());
         blocking(move || {
-            if there {
-                return bench.change(&app, |wb, at| wb.recent_open(&folder, at));
+            if !there {
+                bench.recent_found(&app, &look, false);
             }
-            bench.recent_found(&app, &folder, false);
-            Err(crate::recent::missing(&folder))
+            bench.change(&app, |wb, at| {
+                if wb.switches() != switches {
+                    Ok(())
+                } else if there {
+                    wb.recent_open(&look.folder, at)
+                } else {
+                    Err(crate::recent::missing(&look.folder))
+                }
+            })
         })
         .await?
     }

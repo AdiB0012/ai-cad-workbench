@@ -34,7 +34,7 @@ use crate::preview::{Measured, PreviewView, Side};
 use crate::printers::{DEFAULT_PRINTER, Printers, PrintersView};
 use crate::prints::PrintView;
 use crate::privacy::PrivacyView;
-use crate::recent::{HasProject, Recent, RecentView};
+use crate::recent::{HasProject, Look, Recent, RecentView};
 use crate::selection::{Selected, Target};
 use crate::settings::{AppSettings, LimitSettings, ProviderKind};
 use crate::target::{MadeFor, TargetChoices};
@@ -791,6 +791,7 @@ pub struct Workbench {
     programs: Programs,
     /// The projects opened last; the materials' library keeps them.
     recent: Recent,
+    switches: u64,
 }
 
 /// How many servers' answers the models slice keeps.
@@ -893,6 +894,7 @@ impl Workbench {
             catalog: SharedCatalog::default(),
             programs: Programs::default(),
             recent: Recent::default(),
+            switches: 0,
         };
         bench.restock();
         bench
@@ -1832,6 +1834,7 @@ impl Workbench {
     }
 
     fn set_opening(&mut self, opening: Opening, at: &str) {
+        self.switches += 1;
         self.save_error = None;
         // A new session's parts start from nothing, even when they match
         // what the last one showed.
@@ -1842,6 +1845,9 @@ impl Workbench {
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
+        // The images attached to the next message stay, as its text does.
+        let mut next = Conversation::starting_at(self.chat.next_id());
+        next.take_draft(&mut self.chat);
         self.leave_conversations();
         let project = match &opening {
             Opening::Ready(opened) => opened.session.project(),
@@ -1861,21 +1867,22 @@ impl Workbench {
             Opening::Recover(recovery) => Phase::Recovering(recovery),
         };
         self.show_last_conversation();
+        self.chat.take_draft(&mut next);
         // F-305: what this project has cost so far.
         self.refresh_costs(at);
     }
 
-    /// Whether the project `folder` of the list can be opened now, and how
-    /// to find out whether it is there. One click in a list must not throw
-    /// away what the assistant does or what waits for the user, so it is
-    /// refused meanwhile.
-    pub fn recent_ready(&self, folder: &str) -> Result<HasProject, Failure> {
-        self.recent.listed(folder)?;
+    /// Whether the project `folder` of the list can be opened now, and the
+    /// look that finds out whether it is there. One click in a list must not
+    /// throw away what the assistant does or what waits for the user, so it
+    /// is refused meanwhile.
+    pub fn recent_ready(&self, folder: &str) -> Result<Look, Failure> {
+        let look = self.recent.look(folder)?;
         if !self.is_shown(folder) {
             self.no_recovery_waiting()?;
             self.nothing_waits()?;
         }
-        Ok(self.recent.has_project())
+        Ok(look)
     }
 
     /// Opens the project `folder` of the list. Look first whether it is
@@ -1886,13 +1893,25 @@ impl Workbench {
         self.open(Path::new(folder), at)
     }
 
+    /// How often another project came into the window, or none. A click on a
+    /// recent project counts only while this stays: after it, the user went
+    /// somewhere else.
+    pub fn switches(&self) -> u64 {
+        self.switches
+    }
+
     /// Opens the project in `to`, where the user found the one the list has
     /// in `folder`. The list then holds it once, in its new place.
     pub fn recent_moved(&mut self, folder: &str, to: &Path, at: &str) -> Result<(), Failure> {
         self.recent_ready(folder)?;
-        self.open(to, at)?;
-        self.recent
-            .moved(self.materials.shared_library(), folder, to)
+        self.recent.hold();
+        let opened = self.open(to, at);
+        if opened.is_ok() {
+            self.recent
+                .moved(self.materials.shared_library(), folder, to);
+        }
+        self.recent.let_go();
+        opened
     }
 
     /// Takes a project off the list of the projects opened last. Its folder
@@ -1901,22 +1920,21 @@ impl Workbench {
         self.recent.remove(self.materials.shared_library(), folder)
     }
 
-    /// The folders of the projects opened last, and how to find out whether
-    /// each still holds its project.
-    pub fn recent_folders(&self) -> (Vec<String>, HasProject) {
-        (self.recent.folders(), self.recent.has_project())
+    /// A look at the folder of each project opened last.
+    pub fn recent_looks(&self) -> Vec<Look> {
+        self.recent.looks()
     }
 
     /// Whether [`Workbench::recent_found`] would change anything. The open
-    /// project is there: a look that began before it opened says nothing.
-    pub fn recent_differs(&self, folder: &str, there: bool) -> bool {
-        !self.recent.knows(folder, !there) && (there || !self.is_shown(folder))
+    /// project is never missing.
+    pub fn recent_differs(&self, look: &Look, there: bool) -> bool {
+        self.recent.differs(look, there) && (there || !self.is_shown(&look.folder))
     }
 
-    /// Takes in whether `folder` still holds its project.
-    pub fn recent_found(&mut self, folder: &str, there: bool) {
-        if self.recent_differs(folder, there) {
-            self.recent.set_missing(folder, !there);
+    /// Takes in whether `look` found the project.
+    pub fn recent_found(&mut self, look: &Look, there: bool) {
+        if self.recent_differs(look, there) {
+            self.recent.set_missing(&look.folder, !there);
         }
     }
 
@@ -2025,6 +2043,7 @@ impl Workbench {
     /// the next open: its edits stay in the journal.
     pub fn close(&mut self) -> Result<(), Failure> {
         self.save_open()?;
+        self.switches += 1;
         self.phase = Phase::Closed;
         self.save_error = None;
         self.view.clear();
@@ -8890,21 +8909,49 @@ mod tests {
     }
 
     /// A look that began before the project opened, on a drive that woke up
-    /// since, does not call the open project missing.
+    /// since, says nothing about it: not while it is open, nor after.
     #[test]
-    fn the_open_project_is_never_missing() {
+    fn an_old_look_does_not_call_a_project_missing() {
         let dir = TempDir::new().unwrap();
         let (mut wb, gearbox) = edited(&dir);
         let folder = gearbox.to_str().unwrap();
-        wb.recent_found(folder, false);
-        assert!(!wb.recent_differs(folder, false));
+        let old = wb.recent_ready(folder).unwrap();
+        wb.recent_found(&old, false);
+        assert!(!wb.recent_differs(&old, false));
         assert_eq!(recent(&mut wb), [("gearbox".to_string(), false)]);
         wb.close().unwrap();
-        assert!(wb.recent_differs(folder, false));
-        wb.recent_found(folder, false);
+        assert!(wb.recent_differs(&old, false));
+        wb.recent_found(&old, false);
         assert_eq!(recent(&mut wb), [("gearbox".to_string(), true)]);
+
         wb.recent_open(folder, AT).unwrap();
+        wb.close().unwrap();
+        wb.recent_found(&old, false);
         assert_eq!(recent(&mut wb), [("gearbox".to_string(), false)]);
+        let [new] = &wb.recent_looks()[..] else {
+            panic!("one project is on the list");
+        };
+        wb.recent_found(new, false);
+        assert_eq!(recent(&mut wb), [("gearbox".to_string(), true)]);
+        wb.recent_remove(folder).unwrap();
+        assert!(!wb.recent_differs(new, true));
+    }
+
+    /// The message box keeps its text when another project opens, so the
+    /// images that go with it stay too.
+    #[test]
+    fn another_project_keeps_the_images_of_the_next_message() {
+        let dir = TempDir::new().unwrap();
+        let (mut wb, gearbox) = edited(&dir);
+        let wing = dir.path().join("wing");
+        wb.create(&wing, LATER).unwrap();
+        wb.chat_attach("sketch.png", b"\x89PNG\r\n\x1a\n-sketch".to_vec())
+            .unwrap();
+        wb.recent_open(gearbox.to_str().unwrap(), LATER).unwrap();
+        wb.publish();
+        let draft = wb.snapshot().slices.chat.draft;
+        assert_eq!(draft.len(), 1);
+        assert_eq!(draft[0].name, "sketch.png");
     }
 
     #[test]

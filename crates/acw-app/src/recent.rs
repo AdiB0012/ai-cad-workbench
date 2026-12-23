@@ -60,6 +60,9 @@ pub struct RecentItem {
 struct Entry {
     row: RecentRow,
     missing: bool,
+    /// Which opening since the app started put it here, or 0: a look at
+    /// the folder from before it says nothing any more.
+    opening: u64,
     /// The library does not hold it as it is here, such as while the
     /// library still opens.
     unwritten: bool,
@@ -70,8 +73,23 @@ impl Entry {
         Self {
             row,
             missing: false,
+            opening: 0,
             unwritten: false,
         }
+    }
+}
+
+/// A look at a folder of the list, which may take long to answer.
+pub struct Look {
+    pub folder: String,
+    opening: u64,
+    has_project: HasProject,
+}
+
+impl Look {
+    /// Whether the folder holds its project now.
+    pub fn there(&self) -> bool {
+        (self.has_project)(Path::new(&self.folder))
     }
 }
 
@@ -79,6 +97,10 @@ impl Entry {
 pub struct Recent {
     /// The last opened first.
     entries: Vec<Entry>,
+    /// How many entries stay: [`MOST`], and one more while the user shows
+    /// where one of them is now.
+    most: usize,
+    openings: u64,
     error: Option<String>,
     has_project: HasProject,
 }
@@ -87,6 +109,8 @@ impl Default for Recent {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
+            most: MOST,
+            openings: 0,
             error: None,
             has_project: Arc::new(Project::is_in),
         }
@@ -121,7 +145,7 @@ impl Recent {
         });
         match read {
             Ok(rows) => {
-                self.entries = rows.into_iter().map(Entry::written).collect();
+                self.entries = rows.into_iter().map(Entry::written).take(MOST).collect();
                 self.error = None;
             }
             Err(why) => self.error = Some(why),
@@ -146,12 +170,14 @@ impl Recent {
             opened_at: at.to_string(),
             picture,
         };
+        self.openings += 1;
         let unwritten = Entry {
+            opening: self.openings,
             unwritten: true,
             ..Entry::written(row)
         };
         self.entries.insert(0, unwritten);
-        self.entries.truncate(MOST);
+        self.entries.truncate(self.most);
         // While the library still opens, `load` writes it.
         if let Ok(library) = library {
             self.error = self.write(library).err().map(|err| err.to_string());
@@ -161,8 +187,9 @@ impl Recent {
     /// Writes the entries the library lacks, the first opened first, so the
     /// last opened ends up on top there too.
     fn write(&mut self, library: &Library) -> Result<(), acw_store::Error> {
+        let most = self.most;
         for entry in self.entries.iter_mut().rev().filter(|e| e.unwritten) {
-            library.save_recent_project(&entry.row, MOST)?;
+            library.save_recent_project(&entry.row, most)?;
             entry.unwritten = false;
         }
         Ok(())
@@ -179,32 +206,44 @@ impl Recent {
         Ok(())
     }
 
+    /// The user shows where a project of the list is now, and it opens next.
+    /// Until [`Recent::let_go`] a full list has room for one more, so it
+    /// drops neither the old entry nor another one.
+    pub fn hold(&mut self) {
+        self.most = MOST + 1;
+    }
+
+    pub fn let_go(&mut self) {
+        self.most = MOST;
+        self.entries.truncate(MOST);
+    }
+
     /// The user looked for the project of `from` and opened the one in
     /// `root`. If it has the same name it is the same project: the entry of
     /// `from` goes, and its picture stays with the project. Another one
-    /// leaves `from` on the list, still missing.
-    pub fn moved(
-        &mut self,
-        library: Result<&Library, &str>,
-        from: &str,
-        root: &Path,
-    ) -> Result<(), Failure> {
-        let old = self.find(from)?;
+    /// leaves `from` on the list, still missing. The project is open, so a
+    /// list that cannot be written is no failure: the slice says why.
+    pub fn moved(&mut self, library: Result<&Library, &str>, from: &str, root: &Path) {
         let key = key_of(root);
-        let Some(new) = self.entries.iter().position(|e| e.row.key == key) else {
-            return Ok(());
+        let (Ok(old), Some(new)) = (
+            self.find(from),
+            self.entries.iter().position(|e| e.row.key == key),
+        ) else {
+            return;
         };
         if new == old || self.entries[new].row.name != self.entries[old].row.name {
-            return Ok(());
+            return;
+        }
+        if let Ok(library) = library
+            && let Err(err) = library.move_recent_project(&self.entries[old].row.key, &key)
+        {
+            self.error = Some(err.to_string());
+            return;
         }
         let picture = self.entries[old].row.picture.clone();
-        if let Ok(library) = library {
-            library.move_recent_project(&self.entries[old].row.key, &key)?;
-        }
         let row = &mut self.entries[new].row;
         row.picture = row.picture.take().or(picture);
         self.entries.remove(old);
-        Ok(())
     }
 
     /// Keeps `png` as the picture of the project in `folder`. A project
@@ -236,17 +275,30 @@ impl Recent {
         }
     }
 
-    /// The folders on the list, to look whether each still holds its
-    /// project.
-    pub fn folders(&self) -> Vec<String> {
-        self.entries.iter().map(|e| e.row.folder.clone()).collect()
+    /// A look at the folder of each project, to find out which are gone.
+    pub fn looks(&self) -> Vec<Look> {
+        self.entries.iter().map(|e| self.look_at(e)).collect()
     }
 
-    /// Whether the list already says `missing` of `folder`, or does not
-    /// hold it.
-    pub fn knows(&self, folder: &str, missing: bool) -> bool {
-        self.find(folder)
-            .map_or(true, |at| self.entries[at].missing == missing)
+    /// A look at `folder`, or the failure that says it is not on the list.
+    pub fn look(&self, folder: &str) -> Result<Look, Failure> {
+        self.find(folder).map(|at| self.look_at(&self.entries[at]))
+    }
+
+    fn look_at(&self, entry: &Entry) -> Look {
+        Look {
+            folder: entry.row.folder.clone(),
+            opening: entry.opening,
+            has_project: Arc::clone(&self.has_project),
+        }
+    }
+
+    /// Whether what `look` found is news. It is not for a project that was
+    /// opened since the look began, or that left the list.
+    pub fn differs(&self, look: &Look, there: bool) -> bool {
+        self.find(&look.folder).is_ok_and(|at| {
+            self.entries[at].opening == look.opening && self.entries[at].missing == there
+        })
     }
 
     pub fn set_missing(&mut self, folder: &str, missing: bool) {
@@ -255,16 +307,7 @@ impl Recent {
         }
     }
 
-    /// Whether `folder` is on the list, or the failure that says no.
-    pub fn listed(&self, folder: &str) -> Result<(), Failure> {
-        self.find(folder).map(|_| ())
-    }
-
     /// How the app finds out whether a folder holds a project.
-    pub fn has_project(&self) -> HasProject {
-        Arc::clone(&self.has_project)
-    }
-
     pub fn set_has_project(&mut self, has_project: HasProject) {
         self.has_project = has_project;
     }
@@ -396,13 +439,13 @@ mod tests {
         // The user picked a project of another name: the wing is still gone.
         let other = project(&dir, "nose", "nose");
         recent.opened(Ok(&library), &other, AT);
-        recent.moved(Ok(&library), &from, other.root()).unwrap();
+        recent.moved(Ok(&library), &from, other.root());
         assert_eq!(names(&recent), ["nose", "wing"]);
         assert!(recent.view().items[1].missing);
 
         let new = project(&dir, "new", "wing");
         recent.opened(Ok(&library), &new, AT);
-        recent.moved(Ok(&library), &from, new.root()).unwrap();
+        recent.moved(Ok(&library), &from, new.root());
         assert_eq!(names(&recent), ["wing", "nose"]);
         let item = recent.view().items.remove(0);
         assert_eq!((item.folder.as_str(), item.missing), (folder(&new), false));
@@ -414,6 +457,53 @@ mod tests {
         let mut again = Recent::default();
         again.load(Ok(&library));
         assert_eq!(again.view(), recent.view());
+    }
+
+    /// The one that is gone is often the oldest, and a full list drops the
+    /// oldest when another project opens.
+    #[test]
+    fn a_full_list_loses_nothing_while_a_project_is_looked_for() {
+        for found in [0, 5] {
+            let dir = TempDir::new().unwrap();
+            let library = Library::in_memory().unwrap();
+            let mut recent = Recent::default();
+            for n in 0..MOST {
+                let name = format!("p{n}");
+                recent.opened(Ok(&library), &project(&dir, &name, &name), AT);
+            }
+            let name = format!("p{found}");
+            let from = dir.path().join(&name).to_str().unwrap().to_string();
+            recent.set_picture(Ok(&library), &from, b"png").unwrap();
+
+            recent.hold();
+            let new = project(&dir, "new", &name);
+            recent.opened(Ok(&library), &new, AT);
+            recent.moved(Ok(&library), &from, new.root());
+            recent.let_go();
+            let listed = names(&recent);
+            assert_eq!(listed.len(), MOST);
+            assert_eq!(listed[0], name);
+            assert_eq!(listed.last().unwrap(), if found == 0 { "p1" } else { "p0" });
+            assert_eq!(
+                recent.picture(Ok(&library), folder(&new)).unwrap().unwrap(),
+                b"png"
+            );
+            let mut again = Recent::default();
+            again.load(Ok(&library));
+            assert_eq!(again.view(), recent.view());
+
+            // The user picked another project: the list is as long as ever.
+            let from = dir.path().join("p1").to_str().unwrap().to_string();
+            recent.hold();
+            let other = project(&dir, "other", "other");
+            recent.opened(Ok(&library), &other, AT);
+            recent.moved(Ok(&library), &from, other.root());
+            recent.let_go();
+            assert_eq!(names(&recent).len(), MOST);
+            let mut again = Recent::default();
+            again.load(Ok(&library));
+            assert_eq!(again.view(), recent.view());
+        }
     }
 
     #[test]

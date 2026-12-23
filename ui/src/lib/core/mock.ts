@@ -2454,7 +2454,7 @@ export function createMockCore(
       recovery: null,
       meshes: [],
       selection: [],
-      chat: emptyChat(model, abilitiesNow()),
+      chat: { ...emptyChat(model, abilitiesNow()), draft: state.chat.draft },
       chats: chats.view(),
       privacy: structuredClone(privacy),
       keys: structuredClone(keys),
@@ -2627,8 +2627,13 @@ export function createMockCore(
     },
     recent_moved: async ({ folder: at, to }) => {
       await (notListed(at) ?? heldBack());
-      await openFolder(to);
-      recent.moved(at, to);
+      recent.hold();
+      try {
+        await openFolder(to);
+        recent.moved(at, to);
+      } finally {
+        recent.letGo();
+      }
       return applied();
     },
     recent_remove: ({ folder: at }) => {
