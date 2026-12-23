@@ -23,6 +23,7 @@ pub mod materials;
 pub mod mesh;
 pub mod models;
 pub mod navigation;
+pub mod orientation;
 pub mod preview;
 pub mod printers;
 pub mod prints;

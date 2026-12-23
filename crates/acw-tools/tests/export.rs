@@ -184,17 +184,15 @@ fn a_turn_exports_what_it_built_and_the_window_what_is_saved() {
 fn inputs_the_app_cannot_export_are_refused_before_the_worker() {
     let files = Files::default();
     let mut path = project(&files);
-    for (input, field) in [
-        (json!({ "part": "wing", "format": "stl" }), "part"),
-        // No orientation is scored yet (F-506), so none is called best.
-        (
-            json!({ "part": "plate", "format": "3mf", "orientation": "best" }),
-            "orientation",
-        ),
+    for input in [
+        json!({ "part": "wing", "format": "stl" }),
+        // The best way to print a part is the one for its target (F-506),
+        // and the plate has none.
+        json!({ "part": "plate", "format": "3mf", "orientation": "best" }),
     ] {
         let err = hand(&mut path, "export", &input).error.unwrap();
         assert_eq!(err.code, ErrorCode::InvalidInput);
-        assert_eq!(err.field.as_deref(), Some(field));
+        assert_eq!(err.field.as_deref(), Some("part"));
     }
     assert!(files.asked.lock().unwrap().is_empty());
     let modeled = json!({ "part": "plate", "format": "3mf", "orientation": "as_modeled" });

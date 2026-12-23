@@ -227,6 +227,9 @@ the diameters of such holes and a snap hook's thickness, from the printer and th
 part is made for. So never ask the user for one of these numbers, and never give one of your \
 own in a plan or a call.
 
+How a part lies on the printer's plate is no part of its shape: score_orientations says \
+which way it prints best, and set_orientation lays it down that way.
+
 The message that starts each of your turns begins with that summary, as the model stood \
 then: its parts, their feature trees, the parameters and the open warnings, among them the \
 print checks' findings. Read more with the tools where you need it, such as what the parts \

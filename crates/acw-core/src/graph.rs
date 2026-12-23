@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 pub use acw_rules::fit::FitClass;
 pub use acw_rules::hole::FitValue;
 pub use acw_rules::joint::{DovetailEnd, PinEnd};
+pub use acw_rules::orientation::{Axis, Up};
 pub use acw_rules::snap::{SnapEnd, SnapUse};
 
 /// The schema version this module reads and writes.
@@ -36,11 +37,34 @@ pub struct PartGraph {
     /// A manufacturing target that overrides the project default (F-800).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// How the part lies on the plate when it prints (F-506). Absent: as
+    /// modeled, its +Z up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<Orientation>,
     pub bodies: Vec<String>,
     /// Short names that point at a face name, such as `top`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub aliases: BTreeMap<String, String>,
     pub features: Vec<Feature>,
+}
+
+/// How a part lies on the plate when it prints (Appendix B, section 2;
+/// F-506). It turns nothing in the model: the checks and the exports turn
+/// the finished part.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Orientation {
+    /// The flat face that lies on the plate, by its name, not by an alias.
+    /// At most one of `face` and `up`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<String>,
+    /// The direction of the model that points up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up: Option<Up>,
+    /// The axis of the model the part is mainly loaded along, for the
+    /// score. Absent: its shape suggests one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub load: Option<Axis>,
 }
 
 /// The fields every feature has (Appendix B, 4.1).

@@ -16,14 +16,17 @@
 //!   method measures them, and [`read_answer`] turns its answer into
 //!   results.
 //!
-//! A part is checked as modeled: it prints along its +Z and stands on the
-//! plate at its lowest point, until orientations are scored (F-506).
+//! A part is checked the way it lies on the plate: as modeled, its +Z up,
+//! or as the user laid it (F-506). [`orientation`] scores the ways to lay
+//! it down and says which box the part has as it prints.
 //!
 //! A check whose limit the target does not give, such as the minimum wall
 //! of a printer whose line width is not known, does not run: the part's
 //! checks name it with the reason, and it never passes on a guess.
 //!
 //! A finding never blocks a commit; only a failed rebuild does (AD-17).
+
+pub mod orientation;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -104,9 +107,9 @@ pub const WORKER: &[Check] = &[Check::Overhang, Check::MinWall, Check::SmallestF
 #[schemars(inline)]
 pub enum Status {
     Pass,
-    /// It prints, but not as modeled: it needs support, or comes out weak.
+    /// It prints, but not as it lies: it needs support, or comes out weak.
     Warn,
-    /// It does not print as modeled.
+    /// It does not print as it lies.
     Fail,
 }
 
@@ -131,11 +134,12 @@ pub struct CheckResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub faces: Option<Vec<String>>,
     /// build_volume, on a fail: how far the part's box reaches past the
-    /// usable volume along X, Y and Z, as modeled; 0 along an axis that
+    /// usable volume along X, Y and Z, as it lies; 0 along an axis that
     /// fits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub excess_mm: Option<Vec<f64>>,
-    /// build_volume: the part's bounding box as modeled, along X, Y and Z.
+    /// build_volume: the box of the part as it lies, along X, Y and Z: X
+    /// and Y on the plate, Z up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_mm: Option<Vec<f64>>,
     /// build_volume: the usable volume of the target's printer along X, Y
@@ -213,6 +217,9 @@ pub enum Error {
     /// The part has no body to check, such as a part of standard parts
     /// only (F-401). A tool refuses it as `INVALID_INPUT`.
     NoBody,
+    /// The part cannot lie on the face it was laid on, such as one an edit
+    /// took away. Nothing else is tried in its place (F-106, F-506).
+    Lost(orientation::Lost),
     /// The kept rebuild result lacks what a core check reads.
     Rebuilt(String),
 }
@@ -223,6 +230,7 @@ impl fmt::Display for Error {
             Self::Rules(err) => write!(f, "the printability rules do not read: {err}"),
             Self::Answer(why) => write!(f, "the geometry worker's answer {why}"),
             Self::NoBody => f.write_str("the part has no body to check"),
+            Self::Lost(lost) => lost.fmt(f),
             Self::Rebuilt(why) => write!(f, "the rebuild result {why}"),
         }
     }
@@ -358,7 +366,7 @@ pub fn read_answer(
 }
 
 /// An overhang past the limit needs support: the part prints, but not as
-/// modeled, so it warns. Nothing about an overhang fails.
+/// it lies, so it warns. Nothing about an overhang fails.
 fn overhang(limits: &Limits, measured: &Value) -> Result<CheckResult, Error> {
     let angle = measured
         .get("angle_deg")
@@ -450,7 +458,7 @@ pub fn core_results(
 /// finds no place clear of the exclusion zones warns with their names: the
 /// box cannot say whether the part's outline clears them.
 fn build_volume(target: &Target, rebuilt: &Value) -> Result<CheckResult, Error> {
-    let size = part_box(rebuilt)?.ok_or(Error::NoBody)?;
+    let size = orientation::print_size(rebuilt)?;
     let fit = target.printer.usable.fit(size);
     let status = match fit.verdict {
         VolumeVerdict::Fits => Status::Pass,
@@ -470,7 +478,7 @@ fn build_volume(target: &Target, rebuilt: &Value) -> Result<CheckResult, Error> 
 /// The size of the box around the bodies of a rebuild result along X, Y
 /// and Z, or `None` for a rebuild with no body. Standard parts are no
 /// bodies of the part (F-401): the rebuild lists them apart.
-fn part_box(rebuilt: &Value) -> Result<Option<[f64; 3]>, Error> {
+pub(crate) fn part_box(rebuilt: &Value) -> Result<Option<[f64; 3]>, Error> {
     let bodies = rebuilt
         .get("bodies")
         .and_then(Value::as_object)
@@ -505,7 +513,7 @@ fn part_box(rebuilt: &Value) -> Result<Option<[f64; 3]>, Error> {
 }
 
 /// A point `[x, y, z]` of finite numbers.
-fn point(value: &Value) -> Option<[f64; 3]> {
+pub(crate) fn point(value: &Value) -> Option<[f64; 3]> {
     match value.as_array()?.as_slice() {
         [x, y, z] => {
             let p = [x.as_f64()?, y.as_f64()?, z.as_f64()?];
@@ -524,17 +532,18 @@ pub const KEPT: usize = 256;
 /// limits change.
 pub type Outcome<E = String> = Result<CheckResult, E>;
 
-/// The worker results kept, by the part's version, the check and the
-/// limits it ran with, the one used longest ago going first. A check is
-/// deterministic (NF-09), so the same part checked against the same limits
-/// is never checked twice (architecture, "Checks and targets").
+/// The worker results kept, by the part's version, how it lies on the
+/// plate, the check and the limits it ran with, the one used longest ago
+/// going first. A check is deterministic (NF-09), so the same part checked
+/// against the same limits is never checked twice (architecture, "Checks
+/// and targets").
 #[derive(Debug, Clone)]
-pub struct Kept<E = String> {
-    kept: BTreeMap<String, Outcome<E>>,
+pub struct Kept<E = String, T = CheckResult> {
+    kept: BTreeMap<String, Result<T, E>>,
     order: VecDeque<String>,
 }
 
-impl<E> Default for Kept<E> {
+impl<E, T> Default for Kept<E, T> {
     fn default() -> Self {
         Self {
             kept: BTreeMap::new(),
@@ -544,24 +553,25 @@ impl<E> Default for Kept<E> {
 }
 
 impl Kept {
-    /// The key of `check` on the part `version` against `limits`. The
-    /// limits are the finished numbers the worker gets, so a target whose
-    /// values change under the same name checks again.
-    pub fn key(version: &str, check: Check, limits: &Limits) -> String {
+    /// The key of `check` on the part `version` against `limits`, for a
+    /// part that lies as `lies` says: empty as modeled. The limits are the
+    /// finished numbers the worker gets, so a target whose values change
+    /// under the same name checks again.
+    pub fn key(version: &str, lies: &str, check: Check, limits: &Limits) -> String {
         let numbers = limits.for_worker(check).unwrap_or(Value::Null);
-        format!("{version} {check} {numbers}")
+        format!("{version} {lies} {check} {numbers}")
     }
 }
 
-impl<E: Clone> Kept<E> {
-    pub fn get(&mut self, key: &str) -> Option<Outcome<E>> {
+impl<E: Clone, T: Clone> Kept<E, T> {
+    pub fn get(&mut self, key: &str) -> Option<Result<T, E>> {
         let found = self.kept.get(key).cloned()?;
         self.touch(key);
         Some(found)
     }
 
     /// Keep `outcome` under `key`; at least `room` outcomes stay.
-    pub fn put(&mut self, key: String, outcome: Outcome<E>, room: usize) {
+    pub fn put(&mut self, key: String, outcome: Result<T, E>, room: usize) {
         self.kept.insert(key.clone(), outcome);
         self.touch(&key);
         while self.order.len() > room.max(KEPT) {

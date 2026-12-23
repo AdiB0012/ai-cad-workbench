@@ -1914,7 +1914,11 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
 
     Standard parts are no bodies of the part: `standard_parts` describes
     them the same way, under the feature that placed them, when there are
-    any (F-401)."""
+    any (F-401).
+
+    With an `orientation`, the result says beside the bodies as modeled how
+    the part prints: which way is up and the box of the turned part, or why
+    it cannot lie that way, which stops no rebuild (F-506)."""
     folder = mesh_folder(params["mesh_dir"]) if params.get("mesh_dir") is not None else None
     state, features = replay(params)
 
@@ -1930,4 +1934,9 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
               "references": list(state.references.values())}
     if state.standard:
         result["standard_parts"] = described(state.standard)
+    if params.get("orientation") is not None:
+        # orient.py builds on this module.
+        from acw_geometry import orient  # noqa: PLC0415
+
+        result["orientation"] = orient.described(state, params["orientation"])
     return result

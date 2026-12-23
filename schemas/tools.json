@@ -35,7 +35,7 @@
           ]
         },
         "excess_mm": {
-          "description": "build_volume, on a fail: how far the part's box reaches past the\nusable volume along X, Y and Z, as modeled; 0 along an axis that\nfits.",
+          "description": "build_volume, on a fail: how far the part's box reaches past the\nusable volume along X, Y and Z, as it lies; 0 along an axis that\nfits.",
           "items": {
             "format": "double",
             "type": "number"
@@ -59,7 +59,7 @@
           "type": "number"
         },
         "size_mm": {
-          "description": "build_volume: the part's bounding box as modeled, along X, Y and Z.",
+          "description": "build_volume: the box of the part as it lies, along X, Y and Z: X\nand Y on the plate, Z up.",
           "items": {
             "format": "double",
             "type": "number"
@@ -77,12 +77,12 @@
             },
             {
               "const": "warn",
-              "description": "It prints, but not as modeled: it needs support, or comes out weak.",
+              "description": "It prints, but not as it lies: it needs support, or comes out weak.",
               "type": "string"
             },
             {
               "const": "fail",
-              "description": "It does not print as modeled.",
+              "description": "It does not print as it lies.",
               "type": "string"
             }
           ]
@@ -509,6 +509,91 @@
         "value",
         "was_mm",
         "now_mm"
+      ],
+      "type": "object"
+    },
+    "Way": {
+      "additionalProperties": false,
+      "description": "One way to lay a part on the plate, with how it scores.",
+      "properties": {
+        "bed_score": {
+          "description": "0 to 100: how well it holds on to the plate.",
+          "format": "double",
+          "type": "number"
+        },
+        "chosen": {
+          "description": "Whether the part lies this way now.",
+          "type": "boolean"
+        },
+        "contact_mm2": {
+          "description": "What lies flat on the plate.",
+          "format": "double",
+          "type": "number"
+        },
+        "face": {
+          "description": "The flat face that lies on the plate. Lay the part down this way\nwith it; without it, with `up`.",
+          "type": "string"
+        },
+        "fits": {
+          "description": "Whether it fits the target's usable volume.",
+          "type": "boolean"
+        },
+        "overhang_deg": {
+          "description": "The steepest overhang, in degrees from the vertical.",
+          "format": "double",
+          "type": "number"
+        },
+        "score": {
+          "description": "0 to 100, the weighted sum of the four points below.",
+          "format": "double",
+          "type": "number"
+        },
+        "size_mm": {
+          "description": "The part's box as it prints: X and Y on the plate, Z up.",
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "strength_score": {
+          "description": "0 to 100: how well the layers run along the main load.",
+          "format": "double",
+          "type": "number"
+        },
+        "support_mm3": {
+          "format": "double",
+          "type": "number"
+        },
+        "support_score": {
+          "description": "0 to 100: how little support it needs.",
+          "format": "double",
+          "type": "number"
+        },
+        "surface_score": {
+          "description": "0 to 100: how much of the surface comes out smooth.",
+          "format": "double",
+          "type": "number"
+        },
+        "up": {
+          "description": "The direction of the model that points up, when it is along an\naxis: +X, -X, +Y, -Y, +Z or -Z. +Z is the part as modeled.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "score",
+        "support_score",
+        "strength_score",
+        "surface_score",
+        "bed_score",
+        "overhang_deg",
+        "support_mm3",
+        "contact_mm2",
+        "size_mm",
+        "fits",
+        "chosen"
       ],
       "type": "object"
     },
@@ -4595,7 +4680,7 @@
             "type": "array"
           },
           "orientation": {
-            "description": "best: the orientation the check scores best",
+            "description": "Left out, the part is checked as it lies on the plate: as\nset_orientation laid it down, or as modeled. best: as laid down, or\nwhile it is not, the way score_orientations puts first (F-506).",
             "oneOf": [
               {
                 "enum": [
@@ -4605,7 +4690,7 @@
               },
               {
                 "const": "best",
-                "description": "The orientation the check scores best.",
+                "description": "The way the part was laid down with set_orientation; while it was\nnot, the way score_orientations puts first.",
                 "type": "string"
               }
             ]
@@ -4656,10 +4741,11 @@
       "requirements": [
         "F-504",
         "F-802",
-        "F-801"
+        "F-801",
+        "F-506"
       ],
       "risk": "safe",
-      "summary": "R1 print checks against the part's target: overhangs, minimum wall and smallest feature against the nozzle (F-504), and the fit in the usable build volume (F-802).",
+      "summary": "R1 print checks against the part's target, as the part lies on the plate: overhangs, minimum wall and smallest feature against the nozzle (F-504), and the fit in the usable build volume (F-802).",
       "version": 1
     },
     {
@@ -5075,7 +5161,7 @@
             "type": "string"
           },
           "orientation": {
-            "description": "Default: as_modeled. best is refused until orientations are scored (F-506).",
+            "description": "Default: as_modeled. best: as set_orientation laid the part down, or\nwhile it is not, the way score_orientations puts first (F-506).",
             "oneOf": [
               {
                 "enum": [
@@ -5085,7 +5171,7 @@
               },
               {
                 "const": "best",
-                "description": "The orientation the check scores best.",
+                "description": "The way the part was laid down with set_orientation; while it was\nnot, the way score_orientations puts first.",
                 "type": "string"
               }
             ]
@@ -5136,7 +5222,8 @@
       "name": "export",
       "requirements": [
         "F-702",
-        "F-509"
+        "F-509",
+        "F-506"
       ],
       "risk": "safe",
       "summary": "Write a part as STEP, STL or 3MF to exports/ (F-702). The file name carries the part's version hash, so an export never overwrites another version (AD-14, F-209).",
@@ -5183,7 +5270,7 @@
         "additionalProperties": false,
         "properties": {
           "orientation": {
-            "description": "Default: as_modeled. best is refused until orientations are scored (F-506).",
+            "description": "Left out, the part goes out as it lies on the plate: as\nset_orientation laid it down, or as modeled. best: as laid down, or\nwhile it is not, the way score_orientations puts first (F-506).",
             "oneOf": [
               {
                 "enum": [
@@ -5193,7 +5280,7 @@
               },
               {
                 "const": "best",
-                "description": "The orientation the check scores best.",
+                "description": "The way the part was laid down with set_orientation; while it was\nnot, the way score_orientations puts first.",
                 "type": "string"
               }
             ]
@@ -5257,10 +5344,11 @@
       "name": "export_slicer_3mf",
       "requirements": [
         "F-509",
-        "F-800"
+        "F-800",
+        "F-506"
       ],
       "risk": "safe",
-      "summary": "A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as modeled, on its target's plate clear of the no-go zones, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer.",
+      "summary": "A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as it lies on the plate (set_orientation), clear of the no-go zones of its target's plate, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer.",
       "version": 1
     },
     {
@@ -5470,7 +5558,7 @@
             "type": "object"
           },
           "parts": {
-            "description": "Each part. `made_for` is there for a part with a target of its own.",
+            "description": "Each part. `made_for` is there for a part with a target of its own,\n`orientation` for one that was laid on the plate (F-506).",
             "items": {
               "additionalProperties": true,
               "type": "object"
@@ -6149,6 +6237,123 @@
       "version": 1
     },
     {
+      "effect": "read",
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "CHECK_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "front_wing"
+        },
+        "measure": {
+          "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla",
+          "version": "3f9a1c2e7b4d8f6a0c5e9b1d3a7f2c8e4b6d0a9f1e3c5b7d9f2a4c6e8b0d1f3a",
+          "ways": [
+            {
+              "bed_score": 32.2,
+              "chosen": false,
+              "contact_mm2": 292.0,
+              "face": "wing.end",
+              "fits": true,
+              "overhang_deg": 0.0,
+              "score": 84.4,
+              "size_mm": [
+                60.0,
+                10.3,
+                180.0
+              ],
+              "strength_score": 89.8,
+              "support_mm3": 0.0,
+              "support_score": 100.0,
+              "surface_score": 100.0,
+              "up": "+Y"
+            },
+            {
+              "bed_score": 0.0,
+              "chosen": true,
+              "contact_mm2": 0.0,
+              "fits": true,
+              "overhang_deg": 88.2,
+              "score": 40.7,
+              "size_mm": [
+                60.0,
+                180.0,
+                10.3
+              ],
+              "strength_score": 99.9,
+              "support_mm3": 14210.0,
+              "support_score": 48.1,
+              "surface_score": 7.4,
+              "up": "+Z"
+            }
+          ]
+        }
+      },
+      "executor": [
+        "worker",
+        "rules"
+      ],
+      "fit_critical": false,
+      "group": "manufacturing",
+      "id": "score_orientations@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "required": [
+          "part"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "load": {
+            "description": "The axis named as the main load; none while the part's shape says it.",
+            "type": "string"
+          },
+          "lost": {
+            "description": "Why the part cannot lie on the face it was laid on.",
+            "type": "string"
+          },
+          "target": {
+            "description": "The target whose printer and material the scores hold for.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version of the part that was measured: its geometry hash (AD-14).",
+            "type": "string"
+          },
+          "ways": {
+            "description": "The best few ways, the part as modeled and the way it lies now, the\nbest first.",
+            "items": {
+              "$ref": "#/$defs/Way"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "target",
+          "version",
+          "ways"
+        ],
+        "type": "object"
+      },
+      "name": "score_orientations",
+      "requirements": [
+        "F-506"
+      ],
+      "risk": "safe",
+      "summary": "The best ways to lay a part on the plate, scored on support, strength along the layers, surface and hold on the plate (F-506). Lay it down with set_orientation: the way's face when it has one, else its up.",
+      "version": 1
+    },
+    {
       "effect": "propose",
       "errors": [
         "INVALID_INPUT",
@@ -6342,6 +6547,128 @@
       ],
       "risk": "safe",
       "summary": "Change inputs of an existing feature, suppress it or move it (F-107). Fields the call leaves out keep their value.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "face": "wing.end",
+          "part": "front_wing"
+        },
+        "measure": {
+          "lies": "wing.end",
+          "was": "+Z"
+        }
+      },
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "fit_critical": false,
+      "group": "manufacturing",
+      "id": "set_orientation@1",
+      "input": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "face"
+              ]
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "up"
+                ]
+              }
+            }
+          }
+        ],
+        "minProperties": 2,
+        "properties": {
+          "face": {
+            "$ref": "#/$defs/face_name",
+            "description": "The flat face to lay on the plate. Nothing of the part may reach\npast it."
+          },
+          "load": {
+            "description": "The axis of the model the part is mainly loaded along, for the\nscores of score_orientations. auto, as at the start: the longer a\nside of the part, the more load along it.",
+            "oneOf": [
+              {
+                "enum": [
+                  "X",
+                  "Y",
+                  "Z"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "auto",
+                "description": "The part's own shape says it: its long side.",
+                "type": "string"
+              }
+            ]
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "up": {
+            "description": "Instead of a face: the direction of the model to point up. +Z is\nthe part as modeled.",
+            "enum": [
+              "+X",
+              "-X",
+              "+Y",
+              "-Y",
+              "+Z",
+              "-Z",
+              null
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "part"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `set_orientation@1` reports.",
+        "properties": {
+          "lies": {
+            "description": "The face that lies on the plate, or the direction of the model that\npoints up: +Z is as modeled.",
+            "type": "string"
+          },
+          "load": {
+            "description": "The axis named as the main load; none while the part's shape says it.",
+            "type": "string"
+          },
+          "was": {
+            "description": "The same before the call.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lies",
+          "was"
+        ],
+        "type": "object"
+      },
+      "name": "set_orientation",
+      "requirements": [
+        "F-506"
+      ],
+      "risk": "safe",
+      "summary": "Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model: the print checks, the fit in the printer and export_slicer_3mf use it. score_orientations says which way is best.",
       "version": 1
     },
     {
@@ -6670,7 +6997,7 @@
                   "description": "A short id of its own, unique in the plan, such as `length`."
                 },
                 "kind": {
-                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, for its diameter: the app's rules size every\nother hole. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven. fits_target: the part's bounding box, as modeled or turned a\nquarter turn about Z, fits the usable volume of its target's\nprinter. checks_pass: every print check of the part passes against\nits target. A warning fails it, so leave it out for a part whose\noverhang is meant, such as the barb of a snap hook that stands on\nthe part.",
+                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, for its diameter: the app's rules size every\nother hole. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven. fits_target: the part's bounding box, as the part lies on the\nplate or turned a quarter turn there, fits the usable volume of its\ntarget's printer. checks_pass: every print check of the part passes against\nits target. A warning fails it, so leave it out for a part whose\noverhang is meant, such as the barb of a snap hook that stands on\nthe part.",
                   "enum": [
                     "size",
                     "hole",

@@ -18,14 +18,17 @@ use crate::types::*;
 
 /// What ends the file's name, after the part and its version:
 /// `<part>-<version>-print.3mf`. It keeps the file apart from the plain
-/// 3MF of the same version (`export@1`).
+/// 3MF of the same version (`export@1`). A part that was turned has
+/// [`super::export::laid_tag`] before it.
 pub const SUFFIX: &str = "print";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExportSlicer3mfInput {
     pub part: Id,
-    /// Default: as_modeled. best is refused until orientations are scored (F-506).
+    /// Left out, the part goes out as it lies on the plate: as
+    /// set_orientation laid it down, or as modeled. best: as laid down, or
+    /// while it is not, the way score_orientations puts first (F-506).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<Orientation>,
 }
@@ -89,7 +92,7 @@ pub struct Placement {
     /// The point of the plate the middle of the part's box sits over, in
     /// the plate coordinates its slicer uses.
     pub plate_center_mm: [f64; 2],
-    /// Why the part does not fit the plate as modeled, in English, for a
+    /// Why the part does not fit the plate as it lies, in English, for a
     /// `DOES_NOT_FIT` warning. The file is written all the same: the user
     /// may scale, turn or split the part in the slicer (AD-17).
     pub problem: Option<String>,
@@ -117,7 +120,7 @@ pub fn placement(target: &Target, size_mm: Option<[f64; 3]>) -> Placement {
         None
     } else {
         // A part that fits only turned a quarter turn about Z says so: the
-        // file keeps it as modeled, and the slicer turns it.
+        // file keeps it as it lies, and the slicer turns it.
         let why = fit
             .problem()
             .or_else(|| fit.note().map(|n| format!("{n}; turn it in the slicer")))
@@ -133,7 +136,9 @@ pub fn placement(target: &Target, size_mm: Option<[f64; 3]>) -> Placement {
 
 /// The worker's `print` field for `part` at `version`, its whole geometry
 /// hash, made for the target `name` (architecture, "Worker API"). The
-/// metadata records the target and the settings, each value as text.
+/// metadata records the target, the settings and how the part lies, each
+/// value as text: `as_modeled`, `face:` and the face on the plate, or `up:`
+/// and the direction that points up.
 pub fn layout(
     part: &str,
     version: &str,
@@ -141,6 +146,7 @@ pub fn layout(
     target: &Target,
     settings: Option<&SlicerSettings>,
     plate_center_mm: [f64; 2],
+    lies: &str,
 ) -> Value {
     let mut metadata = Map::new();
     let mut put = |key: &str, value: String| {
@@ -148,7 +154,10 @@ pub fn layout(
     };
     put("part", part.to_owned());
     put("version", version.to_owned());
-    put("orientation", "as_modeled".to_owned());
+    put(
+        "orientation",
+        if lies.is_empty() { "as_modeled" } else { lies }.to_owned(),
+    );
     put("target", name.to_owned());
     put("made_for", target.made_for());
     put("printer", target.printer.id.clone());
@@ -187,8 +196,8 @@ impl Tool for ExportSlicer3mf {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Core],
         fit_critical: false,
-        summary: "A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as modeled, on its target's plate clear of the no-go zones, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer.",
-        requirements: &["F-509", "F-800"],
+        summary: "A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as it lies on the plate (set_orientation), clear of the no-go zones of its target's plate, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer.",
+        requirements: &["F-509", "F-800", "F-506"],
         errors: &[
             ErrorCode::InvalidInput,
             ErrorCode::LimitExceeded,

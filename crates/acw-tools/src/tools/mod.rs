@@ -38,8 +38,10 @@ pub mod measure;
 pub mod propose_fit_correction;
 pub mod record_print;
 pub mod report_fit;
+pub mod score_orientations;
 pub mod set_alias;
 pub mod set_feature;
+pub mod set_orientation;
 mod set_parameter;
 pub mod set_target;
 pub mod submit_plan;
@@ -153,6 +155,8 @@ catalogue! {
     AddSnapFit => add_snap_fit::AddSnapFit,
     ProposeFitCorrection => propose_fit_correction::ProposeFitCorrection,
     CheckPrintability => check_printability::CheckPrintability,
+    ScoreOrientations => score_orientations::ScoreOrientations,
+    SetOrientation => set_orientation::SetOrientation,
     // Component
     AddStandardPart => add_standard_part::AddStandardPart,
     // Export

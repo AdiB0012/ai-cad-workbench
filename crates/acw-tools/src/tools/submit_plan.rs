@@ -50,9 +50,9 @@ pub struct Assertion {
     /// min_mm and max_mm, for its diameter: the app's rules size every
     /// other hole. clearance: the shortest distance from the face
     /// `ref` to the face `to` is at least min_mm, and at most max_mm where
-    /// given. fits_target: the part's bounding box, as modeled or turned a
-    /// quarter turn about Z, fits the usable volume of its target's
-    /// printer. checks_pass: every print check of the part passes against
+    /// given. fits_target: the part's bounding box, as the part lies on the
+    /// plate or turned a quarter turn there, fits the usable volume of its
+    /// target's printer. checks_pass: every print check of the part passes against
     /// its target. A warning fails it, so leave it out for a part whose
     /// overhang is meant, such as the barb of a snap hook that stands on
     /// the part.

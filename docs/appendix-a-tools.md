@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.25, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.26, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,17 @@ Dec 23, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.26
+
+Version 0.26 lays a part on the plate (ACW-88, F-506).
+
+| Area | Change |
+| --- | --- |
+| 2.2 Results | A name that ends in `score` runs from 0 to 100. |
+| 2.21 Laying a part on the plate | New: what a way to lie is and how it scores, how a part is laid down, what `best` means, and what happens when the face is gone. |
+| 2.10, 2.12, 2.14 | The checks and the file for the slicer take the part as it lies. `best` works, also for `export`. |
+| 3. Catalogue | `score_orientations` and `set_orientation` are new and full: 40 full definitions. |
 
 ### Changes in version 0.25
 
@@ -276,7 +287,7 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 ### 2.2 Results
 
 - **The envelope** is the architecture's: `ok`, `change`, `measure`, `warnings`, `affected`.
-- **Measurements.** Each definition fixes its `measure` fields, with their units in their names, so Verify can compare them with the plan's assertions (AD-18).
+- **Measurements.** Each definition fixes its `measure` fields, with their units in their names, so Verify can compare them with the plan's assertions (AD-18). A name that ends in `score` is a number from 0 to 100, 100 the best.
 - **Feature tools** report the part's volume and its change, the bounding box, and `faces_made`: the names the feature made. The agent refers to faces by those names in later calls.
 - **Edits** report the same fields, measured on the rebuild that checked the edit. The volume and box are the part's, over every body it holds after the edit: a helper body that a `boolean` used up counts in the body it went into. A part with no body left has no measurements, and the edit carries `MEASURE_MISSING`. A part of standard parts alone never had one, so the edit reports `faces_made` only (2.11). `faces_made` lists only the names the edit made: none when an edit keeps the feature's names, all of them when a suppressed feature comes back.
 - **Sketches** are measured by the core, from the sketch as the rebuild request resolves it: its closed loops, its open chains, and the area its closed loops bound. The core follows the rebuild's rules: two points closer than 1e-6 mm are one, a circle is a loop by itself, and a loop inside an odd number of loops is a hole. A sketch whose arc has its three points on one line gets no area; the rebuild refuses it.
@@ -346,7 +357,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `clearance` takes `ref`, `to` and `min_mm`, and may take `max_mm`. The shortest distance between the two faces lies within them. Faces are named as Appendix B, 5.1 names them, or by an alias.
   - `checks_pass` and `fits_target` take nothing more.
   - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
-  - `fits_target` holds when the part's bounding box, as modeled or turned a quarter turn about Z, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis as modeled. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
+  - `fits_target` holds when the part's bounding box, as the part lies on the plate (2.21) or turned a quarter turn there, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis as modeled. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
 - **After each step** of Act, the core checks the assertions about the parts the call changed, from the rebuild the gate kept, and adds the result to the call's result. Sizes, the fit in the target's usable volume, and whether a hole is built and of what kind and size, are checked then. Diameters and distances need the kernel, so they wait for Verify, and so does a hole feature that a later step makes. A failed check after a step may belong to a step still to come: Verify decides.
 - **Verify** runs when a reply of Act makes no call. It measures every assertion on the staged workspace, with the kernel. A bound holds within 1e-6 mm. The model gets the verdict and cannot overrule it. A failed check sends the model back to fix the build, up to 3 rounds in all. Then the change waits for the user's decision (F-205).
 - **Done** means every check passed. A check that could not be measured, or that this version does not check, keeps the work from counting as done.
@@ -374,7 +385,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Name.** The file is `<part>-<version>.<format>`. `<version>` is the first 8 digits of the part's version, its geometry hash (AD-14), in the name and in the answer.
 - **No overwriting** (F-209). An export never replaces a file that differs. If such a file has the name, the export takes the next free one, `<part>-<version>-2.<format>`, and `file` says so. Exporting the same version again gives the same bytes and the same file.
 - **What is exported.** A call by hand exports the committed model. A call inside a turn exports the turn's workspace, and its file stays when the user rejects the change.
-- **Orientation.** The part goes out as modeled. `best` is `INVALID_INPUT` until orientations are scored (F-506).
+- **Orientation.** The part goes out as modeled, also when it was laid on the plate: another CAD tool wants the model. `best` turns it as 2.21 says, and the file's name then says so: `<part>-<version>-laid<4 digits>.<format>`. The digits stand for the way the part lies.
 - **Measurements.** `volume_mm3` is the exact volume of the bodies. `triangles` is there for STL and 3MF only: a STEP file holds exact surfaces.
 - **Errors.** A part that does not rebuild is `INVALID_INPUT` and names the feature. A file that cannot be made or written is `CHECK_FAILED`. A failure of the worker itself is `WORKER_CRASHED`.
 
@@ -395,13 +406,13 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 - **Which checks.** Without `checks`, every check. This version runs all four that `checks` takes: `overhang`, `min_wall`, `smallest_feature` and `build_volume`.
 - **The answer.** `target` names the target, and `version` the version of the part that was checked, its geometry hash (AD-14). `results` holds one result for each check, in the order of the check list: `overhang`, `min_wall`, `smallest_feature`, `build_volume`. A result says `pass`, `warn` or `fail`, with what was measured and its limit.
-- **Overhang.** The part is checked as modeled, standing on the plate at its lowest point. `angle_deg` is its steepest overhang from the vertical, and `limit_deg` the steepest that prints without support. A face past the limit is a warning, and `faces` lists those faces by name, sorted; a face no feature named is not listed. A face exactly at the limit passes.
-- **Walls.** `min_wall` and `smallest_feature` measure how thick the part is across faces that stand within 45 degrees of the vertical, level, as a nozzle draws a layer. They measure at points at most 0.5 mm apart, along each face's edges too; a large part spreads its points to stay within 20,000. A corner blunter than 45 degrees is not a thin wall, since the part of it under a limit is shorter than the limit; a sharper corner or a gentle taper is. `value_mm` is the thinnest wall found, left out when nothing was measured, such as on a part with no wall, and `limit_mm` the limit. `faces` lists by name, sorted, the faces on both sides of a wall under the limit. A wall exactly at the limit passes.
+- **Overhang.** The part is checked as it lies on the plate, standing on it at its lowest point. `angle_deg` is its steepest overhang from the vertical, and `limit_deg` the steepest that prints without support. A face past the limit is a warning, and `faces` lists those faces by name, sorted; a face no feature named is not listed. A face exactly at the limit passes.
+- **Walls.** `min_wall` and `smallest_feature` measure how thick the part is across faces that stand within 45 degrees of the vertical as the part lies, level, as a nozzle draws a layer. They measure at points at most 0.5 mm apart, along each face's edges too; a large part spreads its points to stay within 20,000. A corner blunter than 45 degrees is not a thin wall, since the part of it under a limit is shorter than the limit; a sharper corner or a gentle taper is. `value_mm` is the thinnest wall found, left out when nothing was measured, such as on a part with no wall, and `limit_mm` the limit. `faces` lists by name, sorted, the faces on both sides of a wall under the limit. A wall exactly at the limit passes.
   - `min_wall` is the material's minimum wall in perimeters times the line width of the target's print settings, such as 2 × 0.42 = 0.84 mm for PLA on a P1S with a 0.4 mm nozzle. A thinner wall is a warning: it prints, but weak.
   - `smallest_feature` is one nozzle diameter. A thinner detail is a failure: the nozzle cannot draw it.
-- **Build volume.** The box around the part's bodies, as modeled or turned a quarter turn about Z, against the usable volume of the target's printer (architecture, "Checks and targets"). `size_mm` is the box and `usable_mm` the usable volume, along X, Y and Z. A box past a limit fails, and `excess_mm` gives the excess along each axis as modeled, 0 where it fits. A box that fits but finds no place on the plate clear of the exclusion zones warns, and `zones` names them: the part fits only if its outline clears them. `turned` is true when the box fits only turned. The check reads the kept rebuild, so it needs no worker.
+- **Build volume.** The box around the part's bodies, as the part lies or turned a quarter turn about the vertical, against the usable volume of the target's printer (architecture, "Checks and targets"). `size_mm` is the box and `usable_mm` the usable volume, along X and Y of the plate and Z up. A box past a limit fails, and `excess_mm` gives the excess along each axis as the part lies, 0 where it fits. A box that fits but finds no place on the plate clear of the exclusion zones warns, and `zones` names them: the part fits only if its outline clears them. `turned` is true when the box fits only turned. The check reads the kept rebuild, so it needs no worker.
 - **Not checked.** A check the target cannot measure gives no result. `not_checked` names it with the reason, such as a printer imported from a slicer, which holds no line width. It is left out when every check ran.
-- **Orientation.** `orientation` takes only `as_modeled` until orientations are scored (F-506). `best` is `INVALID_INPUT`.
+- **Orientation.** Without `orientation`, the part is checked as it lies: as `set_orientation` laid it down, or as modeled. `as_modeled` checks it as modeled whatever was chosen, and `best` as 2.21 says (F-506). A part that cannot lie on its face is `INVALID_INPUT` at `orientation`.
 - **Errors.** A part that does not exist, is made for no printer, has a target that cannot be read, has no body, or does not rebuild is `INVALID_INPUT`. A check that could not measure the part is `CHECK_FAILED`. A worker that crashed, whose kernel did not load or that ran out of time is `WORKER_CRASHED` or `LIMIT_EXCEEDED`, and the next call tries again.
 
 ### 2.13 Holes by kind
@@ -420,11 +431,11 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 `export_slicer_3mf` writes one part as a 3MF for the slicer, on its target's plate, in the project's `exports/` folder (F-509). It names and keeps files as `export` does (2.10), and fails with the same errors.
 
-- **Name.** The file is `<part>-<version>-print.3mf`, so it never takes the name of the plain 3MF of the same version.
+- **Name.** The file is `<part>-<version>-print.3mf`, so it never takes the name of the plain 3MF of the same version. A part that was turned has `-laid<4 digits>` before `-print`, as in 2.10: only a file of the part as it lies now makes it Print-ready (F-900).
 - **Target.** The file is made for the target the part is made for (F-800). A part made for no target is `INVALID_INPUT`: the file would have no plate to go on. So is a target that breaks a rule (2.9); setting it again mends it.
-- **Plate and orientation.** The part goes out as modeled: its +Z is the build direction, and its lowest point sits on the plate. Its bodies keep their places to each other. The middle of their box sits over the middle of the printer's printable area, if the box lies there inside the edge margin and clear of every exclusion zone (F-802). Otherwise it sits over the free place nearest the middle, so a part that `fits_target` passes goes where the printer can print it. The part is not turned. The file holds that one plate. `best` is `INVALID_INPUT` until orientations are scored (F-506).
+- **Plate and orientation.** The part goes out as it lies: as `set_orientation` laid it down, or as modeled with its +Z up (F-506). `orientation` asks for another way, as in 2.12. Its lowest point sits on the plate. Its bodies keep their places to each other. The middle of their box sits over the middle of the printer's printable area, if the box lies there inside the edge margin and clear of every exclusion zone (F-802). Otherwise it sits over the free place nearest the middle, so a part that `fits_target` passes goes where the printer can print it. The export does not turn the part about the vertical. The file holds that one plate.
 - **A part that does not fit** goes on the middle of the plate all the same, with the warning `DOES_NOT_FIT` and the reason, as the fit check words it: too big along an axis, no place clear of an exclusion zone, or a fit only once turned a quarter turn about Z. The user can turn, scale or split it in the slicer. A finding never stops the export (AD-17).
-- **What the file records.** The file names this app as its maker and the part as its title. It records the target's printer, nozzle, plate and material, the filament the material is based on, the part's whole version, and the suggested settings, each as metadata under the app's own namespace.
+- **What the file records.** The file names this app as its maker and the part as its title. It records the target's printer, nozzle, plate and material, the filament the material is based on, the part's whole version, how it lies (`as_modeled`, `face:` and the face on the plate, or `up:` and the direction that points up), and the suggested settings, each as metadata under the app's own namespace.
 - **What the user picks.** Bambu Studio, OrcaSlicer and PrusaSlicer apply a printer, a filament, a plate type and print settings only from project files they wrote themselves. So they open the part where the file puts it, and the user picks the rest in the slicer, if it is not set already. The answer lists it: `made_for` names the printer, nozzle, material and plate, and `settings` the layer height, line width, walls, solid layers and infill.
 - **Settings.** They are the slicer's defaults for the target's printer and nozzle, from the printer profile the target pins (AD-13): layer height, line width, wall loops, top and bottom shell layers and sparse infill. A printer without them, such as an imported one, or a target pinned before profiles carried them, gives none, so `settings` is left out; for the latter, `set_target` with `refresh` takes them from the library.
 
@@ -501,9 +512,22 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 - **Refused** with `INVALID_INPUT` at `part` when no print of the part on its printer and material was reported too tight or too loose at a feature as it is drawn now, when the part has no usable target, or when a value is at its limit already.
 - The answer quotes the printer's name, so a correction on an imported printer marks the turn as having read outside text (NF-12).
 
+### 2.21 Laying a part on the plate
+
+`score_orientations` finds the ways to lay a part on the plate and scores them. `set_orientation` keeps the one the user picks (F-506). The numbers come from the kernel, the part's target and the rules engine, never from the model (AD-04).
+
+- **The ways.** The part with each of its six axis directions up, and lying on each flat face that carries a name and that nothing of the part reaches past, the largest first, 24 of them at most. A way is told by its `face`, or by `up` when no named face lies on the plate. `up: "+Z"` is the part as modeled.
+- **The score** runs from 0 to 100, and so do its four points: `support_score`, `strength_score`, `surface_score` and `bed_score`. 100 is the best: a `support_score` of 100 needs no support. The architecture, "Rules engine", gives the rules and their sources. The strength follows the part's material and its main load: the axis `set_orientation` named as `load`, or the part's own shape, where the longer a side, the more load along it.
+- **The order.** First the ways that fit the printer and have something flat on the plate, then those with nothing flat on it, then those that do not fit. Within each, the higher score comes first; between equals the part as modeled, then the lower one, then the first by name. The same part gives the same scores in the same order (NF-09).
+- **The answer** holds the best four, the part as modeled and the way it lies now. `chosen` marks the last one.
+- **Laying it down.** `set_orientation` takes `face`, a name or an alias, or `up`, and the part's graph keeps it (Appendix B, section 2). It is one undo step like any edit. The model is not turned, and the part's version stays (AD-14): a print of it stays current. `load` alone names the main load and leaves the part as it lies.
+- **A face it cannot lie on** is refused at `face`: `REF_NOT_FOUND` when the part has no such face, `INVALID_INPUT` when the face is not flat or the part reaches past it.
+- **A face an edit takes away.** The choice is kept by the face's name, so an edit elsewhere leaves it. An edit that takes the face away, bends it or grows the part past it goes through with the warning `ORIENTATION_LOST` (AD-17). The part then has no check results and no file for the slicer until it is laid down again: no other way is taken in its place (F-106). `score_orientations` says so in `lost`.
+- **`best`** in `check_printability`, `export` and `export_slicer_3mf` is the way the part was laid down, since the user's pick is the best. While nobody has laid it down, it is the first way of `score_orientations`. It changes nothing in the project.
+
 ## 3. Catalogue
 
-"Full" marks the 36 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, pins, dovetails and snap fits, checks, standard parts, export and the file for the slicer. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 40 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, pins, dovetails and snap fits, checks, how a part lies on the plate, standard parts, export and the file for the slicer. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -545,7 +569,9 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `add_hole@1` | yes | propose | safe | Holes by kind (F-503). The AI names the kind and size; the rules engine takes the diameter from the part's fit table in targets.lock, and for inserts, tapped holes, captive nuts and bearing seats the depth too (AD-04, AD-13). Only a plain hole takes a diameter. | F-503, F-501, F-101 |
-| `check_printability@1` | yes | read | safe | R1 print checks against the part's target: overhangs, minimum wall and smallest feature against the nozzle (F-504), and the fit in the usable build volume (F-802). | F-504, F-802, F-801 |
+| `check_printability@1` | yes | read | safe | R1 print checks against the part's target, as the part lies on the plate: overhangs, minimum wall and smallest feature against the nozzle (F-504), and the fit in the usable build volume (F-802). | F-504, F-802, F-801, F-506 |
+| `score_orientations@1` | yes | read | safe | The best ways to lay a part on the plate, scored on support, strength along the layers, surface and hold on the plate (F-506). Lay it down with set_orientation: the way's face when it has one, else its up. | F-506 |
+| `set_orientation@1` | yes | propose | safe | Lay a part on the plate for printing: on a flat face, or with a direction of the model up (F-506). It turns the finished part, not the model: the print checks, the fit in the printer and export_slicer_3mf use it. score_orientations says which way is best. | F-506 |
 | `add_pin@1` | yes | propose | safe | Pin joints by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins as given; end hole cuts the holes they go into, which the rules engine makes wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `add_snap_fit@1` | yes | propose | safe | Cantilever snap fits by size, use and fit class (F-503). Each end is a call on its own part, with the same length, width, undercut and fit: end hook builds arms with a barb, whose thickness the rules engine sizes from the part's material so the arm bends within its strain limit; end catch cuts the pockets the barbs drop into, which the rules engine makes wider, longer and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `add_dovetail@1` | yes | propose | safe | A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, which the rules engine makes wider, deeper and longer by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
@@ -563,8 +589,8 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `export@1` | yes | io | safe | Write a part as STEP, STL or 3MF to exports/ (F-702). The file name carries the part's version hash, so an export never overwrites another version (AD-14, F-209). | F-702, F-509 |
-| `export_slicer_3mf@1` | yes | io | safe | A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as modeled, on its target's plate clear of the no-go zones, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer. | F-509, F-800 |
+| `export@1` | yes | io | safe | Write a part as STEP, STL or 3MF to exports/ (F-702). The file name carries the part's version hash, so an export never overwrites another version (AD-14, F-209). | F-702, F-509, F-506 |
+| `export_slicer_3mf@1` | yes | io | safe | A 3MF for OrcaSlicer, Bambu Studio or PrusaSlicer in exports/: the part as it lies on the plate (set_orientation), clear of the no-go zones of its target's plate, with the target and the suggested settings in the file and the answer (F-509). The user picks them in the slicer. | F-509, F-800, F-506 |
 | `open_in_slicer@1` |  | io | confirm | Open the project's 3MF in the installed slicer. | F-509, section 4.8 |
 
 ### 3.7 Project and agent flow

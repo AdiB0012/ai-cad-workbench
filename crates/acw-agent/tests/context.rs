@@ -376,7 +376,8 @@ fn without_a_summary_the_first_request_still_fits() {
 /// Answers go with the request their questions are about (ACW-48 review).
 #[test]
 fn answers_keep_the_request_they_answer() {
-    let window = 8_192;
+    // Little more than the tools, the summary, the request and its answers.
+    let window = 8_704;
     let mut chat = with_window(Some(window));
     let mut host = Answering { size: 10 };
     let request = format!(

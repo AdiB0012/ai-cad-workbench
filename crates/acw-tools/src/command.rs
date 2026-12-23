@@ -316,6 +316,18 @@ impl CommandPath {
             .part_checks(self.transactions.state(), part, wanted, run)
     }
 
+    /// The ways to lay `part` of the committed model on the plate, scored
+    /// for its target (F-506): see [`Gate::part_orientations`]. With `run`,
+    /// a rebuild or a measurement that is not kept is made now.
+    pub fn part_orientations(
+        &mut self,
+        part: &str,
+        run: bool,
+    ) -> Result<crate::geometry::PartOrientations, ToolError> {
+        self.gate
+            .part_orientations(self.transactions.state(), part, run)
+    }
+
     /// Lets the checks of `part` in the committed model run again where the
     /// worker's trouble stopped them: see [`Gate::retry_checks`].
     pub fn retry_checks(&mut self, part: &str) {
@@ -1202,10 +1214,10 @@ pub(crate) fn runs(call: &Call) -> bool {
 
 /// The executor of every call on the command path: the tools that read the
 /// kernel's shapes, `measure`, `find_faces`, the exports,
-/// `check_printability` and `mass_properties`, run on the gate's worker
-/// (Appendix A: executor `worker`), for the user's window and for a turn
-/// alike; every other tool goes to the core's executor. `record_print`
-/// asks the gate first whether its part rebuilds with a body.
+/// `check_printability`, `score_orientations` and `mass_properties`, run on
+/// the gate's worker (Appendix A: executor `worker`), for the user's window
+/// and for a turn alike; every other tool goes to the core's executor.
+/// `record_print` asks the gate first whether its part rebuilds with a body.
 struct Routed<'a> {
     core: &'a dyn Executor,
     gate: RefCell<&'a mut Gate>,
@@ -1220,6 +1232,9 @@ impl Executor for Routed<'_> {
             Call::ExportSlicer3mf(input) => self.gate.borrow_mut().export_slicer_part(model, input),
             Call::CheckPrintability(input) => {
                 self.gate.borrow_mut().check_printability(model, input)
+            }
+            Call::ScoreOrientations(input) => {
+                self.gate.borrow_mut().score_orientations(model, input)
             }
             Call::MassProperties(input) => self.gate.borrow_mut().mass_properties(model, input),
             // A print is recorded only of a part that rebuilds with a body

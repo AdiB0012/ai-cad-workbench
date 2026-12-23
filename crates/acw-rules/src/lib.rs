@@ -31,6 +31,8 @@
 //!   or for the whole fit table.
 //! - [`printability`]: the limits of the printability checks (F-504),
 //!   such as the steepest overhang that prints without support.
+//! - [`orientation`]: the four points that score a way to lay a part on
+//!   the plate (F-506).
 //! - [`mass`]: a printed part's mass, centre of mass and inertia from the
 //!   kernel's measurements, the material's density and the print
 //!   settings, as an estimate (F-600).
@@ -49,6 +51,7 @@ pub mod hole;
 pub mod joint;
 pub mod mass;
 pub mod material;
+pub mod orientation;
 pub mod printability;
 pub mod snap;
 pub mod source;
