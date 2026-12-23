@@ -547,6 +547,7 @@ impl Harness {
                 let target = Target::Face {
                     handle: body.handle.clone(),
                     face,
+                    part: Some(mesh.part.clone()),
                 };
                 return self.wb.select(&target, false).map_err(|f| f.detail);
             }

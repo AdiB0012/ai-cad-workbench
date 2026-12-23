@@ -150,22 +150,37 @@ test('shortcuts run actions in the window, and stop while a dialog is open', asy
   await expect(project).toBeVisible();
 });
 
-test('F fits the view again after an orbit', async ({ page }) => {
+test('F fits the view again from where it looks, and 0 goes back to iso (F-109)', async ({ page }) => {
   await open(page);
   const canvas = page.locator('canvas');
   await expect(page.getByRole('button', { name: 'Fit view' })).toBeVisible();
   const fitted = await canvas.screenshot();
+  const shows = async (picture: Buffer) => (await canvas.screenshot()).equals(picture);
 
+  // After a zoom, F brings the same picture back.
   const box = await canvas.boundingBox();
   if (!box) throw new Error('the canvas has no box');
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => shows(fitted)).toBe(false);
+  await page.keyboard.press('f');
+  await expect.poll(() => shows(fitted)).toBe(true);
+
+  // After an orbit, F keeps the way the user turned the view, however far they zoom.
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2 + 160, box.y + box.height / 2 + 40, { steps: 8 });
   await page.mouse.up();
-  await expect.poll(async () => (await canvas.screenshot()).equals(fitted)).toBe(false);
-
+  await expect.poll(() => shows(fitted)).toBe(false);
   await page.keyboard.press('f');
-  await expect.poll(async () => (await canvas.screenshot()).equals(fitted)).toBe(true);
+  const turned = await canvas.screenshot();
+  expect(turned.equals(fitted)).toBe(false);
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => shows(turned)).toBe(false);
+  await page.keyboard.press('f');
+  await expect.poll(() => shows(turned)).toBe(true);
+
+  await page.keyboard.press('0');
+  await expect.poll(() => shows(fitted)).toBe(true);
 });
 
 test('buttons name their shortcut', async ({ page }) => {

@@ -786,6 +786,7 @@ fn standard_parts_show_beside_the_bodies() {
         &Target::Face {
             handle: bearing.handle.clone(),
             face: outer,
+            part: None,
         },
         &meshes,
     )
