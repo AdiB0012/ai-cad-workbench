@@ -94,6 +94,12 @@ export function parseMesh(buffer: ArrayBuffer): ParsedMesh {
 export const SMOOTH_LINES = ['sharp', 'lighter', 'hidden'] as const;
 export type SmoothLines = (typeof SMOOTH_LINES)[number];
 
+/**
+ * How strongly a lighter line shows beside a sharp edge. WebGL draws every
+ * line one pixel wide, so it is lighter, not thinner.
+ */
+export const LIGHTER_SHARE = 0.3;
+
 /** Edges as line segments for Three.js `LineSegments`. */
 export interface EdgeLines {
   /** x, y, z of the two ends of each segment. */

@@ -29,7 +29,7 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Pose } from '../core';
 import { GhostLayer } from './ghost';
-import { edgeLines, type ParsedMesh, type SmoothLines } from './mesh';
+import { edgeLines, LIGHTER_SHARE, type ParsedMesh, type SmoothLines } from './mesh';
 import { PlateLayer, type PlateDrawing } from './plate';
 import { stand } from './pose';
 import { SkeletonLayer, type SkeletonMark } from './skeleton';
@@ -135,10 +135,12 @@ const WAITING_OPACITY = 0.4;
 const TRANSPARENT_OPACITY = 0.3;
 
 /**
- * How strongly a line between smoothly joined faces shows beside a sharp
- * edge. WebGL draws every line one pixel wide, so it is lighter, not thinner.
+ * When lighter lines and the marks of picked edges are drawn among what is
+ * see-through: before every face, as the sharp edges are, so a face in front
+ * dims all of them alike. The marks come second, to lie over the lines.
  */
-const LIGHTER_OPACITY = 0.3;
+const LIGHTER_ORDER = -2;
+const MARK_ORDER = -1;
 
 /** "Fit view" leaves this share of the view around the model. */
 const FIT_MARGIN = 1.15;
@@ -231,7 +233,8 @@ export class ViewportScene {
     transparent: true,
     opacity: 0.55,
   });
-  private readonly selectedEdges = new LineBasicMaterial();
+  /** Solid, but drawn with the see-through lines: a lighter line lies under the mark, not over it. */
+  private readonly selectedEdges = new LineBasicMaterial({ transparent: true });
   private selectionMarks: (Mesh | LineSegments)[] = [];
   private readonly raycaster = new Raycaster();
   /**
@@ -657,6 +660,7 @@ export class ViewportScene {
       const geometry = new BufferGeometry();
       geometry.setAttribute('position', new BufferAttribute(Float32Array.from(points), 3));
       const mark = new LineSegments(geometry, this.selectedEdges);
+      mark.renderOrder = MARK_ORDER;
       drawn.group.add(mark);
       this.selectionMarks.push(mark);
     }
@@ -771,9 +775,7 @@ export class ViewportScene {
       return { lines: new LineSegments(lines, this.edges), segmentEdge };
     };
     const [sharp, smooth] = [edges(false), edges(true)];
-    // Lighter lines are see-through. They come before every see-through face,
-    // as the sharp edges do, so a face in front dims both alike.
-    smooth.lines.renderOrder = -1;
+    smooth.lines.renderOrder = LIGHTER_ORDER;
     const group = new Group();
     const mesh = new Mesh(geometry, this.faces);
     const cut = new Mesh(geometry, this.cut);
@@ -1061,5 +1063,5 @@ export function faceLook(transparent: boolean, waiting: boolean): {
 
 /** How a line between smoothly joined faces is drawn while it is lighter than a sharp edge. */
 export function lighterLook(waiting: boolean): ReturnType<typeof faceLook> {
-  return { transparent: true, opacity: faceLook(false, waiting).opacity * LIGHTER_OPACITY, depthWrite: false };
+  return { transparent: true, opacity: faceLook(false, waiting).opacity * LIGHTER_SHARE, depthWrite: false };
 }

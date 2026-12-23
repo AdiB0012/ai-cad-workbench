@@ -74,7 +74,7 @@ describe('the ghost of a waiting change (F-205)', () => {
     expect(layer.dash).toBe(dash);
   });
 
-  it('draws the lines between smooth faces fainter, like its sharp edges, or not at all (F-109)', () => {
+  it('draws the lines between smooth faces lighter, like its sharp edges, or not at all (F-109)', () => {
     const layer = new GhostLayer();
     layer.set([body('a', 10), body('b', 10, true)]);
     const look = (index: number) => {
@@ -82,12 +82,13 @@ describe('the ghost of a waiting change (F-205)', () => {
       const opacity = (m: Mesh) => (m.material as { opacity: number }).opacity;
       return { visible: smooth!.visible, share: opacity(smooth!) / opacity(sharp!) };
     };
-    expect(look(0).visible).toBe(true);
-    expect(look(0).share).toBeLessThan(0.5);
-    // The edges of a part that waits are that faint already.
-    expect(look(1)).toEqual({ visible: true, share: 1 });
+    // As much lighter for a part that waits, whose edges are faint already.
+    for (const index of [0, 1]) {
+      expect(look(index).visible).toBe(true);
+      expect(look(index).share).toBeCloseTo(0.3);
+    }
     layer.setSmoothLines('sharp');
-    expect(look(0)).toEqual({ visible: true, share: 1 });
+    expect([look(0), look(1)]).toEqual([{ visible: true, share: 1 }, { visible: true, share: 1 }]);
     layer.setSmoothLines('hidden');
     expect([look(0).visible, look(1).visible]).toEqual([false, false]);
     // A body that arrives later follows the setting.

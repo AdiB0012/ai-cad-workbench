@@ -164,6 +164,19 @@ test('the borders of a rounding are lighter than sharp edges, and the view menu 
   await page.keyboard.press('Enter');
   await expect(canvas(page)).toHaveAttribute('data-smooth-lines', 'lighter');
   await expect.poll(at(smooth)).toBe(lighter);
+
+  // The mark of a picked edge lies over its line, however light that is.
+  await page.evaluate((p) => {
+    const scene = window.__acwScene!;
+    const hit = scene.pickEdgeOrFace(...scene.screenPoint(p));
+    if (!hit || !('faces' in hit)) throw new Error('no edge there');
+    scene.setSelected([], [{ body: hit.body, a: [hit.faces[0]], b: [hit.faces[1]] }]);
+  }, smooth);
+  await expect.poll(at(smooth)).not.toBe(lighter);
+  const marked = await lineAt(page, smooth);
+  await choose('Hidden');
+  await expect(canvas(page)).toHaveAttribute('data-smooth-lines', 'hidden');
+  expect(await lineAt(page, smooth)).toBe(marked);
   expect(errors).toEqual([]);
 });
 

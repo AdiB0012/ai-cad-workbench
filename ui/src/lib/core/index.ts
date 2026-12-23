@@ -14,6 +14,7 @@ declare global {
       screenPoint(at: [number, number, number]): [number, number];
       extent(axis: 'x' | 'y' | 'z'): [number, number] | null;
       pickEdgeOrFace(x: number, y: number): { body: string; face: number } | { body: string; faces: [number, number] } | null;
+      setSelected(faces: { body: string; face: number }[], edges: { body: string; a: number[]; b: number[] }[]): void;
     };
   }
 }

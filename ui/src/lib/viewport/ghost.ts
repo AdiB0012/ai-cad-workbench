@@ -15,7 +15,7 @@ import {
   type Plane,
   Vector3,
 } from 'three';
-import { edgeLines, type SmoothLines } from './mesh';
+import { edgeLines, LIGHTER_SHARE, type SmoothLines } from './mesh';
 import { stand } from './pose';
 import type { SceneBody } from './scene';
 
@@ -25,8 +25,8 @@ const OPACITY = 0.35;
 /** How see-through a ghost part is while it waits for a rebuild: its mesh may be out of date. */
 const WAITING_OPACITY = 0.12;
 
-/** How see-through the edges of a waiting part are, and the lines between smooth faces while they are lighter. */
-const FAINT_OPACITY = 0.35;
+/** How see-through the edges of a waiting part are. */
+const WAITING_EDGE_OPACITY = 0.35;
 
 /** A dash's length as a share of the ghost's size, so the dashes look the same at any size in mm. */
 const DASH = 1 / 60;
@@ -59,6 +59,10 @@ function faces(opacity: number): MeshStandardMaterial {
   });
 }
 
+function dashed(opacity: number): LineDashedMaterial {
+  return new LineDashedMaterial({ dashSize: 1, gapSize: 0.6, transparent: opacity < 1, opacity });
+}
+
 export class GhostLayer {
   /** What the scene draws: one group per body. */
   readonly group = new Group();
@@ -67,8 +71,11 @@ export class GhostLayer {
   private hidden = new Set<string>();
   private readonly faces = faces(OPACITY);
   private readonly waitingFaces = faces(WAITING_OPACITY);
-  private readonly edges = new LineDashedMaterial({ dashSize: 1, gapSize: 0.6 });
-  private readonly faintEdges = new LineDashedMaterial({ dashSize: 1, gapSize: 0.6, transparent: true, opacity: FAINT_OPACITY });
+  private readonly edges = dashed(1);
+  private readonly waitingEdges = dashed(WAITING_EDGE_OPACITY);
+  /** The lines between smoothly joined faces while they are lighter than sharp edges. */
+  private readonly lighterEdges = dashed(LIGHTER_SHARE);
+  private readonly waitingLighterEdges = dashed(WAITING_EDGE_OPACITY * LIGHTER_SHARE);
   private smoothLines: SmoothLines = 'lighter';
 
   constructor() {
@@ -136,8 +143,12 @@ export class GhostLayer {
   /** Gives a body the materials of its state. */
   private dress(body: Body): void {
     body.mesh.material = body.waiting ? this.waitingFaces : this.faces;
-    body.sharp.material = body.waiting ? this.faintEdges : this.edges;
-    body.smooth.material = this.smoothLines === 'lighter' ? this.faintEdges : body.sharp.material;
+    body.sharp.material = body.waiting ? this.waitingEdges : this.edges;
+    if (this.smoothLines === 'lighter') {
+      body.smooth.material = body.waiting ? this.waitingLighterEdges : this.lighterEdges;
+    } else {
+      body.smooth.material = body.sharp.material;
+    }
     body.smooth.visible = this.smoothLines !== 'hidden';
   }
 
@@ -158,7 +169,7 @@ export class GhostLayer {
     const box = this.expand(new Box3());
     if (!box.isEmpty()) {
       const dash = Math.max(box.getSize(new Vector3()).length() * DASH, MIN_DASH);
-      for (const material of [this.edges, this.faintEdges]) {
+      for (const material of this.lineMaterials()) {
         material.dashSize = dash;
         material.gapSize = dash * 0.6;
       }
@@ -215,6 +226,10 @@ export class GhostLayer {
   }
 
   private materials(): (MeshStandardMaterial | LineDashedMaterial)[] {
-    return [this.faces, this.waitingFaces, this.edges, this.faintEdges];
+    return [this.faces, this.waitingFaces, ...this.lineMaterials()];
+  }
+
+  private lineMaterials(): LineDashedMaterial[] {
+    return [this.edges, this.waitingEdges, this.lighterEdges, this.waitingLighterEdges];
   }
 }
