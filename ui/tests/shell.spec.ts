@@ -21,10 +21,10 @@ test('shows the four areas and reports ready once', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test('R1 shows the Design and Print prep modes', async ({ page }) => {
+test('shows a tab for each mode the app has', async ({ page }) => {
   await open(page);
   const modes = page.getByRole('navigation', { name: 'Mode' }).getByRole('button');
-  await expect(modes).toHaveText(['Design', 'Print prep']);
+  await expect(modes).toHaveText(['Design', 'Assemble', 'Print prep']);
   await expect(modes.nth(0)).toHaveAttribute('aria-pressed', 'true');
 
   await modes.nth(1).click();

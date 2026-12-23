@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { EditResult } from '../core/types';
 import { measure, refFor, type Picked } from './measure';
 
-const ok = (measure: Record<string, unknown>): EditResult => ({ ok: true, measure, warnings: [], affected: [], error: null });
+const ok = (measure: Record<string, unknown>): EditResult => ({ ok: true, measure, warnings: [], affected: [], moves: [], error: null });
 const refused = (code: string, message: string): EditResult => ({
   ok: false,
   measure: {},
   warnings: [],
   affected: [],
+  moves: [],
   error: { code, message, fixes: [] },
 });
 
@@ -61,6 +62,9 @@ describe('measure', () => {
     expect(await measure([top, { part: 'gear', ref: { face: 'blank.end' } }], never)).toEqual([
       { key: 'viewport.measureOnePart', params: {} },
     ]);
+    // Two places of one part are not measured against each other either (F-111).
+    const wheel = (place: string) => ({ part: 'wheel', place, ref: { face: 'body.end' } });
+    expect(await measure([wheel('wheel_fl'), wheel('wheel_fr')], never)).toEqual([{ key: 'viewport.measureOnePlace', params: {} }]);
     expect(await measure([{ part: 'plate', ref: null }], never)).toEqual([{ key: 'viewport.measureNoName', params: {} }]);
     expect(await measure([], never)).toEqual([]);
   });

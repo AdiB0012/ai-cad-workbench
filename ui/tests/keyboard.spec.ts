@@ -33,11 +33,12 @@ test('arrow keys pick a command, and a disabled one does not run', async ({ page
   await open(page);
   await page.keyboard.press('Control+K');
   await page.keyboard.type('switch mode');
-  await expect(titles(page)).toHaveText(['Switch to Design mode', 'Switch to Print prep mode']);
-  await expect(options(page).nth(1).locator('kbd')).toHaveText(['Ctrl', '2']);
+  await expect(titles(page)).toHaveText(['Switch to Assemble mode', 'Switch to Design mode', 'Switch to Print prep mode']);
+  await expect(options(page).nth(2).locator('kbd')).toHaveText(['Ctrl', '3']);
   await expect(options(page).nth(0)).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('ArrowDown');
-  await expect(options(page).nth(1)).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('ArrowDown');
+  await expect(options(page).nth(2)).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Enter');
   await expect(palette(page)).toBeHidden();
   await expect(page.getByRole('button', { name: 'Print prep' })).toHaveAttribute('aria-pressed', 'true');
@@ -130,7 +131,7 @@ test('shortcuts run actions in the window, and stop while a dialog is open', asy
   await page.keyboard.press('Control+B');
   await expect(project).toBeVisible();
 
-  await page.keyboard.press('Control+2');
+  await page.keyboard.press('Control+3');
   await expect(page.getByRole('button', { name: 'Print prep' })).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('Control+1');
   await expect(page.getByRole('button', { name: 'Design' })).toHaveAttribute('aria-pressed', 'true');
@@ -190,7 +191,7 @@ test('buttons name their shortcut', async ({ page }) => {
   await expect(undo).toHaveAttribute('aria-keyshortcuts', 'Control+Z');
   await expect(page.getByRole('button', { name: 'Print prep' })).toHaveAttribute(
     'title',
-    'Switch to Print prep mode (Ctrl+2)',
+    'Switch to Print prep mode (Ctrl+3)',
   );
 });
 

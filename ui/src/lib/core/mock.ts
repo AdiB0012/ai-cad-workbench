@@ -19,6 +19,7 @@ import type {
   Commands,
   Core,
   EditResult,
+  ElementView,
   EventName,
   Events,
   Failure,
@@ -27,6 +28,7 @@ import type {
   IntentView,
   History,
   InputValue,
+  JointKind,
   Limits,
   MadeFor,
   MenuTool,
@@ -38,6 +40,7 @@ import type {
   ModelProvider,
   ModelsView,
   Piece,
+  PlaceView,
   PlanInput,
   RecoveryView,
   SavedCoupon,
@@ -52,6 +55,18 @@ import type {
   Verdict,
 } from './types';
 import { mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
+import { mockAdded, mockJointFeatures, mockSuggested, mockWhyNot } from './mock-joints';
+import {
+  mockElementChanges,
+  mockMoves,
+  mockPlaceChanges,
+  mockPlacePart,
+  mockPlaces,
+  mockSetSkeleton,
+  mockSkeleton,
+  NO_LAYOUT,
+  type MockLayout,
+} from './mock-assembly';
 import { MOCK_MODELED, mockLifecycle, mockPartVersion, mockPrint, mockVersion, noLifecycleFacts, openingPrints, prepare } from './mock-lifecycle';
 import MENU_TOOLS from './mock-tools.json';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
@@ -124,6 +139,10 @@ export interface MockProject {
   checks?: Record<string, CheckResult[]>;
   /** The calibrated fit table each target pins as the project opens (AD-13). */
   pins?: Pins;
+  /** The skeleton and the places of the parts (F-111, F-117). */
+  layout?: MockLayout;
+  /** Whether each part is drawn where it was sketched, as an assembly needs it. */
+  asSketched?: boolean;
   /** How each part was laid on the plate as the project opens (F-506). */
   laid?: Record<string, Laid>;
 }
@@ -138,8 +157,21 @@ interface Model {
   pins?: Pins;
   /** What the prints were reported to fit, and the features' own corrections (F-904). */
   feedback?: MockFeedback;
+  /** The skeleton and the places of the parts (F-111, F-117). */
+  layout?: MockLayout;
+  /** Whether each part is drawn where it was sketched (see {@link partMeshes}). */
+  asSketched?: boolean;
   /** How each part was laid on the plate (F-506). */
   laid?: Record<string, Laid>;
+}
+
+/** Where the parts of `model` stand, with the elements they stand on (F-111). */
+function laidOut(model: Model): { skeleton: ElementView[]; places: PlaceView[] } {
+  const { parts, parameters, layout = NO_LAYOUT, asSketched } = model;
+  if (layout === NO_LAYOUT) return { skeleton: [], places: [] };
+  const boxes = new Map<string, MockBox>();
+  partMeshes(parts, parameters, new Map(), boxes, asSketched);
+  return { skeleton: mockSkeleton(layout, parameters), places: mockPlaces(layout, { parts, parameters, boxes }) };
 }
 
 /** What a hand edit makes of `model`: the new model, or none when the tool refuses. */
@@ -152,16 +184,16 @@ function refusal(
   tool: string,
   code: string,
   message: string,
-  where: { part?: string; feature?: string; field?: string } = {},
+  where: { part?: string; feature?: string; field?: string; reference?: string } = {},
 ): Proposed {
   return {
     model: null,
-    result: { ok: false, measure: {}, warnings: [], affected: [], error: { code, message, tool, fixes: [], ...where } },
+    result: { ok: false, measure: {}, warnings: [], affected: [], moves: [], error: { code, message, tool, fixes: [], ...where } },
   };
 }
 
-/** The tools that add a feature the mocked core makes, as the menu's forms call them (F-120). */
-const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve'];
+/** The tools that add a feature the mocked core makes, as the forms of the menu and the tool bar call them (F-120, F-902). */
+const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve', 'add_extrude', 'add_loft', 'add_pattern', 'add_sketch'];
 
 /** The tools the mocked core runs for a hand edit. */
 const EDITS = [
@@ -176,11 +208,14 @@ const EDITS = [
   'record_print',
   'report_fit',
   'propose_fit_correction',
+  'add_joint',
+  'set_skeleton',
+  'place_part',
   ...ADDS,
 ];
 
-/** What a scripted build may call too: the tools that start a part, which the window has no form for. */
-const STARTS = ['create_part', 'add_sketch', 'add_extrude'];
+/** What a scripted build may call too: the tool that starts a part, which the window has no form for. */
+const STARTS = ['create_part'];
 
 /** What a hand edit reads beside the model: the picker's choices, and the library's fit tables (F-501, F-800). */
 interface EditContext {
@@ -192,8 +227,37 @@ interface EditContext {
   boxes: Map<string, MockBox>;
 }
 
-/** Runs a tool of `EDITS` on `model` the way the core answers it (Appendix A, 2.1, 2.2 and 2.9). */
+/** Runs a tool of `EDITS` on `model` the way the core answers it, with the places it moves (Appendix A, F-119). */
 function proposeEdit(tool: string, input: unknown, model: Model, context: EditContext): Proposed {
+  const proposed = runEdit(tool, input, model, context);
+  if (!proposed.model) return proposed;
+  const { result } = proposed;
+  const moves = mockMoves(laidOut(model).places, laidOut(proposed.model).places, result.affected);
+  return { ...proposed, result: { ...result, moves } };
+}
+
+/** `set_skeleton` and `place_part` (F-111, F-117). */
+function layOut(tool: string, args: Record<string, unknown>, model: Model): Proposed {
+  const { parts, parameters, layout = NO_LAYOUT, asSketched } = model;
+  const boxes = new Map<string, MockBox>();
+  partMeshes(parts, parameters, new Map(), boxes, asSketched);
+  const input = args as Record<string, InputValue>;
+  const made =
+    tool === 'set_skeleton'
+      ? mockSetSkeleton(input, layout, parameters, WRITTEN_AT)
+      : mockPlacePart(input, layout, { parts, parameters, boxes }, WRITTEN_AT);
+  if ('code' in made) {
+    const { code, message, ...where } = made;
+    return refusal(tool, code, message, where);
+  }
+  return {
+    model: { ...model, layout: made.layout },
+    result: { ok: true, measure: made.measure, warnings: [], affected: made.affected, moves: [], error: null },
+  };
+}
+
+/** Runs a tool of `EDITS` on `model` (Appendix A, 2.1, 2.2, 2.9 and 2.22). */
+function runEdit(tool: string, input: unknown, model: Model, context: EditContext): Proposed {
   const args = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
   switch (tool) {
     case 'set_parameter':
@@ -218,6 +282,11 @@ function proposeEdit(tool: string, input: unknown, model: Model, context: EditCo
       return correctPart(args, model, context);
     case 'create_part':
       return createPart(args, model);
+    case 'add_joint':
+      return addJoint(args, model);
+    case 'set_skeleton':
+    case 'place_part':
+      return layOut(tool, args, model);
     default:
       return ADDS.includes(tool) || STARTS.includes(tool) ? addFeature(tool, args, model) : setFeature(args, model);
   }
@@ -240,6 +309,7 @@ function withFeatures(tool: string, part: PartView, features: FeatureView[], mod
       measure: { volume_mm3: after, volume_change_mm3: change, faces_made: [] },
       warnings: [],
       affected: [part.id],
+      moves: [],
       error: null,
     },
   };
@@ -299,7 +369,84 @@ function createPart(args: Record<string, unknown>, model: Model): Proposed {
   const part: PartView = { id, made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] };
   return {
     model: { ...model, parts: [...model.parts, part] },
-    result: { ok: true, measure: { part: id }, warnings: [], affected: [id], error: null },
+    result: { ok: true, measure: { part: id }, warnings: [], affected: [id], moves: [], error: null },
+  };
+}
+
+/** The part and the face a joint's `a` or `b` names, or why the mocked core has none (F-507). */
+function pieceOf(model: Model, value: unknown, field: string): { part: PartView; feature: string } | { why: string; code: string; field: string } {
+  const { part: id, face } = (value ?? {}) as { part?: string; face?: string };
+  const part = model.parts.find((p) => p.id === id);
+  if (!part) return { code: 'INVALID_INPUT', why: `there is no part "${String(id)}"`, field: `${field}.part` };
+  if (!part.made_for) {
+    return { code: 'INVALID_INPUT', why: "a joint takes its clearance from the part's fit table: the part has no target", field: `${field}.part` };
+  }
+  const boxes = new Map<string, MockBox>();
+  partMeshes(model.parts, model.parameters, new Map(), boxes);
+  const box = boxes.get(part.id);
+  return box && mockSide(box, String(face)) ? { part, feature: box.feature } : { code: 'REF_NOT_FOUND', why: `no feature made a face named ${String(face)}`, field: `${field}.face` };
+}
+
+/** The two parts a joint connects, or the refusal: `suggest_joints` and `add_joint` check them alike. */
+function jointParts(tool: string, args: Record<string, unknown>, model: Model): { a: PartView; b: PartView } | Proposed {
+  const [a, b] = [pieceOf(model, args.a, 'a'), pieceOf(model, args.b, 'b')];
+  for (const piece of [a, b]) {
+    if ('why' in piece) return refusal(tool, piece.code, piece.why, { field: piece.field });
+  }
+  const [one, other] = [a, b].map((piece) => (piece as { part: PartView }).part) as [PartView, PartView];
+  if (one.id === other.id) {
+    const why = `a joint connects two pieces, and both faces lie on body "main" of part "${one.id}": name a face of another part, or of another body`;
+    return refusal(tool, 'INVALID_INPUT', why, { part: one.id, field: 'b.face' });
+  }
+  return { a: one, b: other };
+}
+
+/** `suggest_joints` (F-507). */
+function suggestJoints(args: Record<string, unknown>, model: Model): EditResult {
+  const pieces = jointParts('suggest_joints', args, model);
+  if ('result' in pieces) return pieces.result;
+  return { ok: true, measure: { ...mockSuggested(args.comes_apart) }, warnings: [], affected: [pieces.a.id, pieces.b.id], moves: [], error: null };
+}
+
+/** `add_joint` (F-507): the features of both pieces in one change, and a key as a part of its own. */
+function addJoint(args: Record<string, unknown>, model: Model): Proposed {
+  const tool = 'add_joint';
+  const pieces = jointParts(tool, args, model);
+  if ('result' in pieces) return pieces;
+  const id = String(args.id);
+  const kind = args.kind as JointKind;
+  const wrong = mockWhyNot(kind);
+  if (wrong !== null) return refusal(tool, 'INVALID_INPUT', wrong, { field: 'kind' });
+  if (!/^[a-z][a-z0-9_]*$/.test(id)) return refusal(tool, 'INVALID_INPUT', 'an id is lower case letters, digits and _', { field: 'id' });
+  const made = mockJointFeatures(kind, id);
+  const parts = [pieces.a, pieces.b];
+  for (const [i, part] of parts.entries()) {
+    const taken = made[i]?.find(([name]) => part.features.some((f) => f.id === name));
+    if (taken) return refusal(tool, 'INVALID_INPUT', `${part.id} has a feature ${taken[0]} already`, { part: part.id, field: 'id' });
+  }
+  const added = parts.map((part, i) => ({ part: part.id, features: (made[i] ?? []).map(([name]) => name) }));
+  const key = kind === 'bow_tie' ? `${id}_key` : null;
+  const joined = model.parts.map((part) => {
+    const i = parts.indexOf(part);
+    const more = i < 0 ? [] : (made[i] ?? []).map(([name, type]) => feature(name, type, {}, String(args.intent), 'user'));
+    return more.length > 0 ? { ...part, features: [...part.features, ...more] } : part;
+  });
+  const keyPart: PartView[] =
+    key === null
+      ? []
+      : [{ id: key, made_for: pieces.a.made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] }];
+  const count = typeof args.count === 'number' ? args.count : undefined;
+  const calibrated = pieces.a.made_for?.target?.calibrated ?? false;
+  return {
+    model: { ...model, parts: [...joined, ...keyPart] },
+    result: {
+      ok: true,
+      measure: { ...mockAdded(kind, count, String(args.screw ?? 'M3'), added, key) },
+      warnings: calibrated ? [] : added.map(({ part, features }) => ({ code: 'FIT_UNCALIBRATED', part, feature: features[0]!, message: 'the fit table is a default' })),
+      affected: [...parts.map((part) => part.id), ...(key === null ? [] : [key])],
+      moves: [],
+      error: null,
+    },
   };
 }
 
@@ -364,6 +511,7 @@ function recordPrint(args: Record<string, unknown>, model: Model, { defaultOf }:
       measure: { record, part: id, version, target: made.name, result },
       warnings: [],
       affected: [id],
+      moves: [],
       error: null,
     },
   };
@@ -377,7 +525,7 @@ function reportFit(args: Record<string, unknown>, model: Model): Proposed {
   const measure = { record: print.id, part: part.id, version: print.version };
   return {
     model: { ...model, feedback },
-    result: { ok: true, measure, warnings: [], affected: [part.id], error: null },
+    result: { ok: true, measure, warnings: [], affected: [part.id], moves: [], error: null },
   };
 }
 
@@ -389,7 +537,7 @@ function correctPart(args: Record<string, unknown>, model: Model, context: EditC
   if ('why' in found) return refusal('propose_fit_correction', 'INVALID_INPUT', found.why, { part: id, field: 'part' });
   return {
     model: { ...model, feedback: { ...feedback, corrections: found.corrections } },
-    result: { ok: true, measure: { ...found.measure }, warnings: [], affected: [id], error: null },
+    result: { ok: true, measure: { ...found.measure }, warnings: [], affected: [id], moves: [], error: null },
   };
 }
 
@@ -426,6 +574,7 @@ function setOrientation(args: Record<string, unknown>, model: Model, { meshes, b
       measure: { lies: lies(now), was: lies(was), ...(now.load ? { load: now.load } : {}) },
       warnings: [],
       affected: [id],
+      moves: [],
       error: null,
     },
   };
@@ -441,7 +590,7 @@ function setAlias(args: Record<string, unknown>, model: Model): Proposed {
   const named = { ...part, aliases: { ...others, [alias]: face } };
   return {
     model: { ...model, parts: model.parts.map((p) => (p === part ? named : p)) },
-    result: { ok: true, measure: { alias, face, ...(was ? { was } : {}) }, warnings: [], affected: [part.id], error: null },
+    result: { ok: true, measure: { alias, face, ...(was ? { was } : {}) }, warnings: [], affected: [part.id], moves: [], error: null },
   };
 }
 
@@ -465,13 +614,20 @@ function deletePart(args: Record<string, unknown>, model: Model): Proposed {
   if (!part) {
     return refusal('delete_part', 'INVALID_INPUT', `no part ${String(args.part)}`, { field: 'part' });
   }
+  // Its places go with it (F-111).
+  const places = Object.entries(model.layout?.places ?? {}).filter(([, place]) => place.part !== part.id);
   return {
-    model: { ...model, parts: model.parts.filter((p) => p !== part) },
+    model: {
+      ...model,
+      parts: model.parts.filter((p) => p !== part),
+      ...(model.layout && { layout: { ...model.layout, places: Object.fromEntries(places) } }),
+    },
     result: {
       ok: true,
       measure: { part: part.id, features_removed: part.features.map((f) => f.id) },
       warnings: [],
       affected: [part.id],
+      moves: [],
       error: null,
     },
   };
@@ -493,6 +649,7 @@ function setTarget(args: Record<string, unknown>, model: Model, { targets, libra
       // As the core says of every default fit table (F-501).
       warnings: set.made.target?.calibrated ? [] : [{ code: 'FIT_UNCALIBRATED', message: 'the fit table is a default' }],
       affected: [],
+      moves: [],
       error: null,
     },
   };
@@ -505,7 +662,7 @@ function applyCalibration(args: Record<string, unknown>, model: Model, context: 
   const { measure, affected, warnings } = moved;
   return {
     model: { ...model, ...moved.model },
-    result: { ok: true, measure: { ...measure }, warnings, affected, error: null },
+    result: { ok: true, measure: { ...measure }, warnings, affected, moves: [], error: null },
   };
 }
 
@@ -563,6 +720,7 @@ function setParameter(args: Record<string, unknown>, model: Model): Proposed {
       measure: { value_resolved: resolved?.n ?? null, unit: resolved?.unit ?? '1', used_by: used },
       warnings: [],
       affected: [...new Set(used.map((u) => u.split('/')[0] as string))],
+      moves: [],
       error: null,
     },
   };
@@ -650,6 +808,8 @@ export interface MockCore extends Core {
   dropPatches(count: number): void;
   /** Makes the open project's autosave fail with `failure`, or work again with `null`. */
   failSaves(failure: Failure | null): void;
+  /** Makes every read tool, such as `suggest_joints`, fail with `failure`, or work again with `null`. */
+  failReads(failure: Failure | null): void;
   /** Makes the slicer's 3MF of every part come with `DOES_NOT_FIT` and `reason`, or fit again with `null` (F-802). */
   misfit(reason: string | null): void;
   /** Connects the model the assistant talks to, or none with `null` (F-300). */
@@ -1057,9 +1217,94 @@ export function mockProjects(): Record<string, MockProject> {
     history: { undo: [], redo: [] },
     before: {},
   };
+  // A floor cut in two for the printer: the halves touch at x = 60, where a
+  // joint is to go (F-507).
+  const floor: MockProject = {
+    name: 'floor',
+    made_for,
+    parts: [
+      sketched('floor_front', [30, 40], [60, 80, 5], 'Front half of the floor'),
+      sketched('floor_rear', [90, 40], [60, 80, 5], 'Rear half of the floor'),
+    ],
+    parameters: [],
+    history: { undo: [], redo: [] },
+    before: {},
+  };
+  // The parts of a car in their places (F-111, F-117): one wheel at four
+  // corners, a chassis plate and a nose, on a skeleton that hangs on four
+  // parameters. The rear wing stands nowhere yet.
+  const plain = (id: string, outline: InputValue, depth: number, why: string): PartView => ({
+    id,
+    made_for,
+    lifecycle: MOCK_MODELED,
+    weight: null,
+    aliases: {},
+    prints: [],
+    fits_off: [],
+    features: [
+      feature('outline', 'sketch', { on: { plane: 'XY' }, entities: [outline] }, `Outline of the ${id}`, 'user'),
+      feature('body', 'extrude', { profile: 'outline', distance_mm: depth, operation: 'new' }, why),
+    ],
+  });
+  const why = (text: string): IntentView => ({ text, author: 'ai', at: WRITTEN_AT });
+  const across = (y: string): InputValue => [0, { expr: y }, 0];
+  const wheel = (axle: string, side: 'left' | 'right') => ({
+    part: 'wheel',
+    input: {
+      anchor: { axis: 'Z' },
+      on: { skeleton: axle },
+      offset_mm: across(side === 'left' ? 'track_width / 2' : '-track_width / 2'),
+      ...(side === 'right' && { flip: true }),
+    },
+    intent: why(`The ${axle.replace('_', ' ')}'s ${side} wheel`),
+  });
+  const racer: MockProject = {
+    name: 'racer',
+    made_for,
+    asSketched: true,
+    parts: [
+      plain('wheel', { id: 'c', circle: { centre_mm: [0, 0], d_mm: 90 } }, 40, 'One wheel for all four corners'),
+      plain('chassis', { id: 'r', rect: { centre_mm: [0, 0], w_mm: 360, h_mm: 110 } }, 6, 'Plate that carries the battery and the motor'),
+      plain('nose', { id: 'r', rect: { centre_mm: [80, 0], w_mm: 160, h_mm: 60 } }, 40, 'Nose that carries the front wing'),
+      plain('rear_wing', { id: 'r', rect: { centre_mm: [0, 0], w_mm: 60, h_mm: 220 } }, 20, 'Wing that presses the rear wheels down'),
+    ],
+    parameters: [
+      { name: 'axle_h', expression: '45 mm', value: '45.00 mm', error: null },
+      { name: 'ride_height', expression: '20 mm', value: '20.00 mm', error: null },
+      { name: 'track_width', expression: '200 mm', value: '200.00 mm', error: null },
+      { name: 'wheelbase', expression: '430 mm', value: '430.00 mm', error: null },
+    ],
+    layout: {
+      skeleton: {
+        front_axle: {
+          input: { axis: { axis: 'Y', through_mm: [{ expr: 'wheelbase / 2' }, 0, { expr: 'axle_h' }] } },
+          intent: why('Half a wheelbase before the middle, at the height of the wheel hubs'),
+        },
+        rear_axle: {
+          input: { axis: { axis: 'Y', through_mm: [{ expr: '-wheelbase / 2' }, 0, { expr: 'axle_h' }] } },
+          intent: why('Half a wheelbase behind the middle'),
+        },
+        centre_plane: { input: { plane: { plane: 'XZ' } }, intent: why('Left and right mirror each other here') },
+        floor: { input: { plane: { plane: 'XY', offset_mm: { expr: 'ride_height' } } }, intent: why('The underside of the car') },
+        nose_mount: { input: { point_mm: [180, 0, { expr: 'ride_height' }] }, intent: null },
+      },
+      places: {
+        chassis: { part: 'chassis', input: { anchor: { face: 'body.start' }, on: { skeleton: 'floor' } }, intent: why('The plate is the floor of the car') },
+        nose: { part: 'nose', input: { on: { skeleton: 'nose_mount' } }, intent: why('The nose starts where the plate ends') },
+        wheel_fl: wheel('front_axle', 'left'),
+        wheel_fr: wheel('front_axle', 'right'),
+        wheel_rl: wheel('rear_axle', 'left'),
+        wheel_rr: wheel('rear_axle', 'right'),
+      },
+    },
+    history: { undo: [], redo: [] },
+    before: {},
+  };
   return {
     '/projects/gearbox': gearbox,
+    '/projects/floor': floor,
     '/projects/car': car,
+    '/projects/racer': racer,
     '/projects/hinges': hinges,
     '/projects/axle': axle,
     '/projects/enclosure': enclosure,
@@ -1256,6 +1501,8 @@ function emptySlices(): Slices {
     project: null,
     parts: [],
     parameters: [],
+    skeleton: [],
+    places: [],
     history: { undo: [], redo: [] },
     recovery: null,
     meshes: [],
@@ -1381,6 +1628,8 @@ export function createMockCore(
   const calls: MockCall[] = [];
   const handlers = new Set<(patch: Patch) => void>();
   const delays = new Map<CommandName, number>();
+  /** Why read tools fail now, or `null`. */
+  let readFailure: Failure | null = null;
   let startMs: number | null = null;
   let picked: string | null = null;
   let dropping = 0;
@@ -1596,6 +1845,9 @@ export function createMockCore(
   }
   /** The model a build changes, while its workspace is open (F-204): what Accept commits. */
   let staged: Model | null = null;
+  /** The skeleton and the places of the open project (F-111, F-117). */
+  let layout: MockLayout = NO_LAYOUT;
+  let asSketched = false;
   /**
    * The last failure and the fixes found for it (F-214). Like the core, the
    * mock finds them one after the other, after the refusal is out. A fix
@@ -1911,9 +2163,11 @@ export function createMockCore(
     const stopped = new Set(
       state.parts.filter((p) => crashes.get(p.id)?.version === mockVersion(p, state.parameters, sizesOf(p))).map((p) => p.id),
     );
-    state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes).map((mesh) =>
+    state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes, asSketched).map((mesh) =>
       stopped.has(mesh.part) ? { part: mesh.part, state: 'failed', bodies: [], error: crashes.get(mesh.part)!.error } : mesh,
     );
+    // F-111, F-117: the elements and the places, worked out from the model.
+    Object.assign(state, laidOut(modelNow()));
     // F-504: the core checks each part after its rebuild; here at once.
     const [committed, fits] = [modelNow(), fitLibrary()];
     state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls, laid, wayChanges).map((checks) => {
@@ -1955,7 +2209,11 @@ export function createMockCore(
     // F-205: a change, a build's or a fix's, waits with its ghost and what it alters.
     state.preview =
       (state.chat.waiting === 'review' || (failed && failed.previewing !== null)) && staged
-        ? mockPreview({ ...modelNow(), meshes: state.meshes }, staged, partMeshes(staged.parts, staged.parameters, meshFiles, stagedBoxes), boxes, stagedBoxes, library)
+        ? {
+            ...mockPreview({ ...modelNow(), meshes: state.meshes }, staged, partMeshes(staged.parts, staged.parameters, meshFiles, stagedBoxes, asSketched), boxes, stagedBoxes, library),
+            skeleton: mockElementChanges(state.skeleton, laidOut(staged).skeleton),
+            places: mockPlaceChanges(state.places, laidOut(staged).places),
+          }
         : null;
     // As in the core: Claude has a price, and a server on this computer costs nothing.
     const priced = model !== null && (models.provider === null || costs.price(models, models.provider).state !== 'unknown');
@@ -2020,12 +2278,13 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, laid };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid };
   }
 
   function showModel(model: Model): void {
     pins = model.pins ?? {};
     feedback = model.feedback ?? noFeedback();
+    layout = model.layout ?? NO_LAYOUT;
     laid = model.laid ?? {};
     state.parts = model.parts;
     state.parameters = model.parameters;
@@ -2036,6 +2295,8 @@ export function createMockCore(
     lifecycleFacts = noLifecycleFacts();
     pins = project.pins ?? {};
     feedback = noFeedback();
+    layout = structuredClone(project.layout) ?? NO_LAYOUT;
+    asSketched = project.asSketched ?? false;
     laid = structuredClone(project.laid ?? {});
     const { defaultOf } = editContext();
     const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins }, defaultOf));
@@ -2060,6 +2321,8 @@ export function createMockCore(
       },
       parts: openingPrints(structuredClone(project.parts), project.parameters, project.printed, RECORDED_AT, sizesOf),
       parameters: structuredClone(project.parameters),
+      skeleton: [],
+      places: [],
       history: structuredClone(project.history),
       recovery: null,
       meshes: [],
@@ -2782,12 +3045,19 @@ export function createMockCore(
       if (!state.project) {
         return fail('no_project', 'no project is open');
       }
+      if (readFailure) {
+        return Promise.reject(readFailure);
+      }
+      if (tool === 'suggest_joints') {
+        return Promise.resolve(suggestJoints(input as Record<string, unknown>, modelNow()));
+      }
       if (tool !== 'measure') {
         return Promise.resolve({
           ok: false,
           measure: {},
           warnings: [],
           affected: [],
+          moves: [],
           error: { code: 'DENIED', message: `${tool} is not a read`, tool, fixes: [] },
         });
       }
@@ -2820,7 +3090,7 @@ export function createMockCore(
       const version = modelRevision.toString(16).padStart(8, '0');
       if (tool === 'export') {
         const measure = { file: `exports/${part}-${version}.${format}`, version, bytes: 48_213 };
-        return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], error: null });
+        return Promise.resolve({ ok: true, measure, warnings: [], affected: [part], moves: [], error: null });
       }
       // F-509: the slicer's 3MF goes on the plate of the part's target, and
       // the answer names the target and the settings it suggests.
@@ -2856,7 +3126,7 @@ export function createMockCore(
       const sizes = drawnSizes(pointsOf(exported, modelNow(), editContext().defaultOf));
       prepare(lifecycleFacts, exported, state.parameters, sizes, liesKey(laid[part]));
       publish();
-      return Promise.resolve({ ok: true, measure, warnings, affected: [part], error: null });
+      return Promise.resolve({ ok: true, measure, warnings, affected: [part], moves: [], error: null });
     },
     fit_table_correct: ({ part, label, based_on }) => {
       const refused = editable('apply_calibration', based_on);
@@ -3016,6 +3286,9 @@ export function createMockCore(
     },
     misfit(reason) {
       misfitReason = reason;
+    },
+    failReads(failure) {
+      readFailure = failure;
     },
     failSaves(failure) {
       if (state.project) {

@@ -1,10 +1,13 @@
 // The right-click menu's state (F-120): which menu is open and where, the
-// form or the question it opened, and what "Measure" measured. It belongs to
+// form, the question or the joint picker it opened, and what "Measure" measured. It belongs to
 // the window (AD-01): a change goes to the core as one `edit_call`, and comes
-// back as a patch.
+// back as a patch. The Design tool bar's open form is here too (F-902).
 import type { CoreState } from '../core-state.svelte';
 import type { MessageKey } from '../i18n/index.svelte';
+import type { JointPick, JointStart, Piece } from '../joints/pieces';
+import type { View } from '../view.svelte';
 import { measure, type Line, type Picked } from '../viewport/measure';
+import type { DesignTool } from './design-bar';
 import type { Target, ToolForm } from './forms';
 
 /** An open menu: about the selection or the picked feature, at a point of the window. */
@@ -31,6 +34,28 @@ export class EditMenu {
   open = $state.raw<OpenMenu | null>(null);
   form = $state.raw<ToolForm | null>(null);
   question = $state.raw<Question | null>(null);
+  /**
+   * The joint being made (F-507). While one of its pieces is missing, the
+   * viewport waits for a click on it; with both, the picker shows.
+   */
+  joint = $state.raw<JointPick | null>(null);
+  /** Finds the two faces where a face or a part touches another piece; the viewport sets it, as it has the meshes. */
+  touching: ((start: JointStart) => JointPick | null) | null = null;
+  /** Whether a piece's face is flat; the viewport sets it too. */
+  flat: ((piece: Piece) => boolean) | null = null;
+  /** The button of the Design tool bar whose form is open beside the view. */
+  bar = $state<DesignTool | null>(null);
+  /**
+   * Whether the core works on what a form sent. No other form opens until
+   * it has answered, so the answer always finds the form it is for.
+   */
+  sending = $state(false);
+  /**
+   * Takes a feature the user picked in the project tree, while the tool
+   * bar's form is open: a sketch or a feature to copy fills its field. An
+   * arrow key that only passes over a feature picks nothing for it.
+   */
+  onfeature: ((part: string, feature: string) => void) | null = null;
   /** What "Measure" measured on the selection, until the selection or the model changes. */
   measured = $state.raw<Line[]>([]);
   /** Counts what was asked, so only the newest answer shows. */
@@ -60,6 +85,19 @@ export class EditMenu {
   hide(): void {
     this.waiting += 1;
     this.open = null;
+  }
+
+  /**
+   * Starts a joint, and opens the picker once both pieces are known. A piece
+   * that `start` does not name is the one that touches it; when nothing
+   * does, the user clicks its face next.
+   */
+  join(view: View, start: JointStart): void {
+    // One form at a time.
+    this.bar = null;
+    const named = 'part' in start ? { a: null, b: null } : start;
+    this.joint = named.b ? named : (this.touching?.(start) ?? named);
+    if (this.joint.b) view.dialog = 'joint';
   }
 
   /** Measures the selected faces or edges with the core's `measure@1` (F-109). */

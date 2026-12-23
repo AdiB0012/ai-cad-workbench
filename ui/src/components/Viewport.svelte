@@ -6,7 +6,7 @@
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { facesNamed } from '../lib/checks';
   import type { Theme, View } from '../lib/view.svelte';
-  import { MeshLoader } from '../lib/viewport/loader';
+  import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
   import { measure, refFor, type FaceRef, type Line, type Picked } from '../lib/viewport/measure';
   import { at, share, snapped, stepFor } from '../lib/viewport/section';
   import {
@@ -19,10 +19,17 @@
     type Section,
   } from '../lib/viewport/scene';
   import { STANDARD_VIEWS, VIEW_KEYS, type StandardView } from '../lib/viewport/views';
-  import type { PartMesh, SelectTarget, Selected } from '../lib/core';
+  import { ghostOf, hiddenKeys, replacedBy, sceneBodies, standsOf, type Ghost, type Stand } from '../lib/viewport/stands';
+  import type { SelectTarget, Selected } from '../lib/core';
+  import { skeletonMarks } from '../lib/assembly';
   import { selectionLabel } from '../lib/selection-label';
+  import { contactOf, isFlat } from '../lib/joints/contact';
+  import { wrongFace, type Piece } from '../lib/joints/pieces';
   import { pickedParts } from '../lib/visibility';
   import ActionButton from './ActionButton.svelte';
+  import AssembleBar from './AssembleBar.svelte';
+  import DesignBar from './DesignBar.svelte';
+  import DesignForm from './DesignForm.svelte';
   import Icon from './Icon.svelte';
   import TargetLine from './TargetLine.svelte';
   import ViewMenu from './ViewMenu.svelte';
@@ -54,7 +61,7 @@
   let extent = $state<[number, number] | null>(null);
   /** Measuring: up to two picked faces, and what the core measured on them (F-109). */
   let measuring = $state(false);
-  let picks = $state<{ at: FaceAt; picked: Picked<FaceRef> }[]>([]);
+  let picks = $state<{ at: FaceAt; picked: Picked<FaceRef> & { place: string | null } }[]>([]);
   /** How many of them the scene draws, for tests. */
   let highlighted = $state(0);
   let lines = $state<Line[]>([]);
@@ -72,28 +79,39 @@
 
   /** How many faces and edges the selection marks in the scene, for tests. */
   let marked = $state(0);
+  /** How many elements of the skeleton the scene draws (F-117), for the legend and for tests. */
+  let elements = $state(0);
 
   /** What the scene shows under a canvas point: a face, or an edge by the two faces it lies between. */
   type Hit = NonNullable<ReturnType<ViewportScene['pickEdgeOrFace']>>;
 
-  /** The parts the user did not hide: only they are clicked, measured and marked (F-109). */
-  function shownMeshes(): PartMesh[] {
-    return core.meshes.filter((m) => !view.hidden.has(m.part));
+  /** The model's bodies: as modeled, or in Assemble mode at the parts' places (F-111). */
+  const stands = $derived(standsOf(view.mode, core.meshes, core.places));
+
+  /** The bodies the scene draws of the parts the user did not hide: only they are clicked, measured and marked (F-109). */
+  function shownStands(): Stand[] {
+    return inScene.filter((s) => !view.hidden.has(s.part));
+  }
+
+  /** The part in view whose body in the scene is `key`. */
+  function bodyOf(key: string): Stand | undefined {
+    return shownStands().find((s) => s.key === key);
   }
 
   /** `at` as the core takes a click on it (F-110), with the part it shows there. */
-  function targetAt(at: Hit): SelectTarget {
-    const part = bodyOf(at.handle)?.part;
-    return 'face' in at
-      ? { face: { handle: at.handle, face: at.face, part } }
-      : { edge: { handle: at.handle, faces: at.faces, part } };
+  function targetAt(at: Hit): SelectTarget | null {
+    const body = bodyOf(at.body);
+    if (!body) return null;
+    const { handle, part } = body;
+    return 'face' in at ? { face: { handle, face: at.face, part } } : { edge: { handle, faces: at.faces, part } };
   }
 
   /** Selects the edge or face under the canvas point `x`, `y`; nothing there clears the selection (F-110). */
   function selectAt(x: number, y: number, add: boolean): void {
     const at = scene?.pickEdgeOrFace(x, y);
-    if (at) {
-      void core.selectTarget(targetAt(at), add);
+    const target = at && targetAt(at);
+    if (target) {
+      void core.selectTarget(target, add);
     } else if (!add && core.selectedRefs.length > 0) {
       void core.clearSelection();
     }
@@ -101,18 +119,18 @@
 
   /** Whether the selection holds `at`, by itself or with its whole part. */
   function isSelected(at: Hit): boolean {
-    const part = bodyOf(at.handle)?.part;
+    const part = bodyOf(at.body)?.part;
     if (core.selectedRefs.some((s) => s.kind === 'part' && s.part === part)) {
       return true;
     }
     const { faces, edges } = marks(core.selectedRefs);
     if ('face' in at) {
-      return faces.some((f) => f.handle === at.handle && f.face === at.face);
+      return faces.some((f) => f.body === at.body && f.face === at.face);
     }
     const [one, other] = at.faces;
     return edges.some(
-      ({ handle, a, b }) =>
-        handle === at.handle && ((a.includes(one) && b.includes(other)) || (a.includes(other) && b.includes(one))),
+      ({ body, a, b }) =>
+        body === at.body && ((a.includes(one) && b.includes(other)) || (a.includes(other) && b.includes(one))),
     );
   }
 
@@ -124,82 +142,108 @@
   async function menuAt(event: PointerEvent): Promise<void> {
     const at = scene?.pickEdgeOrFace(event.offsetX, event.offsetY);
     const { clientX, clientY } = event;
-    if (at) {
-      const ready = isSelected(at) ? Promise.resolve(true) : core.selectTarget(targetAt(at), false);
+    const target = at && targetAt(at);
+    if (target) {
+      const ready = isSelected(at) ? Promise.resolve(true) : core.selectTarget(target, false);
       await menu.showOnce(ready, 'selection', clientX, clientY);
     }
   }
 
-  /** The faces and edges of the parts in view that the selection names. */
+  /** The faces and edges of the parts in view that the selection names, at each place of a part. */
   function marks(selection: Selected[]): { faces: FaceAt[]; edges: EdgesBetween[] } {
     const faces: FaceAt[] = [];
     const edges: EdgesBetween[] = [];
-    const meshes = shownMeshes();
-    for (const selected of selection) {
-      const part = meshes.find((m) => m.part === selected.part);
-      for (const body of part?.bodies ?? []) {
-        const carrying = (name: string) => body.faces.flatMap((names, i) => (names.includes(name) ? [i] : []));
-        const reference = selected.reference;
+    const shown = shownStands();
+    for (const { part, reference } of selection) {
+      for (const { key, faces: names } of shown.filter((s) => s.part === part)) {
+        const carrying = (name: string) => names.flatMap((own, i) => (own.includes(name) ? [i] : []));
         if (!reference) {
-          body.faces.forEach((_, face) => faces.push({ handle: body.handle, face }));
+          names.forEach((_, face) => faces.push({ body: key, face }));
         } else if ('face' in reference) {
-          for (const face of carrying(reference.face)) faces.push({ handle: body.handle, face });
+          for (const face of carrying(reference.face)) faces.push({ body: key, face });
         } else {
-          edges.push({ handle: body.handle, a: carrying(reference.edge[0]), b: carrying(reference.edge[1]) });
+          edges.push({ body: key, a: carrying(reference.edge[0]), b: carrying(reference.edge[1]) });
         }
       }
     }
     return { faces, edges };
   }
 
-
-  /** The part in view and the faces' names of the body whose mesh is `handle`. */
-  function bodyOf(handle: string): { part: string; faces: string[][] } | null {
-    for (const part of shownMeshes()) {
-      const body = part.bodies.find((b) => b.handle === handle);
-      if (body) {
-        return { part: part.part, faces: body.faces };
-      }
-    }
-    return null;
-  }
-
   /** Picks the face under the canvas point `x`, `y`; a third pick starts again. */
   function pickAt(x: number, y: number): void {
     const at = scene?.pick(x, y);
-    const body = at ? bodyOf(at.handle) : null;
+    const body = at ? bodyOf(at.body) : null;
     if (!at || !body) {
       return;
     }
-    const picked = { part: body.part, ref: refFor(body.faces, at.face) };
+    const picked = { part: body.part, place: body.place, ref: refFor(body.faces, at.face) };
     picks = [...(picks.length >= 2 ? [] : picks), { at, picked }];
   }
 
+  /** Whether the viewport waits for a click on a piece of a joint (F-507). */
+  const joining = $derived(menu.joint !== null && menu.joint.b === null);
+  /** Why the last click took no face for the joint. */
+  let refusedFace = $state<ReturnType<typeof wrongFace>>(null);
+
+  /** `piece` as the selection holds a face, so the scene marks it. */
+  function asSelected({ part, face }: Piece): Selected {
+    return { part, kind: 'face', reference: { face } };
+  }
+
+  /** Takes the face under the canvas point `x`, `y` as the joint's next piece. */
+  function joinAt(x: number, y: number): void {
+    const at = scene?.pick(x, y);
+    const body = at ? bodyOf(at.body) : null;
+    const ref = at && body ? refFor(body.faces, at.face) : null;
+    if (!body || !ref) {
+      return;
+    }
+    const piece = { part: body.part, face: ref.face };
+    const a = menu.joint?.a ?? null;
+    refusedFace = wrongFace(piece, a, core.meshes, isFlat(piece, core.meshes, loadedBodies));
+    if (!refusedFace) menu.join(view, a ? { a, b: piece } : { a: piece, b: null });
+  }
+
+  // A joint waits for its next piece only while its first one is there,
+  // and not beside a measurement. It ends when another dialog takes the
+  // picker's place.
+  $effect(() => {
+    if (!joining) {
+      refusedFace = null;
+      if (menu.joint && view.dialog !== 'joint') menu.joint = null;
+      return;
+    }
+    measuring = false;
+    picks = [];
+    const a = menu.joint?.a;
+    const there = !a || core.meshes.some((m) => m.part === a.part && m.bodies.some((body) => body.faces.some((names) => names.includes(a.face))));
+    if (!there || core.recovery) menu.joint = null;
+  });
+
   /**
    * After the model or what shows of it changed: each pick finds its face
-   * again by name in its part's new mesh, or is dropped, also with a part
-   * the user hid. The measurements follow.
+   * again by name in its part's new mesh, at the same place, or is dropped,
+   * also with a part the user hid. The measurements follow.
    */
   function keepPicks(): void {
     if (picks.length === 0) {
       return;
     }
-    const meshes = inScene.filter((m) => !view.hidden.has(m.part));
+    const shown = shownStands();
     const kept = picks.flatMap(({ at, picked }) => {
-      const part = meshes.find((m) => m.part === picked.part);
       const name = picked.ref?.face;
-      for (const body of part?.bodies ?? []) {
-        if (body.handle === at.handle) {
+      for (const { key, faces } of shown.filter((s) => s.part === picked.part && s.place === picked.place)) {
+        if (key === at.body) {
           return [{ at, picked }];
         }
-        const face = name ? body.faces.findIndex((names) => names.includes(name)) : -1;
+        const face = name ? faces.findIndex((names) => names.includes(name)) : -1;
         if (face >= 0) {
-          return [{ at: { handle: body.handle, face }, picked }];
+          return [{ at: { body: key, face }, picked }];
         }
       }
       return [];
     });
-    if (kept.some((k, i) => k.at.handle !== picks[i]?.at.handle) || kept.length !== picks.length) {
+    if (kept.some((k, i) => k.at.body !== picks[i]?.at.body) || kept.length !== picks.length) {
       picks = kept;
     }
   }
@@ -228,19 +272,16 @@
   }
 
   /**
-   * The parts whose meshes the scene draws, and those of the ghost. They
-   * follow the core's slices once the meshes have loaded, so a hidden part
-   * stays hidden meanwhile and a pick waits for its new mesh.
+   * The bodies the scene draws, and those of the ghost. They follow the
+   * core's slices once the meshes have loaded, so a hidden part stays
+   * hidden meanwhile and a pick waits for its new mesh.
    */
-  let inScene: PartMesh[] = [];
-  let inGhost: PartMesh[] = [];
-
-  /** The handles in `meshes` that only hidden parts have: parts of one shape share a mesh, which shows while one of them does. */
-  function hiddenHandles(meshes: PartMesh[]): string[] {
-    const handles = (parts: PartMesh[]) => parts.flatMap((m) => m.bodies.map((b) => b.handle));
-    const shown = new Set(handles(meshes.filter((m) => !view.hidden.has(m.part))));
-    return handles(meshes).filter((handle) => !shown.has(handle));
-  }
+  let inScene: Stand[] = [];
+  /** The meshes the model's bodies are drawn from, each as it was modeled. */
+  let loadedBodies: LoadedBody[] = [];
+  let inGhost: Stand[] = [];
+  /** The mode the scene shows, which changes with its bodies. */
+  let sceneMode = view.mode;
 
   /**
    * Hides the bodies of the parts the user hid, and their ghosts (F-109),
@@ -248,7 +289,8 @@
    * with what shows.
    */
   function followShown(current: ViewportScene): void {
-    current.setHidden(hiddenHandles(inScene), hiddenHandles(inGhost));
+    current.setHidden(hiddenKeys(inScene, view.hidden), hiddenKeys(inGhost, view.hidden));
+    current.setGround(sceneMode === 'assemble');
     drawn = current.drawn;
     ghosted = current.ghosted;
     keepSection(current);
@@ -262,7 +304,7 @@
   /** Looks from `standard` at all in view, with the selected parts in the middle (F-109). */
   function look(current: ViewportScene, standard: StandardView): void {
     const picked = pickedParts(core);
-    current.lookFrom(standard, shownMeshes().filter((m) => picked.includes(m.part)).flatMap((m) => m.bodies.map((b) => b.handle)));
+    current.lookFrom(standard, shownStands().filter((s) => picked.includes(s.part)).map((s) => s.key));
   }
 
   /**
@@ -326,6 +368,8 @@
       modelCut: style.getPropertyValue('--model-cut').trim() || '#7EA2F0',
       picked: style.getPropertyValue('--accent').trim() || '#2563EB',
       ghost: style.getPropertyValue('--accent').trim() || '#2563EB',
+      skeleton: style.getPropertyValue('--muted').trim() || '#62626B',
+      label: style.getPropertyValue('--panel').trim() || '#FFFFFF',
     };
   }
 
@@ -351,6 +395,8 @@
     }
     const current = new ViewportScene(canvas, colors());
     scene = current;
+    menu.touching = (start) => contactOf(start, core.meshes, loadedBodies);
+    menu.flat = (piece) => isFlat(piece, core.meshes, loadedBodies);
     shownView = current.view;
     current.onmove = () => (shownView = current.view);
     // Browser tests click on faces where the scene shows them.
@@ -398,9 +444,20 @@
         shortcut: 'Escape',
         // Only a selection the user can see is cleared; otherwise Escape
         // goes on, so nothing hidden changes.
-        enabled: () => !measuring && core.selectedRefs.length > 0,
+        // The key ends a joint that waits for a click first.
+        enabled: () => joining || (!measuring && core.selectedRefs.length > 0),
         passWhenDisabled: true,
-        run: () => void core.clearSelection(),
+        run: () => {
+          if (joining) menu.joint = null;
+          else void core.clearSelection();
+        },
+      }),
+      actions.register({
+        id: 'joint.cancel',
+        label: () => 'form.cancel',
+        title: () => 'joint.cancel',
+        palette: false,
+        run: () => (menu.joint = null),
       }),
       actions.register({
         id: 'measure.clear',
@@ -420,6 +477,7 @@
         run: () => {
           measuring = !measuring;
           picks = [];
+          menu.joint = null;
         },
       }),
       actions.register({
@@ -445,27 +503,35 @@
       unregister.forEach((remove) => remove());
       current.dispose();
       scene = null;
+      menu.touching = null;
+      menu.flat = null;
       loader.clear();
       ghostLoader.clear();
     };
   });
 
-  // The scene follows the core's meshes slice.
+  // The scene follows the core's meshes slice, and in Assemble mode where
+  // the parts stand (F-111).
   $effect(() => {
     const current = scene;
-    const meshes = core.meshes;
+    const [now, mode] = [stands, view.mode];
     if (!current) {
       return;
     }
-    void loader.view(meshes).then((loaded) => {
+    void loader.view(core.meshes).then((loaded) => {
       // A newer view, or a scene taken down, makes this one stale.
       if (!loaded || scene !== current) {
         return;
       }
-      current.setBodies(loaded.bodies);
-      inScene = meshes;
+      current.setBodies(sceneBodies(now, loaded.bodies));
+      loadedBodies = loaded.bodies;
+      inScene = now;
+      const switched = mode !== sceneMode;
+      sceneMode = mode;
       unloaded = loaded.failed;
       followShown(current);
+      // One part and a whole assembly differ in size: the view fits the new mode's.
+      if (switched) current.fitView();
     });
   });
 
@@ -479,18 +545,22 @@
 
   // F-205: the ghost of a waiting change shows over the model, which shows
   // the parts the change replaces see-through. A hidden part hides its ghost.
+  const ghost = $derived.by((): Ghost => {
+    const change = core.pendingChange;
+    return change ? ghostOf(view.mode, change.meshes, core.meshes, core.places, change.places) : { meshes: [], stands: [] };
+  });
   $effect(() => {
     const current = scene;
-    const ghost = core.pendingChange?.meshes ?? [];
+    const now = ghost;
     if (!current) {
       return;
     }
-    void ghostLoader.view(ghost).then((loaded) => {
+    void ghostLoader.view(now.meshes).then((loaded) => {
       if (!loaded || scene !== current) {
         return;
       }
-      current.setGhost(loaded.bodies);
-      inGhost = ghost;
+      current.setGhost(sceneBodies(now.stands, loaded.bodies));
+      inGhost = now.stands;
       ghostUnloaded = loaded.failed;
       followShown(current);
     });
@@ -498,14 +568,32 @@
 
   $effect(() => {
     void drawn;
-    const parts = replacedParts;
-    scene?.setReplaced(core.meshes.filter((m) => parts.has(m.part)).flatMap((m) => m.bodies.map((b) => b.handle)));
+    const places = view.mode === 'assemble' ? (core.pendingChange?.places ?? []) : [];
+    scene?.setReplaced(replacedBy(stands, replacedParts, places));
   });
 
-  // The selection shows over its bodies; while measuring, the picks do.
+  // F-117: the skeleton shows while the parts stand on it, sized to them.
   $effect(() => {
     void drawn;
-    const { faces, edges } = measuring ? { faces: [], edges: [] } : marks(core.selectedRefs);
+    void ghosted;
+    scene?.setSkeleton(view.mode === 'assemble' ? skeletonMarks(core, view) : []);
+    elements = scene?.elements ?? 0;
+  });
+
+  // The selection shows over its bodies; while measuring, the picks do, and
+  // while a joint is made, the faces of its two pieces.
+  $effect(() => {
+    void drawn;
+    const selection = menu.joint ? [menu.joint.a, menu.joint.b].flatMap((piece) => (piece ? [asSelected(piece)] : [])) : core.selectedRefs;
+    const { faces, edges } = measuring ? { faces: [], edges: [] } : marks(selection);
+    // The place whose form is open shows which of a part's places it is (F-111).
+    const form = view.layoutForm;
+    const place = form?.kind === 'place' ? form.place : null;
+    if (place !== null && !measuring) {
+      for (const { key, faces: names } of shownStands().filter((s) => s.place === place)) {
+        names.forEach((_, face) => faces.push({ body: key, face }));
+      }
+    }
     scene?.setSelected(faces, edges);
     marked = scene?.marked ?? 0;
   });
@@ -519,7 +607,7 @@
       return;
     }
     untrack(() => {
-      if (current.frameFaces(facesNamed(core.meshes, focus.part, focus.faces))) {
+      if (current.frameFaces(facesNamed(shownStands(), focus.part, focus.faces))) {
         view.focus = null;
       }
     });
@@ -593,7 +681,8 @@
     data-picked={highlighted}
     data-marked={marked}
     data-ghost={ghosted}
-    class:measuring
+    data-skeleton={elements}
+    class:measuring={measuring || joining}
     onpointerdown={(event) => {
       // A click of the primary button picks and one of the right button opens
       // the menu; a drag of either turns or moves the view.
@@ -606,9 +695,11 @@
         return;
       }
       if (event.button === 2) {
-        if (!measuring) void menuAt(event);
+        if (!measuring && !joining) void menuAt(event);
       } else if (event.button !== 0) {
         return;
+      } else if (joining) {
+        joinAt(event.offsetX, event.offsetY);
       } else if (measuring) {
         pickAt(event.offsetX, event.offsetY);
       } else {
@@ -628,6 +719,82 @@
         <ActionButton id="viewport.fit"><Icon name="fit" /></ActionButton>
       </div>
       <ViewMenu shown={shownView} />
+    {/if}
+    {#if measuring}
+      <section class="measure" aria-label={t('viewport.measurePanel')}>
+        {#if picks.length === 0}
+          <p>{t('viewport.measureHint')}</p>
+        {:else}
+          <ul class="picked">
+            {#each picks as { picked }, i (i)}
+              {#if picked.ref}
+                <li>
+                  {t(picked.ref.expect ? 'viewport.measurePickedAll' : 'viewport.measurePicked', {
+                    part: picked.part,
+                    name: picked.ref.face,
+                  })}
+                </li>
+              {/if}
+            {/each}
+          </ul>
+          {@render measurements(lines)}
+          <ActionButton id="measure.clear" variant="text" />
+        {/if}
+      </section>
+    {/if}
+    {#if !measuring && !joining && core.selectedRefs.length > 0}
+      <section class="selection" class:beside={menu.bar !== null} aria-label={t('selection.panel')}>
+        <ul>
+          {#each core.selectedRefs as selected, i (i)}
+            <li>{selectionLabel(selected)}</li>
+          {/each}
+        </ul>
+        {#if menu.measured.length > 0}{@render measurements(menu.measured)}{/if}
+        <ActionButton id="selection.clear" variant="text" />
+      </section>
+    {/if}
+    {#if view.hidden.size > 0 || waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
+      <ul class="status" role="status" aria-label={t('viewport.status')}>
+        {#if view.hidden.size > 0}
+          <li class="hidden">
+            <span>{t('viewport.hidden', { count: view.hidden.size })}</span>
+            <ActionButton id="parts.showAll" variant="text" tone="secondary" />
+          </li>
+        {/if}
+        {#if waiting > 0}
+          <li>{t('viewport.building', { count: waiting })}</li>
+        {/if}
+        {#if ghostWaiting > 0}
+          <li>{t('viewport.buildingPreview', { count: ghostWaiting })}</li>
+        {/if}
+        {#each notShown as [part, why], i (i)}
+          <li class="not-shown">
+            <span>{t('viewport.notShown', { part, reason: why })}</span>
+            {#if broken.has(part)}<ActionButton id={`fix.search.${part}`} variant="text" tone="secondary" />{/if}
+          </li>
+        {/each}
+        {#each ghostNotShown as [part, why], i (i)}
+          <li class="not-shown">{t('viewport.notShownPreview', { part, reason: why })}</li>
+        {/each}
+      </ul>
+    {/if}
+  {:else}
+    <p class="no-webgl" role="alert">{t('viewport.noWebgl')}</p>
+  {/if}
+  <!-- What stands at the top of the view, one below the other: the mode's
+       tool bar, the legend, what the next click does for a joint, the cut
+       and the form of the tool in use. -->
+  <div class="top">
+    {#if core.project && view.mode === 'design'}<DesignBar />{:else if view.mode === 'assemble'}<AssembleBar />{/if}
+    <!-- The legend names the assistant's change; a fix's card names its preview itself (F-214). -->
+    {#if ghosted > 0 && core.fixes === null}
+      <p class="legend"><span class="dash" aria-hidden="true"></span>{t('viewport.legendPreview')}</p>
+    {/if}
+    {#if joining && menu.joint}
+      <div class="joining">
+        <p role="status">{#if refusedFace}{t(`joint.refused.${refusedFace}`)}{:else if !menu.joint.a}{t('joint.pickFirst')}{:else}{t('joint.pickOther', { part: menu.joint.a.part })}{/if}</p>
+        <ActionButton id="joint.cancel" variant="text" tone="secondary" />
+      </div>
     {/if}
     {#if section && extent}
       {@const [low, high] = extent}
@@ -663,71 +830,8 @@
         </label>
       </div>
     {/if}
-    {#if measuring}
-      <section class="measure" aria-label={t('viewport.measurePanel')}>
-        {#if picks.length === 0}
-          <p>{t('viewport.measureHint')}</p>
-        {:else}
-          <ul class="picked">
-            {#each picks as { picked }, i (i)}
-              {#if picked.ref}
-                <li>
-                  {t(picked.ref.expect ? 'viewport.measurePickedAll' : 'viewport.measurePicked', {
-                    part: picked.part,
-                    name: picked.ref.face,
-                  })}
-                </li>
-              {/if}
-            {/each}
-          </ul>
-          {@render measurements(lines)}
-          <ActionButton id="measure.clear" variant="text" />
-        {/if}
-      </section>
-    {/if}
-    {#if !measuring && core.selectedRefs.length > 0}
-      <section class="selection" aria-label={t('selection.panel')}>
-        <ul>
-          {#each core.selectedRefs as selected, i (i)}
-            <li>{selectionLabel(selected)}</li>
-          {/each}
-        </ul>
-        {#if menu.measured.length > 0}{@render measurements(menu.measured)}{/if}
-        <ActionButton id="selection.clear" variant="text" />
-      </section>
-    {/if}
-    <!-- The legend names the assistant's change; a fix's card names its preview itself (F-214). -->
-    {#if ghosted > 0 && core.fixes === null}
-      <p class="legend"><span class="dash" aria-hidden="true"></span>{t('viewport.legendPreview')}</p>
-    {/if}
-    {#if view.hidden.size > 0 || waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
-      <ul class="status" role="status" aria-label={t('viewport.status')}>
-        {#if view.hidden.size > 0}
-          <li class="hidden">
-            <span>{t('viewport.hidden', { count: view.hidden.size })}</span>
-            <ActionButton id="parts.showAll" variant="text" tone="secondary" />
-          </li>
-        {/if}
-        {#if waiting > 0}
-          <li>{t('viewport.building', { count: waiting })}</li>
-        {/if}
-        {#if ghostWaiting > 0}
-          <li>{t('viewport.buildingPreview', { count: ghostWaiting })}</li>
-        {/if}
-        {#each notShown as [part, why], i (i)}
-          <li class="not-shown">
-            <span>{t('viewport.notShown', { part, reason: why })}</span>
-            {#if broken.has(part)}<ActionButton id={`fix.search.${part}`} variant="text" tone="secondary" />{/if}
-          </li>
-        {/each}
-        {#each ghostNotShown as [part, why], i (i)}
-          <li class="not-shown">{t('viewport.notShownPreview', { part, reason: why })}</li>
-        {/each}
-      </ul>
-    {/if}
-  {:else}
-    <p class="no-webgl" role="alert">{t('viewport.noWebgl')}</p>
-  {/if}
+    {#if menu.bar}{#key menu.bar}<DesignForm button={menu.bar} />{/key}{/if}
+  </div>
   {#if core.project}
     <TargetLine part={shownPart?.id ?? null} made={(shownPart ?? core.project).made_for} place="viewport" />
   {/if}
@@ -767,12 +871,23 @@
   .tools :global(.ib[aria-pressed='true']) {
     background: var(--sunken);
   }
-  .section {
+  /* Clicks beside what stands here go to the view. It ends above the "made for" line. */
+  .top {
     position: absolute;
-    left: 12px;
-    top: 12px;
+    inset: 12px 12px 40px;
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .section {
+    flex: none;
+    align-self: flex-start;
+    pointer-events: auto;
+    box-sizing: border-box;
     /* Room for the view menu beside it. */
-    max-width: calc(100% - 160px);
+    max-width: calc(100% - 136px);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -818,6 +933,10 @@
     border-radius: 8px;
     font-size: 12px;
     box-shadow: var(--elev-2);
+  }
+  /* Room for the tool bar's form at the left. */
+  .selection.beside {
+    max-width: min(360px, calc(100% - 384px));
   }
   .selection ul {
     margin: 0 0 6px;
@@ -894,11 +1013,8 @@
     color: var(--text);
   }
   .legend {
-    position: absolute;
-    top: 12px;
-    left: 50%;
-    transform: translateX(-50%);
-    max-width: calc(100% - 24px);
+    flex: none;
+    align-self: center;
     margin: 0;
     display: flex;
     align-items: center;
@@ -911,6 +1027,29 @@
     color: var(--accent);
     pointer-events: none;
     box-shadow: var(--elev-2);
+  }
+  /* What the next click does, where the eye is: over the model, below the tool bar. */
+  .joining {
+    flex: none;
+    align-self: center;
+    pointer-events: auto;
+    box-sizing: border-box;
+    max-width: min(460px, 100%);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 8px 8px 12px;
+    background: var(--panel);
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    box-shadow: var(--elev-2);
+  }
+  .joining p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .joining :global(.btn) {
+    flex: none;
   }
   .dash {
     width: 16px;

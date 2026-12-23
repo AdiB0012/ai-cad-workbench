@@ -27,8 +27,11 @@ import {
   WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import type { Pose } from '../core';
 import { GhostLayer } from './ghost';
 import { edgeSegments, segmentEdges, type ParsedMesh } from './mesh';
+import { stand } from './pose';
+import { SkeletonLayer, type SkeletonMark } from './skeleton';
 import { directionOf, viewOf, type StandardView } from './views';
 
 /** Colours the scene takes from the theme's CSS variables. */
@@ -47,23 +50,27 @@ export interface SceneColors {
   picked: string;
   /** The ghost of a change that waits for the user (F-205). */
   ghost: string;
+  /** The skeleton's planes, axes and points (F-117). */
+  skeleton: string;
+  /** The plate behind an element's name. */
+  label: string;
 }
 
-/** One face of one body's mesh: the mesh's handle and the face's number in it. */
+/** One face of one body: the body's key in the scene and the face's number in its mesh. */
 export interface FaceAt {
-  handle: string;
+  body: string;
   face: number;
 }
 
-/** One edge of one body's mesh, by the two faces it lies between. */
+/** One edge of one body, by the two faces it lies between. */
 export interface EdgeAt {
-  handle: string;
+  body: string;
   faces: [number, number];
 }
 
-/** The edges of one body's mesh between any face of `a` and any face of `b`. */
+/** The edges of one body between any face of `a` and any face of `b`. */
 export interface EdgesBetween {
-  handle: string;
+  body: string;
   a: number[];
   b: number[];
 }
@@ -84,8 +91,10 @@ const AXES: Record<Axis, Vector3> = { x: new Vector3(1, 0, 0), y: new Vector3(0,
 
 /** One body to draw. */
 export interface SceneBody {
-  /** The mesh's handle: the same handle is the same mesh. */
-  handle: string;
+  /** Names the body: the same key is the same mesh, here or elsewhere (see `Stand`). */
+  key: string;
+  /** Where it stands, or `null` for a body as modeled (F-111). */
+  pose: Pose | null;
   mesh: ParsedMesh;
   /** Its part waits for a rebuild, so the mesh may be out of date. */
   waiting: boolean;
@@ -120,9 +129,12 @@ const FIT_MARGIN = 1.15;
 /** A face shown from a check's finding is framed as at least this big, so a sliver does not fill the view. */
 const FOCUS_MIN_RADIUS_MM = 5;
 
-/** The build plane: 300 mm across in 10 mm squares. Lengths are millimetres (NF-21). */
+/** The build plane: at least 300 mm across, in 10 mm squares. Lengths are millimetres (NF-21). */
 const GRID_SIZE_MM = 300;
-const GRID_DIVISIONS = 30;
+const GRID_STEP_MM = 10;
+/** The ground under an assembly grows by this much at a time, up to the largest. */
+const GROUND_STEP_MM = 100;
+const GROUND_MAX_MM = 2000;
 
 /** How far the camera stays from the middle of the plane while the scene is empty, in mm. */
 const HOME_DISTANCE_MM = 420;
@@ -152,8 +164,11 @@ export class ViewportScene {
   private readonly camera = new PerspectiveCamera(35, 1, 0.5, 20_000);
   private readonly controls: OrbitControls;
   private grid: GridHelper | null = null;
+  /** How far the grid reaches from side to side, in mm. */
+  private across = GRID_SIZE_MM;
+  private colors!: SceneColors;
   private frame = 0;
-  /** What is drawn, by handle. */
+  /** What is drawn, by key. */
   private readonly bodies = new Map<string, Drawn>();
   // Shared by every body; their colours follow the theme.
   private readonly faces = new MeshStandardMaterial({
@@ -204,6 +219,8 @@ export class ViewportScene {
    * dashed edges. It cannot be picked.
    */
   private readonly ghost = new GhostLayer();
+  /** The named planes, axes and points the parts stand on, in Assemble mode (F-117). */
+  private readonly skeleton = new SkeletonLayer();
   /** The bodies a waiting change replaces: drawn see-through, like a part that waits. */
   private replaced = new Set<string>();
   /** The bodies of hidden parts: kept, but neither drawn nor picked, cut or fitted (F-109). */
@@ -233,7 +250,7 @@ export class ViewportScene {
     headlight.position.set(0.3, 0.5, 1);
     this.camera.add(headlight);
     this.scene.add(this.camera);
-    this.scene.add(this.ghost.group);
+    this.scene.add(this.ghost.group, this.skeleton.group);
 
     // Cuts apply to the model only, not to the build plane.
     this.renderer.localClippingEnabled = true;
@@ -243,15 +260,16 @@ export class ViewportScene {
   }
 
   /**
-   * Draws `bodies` and nothing else. A handle drawn before keeps its
-   * geometry; one no longer listed is removed and freed. When the first
+   * Draws `bodies` and nothing else. A body drawn before keeps its
+   * geometry, also when it stands elsewhere now; one no longer listed is
+   * removed and freed. When the first
    * bodies appear in an empty scene, the iso view fits them.
    */
   setBodies(bodies: SceneBody[]): void {
     const wasEmpty = this.bodies.size === 0;
-    const listed = new Set(bodies.map((b) => b.handle));
-    for (const [handle, drawn] of this.bodies) {
-      if (!listed.has(handle)) {
+    const listed = new Set(bodies.map((b) => b.key));
+    for (const [key, drawn] of this.bodies) {
+      if (!listed.has(key)) {
         this.highlights = this.highlights.filter((mesh) => {
           if (mesh.parent === drawn.group) {
             dropHighlight(mesh);
@@ -273,20 +291,21 @@ export class ViewportScene {
         this.scene.remove(drawn.group);
         drawn.mesh.geometry.dispose();
         drawn.edges.geometry.dispose();
-        this.bodies.delete(handle);
+        this.bodies.delete(key);
       }
     }
     for (const body of bodies) {
-      let drawn = this.bodies.get(body.handle);
+      let drawn = this.bodies.get(body.key);
       if (!drawn) {
         drawn = this.draw(body.mesh);
-        drawn.group.name = body.handle;
-        this.bodies.set(body.handle, drawn);
+        drawn.group.name = body.key;
+        this.bodies.set(body.key, drawn);
         this.scene.add(drawn.group);
       }
+      stand(drawn.group, body.pose);
       drawn.waiting = body.waiting;
       drawn.standard = body.standard;
-      this.dress(body.handle, drawn);
+      this.dress(body.key, drawn);
     }
     if (wasEmpty && this.bodies.size > 0) {
       this.lookFrom('iso');
@@ -307,8 +326,8 @@ export class ViewportScene {
   }
 
   /** Gives a body the materials of its state: see-through while its part waits or a change replaces it. */
-  private dress(handle: string, drawn: Drawn): void {
-    const dim = drawn.waiting || this.replaced.has(handle);
+  private dress(key: string, drawn: Drawn): void {
+    const dim = drawn.waiting || this.replaced.has(key);
     if (drawn.standard) {
       drawn.mesh.material = dim ? this.waitingStandardFaces : this.standardFaces;
     } else {
@@ -317,34 +336,34 @@ export class ViewportScene {
     drawn.edges.material = dim ? this.waitingEdges : this.edges;
     drawn.cut.material = dim ? this.waitingCut : this.cut;
     drawn.cut.visible = this.showsCut();
-    drawn.group.visible = !this.hidden.has(handle);
+    drawn.group.visible = !this.hidden.has(key);
   }
 
   /**
-   * Hides the bodies `handles` names and the ghost's bodies `ghosts` names,
+   * Hides the bodies `keys` names and the ghost's bodies `ghosts` names,
    * and shows every other one (F-109). A hidden body keeps its geometry, so
    * showing it again costs nothing. It takes no click and no cut, and no
    * view makes room for it.
    */
-  setHidden(handles: Iterable<string>, ghosts: Iterable<string>): void {
-    this.hidden = new Set(handles);
+  setHidden(keys: Iterable<string>, ghosts: Iterable<string>): void {
+    this.hidden = new Set(keys);
     this.ghost.setHidden(ghosts);
-    for (const [handle, drawn] of this.bodies) {
-      this.dress(handle, drawn);
+    for (const [key, drawn] of this.bodies) {
+      this.dress(key, drawn);
     }
     this.requestRender();
   }
 
-  /** The bodies in view, by handle: all but the hidden ones. */
+  /** The bodies in view, by key: all but the hidden ones. */
   private shown(): [string, Drawn][] {
-    return [...this.bodies].filter(([handle]) => !this.hidden.has(handle));
+    return [...this.bodies].filter(([key]) => !this.hidden.has(key));
   }
 
-  /** Draws the bodies `handles` names see-through: those a waiting change replaces (F-205). */
-  setReplaced(handles: Iterable<string>): void {
-    this.replaced = new Set(handles);
-    for (const [handle, drawn] of this.bodies) {
-      this.dress(handle, drawn);
+  /** Draws the bodies `keys` names see-through: those a waiting change replaces (F-205). */
+  setReplaced(keys: Iterable<string>): void {
+    this.replaced = new Set(keys);
+    for (const [key, drawn] of this.bodies) {
+      this.dress(key, drawn);
     }
     this.requestRender();
   }
@@ -357,6 +376,20 @@ export class ViewportScene {
   setGhost(bodies: SceneBody[]): void {
     this.ghost.set(bodies);
     this.requestRender();
+  }
+
+  /**
+   * Draws the elements `marks` of the skeleton, sized to what is in view,
+   * and nothing else of it; an empty list takes the skeleton away (F-117).
+   */
+  setSkeleton(marks: SkeletonMark[]): void {
+    this.skeleton.set(marks, this.box());
+    this.requestRender();
+  }
+
+  /** How many elements of the skeleton show, for the legend and for tests. */
+  get elements(): number {
+    return this.skeleton.size;
   }
 
   /** The bodies the ghost shows, for the legend and for tests. */
@@ -439,8 +472,8 @@ export class ViewportScene {
       if (!drawn || hit.faceIndex === undefined || hit.faceIndex === null) {
         continue;
       }
-      const [handle, { parsed }] = drawn;
-      return { handle, face: faceOf(parsed.faceStart, hit.faceIndex) };
+      const [body, { parsed }] = drawn;
+      return { body, face: faceOf(parsed.faceStart, hit.faceIndex) };
     }
     return null;
   }
@@ -465,12 +498,13 @@ export class ViewportScene {
       const p = v.clone().project(this.camera);
       return [((p.x + 1) / 2) * width, ((1 - p.y) / 2) * height, p.z];
     };
-    let best: { handle: string; edge: number; distance: number } | null = null;
-    for (const [handle, drawn] of this.shown()) {
+    let best: { body: string; edge: number; distance: number } | null = null;
+    for (const [body, drawn] of this.shown()) {
       const points = drawn.edges.geometry.getAttribute('position');
+      const { matrixWorld } = drawn.group;
       for (let segment = 0; 2 * segment + 1 < points.count; segment += 1) {
-        a.fromBufferAttribute(points, 2 * segment);
-        b.fromBufferAttribute(points, 2 * segment + 1);
+        a.fromBufferAttribute(points, 2 * segment).applyMatrix4(matrixWorld);
+        b.fromBufferAttribute(points, 2 * segment + 1).applyMatrix4(matrixWorld);
         const [ax, ay, az] = onScreen(a);
         const [bx, by, bz] = onScreen(b);
         // Behind the camera or beyond its far plane.
@@ -491,15 +525,15 @@ export class ViewportScene {
         }
         const edge = drawn.segmentEdge[segment];
         if (edge !== undefined) {
-          best = { handle, edge, distance };
+          best = { body, edge, distance };
         }
       }
     }
     if (!best) {
       return face;
     }
-    const { edgeFaces } = this.bodies.get(best.handle)!.parsed;
-    return { handle: best.handle, faces: [edgeFaces[2 * best.edge]!, edgeFaces[2 * best.edge + 1]!] };
+    const { edgeFaces } = this.bodies.get(best.body)!.parsed;
+    return { body: best.body, faces: [edgeFaces[2 * best.edge]!, edgeFaces[2 * best.edge + 1]!] };
   }
 
   /**
@@ -531,8 +565,8 @@ export class ViewportScene {
       }
     }
     this.selectionMarks = [];
-    for (const { handle, face } of faces) {
-      const drawn = this.bodies.get(handle);
+    for (const { body, face } of faces) {
+      const drawn = this.bodies.get(body);
       const from = drawn?.parsed.faceStart[face];
       const to = drawn?.parsed.faceStart[face + 1];
       if (!drawn || from === undefined || to === undefined) {
@@ -545,8 +579,8 @@ export class ViewportScene {
       drawn.group.add(mark);
       this.selectionMarks.push(mark);
     }
-    for (const { handle, a, b } of edges) {
-      const drawn = this.bodies.get(handle);
+    for (const { body, a, b } of edges) {
+      const drawn = this.bodies.get(body);
       if (!drawn) {
         continue;
       }
@@ -590,8 +624,8 @@ export class ViewportScene {
       dropHighlight(mesh);
     }
     this.highlights = [];
-    for (const { handle, face } of picked) {
-      const drawn = this.bodies.get(handle);
+    for (const { body, face } of picked) {
+      const drawn = this.bodies.get(body);
       if (!drawn) {
         continue;
       }
@@ -681,18 +715,42 @@ export class ViewportScene {
     return { group, mesh, edges, cut, parsed, segmentEdge: segmentEdges(parsed), waiting: false, standard: false };
   }
 
-  /** Redraws the plane in the theme's colours. */
-  setColors(colors: SceneColors): void {
+  /**
+   * Draws the build plane of a printer, or with `on` the ground of the
+   * whole assembly, which reaches past everything in view (F-111).
+   */
+  setGround(on: boolean): void {
+    let across = GRID_SIZE_MM;
+    const box = this.box();
+    if (on && !box.isEmpty()) {
+      const reach = Math.max(-box.min.x, box.max.x, -box.min.y, box.max.y);
+      across = Math.min(Math.max(2 * Math.ceil(reach / GROUND_STEP_MM + 0.5) * GROUND_STEP_MM, GRID_SIZE_MM), GROUND_MAX_MM);
+    }
+    if (across !== this.across) {
+      this.across = across;
+      this.drawGrid();
+      this.requestRender();
+    }
+  }
+
+  private drawGrid(): void {
     if (this.grid) {
       this.scene.remove(this.grid);
       this.grid.geometry.dispose();
       (this.grid.material as Material).dispose();
     }
-    const grid = new GridHelper(GRID_SIZE_MM, GRID_DIVISIONS, new Color(colors.gridMajor), new Color(colors.grid));
+    const { gridMajor, grid: lines } = this.colors;
+    const grid = new GridHelper(this.across, this.across / GRID_STEP_MM, new Color(gridMajor), new Color(lines));
     // GridHelper lies in XZ; turn it into the XY build plane.
     grid.rotation.x = Math.PI / 2;
     this.grid = grid;
     this.scene.add(grid);
+  }
+
+  /** Redraws the scene in the theme's colours. */
+  setColors(colors: SceneColors): void {
+    this.colors = colors;
+    this.drawGrid();
     for (const material of [this.faces, this.waitingFaces]) {
       material.color.set(colors.model);
     }
@@ -708,6 +766,7 @@ export class ViewportScene {
     this.selectedEdges.color.set(colors.picked);
     this.waitingCut.color.set(colors.modelCut);
     this.ghost.setColor(colors.ghost);
+    this.skeleton.setColors(colors.skeleton, colors.picked, colors.label);
     this.requestRender();
   }
 
@@ -727,8 +786,8 @@ export class ViewportScene {
    */
   lookFrom(view: StandardView, around: Iterable<string> = []): void {
     const middle = new Box3();
-    for (const handle of around) {
-      const drawn = this.hidden.has(handle) ? undefined : this.bodies.get(handle);
+    for (const key of around) {
+      const drawn = this.hidden.has(key) ? undefined : this.bodies.get(key);
       if (drawn) {
         middle.expandByObject(drawn.mesh);
       }
@@ -749,7 +808,9 @@ export class ViewportScene {
 
   /** Looks at all in view from `direction`, with `middle` in the middle unless it is empty. */
   private aim(direction: Vector3, middle: Box3 = new Box3()): void {
-    const box = this.box();
+    const parts = this.box();
+    // Without a part in view, the skeleton is all there is to look at.
+    const box = parts.isEmpty() ? this.skeleton.box : parts;
     if (box.isEmpty()) {
       this.place(new Vector3(), direction, HOME_DISTANCE_MM);
       return;
@@ -785,14 +846,13 @@ export class ViewportScene {
   frameFaces(faces: FaceAt[]): boolean {
     const box = new Box3();
     const point = new Vector3();
-    for (const { handle, face } of faces) {
-      const drawn = this.hidden.has(handle) ? undefined : this.bodies.get(handle);
+    for (const { body, face } of faces) {
+      const drawn = this.hidden.has(body) ? undefined : this.bodies.get(body);
       const from = drawn?.parsed.faceStart[face];
       const to = drawn?.parsed.faceStart[face + 1];
       if (!drawn || from === undefined || to === undefined) {
         continue;
       }
-      drawn.group.updateMatrixWorld();
       const { positions, triangles } = drawn.parsed;
       for (let i = from * 3; i < to * 3; i += 1) {
         const v = triangles[i]!;
@@ -817,6 +877,7 @@ export class ViewportScene {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.skeleton.setScreen(height, this.camera.fov);
     this.requestRender();
   }
 
@@ -842,6 +903,7 @@ export class ViewportScene {
     }
     this.setBodies([]);
     this.ghost.dispose();
+    this.skeleton.dispose();
     this.setPicked([]);
     this.setSelected([], []);
     for (const material of [

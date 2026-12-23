@@ -591,6 +591,133 @@ fn the_menu_and_the_ai_make_the_same_insert_hole() {
     );
 }
 
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_tool_bar_and_the_ai_make_the_same_features() {
+    // AC-23 for the tools only the Design tool bar has a form for (ACW-113):
+    // each with the input its form sends, on sketches and a hole that are
+    // there. Every one cuts into the 8 mm plate, clear of its other features.
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = bracket_for_pla(scratch.path());
+    let circle = |centre: [f64; 2], d: f64| json!([{ "id": "c", "circle": { "centre_mm": centre, "d_mm": d } }]);
+    let notch = json!([
+        line("n_in", [26.0, 6.0], [26.0, 9.0]),
+        line("n_top", [26.0, 9.0], [29.0, 9.0]),
+        line("n_out", [29.0, 9.0], [29.0, 6.0]),
+        line("n_bottom", [29.0, 6.0], [26.0, 6.0]),
+    ]);
+    for (tool, id, more) in [
+        (
+            "add_sketch",
+            "wide",
+            json!({ "on": { "face": "plate.end" }, "entities": circle([22.0, 13.0], 5.0) }),
+        ),
+        (
+            "add_sketch",
+            "narrow",
+            json!({ "on": { "plane": "XY", "offset_mm": 4 }, "entities": circle([22.0, 13.0], 2.0) }),
+        ),
+        (
+            "add_sketch",
+            "notch",
+            json!({ "on": { "plane": "XZ" }, "entities": notch }),
+        ),
+        (
+            "add_hole",
+            "screw",
+            json!({ "on": { "face": "plate.end" }, "kind": "plain", "diameter_mm": 3, "depth_mm": "through",
+                    "at": [{ "id": "p1", "at_mm": [22, 13] }] }),
+        ),
+    ] {
+        let mut input =
+            json!({ "part": "base_plate", "id": id, "intent": "What the forms work on" });
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let based_on = path.transactions().revision();
+        let made = path.hand(
+            Request {
+                tool,
+                input: &input,
+                confirmation: None,
+                at: "2026-12-23T10:00:00Z",
+            },
+            id,
+            based_on,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        );
+        assert!(made.ok, "{id}: {made:?}");
+    }
+
+    let corner = json!(["plate.side[e_right]", "plate.side[e_back]"]);
+    let mut volumes = Vec::new();
+    for (tool, more, made) in [
+        // Out of the face the sketch lies on, a cut has to go backward.
+        (
+            "add_extrude",
+            json!({ "profile": "wide", "distance_mm": 3, "operation": "cut", "direction": "reverse" }),
+            ".side[c]",
+        ),
+        (
+            "add_revolve",
+            json!({ "profile": "notch", "axis": { "axis": "Z" }, "operation": "cut", "angle_deg": 90 }),
+            ".side[n_in]",
+        ),
+        (
+            "add_loft",
+            json!({ "profiles": ["narrow", "wide"], "operation": "cut", "ruled": false }),
+            ".",
+        ),
+        (
+            "add_pattern",
+            json!({ "features": ["screw"],
+                    "linear": { "direction": { "axis": "X", "reverse": true }, "count": 2, "spacing_mm": 6 } }),
+            "[1]/screw[p1].wall",
+        ),
+        (
+            "add_pattern",
+            json!({ "features": ["screw"], "polar": { "axis": { "edge": corner }, "count": 2, "angle_deg": 30 } }),
+            "[1]/screw[p1].wall",
+        ),
+        (
+            "add_mirror",
+            json!({ "features": ["screw"], "plane": { "plane": "YZ", "offset_mm": 2 } }),
+            "[1]/screw[p1].wall",
+        ),
+    ] {
+        let input = |id: &str, why: &str| {
+            let mut input = json!({ "part": "base_plate", "id": id, "intent": why });
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            input
+        };
+        let measure = same_by_hand_and_by_ai(&mut path, tool, &input, made);
+        volumes.push(-measure["volume_change_mm3"].as_f64().unwrap());
+        let revision = path.transactions().revision();
+        path.undo(
+            acw_tools::Actor::User,
+            revision,
+            "2026-12-23T10:00:00Z",
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        )
+        .unwrap();
+    }
+    // Each copy of the 3 mm hole goes through the plate too.
+    let hole = PI / 4.0 * 9.0 * 8.0;
+    for copy in &volumes[3..] {
+        assert!((copy - hole).abs() < hole * 1e-4, "{copy} vs {hole}");
+    }
+}
+
 /// Calls `tool` once by hand and once in an AI turn, on `path` as it is,
 /// and checks that both make the same feature and the same measurements,
 /// apart from the feature's id and reason. Each makes the face

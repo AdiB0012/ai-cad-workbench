@@ -89,11 +89,13 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
     'Pin…',
     'Alignment pin…',
     'Snap fit…',
+    'Connect with a joint…',
     'Standard part…',
     'Shell…',
     'Mirror…',
     'Name the face…',
     'Lay on the plate…',
+    'Place by this face…',
     'Measure',
     'Ask the AI',
     ...VIEW_ENTRIES,
@@ -395,7 +397,7 @@ test("a standard part's face offers no tool that changes a body (F-401)", async 
   await panel(page).getByRole('button', { name: 'Open project…' }).click();
   await expect(canvas(page)).toHaveAttribute('data-standard-parts', '1');
   await menuAt(page, [30, 0, 14]);
-  await expect(entries(page)).toHaveText(['Standard part…', 'Name the face…', 'Measure', 'Ask the AI']);
+  await expect(entries(page)).toHaveText(['Standard part…', 'Name the face…', 'Place by this face…', 'Measure', 'Ask the AI']);
   expect(errors).toEqual([]);
 });
 
@@ -469,7 +471,7 @@ test('the keyboard opens a feature\'s and a part\'s menu', async ({ page }) => {
   await expect(feature(page, 'motor_mount.base')).toBeFocused();
   const part = panel(page).getByRole('button', { name: 'motor_mount', exact: true });
   await part.press('ContextMenu');
-  await expect(entries(page)).toHaveText(['Ask the AI', ...VIEW_ENTRIES, 'Delete part…']);
+  await expect(entries(page)).toHaveText(['Connect with a joint…', 'Place…', 'Ask the AI', ...VIEW_ENTRIES, 'Delete part…']);
   await expect(part).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -488,7 +490,7 @@ test('deleting a part asks first, and only the click sends it as confirmed (F-20
 
   // A face of a part that is selected whole opens the part's menu.
   await menuAt(page, [90, 0, 8]);
-  await expect(entries(page)).toHaveText(['Ask the AI', ...VIEW_ENTRIES, 'Delete part…']);
+  await expect(entries(page)).toHaveText(['Connect with a joint…', 'Place…', 'Ask the AI', ...VIEW_ENTRIES, 'Delete part…']);
   await entries(page).filter({ hasText: 'Delete part…' }).click();
   await question.getByRole('button', { name: 'Delete' }).click();
   await expect(question).toHaveCount(0);

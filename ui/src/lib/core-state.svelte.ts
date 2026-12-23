@@ -13,6 +13,7 @@ import type {
   Core,
   CouponReport,
   EditResult,
+  ElementView,
   ExportKind,
   Failure,
   FeatureView,
@@ -35,6 +36,7 @@ import type {
   PartView,
   Patch,
   Piece,
+  PlaceView,
   PlanInput,
   PreviewView,
   Price,
@@ -78,6 +80,10 @@ export class CoreState {
   project = $state<ProjectInfo | null>(null);
   parts = $state<PartView[]>([]);
   parameters = $state<ParameterView[]>([]);
+  /** The project's named planes, axes and points (F-117): the core's skeleton slice. */
+  skeleton = $state<ElementView[]>([]);
+  /** Where the parts stand in the project (F-111): the core's places slice. */
+  places = $state<PlaceView[]>([]);
   history = $state<History>({ undo: [], redo: [] });
   recovery = $state<RecoveryView | null>(null);
   /** What the viewport draws: each part's meshes, or why it has none (F-109). */
@@ -323,6 +329,8 @@ export class CoreState {
     }
     if (set.parts !== undefined) this.parts = set.parts;
     if (set.parameters !== undefined) this.parameters = set.parameters;
+    if (set.skeleton !== undefined) this.skeleton = set.skeleton;
+    if (set.places !== undefined) this.places = set.places;
     if (set.history !== undefined) this.history = set.history;
     if (set.recovery !== undefined) this.recovery = set.recovery;
     if (set.meshes !== undefined) this.meshes = set.meshes;

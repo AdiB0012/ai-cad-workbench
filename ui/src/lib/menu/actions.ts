@@ -8,7 +8,9 @@ import type { CoreState } from '../core-state.svelte';
 import { isMessageKey, t } from '../i18n/index.svelte';
 import type { View } from '../view.svelte';
 import type { EditMenu } from './edit-menu.svelte';
-import { formsFor, takesReferences, targetOf } from './forms';
+import { formsFor, rankOf, takesReferences, targetOf } from './forms';
+import { offersJoints, startOf } from '../joints/pieces';
+import type { FieldKind } from './schema';
 
 /** What the entries act on. */
 export interface MenuContext {
@@ -74,20 +76,54 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
     return [];
   }
   const target = targetOf(selection, core.meshes);
-  const entries: Entry[] = formsFor(core.tools, target).map((form) => ({
+  const forms = formsFor(core.tools, target);
+  const entries: Entry[] = forms.map((form) => ({
     group: 'tools',
     action: {
       id: `selection.${form.tool.name}`,
       label: () => 'menu.tool',
       title: () => 'menu.toolTitle',
       params: () => ({ tool: toolName(form.tool.name) }),
+      enabled: () => !menu.sending,
+      why: () => (menu.sending ? 'design.sending' : null),
       run: () => {
+        // One form at a time: this one has the selection already.
+        menu.bar = null;
         menu.form = form;
         view.dialog = 'tool';
       },
     },
   }));
+  // A joint works on two pieces, so it has a picker of its own (F-507).
+  const joint = offersJoints(core.tools) ? startOf(selection, core.meshes, (piece) => menu.flat?.(piece) ?? true) : null;
+  if (joint) {
+    entries.splice(forms.filter((form) => rankOf(form.tool.name) < rankOf('add_joint')).length, 0, {
+      group: 'tools',
+      action: {
+        id: 'selection.add_joint',
+        label: () => 'menu.joint',
+        title: () => 'menu.jointTitle',
+        enabled: () => !menu.sending,
+        why: () => (menu.sending ? 'design.sending' : null),
+        run: () => menu.join(view, joint),
+      },
+    });
+  }
   const offered = (name: string) => core.tools.find((tool) => tool.name === name);
+  // `place_part` takes more than a short form asks, so it has a form of its
+  // own in Assemble mode (F-111).
+  const face = first.reference && 'face' in first.reference ? first.reference.face : null;
+  if (selection.length === 1 && (face !== null || first.kind === 'part') && offered('place_part')) {
+    entries.push({
+      group: 'tools',
+      action: {
+        id: 'selection.place_part',
+        label: () => (face === null ? 'menu.placePart' : 'menu.placeFace'),
+        title: () => 'menu.placeTitle',
+        run: () => view.openLayout({ kind: 'place', place: null, part: first.part, face }),
+      },
+    });
+  }
   if (target && takesReferences(offered('measure'), target)) {
     entries.push({
       group: 'ask',
@@ -141,10 +177,17 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
   return entries;
 }
 
-/** The name of a field in a tool's form, or its own name when the app has none for it. */
+/** What to pick in the view for a field that takes a face or an edge. */
+export function pickHint(kind: Extract<FieldKind, { kind: 'pick' | 'base' }>): string {
+  if (kind.kind === 'pick' && kind.many) return t(kind.takes === 'edge' ? 'form.pickEdges' : 'form.pickFaces');
+  return t(kind.takes === 'edge' ? 'form.pickEdge' : 'form.pickFace');
+}
+
+/** The name of a field in a tool's form, or its own name when the app has none for it. One inside a group, such as `linear.count`, goes by its last word unless its path has a name. */
 export function fieldName(field: string): string {
-  const key: string = `field.${field}`;
-  return isMessageKey(key) ? t(key) : field;
+  const last = field.split('.').at(-1)!;
+  const key = [`field.${field}`, `field.${last}`].find(isMessageKey);
+  return key === undefined ? last : t(key);
 }
 
 /** A word a choice offers, such as `heat_insert`, as the form shows it. */

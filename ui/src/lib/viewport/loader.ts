@@ -3,12 +3,23 @@
 // is read once and kept while the view shows it.
 import type { PartMesh } from '../core';
 import { parseMesh, type ParsedMesh } from './mesh';
-import type { SceneBody } from './scene';
+
+/** One body of a part, with its mesh. */
+export interface LoadedBody {
+  part: string;
+  /** The mesh's handle: the same handle is the same mesh. */
+  handle: string;
+  mesh: ParsedMesh;
+  /** Its part waits for a rebuild, so the mesh may be out of date. */
+  waiting: boolean;
+  /** Standard parts: bought parts shown for reference (F-401). */
+  standard: boolean;
+}
 
 /** What to draw for one view of the model. */
 export interface LoadedView {
   /** The bodies, in the model's order. */
-  bodies: SceneBody[];
+  bodies: LoadedBody[];
   /** Meshes that did not load, as `[part, why]`. */
   failed: [string, string][];
 }
@@ -50,7 +61,7 @@ export class MeshLoader {
     const loaded = await Promise.all(
       wanted.map(async ({ part, handle, waiting, standard }) => {
         try {
-          return { body: { handle, waiting, standard, mesh: await this.load(handle) } };
+          return { body: { part, handle, waiting, standard, mesh: await this.load(handle) } };
         } catch (err) {
           return { failed: [part, err instanceof Error ? err.message : String(err)] as [string, string] };
         }
