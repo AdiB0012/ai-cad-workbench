@@ -85,6 +85,12 @@ fn the_right_answers_to_the_parts_with_fits_pass() {
 
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_right_answers_to_the_parts_with_key_sizes_pass() {
+    right_answers_pass(Group::Parametric);
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn the_right_answers_to_the_assemblies_pass() {
     right_answers_pass(Group::Assembly);
 }
@@ -332,6 +338,47 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
         hole.input["fit"] = json!("press");
     });
     assert_eq!(failed(&result), ["feature pin x1"]);
+
+    // Holes written as numbers: the plate is right, and a longer or wider
+    // one leaves them behind (F-102). The plan names no edge distance, so
+    // the model's own Verify passes.
+    let result = planted.run(&mut h, "plate-with-sliders", |a| {
+        let holes = input(a, "add_hole", None);
+        for (hole, at) in [[-25, -15], [25, -15], [25, 15], [-25, 15]]
+            .iter()
+            .enumerate()
+        {
+            holes["at"][hole]["at_mm"] = json!(at);
+        }
+        input(a, "submit_plan", None)["parameters"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(3);
+    });
+    assert_eq!(
+        failed(&result),
+        [
+            "parameter 60 to 70 mm",
+            "parameter 40 to 50 mm",
+            "parameter 5 to 7 mm"
+        ]
+    );
+
+    // The thickness and the distance from the edges are both 5 mm, and one
+    // parameter holds both: its slider changes a size too many.
+    let result = planted.run(&mut h, "plate-with-sliders", |a| {
+        let holes = input(a, "add_hole", None);
+        let shared = holes.to_string().replace("edge_distance", "thickness");
+        *holes = serde_json::from_str(&shared).unwrap();
+        input(a, "submit_plan", None)["parameters"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(3);
+    });
+    assert_eq!(
+        failed(&result),
+        ["parameter 5 to 6 mm", "parameter 5 to 7 mm"]
+    );
 
     // Axles written as numbers: the car stands right, and a new wheelbase
     // moves nothing (F-117).

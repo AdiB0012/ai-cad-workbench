@@ -40,6 +40,7 @@ import type {
   ModelProvider,
   ModelsView,
   Piece,
+  PlanCheck,
   PlaceView,
   PlanInput,
   RecoveryView,
@@ -70,6 +71,7 @@ import {
 import { MOCK_MODELED, mockLifecycle, mockPartVersion, mockPrint, mockVersion, noLifecycleFacts, openingPrints, prepare } from './mock-lifecycle';
 import MENU_TOOLS from './mock-tools.json';
 import { brokenInput, evaluated, namesIn, valueOf, volume } from './mock-model';
+import { deleteParameter, makeParameter, NO_USERS, renameParameter, withSizes } from './mock-parameters';
 import { mockCalibrate, mockFits } from './mock-fits';
 import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockChats } from './mock-chats';
@@ -192,12 +194,18 @@ function refusal(
   };
 }
 
+/** A {@link refusal} as the tools of `mock-parameters.ts` answer it: it changes nothing. */
+const refused = (...args: Parameters<typeof refusal>) => ({ model: null, result: refusal(...args).result });
+
 /** The tools that add a feature the mocked core makes, as the forms of the menu and the tool bar call them (F-120, F-902). */
 const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve', 'add_extrude', 'add_loft', 'add_pattern', 'add_sketch'];
 
 /** The tools the mocked core runs for a hand edit. */
 const EDITS = [
   'set_parameter',
+  'rename_parameter',
+  'delete_parameter',
+  'make_parameter',
   'set_feature',
   'set_target',
   'apply_calibration',
@@ -262,6 +270,12 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
   switch (tool) {
     case 'set_parameter':
       return setParameter(args, model);
+    case 'rename_parameter':
+      return renameParameter(args, model, refused);
+    case 'delete_parameter':
+      return deleteParameter(args, model, refused);
+    case 'make_parameter':
+      return makeParameter(args, model, refused);
     case 'set_target':
       return setTarget(args, model, context);
     case 'apply_calibration':
@@ -354,6 +368,7 @@ function addFeature(tool: string, args: Record<string, unknown>, model: Model): 
     suppressed: false,
     inputs: { id, ...rest },
     settable: true,
+    sizes: [],
     intent: { text: String(intent), author: 'user', at: WRITTEN_AT },
   };
   return withFeatures(tool, part, [...part.features, added], model);
@@ -690,7 +705,7 @@ function setParameter(args: Record<string, unknown>, model: Model): Proposed {
   const before = model.parameters;
   const written = known
     ? before.map((p) => (p.name === name ? { ...p, expression: value.trim() } : p))
-    : [...before, { name, expression: value.trim(), value: null, error: null }];
+    : [...before, { name, expression: value.trim(), value: null, error: null, used_by: NO_USERS }];
   const parameters = evaluated(written);
   const own = parameters.find((p) => p.name === name);
   if (own?.error) {
@@ -1053,15 +1068,15 @@ export function mockProjects(): Record<string, MockProject> {
       },
     ],
     parameters: [
-      { name: 'base_t', expression: '4 mm', value: '4.00 mm', error: null },
-      { name: 'plate_h', expression: 'base_t * 12', value: '48.00 mm', error: null },
-      { name: 'wall_t', expression: 'shell_t + 1 mm', value: null, error: 'unknown parameter shell_t' },
-      { name: 'hole_n', expression: '6', value: '6.00', error: null },
+      { name: 'base_t', expression: '4 mm', value: '4.00 mm', error: null, used_by: NO_USERS },
+      { name: 'plate_h', expression: 'base_t * 12', value: '48.00 mm', error: null, used_by: NO_USERS },
+      { name: 'wall_t', expression: 'shell_t + 1 mm', value: null, error: 'unknown parameter shell_t', used_by: NO_USERS },
+      { name: 'hole_n', expression: '6', value: '6.00', error: null, used_by: NO_USERS },
     ],
     history: { undo: ['Set plate_h', 'Set base_t'], redo: [] },
     before: {
-      plate_h: { name: 'plate_h', expression: 'base_t * 10', value: '40.00 mm', error: null },
-      base_t: { name: 'base_t', expression: '3 mm', value: '3.00 mm', error: null },
+      plate_h: { name: 'plate_h', expression: 'base_t * 10', value: '40.00 mm', error: null, used_by: NO_USERS },
+      base_t: { name: 'base_t', expression: '3 mm', value: '3.00 mm', error: null, used_by: NO_USERS },
     },
   };
   // A plate that carries a bearing, which stands in the part for reference (F-401).
@@ -1269,10 +1284,10 @@ export function mockProjects(): Record<string, MockProject> {
       plain('rear_wing', { id: 'r', rect: { centre_mm: [0, 0], w_mm: 60, h_mm: 220 } }, 20, 'Wing that presses the rear wheels down'),
     ],
     parameters: [
-      { name: 'axle_h', expression: '45 mm', value: '45.00 mm', error: null },
-      { name: 'ride_height', expression: '20 mm', value: '20.00 mm', error: null },
-      { name: 'track_width', expression: '200 mm', value: '200.00 mm', error: null },
-      { name: 'wheelbase', expression: '430 mm', value: '430.00 mm', error: null },
+      { name: 'axle_h', expression: '45 mm', value: '45.00 mm', error: null, used_by: NO_USERS },
+      { name: 'ride_height', expression: '20 mm', value: '20.00 mm', error: null, used_by: NO_USERS },
+      { name: 'track_width', expression: '200 mm', value: '200.00 mm', error: null, used_by: NO_USERS },
+      { name: 'wheelbase', expression: '430 mm', value: '430.00 mm', error: null, used_by: NO_USERS },
     ],
     layout: {
       skeleton: {
@@ -1437,7 +1452,7 @@ function feature(
   author: IntentView['author'] = 'ai',
 ): FeatureView {
   const intent = { text: why, author, at: WRITTEN_AT };
-  return { id, kind, suppressed: false, inputs: { id, ...inputs }, settable: true, intent };
+  return { id, kind, suppressed: false, inputs: { id, ...inputs }, settable: true, sizes: [], intent };
 }
 
 /** The settings the mock's `export_slicer_3mf` suggests: Bambu Studio's for a 0.4 mm nozzle (F-509). */
@@ -1940,11 +1955,15 @@ export function createMockCore(
   /** What Verify measures when a script names nothing: see {@link MockReply.verdict}. */
   function defaultVerdict(plan: PlanInput): Verdict {
     return {
-      checks: plan.assertions.map((a) =>
-        a.kind === 'checks_pass'
-          ? { id: a.id, status: 'unchecked', measured_mm: null, detail: 'the print checks (F-504) do not run in this version' }
-          : { id: a.id, status: 'passed', measured_mm: a.min_mm ?? null, detail: null },
-      ),
+      checks: [
+        ...plan.assertions.map((a): PlanCheck =>
+          a.kind === 'checks_pass'
+            ? { id: a.id, status: 'unchecked', measured_mm: null, detail: 'the print checks (F-504) do not run in this version' }
+            : { id: a.id, status: 'passed', measured_mm: a.min_mm ?? null, detail: null },
+        ),
+        // F-102: Verify tries each key size, after the plan's own checks.
+        ...(plan.parameters ?? []).map((p): PlanCheck => ({ id: `parameters.${p.name}`, status: 'passed', measured_mm: null, detail: null })),
+      ],
     };
   }
 
@@ -2152,7 +2171,9 @@ export function createMockCore(
     // AD-14: whether a print is outdated is derived from the part as it is now.
     const { defaultOf } = editContext();
     const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins, feedback }, defaultOf));
-    state.parts = withPrints(modelNow(), defaultOf);
+    const sized = withSizes({ parts: withPrints(modelNow(), defaultOf), parameters: state.parameters, layout });
+    state.parts = sized.parts;
+    state.parameters = sized.parameters;
     // F-805: a new target tries again what a crash stopped.
     if (shownModel && state.project) {
       for (const { id } of retargeted(shownModel.model, modelNow())) crashes.delete(id);

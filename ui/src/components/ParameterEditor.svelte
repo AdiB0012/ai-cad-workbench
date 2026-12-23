@@ -5,16 +5,42 @@
   // through the core, only the newest one at a time, and releasing commits
   // it once as one undo step (architecture, "Live edits"). The UI keeps no
   // copy of the value: the change comes back as a patch.
-  import { getContext } from 'svelte';
+  // Below it stands what uses the parameter: what the slider moves. A new
+  // name follows everywhere, and only a parameter nothing uses can be
+  // deleted (F-102).
+  import { getContext, tick } from 'svelte';
+  import type { Actions } from '../lib/actions';
   import type { EditResult, ParameterView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { Coalescer } from '../lib/edit/coalesce';
+  import { nameProblem, usersOf } from '../lib/edit/parameters';
   import { expressionAt, literal, sliderRange } from '../lib/edit/slider';
   import { t } from '../lib/i18n/index.svelte';
+  import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
+  import Icon from './Icon.svelte';
 
-  let { parameter }: { parameter: ParameterView } = $props();
+  let {
+    parameter,
+    onrenamed,
+    ondeleted,
+  }: {
+    parameter: ParameterView;
+    /** The focus was here as the parameter got the name `name`: its row is another one now. */
+    onrenamed?: (name: string) => void;
+    /** The focus was here as the parameter `name` went. */
+    ondeleted?: (name: string) => void;
+  } = $props();
   const core = getContext<CoreState>('core');
+  const actions = getContext<Actions>('actions');
+
+  const users = $derived(usersOf(parameter.used_by));
+  const taken = $derived(core.parameters.map((p) => p.name));
+  /** The name being typed, or `null` while the parameter keeps its own. */
+  let renaming = $state<string | null>(null);
+  let nameField = $state<HTMLInputElement>();
+  let row = $state<HTMLElement>();
+  const problem = $derived(renaming === null || renaming.trim() === parameter.name ? null : nameProblem(renaming.trim(), taken));
 
   const number = $derived(parameter.error === null ? literal(parameter.expression) : null);
   const range = $derived(number ? sliderRange(number.value, number.unit) : null);
@@ -28,7 +54,8 @@
   const committed = $derived.by(() => {
     const answer = core.answer;
     const input = answer?.input as { name?: unknown } | undefined;
-    return answer?.tool === 'set_parameter' && input?.name === parameter.name ? answer.result : null;
+    const own = ['set_parameter', 'rename_parameter', 'delete_parameter'];
+    return answer && own.includes(answer.tool) && input?.name === parameter.name ? answer.result : null;
   });
 
   const live = new Coalescer<string>(async (expression) => {
@@ -76,11 +103,89 @@
     }
     void commit(expression);
   }
+
+  /**
+   * Ends the renaming, and sends the new name if there is one. A name that
+   * cannot be waits to be mended. The focus stays with the parameter when a
+   * key ended it (`keyed`), and where the user clicked otherwise.
+   */
+  async function rename(keyed: boolean): Promise<void> {
+    const to = renaming?.trim();
+    if (to === undefined || problem !== null) return;
+    endRenaming(keyed);
+    if (to === '' || to === parameter.name) return;
+    const { name } = parameter;
+    const result = await core.edit('rename_parameter', { name, to }, t('edit.renameParameter', { name, to }));
+    if (result?.ok && keyed) onrenamed?.(to);
+  }
+
+  /** Puts the field for the new name away, and the focus back on the button that opened it. */
+  function endRenaming(keyed: boolean): void {
+    renaming = null;
+    if (keyed) void tick().then(() => row?.querySelector<HTMLElement>('[data-action^="parameter.rename."]')?.focus());
+  }
+
+  function onnamekey(event: KeyboardEvent): void {
+    if (event.key === 'Enter') void rename(true);
+    if (event.key === 'Escape') endRenaming(true);
+  }
+
+  /** Deletes the parameter. Its row goes, and the focus with it, if it was there. */
+  async function remove(name: string): Promise<void> {
+    const focused = row?.contains(document.activeElement) ?? false;
+    const result = await core.edit('delete_parameter', { name }, t('edit.deleteParameter', { name }));
+    if (result?.ok && focused) ondeleted?.(name);
+  }
+
+  // Renaming and deleting are actions, so the palette lists them (NF-20).
+  $effect.pre(() => {
+    const { name } = parameter;
+    const removes = [
+      actions.register({
+        id: `parameter.rename.${name}`,
+        label: () => 'parameter.rename',
+        title: () => 'parameter.renameTitle',
+        params: () => ({ name }),
+        run: () => {
+          renaming = name;
+          void tick().then(() => nameField?.select());
+        },
+      }),
+      actions.register({
+        id: `parameter.delete.${name}`,
+        label: () => 'parameter.delete',
+        title: () => (users.length > 0 ? 'parameter.deleteUsed' : 'parameter.deleteTitle'),
+        params: () => ({ name, users: users.join(', ') }),
+        enabled: () => users.length === 0,
+        run: () => void remove(name),
+      }),
+    ];
+    return () => removes.forEach((remove) => remove());
+  });
 </script>
 
-<div class="parameter" role="group" aria-label={parameter.name}>
+<div class="parameter" role="group" aria-label={parameter.name} bind:this={row}>
   <div class="line">
-    <span class="name">{parameter.name}</span>
+    {#if renaming !== null}
+      <input
+        class="rename"
+        type="text"
+        spellcheck="false"
+        aria-label={t('parameter.newName', { name: parameter.name })}
+        aria-invalid={problem !== null}
+        bind:value={renaming}
+        bind:this={nameField}
+        onkeydown={onnamekey}
+        onblur={() => rename(false)}
+      />
+    {:else}
+      <!-- A long name breaks behind an underscore. -->
+      <span class="name">{#each parameter.name.split(/(?<=_)/) as piece, i (i)}{piece}<wbr />{/each}</span>
+      <span class="tools">
+        <ActionButton id={`parameter.rename.${parameter.name}`}><Icon name="edit" size={12} /></ActionButton>
+        <ActionButton id={`parameter.delete.${parameter.name}`}><Icon name="remove" size={12} /></ActionButton>
+      </span>
+    {/if}
     {#if dragging !== null}
       <span class="num next">{t('edit.preview', { value: positionText(dragging) })}</span>
     {:else}
@@ -89,6 +194,7 @@
       </span>
     {/if}
   </div>
+  {#if problem && renaming !== null}<p class="problem" role="status">{t(problem, { name: renaming })}</p>{/if}
   <input
     class="expression"
     type="text"
@@ -116,6 +222,10 @@
     <div class:stale={shown.expression !== positionText(dragging)}><EditResultLine result={shown.result} /></div>
   {:else if committed && !committed.ok}
     <EditResultLine result={committed} />
+  {:else}
+    <p class="users" title={users.join(', ')}>
+      {users.length > 0 ? t('edit.usedBy', { features: users.join(', ') }) : t('parameter.unused')}
+    </p>
   {/if}
 </div>
 
@@ -132,9 +242,47 @@
     gap: 8px;
   }
   .name {
-    flex: 1;
     font-weight: 500;
     overflow-wrap: anywhere;
+  }
+  /* The tools show while the pointer or the focus is on the parameter. */
+  .tools {
+    display: flex;
+    align-self: center;
+    margin-right: auto;
+    opacity: 0;
+  }
+  .parameter:hover .tools,
+  .parameter:focus-within .tools {
+    opacity: 1;
+  }
+  .tools :global(.ib) {
+    width: 20px;
+    height: 20px;
+  }
+  .rename {
+    flex: 1;
+    min-width: 0;
+    font: inherit;
+    font-weight: 500;
+    padding: 0 6px;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    background: var(--card);
+    color: inherit;
+  }
+  .problem {
+    margin: 0;
+    font-size: 12px;
+    color: var(--bad);
+  }
+  .users {
+    margin: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 12px;
+    color: var(--muted);
   }
   .num {
     font-variant-numeric: tabular-nums;

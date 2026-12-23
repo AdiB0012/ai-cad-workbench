@@ -110,6 +110,17 @@ impl Element {
         }
     }
 
+    /// The same expressions, to be written anew, as when a parameter gets
+    /// another name.
+    pub fn quantities_mut(&mut self) -> Vec<&mut Quantity> {
+        match self {
+            Self::Plane { offset, .. } => offset.iter_mut().collect(),
+            Self::Axis { through: point, .. } | Self::Point { at: point } => {
+                point.iter_mut().collect()
+            }
+        }
+    }
+
     /// The element as numbers. `name` is what the error calls it.
     pub fn resolve(&self, name: &str, values: &Evaluation) -> Result<Frame, Error> {
         let length = |(field, source): (String, &str)| {

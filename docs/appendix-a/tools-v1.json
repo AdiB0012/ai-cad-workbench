@@ -962,7 +962,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). Assertions may name parts, features and faces the plan's steps will make: they resolve in Verify, after the build. The turn waits for the user's approval.",
+      "summary": "Plan phase: the plan card with the key sizes, the steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval.",
       "requirements": [
         "F-204"
       ],
@@ -977,6 +977,30 @@
           "summary": {
             "type": "string",
             "maxLength": 500
+          },
+          "parameters": {
+            "type": "array",
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "value"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "$ref": "#/$defs/id"
+                },
+                "value": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "An expression with units, such as \"3 mm\" or \"wheelbase / 2\""
+                }
+              },
+              "description": "A size the user can change later: a parameter the plan's steps create or change (F-102, F-107)."
+            },
+            "description": "The key sizes: parameters the user changes later with a slider, such as {\"name\": \"plate_length\", \"value\": \"60 mm\"}. Never a size the app's rules decide. Verify checks that the build uses each one and still rebuilds when it moves."
           },
           "steps": {
             "type": "array",
@@ -1080,6 +1104,16 @@
       "example": {
         "input": {
           "summary": "A chassis floor with servo rails",
+          "parameters": [
+            {
+              "name": "floor_length",
+              "value": "240 mm"
+            },
+            {
+              "name": "floor_t",
+              "value": "3 mm"
+            }
+          ],
           "steps": [
             "Outline 240 x 120 mm and a floor 3 mm thick",
             "Two rails 8 mm high, 40 mm apart",
@@ -1929,6 +1963,266 @@
           "used_by": [
             "chassis/floor"
           ]
+        }
+      }
+    },
+    {
+      "name": "make_parameter",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "summary": "Turn a number of a feature into a named parameter. Its numbers in line follow; nothing moves.",
+      "requirements": [
+        "F-102",
+        "F-107"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "id",
+          "field",
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Where the number stands, such as distance_mm or entities[right].line.from_mm[0]."
+          },
+          "id": {
+            "$ref": "#/$defs/id",
+            "description": "The feature that holds the number."
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "name": {
+            "$ref": "#/$defs/id"
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "value_resolved",
+          "unit",
+          "used_by",
+          "fields"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The numbers of the feature that follow the parameter now."
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "mm",
+              "deg",
+              "1"
+            ],
+            "description": "The unit a parameter resolves to: a length, an angle or a plain number."
+          },
+          "used_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The feature that uses it, as part/feature."
+          },
+          "value_resolved": {
+            "type": "number"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "field": "distance_mm",
+          "id": "floor",
+          "name": "floor_t",
+          "part": "chassis"
+        },
+        "measure": {
+          "fields": [
+            "distance_mm"
+          ],
+          "unit": "mm",
+          "used_by": [
+            "chassis/floor"
+          ],
+          "value_resolved": 3.0
+        }
+      }
+    },
+    {
+      "name": "rename_parameter",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core"
+      ],
+      "summary": "Rename a parameter everywhere it is used.",
+      "requirements": [
+        "F-102",
+        "F-107",
+        "F-117"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "name",
+          "to"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/id"
+          },
+          "to": {
+            "$ref": "#/$defs/id",
+            "description": "The new name."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "name",
+          "was",
+          "used_by"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "elements": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The skeleton's elements that use it."
+          },
+          "name": {
+            "type": "string"
+          },
+          "parameters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The other parameters whose expressions use it."
+          },
+          "places": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The places whose offset or turn uses it."
+          },
+          "used_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The features that use the parameter, as part/feature."
+          },
+          "was": {
+            "type": "string"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "name": "floor_t",
+          "to": "floor_thickness"
+        },
+        "measure": {
+          "name": "floor_thickness",
+          "used_by": [
+            "chassis/floor"
+          ],
+          "was": "floor_t"
+        }
+      }
+    },
+    {
+      "name": "delete_parameter",
+      "version": 1,
+      "group": "modeling",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core"
+      ],
+      "summary": "Remove a parameter that nothing uses.",
+      "requirements": [
+        "F-102",
+        "F-107"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/id"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "description": "The expression it held."
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "name": "floor_t"
+        },
+        "measure": {
+          "name": "floor_t",
+          "value": "3 mm"
         }
       }
     },

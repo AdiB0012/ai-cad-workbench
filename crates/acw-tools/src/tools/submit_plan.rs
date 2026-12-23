@@ -1,4 +1,5 @@
-//! `submit_plan@1`: the plan card, with the assertions the core checks in Verify (F-204, AD-18).
+//! `submit_plan@1`: the plan card, with the key
+//! sizes and the assertions the core checks in Verify (F-204, F-102, AD-18).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -8,6 +9,7 @@ use crate::error::ErrorCode;
 use crate::registry::{Example, Problem, Tool, Validate};
 use crate::spec::{Effect, Group, Risk, Runs, ToolSpec};
 use crate::tools::add_hole::{HoleKind, Size};
+use crate::tools::set_parameter::Expression;
 use crate::types::*;
 
 /// What an assertion checks. Verify measures each kind (Appendix A, 2.8):
@@ -39,12 +41,12 @@ impl AssertionKind {
 // names may be ones the plan's own steps will make, is in the tool's summary
 // and in the assistant's instructions, so the schema does not repeat it: a
 // small local window has to hold it (F-307).
-/// One thing the result must show, as data the core measures.
+/// One thing the result must show.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub struct Assertion {
-    /// A short id of its own, unique in the plan, such as `length`.
+    /// Unique in the plan, such as `length`.
     pub id: Id,
     /// size: the part's extent along `axis`, within min_mm and max_mm.
     /// hole: every hole of `feature`, or its hole at `point`, is built,
@@ -52,14 +54,12 @@ pub struct Assertion {
     /// min_mm and max_mm, for its diameter: the app's rules size every
     /// other hole. clearance: the shortest distance from the face
     /// `ref` to the face `to` is at least min_mm, and at most max_mm where
-    /// given. fits_target: the part's bounding box, as it prints or turned
-    /// a quarter turn, fits the usable volume of its target's printer.
-    /// checks_pass: every print check of the part passes against its
-    /// target. A warning fails it, so leave it out for a part whose
-    /// overhang is meant, such as the barb of a snap hook that stands on
-    /// the part.
+    /// given. fits_target: the part fits its printer, as it prints or
+    /// turned a quarter turn. checks_pass: every print check of the part
+    /// passes. A warning fails it, so leave it out for a part whose
+    /// overhang is meant, such as a snap hook's barb.
     pub kind: AssertionKind,
-    /// The part it is about, which may be one a step of the plan creates.
+    /// The part it is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Id>,
     /// size: the axis of the part's bounding box.
@@ -70,12 +70,12 @@ pub struct Assertion {
     /// add_pin or add_alignment_pin feature with `end` hole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<Id>,
-    /// hole: one hole of the feature, by the id of its add_hole point or of
-    /// the circle it was cut from. Without it, every hole of the feature.
+    /// hole: one hole, by the id of its add_hole point or of the circle it
+    /// was cut from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point: Option<Id>,
     /// clearance: the face the distance is measured from, named as its
-    /// feature names it (Appendix B, 5.1), or an alias. An extrude `base`
+    /// feature names it, or an alias. An extrude `base`
     /// names `base.start` on its sketch's plane, `base.end` at its far end
     /// and `base.side[e]` for each sketch entity `e`. A pocket is an extrude
     /// too: its floor is its `.end`, or its `.start` when it is symmetric. A
@@ -201,17 +201,61 @@ impl Assertion {
     }
 }
 
+/// The most sizes one plan names. Verify moves each of them once or twice,
+/// and more sliders than this help no one.
+pub const MAX_PARAMETERS: usize = 12;
+
+// A size the user can change later: a parameter the plan's steps create or
+// change (F-102, F-107). The list's own description says so to the model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct PlanParameter {
+    pub name: Id,
+    pub value: Expression,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SubmitPlanInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<Text<0, 500>>,
+    /// The key sizes: parameters the user changes later with a slider, such
+    /// as plate_length at 60 mm. Never a size the app's rules decide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<List<PlanParameter, 0, MAX_PARAMETERS>>,
     pub steps: List<Text<3, ANY>, 1, ANY>,
     pub assertions: List<Assertion, 1, ANY>,
 }
 
+impl SubmitPlanInput {
+    /// The key sizes the plan names.
+    pub fn key_sizes(&self) -> impl Iterator<Item = &PlanParameter> {
+        self.parameters.iter().flat_map(|list| list.iter())
+    }
+
+    fn check_parameters(&self) -> Result<(), Problem> {
+        let mut seen = std::collections::BTreeSet::new();
+        for (i, p) in self.key_sizes().enumerate() {
+            let name = p.name.as_str();
+            let at = |field: &str| format!("parameters[{i}].{field}");
+            crate::parameter::check_new_name(name).map_err(|why| Problem::new(at("name"), why))?;
+            if !seen.insert(name) {
+                return Err(Problem::new(
+                    at("name"),
+                    format!("the parameter {name:?} is listed twice"),
+                ));
+            }
+            acw_core::expr::parse(p.value.as_str())
+                .map_err(|e| Problem::new(at("value"), e.to_string()))?;
+        }
+        Ok(())
+    }
+}
+
 impl Validate for SubmitPlanInput {
     fn validate(&self) -> Result<(), Problem> {
+        self.check_parameters()?;
         let mut seen = std::collections::BTreeSet::new();
         for (i, a) in self.assertions.iter().enumerate() {
             if !seen.insert(a.id.as_str()) {
@@ -260,7 +304,7 @@ impl Tool for SubmitPlan {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). Assertions may name parts, features and faces the plan's steps will make: they resolve in Verify, after the build. The turn waits for the user's approval.",
+        summary: "Plan phase: the plan card with the key sizes, the steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval.",
         requirements: &["F-204"],
         errors: &[ErrorCode::InvalidInput],
     };
@@ -271,6 +315,10 @@ impl Tool for SubmitPlan {
         Example {
             input: json!({
                 "summary": "A chassis floor with servo rails",
+                "parameters": [
+                    { "name": "floor_length", "value": "240 mm" },
+                    { "name": "floor_t", "value": "3 mm" }
+                ],
                 "steps": [
                     "Outline 240 x 120 mm and a floor 3 mm thick",
                     "Two rails 8 mm high, 40 mm apart",

@@ -13,6 +13,7 @@ import {
   unplaced,
 } from './assembly';
 import type { ElementView, InputValue, ParameterView, PartView, PlaceView } from './core';
+import { NO_USERS } from './core/mock-parameters';
 import type { CoreState } from './core-state.svelte';
 import type { MessageKey } from './i18n/index.svelte';
 import type { View } from './view.svelte';
@@ -20,7 +21,7 @@ import type { View } from './view.svelte';
 const t = (key: MessageKey, params: Record<string, string | number> = {}) =>
   Object.keys(params).length === 0 ? key : `${key}(${Object.values(params).join(',')})`;
 
-const parameter = (name: string, expression: string): ParameterView => ({ name, expression, value: null, error: null });
+const parameter = (name: string, expression: string): ParameterView => ({ name, expression, value: null, error: null, used_by: NO_USERS });
 
 function element(name: string, kind: ElementView['kind'], input: Record<string, InputValue>): ElementView {
   return { name, kind, input, frame: { kind, point: [1, 2, 3] }, error: null, intent: null };

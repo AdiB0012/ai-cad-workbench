@@ -174,8 +174,13 @@ export function namesIn(value: InputValue | undefined): string[] {
   return [];
 }
 
-/** The profile areas of the mocked sketches, in mm². */
-const AREA: Record<string, number> = { outline: 60 * 40, gear_outline: Math.PI * 20 * 20 };
+/** The area of the first shape of `part`'s sketch `profile`, in mm²: a rectangle or a circle. */
+function profileArea(part: PartView, profile: InputValue | undefined, parameters: ParameterView[]): number {
+  const entities = part.features.find((f) => f.id === profile)?.inputs.entities;
+  const first = (Array.isArray(entities) ? entities[0] : undefined) as Record<string, Record<string, InputValue>> | undefined;
+  const of = (value: InputValue | undefined) => resolve(value, parameters) ?? 0;
+  return first?.circle ? Math.PI * (of(first.circle.d_mm) / 2) ** 2 : of(first?.rect?.w_mm) * of(first?.rect?.h_mm);
+}
 
 /** The largest radius the mocked kernel rounds an edge with: half the short side of the motor mount's plate. */
 export const MAX_FILLET_MM = 20;
@@ -219,7 +224,7 @@ export function volume(part: PartView, parameters: ParameterView[]): number {
     const at = feature.inputs;
     if (feature.kind === 'extrude') {
       depth = resolve(at.distance_mm, parameters) ?? 0;
-      total += (AREA[String(at.profile)] ?? 0) * depth;
+      total += profileArea(part, at.profile, parameters) * depth;
     } else if (feature.kind === 'hole') {
       const d = resolve(at.diameter_mm, parameters) ?? 0;
       const count = Array.isArray(at.at) ? at.at.length : 1;

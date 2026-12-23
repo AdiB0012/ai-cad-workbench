@@ -2,7 +2,9 @@
   // A plan card (F-204): the assistant's plan, its steps and the checks
   // that say when it is done. While the newest plan waits, the user edits
   // its steps and limits or removes a check, then approves it, and the
-  // assistant builds it. After the build the core measures each check, so
+  // assistant builds it. The key sizes become parameters with sliders
+  // (F-102); the edit can take one out, and the size is then a plain number.
+  // After the build the core measures each check, so
   // the marks are the app's, never the assistant's (AD-18). A build that
   // waits for the user's decision shows its preview, with Accept and Reject,
   // which the assistant panel registers, since the composer offers them too
@@ -10,7 +12,7 @@
   // The assistant wrote the plan: it shows as text, never as HTML (F-810).
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { ChatPlan, PlanAssertion, PlanCheck, PlanInput } from '../lib/core';
+  import type { ChatPlan, PlanAssertion, PlanCheck, PlanInput, PlanParameter } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -54,6 +56,7 @@
     const summary = plain.summary?.trim();
     return {
       ...(summary ? { summary } : {}),
+      ...(plain.parameters?.length ? { parameters: plain.parameters } : {}),
       steps: plain.steps.map((step) => step.trim()),
       assertions: plain.assertions.map((a) => {
         const kept: PlanAssertion = { ...a };
@@ -131,13 +134,22 @@
     return () => removes.forEach((remove) => remove());
   });
 
-  // Each step and check of the edit has its own action to take it out
-  // (NF-20). A plan keeps at least one of each.
+  // Each step, size and check of the edit has its own action to take it out
+  // (NF-20). A plan keeps at least one step and one check.
   $effect.pre(() => {
     if (!editing || !draft) return;
     const steps = draft.steps.length;
     const asserted = draft.assertions;
     const removes = [
+      ...(draft.parameters ?? []).map((p, i) =>
+        actions.register({
+          id: `chat.removeSize.${i}`,
+          label: () => 'chat.removeSize',
+          title: () => 'chat.removeSizeTitle',
+          params: () => ({ name: p.name }),
+          run: () => draft?.parameters?.splice(i, 1),
+        }),
+      ),
       ...Array.from({ length: steps }, (_, i) =>
         actions.register({
           id: `chat.removeStep.${i}`,
@@ -210,17 +222,35 @@
 
   /**
    * The check of the assertion at `index`. A verdict of the whole plan has
-   * one check per assertion, in order, so it goes by place; any other goes
-   * by id, and an assertion it did not measure waits.
+   * one check per assertion, in order, and then one per key size, so it goes
+   * by place; any other goes by id, and an assertion it did not measure waits.
    */
   function markOf(a: PlanAssertion, index: number): { mark: Mark; check: PlanCheck | undefined } {
-    const whole = checks.length === shown.assertions.length;
-    const check = whole ? checks[index] : checks.find((c) => c.id === a.id);
+    const whole = checks.filter((c) => !c.id.startsWith(SIZE)).length === shown.assertions.length;
+    return marked(whole ? checks[index] : checks.find((c) => c.id === a.id));
+  }
+
+  /** What Verify's checks of the key sizes are named with; no assertion's id has a dot. */
+  const SIZE = 'parameters.';
+  const sizeMark = ({ name }: PlanParameter) => marked(checks.find((c) => c.id === `${SIZE}${name}`));
+
+  function marked(check: PlanCheck | undefined): { mark: Mark; check: PlanCheck | undefined } {
     return { mark: check?.status ?? 'waiting', check };
   }
 
   const GLYPHS: Record<Mark, string> = { passed: '✓', failed: '✗', pending: '…', unchecked: '–', waiting: '○' };
 </script>
+
+<!-- One thing the app checks, with its mark, and what it found when that does not hold. -->
+{#snippet checked(what: string, { mark, check }: { mark: Mark; check: PlanCheck | undefined })}
+  <li data-status={mark}>
+    <span class="mark" title={t(`plan.mark.${mark}`)}>
+      <span aria-hidden="true">{GLYPHS[mark]}</span><span class="sr">{t(`plan.mark.${mark}`)}</span>
+    </span>
+    <span class="what">{what}</span>
+    {#if check?.detail && mark !== 'passed' && mark !== 'pending'}<span class="detail">{check.detail}</span>{/if}
+  </li>
+{/snippet}
 
 <section class="plan card" data-state={plan.state} aria-label={t('plan.card')}>
   <header>
@@ -247,6 +277,19 @@
         </ol>
         <div class="row"><ActionButton id="chat.addStep" variant="text" /></div>
       </fieldset>
+      {#if draft.parameters?.length}
+        <fieldset>
+          <legend>{t('plan.sizes')}</legend>
+          <ul class="edit-checks">
+            {#each draft.parameters as p, i (p.name)}
+              <li>
+                <span class="what">{p.name} = {p.value}</span>
+                <ActionButton id={`chat.removeSize.${i}`}><Icon name="close" size={12} /></ActionButton>
+              </li>
+            {/each}
+          </ul>
+        </fieldset>
+      {/if}
       <fieldset>
         <legend>{t('plan.doneWhen')}</legend>
         <ul class="edit-checks">
@@ -281,18 +324,15 @@
       <ol class="steps" aria-label={t('plan.steps')}>
         {#each shown.steps as step, i (i)}<li>{step}</li>{/each}
       </ol>
+      {#if shown.parameters?.length}
+        <h4>{t('plan.sizes')}</h4>
+        <ul class="checks" aria-label={t('plan.sizes')}>
+          {#each shown.parameters as p (p.name)}{@render checked(`${p.name} = ${p.value}`, sizeMark(p))}{/each}
+        </ul>
+      {/if}
       <h4>{t('plan.doneWhen')}</h4>
       <ul class="checks" aria-label={t('plan.doneWhen')}>
-        {#each shown.assertions as a, i (i)}
-          {@const { mark, check } = markOf(a, i)}
-          <li data-status={mark}>
-            <span class="mark" title={t(`plan.mark.${mark}`)}>
-              <span aria-hidden="true">{GLYPHS[mark]}</span><span class="sr">{t(`plan.mark.${mark}`)}</span>
-            </span>
-            <span class="what">{describe(a)}</span>
-            {#if check?.detail && mark !== 'passed' && mark !== 'pending'}<span class="detail">{check.detail}</span>{/if}
-          </li>
-        {/each}
+        {#each shown.assertions as a, i (i)}{@render checked(describe(a), markOf(a, i))}{/each}
       </ul>
       {#if plan.verdict && plan.rounds > 1}<p class="note">{t('plan.rounds', { rounds: String(plan.rounds) })}</p>{/if}
       {#if edited}<p class="note">{t('plan.edited')}</p>{/if}

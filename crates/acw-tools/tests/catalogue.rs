@@ -771,6 +771,30 @@ fn rules_only_rust_can_check() {
             ]}),
             "assertions[1].id",
         ),
+        (
+            "submit_plan@1",
+            json!({"parameters": [{"name": "t", "value": "3 mm"}, {"name": "t", "value": "4 mm"}],
+                   "steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target", "part": "c"}]}),
+            "parameters[1].name",
+        ),
+        (
+            "submit_plan@1",
+            json!({"parameters": [{"name": "mm", "value": "3 mm"}],
+                   "steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target", "part": "c"}]}),
+            "parameters[0].name",
+        ),
+        (
+            "submit_plan@1",
+            json!({"parameters": [{"name": "through", "value": "3 mm"}],
+                   "steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target", "part": "c"}]}),
+            "parameters[0].name",
+        ),
+        (
+            "submit_plan@1",
+            json!({"parameters": [{"name": "t", "value": "3 mm +"}],
+                   "steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target", "part": "c"}]}),
+            "parameters[0].value",
+        ),
         ("set_feature@1", json!({"part": "c", "id": "floor"}), ""),
         (
             "set_feature@1",

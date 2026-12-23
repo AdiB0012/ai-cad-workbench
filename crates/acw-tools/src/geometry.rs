@@ -688,6 +688,20 @@ impl Gate {
         }
     }
 
+    /// Whether `part` of `state` rebuilds, for a state that is only tried:
+    /// Verify moves a size to see that the model follows. The result is not
+    /// kept, so it takes no room from the results the model needs.
+    pub(crate) fn rebuilds(&mut self, state: &ProjectState, part: &str) -> Result<(), ToolError> {
+        match Self::request(state, part, &state.params().evaluate()) {
+            Request::Made(request) => match self.kept(&request_key(&request)) {
+                Some(outcome) => outcome.map(|_| ()),
+                None => self.geometry.rebuild_part(&request).map(|_| ()),
+            },
+            Request::Absent => Ok(()),
+            Request::Refused(err) => Err(err),
+        }
+    }
+
     /// A query of the worker on `part` of `state`, with `measure` as the
     /// worker's `query` takes it, such as `{"what": "radius", "refs": [...]}`
     /// (F-109). Verify measures with it (F-204, AD-18).
