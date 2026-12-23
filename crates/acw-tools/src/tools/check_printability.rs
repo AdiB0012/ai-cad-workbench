@@ -85,7 +85,7 @@ impl Tool for CheckPrintability {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: false,
-        summary: "Print checks of a part against its target, as it lies on the plate: overhangs, horizontal holes, bridges, islands, trapped support, thin walls, small details, sharp corners and the fit in the printer (F-504, F-802).",
+        summary: "Print checks of a part against its target, as it lies on the plate (F-504, F-802).",
         requirements: &["F-504", "F-802", "F-801", "F-506"],
         errors: &[
             ErrorCode::InvalidInput,
