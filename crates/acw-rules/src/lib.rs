@@ -27,6 +27,8 @@
 //! - [`snap`]: cantilever snap fits (F-503), from the call's layout, the
 //!   material's strain limit and the fit table to the numbers of the hook
 //!   and its catch.
+//! - [`feedback`]: fit corrections from a print (F-904), for one feature
+//!   or for the whole fit table.
 //! - [`printability`]: the limits of the printability checks (F-504),
 //!   such as the steepest overhang that prints without support.
 //! - [`mass`]: a printed part's mass, centre of mass and inertia from the
@@ -41,6 +43,7 @@
 pub mod catalog;
 pub mod edit;
 pub mod error;
+pub mod feedback;
 pub mod fit;
 pub mod hole;
 pub mod joint;

@@ -359,18 +359,27 @@ impl Catalog {
     /// calibrated table for its printer and material, found as
     /// [`Catalog::fit_table`] finds it, where it differs from the table the
     /// target pins. `None` while there is no calibration for them, or the
-    /// target pins it already. A default table is never one to move to, so
-    /// a project never gives up a calibration for a default.
+    /// target pins it already. A default table is never one to move to, and
+    /// one corrected from a print is only for a target that pins no
+    /// calibration, so a project never gives up a calibration it pinned.
     ///
     /// A table holds no date, so nothing here says which of two
     /// calibrations was measured later: a project from another computer
     /// may pin the later one.
     pub fn other_calibration(&self, target: &Target) -> Option<&FitTable> {
+        self.calibration_for(target)
+            .filter(|t| **t != target.fit_table)
+            .filter(|t| t.is_calibrated() || !target.fit_table.is_calibrated())
+    }
+
+    /// The fit table the user keeps for `target`'s printer and material: a
+    /// calibration, or a default table corrected from their prints (F-501,
+    /// F-904).
+    pub fn calibration_for(&self, target: &Target) -> Option<&FitTable> {
         let key = target.material.fit_key();
         self.calibrated
             .iter()
             .find(|t| t.printer == target.printer.id && t.material == key)
-            .filter(|t| **t != target.fit_table)
     }
 
     /// The selection `change` makes of `current`: each choice it names

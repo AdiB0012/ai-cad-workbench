@@ -225,17 +225,20 @@ impl Measurer {
                 hole_kind,
                 size,
                 diameter_mm,
+                corrected_mm,
                 count,
                 pitch_mm,
                 ..
             } => {
-                let holes = self.holes(part, *hole_kind, size.as_deref(), *diameter_mm)?;
+                let size = size.as_deref();
+                let holes = self.holes(part, *hole_kind, size, *diameter_mm, *corrected_mm)?;
                 self.enough(part, &holes, *count, *pitch_mm)
             }
             Check::Spacing { holes, mm, .. } => {
                 let mut found = Vec::new();
                 for h in holes {
-                    let sort = self.holes(part, h.hole_kind, h.size.as_deref(), h.diameter_mm)?;
+                    let sort =
+                        self.holes(part, h.hole_kind, h.size.as_deref(), h.diameter_mm, 0.0)?;
                     self.enough(part, &sort, 1, None)?;
                     found.push(sort);
                 }
@@ -407,10 +410,11 @@ impl Measurer {
         kind: HoleKind,
         size: Option<&str>,
         diameter_mm: Option<f64>,
+        corrected_mm: f64,
     ) -> Result<Holes, String> {
         match (kind.rules(), size, diameter_mm) {
             (None, _, Some(d)) => self.plain_holes(part, d),
-            (Some(rules), Some(size), _) => self.fit_holes(part, kind, rules, size),
+            (Some(rules), Some(size), _) => self.fit_holes(part, kind, rules, size, corrected_mm),
             _ => Err("the check names no size or diameter".into()),
         }
     }
@@ -437,16 +441,17 @@ impl Measurer {
     }
 
     /// The holes of a kind the part has: each `hole` feature's diameter,
-    /// measured by Verify, against the one the fit table gives, and as many
-    /// holes as it has walls, the copies of patterns and mirrors included.
+    /// measured by Verify, against the one the fit table gives, `corrected_mm`
+    /// wider, and as many holes as it has walls, the copies of patterns and mirrors included.
     fn fit_holes(
         &mut self,
         part: &str,
         kind: HoleKind,
         rules: acw_rules::hole::HoleKind,
         size: &str,
+        corrected_mm: f64,
     ) -> Result<Holes, String> {
-        let want = self.fit_diameter(part, rules, size)?;
+        let want = self.fit_diameter(part, rules, size)? + corrected_mm;
         let walls = self.cylinders(part)?;
         let mut holes = Holes::of(want);
         for feature in self.features(part) {

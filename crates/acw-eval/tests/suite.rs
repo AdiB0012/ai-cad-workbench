@@ -52,6 +52,11 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     assert!(rounds().any(|r| r.questions == Questions::None));
     // F-204: the user edits the plan card.
     assert!(rounds().any(|r| r.edit_plan.is_some()));
+    // F-904: a hole is corrected from the user's report on a print.
+    assert!(rounds().flat_map(|r| &r.checks).any(|c| matches!(
+        c,
+        Check::Hole { corrected_mm, .. } if *corrected_mm != 0.0
+    )));
 }
 
 /// Every kind of hole of F-503 is measured against the fit table.

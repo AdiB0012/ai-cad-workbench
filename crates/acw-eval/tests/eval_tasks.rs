@@ -118,6 +118,17 @@ impl Planted {
         task: &str,
         change: impl FnOnce(&mut Reference),
     ) -> TaskResult {
+        self.run_rounds(harness, task, 1, change)
+    }
+
+    /// Runs the first `rounds` rounds of `task`, as [`Self::run`] does.
+    fn run_rounds(
+        &self,
+        harness: &mut Harness,
+        task: &str,
+        rounds: usize,
+        change: impl FnOnce(&mut Reference),
+    ) -> TaskResult {
         let file = format!("{task}.json");
         let text = std::fs::read_to_string(root().join("reference").join(&file)).unwrap();
         let mut answer: Reference = serde_json::from_str(&text).unwrap();
@@ -128,7 +139,7 @@ impl Planted {
         )
         .unwrap();
         let mut task = self.suite.select(&[task.to_string()]).unwrap()[0].clone();
-        task.rounds.truncate(1);
+        task.rounds.truncate(rounds);
         harness.run_task(&self.suite, &task)
     }
 }
@@ -144,12 +155,17 @@ fn input<'a>(answer: &'a mut Reference, tool: &str, id: Option<&str>) -> &'a mut
         .unwrap()
 }
 
-/// The names of the first round's findings that failed. The round itself
-/// must have ended well: the model said it was done.
+/// The names of the last round's findings that failed. Each round must
+/// have ended well: the model said it was done. The rounds before the last
+/// one passed.
 fn failed(result: &TaskResult) -> Vec<&str> {
     assert_eq!(result.error, None, "{}", result.id);
     assert!(!result.passed, "{} passed", result.id);
-    let round = &result.rounds[0];
+    let (round, before) = result.rounds.split_last().unwrap();
+    for earlier in before {
+        let all = earlier.behaviour.iter().chain(&earlier.checks);
+        assert!(all.clone().all(|f| f.passed), "{}: {earlier:#?}", result.id);
+    }
     assert_eq!(round.ended, "accepted", "{}: {round:#?}", result.id);
     round
         .behaviour
@@ -289,6 +305,14 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
         hole.input["fit"] = json!("press");
     });
     assert_eq!(failed(&result), ["feature pin x1"]);
+
+    // The user reported tight holes on a print, and the model says they are
+    // corrected without a change (F-904).
+    let result = planted.run_rounds(&mut h, "holes-near-edge", 2, |a| {
+        a.replies[4].calls = vec![];
+        a.replies.truncate(5);
+    });
+    assert_eq!(failed(&result), ["hole clearance M3 x4"]);
     h.shutdown();
 }
 

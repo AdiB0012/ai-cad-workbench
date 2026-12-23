@@ -22,6 +22,7 @@ pub mod delete;
 pub mod edit;
 pub mod envelope;
 pub mod error;
+pub mod fit_feedback;
 pub mod geometry;
 pub mod log;
 pub mod mass;

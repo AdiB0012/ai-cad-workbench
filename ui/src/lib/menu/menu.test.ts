@@ -53,6 +53,7 @@ const PART: PartView = {
   aliases: { top: 'base.end' },
   features: features(['outline', 'sketch'], ['base', 'extrude'], ['fillet_1', 'fillet']),
   prints: [],
+  fits_off: [],
   weight: null,
 };
 
@@ -313,6 +314,7 @@ describe('a tool form', () => {
       lifecycle: MODELED,
       aliases: {},
       prints: [],
+      fits_off: [],
       features: [
         feature('outline', 'sketch'),
         feature('old_outline', 'sketch', { suppressed: true }),

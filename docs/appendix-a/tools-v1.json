@@ -1594,6 +1594,179 @@
       }
     },
     {
+      "name": "report_fit",
+      "version": 1,
+      "group": "project",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "core",
+        "rules"
+      ],
+      "summary": "The user reports for each hole, seat or joint of a print: fits, too tight or too loose, with the measured size if known.",
+      "requirements": [
+        "F-904",
+        "F-900"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "record",
+          "fits"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "fits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "feature",
+                "fit"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "feature": {
+                  "$ref": "#/$defs/id",
+                  "description": "The hole, the seat, or the end of a joint that takes the other in: a pin's hole, a dovetail's slot, a snap fit's catch. The copies of a pattern or a mirror are reported with the feature they copy."
+                },
+                "fit": {
+                  "type": "string",
+                  "enum": [
+                    "fits",
+                    "too_tight",
+                    "too_loose"
+                  ],
+                  "description": "How a hole, a seat or a joint fits. fits: It fits as the design means it to. too_tight: The part that goes in does not, or only with too much force. too_loose: The part that goes in has play, or falls out."
+                },
+                "measured_mm": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "The size measured on the print, if known: a hole's or a seat's diameter, a nut pocket's width across flats, a slot's width at its face, or a catch's width across the arm."
+                }
+              },
+              "description": "How one feature of the print fits."
+            },
+            "description": "Each feature reported now. What was reported on the print before stays for the others. An empty list says that a part without holes by kind and joints fits as a whole."
+          },
+          "record": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The print reported on, by its record's id in prints.jsonl."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "record",
+          "part",
+          "version",
+          "fits",
+          "not_reported",
+          "confirmed"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "type": "boolean",
+            "description": "The part is Fit confirmed: the print is of the part as it is now, every one of them is reported, and everything reported fits."
+          },
+          "fits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "feature",
+                "fit"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "feature": {
+                  "$ref": "#/$defs/id",
+                  "description": "The hole, the seat, or the end of a joint that takes the other in: a pin's hole, a dovetail's slot, a snap fit's catch. The copies of a pattern or a mirror are reported with the feature they copy."
+                },
+                "fit": {
+                  "type": "string",
+                  "enum": [
+                    "fits",
+                    "too_tight",
+                    "too_loose"
+                  ],
+                  "description": "How a hole, a seat or a joint fits. fits: It fits as the design means it to. too_tight: The part that goes in does not, or only with too much force. too_loose: The part that goes in has play, or falls out."
+                },
+                "measured_mm": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "The size measured on the print, if known: a hole's or a seat's diameter, a nut pocket's width across flats, a slot's width at its face, or a catch's width across the arm."
+                }
+              },
+              "description": "How one feature of the print fits."
+            },
+            "description": "All the user reported on the print so far."
+          },
+          "not_reported": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The holes by kind and joints the print shows and the user has not reported on yet."
+          },
+          "part": {
+            "type": "string"
+          },
+          "record": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "version": {
+            "type": "string",
+            "description": "The version printed: the first digits of the part's geometry hash."
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "DENIED"
+      ],
+      "example": {
+        "input": {
+          "fits": [
+            {
+              "feature": "inserts",
+              "fit": "too_tight",
+              "measured_mm": 3.9
+            },
+            {
+              "feature": "bearing_seat",
+              "fit": "fits"
+            }
+          ],
+          "record": 3
+        },
+        "measure": {
+          "confirmed": false,
+          "fits": [
+            {
+              "feature": "inserts",
+              "fit": "too_tight",
+              "measured_mm": 3.9
+            },
+            {
+              "feature": "bearing_seat",
+              "fit": "fits"
+            }
+          ],
+          "not_reported": [
+            "screw_holes"
+          ],
+          "part": "motor_mount",
+          "record": 3,
+          "version": "1a2b3c4d"
+        }
+      }
+    },
+    {
       "name": "set_parameter",
       "version": 1,
       "group": "modeling",
@@ -4878,6 +5051,314 @@
       }
     },
     {
+      "name": "propose_fit_correction",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "core",
+        "rules"
+      ],
+      "fit_critical": true,
+      "summary": "From the user's fit reports on a part's prints, correct this part's holes, seats and joints that do not fit, and report the same correction in the fit table with the parts it affects.",
+      "requirements": [
+        "F-904",
+        "F-501"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id",
+            "description": "The printed part whose reports are turned into a correction."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "part",
+          "made_for",
+          "this_part",
+          "recommended"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "fit_table": {
+            "type": "object",
+            "required": [
+              "fit_source",
+              "values",
+              "corrects",
+              "leaves",
+              "targets",
+              "parts",
+              "sizes"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "corrects": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The reported features it corrects."
+              },
+              "fit_source": {
+                "type": "string",
+                "description": "Where the corrected table's numbers would come from, such as corrected:bambu-lab-p1s/pla."
+              },
+              "leaves": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "feature",
+                    "why"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "feature": {
+                      "type": "string"
+                    },
+                    "why": {
+                      "type": "string"
+                    }
+                  },
+                  "description": "A feature that does not fit and a table change does not correct."
+                },
+                "description": "The ones it does not, and why."
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The parts whose numbers it changes, this one included."
+              },
+              "sizes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "part",
+                    "feature",
+                    "size",
+                    "was_mm",
+                    "now_mm"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "feature": {
+                      "type": "string"
+                    },
+                    "now_mm": {
+                      "type": "number"
+                    },
+                    "part": {
+                      "type": "string"
+                    },
+                    "size": {
+                      "type": "string",
+                      "description": "The number's name in the rebuild, such as diameter_mm."
+                    },
+                    "was_mm": {
+                      "type": "number"
+                    }
+                  },
+                  "description": "One number of a hole by kind, a pin's hole or a dovetail's slot that the new table changed."
+                },
+                "description": "Each number it changes."
+              },
+              "targets": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The targets that would move to it, by their names in targets.lock."
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "value",
+                    "was_mm",
+                    "now_mm"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "now_mm": {
+                      "type": "number"
+                    },
+                    "value": {
+                      "type": "string",
+                      "description": "press, sliding, loose or hole_shrink."
+                    },
+                    "was_mm": {
+                      "type": "number"
+                    }
+                  },
+                  "description": "One value of a fit table, in mm per side."
+                }
+              }
+            },
+            "description": "The same correction in the fit table, for every part that uses it. The call only reports it: the user makes it in the window."
+          },
+          "made_for": {
+            "type": "string",
+            "description": "The printer, nozzle, material and plate the correction holds for, as a line of text."
+          },
+          "no_fit_table": {
+            "type": "string",
+            "description": "Why the fit table cannot take it."
+          },
+          "part": {
+            "type": "string"
+          },
+          "recommended": {
+            "type": "string",
+            "enum": [
+              "this_part",
+              "fit_table"
+            ],
+            "description": "The better place for it: the fit table when two or more features show the same and it corrects them all, otherwise this part. this_part: Into this part's own features: the change the call stages. fit_table: Into the fit table, for every part that uses it: the user's click in the window."
+          },
+          "this_part": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "feature",
+                "fit",
+                "record",
+                "value",
+                "was_per_side_mm",
+                "now_per_side_mm",
+                "was_mm",
+                "now_mm"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "feature": {
+                  "type": "string"
+                },
+                "fit": {
+                  "type": "string",
+                  "enum": [
+                    "fits",
+                    "too_tight",
+                    "too_loose"
+                  ],
+                  "description": "What the user reported, on which print. fits: It fits as the design means it to. too_tight: The part that goes in does not, or only with too much force. too_loose: The part that goes in has play, or falls out."
+                },
+                "measured_mm": {
+                  "type": "number"
+                },
+                "now_mm": {
+                  "type": "number"
+                },
+                "now_per_side_mm": {
+                  "type": "number"
+                },
+                "record": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "value": {
+                  "type": "string",
+                  "description": "The value its fit rests on: press, sliding, loose or hole_shrink."
+                },
+                "was_mm": {
+                  "type": "number",
+                  "description": "The size it is drawn at before and after."
+                },
+                "was_per_side_mm": {
+                  "type": "number",
+                  "description": "That value for this feature before and after, in mm per side."
+                }
+              },
+              "description": "The correction of one feature."
+            },
+            "description": "The change the call stages: each reported feature that does not fit, corrected for this part alone."
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "motor_mount"
+        },
+        "measure": {
+          "fit_table": {
+            "corrects": [
+              "inserts"
+            ],
+            "fit_source": "corrected:bambu-lab-p1s/pla",
+            "leaves": [],
+            "parts": [
+              "motor_mount",
+              "lid"
+            ],
+            "sizes": [
+              {
+                "feature": "inserts",
+                "now_mm": 4.513,
+                "part": "motor_mount",
+                "size": "diameter_mm",
+                "was_mm": 4.404
+              },
+              {
+                "feature": "nut",
+                "now_mm": 5.982,
+                "part": "lid",
+                "size": "nut_flats_mm",
+                "was_mm": 5.88
+              }
+            ],
+            "targets": [
+              "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla"
+            ],
+            "values": [
+              {
+                "now_mm": 0.236,
+                "value": "hole_shrink",
+                "was_mm": 0.186
+              }
+            ]
+          },
+          "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
+          "part": "motor_mount",
+          "recommended": "this_part",
+          "this_part": [
+            {
+              "feature": "inserts",
+              "fit": "too_tight",
+              "measured_mm": 3.9,
+              "now_mm": 4.504,
+              "now_per_side_mm": 0.252,
+              "record": 3,
+              "value": "hole_shrink",
+              "was_mm": 4.404,
+              "was_per_side_mm": 0.202
+            }
+          ]
+        }
+      }
+    },
+    {
       "name": "check_printability",
       "version": 1,
       "group": "manufacturing",
@@ -5696,35 +6177,6 @@
         "F-503"
       ],
       "summary": "What a hole kind and size, or a fit class, resolves to in the part's targets.lock, with its source."
-    },
-    {
-      "name": "propose_fit_correction",
-      "version": 1,
-      "group": "manufacturing",
-      "effect": "propose",
-      "risk": "safe",
-      "executor": [
-        "rules"
-      ],
-      "requirements": [
-        "F-904",
-        "F-501"
-      ],
-      "summary": "From the user's fit report, propose a fit-table change or a local change, and list the parts a table change affects."
-    },
-    {
-      "name": "report_fit",
-      "version": 1,
-      "group": "project",
-      "effect": "propose",
-      "risk": "never_ai",
-      "executor": [
-        "core"
-      ],
-      "requirements": [
-        "F-904"
-      ],
-      "summary": "The user reports for each hole, seat or joint: fits, too tight or too loose."
     },
     {
       "name": "open_in_slicer",

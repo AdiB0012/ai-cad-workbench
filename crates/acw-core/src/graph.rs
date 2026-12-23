@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub use acw_rules::fit::FitClass;
+pub use acw_rules::hole::FitValue;
 pub use acw_rules::joint::{DovetailEnd, PinEnd};
 pub use acw_rules::snap::{SnapEnd, SnapUse};
 
@@ -556,6 +557,28 @@ pub enum HoleAt {
     CrossPart(CrossPartRef),
 }
 
+/// A fit value of one feature's own, in place of the fit table's: what the
+/// user's report on a print of the part showed it needs (F-904). The rules
+/// engine works it out and `propose_fit_correction` writes it; no other
+/// tool takes one, so no model ever picks it (AD-04).
+///
+/// It holds for the printer and the material the print came from. A part
+/// made for another pair is sized from that pair's table, and takes the
+/// value again when it is made for this one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FitCorrection {
+    /// The id of the printer the print came from, and the material whose
+    /// fit table it stands in for.
+    pub printer: String,
+    pub material: String,
+    /// The value it replaces: the one the feature's fit rests on.
+    pub value: FitValue,
+    /// The value, per side at the feature's own size. For a plain hole it
+    /// is how much larger the hole is drawn than its diameter, per side.
+    pub per_side: Quantity,
+}
+
 feature_type!(
     /// Holes by kind (F-503). Only a `plain` hole takes a diameter; the
     /// others take a size name, and the core takes the numbers from
@@ -570,6 +593,8 @@ feature_type!(
         pub diameter: Option<Quantity>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub depth: Option<Quantity>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub fit_correction: Option<FitCorrection>,
     }
 );
 
@@ -656,6 +681,9 @@ feature_type!(
         pub diameter: Quantity,
         pub length: Quantity,
         pub fit: FitClass,
+        /// Only on the end the fit table sizes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub fit_correction: Option<FitCorrection>,
     }
 );
 
@@ -670,6 +698,9 @@ feature_type!(
         pub diameter: Quantity,
         pub length: Quantity,
         pub fit: FitClass,
+        /// Only on the end the fit table sizes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub fit_correction: Option<FitCorrection>,
     }
 );
 
@@ -688,6 +719,9 @@ feature_type!(
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub width: Option<Quantity>,
         pub fit: FitClass,
+        /// Only on the end the fit table sizes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub fit_correction: Option<FitCorrection>,
     }
 );
 
@@ -713,6 +747,9 @@ feature_type!(
         #[serde(rename = "use")]
         pub use_: SnapUse,
         pub fit: FitClass,
+        /// Only on the end the fit table sizes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub fit_correction: Option<FitCorrection>,
     }
 );
 

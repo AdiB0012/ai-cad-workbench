@@ -43,7 +43,7 @@ pub mod units;
 pub use error::Error;
 pub use expr::Expr;
 pub use params::{Evaluation, FeatureUses, ParameterSet};
-pub use prints::{PrintRecord, PrintResult};
+pub use prints::{FeatureFit, FitReport, PrintRecord, PrintResult};
 pub use state::{Author, ChangeSet, Intent, ProjectState};
 pub use transaction::{Journal, JournalEntry, Source, Transactions};
 pub use units::{Dimension, Quantity};

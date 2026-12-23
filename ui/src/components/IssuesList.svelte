@@ -69,9 +69,9 @@
    * picker's Change is; undo takes the move back. The clicked button goes
    * with its row, so the answer takes its focus.
    */
-  async function apply(targets?: string[]): Promise<void> {
+  async function apply(targets?: string[], label = t('edit.applyCalibration')): Promise<void> {
     const button = document.activeElement?.closest('li[data-check="fits"]') ? document.activeElement : null;
-    const result = await core.edit('apply_calibration', targets ? { targets } : {}, t('edit.applyCalibration'), true);
+    const result = await core.edit('apply_calibration', targets ? { targets } : {}, label, true);
     await tick();
     const lost = document.activeElement === button || document.activeElement === document.body;
     if (button && result?.ok && lost) answer?.focus();
@@ -82,14 +82,14 @@
   const applyId = (flag: FitFlag) => `fits.apply.${flag.ready[0]}`;
   $effect.pre(() => {
     const moves = new Map(core.checks.flatMap(({ fits }) => (fits && fits.ready.length > 0 ? [[applyId(fits), fits] as const] : [])));
-    const removes = [...moves].map(([id, { ready, material }]) => {
+    const removes = [...moves].map(([id, { ready, ready_corrected, material }]) => {
       const targets = [...ready];
       return actions.register({
         id,
-        label: () => 'fits.apply',
-        title: () => 'fits.applyTheseTitle',
+        label: () => (ready_corrected ? 'fits.applyCorrected' : 'fits.apply'),
+        title: () => (ready_corrected ? 'fits.applyCorrectedTitle' : 'fits.applyTheseTitle'),
         params: () => ({ material }),
-        run: () => void apply(targets),
+        run: () => void apply(targets, ready_corrected ? t('fits.applyCorrected') : undefined),
       });
     });
     return () => removes.forEach((remove) => remove());

@@ -46,7 +46,7 @@ pub enum Kind {
 
 /// One transaction as the journal stores it: replaying the entries in
 /// order over the last saved files gives the state back (NF-08).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JournalEntry {
     /// The revision this entry makes.
     pub revision: u64,
@@ -72,7 +72,7 @@ impl Journal for NoJournal {
 }
 
 /// One step in the undo history.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Step {
     pub source: Source,
     pub label: String,

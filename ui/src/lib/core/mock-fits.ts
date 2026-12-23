@@ -129,6 +129,7 @@ export function mockCalibrate(
     printer,
     material,
     calibrated: true,
+    corrected: false,
     default_of: null,
     press_mm: press,
     sliding_mm: sliding,

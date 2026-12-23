@@ -11,7 +11,7 @@ const PLA = 'Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate';
 const panel = (page: Page) => page.getByRole('complementary', { name: 'Project', exact: true });
 const prints = (page: Page) => panel(page).getByRole('region', { name: 'Prints' });
 const records = (page: Page, part: string) =>
-  prints(page).getByRole('list', { name: `Prints of ${part}, newest first` }).getByRole('listitem');
+  prints(page).getByRole('list', { name: `Prints of ${part}, newest first` }).locator('li[data-print]');
 const form = (page: Page, part: string) => prints(page).getByRole('group', { name: `Record a print of ${part}` });
 const steps = (page: Page) => page.getByRole('list', { name: 'Steps, newest first' }).getByRole('listitem');
 

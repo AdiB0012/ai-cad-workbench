@@ -483,6 +483,27 @@ export class CoreState {
   }
 
   /**
+   * Corrects the fit table of `part`'s printer and material from what its
+   * prints were reported to fit (F-904): the user's click, sent and answered
+   * as {@link edit}. The core works the numbers out again (AD-04).
+   */
+  correctFitTable(part: string, label: string): Promise<EditResult | null> {
+    return this.send(async () => {
+      try {
+        const edited = await this.core.invoke('fit_table_correct', { part, label, based_on: this.project?.revision ?? 0 });
+        this.failure = null;
+        await this.caughtUp(edited.revision);
+        this.answer = { tool: 'fit_table_correct', input: { part }, result: edited.result };
+        return edited.result;
+      } catch (err) {
+        this.answer = null;
+        this.failed(err);
+        return null;
+      }
+    });
+  }
+
+  /**
    * What {@link edit} would answer, committing nothing: a slider shows each
    * value of a drag this way (architecture, "Live edits"). It is sent in turn
    * with the commands. A failed preview resolves to `null` and shows nowhere:

@@ -67,6 +67,58 @@
         }
       ]
     },
-    {"text": "The holes are 5 mm from both edges."}
+    {"text": "The holes are 5 mm from both edges."},
+    {
+      "text": "The print says the holes are too tight, so they get wider.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "Wider screw holes in this plate, from the report on its print",
+            "steps": ["Correct the screw holes from the report on the print"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "plate",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Y",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "plate",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M3"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "plate"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The correction for this plate alone.",
+      "calls": [{"tool": "propose_fit_correction", "input": {"part": "plate"}}]
+    },
+    {"text": "The screw holes are 0.1 mm wider. Print the plate again and try the screws."}
   ]
 }

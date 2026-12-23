@@ -227,6 +227,18 @@ impl Library {
             .map(|_| ())
             .map_err(database(&self.path))
     }
+
+    /// Removes the fit calibration row of a printer and a material. One
+    /// that is not there changes nothing.
+    pub fn remove_calibration(&self, printer: &str, material: &str) -> Result<(), Error> {
+        self.conn
+            .execute(
+                "DELETE FROM fit_calibrations WHERE printer = ?1 AND material = ?2",
+                params![printer, material],
+            )
+            .map(|_| ())
+            .map_err(database(&self.path))
+    }
 }
 
 impl Library {
@@ -401,6 +413,18 @@ mod tests {
         );
         // Materials and calibrations are kept apart.
         assert!(library.materials().unwrap().is_empty());
+
+        // One row goes at a time; one that is not there changes nothing.
+        for (printer, material) in [("bambu-lab-p1s", "pla"), ("bambu-lab-p1s", "asa")] {
+            library.remove_calibration(printer, material).unwrap();
+        }
+        assert_eq!(
+            library.calibrations().unwrap(),
+            vec![
+                calibration("bambu-lab-p1p", "pla", "b"),
+                calibration("bambu-lab-p1s", "petg", "c"),
+            ]
+        );
     }
 
     fn printer(id: &str, toml: &str) -> PrinterRow {
