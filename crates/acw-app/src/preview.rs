@@ -89,7 +89,7 @@ pub struct Valued {
 pub struct LoftSwing {
     pub part: String,
     pub feature: String,
-    /// How far the surface strays from straight sides there.
+    /// How far the surface strays from the calm shape there.
     pub stray_mm: f64,
     /// The ids of the two profiles.
     pub between: [String; 2],
@@ -298,7 +298,7 @@ pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
             swing::news(&lofts(before), &lofts(after)).map(|swing| LoftSwing {
                 part: id.to_string(),
                 feature: swing.feature.clone(),
-                stray_mm: swing.stray_mm,
+                stray_mm: swing.mm,
                 between: swing.between.clone(),
             }),
         );
@@ -930,7 +930,7 @@ mod tests {
                 .iter()
                 .map(|(id, mm)| {
                     json!({ "id": id, "swing":
-                        { "mm": mm, "stray_mm": 2.0 * mm, "thickness_mm": 20.0, "between": ["low", "high"] } })
+                        { "mm": mm, "thickness_mm": 20.0, "between": ["low", "high"] } })
                 })
                 .collect();
             let measured = Measured::of(&json!({ "features": features, "bodies": { "main": {
@@ -943,7 +943,7 @@ mod tests {
         let shown = view(&committed, &staged, Vec::new(), &before, &after);
         assert_eq!(
             serde_json::to_value(&shown.swings).unwrap(),
-            json!([{ "part": "plate", "feature": "spout", "stray_mm": 3.4,
+            json!([{ "part": "plate", "feature": "spout", "stray_mm": 1.7,
                 "between": ["low", "high"] }])
         );
     }

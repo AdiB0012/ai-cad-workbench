@@ -714,8 +714,7 @@ def do_loft(replay: Replay, f: dict[str, Any]) -> None:
                 names.add(f"{fid}.side[{eid}]", faces)
         tool = made.solid
         swing = made.swing
-        replay.swings[fid] = {"mm": swing.mm, "stray_mm": swing.stray_mm,
-                              "thickness_mm": swing.thickness_mm,
+        replay.swings[fid] = {"mm": swing.mm, "thickness_mm": swing.thickness_mm,
                               "between": [ids[swing.gap], ids[swing.gap + 1]]}
     if _volume(tool) <= MIN_VOLUME_MM3:
         raise RebuildError("INVALID_INPUT", fid,

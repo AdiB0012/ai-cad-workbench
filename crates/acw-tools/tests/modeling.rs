@@ -76,12 +76,12 @@ impl Geometry for Kernel {
                 && profiles.len() > 2
                 && feature["ruled"] == json!(false)
             {
-                let (mm, stray) = if profiles.contains(&json!("kink")) {
-                    (1.6, 1.7)
+                let mm = if profiles.contains(&json!("kink")) {
+                    1.6
                 } else {
-                    (0.2, 0.3)
+                    0.2
                 };
-                entry["swing"] = json!({ "mm": mm, "stray_mm": stray, "thickness_mm": 20.0,
+                entry["swing"] = json!({ "mm": mm, "thickness_mm": 20.0,
                     "between": [profiles[1], profiles[2]] });
             }
             made.push(entry);
@@ -1169,11 +1169,11 @@ fn a_loft_that_swings_out_says_so_and_a_calm_one_does_not() {
     assert_eq!(named(&shown), swings("spout"));
     let added = hand(&mut path, "add_loft", input);
     assert_eq!(named(&added), swings("spout"));
-    assert_eq!(added.measure["stray_mm"], json!(1.7));
+    assert_eq!(added.measure["stray_mm"], json!(1.6));
     assert_eq!(added.measure["stray_between"], json!(["kink", "mid"]));
     let message = added.warnings[0].message.clone().unwrap();
     assert!(
-        message.contains("between kink and mid") && message.contains("1.70 mm"),
+        message.contains("between kink and mid") && message.contains("1.60 mm"),
         "{message}"
     );
 
@@ -1187,7 +1187,7 @@ fn a_loft_that_swings_out_says_so_and_a_calm_one_does_not() {
     };
     let better = set(&mut path, json!({ "profiles": calm }));
     assert_eq!(named(&better), []);
-    assert_eq!(better.measure["stray_mm"], json!(0.3));
+    assert_eq!(better.measure["stray_mm"], json!(0.2));
     assert_eq!(better.measure["stray_between"], json!(["mid", "top"]));
     assert_eq!(
         named(&set(&mut path, json!({ "profiles": kinked }))),

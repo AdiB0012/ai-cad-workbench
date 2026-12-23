@@ -2,20 +2,19 @@
 //!
 //! The worker measures it with each rebuild: how far the surface leaves a
 //! calm one through the same profiles, where it does so most for the loft's
-//! thickness (architecture, "Worker API"). Past [`LIMIT`] a change says so
-//! with a `LOFT_SWINGS` warning, which holds nothing up (AD-17). The number
-//! that the warning, `add_loft` and `set_feature` give is what one sees
-//! there: how far the surface strays from straight sides.
+//! thickness (architecture, "Worker API"). `add_loft` and `set_feature`
+//! report the number. Past [`LIMIT`] a change says so with a `LOFT_SWINGS`
+//! warning, which holds nothing up (AD-17).
 
 use serde_json::{Map, Value, json};
 
 use crate::envelope::Warning;
 
 /// How far a loft may swing out, as a share of its thickness: four times a
-/// profile's area over its outline, the diameter of a round one. Bends that
-/// profiles draw evenly stay below 0.045, and so do the lofts of a watering
-/// can the owner took as good, at 0.012. A profile out of line, a sudden
-/// step, or profiles spaced unevenly give 0.05 and more (ACW-188).
+/// profile's area over its outline, the diameter of a round one. In the
+/// trials evenly bent tubes, a vase, a nose and a watering can the owner took
+/// as good stayed below 0.047. Bellies and necks that should be straight, a
+/// profile well out of line and sudden steps gave 0.055 and more (ACW-188).
 pub const LIMIT: f64 = 0.05;
 
 /// By how much of itself a loft's share may change and still count as the
@@ -26,10 +25,8 @@ const SAME: f64 = 0.01;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Swing {
     pub feature: String,
-    /// How far the surface leaves a calm one, which the limit goes by.
+    /// How far the surface strays from the calm one.
     pub mm: f64,
-    /// How far it strays from the straight sides between the two profiles.
-    pub stray_mm: f64,
     pub thickness_mm: f64,
     /// The ids of the two profiles it happens between.
     pub between: [String; 2],
@@ -49,7 +46,6 @@ impl Swing {
         Some(Self {
             feature: made.get("id")?.as_str()?.to_string(),
             mm: number("mm")?,
-            stray_mm: number("stray_mm")?,
             thickness_mm: number("thickness_mm")?,
             between: [a.to_string(), b.to_string()],
         })
@@ -70,10 +66,12 @@ impl Swing {
             .in_part(part)
             .at_feature(&self.feature)
             .saying(format!(
-                "between {a} and {b} the surface strays {:.2} mm from straight sides, more than \
-                 a calm bend through the profiles needs. Add a profile between them, space the \
-                 profiles evenly, or make two lofts that meet at the turn",
-                self.stray_mm
+                "between {a} and {b} the surface strays {:.2} mm from the shape the profiles \
+                 draw; up to {:.2} mm is fine here. Add a profile between them, close to where \
+                 the shape turns, space the profiles more evenly, or make two lofts that meet \
+                 there",
+                self.mm,
+                LIMIT * self.thickness_mm
             ))
     }
 }
@@ -93,10 +91,8 @@ pub fn swings(result: &Value) -> Vec<Swing> {
 /// smooth loft.
 pub(super) fn measured(result: &Value, feature: &str) -> Map<String, Value> {
     match swings(result).into_iter().find(|s| s.feature == feature) {
-        Some(Swing {
-            stray_mm, between, ..
-        }) => Map::from_iter([
-            ("stray_mm".to_string(), json!(stray_mm)),
+        Some(Swing { mm, between, .. }) => Map::from_iter([
+            ("stray_mm".to_string(), json!(mm)),
             ("stray_between".to_string(), json!(between)),
         ]),
         None => Map::new(),
@@ -134,7 +130,7 @@ mod tests {
             .iter()
             .map(|(id, mm, thickness_mm)| {
                 json!({ "id": id, "faces_made": [], "swing": {
-                    "mm": mm, "stray_mm": 1.1 * mm, "thickness_mm": thickness_mm,
+                    "mm": mm, "thickness_mm": thickness_mm,
                     "between": ["s2", "s3"] } })
             })
             .chain([json!({ "id": "base", "faces_made": ["base.end"] })])
@@ -144,7 +140,7 @@ mod tests {
 
     #[test]
     fn a_loft_past_the_limit_is_named_with_its_place_and_what_helps() {
-        let warnings = too_far_now("can", None, &built(&[("body", 1.5, 20.0)]));
+        let warnings = too_far_now("can", None, &built(&[("body", 1.75, 20.0)]));
         assert_eq!(warnings.len(), 1);
         let w = &warnings[0];
         assert_eq!(w.code, "LOFT_SWINGS");
@@ -153,7 +149,8 @@ mod tests {
         let message = w.message.as_deref().unwrap();
         for said in [
             "between s2 and s3",
-            "1.65 mm",
+            "1.75 mm",
+            "1.00 mm",
             "profile between",
             "evenly",
             "two lofts",
@@ -200,7 +197,7 @@ mod tests {
         let result = built(&[("body", 0.5, 20.0)]);
         assert_eq!(
             Value::Object(measured(&result, "body")),
-            json!({ "stray_mm": 0.55, "stray_between": ["s2", "s3"] })
+            json!({ "stray_mm": 0.5, "stray_between": ["s2", "s3"] })
         );
         assert!(measured(&result, "base").is_empty());
     }

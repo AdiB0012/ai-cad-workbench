@@ -61,8 +61,7 @@
           "waist",
           "outlet"
         ],
-        "mm": 0.011,
-        "stray_mm": 0.956,
+        "mm": 0.252,
         "thickness_mm": 20.869565
       }
     }

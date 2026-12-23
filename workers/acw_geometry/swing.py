@@ -8,11 +8,15 @@ part shows it (ACW-188).
 The distance to the straight line between two profiles does not tell it
 either: a tube bent round a quarter circle through four profiles strays from
 that line as far as a wave does. So the surface is held against a calm one
-through the same profiles, whose direction at a profile depends on the two
-gaps on either side of it alone. That is Akima's curve: H. Akima, "A New
-Method of Interpolation and Smooth Curve Fitting Based on Local Procedures",
-Journal of the ACM 17 (4), 1970. It keeps a straight run straight up to the
-profile where the turn starts. On a gentle bend the two are the same.
+through the same profiles, which goes past none of them: where a run stays
+level, or turns back, at a profile, the calm surface is level there. That is
+the monotone cubic of F. N. Fritsch and J. Butland, "A Method for Constructing
+Local Monotone Piecewise Cubic Interpolants", SIAM Journal on Scientific and
+Statistical Computing 5 (2), 1984. Their slope for even gaps, the harmonic
+mean of the two beside a point, is taken here for directions in space: in the
+plane of each profile and across it. So a tube whose profiles stand across
+its bend is calm however far apart they are, and a straight run stays
+straight up to the profile where the turn starts.
 """
 
 from __future__ import annotations
@@ -35,58 +39,65 @@ AROUND_FACE = 4
 # meet at each profile and are cubics between: a swing to one side is
 # furthest off between a third and two thirds of the way.
 ALONG = np.linspace(1 / 3, 2 / 3, 5)
-# The part of the mean speed each side of a profile has a say with, however
-# straight the other side runs. Without it a corner between two straight runs
-# would turn on rounding.
-FLOOR = 0.05
 
 
 @dataclass
 class Swing:
     """Where a loft swings out most for its thickness: between profile `gap`
-    and the next, counted from 0. `mm` is how far the surface leaves the calm
-    one there, and `stray_mm` how far it leaves the straight sides between
-    the two profiles, which is what a user sees of it. `thickness_mm` is that
-    of the thicker of the two: four times its area over its outline, the
-    diameter of a circle and twice the thickness of a thin plate."""
+    and the next, counted from 0, and by how much it leaves the calm surface
+    there. `thickness_mm` is that of the thicker of the two: four times its
+    area over its outline, the diameter of a circle and twice the thickness
+    of a thin plate."""
 
     gap: int
     mm: float
-    stray_mm: float
     thickness_mm: float
 
 
+def _between(before: Floats, after: Floats) -> Floats:
+    """The harmonic mean of two slopes for each track: zero when they point
+    apart or one is zero, and their mean when they are equally steep."""
+    b = np.linalg.norm(before, axis=1)[:, None]
+    a = np.linalg.norm(after, axis=1)[:, None]
+    both = b + a
+    return np.divide(before * a + after * b, both, out=np.zeros_like(before), where=both > 0)
+
+
 def calm_slopes(at: Floats, points: Floats) -> Floats:
-    """The slope of Akima's curve at each profile, for tracks of points.
+    """The slope of the calm surface at each profile, for tracks of points.
 
     `points[i, j]` is where track j passes profile i, at the parameter
-    `at[i]`. At the two ends the curve goes on as the parabola with the slope
-    of the profile beside them.
+    `at[i]`, with the tracks in their order round the loft. At the two ends
+    the surface goes on as the parabola with the slope of the profile beside
+    them, which goes past neither.
     """
     slope = np.diff(points, axis=0) / np.diff(at)[:, None, None]
-    # One gap further at each end, turned as much as the last two (Akima).
-    run = np.concatenate([[2 * slope[0] - slope[1]], slope, [2 * slope[-1] - slope[-2]]])
-    turn = np.linalg.norm(np.diff(run, axis=0), axis=2)
-    speed = np.linalg.norm(slope, axis=2)
     out = np.empty_like(points)
     for i in range(1, len(at) - 1):
-        # The side that runs straighter further on has more say.
-        floor = FLOOR * (speed[i - 1] + speed[i]) / 2
-        before, after = turn[i + 1] + floor, turn[i - 1] + floor
-        whole = before + after
-        before = np.divide(before, whole, out=np.full_like(whole, 0.5), where=whole > 0)[:, None]
-        out[i] = before * slope[i - 1] + (1 - before) * slope[i]
+        facing = _area(points[i])
+        size = np.linalg.norm(facing)
+        # A profile that shrinks to a point has no plane.
+        facing = facing / size if size > 0 else facing
+        before, after = slope[i - 1], slope[i]
+        through = [(s @ facing)[:, None] * facing for s in (before, after)]
+        out[i] = (_between(before - through[0], after - through[1])
+                  + _between(through[0], through[1]))
     out[0] = 2 * slope[0] - out[1]
     out[-1] = 2 * slope[-1] - out[-2]
     return out
 
 
+def _area(ring: Floats) -> Floats:
+    """The area of a flat ring of points, as a vector across its plane."""
+    around = ring - ring.mean(axis=0)
+    area: Floats = np.cross(around, np.roll(around, -1, axis=0)).sum(axis=0) / 2
+    return area
+
+
 def _thickness(ring: Floats) -> float:
     """Four times the area of a flat ring of points over its length."""
-    following = np.roll(ring, -1, axis=0)
-    middle = ring.mean(axis=0)
-    area = np.linalg.norm(np.cross(ring - middle, following - middle).sum(axis=0)) / 2
-    return float(4 * area / np.linalg.norm(following - ring, axis=1).sum())
+    length = np.linalg.norm(np.roll(ring, -1, axis=0) - ring, axis=1).sum()
+    return float(4 * np.linalg.norm(_area(ring)) / length)
 
 
 def _looked_at(surface: Geom_BSplineSurface, across: Sequence[float],
@@ -139,16 +150,11 @@ def worst_swing(surfaces: Sequence[Geom_BSplineSurface], at: Sequence[float]) ->
     (a, b), (leaves, arrives) = ends(points), ends(slopes)
     calm = ((2 * s**3 - 3 * s**2 + 1) * a + (s**3 - 2 * s**2 + s) * h * leaves
             + (3 * s**2 - 2 * s**3) * b + (s**3 - s**2) * h * arrives)
-
-    def leaves_by(other: Floats) -> Floats:
-        """How far the surface leaves `other` in each gap. Along the normal
-        alone: a point that only runs ahead on the surface changes nothing of
-        the shape. Less than a micrometre is rounding."""
-        along = np.abs(((surface_points - other) * facing).sum(axis=3))
-        return np.round(along.max(axis=(1, 2)), 3)
-
-    off, stray = leaves_by(calm), leaves_by((1 - s) * a + s * b)
+    # Along the normal alone: a point that only runs ahead on the surface
+    # changes nothing of the shape. Less than a micrometre is rounding.
+    off = np.abs(((surface_points - calm) * facing).sum(axis=3)).max(axis=(1, 2))
+    off = np.round(off, 3)
     thickness = np.array([_thickness(ring) for ring in points])
     thickness = np.maximum(thickness[:-1], thickness[1:])
     gap = int(np.argmax(off / thickness))
-    return Swing(gap, float(off[gap]), float(stray[gap]), float(thickness[gap]))
+    return Swing(gap, float(off[gap]), float(thickness[gap]))

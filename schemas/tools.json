@@ -3032,7 +3032,7 @@
       },
       "measure": {
         "additionalProperties": false,
-        "description": "What `add_loft@1` measures: what every feature tool does and, for smooth\nsides through three or more profiles, how far they stray from straight\nones.",
+        "description": "What `add_loft@1` measures: what every feature tool does and, for smooth\nsides through three or more profiles, how far they swing out.",
         "properties": {
           "bbox_mm": {
             "$ref": "#/$defs/bbox_mm"
@@ -3054,7 +3054,7 @@
             "type": "array"
           },
           "stray_mm": {
-            "description": "How far the smooth sides stray from straight ones, where they swing\nout most. When a calm bend needs less, the call warns with\nLOFT_SWINGS.",
+            "description": "How far the smooth sides stray from the calm shape the profiles\ndraw, where they do so most for the loft's thickness. Past 5 % of it\nthe call warns with LOFT_SWINGS.",
             "format": "double",
             "type": "number"
           },

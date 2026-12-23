@@ -757,7 +757,7 @@ export interface TargetChange {
 export interface LoftSwing {
   part: string;
   feature: string;
-  /** How far its surface strays from straight sides there. */
+  /** How far its surface strays from the calm shape there. */
   stray_mm: number;
   /** The ids of the two profiles. */
   between: [string, string];
