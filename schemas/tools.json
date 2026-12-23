@@ -8336,7 +8336,7 @@
                 },
                 "ref": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face the distance is measured from, named as its\nfeature names it, or an alias. An extrude `base`\nnames `base.start` on its sketch's plane, `base.end` at its far end\nand `base.side[e]` for each line, arc or circle `e` of the sketch. A\nrect or slot `e` has `base.side[e.south]`, east, north and west, its\nlength running east, and `e.south_east` at a round corner; a polygon\nhas `e.s1`, `e.s2` and so on. A pocket is an extrude too: its floor is\nits `.end`, or its `.start` when it is symmetric. A hole feature\n`bolt` names `bolt[a].wall` at its point `a`, and its floor\n`bolt[a].floor`, or `bolt[a].seat` for a bearing seat."
+                  "description": "clearance: the face the distance is measured from, named as its\nfeature names it, or an alias. An extrude `base`\nnames `base.start` on its sketch's plane, `base.end` at its far end\nand `base.side[e]` for each line, arc or circle `e` of the sketch. A\nrect or slot `e` has `base.side[e.south]`, east, north and west, its\nlength running east, and `e.south_east` at a round corner; a polygon\nhas `e.s1`, `e.s2` and so on. A pocket is an extrude too: its floor is\nits `.end`, or its `.start` when it is symmetric. A hole feature\n`bolt` names `bolt[a].wall` at its point `a`, and its floor\n`bolt[a].floor`, `bolt[a].seat` for a bearing seat, or `bolt[a].nut`\nfor a captive nut's pocket; a through hole has none."
                 },
                 "size": {
                   "description": "hole: the screw or bearing size, as add_hole takes it.",

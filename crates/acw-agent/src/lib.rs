@@ -239,8 +239,8 @@ pieces that meet on a flat cut, suggest_joints recommends a joint and add_joint 
 sides.
 
 Where a print's hole or joint is too tight or too loose, propose_fit_correction corrects that \
-part alone, from what the user reported on the print. Plan it, never another size or fit of \
-your own.
+part from what the user reported on the print. Plan it, never another size or fit of your own. \
+Only the user can correct the fit table, which changes every part.
 
 Parts are put together on the project's skeleton: named planes, axes and points, such as the \
 axles of a car. Place each part on it, never against another part, and write its positions as \

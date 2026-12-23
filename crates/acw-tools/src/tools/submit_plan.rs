@@ -88,7 +88,8 @@ pub struct Assertion {
     /// has `e.s1`, `e.s2` and so on. A pocket is an extrude too: its floor is
     /// its `.end`, or its `.start` when it is symmetric. A hole feature
     /// `bolt` names `bolt[a].wall` at its point `a`, and its floor
-    /// `bolt[a].floor`, or `bolt[a].seat` for a bearing seat.
+    /// `bolt[a].floor`, `bolt[a].seat` for a bearing seat, or `bolt[a].nut`
+    /// for a captive nut's pocket; a through hole has none.
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<FaceName>,
     /// clearance: the face the distance is measured to, named as `ref` is.
@@ -366,7 +367,8 @@ impl SubmitPlanInput {
                     format!("assertions[{i}].max_mm"),
                     format!(
                         "{} is {}, and the app's rules decide how deep it goes: leave this check \
-                         out, or give min_mm alone for the material the user wants under it",
+                         out. Only where the user asked for material under it, give min_mm \
+                         alone, from its floor to the face below",
                         hole.as_str(),
                         hole_of(*kind)
                     ),

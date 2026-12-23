@@ -1214,7 +1214,7 @@ fn a_plan_never_guesses_a_depth_the_app_decides() {
         let refused = submit(kind, "block", face, &exact).unwrap_err();
         assert_eq!(refused.field.as_deref(), Some("assertions[0].max_mm"));
         assert!(
-            refused.message.contains(says) && refused.message.contains("give min_mm alone"),
+            refused.message.contains(says) && refused.message.contains("to the face below"),
             "{}",
             refused.message
         );

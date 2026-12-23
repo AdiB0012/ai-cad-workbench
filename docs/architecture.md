@@ -1685,7 +1685,7 @@ Act has many tools. A model with a large window gets them all, so its list and i
 
 Clarify and Plan do not show the model the tools that build. So the instructions name the features there are for holes and joints, and say that the rules engine decides their clearances, diameters, depths and thicknesses (AD-04): the model asks the user for none of these numbers, and a plan that gives a diameter for such a hole, or a largest distance to its floor, is refused (Appendix A, 2.8). Without that, a model holds a right part against a number it guessed, and Verify fails it. A question about such a number is not refused: it is free text in the user's language, and how deep a plain hole goes is a fair one.
 
-The instructions also name `propose_fit_correction`: a hole or a joint that came out too tight or too loose is corrected from the user's report on the print (F-904), never with another size or fit that the model picks.
+The instructions also name `propose_fit_correction`: a hole or a joint that came out too tight or too loose is corrected from the user's report on the print (F-904), never with another size or fit that the model picks. They say that only the user corrects the fit table, for every part.
 
 ### Conversation
 
