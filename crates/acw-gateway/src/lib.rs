@@ -211,6 +211,13 @@ impl MediaType {
             Self::Webp => "image/webp",
         }
     }
+
+    /// The format with this MIME type.
+    pub fn named(mime: &str) -> Option<Self> {
+        [Self::Png, Self::Jpeg, Self::Gif, Self::Webp]
+            .into_iter()
+            .find(|format| format.mime() == mime)
+    }
 }
 
 /// One message of the conversation.

@@ -7,6 +7,7 @@
 pub mod args;
 pub mod calibration;
 pub mod chat;
+pub mod chats;
 pub mod checks;
 pub mod clock;
 pub mod commands;
@@ -171,6 +172,8 @@ pub fn builder<R: Runtime>(builder: tauri::Builder<R>, shell: Shell) -> tauri::B
             commands::budget_set,
             commands::chat_attach_image,
             commands::chat_detach_image,
+            commands::chat_new,
+            commands::chat_open,
             commands::privacy_set_local_only,
             commands::model_set,
             commands::claude_code_check,

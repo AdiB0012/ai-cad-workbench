@@ -155,7 +155,8 @@ pub struct PlanView {
     /// The reply that proposed it.
     pub reply: u64,
     /// `proposed`, `set_aside`, `building`, `review`, `accepted`,
-    /// `rejected` or `stopped`.
+    /// `rejected`, `stopped` or `lost`: the project closed before the user
+    /// accepted the change.
     pub state: &'static str,
     /// The plan as the model submitted it: `submit_plan`'s input.
     pub proposed: Value,
@@ -208,7 +209,8 @@ pub struct MessageView {
     pub images: Vec<ImageView>,
     /// What the user had selected when sending it, as the model got it.
     pub selection: Vec<SelectedView>,
-    /// `done`, `streaming`, `cut_off`, `stopped`, `failed` or `limit`.
+    /// `done`, `streaming`, `cut_off`, `stopped`, `failed`, `limit` or
+    /// `interrupted`: the project closed before the reply ended.
     pub state: &'static str,
     /// Why a reply failed.
     pub error: Option<Failure>,
@@ -272,6 +274,9 @@ pub struct ImageView {
     pub name: String,
     pub media_type: &'static str,
     pub bytes: usize,
+    /// The image still goes with the conversation. One of a conversation
+    /// read back from its file does not: the file names it only (D-11).
+    pub kept: bool,
 }
 
 /// A selected thing as a message carried it.
@@ -377,6 +382,7 @@ fn plan(card: &Plan) -> PlanView {
             PlanState::Accepted => "accepted",
             PlanState::Rejected => "rejected",
             PlanState::Stopped => "stopped",
+            PlanState::Lost => "lost",
         },
         proposed: json(&card.proposed),
         approved: card.approved.as_ref().map(json),
@@ -419,6 +425,7 @@ fn message(entry: &Entry) -> MessageView {
             State::Stopped => "stopped",
             State::Failed => "failed",
             State::Limit => "limit",
+            State::Interrupted => "interrupted",
         },
         error: entry
             .error
@@ -489,8 +496,9 @@ fn image(attached: &Attached) -> ImageView {
     ImageView {
         id: attached.id,
         name: attached.name.clone(),
-        media_type: attached.image.media_type.mime(),
-        bytes: attached.image.bytes.len(),
+        media_type: attached.media_type.mime(),
+        bytes: attached.bytes,
+        kept: attached.image.is_some(),
     }
 }
 

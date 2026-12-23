@@ -197,9 +197,9 @@ export class MockCosts {
     return out;
   }
 
-  /** Another conversation begins. */
-  newSession(): void {
-    this.session = noCost();
+  /** Another conversation begins, or one goes on that has cost `session`. */
+  newSession(session: CostTotal = noCost()): void {
+    this.session = { ...session };
     this.turn = null;
   }
 

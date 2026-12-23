@@ -6,6 +6,7 @@ import type {
   CapabilityName,
   ChangeCommand,
   ChatMessage,
+  ChatsView,
   ChatView,
   Commands,
   CostsView,
@@ -105,6 +106,8 @@ export class CoreState {
     nearing: [],
     abilities: { images: true, tools: true, thinking: false },
   });
+  /** The project's conversations (D-11): the core's chats slice. */
+  chats = $state<ChatsView>({ items: [], current: null, save_error: null, foreign: false });
   /** Local-only mode and the connection log (F-304, NF-17): the core's privacy slice. */
   privacy = $state<PrivacyView>({ local_only: false, connections: [], dropped: 0, settings_error: null });
   /** What the assistant's replies cost, the budgets and the prices (F-305): the core's costs slice. */
@@ -325,6 +328,7 @@ export class CoreState {
     if (set.meshes !== undefined) this.meshes = set.meshes;
     if (set.selection !== undefined) this.selectedRefs = set.selection;
     if (set.chat !== undefined) this.chat = set.chat;
+    if (set.chats !== undefined) this.chats = set.chats;
     if (set.privacy !== undefined) this.privacy = set.privacy;
     if (set.keys !== undefined) this.keys = set.keys;
     if (set.materials !== undefined) this.materials = set.materials;
@@ -558,6 +562,19 @@ export class CoreState {
    */
   approvePlan(plan: number, edited: PlanInput | null): Promise<boolean> {
     return this.run('chat_approve', { plan, edited });
+  }
+
+  /**
+   * Starts a new conversation; the one before stays in the list (D-11).
+   * One that cannot be written is left only with `dropUnsaved`.
+   */
+  newChat(dropUnsaved = false): Promise<boolean> {
+    return this.run('chat_new', { drop_unsaved: dropUnsaved });
+  }
+
+  /** Shows the conversation `id` of the project again, to go on with it (D-11); `dropUnsaved` as for a new one. */
+  openChat(id: string, dropUnsaved = false): Promise<boolean> {
+    return this.run('chat_open', { id, drop_unsaved: dropUnsaved });
   }
 
   /** Accepts the build's change: it commits as one undo step named `label` (F-205). */
