@@ -9,13 +9,16 @@
   // A part whose holes take their size from a default fit table, or from
   // another calibration than the one in Settings, shows a note with the one
   // click that moves what is made for that printer and material to the
-  // user's calibration (F-501). The first row says how the part lies on the
+  // user's calibration (F-501). A warning, never a failure, has an Accept
+  // button: the user may print the part as it is, such as with supports, and
+  // the row then says so and takes it back (F-900). The first row says how the part lies on the
   // plate, which every check goes by, and which way prints better (F-506).
   // What a new target did to the parts is listed above them (F-805).
   // The core checks; the panel only shows its checks slice.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import {
+    acceptedLine,
     checkName,
     checksError,
     foundNothing,
@@ -24,8 +27,9 @@
     resultLabel,
     showFaces,
     statusName,
+    type Accepting,
   } from '../lib/checks';
-  import type { CheckResult, FitFlag, PartChecks } from '../lib/core';
+  import type { CheckName, CheckResult, EditResult, FitFlag, PartChecks } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { fitsDetail, fitsLabel, fitsStep } from '../lib/fits';
   import { t } from '../lib/i18n/index.svelte';
@@ -33,6 +37,7 @@
   import { jumpTo } from '../lib/reveal';
   import { madeForLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
+  import AcceptForm from './AcceptForm.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
   import PartOrientation from './PartOrientation.svelte';
@@ -52,6 +57,7 @@
     if (worst === 'warn' || worst === 'fail') return worst;
     return worst !== null && not_checked.length === 0 ? 'pass' : 'none';
   };
+  const acceptedOf = (part: PartChecks, check: CheckName) => part.accepted.find((a) => a.check === check);
   const shows = (result: CheckResult) => result.status !== 'pass' && (result.faces?.length ?? 0) > 0;
 
   let root = $state<HTMLElement>();
@@ -134,6 +140,108 @@
     return () => removes.forEach((remove) => remove());
   });
 
+  // The user's word on a warning (F-900). `accept_warning` is a tool no
+  // model may call, and the right-click menu offers none a model may not
+  // (AC-23), so these buttons are the only way to it.
+  const acceptId = (part: string, check: CheckName) => `checks.accept.${part}.${check}`;
+  const withdrawId = (part: string, check: CheckName) => `checks.withdraw.${part}.${check}`;
+  const rowOf = (part: string, check: CheckName) =>
+    [...(root?.querySelectorAll<HTMLElement>('section.part') ?? [])]
+      .find((s) => s.dataset.part === part)
+      ?.querySelector<HTMLElement>(`li[data-check="${check}"]`);
+
+  /** The open form of the warning the user is accepting. */
+  let accepting = $state<Accepting | null>(null);
+  /** Why the core refused to take one back, until the model changes. */
+  let kept = $state.raw<{ part: string; check: CheckName; result: EditResult; revision: number | undefined } | null>(null);
+  const keptFor = (part: string, check: CheckName) =>
+    kept?.part === part && kept.check === check && kept.revision === core.project?.revision ? kept.result : null;
+
+  // The form is for a part of one project: its reason never reaches another's.
+  $effect(() => {
+    if (accepting && accepting.folder !== (core.project?.folder ?? '')) untrack(() => (accepting = null));
+  });
+
+  async function openAccept(part: string, check: CheckName): Promise<void> {
+    accepting = { part, check, folder: core.project?.folder ?? '', reason: '', sending: false, answer: null };
+    await tick();
+    // The palette opens it too, wherever the list stands.
+    const row = rowOf(part, check);
+    row?.scrollIntoView({ block: 'nearest' });
+    row?.querySelector<HTMLInputElement>('input')?.focus();
+  }
+
+  async function closeAccept(): Promise<void> {
+    const form = accepting;
+    accepting = null;
+    await tick();
+    if (form && document.activeElement === document.body) rowOf(form.part, form.check)?.focus();
+  }
+
+  async function accept(): Promise<void> {
+    const form = accepting;
+    if (!form || form.sending) return;
+    const { part, check } = form;
+    const reason = form.reason.trim();
+    form.sending = true;
+    const label = t('edit.accept', { part, check: checkName(check) });
+    const done = await core.edit('accept_warning', { part, check, ...(reason ? { reason } : {}) }, label);
+    form.sending = false;
+    // The answer is for the form that sent it, not one opened since.
+    if (accepting !== form) return;
+    if (done?.ok) await closeAccept();
+    else form.answer = done;
+  }
+
+  async function withdraw(part: string, check: CheckName): Promise<void> {
+    const result = await core.edit('accept_warning', { part, check, withdraw: true }, t('edit.withdraw', { part, check: checkName(check) }));
+    kept = result && !result.ok ? { part, check, result, revision: core.project?.revision } : null;
+    await tick();
+    // The clicked button goes with it, so its row takes the focus.
+    if (document.activeElement === document.body) rowOf(part, check)?.focus();
+  }
+
+  $effect.pre(() => {
+    const removes = core.checks.flatMap((part) =>
+      part.results
+        .filter((result) => result.status === 'warn')
+        .map(({ check }) => {
+          const params = () => ({ part: part.part, check: checkName(check) });
+          return acceptedOf(part, check)
+            ? actions.register({
+                id: withdrawId(part.part, check),
+                label: () => 'checks.withdraw',
+                title: () => 'checks.withdrawTitle',
+                params,
+                run: () => void withdraw(part.part, check),
+              })
+            : actions.register({
+                id: acceptId(part.part, check),
+                label: () => 'checks.accept',
+                title: () => 'checks.acceptTitle',
+                params,
+                run: () => void openAccept(part.part, check),
+              });
+        }),
+    );
+    removes.push(
+      actions.register({
+        id: 'checks.accept.submit',
+        label: () => 'checks.acceptSubmit',
+        palette: false,
+        enabled: () => accepting !== null && !accepting.sending,
+        run: () => void accept(),
+      }),
+      actions.register({
+        id: 'checks.accept.cancel',
+        label: () => 'form.cancel',
+        palette: false,
+        run: () => void closeAccept(),
+      }),
+    );
+    return () => removes.forEach((remove) => remove());
+  });
+
   // Each Show button is an action, so the palette lists it (NF-20). It is
   // registered before the list draws the button, which looks it up.
   $effect.pre(() => {
@@ -177,12 +285,25 @@
           <ul>
             <PartOrientation checks={part} bind:open={compared[part.part]} />
             {#each part.results.filter((result) => !foundNothing(result)) as result (result.check)}
-              <li data-check={result.check} data-status={result.status} tabindex="-1">
-                <span class={['badge', result.status]} aria-hidden="true"></span>
+              {@const accepted = acceptedOf(part, result.check)}
+              {@const answering = accepting?.part === part.part && accepting.check === result.check ? accepting : null}
+              {@const refusal = keptFor(part.part, result.check)}
+              <li data-check={result.check} data-status={accepted ? 'accepted' : result.status} tabindex="-1">
+                <span class={['badge', accepted ? 'note' : result.status]} aria-hidden="true"></span>
                 <span class="label">{resultLabel(result)}</span>
-                <span class="detail">{resultDetail(result)}</span>
+                <span class="detail">
+                  {resultDetail(result)}
+                  {#if accepted}<span class="accepted">{acceptedLine(accepted)}</span>{/if}
+                </span>
                 {#if shows(result)}<ActionButton id={showId(part.part, result)} variant="text" />{/if}
-                <span class="status">{statusName(result.status)}</span>
+                {#if accepted}
+                  <ActionButton id={withdrawId(part.part, result.check)} variant="text" />
+                {:else if result.status === 'warn' && !answering}
+                  <ActionButton id={acceptId(part.part, result.check)} variant="text" />
+                {/if}
+                <span class="status">{accepted ? t('checks.status.accepted') : statusName(result.status)}</span>
+                {#if refusal}<div class="below"><EditResultLine result={refusal} /></div>{/if}
+                {#if answering && result.status === 'warn' && !accepted}<div class="below"><AcceptForm form={answering} /></div>{/if}
               </li>
             {/each}
             {#if nothing.length > 0}
@@ -317,6 +438,17 @@
     padding: 4px 8px;
     color: var(--accent);
     font-weight: 500;
+  }
+  .accepted {
+    display: block;
+    color: var(--text);
+  }
+  /* The form and a refusal stand below the row's line, under its label. */
+  .below {
+    flex-basis: 100%;
+    padding: 2px 0 6px 20px;
+    font-size: 12px;
+    color: var(--muted);
   }
   .part :global(.status) {
     width: 72px;

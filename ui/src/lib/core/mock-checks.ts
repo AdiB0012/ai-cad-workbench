@@ -9,7 +9,7 @@
 // give a part another wall, or make its checks find something else.
 import type { MockBox } from './mock-mesh';
 import { mockLies, mockLying, type Laid, type WayChange } from './mock-orientation';
-import type { CheckResult, NotChecked, PartChecks, PartMesh, PartView, PrinterProfile, PrintCheckStatus } from './types';
+import type { AcceptedWarning, CheckName, CheckResult, NotChecked, PartChecks, PartMesh, PartView, PrinterProfile, PrintCheckStatus } from './types';
 
 /** The overhang limit from the rules engine's data (crates/acw-rules/data/printability.toml). */
 export const OVERHANG_MAX_DEG = 45;
@@ -37,12 +37,56 @@ export interface Found {
 
 const ORDER: PrintCheckStatus[] = ['pass', 'note', 'warn', 'fail'];
 
-/** The worst of the results' statuses, as the core works it out. */
-export function worstOf(results: CheckResult[]): PrintCheckStatus | null {
-  return results.reduce<PrintCheckStatus | null>(
-    (worst, r) => (worst === null || ORDER.indexOf(r.status) > ORDER.indexOf(worst) ? r.status : worst),
+/** The worst of the results' statuses, as the core works it out: a warning the user accepted is no worse than a note. */
+export function worstOf(results: CheckResult[], accepted: AcceptedWarning[] = []): PrintCheckStatus | null {
+  const statuses = results.map((r) => (accepted.some((a) => a.check === r.check) ? 'note' : r.status));
+  return statuses.reduce<PrintCheckStatus | null>(
+    (worst, status) => (worst === null || ORDER.indexOf(status) > ORDER.indexOf(worst) ? status : worst),
     null,
   );
+}
+
+/** A warning the user accepted, as the part's graph keeps it (F-900): on which target, and what the check had found. */
+export interface MockAccepted {
+  target: string;
+  reason: string | null;
+  found: CheckResult;
+}
+
+/** The checks whose warning means "print it with supports" (`acw_checks::Check::needs_support`). */
+const SUPPORTED: CheckName[] = ['overhang', 'horizontal_hole', 'bridge'];
+
+/**
+ * Whether the user's word on `seen` holds for `now`: the same check and
+ * limits, no face they did not see, and no worse, as
+ * `acw_checks::acceptance::covers` decides it. Like the core, a hundredth of
+ * a millimetre and a tenth of a degree are no change.
+ */
+export function mockCovers(seen: CheckResult, now: CheckResult): boolean {
+  const none = (result: CheckResult) => (result.faces ?? []).length === 0;
+  const past = (was = 0, is = 0) => (now.check === 'min_wall' ? was - is : is - was);
+  return (
+    now.status === 'warn' &&
+    now.check === seen.check &&
+    now.limit_mm === seen.limit_mm &&
+    now.limit_deg === seen.limit_deg &&
+    JSON.stringify(now.usable_mm) === JSON.stringify(seen.usable_mm) &&
+    none(now) === none(seen) &&
+    (now.faces ?? []).every((face) => seen.faces?.includes(face)) &&
+    (now.zones ?? []).every((zone) => seen.zones?.includes(zone)) &&
+    past(seen.value_mm, now.value_mm) <= 0.01 &&
+    (now.angle_deg ?? 0) <= (seen.angle_deg ?? 0) + 0.1 &&
+    (now.count ?? 0) <= (seen.count ?? 0) &&
+    [0, 1].every((i) => (now.size_mm?.[i] ?? 0) <= (seen.size_mm?.[i] ?? 0) + 0.01)
+  );
+}
+
+/** Which of a part's `results` on `target` the user accepted, in their order. */
+function acceptedOf(results: CheckResult[], target: string, entries: MockAccepted[]): AcceptedWarning[] {
+  return results.flatMap((now) => {
+    const entry = entries.find((e) => e.target === target && mockCovers(e.found, now));
+    return entry ? [{ check: now.check, reason: entry.reason, supports: SUPPORTED.includes(now.check) }] : [];
+  });
 }
 
 type Usable = PrinterProfile['usable'];
@@ -109,7 +153,8 @@ export function mockVolume(usable: Usable, size: number[]): CheckResult {
  * it gave a part, in mm, and `stopped` the parts whose rebuild the worker
  * stopped. A part's flag on default fits is no check: `mockFitFlag` gives
  * it (F-501). `laid` says how a part was laid down, and `ways` what a test
- * made of the ways it could lie (F-506).
+ * made of the ways it could lie (F-506). `accepted` holds the warnings the
+ * user accepted, by part (F-900).
  */
 export function mockChecks(
   meshes: PartMesh[],
@@ -121,6 +166,7 @@ export function mockChecks(
   walls: ReadonlyMap<string, number> = new Map(),
   laid: Record<string, Laid> = {},
   ways: ReadonlyMap<string, Record<string, WayChange>> = new Map(),
+  accepted: Record<string, MockAccepted[]> = {},
 ): Omit<PartChecks, 'fits'>[] {
   return meshes.map((mesh) => {
     const made_for = parts.find((p) => p.id === mesh.part)?.made_for ?? null;
@@ -132,6 +178,7 @@ export function mockChecks(
         made_for,
         results: [],
         not_checked: [],
+        accepted: [],
         worst: null,
         error: { code: 'no_target', detail: `${mesh.part} is made for no printer yet` },
         orientation,
@@ -144,6 +191,7 @@ export function mockChecks(
         made_for,
         results: [],
         not_checked: [],
+        accepted: [],
         worst: null,
         error: { code: stopped.has(mesh.part) ? 'rebuild_stopped' : 'not_built', detail: mesh.error ?? '' },
         orientation,
@@ -157,6 +205,7 @@ export function mockChecks(
         made_for,
         results: [],
         not_checked: [],
+        accepted: [],
         worst: null,
         error: { code: 'check_failed', detail: 'the part has no body to check' },
         orientation,
@@ -174,6 +223,7 @@ export function mockChecks(
         made_for,
         results: [],
         not_checked: [],
+        accepted: [],
         worst: null,
         error: { code: 'orientation_lost', detail: `the part cannot lie on ${face}: ${lost}; lay it down again with set_orientation` },
         orientation: lying.view,
@@ -197,13 +247,15 @@ export function mockChecks(
       flat.push(mockVolume(usable, lying.size));
     }
     const { results, not_checked } = structuredClone(found.get(mesh.part) ?? { results: flat, not_checked: [] });
+    const covered = acceptedOf(results, made_for.name, accepted[mesh.part] ?? []);
     return {
       part: mesh.part,
       state: 'checked',
       made_for,
       results,
       not_checked,
-      worst: worstOf(results),
+      accepted: covered,
+      worst: worstOf(results, covered),
       error: null,
       orientation: lying?.view ?? orientation,
     };

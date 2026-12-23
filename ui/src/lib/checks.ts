@@ -2,7 +2,7 @@
 // core checks and decides pass, note, warn or fail; this file only words a
 // result and finds the faces a finding names in the meshes slice and in the
 // viewport. Face names come from the model and show as text (F-810).
-import type { BodyMesh, CheckName, CheckResult, PrintCheckStatus, Failure, PartMesh, SelectTarget } from './core';
+import type { AcceptedWarning, BodyMesh, CheckName, CheckResult, EditResult, PrintCheckStatus, Failure, PartMesh, SelectTarget } from './core';
 import type { CoreState } from './core-state.svelte';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 import type { View } from './view.svelte';
@@ -54,6 +54,32 @@ export function checkName(check: CheckName): string {
 
 export function statusName(status: PrintCheckStatus): string {
   return t(STATUS[status]);
+}
+
+/** The open form that accepts a warning (F-900). */
+export interface Accepting {
+  part: string;
+  check: CheckName;
+  /** The project it is in. */
+  folder: string;
+  reason: string;
+  sending: boolean;
+  /** The core's refusal of the last Accept. */
+  answer: EditResult | null;
+}
+
+/** An example of a reason to accept a warning of `check`: most ask for support, which the slicer turns on. */
+export function reasonExample(check: CheckName): MessageKey {
+  if (check === 'min_wall') return 'checks.acceptExample.wall';
+  if (check === 'build_volume') return 'checks.acceptExample.zone';
+  if (check === 'trapped_volume') return 'checks.acceptExample.trapped';
+  return 'checks.acceptExample.supports';
+}
+
+/** What the row of an accepted warning says: the user's reason, as text (F-810), and what to do in the slicer. */
+export function acceptedLine({ reason, supports }: AcceptedWarning): string {
+  const said = reason === null ? t('checks.accepted') : t('checks.acceptedFor', { reason: t('checks.quote', { name: reason }) });
+  return supports ? `${said} ${t('checks.supports')}` : said;
 }
 
 /** How many faces a finding names before it only counts the rest: a part can have dozens of sharp corners. */

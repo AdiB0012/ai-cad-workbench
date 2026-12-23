@@ -30,6 +30,7 @@ export function lifecycleLabel(life: Standing, t: Translate): string {
   if (life.failed) parts.push(t('lifecycle.failed'));
   if (life.warnings === 1) parts.push(t('lifecycle.warning'));
   if (life.warnings > 1) parts.push(t('lifecycle.warnings', { count: life.warnings }));
+  if (life.accepted > 0) parts.push(t('lifecycle.accepted', { count: life.accepted }));
   if (life.outdated) parts.push(t('lifecycle.outdated'));
   return parts.join(' · ');
 }
@@ -39,6 +40,7 @@ export function lifecycleTitle(life: Lifecycle, t: Translate): string {
   const lines = [t(life.failed ? 'lifecycle.failed.title' : MEANINGS[life.status])];
   // A finding holds a part at Modeled; a print the user recorded stands over it (AD-17).
   if (life.warnings > 0) lines.push(t(life.status === 'modeled' ? 'lifecycle.warnings.title' : 'lifecycle.warnings.printed.title'));
+  if (life.accepted > 0) lines.push(t('lifecycle.accepted.title'));
   if (life.outdated) lines.push(t('lifecycle.outdated.title'));
   return lines.join(' ');
 }

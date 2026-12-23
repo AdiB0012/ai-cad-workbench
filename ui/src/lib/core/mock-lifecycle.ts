@@ -38,6 +38,7 @@ export function noLifecycleFacts(): MockLifecycleFacts {
 export const MOCK_MODELED: Lifecycle = {
   status: 'modeled',
   warnings: 0,
+  accepted: 0,
   failed: false,
   outdated: false,
   next: { step: 'checked', blockers: [] },
@@ -154,7 +155,10 @@ export function mockLifecycle(
   // F-904: the user said of such a print that everything fits.
   const confirmed = came.some((p) => p.version === short && p.confirmed);
   const results = checks?.results ?? [];
-  const warnings = results.filter((r) => isFinding(r.status)).length;
+  // F-900: a warning the user accepted holds nothing.
+  const accepted = checks?.accepted ?? [];
+  const holds = results.filter((r) => isFinding(r.status) && !accepted.some((a) => a.check === r.check));
+  const warnings = holds.length;
   // A check the target cannot measure does not hold the part.
   const required = REQUIRED_CHECKS.filter((c) => !checks?.not_checked.some((n) => n.check === c));
   const checked = warnings === 0 && required.every((c) => results.some((r) => r.check === c));
@@ -180,11 +184,12 @@ export function mockLifecycle(
     building: mesh?.state === 'building',
     stopped,
     targeted: part.made_for?.target != null,
-    checks: checks?.results ?? [],
+    checks: results,
+    holds,
     required,
     prints: part.prints.filter((p) => p.version === short),
   });
-  return { status, warnings, failed, outdated: !printed && came.length > 0, next };
+  return { status, warnings, accepted: accepted.length, failed, outdated: !printed && came.length > 0, next };
 }
 
 /** The step after `status`, and what blocks it, as `acw_core::lifecycle` derives them (F-906). */
@@ -196,6 +201,8 @@ function mockNextStep(
     stopped: boolean;
     targeted: boolean;
     checks: PartChecks['results'];
+    /** Those that hold the part. */
+    holds: PartChecks['results'];
     required: CheckName[];
     /** The part's prints of this version. */
     prints: PrintView[];
@@ -212,7 +219,7 @@ function mockNextStep(
       if (facts.building) blockers.push({ kind: 'building' });
       if (facts.stopped) blockers.push({ kind: 'rebuild_stopped' });
       if (!facts.targeted) blockers.push({ kind: 'no_target' });
-      for (const result of facts.checks) {
+      for (const result of facts.holds) {
         if (isFinding(result.status)) blockers.push({ kind: 'finding', check: result.check, outcome: result.status });
       }
       if (!facts.building && !facts.stopped && facts.targeted) {

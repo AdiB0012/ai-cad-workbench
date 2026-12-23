@@ -206,6 +206,129 @@ test('a failure shows red', async ({ page }) => {
   );
 });
 
+/** A motor mount whose slab hangs over at `angle`, with nothing else to say. */
+async function hangOver(page: Page, angle: number, faces = ['base.side[front]']) {
+  await page.evaluate(
+    ([angle, faces]) =>
+      window.__acwMockCore?.checkAs('motor_mount', [
+        { check: 'overhang', status: 'warn', angle_deg: angle, limit_deg: 45, faces },
+        { check: 'horizontal_hole', status: 'pass', limit_mm: 6.35, faces: [] },
+        { check: 'bridge', status: 'pass', limit_mm: 10, faces: [] },
+        { check: 'island', status: 'pass', count: 0, faces: [] },
+        { check: 'trapped_volume', status: 'pass', count: 0, faces: [] },
+        { check: 'min_wall', status: 'pass', value_mm: 4, limit_mm: 0.84, faces: [] },
+        { check: 'smallest_feature', status: 'pass', value_mm: 4, limit_mm: 0.4, faces: [] },
+        { check: 'build_volume', status: 'pass', size_mm: [60, 40, 4], usable_mm: [256, 256, 250] },
+      ]),
+    [angle, faces] as const,
+  );
+}
+
+test('a warning can be accepted with a reason, and the part goes on to the slicer (F-900)', async ({ page }, info) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await hangOver(page, 60);
+  const project = page.getByRole('complementary', { name: 'Project', exact: true });
+  const status = project.getByRole('region', { name: 'Parts' }).locator('.status').first();
+  await expect(status).toHaveText('Modeled · 1 warning');
+
+  const row = part(page, 'motor_mount').locator('li[data-check="overhang"]');
+  await row.getByRole('button', { name: 'Accept…' }).click();
+  const form = row.getByRole('group', { name: 'Accept a warning of motor_mount' });
+  const reason = form.getByRole('textbox', { name: 'Why it is fine' });
+  await expect(reason).toBeFocused();
+  await expect(reason).toHaveAttribute('placeholder', 'Such as: print it with supports');
+  // Escape closes it, and nothing is accepted.
+  await reason.press('Escape');
+  await expect(form).toHaveCount(0);
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute('data-status', 'warn');
+
+  await row.getByRole('button', { name: 'Accept…' }).click();
+  await reason.fill('  print it with supports ');
+  await page.screenshot({ path: info.outputPath('accept.png') });
+  await reason.press('Enter');
+  await expect(row).toHaveAttribute('data-status', 'accepted');
+  await expect(row).toBeFocused();
+  await expect(row).toContainText('Overhang 60°');
+  await expect(row).toContainText('You accepted this: “print it with supports”. Turn supports on in the slicer.');
+  await expect(row.locator('.status')).toHaveText('Accepted');
+  await expect(status).toHaveText('Checked · 1 accepted');
+  // The part's own badge is green again: an accepted warning holds nothing.
+  const head = part(page, 'motor_mount').locator('.head .badge');
+  expect(await head.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await token(page, '--ok'));
+  const sent = await page.evaluate(
+    () => window.__acwMockCore?.calls.filter((c) => c.command === 'edit_call').map((c) => c.args) ?? [],
+  );
+  expect(sent).toEqual([
+    {
+      tool: 'accept_warning',
+      input: { part: 'motor_mount', check: 'overhang', reason: 'print it with supports' },
+      label: 'Accept a warning of motor_mount: Overhangs',
+      based_on: expect.any(Number),
+    },
+  ]);
+
+  // The file for the slicer makes it Print-ready, and says to turn supports on.
+  await project.getByRole('button', { name: 'Export motor_mount' }).click();
+  await page.getByRole('menu', { name: 'Export motor_mount' }).getByRole('menuitem', { name: /^For the slicer/ }).click();
+  await expect(status).toHaveText('Print-ready · 1 accepted');
+  await expect(project.getByText('Turn supports on in the slicer.')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('accepted.png') });
+  // Print prep says so too, beside the printer.
+  await page.keyboard.press('Control+3');
+  await expect(page.getByRole('region', { name: 'Printer', exact: true })).toContainText('Turn supports on in the slicer.');
+  await page.keyboard.press('Control+1');
+
+  // A steeper one is a new finding: the warning is back.
+  await hangOver(page, 75);
+  await expect(row).toHaveAttribute('data-status', 'warn');
+  await expect(status).toHaveText('Modeled · 1 warning');
+  // The one the user saw stays accepted.
+  await hangOver(page, 60);
+  await expect(status).toHaveText('Print-ready · 1 accepted');
+  // One undo takes the acceptance back.
+  await page.getByRole('banner').getByRole('button', { name: 'Undo' }).click();
+  await expect(row).toHaveAttribute('data-status', 'warn');
+  await expect(status).toHaveText('Modeled · 1 warning');
+  expect(errors).toEqual([]);
+});
+
+test('an accepted warning can be taken back, from the palette too, and a failure has no Accept (F-900, AD-17)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await hangOver(page, 60);
+  const row = part(page, 'motor_mount').locator('li[data-check="overhang"]');
+  const palette = async (action: string) => {
+    await page.keyboard.press('Control+K');
+    await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill(action);
+    await page.keyboard.press('Enter');
+  };
+  // The palette opens the form too (NF-20). A reason is optional.
+  await palette('Accept the warning of the Overhangs check, so motor_mount can go on to print');
+  await expect(row.getByRole('textbox', { name: 'Why it is fine' })).toBeFocused();
+  await row.getByRole('button', { name: 'Accept', exact: true }).click();
+  await expect(row).toContainText('You accepted this. Turn supports on in the slicer.');
+  await palette('Let the warning of the Overhangs check hold motor_mount back again');
+  await expect(row).toHaveAttribute('data-status', 'warn');
+  await expect(row.getByRole('button', { name: 'Accept…' })).toBeVisible();
+  await row.getByRole('button', { name: 'Accept…' }).click();
+  await row.getByRole('button', { name: 'Cancel' }).click();
+  await expect(row).toBeFocused();
+
+  // Too big for the printer is a failure, and a sharp corner only a note.
+  await page.evaluate(() =>
+    window.__acwMockCore?.checkAs('motor_mount', [
+      { check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: 45, faces: [] },
+      { check: 'build_volume', status: 'fail', excess_mm: [4, 0, 0], size_mm: [260, 40, 4], usable_mm: [256, 256, 250] },
+      { check: 'sharp_corner', status: 'note', count: 1, faces: ['base.side[front]'] },
+    ]),
+  );
+  await expect(part(page, 'motor_mount').locator('li[data-check="build_volume"]')).toHaveAttribute('data-status', 'fail');
+  await expect(part(page, 'motor_mount').getByRole('button', { name: 'Accept…' })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test('a detail thinner than the nozzle shows red, and Show selects it (F-504)', async ({ page }) => {
   const { errors } = await open(page);
   await openGearbox(page);

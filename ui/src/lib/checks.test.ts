@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { standsOf } from './viewport/stands';
-import { checkName, checksError, facesNamed, foundNothing, notCheckedDetail, resultDetail, resultLabel, selectionOf, statusName } from './checks';
+import { acceptedLine, checkName, checksError, facesNamed, foundNothing, notCheckedDetail, resultDetail, resultLabel, selectionOf, statusName } from './checks';
 import type { CheckResult, MadeFor, PartMesh, PartView } from './core';
-import { mockChecks, mockVolume, worstOf } from './core/mock-checks';
+import { mockChecks, mockCovers, mockVolume, worstOf } from './core/mock-checks';
 import type { MockBox } from './core/mock-mesh';
 import { MockPrinters } from './core/mock-printers';
 import { MOCK_MODELED } from './core/mock-lifecycle';
@@ -338,6 +338,21 @@ describe('a finding finds its faces in the meshes', () => {
   });
 });
 
+describe('the words for an accepted warning (F-900)', () => {
+  afterEach(() => setLocale('en'));
+
+  it("gives the user's reason, and says when to turn supports on", () => {
+    expect(acceptedLine({ check: 'min_wall', reason: null, supports: false })).toBe('You accepted this.');
+    expect(acceptedLine({ check: 'overhang', reason: 'print it with supports', supports: true })).toBe(
+      'You accepted this: “print it with supports”. Turn supports on in the slicer.',
+    );
+    setLocale('de');
+    expect(acceptedLine({ check: 'overhang', reason: 'mit Stützen', supports: true })).toBe(
+      'Sie haben das akzeptiert: „mit Stützen“. Schalten Sie im Slicer die Stützen ein.',
+    );
+  });
+});
+
 describe("the mocked core's checks", () => {
   it('passes a box, and says why a failed, empty or unaimed part has no results', () => {
     const failed: PartMesh = { part: 'lid', state: 'failed', bodies: [], error: 'base: distance_mm must be more than 0 mm' };
@@ -438,7 +453,23 @@ describe("the mocked core's checks", () => {
     expect(mockVolume(wide, [246, 200, 10]).turned).toBeUndefined();
   });
 
+  it('covers a warning the user accepted as the core does: the same finding, no worse (F-900)', () => {
+    const seen: CheckResult = { check: 'overhang', status: 'warn', angle_deg: 60, limit_deg: 45, faces: ['a.start', 'b.start'] };
+    expect(mockCovers(seen, seen)).toBe(true);
+    expect(mockCovers(seen, { ...seen, angle_deg: 50, faces: ['a.start'] })).toBe(true);
+    expect(mockCovers(seen, { ...seen, angle_deg: 61 })).toBe(false);
+    expect(mockCovers(seen, { ...seen, faces: ['a.start', 'c.start'] })).toBe(false);
+    expect(mockCovers(seen, { ...seen, faces: [] })).toBe(false);
+    expect(mockCovers(seen, { ...seen, limit_deg: 40 })).toBe(false);
+    expect(mockCovers(seen, { ...seen, status: 'fail' })).toBe(false);
+    const wall: CheckResult = { check: 'min_wall', status: 'warn', value_mm: 0.6, limit_mm: 0.84, faces: ['rib.side[a]'] };
+    expect(mockCovers(wall, { ...wall, value_mm: 0.7 })).toBe(true);
+    expect(mockCovers(wall, { ...wall, value_mm: 0.5 })).toBe(false);
+  });
+
   it('takes the worst status as the core does', () => {
+    const wall: CheckResult = { check: 'min_wall', status: 'warn' };
+    expect(worstOf([wall], [{ check: 'min_wall', reason: null, supports: false }])).toBe('note');
     expect(worstOf([])).toBeNull();
     expect(
       worstOf([

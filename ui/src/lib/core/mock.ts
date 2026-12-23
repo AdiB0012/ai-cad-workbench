@@ -33,6 +33,7 @@ import type {
   MadeFor,
   MenuTool,
   ParameterView,
+  PartChecks,
   PartMesh,
   PartView,
   PrintView,
@@ -84,7 +85,7 @@ import { MockSlicer, type MockProgram } from './mock-slicer';
 import { mockPlates } from './mock-plate';
 import { mockPreview } from './mock-preview';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
-import { mockChecks, type Found } from './mock-checks';
+import { mockChecks, type Found, type MockAccepted } from './mock-checks';
 import { flatFace, liesKey, type Laid, type WayChange } from './mock-orientation';
 import {
   fitKey,
@@ -166,6 +167,8 @@ interface Model {
   asSketched?: boolean;
   /** How each part was laid on the plate (F-506). */
   laid?: Record<string, Laid>;
+  /** The warnings the user accepted on each part (F-900). */
+  accepted?: Record<string, MockAccepted[]>;
 }
 
 /** Where the parts of `model` stand, with the elements they stand on (F-111). */
@@ -212,6 +215,7 @@ const EDITS = [
   'apply_calibration',
   'set_alias',
   'set_orientation',
+  'accept_warning',
   'delete_feature',
   'delete_part',
   'record_print',
@@ -231,6 +235,8 @@ interface EditContext {
   targets: TargetChoices;
   library: Library;
   defaultOf: DefaultOf;
+  /** What the checks found on each part, to accept a warning of (F-900). */
+  checks: PartChecks[];
   /** What the viewport shows, to look a face up in. */
   meshes: PartMesh[];
   boxes: Map<string, MockBox>;
@@ -289,6 +295,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return setAlias(args, model);
     case 'set_orientation':
       return setOrientation(args, model, context);
+    case 'accept_warning':
+      return acceptWarning(args, model, context);
     case 'record_print':
       return recordPrint(args, model, context);
     case 'report_fit':
@@ -610,6 +618,39 @@ function setOrientation(args: Record<string, unknown>, model: Model, { meshes, b
       moves: [],
       error: null,
     },
+  };
+}
+
+/** `accept_warning` (F-900): the user accepts what a check warns of on the part's target now, or takes that back. */
+function acceptWarning(args: Record<string, unknown>, model: Model, { checks }: EditContext): Proposed {
+  const tool = 'accept_warning';
+  const [id, check] = [String(args.part), String(args.check)];
+  const part = model.parts.find((p) => p.id === id);
+  if (!part) {
+    return refusal(tool, 'INVALID_INPUT', `there is no part "${id}"`, { field: 'part' });
+  }
+  const refuse = (why: string) => refusal(tool, 'INVALID_INPUT', why, { part: id, field: 'check' });
+  const target = part.made_for?.name ?? '';
+  const was = model.accepted?.[id] ?? [];
+  // One entry for each check and target: a new one takes the old one's place.
+  const others = was.filter((entry) => !(entry.found.check === check && entry.target === target));
+  const found = checks.find((c) => c.part === id)?.results.find((r) => r.check === check);
+  if (args.withdraw === true) {
+    if (others.length === was.length) {
+      return refuse(`no ${check} warning of ${id} is accepted for its target, so there is nothing to take back`);
+    }
+  } else if (found?.status === 'fail') {
+    return refuse(
+      `the ${check} check fails: the part does not print as it is, so only a change of the part or its target helps. Only a warning can be accepted`,
+    );
+  } else if (found?.status === 'warn') {
+    others.push({ target, reason: typeof args.reason === 'string' ? args.reason : null, found: structuredClone(found) });
+  } else {
+    return refuse(`the ${check} check has no warning to accept on ${id}`);
+  }
+  return {
+    model: { ...model, accepted: { ...model.accepted, [id]: others } },
+    result: { ok: true, measure: { check, target, accepted: args.withdraw !== true }, warnings: [], affected: [id], moves: [], error: null },
   };
 }
 
@@ -1742,13 +1783,15 @@ export function createMockCore(
   let feedback = noFeedback();
   /** How each part of the open project was laid on the plate (F-506); undo brings back how it lay. */
   let laid: Record<string, Laid> = {};
+  /** The warnings the user accepted on each part of the open project (F-900); undo brings back which. */
+  let accepted: Record<string, MockAccepted[]> = {};
   /** What a hand edit reads beside the model. */
   function editContext(): EditContext {
     const defaults = mockFits(printers.view().printers, new Map()).tables;
     const library = fitLibrary();
     const defaultOf = (target: TargetView) =>
       defaults.find((t) => t.printer === target.printer.id && t.material === fitKey(target, library));
-    return { targets: state.targets, library, defaultOf, meshes: state.meshes, boxes };
+    return { targets: state.targets, library, defaultOf, checks: state.checks, meshes: state.meshes, boxes };
   }
   function fitLibrary(): Library {
     return { calibrated, materials: materials.view().materials };
@@ -2218,7 +2261,7 @@ export function createMockCore(
     state.plates = mockPlates(state.parts, state.meshes, boxes, laid, usableOf);
     // F-504: the core checks each part after its rebuild; here at once.
     const [committed, fits] = [modelNow(), fitLibrary()];
-    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls, laid, wayChanges).map((checks) => {
+    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls, laid, wayChanges, accepted).map((checks) => {
       const part = state.parts.find((p) => p.id === checks.part);
       return { ...checks, fits: part ? mockFitFlag(part, committed, fits, feedback.corrections) : null };
     });
@@ -2328,7 +2371,7 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid, accepted };
   }
 
   function showModel(model: Model): void {
@@ -2336,6 +2379,7 @@ export function createMockCore(
     feedback = model.feedback ?? noFeedback();
     layout = model.layout ?? NO_LAYOUT;
     laid = model.laid ?? {};
+    accepted = model.accepted ?? {};
     state.parts = model.parts;
     state.parameters = model.parameters;
     if (state.project) state.project = { ...state.project, made_for: model.made_for };
@@ -2348,6 +2392,7 @@ export function createMockCore(
     layout = structuredClone(project.layout) ?? NO_LAYOUT;
     asSketched = project.asSketched ?? false;
     laid = structuredClone(project.laid ?? {});
+    accepted = {};
     const { defaultOf } = editContext();
     const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins }, defaultOf));
     // A project's check results are its own, as the core keeps them by version.
@@ -3165,6 +3210,8 @@ export function createMockCore(
         target: made.name,
         made_for: [printer.name, `${nozzle_mm} mm nozzle`, material.name, plate.name].join(' · '),
         settings: MOCK_SLICER_SETTINGS,
+        // F-900: the user accepted to print the part with supports.
+        ...(state.checks.find((c) => c.part === part)?.accepted.some((a) => a.supports) ? { supports: true } : {}),
       };
       const warnings: { code: string; part: string; message: string }[] = [];
       if (misfitReason) warnings.push({ code: 'DOES_NOT_FIT', part, message: misfitReason });
