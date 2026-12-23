@@ -254,6 +254,56 @@ test('the plan card offers no diameter for a hole the app sizes itself (F-204, A
   await expect(card.getByRole('spinbutton', { name: /for screws/ })).toHaveCount(0);
 });
 
+test('a plan beyond the limits per request says so before it is approved (F-209)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  const large = {
+    summary: 'A watering can in one smooth shape',
+    steps: ['Body and spout: 17 ovals and one loft', 'The handle: 17 sections and one loft', 'The hollow inside'],
+    call_count: 83,
+    assertions: [{ id: 'fits', kind: 'fits_target', part: 'motor_mount' }],
+  };
+  await page.evaluate(
+    (replies) => replies.forEach((reply) => window.__acwMockCore?.scriptReply(reply)),
+    [
+      { pieces: ['A small one.'], calls: [call('submit_plan', { ...large, call_count: 8 })] },
+      { pieces: ['Here is the plan.'], calls: [call('submit_plan', large)] },
+      { pieces: ['Going round.'], limit: { limit: 'stalled' as const, allowed: 50, used: 50 } },
+    ],
+  );
+  const cards = messages(page).getByRole('region', { name: 'Plan from the assistant' });
+  // An ordinary plan needs nothing beyond the limits, and says nothing.
+  await box(page).fill('A small can.');
+  await box(page).press('Enter');
+  await expect(cards.first()).toContainText('Waits for your approval');
+  await expect(page.getByTestId('plan-raises')).toHaveCount(0);
+
+  await box(page).fill('The whole can.');
+  await box(page).press('Enter');
+  const card = cards.nth(1);
+  const note = card.getByRole('note');
+  await expect(note).toContainText('This plan takes about 83 tool calls.');
+  await expect(note.getByRole('listitem')).toHaveText([
+    'up to 124 tool calls instead of 50',
+    'up to 5,500,000 tokens instead of 1,000,000',
+  ]);
+  await expect(note).toContainText('Your limits on time and cost stay as they are.');
+  // It stays in sight while the user edits, and the edit keeps the count.
+  await card.getByRole('button', { name: 'Edit' }).click();
+  await card.getByRole('textbox', { name: 'Step 3' }).fill('The hollow inside, 2 mm smaller');
+  await expect(note).toBeVisible();
+  await card.getByRole('button', { name: 'Approve and build' }).click();
+  await expect(note).toHaveCount(0);
+  const [approved] = await sent(page, 'chat_approve');
+  expect(approved).toMatchObject({ edited: { call_count: 83 } });
+  // A build that goes in circles stops, and says why.
+  await expect(messages(page).last()).toContainText(
+    'The assistant stopped: 50 of its tool calls changed nothing, or repeated a change it had already made.',
+  );
+  await expect(card).toContainText('Stopped before the check');
+  expect(errors).toEqual([]);
+});
+
 test('a plan waits as a card, the user edits and approves it, and the app checks the build (F-204, AD-18)', async ({
   page,
 }) => {

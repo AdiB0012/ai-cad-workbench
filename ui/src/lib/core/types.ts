@@ -1393,8 +1393,8 @@ export interface ChatImage {
  */
 export type ChatState = 'done' | 'streaming' | 'cut_off' | 'stopped' | 'failed' | 'limit' | 'interrupted';
 
-/** A limit of an AI turn (F-209). `budget`: its provider's budget for the month (F-305). `context`: the model's context window, in tokens (F-307). */
-export type LimitName = 'tool_calls' | 'time' | 'tokens' | 'cost' | 'budget' | 'context';
+/** A limit of an AI turn (F-209). `stalled`: tool calls that changed nothing new. `budget`: its provider's budget for the month (F-305). `context`: the model's context window, in tokens (F-307). */
+export type LimitName = 'tool_calls' | 'stalled' | 'time' | 'tokens' | 'cost' | 'budget' | 'context';
 
 /** The limit a turn reached: what it allowed, and what the turn had used. Time is in minutes, cost in US dollars. */
 export interface ChatReached {
@@ -1484,6 +1484,8 @@ export interface PlanInput {
   steps: string[];
   /** The tools the steps need, for a build in a small context window (F-307). */
   tools?: string[];
+  /** About how many tool calls the build takes (F-209). */
+  call_count?: number;
   assertions: PlanAssertion[];
 }
 
@@ -1541,6 +1543,14 @@ export interface Verdict {
  */
 export type PlanState = 'proposed' | 'set_aside' | 'building' | 'review' | 'accepted' | 'rejected' | 'stopped' | 'lost';
 
+/** The limits per request a plan raises for its own build once approved, each `null` when the user's own is enough (F-209). */
+export interface PlanRaises {
+  /** About how many tool calls the plan takes. */
+  calls: number;
+  tool_calls: number | null;
+  tokens: number | null;
+}
+
 /** A plan card under the reply that proposed it (F-204). */
 export interface ChatPlan {
   /** The reply that proposed it. */
@@ -1550,6 +1560,8 @@ export interface ChatPlan {
   proposed: PlanInput;
   /** The plan the user approved, with their edits: the one built and measured. */
   approved: PlanInput | null;
+  /** What its build may use beyond the user's limits per request, while the plan waits for approval; `null` when it fits them (F-209). */
+  raises: PlanRaises | null;
   /** The last Verify of the build. */
   verdict: Verdict | null;
   /** How many times Verify measured the build. */
