@@ -13,8 +13,8 @@ use acw_print::Catalog;
 use acw_tools::tools::submit_plan::SubmitPlanInput;
 use acw_tools::verify::{Depth, Status, Verdict};
 use acw_tools::{
-    CommandPath, Context, CoreExecutor, Geometry, MemoryLog, Phase, Registry, Request, Sinks,
-    ToolError,
+    CommandPath, Context, CoreExecutor, ErrorCode, Geometry, MemoryLog, Phase, Registry, Request,
+    Sinks, ToolError,
 };
 use serde_json::{Value, json};
 
@@ -27,10 +27,12 @@ const AT: &str = "2026-12-19T10:00:00Z";
 /// profile; a hole makes `<id>[<point>].wall` for each point. Its `query`
 /// measures a hole's radius from its circle or the hole's diameter, and
 /// the distance between two faces as the body's thickness. It keeps every
-/// query it was asked.
+/// query it was asked. With `builds`, it fails a body thicker or thinner
+/// than those two.
 #[derive(Clone, Default)]
 struct Kernel {
     queries: Arc<Mutex<Vec<Value>>>,
+    builds: Arc<Mutex<Option<[f64; 2]>>>,
 }
 
 impl Kernel {
@@ -76,6 +78,14 @@ impl Kernel {
 
 impl Geometry for Kernel {
     fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+        if let Some([min, max]) = *self.builds.lock().unwrap()
+            && let Some(t) = Self::thickness(request)
+            && !(min..=max).contains(&t)
+        {
+            return Err(
+                ToolError::new(ErrorCode::KernelFailed, "it does not build").at_feature("base")
+            );
+        }
         let mut names = serde_json::Map::new();
         let mut made = Vec::new();
         for feature in request["features"].as_array().unwrap() {
@@ -1151,4 +1161,122 @@ fn a_part_that_fits_only_once_turned_passes_and_says_so() {
              quarter turn about Z"
         )
     );
+}
+
+/// The plate of [`build`] with its thickness as a parameter, and a second
+/// parameter no feature uses.
+fn build_with_parameters(path: &mut CommandPath) {
+    build(path, 4.0, 3.0);
+    let agent = Context::agent(Phase::Act);
+    for (tool, input) in [
+        (
+            "set_parameter",
+            json!({ "name": "thickness", "value": "4 mm" }),
+        ),
+        ("set_parameter", json!({ "name": "spare", "value": "2 mm" })),
+        (
+            "set_feature",
+            json!({ "part": "plate", "id": "base",
+            "set": { "distance_mm": { "expr": "thickness" } } }),
+        ),
+    ] {
+        let done = path.call(&agent, request(tool, &input), &mut MemoryLog::default());
+        assert!(done.ok, "{tool}: {done:?}");
+    }
+}
+
+fn with_key_sizes(sizes: &[(&str, &str)]) -> SubmitPlanInput {
+    let mut plan = plan();
+    plan["assertions"].as_array_mut().unwrap().truncate(1);
+    plan["parameters"] = sizes
+        .iter()
+        .map(|(name, value)| json!({ "name": name, "value": value }))
+        .collect();
+    typed(&plan)
+}
+
+/// F-107: a key size of the plan is a slider that works, not a word.
+#[test]
+fn a_key_size_exists_is_used_and_moves() {
+    let kernel = Kernel::default();
+    let mut path = project(&kernel);
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut MemoryLog::default())
+        .unwrap();
+    build_with_parameters(&mut path);
+
+    // 40 mm / 10 is 4 mm: the plan may write the value another way.
+    let plan = with_key_sizes(&[("thickness", "40 mm / 10")]);
+    let verdict = path.verify(&plan, Depth::Full, None);
+    assert_eq!(
+        statuses(&verdict),
+        [
+            ("thick", Status::Passed),
+            ("parameters.thickness", Status::Passed)
+        ]
+    );
+    assert!(verdict.passed());
+    assert_eq!(verdict.checks[1].measured_mm, Some(4.0));
+    // After a step only the assertions are looked at.
+    let step = path.verify(&plan, Depth::Quick, Some(&["plate".to_string()]));
+    assert_eq!(step.checks.len(), 1);
+    assert_eq!(path.verify(&plan, Depth::Quick, None).checks.len(), 1);
+
+    let fails = |path: &mut CommandPath, size: (&str, &str), words: &str| {
+        let verdict = path.verify(&with_key_sizes(&[size]), Depth::Full, None);
+        let check = verdict.checks.last().unwrap();
+        assert_eq!(check.id, format!("parameters.{}", size.0));
+        assert_eq!(check.status, Status::Failed);
+        let detail = check.detail.as_deref().unwrap();
+        assert!(detail.contains(words), "{detail}");
+    };
+    fails(&mut path, ("width", "10 mm"), "no parameter width");
+    fails(&mut path, ("thickness", "5 mm"), "the plan says 5 mm");
+    fails(&mut path, ("thickness", "4"), "the plan says 4");
+    fails(&mut path, ("spare", "2 mm"), "nothing uses spare");
+
+    // One way is enough: a size may stand at the end of its range.
+    *kernel.builds.lock().unwrap() = Some([3.0, 4.0]);
+    assert!(path.verify(&plan, Depth::Full, None).passed());
+    *kernel.builds.lock().unwrap() = Some([4.0, 4.0]);
+    fails(&mut path, ("thickness", "4 mm"), "4.2 mm fails at base");
+    *kernel.builds.lock().unwrap() = None;
+
+    // A feature that is left out moves nothing, whatever it is written with.
+    for (tool, input) in [
+        (
+            "set_feature",
+            json!({ "part": "plate", "id": "holes", "suppressed": true }),
+        ),
+        (
+            "set_feature",
+            json!({ "part": "plate", "id": "holes",
+            "set": { "distance_mm": { "expr": "spare" } } }),
+        ),
+    ] {
+        let done = path.call(&agent, request(tool, &input), &mut MemoryLog::default());
+        assert!(done.ok, "{tool}: {done:?}");
+    }
+    fails(
+        &mut path,
+        ("spare", "2 mm"),
+        "only the suppressed plate/holes uses spare",
+    );
+
+    // Where a part stands is a size as well (F-119).
+    for (tool, input) in [
+        (
+            "set_skeleton",
+            json!({ "name": "deck", "plane": { "plane": "XY", "offset_mm": { "expr": "spare" } } }),
+        ),
+        (
+            "place_part",
+            json!({ "place": "plate_1", "part": "plate", "on": { "skeleton": "deck" } }),
+        ),
+    ] {
+        let done = path.call(&agent, request(tool, &input), &mut MemoryLog::default());
+        assert!(done.ok, "{tool}: {done:?}");
+    }
+    let verdict = path.verify(&with_key_sizes(&[("spare", "2 mm")]), Depth::Full, None);
+    assert!(verdict.passed(), "{verdict:?}");
 }

@@ -5,7 +5,7 @@ import type { InputValue } from '../core/types';
 
 /** Whether a field holds a quantity: a length, an angle or a count. */
 export function isQuantity(name: string): boolean {
-  return name.endsWith('_mm') || name.endsWith('_deg') || name === 'count';
+  return name.endsWith('_mm') || name.endsWith('_deg') || name === 'count' || name === 'sides';
 }
 
 function isExpr(value: InputValue): value is { expr: string } {

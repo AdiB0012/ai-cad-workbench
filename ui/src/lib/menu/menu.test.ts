@@ -65,7 +65,7 @@ const target = (...selection: Selected[]): Target => {
 const names = (...selection: Selected[]) => formsFor(TOOLS, targetOf(selection, MESHES)).map((f) => f.tool.name);
 
 function features(...ids: [string, string][]): FeatureView[] {
-  return ids.map(([id, kind]) => ({ id, kind, suppressed: false, inputs: {}, settable: true, intent: null }));
+  return ids.map(([id, kind]) => ({ id, kind, suppressed: false, inputs: {}, settable: true, sizes: [], intent: null }));
 }
 const PART: PartView = {
   id: 'plate',

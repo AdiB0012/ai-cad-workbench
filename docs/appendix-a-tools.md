@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.30, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.31, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,15 +17,25 @@ Dec 23, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.30
+### Changes in version 0.31
 
-Version 0.30 draws a rectangle, a slot and a regular polygon by their sizes (ACW-93, F-101).
+Version 0.31 draws a rectangle, a slot and a regular polygon by their sizes (ACW-93, F-101).
 
 | Area | Change |
 | --- | --- |
 | 2.1 Inputs | The bounds of a shape's sizes. |
-| 2.25 Shapes in a sketch | New: when a call takes a shape, how it changes one, and which errors a shape gives. |
+| 2.26 Shapes in a sketch | New: when a call takes a shape, how it changes one, and which errors a shape gives. |
 | 3. Catalogue | `add_sketch@1` and `edit_sketch@1` take `rect`, `slot` and `polygon`, and a sketch line may be a side of a shape. |
+
+### Changes in version 0.30
+
+Version 0.30 gives key sizes names the user can change with a slider (ACW-91, F-102, F-107).
+
+| Area | Change |
+| --- | --- |
+| 2.25 Named sizes | New: `make_parameter`, `rename_parameter` and `delete_parameter`, all in full. |
+| 2.8 Plans and Verify | `submit_plan` takes `parameters`, the sizes the user can change later. Verify checks that each one works. |
+| 3. Catalogue | 48 full definitions. |
 
 ### Changes in version 0.29
 
@@ -354,7 +364,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | The server ran free Python, and a failed script came back as text, not as an error | Every input is typed, and every error is one of the fixed codes |
 | The model picked a hole's diameter itself | A fit-critical size is never an input |
 | Faces had no stable names | Every reference is a name from Appendix B |
-| It offered 47 tools at once (spike notes on ACW-13) | Each phase offers only its own tools, of the 42 below |
+| It offered 47 tools at once (spike notes on ACW-13) | Each phase offers only its own tools, of the 45 below |
 
 ### 2.6 Finding faces
 
@@ -399,6 +409,8 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `checks_pass` and `fits_target` take nothing more.
   - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
   - `fits_target` holds when the part's bounding box, as the part lies on the plate (2.24) or turned a quarter turn there, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis of the printer, as the part lies. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
+- **Key sizes.** `parameters` names the sizes the user can change later, each with its value, at most 12: the ones the user gave or will want to change (F-102, F-107). A size the rules engine decides is never one (AD-04). A name given twice, a name no parameter may have, or a value that is no expression is `INVALID_INPUT`. The plan card lists them.
+- **A key size is a slider that works.** Verify checks each one after the assertions, as `parameters.<name>`. The parameter exists with the planned value. A feature that is not suppressed, the skeleton or a place uses it, directly or through another parameter. And the parts that use it still rebuild, and the places that use it still stand, when it is 5 % larger, or else 5 % smaller; a count goes up or down by one. A size that stands at the end of its range therefore passes. Verify only tries the other value: it changes nothing.
 - **After each step** of Act, the core checks the assertions about the parts the call changed, from the rebuild the gate kept, and adds the result to the call's result. Sizes, the fit in the target's usable volume, and whether a hole is built and of what kind and size, are checked then. Diameters and distances need the kernel, so they wait for Verify, and so does a hole feature that a later step makes. A failed check after a step may belong to a step still to come: Verify decides.
 - **Verify** runs when a reply of Act makes no call. It measures every assertion on the staged workspace, with the kernel. A bound holds within 1e-6 mm. The model gets the verdict and cannot overrule it. A failed check sends the model back to fix the build, up to 3 rounds in all. Then the change waits for the user's decision (F-205).
 - **Done** means every check passed. A check that could not be measured, or that this version does not check, keeps the work from counting as done.
@@ -623,7 +635,20 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 - **A face an edit takes away.** The choice is kept by the face's name, so an edit elsewhere leaves it. An edit that takes the face away, bends it or grows the part past it goes through with the warning `ORIENTATION_LOST` (AD-17). The part then has no check results and no file for the slicer until it is laid down again: no other way is taken in its place (F-106). `score_orientations` says so in `lost`.
 - **`best`** in `check_printability`, `export` and `export_slicer_3mf` is the way the part was laid down, since the user's pick is the best. While nobody has laid it down, it is the first way of `score_orientations`. It changes nothing in the project.
 
-### 2.25 Shapes in a sketch
+### 2.25 Named sizes
+
+A parameter is a size with a name, and the window shows each one with a slider. `set_parameter` creates and changes one. Three more tools keep the names in order, for the user and the assistant alike (F-102, F-107, F-902). None of the three changes a size, so the parts keep their versions and their prints (AD-14).
+
+- **`make_parameter`** turns a number of a feature into a parameter. `field` says where the number stands, as the add tool names it, with an entry of a list by its id: `distance_mm`, `at[front].at_mm[0]` or `entities[right].line.from_mm[0]`.
+  - Numbers in line stay in line. Every coordinate of the feature along the same axis with the same value takes the parameter too, and so does every number of the same field with the same value, such as four equal circles. Else the outline of a sketch would open as soon as the parameter changes. `fields` lists all of them.
+  - A feature that reaches as far to both sides of its origin is centred. The parameter then holds the whole span: an outline from -30 to 30 mm gets `length` = 60 mm, with `length / 2` and `-length / 2` in its place.
+  - A number that is zero, that uses a parameter already or that the rules engine decides is none of its own, and the call fails with `INVALID_INPUT` at `field`, naming the ones there are. A `split_joint` has none at all: the rules engine sizes both of its ends, which have to match (2.23). A size that a print's correction was made for is none either: a slider would take the correction to a size that no print showed (F-904, 2.20). A name that is taken is refused at `name`.
+- **`rename_parameter`** changes the name everywhere it is used: in the features, suppressed ones too, in the other parameters, in the skeleton and in the places of parts. It lists them. The parameter's intent record goes with it.
+- **`delete_parameter`** removes a parameter that nothing uses. While something uses it, the call fails with `INVALID_INPUT` and names the users, so a size is never lost. The parameter's intent record goes with it.
+- `through` is no name for a new parameter, in `set_parameter` and in a plan too: it is the word for a hole's depth that goes through.
+- The intent record of a parameter is `parameter.<name>` (F-207).
+
+### 2.26 Shapes in a sketch
 
 `add_sketch` and `edit_sketch` take a rectangle, a slot and a regular polygon as one entity by its sizes (F-101). Appendix B, section 4.2 says what each holds and how its sides are named.
 
@@ -632,11 +657,12 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 - **A change** gives the whole shape again under its id, as for every entity, or changes the parameter the size follows. The faces keep their names, so a fillet on a neighbouring edge stays.
 - **A corner radius too large** for its rectangle is `INVALID_INPUT` at `entities[i].rect.corner_radius`, and the message names the largest that fits. So is a parameter that would make one.
 - **A polygon** takes exactly one of `across_flats_mm` and `across_corners_mm`.
+- **Named sizes.** `make_parameter` takes a shape's sizes as well (2.25), such as `entities[left].slot.between_centres_mm` or `entities[nut].polygon.sides`. Two equal slots of one sketch follow one parameter.
 - **Measurements** are those of the lines and arcs the shape draws: one closed loop and its area.
 
 ## 3. Catalogue
 
-"Full" marks the 45 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, holes, pins, dovetails and snap fits, joints between two pieces, checks, how a part lies on the plate, standard parts, export, the file for the slicer and opening it there. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 48 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, naming the sizes, holes, pins, dovetails and snap fits, joints between two pieces, checks, how a part lies on the plate, standard parts, export, the file for the slicer and opening it there. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -657,6 +683,9 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `set_parameter@1` | yes | propose | safe | Create or change a named parameter with units, as a value or an expression (F-102). Every feature that uses it rebuilds, and every part placed by it moves. | F-102, F-107, F-119 |
+| `make_parameter@1` | yes | propose | safe | Turn a number of a feature into a named parameter. Its numbers in line follow; nothing moves. | F-102, F-107 |
+| `rename_parameter@1` | yes | propose | safe | Rename a parameter everywhere it is used. | F-102, F-107, F-117 |
+| `delete_parameter@1` | yes | propose | safe | Remove a parameter that nothing uses. | F-102, F-107 |
 | `set_feature@1` | yes | propose | safe | Change inputs of an existing feature, suppress it or move it (F-107). Fields the call leaves out keep their value. | F-107 |
 | `add_sketch@1` | yes | propose | safe | A sketch on a base plane or a planar face. Its entities each carry an id. Draw a rectangle, a slot, a regular polygon or a circle as one entity, and other outlines from lines and arcs (Appendix B, 4.2). | F-101, F-106 |
 | `edit_sketch@1` | yes | propose | safe | Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id (Appendix B, 5.1 rule 1). | F-101, F-106, F-107 |
@@ -711,7 +740,7 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
 | `ask_questions@1` | yes | read | safe | Clarify phase: at most 3 focused questions, each with a proposed default. The turn ends and waits for the user (F-203). | F-203 |
-| `submit_plan@1` | yes | read | safe | Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). Assertions may name parts, features and faces the plan's steps will make: they resolve in Verify, after the build. The turn waits for the user's approval. | F-204 |
+| `submit_plan@1` | yes | read | safe | Plan phase: the plan card with the key sizes, the steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval. | F-204 |
 | `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100 |
 | `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move. | F-800, F-805 |
 | `apply_calibration@1` | yes | propose | confirm | Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes. | F-501, AD-13 |

@@ -4,6 +4,7 @@ description = "Tool registry: typed tool definitions, validation, risk policy an
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license-file.workspace = true
 publish.workspace = true
 
 [lints]

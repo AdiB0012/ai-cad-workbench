@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::error::Fault;
-use acw_core::{Author, ChangeSet, Dimension, Intent, ProjectState};
+use acw_core::{Author, ChangeSet, Intent, ProjectState};
 use serde_json::{Map, Value, json};
 
 use crate::add;
@@ -24,6 +24,7 @@ use crate::delete;
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
 use crate::orientation;
+use crate::parameter;
 use crate::policy::{Actor, Context};
 use crate::registry::Executor;
 use crate::target;
@@ -47,6 +48,10 @@ impl Executor for CoreExecutor {
         match call {
             Call::GetModelSummary(input) => Ok(summary(input, model)?),
             Call::SetParameter(input) => set_parameter(input, ctx, model),
+            // The user's own names for sizes (F-102).
+            Call::RenameParameter(input) => parameter::rename_parameter(input, model),
+            Call::DeleteParameter(input) => parameter::delete_parameter(input, model),
+            Call::MakeParameter(input) => parameter::make_parameter(input, ctx, model),
             Call::SetFeature(input) => crate::edit::set_feature(input, ctx, model),
             // The turn ends and waits for the answers; nothing changes.
             Call::AskQuestions(_) => Ok(Outcome::measured(&json!({}))),
@@ -125,7 +130,7 @@ pub(crate) fn author(actor: Actor) -> Author {
     }
 }
 
-fn invalid(field: &str, message: impl Into<String>) -> ToolError {
+pub(crate) fn invalid(field: &str, message: impl Into<String>) -> ToolError {
     ToolError::invalid(field, message)
 }
 
@@ -135,10 +140,13 @@ fn set_parameter(
     model: &ProjectState,
 ) -> Result<Outcome, ToolError> {
     let name = input.name.as_str();
+    if model.params().source(name).is_none() {
+        parameter::check_new_name(name).map_err(|why| invalid("name", why))?;
+    }
     let mut change = ChangeSet::default().set_parameter(name, input.value.as_str());
     if let Some(intent) = &input.intent {
         change = change.add_intent(
-            &format!("parameter.{name}"),
+            &parameter::intent_record(name),
             Intent {
                 part: None,
                 feature: None,
@@ -173,16 +181,14 @@ fn set_parameter(
     let Some(value) = evaluation.value(name) else {
         return Err(invalid("value", "the value did not resolve"));
     };
-    let unit = match value.dimension {
-        d if d == Dimension::LENGTH => "mm",
-        d if d == Dimension::ANGLE => "deg",
-        d if d == Dimension::NONE => "1",
-        other => {
-            return Err(invalid(
-                "value",
-                format!("a parameter is a length, an angle or a plain number, not {other}"),
-            ));
-        }
+    let Some(unit) = parameter::unit_of(value) else {
+        return Err(invalid(
+            "value",
+            format!(
+                "a parameter is a length, an angle or a plain number, not {}",
+                value.dimension
+            ),
+        ));
     };
     let changed = after.params().dependents(name);
     let used_by = features_using(&after, &changed);
@@ -210,8 +216,9 @@ fn set_parameter(
 /// The feature fields that hold quantities: expressions with units
 /// (Appendix B, `quantity`, `count` and `point`). Only these are read for
 /// parameter names, so an operation such as `cut` or an entity id is never
-/// taken for a parameter of the same name.
-const QUANTITY_FIELDS: [&str; 26] = [
+/// taken for a parameter of the same name. A test holds the list against
+/// the add tools' schemas, so a new field cannot be missed.
+pub const QUANTITY_FIELDS: [&str; 27] = [
     "across_corners",
     "across_flats",
     "angle",
@@ -228,6 +235,7 @@ const QUANTITY_FIELDS: [&str; 26] = [
     "from",
     "length",
     "offset",
+    "per_side",
     "radius",
     "sides",
     "spacing",
@@ -239,6 +247,9 @@ const QUANTITY_FIELDS: [&str; 26] = [
     "wall",
     "width",
 ];
+
+/// The word a hole's depth takes in place of a quantity.
+pub(crate) const THROUGH: &str = "through";
 
 /// The features, as `part/feature`, whose quantity fields use any of
 /// `names`, at any depth of the feature.
@@ -256,12 +267,11 @@ pub fn features_using(model: &ProjectState, names: &BTreeSet<String>) -> Vec<Str
             let Some(id) = feature.get("id").and_then(Value::as_str) else {
                 continue;
             };
-            let mut texts = Vec::new();
-            quantities(feature, &mut texts);
-            let uses = texts.iter().any(|text| {
-                acw_core::expr::parse(text)
-                    .map(|e| e.names().iter().any(|n| names.contains(n)))
-                    .unwrap_or(false)
+            let mut uses = false;
+            rewrite_quantities(&mut feature.clone(), &mut |text| {
+                uses |= acw_core::expr::parse(text)
+                    .is_ok_and(|e| e.names().iter().any(|n| names.contains(n)));
+                None
             });
             if uses {
                 found.insert(format!("{part}/{id}"));
@@ -292,28 +302,31 @@ pub fn layout_using(model: &ProjectState, names: &BTreeSet<String>) -> (Vec<Stri
     (elements, places)
 }
 
-/// The strings inside quantity fields, at any depth.
-fn quantities<'v>(value: &'v Value, out: &mut Vec<&'v str>) {
+/// Calls `f` with the text of every quantity in `value`, a feature or a
+/// piece of one, at any depth, and puts the text `f` gives in its place,
+/// if it gives one.
+pub(crate) fn rewrite_quantities(value: &mut Value, f: &mut impl FnMut(&str) -> Option<String>) {
+    fn write(item: &mut Value, f: &mut impl FnMut(&str) -> Option<String>) {
+        if let Some(new) = item.as_str().and_then(f) {
+            *item = Value::String(new);
+        }
+    }
     match value {
         Value::Object(map) => {
             for (key, item) in map {
-                if QUANTITY_FIELDS.contains(&key.as_str()) {
-                    strings(item, out);
-                } else {
-                    quantities(item, out);
+                let quantity = QUANTITY_FIELDS.contains(&key.as_str());
+                match item {
+                    // A hole that goes through has a word for its depth.
+                    Value::String(text) if key == "depth" && text == THROUGH => {}
+                    Value::String(_) if quantity => write(item, f),
+                    Value::Array(items) if quantity && items.iter().all(Value::is_string) => {
+                        items.iter_mut().for_each(|v| write(v, f));
+                    }
+                    other => rewrite_quantities(other, f),
                 }
             }
         }
-        Value::Array(items) => items.iter().for_each(|v| quantities(v, out)),
-        _ => {}
-    }
-}
-
-fn strings<'v>(value: &'v Value, out: &mut Vec<&'v str>) {
-    match value {
-        Value::String(s) => out.push(s),
-        Value::Array(items) => items.iter().for_each(|v| strings(v, out)),
-        Value::Object(map) => map.values().for_each(|v| strings(v, out)),
+        Value::Array(items) => items.iter_mut().for_each(|v| rewrite_quantities(v, f)),
         _ => {}
     }
 }

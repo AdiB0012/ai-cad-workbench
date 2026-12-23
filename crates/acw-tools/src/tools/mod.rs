@@ -28,18 +28,21 @@ pub mod ask_questions;
 pub mod check_printability;
 pub mod create_part;
 pub mod delete_feature;
+pub mod delete_parameter;
 pub mod delete_part;
 pub mod edit_sketch;
 pub mod export;
 pub mod export_slicer_3mf;
 pub mod find_faces;
 mod get_model_summary;
+pub mod make_parameter;
 pub mod mass_properties;
 pub mod measure;
 pub mod open_in_slicer;
 pub mod place_part;
 pub mod propose_fit_correction;
 pub mod record_print;
+pub mod rename_parameter;
 pub mod report_fit;
 pub mod score_orientations;
 pub mod set_alias;
@@ -138,6 +141,9 @@ catalogue! {
     ReportFit => report_fit::ReportFit,
     // Modeling
     SetParameter => SetParameter,
+    MakeParameter => make_parameter::MakeParameter,
+    RenameParameter => rename_parameter::RenameParameter,
+    DeleteParameter => delete_parameter::DeleteParameter,
     SetFeature => set_feature::SetFeature,
     AddSketch => add_sketch::AddSketch,
     EditSketch => edit_sketch::EditSketch,

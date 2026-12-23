@@ -5390,6 +5390,64 @@
     {
       "effect": "propose",
       "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "name": "floor_t"
+        },
+        "measure": {
+          "name": "floor_t",
+          "value": "3 mm"
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "modeling",
+      "id": "delete_parameter@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "description": "The expression it held.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "type": "object"
+      },
+      "name": "delete_parameter",
+      "requirements": [
+        "F-102",
+        "F-107"
+      ],
+      "risk": "safe",
+      "summary": "Remove a parameter that nothing uses.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
         "INVALID_INPUT",
         "DENIED",
         "LIMIT_EXCEEDED"
@@ -5910,7 +5968,7 @@
             "$ref": "#/$defs/id"
           },
           "role": {
-            "description": "A role from Appendix B, section 4.3, such as end, side, wall or floor",
+            "description": "A role (Appendix B, 4.3), such as end, side, wall or floor",
             "pattern": "^[a-z][a-z_]*$",
             "type": "string"
           },
@@ -6089,6 +6147,119 @@
       ],
       "risk": "safe",
       "summary": "The compact model summary the agent works from: parts, feature trees with names, parameters, the skeleton and the parts placed on it, targets, open warnings (F-307).",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "field": "distance_mm",
+          "id": "floor",
+          "name": "floor_t",
+          "part": "chassis"
+        },
+        "measure": {
+          "fields": [
+            "distance_mm"
+          ],
+          "unit": "mm",
+          "used_by": [
+            "chassis/floor"
+          ],
+          "value_resolved": 3.0
+        }
+      },
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "fit_critical": false,
+      "group": "modeling",
+      "id": "make_parameter@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "description": "Where the number stands, such as distance_mm or\nentities[right].line.from_mm[0].",
+            "minLength": 1,
+            "type": "string"
+          },
+          "id": {
+            "$ref": "#/$defs/id",
+            "description": "The feature that holds the number."
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "name": {
+            "$ref": "#/$defs/id"
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "required": [
+          "part",
+          "id",
+          "field",
+          "name"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "description": "The numbers of the feature that follow the parameter now.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unit": {
+            "description": "The unit a parameter resolves to: a length, an angle or a plain number.",
+            "enum": [
+              "mm",
+              "deg",
+              "1"
+            ],
+            "type": "string"
+          },
+          "used_by": {
+            "description": "The feature that uses it, as `part/feature`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "value_resolved": {
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "value_resolved",
+          "unit",
+          "used_by",
+          "fields"
+        ],
+        "type": "object"
+      },
+      "name": "make_parameter",
+      "requirements": [
+        "F-102",
+        "F-107"
+      ],
+      "risk": "safe",
+      "summary": "Turn a number of a feature into a named parameter. Its numbers in line follow; nothing moves.",
       "version": 1
     },
     {
@@ -6879,6 +7050,102 @@
       ],
       "risk": "never_ai",
       "summary": "The user marks a part version as printed, with target, material and result.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT"
+      ],
+      "example": {
+        "input": {
+          "name": "floor_t",
+          "to": "floor_thickness"
+        },
+        "measure": {
+          "name": "floor_thickness",
+          "used_by": [
+            "chassis/floor"
+          ],
+          "was": "floor_t"
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "modeling",
+      "id": "rename_parameter@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/id"
+          },
+          "to": {
+            "$ref": "#/$defs/id",
+            "description": "The new name."
+          }
+        },
+        "required": [
+          "name",
+          "to"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "properties": {
+          "elements": {
+            "description": "The skeleton's elements that use it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "parameters": {
+            "description": "The other parameters whose expressions use it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "places": {
+            "description": "The places whose offset or turn uses it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "used_by": {
+            "description": "The features that use the parameter, as `part/feature`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "was": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "was",
+          "used_by"
+        ],
+        "type": "object"
+      },
+      "name": "rename_parameter",
+      "requirements": [
+        "F-102",
+        "F-107",
+        "F-117"
+      ],
+      "risk": "safe",
+      "summary": "Rename a parameter everywhere it is used.",
       "version": 1
     },
     {
@@ -7919,6 +8186,16 @@
               "to": "rail_right.side[e_in]"
             }
           ],
+          "parameters": [
+            {
+              "name": "floor_length",
+              "value": "240 mm"
+            },
+            {
+              "name": "floor_t",
+              "value": "3 mm"
+            }
+          ],
           "steps": [
             "Outline 240 x 120 mm and a floor 3 mm thick",
             "Two rails 8 mm high, 40 mm apart",
@@ -7942,7 +8219,7 @@
           "assertions": {
             "items": {
               "additionalProperties": false,
-              "description": "One thing the result must show, as data the core measures.",
+              "description": "One thing the result must show.",
               "properties": {
                 "axis": {
                   "description": "size: the axis of the part's bounding box.",
@@ -7973,10 +8250,10 @@
                 },
                 "id": {
                   "$ref": "#/$defs/id",
-                  "description": "A short id of its own, unique in the plan, such as `length`."
+                  "description": "Unique in the plan, such as `length`."
                 },
                 "kind": {
-                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, for its diameter: the app's rules size every\nother hole. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven. fits_target: the part's bounding box, as it prints or turned\na quarter turn, fits the usable volume of its target's printer.\nchecks_pass: every print check of the part passes against its\ntarget. A warning fails it, so leave it out for a part whose\noverhang is meant, such as the barb of a snap hook that stands on\nthe part.",
+                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, for its diameter: the app's rules size every\nother hole. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven. fits_target: the part fits its printer, as it prints or\nturned a quarter turn. checks_pass: every print check of the part\npasses. A warning fails it, so leave it out for a part whose\noverhang is meant, such as a snap hook's barb.",
                   "enum": [
                     "size",
                     "hole",
@@ -7996,15 +8273,15 @@
                 },
                 "part": {
                   "$ref": "#/$defs/id",
-                  "description": "The part it is about, which may be one a step of the plan creates."
+                  "description": "The part it is about."
                 },
                 "point": {
                   "$ref": "#/$defs/id",
-                  "description": "hole: one hole of the feature, by the id of its add_hole point or of\nthe circle it was cut from. Without it, every hole of the feature."
+                  "description": "hole: one hole, by the id of its add_hole point or of the circle it\nwas cut from."
                 },
                 "ref": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face the distance is measured from, named as its\nfeature names it (Appendix B, 5.1), or an alias. An extrude `base`\nnames `base.start` on its sketch's plane, `base.end` at its far end\nand `base.side[e]` for each line, arc or circle `e` of the sketch. A\nrect or slot `e` names `base.side[e.south]`, east, north and west, as\non a map with its length running east, and `e.south_east` for a round\ncorner. A polygon `e` names `base.side[e.s1]`, `e.s2` and so on. A\npocket is an extrude too: its floor is its `.end`, or its `.start`\nwhen it is symmetric. A hole at point `a` names `holes[a].wall`, and\nits floor `holes[a].floor`, or `holes[a].seat` for a bearing seat."
+                  "description": "clearance: the face the distance is measured from, named as its\nfeature names it, or an alias. An extrude `base`\nnames `base.start` on its sketch's plane, `base.end` at its far end\nand `base.side[e]` for each line, arc or circle `e` of the sketch. A\nrect or slot `e` has `base.side[e.south]`, east, north and west, its\nlength running east, and `e.south_east` at a round corner; a polygon\nhas `e.s1`, `e.s2` and so on. A pocket is an extrude too: its floor is\nits `.end`, or its `.start` when it is symmetric. A hole at point `a`\nnames `holes[a].wall`, and its floor `holes[a].floor`, or\n`holes[a].seat` for a bearing seat."
                 },
                 "size": {
                   "description": "hole: the screw or bearing size, as add_hole takes it.",
@@ -8023,6 +8300,29 @@
               "type": "object"
             },
             "minItems": 1,
+            "type": "array"
+          },
+          "parameters": {
+            "description": "The key sizes: parameters the user changes later with a slider, such\nas plate_length at 60 mm. Never a size the app's rules decide.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "$ref": "#/$defs/id"
+                },
+                "value": {
+                  "description": "An expression with units, such as \"3 mm\" or \"wheelbase / 2\"",
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ],
+              "type": "object"
+            },
+            "maxItems": 12,
             "type": "array"
           },
           "steps": {
@@ -8062,7 +8362,7 @@
         "F-204"
       ],
       "risk": "safe",
-      "summary": "Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). Assertions may name parts, features and faces the plan's steps will make: they resolve in Verify, after the build. The turn waits for the user's approval.",
+      "summary": "Plan phase: the plan card with the key sizes, the steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval.",
       "version": 1
     },
     {

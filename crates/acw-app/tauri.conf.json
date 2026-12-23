@@ -54,7 +54,13 @@
     "active": true,
     "targets": ["nsis", "appimage", "deb"],
     "category": "GraphicsAndDesign",
+    "copyright": "Copyright 2026 AdiB0012",
     "shortDescription": "Parametric CAD models from plain language, built for 3D printing",
+    "resources": {
+      "../../LICENSE": "LICENSE",
+      "../../NOTICE": "NOTICE",
+      "../../licenses/": "licenses/"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

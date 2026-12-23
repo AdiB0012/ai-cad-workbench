@@ -39,7 +39,8 @@ pub struct Task {
     pub rounds: Vec<Round>,
 }
 
-/// The groups of the suite (spec section 10): three in R1, the shapes of a
+/// The groups of the suite (spec section 10): the three of R1 that AC-01
+/// and AC-02 count, the parts with key sizes to change, the shapes of a
 /// sketch, and the assemblies of R2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,6 +51,8 @@ pub enum Group {
     Fits,
     /// Print fixes: a part the print checks find fault with.
     PrintFix,
+    /// Parts whose key sizes the user changes with sliders (F-102, F-107).
+    Parametric,
     /// Shapes of a sketch by their sizes: slots and rounded rectangles
     /// (F-101).
     Shapes,
@@ -62,14 +65,14 @@ impl Group {
         Self::Simple,
         Self::Fits,
         Self::PrintFix,
+        Self::Parametric,
         Self::Shapes,
         Self::Assembly,
     ];
 
     /// Whether AC-01 and AC-02 count the group: they ask for a pass rate
-    /// over the 20 tasks of R1. The groups added since stay out of it, so a
-    /// run compares with the ones before.
-    pub fn in_r1(self) -> bool {
+    /// over the 20 tasks of the three groups spec section 10 names for R1.
+    pub fn counts(self) -> bool {
         matches!(self, Self::Simple | Self::Fits | Self::PrintFix)
     }
 
@@ -78,6 +81,7 @@ impl Group {
             Self::Simple => "simple",
             Self::Fits => "fits",
             Self::PrintFix => "print_fix",
+            Self::Parametric => "parametric",
             Self::Shapes => "shapes",
             Self::Assembly => "assembly",
         }
@@ -218,7 +222,8 @@ pub enum Check {
     /// engine gives for the part's fit table (F-503). `corrected_mm` is how
     /// much wider the user's report on a print makes it than that (F-904).
     /// With `pitch_mm`, the two such holes nearest to each other lie that
-    /// far apart, centre to centre.
+    /// far apart, centre to centre. With `corner_mm`, only a hole in a corner
+    /// counts: its centre lies that far in from two sides of the part's box.
     Hole {
         #[serde(default)]
         part: PartName,
@@ -233,6 +238,8 @@ pub enum Check {
         count: usize,
         #[serde(default)]
         pitch_mm: Option<f64>,
+        #[serde(default)]
+        corner_mm: Option<f64>,
     },
     /// A hole of the first sort and the nearest one of the second lie `mm`
     /// apart, centre to centre. Both are found as [`Check::Hole`] finds them.
@@ -297,6 +304,16 @@ pub enum Check {
         middles_mm: Vec<[f64; 3]>,
         #[serde(default = "default_tol_mm")]
         tol_mm: f64,
+    },
+    /// A parameter of `value_mm` changes the right sizes and no others
+    /// (F-102): written as `to_mm`, as its slider would, every check of
+    /// `then` holds. The model names its parameters as it likes, so any
+    /// one with a slider and that value may be the one. The checks after
+    /// this one measure the project as it was saved.
+    Parameter {
+        value_mm: f64,
+        to_mm: f64,
+        then: Vec<Check>,
     },
 }
 
@@ -386,6 +403,48 @@ impl Check {
             Self::FitsTarget { .. } => "fits_target",
             Self::PrintCheck { .. } => "print_check",
             Self::Placed { .. } => "placed",
+            Self::Parameter { .. } => "parameter",
+        }
+    }
+
+    /// What is wrong with the check, if anything.
+    fn wrong(&self) -> Option<&'static str> {
+        match self {
+            Self::Hole {
+                pitch_mm: Some(_),
+                count: 0 | 1,
+                ..
+            }
+            | Self::Slot {
+                pitch_mm: Some(_),
+                count: 0 | 1,
+                ..
+            } => Some("a pitch needs a count of two or more"),
+            Self::Hole {
+                hole_kind: HoleKind::Plain,
+                corrected_mm,
+                ..
+            } if *corrected_mm != 0.0 => Some("a plain hole's diameter_mm says all of its size"),
+            Self::Hole {
+                hole_kind,
+                size,
+                diameter_mm,
+                ..
+            } => HoleSort {
+                hole_kind: *hole_kind,
+                size: size.clone(),
+                diameter_mm: *diameter_mm,
+            }
+            .wrong(),
+            Self::Spacing { holes, .. } => holes.iter().find_map(HoleSort::wrong),
+            Self::Parameter { then, .. } if then.is_empty() => {
+                Some("a parameter check needs a check of what it changes")
+            }
+            Self::Parameter { then, .. } => then.iter().find_map(|check| match check {
+                Self::Parameter { .. } => Some("a parameter check holds no other one"),
+                other => other.wrong(),
+            }),
+            _ => None,
         }
     }
 }
@@ -479,47 +538,19 @@ impl Suite {
                 return Err(bad(format!("round {} has no hidden check", n + 1)));
             }
             for check in &round.checks {
+                // Two round holes the slot's length apart have the same walls
+                // and the same gap: the volume tells them apart.
+                let alone = |part: &PartName| {
+                    !round
+                        .checks
+                        .iter()
+                        .any(|c| matches!(c, Check::Volume { part: p, .. } if p == part))
+                };
                 let wrong = match check {
-                    Check::Hole {
-                        pitch_mm: Some(_),
-                        count: 0 | 1,
-                        ..
-                    }
-                    | Check::Slot {
-                        pitch_mm: Some(_),
-                        count: 0 | 1,
-                        ..
-                    } => Some("a pitch needs a count of two or more"),
-                    // Two round holes the slot's length apart have the same
-                    // walls and the same gap: the volume tells them apart.
-                    Check::Slot { part, .. }
-                        if !round
-                            .checks
-                            .iter()
-                            .any(|c| matches!(c, Check::Volume { part: p, .. } if p == part)) =>
-                    {
+                    Check::Slot { part, .. } if alone(part) => {
                         Some("a slot needs a volume check of its part beside it")
                     }
-                    Check::Hole {
-                        hole_kind: HoleKind::Plain,
-                        corrected_mm,
-                        ..
-                    } if *corrected_mm != 0.0 => {
-                        Some("a plain hole's diameter_mm says all of its size")
-                    }
-                    Check::Hole {
-                        hole_kind,
-                        size,
-                        diameter_mm,
-                        ..
-                    } => HoleSort {
-                        hole_kind: *hole_kind,
-                        size: size.clone(),
-                        diameter_mm: *diameter_mm,
-                    }
-                    .wrong(),
-                    Check::Spacing { holes, .. } => holes.iter().find_map(HoleSort::wrong),
-                    _ => None,
+                    _ => check.wrong(),
                 };
                 if let Some(why) = wrong {
                     return Err(bad(format!("round {}: {why}", n + 1)));
@@ -657,5 +688,26 @@ mod tests {
         // With it, the next thing missing is the reference solution.
         let beside = "[[round.check]]\nkind = \"volume\"\nmm3 = 9\n";
         assert!(!validated(beside).contains("volume"));
+    }
+
+    #[test]
+    fn a_parameter_check_says_what_the_change_does() {
+        let wrong = |then: &str| {
+            let check: Check = toml::from_str(&format!(
+                "kind = \"parameter\"\nvalue_mm = 60\nto_mm = 70\nthen = [{then}]"
+            ))
+            .unwrap();
+            check.wrong()
+        };
+        assert_eq!(wrong("{ kind = \"box\", mm = [70, 40, 5] }"), None);
+        assert!(wrong("").is_some());
+        assert!(wrong("{ kind = \"hole\", hole_kind = \"plain\", size = \"M3\" }").is_some());
+        let inner = "{ kind = \"parts\", count = 1 }";
+        assert!(
+            wrong(&format!(
+                "{{ kind = \"parameter\", value_mm = 1, to_mm = 2, then = [{inner}] }}"
+            ))
+            .is_some()
+        );
     }
 }

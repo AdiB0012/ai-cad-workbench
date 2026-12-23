@@ -119,6 +119,28 @@ pub fn parse(source: &str) -> Result<Expr, Error> {
     }
 }
 
+/// `source` with every use of the parameter `from` named `to` (F-102). The
+/// rest of the text stays as it was written, spaces included, so a file
+/// changes only where the name stood.
+pub fn renamed(source: &str, from: &str, to: &str) -> Result<String, Error> {
+    let tokens = lex(source)?;
+    let mut out = String::with_capacity(source.len());
+    let mut copied = 0;
+    for (i, (token, at)) in tokens.iter().enumerate() {
+        // A name in front of a bracket is a function, and a unit cannot be
+        // a parameter's name.
+        let used = matches!(token, Token::Name(name) if name == from)
+            && !matches!(tokens.get(i + 1), Some((Token::LParen, _)));
+        if used {
+            out.push_str(&source[copied..*at]);
+            out.push_str(to);
+            copied = at + from.len();
+        }
+    }
+    out.push_str(&source[copied..]);
+    Ok(out)
+}
+
 impl Expr {
     /// The parameter names the expression uses.
     pub fn names(&self) -> BTreeSet<String> {
@@ -717,6 +739,24 @@ mod tests {
             .into_iter()
             .collect();
         assert_eq!(names, ["base_t", "scale", "wall"]);
+    }
+
+    #[test]
+    fn renaming_changes_the_name_and_nothing_else() {
+        let to = |source: &str| renamed(source, "wall", "rim_t").unwrap();
+        assert_eq!(to("wall"), "rim_t");
+        assert_eq!(
+            to("max( wall,wall*2 ) + 3 mm"),
+            "max( rim_t,rim_t*2 ) + 3 mm"
+        );
+        // Only whole names, never a function or a unit.
+        assert_eq!(to("wall_2 + base_wall"), "wall_2 + base_wall");
+        assert_eq!(
+            renamed("min(1 mm, min_t)", "min", "x").unwrap(),
+            "min(1 mm, min_t)"
+        );
+        assert_eq!(to("-wall / 2"), "-rim_t / 2");
+        assert!(renamed("wall $", "wall", "rim_t").is_err());
     }
 
     #[test]
