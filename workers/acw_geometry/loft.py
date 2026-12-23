@@ -43,7 +43,7 @@ from OCP.Geom2d import Geom2d_Line
 from OCP.GeomAbs import GeomAbs_C1
 from OCP.GeomConvert import GeomConvert, GeomConvert_ApproxCurve
 from OCP.GeomFill import GeomFill_Profiler
-from OCP.gp import gp_Dir2d, gp_Pln, gp_Pnt, gp_Pnt2d
+from OCP.gp import gp_Dir2d, gp_Pln, gp_Pnt, gp_Pnt2d, gp_Vec
 from OCP.GProp import GProp_GProps
 from OCP.TopAbs import TopAbs_EDGE, TopAbs_FORWARD, TopAbs_Orientation, TopAbs_REVERSED
 from OCP.TopoDS import (
@@ -72,6 +72,15 @@ class SamePlace(LoftError):
     def __init__(self, gap: int) -> None:
         super().__init__("two sections in a row lie in one place")
         self.gap = gap
+
+
+class DoublesBack(LoftError):
+    """Sections `before` and `after`, counted from 0, lie on the same side of
+    section `at`, which stands between them in the loft."""
+
+    def __init__(self, before: int, at: int, after: int) -> None:
+        super().__init__("the sections run back past each other")
+        self.before, self.at, self.after = before, at, after
 
 
 @dataclass
@@ -171,6 +180,52 @@ def _edges(wire: TopoDS_Wire) -> list[TopoDS_Edge]:
         out.append(TopoDS.Edge(walk.Current()))
         walk.Next()
     return out
+
+
+def _outline(edges: Sequence[TopoDS_Edge]) -> tuple[gp_Vec, gp_Vec]:
+    """The middle of a flat ring of edges, and its area as a vector along the
+    normal that the ring runs round counterclockwise. Both are taken from a
+    polygon, close enough to tell the two sides of a section apart."""
+    points = []
+    for edge in edges:
+        curve = BRepAdaptor_Curve(edge)
+        first, last = curve.FirstParameter(), curve.LastParameter()
+        if edge.Orientation() == TopAbs_REVERSED:
+            first, last = last, first
+        points += [gp_Vec(curve.Value(first + (last - first) * i / 16).XYZ()) for i in range(16)]
+    base = points[0]
+    spokes = [p - base for p in points[1:]]
+    halves = [(a.Crossed(b) * 0.5, (a + b) / 3) for a, b in zip(spokes, spokes[1:], strict=False)]
+    area = sum((half for half, _ in halves), gp_Vec())
+    middle = sum((m * half.Dot(area) for half, m in halves), gp_Vec()) / area.SquareMagnitude()
+    return base + middle, area
+
+
+def _senses(matched: Sequence[Sequence[TopoDS_Edge]]) -> list[int]:
+    """Which way round each section runs: 1 when its area points along the
+    loft, -1 when it points back, 0 when every section lies in its plane.
+
+    The loft passes through each section, from the side of the section before
+    it to the side of the one after. Where both lie on one side, it would run
+    back through itself. A neighbour in the section's own plane does not tell,
+    so the next one along the loft that lies off it does.
+    """
+    outlines = [_outline(edges) for edges in matched]
+    senses = []
+    for i, (middle, area) in enumerate(outlines):
+        sides = [(other - middle).Dot(area) / area.Magnitude() for other, _ in outlines]
+        off = [j for j, side in enumerate(sides) if abs(side) > TOLERANCE_MM]
+        before = max((j for j in off if j < i), default=None)
+        after = min((j for j in off if j > i), default=None)
+        if before is not None and after is not None and sides[before] * sides[after] > 0:
+            raise DoublesBack(before, i, after)
+        if after is not None:
+            senses.append(1 if sides[after] > 0 else -1)
+        elif before is not None:
+            senses.append(1 if sides[before] < 0 else -1)
+        else:
+            senses.append(0)
+    return senses
 
 
 def _common(curves: list[Geom_BSplineCurve]) -> list[Geom_BSplineCurve]:
@@ -345,8 +400,7 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
     `start` and `end` are the planes of the first and the last wire, and
     `asked` the edges of the first wire whose side faces the caller names.
     """
-    # The kernel gives every wire the same number of edges, one sense and
-    # matching starts, so the loft does not twist.
+    # The kernel gives every wire the same number of edges and matching starts.
     sequence = Sequence_TopoDS_Shape()
     for wire in wires:
         sequence.Append(wire)
@@ -358,6 +412,12 @@ def smooth_loft(wires: Sequence[TopoDS_Wire], start: gp_Pln, end: gp_Pln,
     count = len(matched[0])
     if any(len(edges) != count for edges in matched):
         raise LoftError("the sections could not be matched to each other")
+    # It can turn some of the wires round, which would twist the loft through
+    # itself. Those are turned back, each from the same start.
+    senses = _senses(matched)
+    matched = [edges if sense == senses[0]
+               else [TopoDS.Edge(edge.Reversed()) for edge in reversed(edges)]
+               for edges, sense in zip(matched, senses, strict=True)]
 
     strips = _strips(matched)
     at = _parameters([[p for strip in strips for p in _points(strip[i])]

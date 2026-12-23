@@ -186,6 +186,59 @@ def test_two_profiles_in_one_place_are_named() -> None:
     assert "'b' and 'c' lie in one place" in err.detail
 
 
+@pytest.mark.parametrize("offsets", [[0, 20, 10], [0, 30, 20], [0, 10, -10], [0, 20, 20.5, 10]])
+def test_profiles_out_of_order_are_named(offsets: list[float]) -> None:
+    # The surface would run up and back down through itself.
+    ids = [f"s{i}" for i in range(len(offsets))]
+    err = stops(part(
+        *(sketch(sid, [circle("c", [0, 0], 20)], offset_mm=z)
+          for sid, z in zip(ids, offsets, strict=True)),
+        loft("l", ids),
+    ))
+    assert (err.code, err.feature) == ("INVALID_INPUT", "l")
+    top = ids[offsets.index(max(offsets))]
+    before, after = ids[ids.index(top) - 1], ids[ids.index(top) + 1]
+    assert f"{before!r} and {after!r} lie on the same side of {top!r}" in err.detail
+
+
+def test_a_loft_can_turn_back_the_way_it_came() -> None:
+    # A bend like a handle: up, across and down again. Each section lies
+    # between its neighbours, though the first and the last share a plane.
+    body = main(rebuild_part(part(
+        sketch("a", [circle("c", [0, 0], 10)]),
+        sketch("b", [circle("c", [0, 20], 10)], plane="YZ", offset_mm=20.0),
+        sketch("c", [circle("c", [40, 0], 10)]),
+        loft("l", ["a", "b", "c"]),
+    )))
+    assert body["bbox_mm"]["min"][2] == pytest.approx(0, abs=1e-5)
+    assert body["bbox_mm"]["max"][2] > 24
+
+
+def test_sections_the_kernel_turns_round_do_not_twist_the_loft() -> None:
+    # The kernel matches the last two of these to the first back to front.
+    corners = [[-7.8, 4.1], [-3.1, 14.2], [6.5, 16.2], [15.0, 6.3], [16.9, -3.1], [5.4, -8.2],
+               [-4.4, -7.3]]
+    seven = [line(f"p{i}", a, b)
+             for i, (a, b) in enumerate(zip(corners, corners[1:] + corners[:1], strict=True))]
+    slot = [line("s", [-11.5, -4.2], [11.5, -4.2]),
+            arc("e", [11.5, -4.2], [15.7, 0], [11.5, 4.2]),
+            line("n", [11.5, 4.2], [-11.5, 4.2]),
+            arc("w", [-11.5, 4.2], [-15.7, 0], [-11.5, -4.2])]
+    sections = [[circle("c", [0, 0], 25)], slot, seven]
+    volume = main(rebuild_part(part(*through(sections, 20.0))))["volume_mm3"]
+    # Simpson's rule over the areas of the three sections.
+    assert volume == pytest.approx(40 / 6 * (490.9 + 4 * 248.6 + 433.5), rel=0.05)
+
+
+def test_a_loft_that_runs_through_itself_is_refused() -> None:
+    err = stops(part(
+        *(sketch(f"s{i}", [circle("c", [x, 0], 20)], offset_mm=z)
+          for i, (x, z) in enumerate([(0, 0), (40, 0), (-40, 0), (0, 10)])),
+        loft("l", ["s0", "s1", "s2", "s3"]),
+    ))
+    assert (err.code, err.detail) == ("KERNEL_FAILED", "the loft runs through itself")
+
+
 def test_a_ruled_loft_stays_straight_between_its_sections() -> None:
     xs = [0.0, 20.0, 0.0, 0.0]
     body = main(rebuild_part(part(*through(tube(xs), ruled=True))))

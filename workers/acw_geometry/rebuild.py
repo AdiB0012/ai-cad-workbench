@@ -40,6 +40,7 @@ from OCP.BRepBuilderAPI import (
 )
 from OCP.BRepCheck import BRepCheck_Analyzer
 from OCP.BRepClass import BRepClass_FaceClassifier
+from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepFilletAPI import BRepFilletAPI_MakeChamfer, BRepFilletAPI_MakeFillet
 from OCP.BRepGProp import BRepGProp, BRepGProp_Face
 from OCP.BRepOffset import BRepOffset_Skin
@@ -87,7 +88,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS
 
 from acw_geometry.errors import RebuildError
 from acw_geometry.cache import mesh_folder
-from acw_geometry.loft import LoftError, SamePlace, smooth_loft
+from acw_geometry.loft import DoublesBack, LoftError, SamePlace, smooth_loft
 from acw_geometry.mesh import tessellate, write
 from acw_geometry.naming import (
     BuilderHistory,
@@ -696,6 +697,12 @@ def do_loft(replay: Replay, f: dict[str, Any]) -> None:
             raise RebuildError("INVALID_INPUT", fid,
                                f"loft profiles {ids[err.gap]!r} and {ids[err.gap + 1]!r} lie in "
                                "one place; each profile lies further along the loft") from err
+        except DoublesBack as err:
+            raise RebuildError("INVALID_INPUT", fid,
+                               f"loft profiles {ids[err.before]!r} and {ids[err.after]!r} lie on "
+                               f"the same side of {ids[err.at]!r}, so the loft would run back "
+                               "through itself; put the profiles in the order the loft runs "
+                               "through them") from err
         except (LoftError, Standard_Failure) as err:
             raise RebuildError("KERNEL_FAILED", fid, f"the loft failed: {err}") from err
         names.add(f"{fid}.start", [made.start])
@@ -708,6 +715,12 @@ def do_loft(replay: Replay, f: dict[str, Any]) -> None:
         raise RebuildError("INVALID_INPUT", fid,
                            "the profiles span no volume; place them on different planes")
     _check(tool, fid)
+    # The check looks at each face by itself, so it passes a surface that
+    # runs through itself. Such a loft can count all of space as its inside.
+    space = BRepClass3d_SolidClassifier(tool)
+    space.PerformInfinitePoint(PLACE_MM)
+    if space.State() == TopAbs_IN:
+        raise RebuildError("KERNEL_FAILED", fid, "the loft runs through itself")
     combine(replay, fid, f.get("body", "main"), f["operation"], tool, names)
 
 

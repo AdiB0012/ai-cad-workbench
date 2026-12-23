@@ -12,7 +12,7 @@ Version 0.97 lays a smooth loft as a cubic spline surface, so a section out of l
 
 | Area | Change |
 | --- | --- |
-| Worker API | The worker makes the surface of a smooth loft itself. Two profiles in a row in one place are refused by name. |
+| Worker API | The worker makes the surface of a smooth loft itself. Two profiles in a row in one place, and profiles out of order, are refused by name. |
 
 ### Changes in version 0.96
 
@@ -1362,7 +1362,7 @@ The core builds the request in `acw-core` (`rebuild::request`) from the part's f
 - An axis is `{"axis": "X" | "Y" | "Z"}`, `{"sketch_line": "<sketch>.<line>"}`, where a side of a shape is `<shape>.<side>`, or `{"edge": [<name>, <name>], "expect": ...}`, each with `"reverse": true | false`. The worker gives it its sense as Appendix B, section 5.2 says.
 - A `revolve` sends `angle_deg`, 360 when the graph gives no angle. An angle within 1e-9 deg of 360 goes out as 360, so the core and the worker agree on whether the revolve has caps. A `loft` sends `ruled`, false by default; a `sweep` sends its `path` sketch. A sweep moves its profile along the path from where the profile lies, so the profile need not touch the path's start.
 - A `loft` with `ruled`, or through two profiles, is the kernel's ruled loft. The worker makes the surface of any other loft itself (`acw_geometry.loft`): the skinned surface of Piegl and Tiller, *The NURBS Book*, section 10.3.
-  - The kernel matches the sections, so each has the same number of curves and the loft does not twist. The curves get one degree and one row of knots, and a cubic spline runs through each of their control points along the loft. Each section lies at its share of the way the control points travel (equation 10.8). At its two ends the spline takes the slope of the parabola through the three nearest sections, so three sections give that parabola.
+  - The kernel matches the sections, so each has the same number of curves. It can turn some of them round while it does; the worker turns those back, so that every section runs the same way about the loft's direction. The curves get one degree and one row of knots, and a cubic spline runs through each of their control points along the loft. Each section lies at its share of the way the control points travel (equation 10.8). At its two ends the spline takes the slope of the parabola through the three nearest sections, so three sections give that parabola.
   - The kernel's own smooth loft (`BRepOffsetAPI_ThruSections`) is not used. Up to nine sections it lays one polynomial through all of them, of degree 8 for nine, which swings at its ends (Runge's phenomenon). From ten sections on its slopes at the two ends can be far off. With seven round sections 30 mm apart and the second one 20 mm out of line, the last gap strayed 1.98 mm at the outline; the spline strays 0.03 mm.
 - A `boolean` sends its `operation` and its `tool` body, which it uses up. A `pattern` sends its `features` with `linear` (`direction`, `count`, `spacing_mm`) or `polar` (`axis`, `count`, `angle_deg`, `step_deg`). The core works out the step, so the worker turns copy `i` by `i` steps (Appendix B, 4.3). A `mirror` sends its `plane`: a base plane with `offset_mm`, or a face reference.
 - A `hole` sends its `kind`, `diameter_mm`, `through`, and `depth_mm` when it is blind. Its points come as `points` (each with `id` and `at_mm` in the face's frame) or as the `sketch` whose points place it.
@@ -1418,7 +1418,7 @@ The worker refuses geometry the request alone cannot rule out. These are `INVALI
 
 - a revolve profile on both sides of its axis;
 - a loft or sweep that spans no volume;
-- a smooth loft with two profiles in a row that lie in one place;
+- a smooth loft with two profiles in a row that lie in one place, or with a profile whose neighbours lie on the same side of its plane, since the loft would run back through itself;
 - a hole centre off its face, or a hole's sketch point off the face's plane. A centre may lie in a round hole of the face that the new hole covers, coaxial and no wider: a bearing seat over the opening of a seat on the far side, or over a screw hole;
 - a copied hole that lands outside every face of the body;
 - a copy that adds a loose solid, or that cuts nothing;
@@ -1427,7 +1427,7 @@ The worker refuses geometry the request alone cannot rule out. These are `INVALI
 
 A standard part's point may lie off the face it stands on, as a screw stands over its hole. A sketch's points must lie on that face's plane, and a hole must run square to it.
 
-Any body left without volume is `KERNEL_FAILED`.
+Any body left without volume is `KERNEL_FAILED`. So is a loft whose surface runs through itself so that the kernel takes all of space for its inside; the kernel's own check passes such a solid.
 
 A malformed request is JSON-RPC error `-32602`, and so is a `mesh_dir` the worker refuses ("Caches and meshes"). A rebuild that stops is error `-32000`, whose `data` holds `code` (`INVALID_INPUT`, `REF_NOT_FOUND`, `REF_AMBIGUOUS` or `KERNEL_FAILED`), `feature`, `message` and, for a reference, `reference`. The core turns it into the tool error of the same code.
 
