@@ -261,6 +261,22 @@ test('a joint that waits for a click ends with a measurement and with its projec
   await expect(hint).toHaveCount(0);
 });
 
+test('in Assemble mode, the faces are picked where the parts stand', async ({ page }) => {
+  const { errors } = await open(page);
+  await openProject(page, 'racer', 4);
+  await page.getByRole('navigation', { name: 'Mode' }).getByRole('button', { name: 'Assemble' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '7');
+  await panel(page).getByRole('button', { name: 'chassis', exact: true }).last().click({ button: 'right' });
+  await entry(page, 'Connect with a joint…').click();
+  // The plate stands 20 mm up and is 6 mm thick; the nose starts at its end and is 40 mm high.
+  await clickAt(page, [-100, 0, 26]);
+  await expect(page.getByText('Now click the flat face where the other piece meets chassis.')).toBeVisible();
+  await clickAt(page, [260, 0, 60]);
+  await expect(picker(page)).toContainText('chassis: body.end');
+  await expect(picker(page)).toContainText('nose: body.end');
+  expect(errors).toEqual([]);
+});
+
 test('a hidden part is joined at its selected face', async ({ page }) => {
   await open(page);
   await openProject(page, 'floor', 2);

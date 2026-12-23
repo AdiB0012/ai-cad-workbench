@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import type { PartMesh, PlaceChange, PlaceView, Pose } from '../core';
+import type { LoadedBody } from './loader';
+import { ghostOf, hiddenKeys, replacedBy, sceneBodies, standsOf } from './stands';
+
+const at = (x: number): Pose => ({ rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [x, 0, 0] });
+
+function mesh(part: string, handle: string): PartMesh {
+  return { part, state: 'ready', error: null, bodies: [{ body: 'main', standard_part: false, handle, triangles: 12, faces: [['top']], edges: [] }] };
+}
+
+function place(name: string, part: string, pose: Pose | null): PlaceView {
+  return { place: name, part, input: {}, pose, waits: false, error: null, intent: null };
+}
+
+function change(name: string, part: string, what: Partial<PlaceChange>): PlaceChange {
+  return { place: name, part, change: 'changed', fields: [], moves: false, before: null, after: null, ...what };
+}
+
+const MESHES = [mesh('wheel', 'w'), mesh('nose', 'n'), mesh('wing', 'g')];
+const PLACES = [place('wheel_l', 'wheel', at(1)), place('wheel_r', 'wheel', at(2)), place('nose', 'nose', null)];
+const keys = (stands: { key: string }[]) => stands.map((s) => s.key);
+
+describe('where the parts stand in the view (F-111)', () => {
+  it('is as modeled in every mode but Assemble', () => {
+    for (const mode of ['design', 'print'] as const) {
+      const stands = standsOf(mode, MESHES, PLACES);
+      expect(keys(stands)).toEqual(['w', 'n', 'g']);
+      expect(stands.every((s) => s.place === null && s.pose === null)).toBe(true);
+    }
+  });
+
+  it('is at each place in Assemble mode, and as modeled for a part without one', () => {
+    const stands = standsOf('assemble', MESHES, PLACES);
+    // The nose has a place the core could not work out: it shows nowhere.
+    expect(keys(stands)).toEqual(['wheel_l|w', 'wheel_r|w', 'g']);
+    expect(stands.map((s) => s.pose?.move_mm[0])).toEqual([1, 2, undefined]);
+  });
+
+  it('hides a part at all its places, and a shared body only with its last part (F-109)', () => {
+    expect(hiddenKeys(standsOf('assemble', MESHES, PLACES), new Set(['wheel']))).toEqual(['wheel_l|w', 'wheel_r|w']);
+    const twins = standsOf('design', [mesh('a', 'x'), mesh('b', 'x')], []);
+    expect(hiddenKeys(twins, new Set(['a']))).toEqual([]);
+    expect(hiddenKeys(twins, new Set(['a', 'b']))).toEqual(['x', 'x']);
+  });
+
+  it('draws each stand with its part’s mesh, and leaves out one that did not load', () => {
+    const body = { part: 'wheel', handle: 'w', mesh: {}, waiting: true, standard: false } as LoadedBody;
+    const bodies = sceneBodies(standsOf('assemble', MESHES, PLACES), [body]);
+    expect(bodies.map((b) => [b.key, b.waiting, b.pose?.move_mm[0]])).toEqual([['wheel_l|w', true, 1], ['wheel_r|w', true, 2]]);
+  });
+});
+
+describe('the ghost of a waiting change where the parts stand (F-205)', () => {
+  it('shows the altered parts as modeled in Design mode', () => {
+    const ghost = ghostOf('design', [mesh('nose', 'n2')], MESHES, PLACES, [change('wheel_l', 'wheel', { moves: true, after: at(5) })]);
+    expect(keys(ghost.stands)).toEqual(['n2']);
+  });
+
+  it('shows a part that moves or gets a place with its own mesh, at the new place alone', () => {
+    const changes = [
+      change('wheel_l', 'wheel', { moves: true, before: at(1), after: at(5) }),
+      change('wing', 'wing', { change: 'added', after: at(9) }),
+      change('nose', 'nose', { change: 'removed' }),
+    ];
+    const ghost = ghostOf('assemble', [], MESHES, PLACES, changes);
+    expect(ghost.meshes.map((m) => m.part)).toEqual(['wheel', 'wing']);
+    expect(ghost.stands.map((s) => [s.key, s.pose?.move_mm[0]])).toEqual([['wheel_l|w', 5], ['wing|g', 9]]);
+    // What they replace shows see-through: the place left, and the wing as modeled.
+    expect(replacedBy(standsOf('assemble', MESHES, PLACES), new Set(), changes)).toEqual(['wheel_l|w', 'g']);
+  });
+
+  it('shows an altered part at each of its places, and as modeled without one', () => {
+    const staged = [mesh('wheel', 'w2'), mesh('wing', 'g2')];
+    const ghost = ghostOf('assemble', staged, MESHES, PLACES, []);
+    expect(keys(ghost.stands)).toEqual(['wheel_l|w2', 'wheel_r|w2', 'g2']);
+    expect(ghost.meshes).toEqual(staged);
+    expect(replacedBy(standsOf('assemble', MESHES, PLACES), new Set(['wheel', 'wing']), [])).toEqual(['wheel_l|w', 'wheel_r|w', 'g']);
+  });
+
+  it('shows a part at a place the change mends', () => {
+    // The nose stood nowhere: its new mesh shows at the place, and so does
+    // the old one when only the skeleton mends it.
+    const mended = [change('nose', 'nose', { after: at(7) })];
+    expect(ghostOf('assemble', [mesh('nose', 'n2')], MESHES, PLACES, mended).stands.map((s) => [s.key, s.pose?.move_mm[0]])).toEqual([['nose|n2', 7]]);
+    expect(keys(ghostOf('assemble', [], MESHES, PLACES, mended).stands)).toEqual(['nose|n']);
+  });
+
+  it('shows nothing for a place that only reads otherwise', () => {
+    const changes = [change('wheel_l', 'wheel', { fields: [{ field: 'offset_mm', before: null, after: [0, 0, 0] }], before: at(1), after: at(1) })];
+    expect(ghostOf('assemble', [], MESHES, PLACES, changes)).toEqual({ meshes: [], stands: [] });
+    expect(replacedBy(standsOf('assemble', MESHES, PLACES), new Set(), changes)).toEqual([]);
+  });
+});

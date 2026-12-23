@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { boxMesh } from '../core/mock-mesh';
-import { flat, touching } from './facing';
+import { flat, touching, type BodyFace } from './facing';
+import type { LoadedBody } from './loader';
 import { parseMesh, type ParsedMesh } from './mesh';
-import type { FaceAt } from './scene';
 
 type Vec3 = [number, number, number];
-const box = (handle: string, from: Vec3, to: Vec3) => ({ handle, mesh: parseMesh(boxMesh(from, to)) });
+const box = (handle: string, from: Vec3, to: Vec3): LoadedBody => ({ part: handle, handle, mesh: parseMesh(boxMesh(from, to)), waiting: false, standard: false });
 
 /** The face of a box whose outward normal is `normal`. */
 function side(mesh: ParsedMesh, normal: Vec3): number {
@@ -17,13 +17,13 @@ function side(mesh: ParsedMesh, normal: Vec3): number {
 }
 
 /** The face that lies against `face`. */
-const facing = (face: FaceAt, bodies: Parameters<typeof touching>[1]) => touching([face], bodies)?.b ?? null;
+const facing = (face: BodyFace, bodies: Parameters<typeof touching>[1]) => touching([face], bodies)?.b ?? null;
 
 // Two halves of a plate that meet at x = 60.
 const front = box('front', [0, 0, 0], [60, 80, 5]);
 const rear = box('rear', [60, 0, 0], [120, 80, 5]);
-const right = { handle: 'front', face: side(front.mesh, [1, 0, 0]) };
-const left = { handle: 'rear', face: side(rear.mesh, [-1, 0, 0]) };
+const right = { part: 'front', handle: 'front', face: side(front.mesh, [1, 0, 0]) };
+const left = { part: 'rear', handle: 'rear', face: side(rear.mesh, [-1, 0, 0]) };
 
 describe('the face against another one (F-507)', () => {
   it('is the other side of a cut, from both sides', () => {
@@ -34,11 +34,11 @@ describe('the face against another one (F-507)', () => {
   it('is the one that shares most with it', () => {
     const small = box('small', [60, 70, 0], [90, 80, 5]);
     expect(facing(right, [front, small, rear])).toEqual(left);
-    expect(facing(right, [front, small])).toEqual({ handle: 'small', face: side(small.mesh, [-1, 0, 0]) });
+    expect(facing(right, [front, small])).toEqual({ part: 'small', handle: 'small', face: side(small.mesh, [-1, 0, 0]) });
   });
 
   it('is found from all faces of a piece, with the side of the piece it lies against', () => {
-    const all = Array.from({ length: 6 }, (_, face) => ({ handle: 'front', face }));
+    const all = Array.from({ length: 6 }, (_, face) => ({ part: 'front', handle: 'front', face }));
     expect(touching(all, [front, rear])).toEqual({ a: right, b: left });
     // A lug that stands on the plate touches it with less than the cut does.
     const lug = box('lug', [0, 0, 5], [10, 10, 20]);
@@ -49,12 +49,15 @@ describe('the face against another one (F-507)', () => {
   });
 
   it('is none where nothing touches it', () => {
+    // A bought part stands there for reference only (F-401).
+    expect(facing(right, [front, { ...rear, standard: true }])).toBeNull();
+    expect(facing(left, [front, { ...rear, standard: true }])).toBeNull();
     expect(facing(right, [front])).toBeNull();
     // 0.2 mm apart, beside it on the same plane, and on the plane but looking the same way.
     expect(facing(right, [front, box('gap', [60.2, 0, 0], [120, 80, 5])])).toBeNull();
     expect(facing(right, [front, box('beside', [60, 80, 0], [120, 160, 5])])).toBeNull();
     expect(facing(right, [front, box('inside', [10, 10, 1], [60, 20, 4])])).toBeNull();
-    expect(facing({ handle: 'gone', face: 0 }, [front, rear])).toBeNull();
+    expect(facing({ part: 'gone', handle: 'gone', face: 0 }, [front, rear])).toBeNull();
   });
 
   it('takes a hair of a gap as touching', () => {

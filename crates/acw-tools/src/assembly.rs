@@ -15,7 +15,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 use crate::core_executor::{author, from_core};
-use crate::edit::to_graph;
+use crate::edit::{input_quantity, to_graph};
 use crate::envelope::Outcome;
 use crate::error::{ErrorCode, ToolError};
 use crate::policy::Context;
@@ -245,6 +245,46 @@ fn read<T: DeserializeOwned>(fields: Map<String, Value>, field: &str) -> Result<
         .map_err(|err| ToolError::invalid(field, err.to_string()))
 }
 
+/// An element as `set_skeleton@1` takes it, but for its name: what the
+/// window's form starts from.
+pub fn element_input(element: &Element) -> Map<String, Value> {
+    let mut input = Map::new();
+    match element {
+        Element::Plane { plane, offset } => {
+            let mut fields = Map::new();
+            fields.insert("plane".into(), json!(plane));
+            if let Some(offset) = offset {
+                fields.insert("offset_mm".into(), input_quantity(&json!(offset), "mm"));
+            }
+            input.insert("plane".into(), Value::Object(fields));
+        }
+        Element::Axis { axis, through } => {
+            let through = input_quantity(&json!(through), "mm");
+            input.insert(
+                "axis".into(),
+                json!({ "axis": axis, "through_mm": through }),
+            );
+        }
+        Element::Point { at } => {
+            input.insert("point_mm".into(), input_quantity(&json!(at), "mm"));
+        }
+    }
+    input
+}
+
+/// A placement as `place_part@1` takes it, but for the place's name.
+pub fn place_input(placement: &Placement) -> Map<String, Value> {
+    let Ok(Value::Object(mut input)) = serde_json::to_value(placement) else {
+        return Map::new();
+    };
+    for (field, name, unit) in [("offset", "offset_mm", "mm"), ("turn", "turn_deg", "deg")] {
+        if let Some(value) = input.remove(field) {
+            input.insert(name.into(), input_quantity(&value, unit));
+        }
+    }
+    input
+}
+
 /// The core's error on an element, at the input's own field.
 fn at_input(err: Error, element: &Element) -> ToolError {
     let field = match &err {
@@ -356,4 +396,41 @@ pub(crate) fn stands(
         measure.insert("bbox_mm".into(), json!(bbox));
     }
     measure
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a form starts from makes the same element and place again.
+    #[test]
+    fn an_element_and_a_place_come_back_from_their_inputs() {
+        for written in [
+            json!({ "plane": { "plane": "XY" } }),
+            json!({ "plane": { "plane": "YZ", "offset_mm": { "expr": "wheelbase / 2" } } }),
+            json!({ "axis": { "axis": "Y", "through_mm": [{ "expr": "wheelbase / 2" }, 0.0, 30.5] } }),
+            json!({ "point_mm": [1.0, -2.0, { "expr": "axle_h" }] }),
+        ] {
+            let mut input = written.clone();
+            input["name"] = json!("axle");
+            let input: SetSkeletonInput = serde_json::from_value(input).unwrap();
+            let made = element(&input).unwrap().unwrap();
+            assert_eq!(Value::Object(element_input(&made)), written);
+        }
+        for written in [
+            json!({ "part": "nose", "on": { "skeleton": "nose_tip" } }),
+            json!({
+                "part": "wheel",
+                "on": { "skeleton": "axle" },
+                "anchor": { "face": "bore.wall" },
+                "offset_mm": [0.0, { "expr": "track / 2" }, 0.0],
+                "turn_deg": [0.0, 0.0, 90.0],
+                "flip": true
+            }),
+        ] {
+            let input: PlacePartInput = serde_json::from_value(written.clone()).unwrap();
+            let made = placement(&input).unwrap().unwrap();
+            assert_eq!(Value::Object(place_input(&made)), written);
+        }
+    }
 }

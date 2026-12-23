@@ -120,4 +120,9 @@ describe('which parts the viewport shows (F-109)', () => {
     await expect.poll(() => state.pendingChange?.parts.map((p) => p.part)).toEqual(['side_pod']);
     expect(partsPointedAt(state)).toEqual(['side_pod']);
   });
+
+  it('are the ones a waiting change only moves, too (F-111)', () => {
+    const moved = { parts: [], meshes: [], places: [{ part: 'wheel' }, { part: 'wheel' }, { part: 'nose' }] };
+    expect(partsPointedAt({ chat: { plans: [] }, pendingChange: moved } as unknown as CoreState)).toEqual(['nose', 'wheel']);
+  });
 });

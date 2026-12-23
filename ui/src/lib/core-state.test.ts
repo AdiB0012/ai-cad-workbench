@@ -11,6 +11,8 @@ const EMPTY: Slices = {
   project: null,
   parts: [],
   parameters: [],
+  skeleton: [],
+  places: [],
   history: { undo: [], redo: [] },
   recovery: null,
   meshes: [],

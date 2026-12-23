@@ -1,8 +1,8 @@
 // Finds where two bodies touch with flat faces, so the user need not hide a
 // piece to pick the two sides of a cut (F-507). It only picks faces, as a
 // click does: whether a joint fits there is the core's to say.
+import type { LoadedBody } from './loader';
 import type { ParsedMesh } from './mesh';
-import type { FaceAt } from './scene';
 
 type Vec3 = [number, number, number];
 
@@ -109,21 +109,31 @@ function cover(mesh: ParsedMesh, face: number, { axes, box: [u0, u1, v0, v1] }: 
   return covered;
 }
 
+/** One face of one body, as it was modeled. */
+export interface BodyFace {
+  part: string;
+  /** The body's mesh. */
+  handle: string;
+  face: number;
+}
+
 /** Two faces that lie against each other. */
 export interface Contact {
-  a: FaceAt;
-  b: FaceAt;
+  a: BodyFace;
+  b: BodyFace;
 }
 
 /**
  * Where one of the faces `from` lies against a face of another one of
  * `bodies`: both flat, on the same plane, and looking at each other. Among
  * several it is the pair that shares most. `null` when nothing touches them.
+ * A standard part is only there for reference, so it is none of the two.
  */
-export function touching(from: FaceAt[], bodies: { handle: string; mesh: ParsedMesh }[]): Contact | null {
+export function touching(from: BodyFace[], bodies: LoadedBody[]): Contact | null {
+  const pieces = bodies.filter((body) => !body.standard);
   let best: { contact: Contact; shared: number } | null = null;
   for (const a of from) {
-    const own = bodies.find((body) => body.handle === a.handle)?.mesh;
+    const own = pieces.find((body) => body.handle === a.handle)?.mesh;
     const plane = own ? planeOf(own, a.face) : null;
     if (!own || !plane) continue;
     const { normal, at } = plane;
@@ -131,7 +141,7 @@ export function touching(from: FaceAt[], bodies: { handle: string; mesh: ParsedM
     const axes: [Vec3, Vec3] = [u, cross(normal, u)];
     const [u0, u1, v0, v1] = span(own, a.face, axes);
     const back: Plane = { normal: [-normal[0], -normal[1], -normal[2]], at: -at };
-    for (const { handle, mesh } of bodies) {
+    for (const { part, handle, mesh } of pieces) {
       if (handle === a.handle) continue;
       for (let face = 0; face + 1 < mesh.faceStart.length; face += 1) {
         if (!liesOn(mesh, face, back)) continue;
@@ -145,7 +155,7 @@ export function touching(from: FaceAt[], bodies: { handle: string; mesh: ParsedM
         const both = one.reduce((sum, covered, i) => sum + (covered & other[i]!), 0);
         const shared = (across * along * both) / (GRID * GRID);
         if (shared > (best?.shared ?? 0)) {
-          best = { contact: { a, b: { handle, face } }, shared };
+          best = { contact: { a, b: { part, handle, face } }, shared };
         }
       }
     }

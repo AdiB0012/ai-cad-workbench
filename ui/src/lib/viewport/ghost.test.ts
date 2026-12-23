@@ -7,7 +7,7 @@ import type { SceneBody } from './scene';
 
 /** A body of the ghost: a box `size` mm across, from the origin. */
 function body(handle: string, size: number, waiting = false): SceneBody {
-  return { handle, waiting, standard: false, mesh: parseMesh(boxMesh([0, 0, 0], [size, size, size])) };
+  return { key: handle, pose: null, waiting, standard: false, mesh: parseMesh(boxMesh([0, 0, 0], [size, size, size])) };
 }
 
 /** Counts the geometries the layer lets go of. */
