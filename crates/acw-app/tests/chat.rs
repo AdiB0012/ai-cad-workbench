@@ -203,7 +203,8 @@ fn a_conversation_outlives_its_project_and_a_new_one_starts_empty() {
     ask("Why?");
     assert_eq!(model.requests()[1].messages.len(), 3);
 
-    s.invoke("chat_new", json!({})).unwrap();
+    s.invoke("chat_new", json!({ "drop_unsaved": false }))
+        .unwrap();
     assert_eq!(slices()["chat"]["messages"], json!([]));
     assert_eq!(slices()["chats"]["current"], Value::Null);
     while s.patches.try_recv().is_ok() {}
@@ -211,12 +212,16 @@ fn a_conversation_outlives_its_project_and_a_new_one_starts_empty() {
     assert_eq!(model.requests()[2].messages.len(), 1);
     assert_eq!(slices()["chats"]["items"].as_array().unwrap().len(), 2);
 
-    s.invoke("chat_open", json!({ "id": first })).unwrap();
+    s.invoke("chat_open", json!({ "id": first, "drop_unsaved": false }))
+        .unwrap();
     assert_eq!(
         slices()["chat"]["messages"][3]["text"],
         "For the heat insert."
     );
-    let unknown = s.invoke("chat_open", json!({ "id": "../../project" }));
+    let unknown = s.invoke(
+        "chat_open",
+        json!({ "id": "../../project", "drop_unsaved": false }),
+    );
     assert_eq!(unknown.unwrap_err()["code"], "no_chat");
     assert_eq!(slices()["chats"]["current"], first);
 }

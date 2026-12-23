@@ -359,7 +359,7 @@ describe('mocked core', () => {
     await core.invoke('project_close');
     await core.invoke('project_open', { folder: '/projects/gearbox' });
     expect((await slices()).chat.session.tokens).toBe(spent);
-    await core.invoke('chat_new');
+    await core.invoke('chat_new', { drop_unsaved: false });
     expect((await slices()).chat.session.tokens).toBe(0);
     expect((await slices()).costs.project.cost_usd).toBeCloseTo(1.05);
   });
@@ -375,18 +375,18 @@ describe('mocked core', () => {
     await core.invoke('model_set', { provider: 'claude_code', model: 'claude-sonnet-5-5', base_url: null });
     expect((await slices()).chats).toEqual({ items: [], current: null, save_error: null, foreign: false });
     // An empty conversation is not listed, and starting a new one changes nothing.
-    await core.invoke('chat_new');
+    await core.invoke('chat_new', { drop_unsaved: false });
     expect((await slices()).chats.items).toEqual([]);
 
     await ask('How thick is the base?');
     const first = (await slices()).chats.current;
-    await core.invoke('chat_new');
+    await core.invoke('chat_new', { drop_unsaved: false });
     expect((await slices()).chat.messages).toEqual([]);
     expect((await slices()).chats.current).toBeNull();
     await ask('Why is that hole 4.4 mm?');
     expect((await slices()).chats.items.map((c) => c.first)).toEqual(['Why is that hole 4.4 mm?', 'How thick is the base?']);
 
-    await core.invoke('chat_open', { id: first! });
+    await core.invoke('chat_open', { id: first!, drop_unsaved: false });
     expect((await slices()).chat.messages[0]?.text).toBe('How thick is the base?');
     expect((await slices()).chats.current).toBe(first);
     // Reading one does not move it in the list; going on with it does.
@@ -399,18 +399,24 @@ describe('mocked core', () => {
     await core.invoke('project_open', { folder: '/projects/hinges' });
     expect((await slices()).chat.messages).toEqual([]);
     expect((await slices()).chats.items).toEqual([]);
-    await expect(core.invoke('chat_open', { id: first! })).rejects.toMatchObject({ code: 'no_chat' });
+    await expect(core.invoke('chat_open', { id: first!, drop_unsaved: false })).rejects.toMatchObject({ code: 'no_chat' });
     await core.invoke('project_open', { folder: '/projects/gearbox' });
     expect((await slices()).chat.messages).toHaveLength(4);
 
+    // While its file cannot be written, leaving it takes the user's word.
+    core.failChatSaves('the disk is full');
+    const refused = { code: 'chat_unsaved', detail: 'the disk is full' };
+    await expect(core.invoke('chat_new', { drop_unsaved: false })).rejects.toMatchObject(refused);
+    core.failChatSaves(null);
+
     // One that cannot be read stays listed, and the project opens with an empty one.
     core.breakChat(first!, 'line 2 is not a step');
-    await expect(core.invoke('chat_open', { id: first! })).resolves.toBeDefined();
+    await expect(core.invoke('chat_open', { id: first!, drop_unsaved: false })).resolves.toBeDefined();
     await core.invoke('project_close');
     await core.invoke('project_open', { folder: '/projects/gearbox' });
     expect((await slices()).chat.messages).toEqual([]);
     expect((await slices()).chats.items[0]).toMatchObject({ id: first, error: 'line 2 is not a step' });
-    await expect(core.invoke('chat_open', { id: first! })).rejects.toMatchObject({ code: 'chat_unreadable' });
+    await expect(core.invoke('chat_open', { id: first!, drop_unsaved: false })).rejects.toMatchObject({ code: 'chat_unreadable' });
   });
 
   it('keeps the conversation while the assistant works or waits for a decision (D-11)', async () => {
@@ -420,14 +426,14 @@ describe('mocked core', () => {
     await core.invoke('model_set', { provider: 'claude_code', model: 'claude-sonnet-5-5', base_url: null });
     core.scriptReply({ pieces: ['Thinking'], end: 'hang' });
     await core.invoke('chat_send', { text: 'Hello' });
-    await expect(core.invoke('chat_new')).rejects.toMatchObject({ code: 'turn_running' });
+    await expect(core.invoke('chat_new', { drop_unsaved: false })).rejects.toMatchObject({ code: 'turn_running' });
     // The project closes in the middle of the reply: at most that reply is lost.
     await core.invoke('project_close');
     await core.invoke('project_open', { folder: '/projects/gearbox' });
     const { chat } = await slices();
     expect(chat.turn).toBeNull();
     expect(chat.messages.map((m) => m.state)).toEqual(['done', 'interrupted']);
-    await core.invoke('chat_new');
+    await core.invoke('chat_new', { drop_unsaved: false });
     expect((await slices()).chat.messages).toEqual([]);
   });
 

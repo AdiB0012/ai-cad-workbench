@@ -15,6 +15,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use sha2::{Digest, Sha256};
 
@@ -41,10 +42,12 @@ pub struct ChatFile {
     path: PathBuf,
     /// The bytes of the file's complete lines.
     len: u64,
-    /// The digest of those bytes, to go on with.
+    /// The digest of those lines, to go on with ([`plain`]).
     digest: Sha256,
     /// The file may hold more: a line an append did not finish.
     torn: bool,
+    /// When the file was last written, as the app last saw it.
+    written: Option<SystemTime>,
 }
 
 /// A conversation in the project's folder.
@@ -64,19 +67,37 @@ fn is_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// The conversations' folder, if there is one. A link in its place could
-/// lead out of the project, so it is refused.
+/// The conversations' folder, if there is one. A link in its place, or in
+/// the place of a folder above it, could lead out of the project, so it is
+/// refused.
 fn folder(root: &Path) -> Result<Option<PathBuf>, Error> {
-    let dir = root.join(layout::CHATS);
-    match fs::symlink_metadata(&dir) {
-        Ok(found) if found.is_dir() => Ok(Some(dir)),
-        Ok(_) => Err(Error::Invalid {
-            path: dir,
-            message: "it is not a folder".into(),
-        }),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(io(dir)(e)),
+    let mut dir = root.to_path_buf();
+    for name in Path::new(layout::CHATS) {
+        dir.push(name);
+        match fs::symlink_metadata(&dir) {
+            Ok(found) if found.is_dir() => {}
+            Ok(_) => {
+                return Err(Error::Invalid {
+                    path: dir,
+                    message: "it is not a folder".into(),
+                });
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(io(dir)(e)),
+        }
     }
+    Ok(Some(dir))
+}
+
+/// `text` with the line ends the app writes. Git on Windows may turn them
+/// into CR LF when it checks a project out; a JSON line holds no other CR.
+fn plain(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
+/// When the file at `path` was last written, where the system says so.
+fn written(path: &Path) -> Option<SystemTime> {
+    fs::symlink_metadata(path).ok()?.modified().ok()
 }
 
 /// The size of the file at `path`; an error when it is a link, a folder or
@@ -200,6 +221,7 @@ impl ChatFile {
                 Ok(_) => {
                     return Ok(Self {
                         id,
+                        written: written(&path),
                         path,
                         len: 0,
                         digest: Sha256::new(),
@@ -224,16 +246,24 @@ impl ChatFile {
         }
         let path = dir.join(format!("{id}.{EXTENSION}"));
         regular(&path)?;
-        let mut text = crate::files::read_text(&path)?;
-        let complete = text.rfind('\n').map_or(0, |end| end + 1);
-        let torn = complete < text.len();
-        text.truncate(complete);
+        let written = written(&path);
+        let mut bytes = fs::read(&path).map_err(io(&path))?;
+        // The torn line goes first: it may end inside a character.
+        let complete = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |n| n + 1);
+        let torn = complete < bytes.len();
+        bytes.truncate(complete);
+        let text = String::from_utf8(bytes).map_err(|_| Error::Invalid {
+            path: path.clone(),
+            message: "it is not text".into(),
+        })?;
+        let text = plain(&text);
         let file = Self {
             id: id.to_string(),
             path,
-            len: text.len() as u64,
+            len: complete as u64,
             digest: Sha256::new_with_prefix(&text),
             torn,
+            written,
         };
         Ok((file, text))
     }
@@ -259,11 +289,34 @@ impl ChatFile {
 
     /// Whether the file is still as the app left it. One that was removed
     /// or changed by another program is not written to: the conversation
-    /// goes on in a new file.
-    pub fn is_intact(&self) -> bool {
-        fs::symlink_metadata(&self.path).is_ok_and(|found| {
-            found.is_file() && (found.len() == self.len || (self.torn && found.len() > self.len))
-        })
+    /// goes on in a new file. The lines are read again only when the file
+    /// was written since the app last saw it.
+    pub fn is_intact(&mut self) -> bool {
+        let Ok(found) = fs::symlink_metadata(&self.path) else {
+            return false;
+        };
+        let long = found.len() == self.len || (self.torn && found.len() > self.len);
+        if !found.is_file() || !long {
+            return false;
+        }
+        let now = found.modified().ok();
+        if now.is_some() && now == self.written {
+            return true;
+        }
+        let same = self.holds_its_lines();
+        if same {
+            self.written = now;
+        }
+        same
+    }
+
+    /// Whether the file's first bytes are the lines the app knows.
+    fn holds_its_lines(&self) -> bool {
+        let mut bytes = Vec::new();
+        let read =
+            File::open(&self.path).and_then(|file| file.take(self.len).read_to_end(&mut bytes));
+        let digest = |text: &str| hex(Sha256::new_with_prefix(plain(text)));
+        read.is_ok() && std::str::from_utf8(&bytes).is_ok_and(|text| digest(text) == self.sha256())
     }
 
     /// Appends `line`, which ends in a newline, and syncs it. A line that
@@ -282,6 +335,8 @@ impl ChatFile {
         file.seek(SeekFrom::Start(self.len)).map_err(io(&path))?;
         file.write_all(line.as_bytes()).map_err(io(&path))?;
         file.sync_all().map_err(io(&path))?;
+        drop(file);
+        self.written = written(&path);
         self.torn = false;
         self.len += line.len() as u64;
         self.digest.update(line);
@@ -340,6 +395,52 @@ mod tests {
         assert!(again.is_intact());
         again.append("next\n").unwrap();
         assert_eq!(fs::read_to_string(file.path()).unwrap(), "whole\nnext\n");
+
+        // Torn inside a character: the lines before it are still text.
+        let umlaut = "whole\nhalf a fl\u{fc}gel".as_bytes();
+        fs::write(file.path(), &umlaut[..umlaut.len() - 4]).unwrap();
+        assert!(std::str::from_utf8(&fs::read(file.path()).unwrap()).is_err());
+        let (mut again, text) = ChatFile::open(dir.path(), file.id()).unwrap();
+        assert_eq!(text, "whole\n");
+        again.append("next\n").unwrap();
+        assert_eq!(fs::read_to_string(file.path()).unwrap(), "whole\nnext\n");
+    }
+
+    #[test]
+    fn a_file_another_program_changed_is_seen_by_its_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = ChatFile::create(dir.path(), AT).unwrap();
+        file.append("one\n").unwrap();
+        file.append("two\n").unwrap();
+        // Written again as it was, as a sync tool does.
+        let later = SystemTime::now() + std::time::Duration::from_secs(60);
+        let touch = |text: &str| {
+            fs::write(file.path(), text).unwrap();
+            let open = OpenOptions::new().write(true).open(file.path()).unwrap();
+            open.set_modified(later).unwrap();
+        };
+        touch("one\ntwo\n");
+        assert!(file.clone().is_intact());
+        // Changed, and as long as before.
+        touch("one\n2wo\n");
+        assert!(!file.is_intact());
+    }
+
+    /// Git on Windows may check a project out with other line ends.
+    #[test]
+    fn line_ends_do_not_change_whose_file_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut file = ChatFile::create(dir.path(), AT).unwrap();
+        file.append("one\n").unwrap();
+        fs::write(file.path(), "one\r\n").unwrap();
+        let (mut again, text) = ChatFile::open(dir.path(), file.id()).unwrap();
+        assert_eq!(text, "one\n");
+        assert_eq!(again.sha256(), file.sha256());
+        assert!(again.is_intact());
+        again.append("two\n").unwrap();
+        let (last, text) = ChatFile::open(dir.path(), file.id()).unwrap();
+        assert_eq!(text, "one\ntwo\n");
+        assert_eq!(last.sha256(), again.sha256());
     }
 
     #[test]
@@ -391,7 +492,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         fs::write(outside.path().join("private.jsonl"), "x\n").unwrap();
-        let file = ChatFile::create(dir.path(), AT).unwrap();
+        let mut file = ChatFile::create(dir.path(), AT).unwrap();
         let link = dir.path().join(layout::CHATS).join("link.jsonl");
         symlink(outside.path().join("private.jsonl"), link).unwrap();
         assert_eq!(list(dir.path()).unwrap().len(), 1);
@@ -399,11 +500,17 @@ mod tests {
         fs::remove_file(file.path()).unwrap();
         assert!(!file.is_intact());
 
-        let other = tempfile::tempdir().unwrap();
-        fs::create_dir_all(other.path().join(layout::AGENT_LOGS)).unwrap();
-        symlink(outside.path(), other.path().join(layout::CHATS)).unwrap();
-        assert!(list(other.path()).is_err());
-        assert!(ChatFile::create(other.path(), AT).is_err());
-        assert!(ChatFile::open(other.path(), "private").is_err());
+        // Nor is one in the place of the folder, or of a folder above it.
+        fs::create_dir_all(outside.path().join("agent/chats")).unwrap();
+        fs::create_dir_all(outside.path().join("chats")).unwrap();
+        for at in ["logs", layout::AGENT_LOGS, layout::CHATS] {
+            let other = tempfile::tempdir().unwrap();
+            let link = other.path().join(at);
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            symlink(outside.path(), link).unwrap();
+            assert!(list(other.path()).is_err(), "{at}");
+            assert!(ChatFile::create(other.path(), AT).is_err(), "{at}");
+            assert!(ChatFile::open(other.path(), "private").is_err(), "{at}");
+        }
     }
 }

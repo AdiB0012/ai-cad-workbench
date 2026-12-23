@@ -2271,17 +2271,20 @@ export function createMockCore(
       streamReply(turn, scripts.shift() ?? { pieces: ['Built.'] });
       return result;
     },
-    chat_new: () => {
+    chat_new: ({ drop_unsaved }) => {
       const busy = chatBusy();
       if (busy) return Promise.reject(busy);
       if (state.chat.messages.length === 0) return applied();
+      const unsaved = chats.unsaved(state.chat);
+      if (unsaved && !drop_unsaved) return Promise.reject(unsaved);
       chats.leave();
       state.chat = { ...emptyChat(model, abilitiesNow()), draft: state.chat.draft };
       costs.newSession();
       return applied();
     },
-    chat_open: ({ id }) => {
-      const failure = chatBusy() ?? (chats.isCurrent(id) ? null : showChat(id));
+    chat_open: ({ id, drop_unsaved }) => {
+      const unsaved = drop_unsaved ? null : chats.unsaved(state.chat);
+      const failure = chatBusy() ?? (chats.isCurrent(id) ? null : (unsaved ?? showChat(id)));
       return failure ? Promise.reject(failure) : applied();
     },
     chat_accept: ({ label }) => {

@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use acw_agent::Conversation;
-use acw_agent::saved::head;
+use acw_agent::saved::{Origin, head};
 use acw_store::{ChatFile, Library, Listed, chats};
 use serde::Serialize;
 
@@ -33,8 +33,9 @@ pub struct ChatsView {
     pub current: Option<String>,
     /// Why the conversation is not kept, while it is not.
     pub save_error: Option<String>,
-    /// The conversation came from a file this app did not write: calls that
-    /// leave the project wait for the user's click (NF-12).
+    /// The conversation came from a file this app did not write, or cannot
+    /// tell: calls that leave the project wait for the user's click
+    /// (NF-12).
     pub foreign: bool,
 }
 
@@ -63,9 +64,9 @@ pub struct Chats {
     /// When a step was last to be written, for the try after a failed one.
     tried: Option<String>,
     save_error: Option<String>,
-    /// The library was not open when the conversation was read, so nobody
-    /// could tell whether this app wrote it.
-    unsure: bool,
+    /// The digest of the conversation's file as it was read, while the
+    /// library could not say yet whether this app wrote it.
+    unsure: Option<String>,
 }
 
 impl Chats {
@@ -131,15 +132,15 @@ impl Chats {
                 return Err(Failure::new("chat_unreadable", why));
             }
         };
-        // NF-12: also when the library cannot say.
-        let ours = library.is_ok_and(|l| l.has_chat_file(&file.sha256()).unwrap_or(false));
-        self.unsure = library.is_err() && !chat.is_foreign();
-        if !ours {
-            chat.set_foreign(true);
-        }
         self.items[at].error = None;
         self.leave();
+        // NF-12: nobody's word counts before the library's.
+        if chat.origin() == Origin::Own {
+            chat.set_origin(Origin::Unknown);
+            self.unsure = Some(file.sha256());
+        }
         self.file = Some(file);
+        self.ask_whose(library, &mut chat);
         Ok(chat)
     }
 
@@ -149,28 +150,44 @@ impl Chats {
         self.file = None;
         self.tried = None;
         self.save_error = None;
+        self.unsure = None;
     }
 
-    /// The library opened after the conversation was read: now it can tell
-    /// whether this app wrote the file.
-    pub fn library_opened(&mut self, library: Result<&Library, &str>, chat: &mut Conversation) {
-        let (Ok(library), Some(file), true) = (library, &self.file, self.unsure) else {
+    /// Asks the library whether this app wrote the file the conversation
+    /// was read from, until it has an answer: it may open after the
+    /// project, or be held by another instance of the app for a moment.
+    /// The conversation may have gone on since, so the question is about
+    /// the file as it was read (NF-12).
+    pub fn ask_whose(&mut self, library: Result<&Library, &str>, chat: &mut Conversation) {
+        let (Ok(library), Some(read)) = (library, &self.unsure) else {
             return;
         };
-        self.unsure = false;
-        if library.has_chat_file(&file.sha256()).unwrap_or(false) {
-            chat.set_foreign(false);
+        match library.has_chat_file(read) {
+            Ok(true) => {
+                // What was written meanwhile came from this app too.
+                let now = self.file.as_ref().map(ChatFile::sha256);
+                if let Some(now) = now.filter(|now| now != read)
+                    && library.add_chat_file(&now).is_ok()
+                {
+                    let _ = library.remove_chat_file(read);
+                }
+                chat.set_origin(Origin::Own);
+            }
+            Ok(false) => chat.set_origin(Origin::Elsewhere),
+            Err(_) => return,
         }
+        self.unsure = None;
     }
 
     /// Writes what `chat`'s file does not hold yet, `at` the time now. A
     /// file that was removed or changed by another program is left alone,
     /// and the whole conversation goes into a new one.
     pub fn save(&mut self, chat: &mut Conversation, library: Result<&Library, &str>, at: &str) {
+        self.ask_whose(library, chat);
         let Some(root) = self.root.clone().filter(|_| chat.is_unsaved()) else {
             return;
         };
-        if self.file.as_ref().is_some_and(|file| !file.is_intact()) {
+        if self.file.as_mut().is_some_and(|file| !file.is_intact()) {
             self.file = None;
             chat.save_again();
         }
@@ -192,7 +209,9 @@ impl Chats {
     /// the file by its new digest. The digest goes in first and the old one
     /// out last, so a crash in between leaves a file the library knows.
     /// Without a library the step is kept all the same, and the file counts
-    /// as one from elsewhere when it is read again.
+    /// as one from elsewhere when it is read again. So does one whose
+    /// writer is not known yet: its new digest must not vouch for its old
+    /// lines (NF-12).
     fn append(
         &mut self,
         root: &Path,
@@ -205,8 +224,8 @@ impl Chats {
             none => none.insert(ChatFile::create(root, at)?),
         };
         let before = file.sha256();
-        let known =
-            library.is_ok_and(|library| library.add_chat_file(&file.sha256_with(step)).is_ok());
+        let known = self.unsure.is_none()
+            && library.is_ok_and(|library| library.add_chat_file(&file.sha256_with(step)).is_ok());
         file.append(step)?;
         if known && let Ok(library) = library {
             let _ = library.remove_chat_file(&before);
@@ -226,6 +245,12 @@ impl Chats {
         {
             self.save(chat, library, &at);
         }
+    }
+
+    /// Why `chat` would lose what its file does not hold, if the user left
+    /// it now.
+    pub fn unsaved<'a>(&'a self, chat: &Conversation) -> Option<&'a str> {
+        self.save_error.as_deref().filter(|_| chat.is_unsaved())
     }
 
     /// The conversation shown was used at `at`: it leads the list.
@@ -254,7 +279,7 @@ impl Chats {
             items: self.items.clone(),
             current: self.current().map(str::to_string),
             save_error: self.save_error.clone(),
-            foreign: chat.is_foreign(),
+            foreign: chat.origin() != Origin::Own,
         }
     }
 }

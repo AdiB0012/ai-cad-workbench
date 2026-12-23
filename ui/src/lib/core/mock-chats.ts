@@ -1,6 +1,6 @@
 // The mock core's conversations (D-11): what `crates/acw-app/src/chats.rs`
 // does with files, kept in memory by project folder.
-import type { ChatItem, ChatsView, ChatView } from './types';
+import type { ChatItem, ChatsView, ChatView, Failure } from './types';
 
 interface Kept {
   item: ChatItem;
@@ -81,6 +81,12 @@ export class MockChats {
     // The last used goes last here, and first in the list.
     files.delete(item.id);
     files.set(item.id, { item, chat: structuredClone(chat) });
+  }
+
+  /** Why leaving `chat` now would lose it: its file cannot be written. */
+  unsaved(chat: ChatView): Failure | null {
+    if (this.saveError === null || chat.messages.length === 0) return null;
+    return { code: 'chat_unsaved', detail: this.saveError };
   }
 
   /** The id of the conversation used last. */

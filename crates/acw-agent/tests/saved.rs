@@ -4,7 +4,7 @@
 // Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
 #![allow(clippy::unwrap_used)]
 
-use acw_agent::saved::{CHAT_SCHEMA_VERSION, head};
+use acw_agent::saved::{CHAT_SCHEMA_VERSION, Origin, head};
 use acw_agent::{
     Answered, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Outcome, PlanInput,
     PlanState, Ran, State, Status, Verdict, Waiting,
@@ -443,12 +443,23 @@ fn a_file_of_someone_else_counts_as_outside_text_from_then_on() {
     let reply = s.send("Hello.");
     s.finish(reply, "Hello.", &[]);
     let mut back = s.reopened();
-    back.set_foreign(true);
+    back.set_origin(Origin::Elsewhere);
     assert!(back.context().read_outside_text);
     back.send("Go on.", vec![]).unwrap();
     let step = back.unsaved_step(AT).unwrap();
     let again = Conversation::restore(&format!("{}{step}", s.file), 1).unwrap();
-    assert!(again.is_foreign() && again.context().read_outside_text);
+    assert_eq!(again.origin(), Origin::Elsewhere);
+    assert!(again.context().read_outside_text);
+
+    // While nobody can tell, it counts as outside text too, but the file
+    // does not say so for good.
+    let mut back = s.reopened();
+    back.set_origin(Origin::Unknown);
+    assert!(back.context().read_outside_text);
+    back.send("Go on.", vec![]).unwrap();
+    let step = back.unsaved_step(AT).unwrap();
+    let again = Conversation::restore(&format!("{}{step}", s.file), 1).unwrap();
+    assert_eq!(again.origin(), Origin::Own);
 }
 
 #[test]

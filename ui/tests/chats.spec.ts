@@ -185,7 +185,7 @@ test('the panel says when a conversation is not saved, cannot be read, or came f
   await expect(assistant(page).getByTestId('chat-not-kept')).toHaveCount(0);
 
   await page.evaluate(() => window.__acwMockCore?.foreignChat());
-  await expect(assistant(page).getByTestId('chat-foreign')).toContainText('not written by the app on this computer');
+  await expect(assistant(page).getByTestId('chat-foreign')).toContainText('no record of writing this conversation');
 
   await trigger(page).click();
   await fresh(page).click();
@@ -196,7 +196,45 @@ test('the panel says when a conversation is not saved, cannot be read, or came f
     core.breakChat(id, 'line 2 is not a step');
   });
   await trigger(page).click();
-  await expect(earlier(page).first()).toBeDisabled();
+  await expect(earlier(page).first()).toHaveAttribute('aria-disabled', 'true');
   await expect(earlier(page).first()).toContainText('Cannot be read');
-  await expect(earlier(page).first()).toHaveAttribute('title', /line 2 is not a step/);
+  // The reason is in the entry, where the keyboard reaches it.
+  await page.keyboard.press('End');
+  await expect(earlier(page).first()).toBeFocused();
+  await expect(earlier(page).first()).toContainText('line 2 is not a step');
+  await page.keyboard.press('Enter');
+  expect(await calls(page, 'chat_open')).toBe(0);
+});
+
+test('leaving a conversation that cannot be saved asks first', async ({ page }) => {
+  await open(page);
+  await openProject(page);
+  await ask(page, 'How thick is the base?');
+  await page.evaluate(() => window.__acwMockCore?.failChatSaves('the disk is full'));
+  const question = menu(page).getByTestId('chat-leaving');
+  const stay = menu(page).getByRole('menuitem', { name: 'Stay in this conversation' });
+  const leave = menu(page).getByRole('menuitem', { name: 'Leave it and lose what is not saved' });
+
+  await trigger(page).click();
+  await fresh(page).click();
+  await expect(question).toContainText('what is not saved is lost');
+  await expect(stay).toBeFocused();
+  await expect(earlier(page)).toHaveCount(0);
+  await stay.click();
+  await expect(menu(page)).toHaveCount(0);
+  await expect(messages(page)).toHaveCount(2);
+
+  // The menu starts over, and a pick from the palette asks too.
+  await trigger(page).click();
+  await expect(question).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+k');
+  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('New conversation');
+  await page.keyboard.press('Enter');
+  await expect(question).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  await expect(leave).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(messages(page)).toHaveCount(0);
+  await expect(box(page)).toBeFocused();
 });

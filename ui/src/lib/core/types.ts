@@ -1286,7 +1286,7 @@ export interface ChatsView {
   current: string | null;
   /** Why the conversation is not kept, while it is not. */
   save_error: string | null;
-  /** The conversation came from a file this app did not write: it counts as outside text (NF-12). */
+  /** The conversation came from a file this app did not write, or cannot tell: it counts as outside text (NF-12). */
   foreign: boolean;
 }
 
@@ -1534,10 +1534,10 @@ export interface Commands {
   chat_answer: { args: { answers: (string | null)[] }; result: Applied };
   /** Approves the plan card of the reply `plan` and starts its build (F-204). `edited` is the user's version; the core checks it with `submit_plan`'s rules (`plan_invalid`). */
   chat_approve: { args: { plan: number; edited: PlanInput | null }; result: Applied };
-  /** Starts a new conversation; the one before stays in the list (D-11). Refused while a turn runs or its change or a call waits for the user. */
-  chat_new: { args: NoArgs; result: Applied };
+  /** Starts a new conversation; the one before stays in the list (D-11). Refused while a turn runs or its change or a call waits for the user; as `chat_unsaved` while the conversation cannot be written, unless the user lets it go with `drop_unsaved`. */
+  chat_new: { args: { drop_unsaved: boolean }; result: Applied };
   /** Shows the conversation `id` of the list again, to go on with it (D-11); refused as `chat_new` is. */
-  chat_open: { args: { id: string }; result: Applied };
+  chat_open: { args: { id: string; drop_unsaved: boolean }; result: Applied };
   /** Accepts the build's change: it commits as one undo step named `label` (F-205). */
   chat_accept: { args: { label: string }; result: Applied };
   /** Rejects the build's change: nothing of it is kept (F-205). */

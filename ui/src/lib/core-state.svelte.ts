@@ -559,14 +559,17 @@ export class CoreState {
     return this.run('chat_approve', { plan, edited });
   }
 
-  /** Starts a new conversation; the one before stays in the list (D-11). */
-  newChat(): Promise<boolean> {
-    return this.run('chat_new');
+  /**
+   * Starts a new conversation; the one before stays in the list (D-11).
+   * One that cannot be written is left only with `dropUnsaved`.
+   */
+  newChat(dropUnsaved = false): Promise<boolean> {
+    return this.run('chat_new', { drop_unsaved: dropUnsaved });
   }
 
-  /** Shows the conversation `id` of the project again, to go on with it (D-11). */
-  openChat(id: string): Promise<boolean> {
-    return this.run('chat_open', { id });
+  /** Shows the conversation `id` of the project again, to go on with it (D-11); `dropUnsaved` as for a new one. */
+  openChat(id: string, dropUnsaved = false): Promise<boolean> {
+    return this.run('chat_open', { id, drop_unsaved: dropUnsaved });
   }
 
   /** Accepts the build's change: it commits as one undo step named `label` (F-205). */

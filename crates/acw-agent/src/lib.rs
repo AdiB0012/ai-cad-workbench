@@ -854,9 +854,9 @@ pub struct Conversation {
     before: u64,
     /// What the conversation's file does not hold yet.
     unsaved: Unsaved,
-    /// The conversation came from a file this app did not write, so all of
-    /// it counts as outside text (NF-12).
-    foreign: bool,
+    /// Whose file the conversation came from. Unless it is this app's own,
+    /// all of it counts as outside text (NF-12).
+    origin: saved::Origin,
 }
 
 /// What a conversation's file does not hold yet ([`saved`]).
@@ -902,7 +902,7 @@ impl Conversation {
             needed: 0,
             before: next_id.saturating_sub(1),
             unsaved: Unsaved::default(),
-            foreign: false,
+            origin: saved::Origin::Own,
         }
     }
 
@@ -1131,7 +1131,7 @@ impl Conversation {
         Context {
             actor: Actor::Agent,
             phase: Some(self.phase),
-            read_outside_text: self.foreign
+            read_outside_text: self.origin != saved::Origin::Own
                 || self
                     .entries
                     .iter()
@@ -1757,7 +1757,7 @@ impl Conversation {
         let Some(card) = self.building_mut() else {
             return Finished::Idle;
         };
-        card.rounds += 1;
+        card.rounds = card.rounds.saturating_add(1);
         card.verdict = Some(verdict);
         let fix = failed && card.rounds < MAX_VERIFY_ROUNDS;
         if fix && over.is_none() {

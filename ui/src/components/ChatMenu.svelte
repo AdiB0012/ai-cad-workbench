@@ -4,7 +4,8 @@
   // the earlier ones, the last used on top, each by its first request and
   // when it was used. A pick shows it again, to read and go on with. While
   // the assistant works, or its change or a tool waits for the user, the
-  // menu says what to do first.
+  // menu says what to do first. While the conversation cannot be written,
+  // it asks before the user leaves it.
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { chatHeld, chatName, recentChats, usedAt } from '../lib/chats';
@@ -25,6 +26,8 @@
   let button = $state<HTMLButtonElement>();
   let menu = $state<HTMLElement>();
   let place = $state({ top: 0, right: 0 });
+  /** The pick that would lose the conversation shown: an earlier one's id, or `null` for a new one. */
+  let leaving = $state<{ to: string | null } | null>(null);
 
   /** Puts the menu right under the button, against its right edge and inside the window. */
   function placeMenu(): void {
@@ -41,10 +44,11 @@
   }
 
   function toggle(): void {
-    if (open) {
-      close();
-      return;
-    }
+    if (open) close();
+    else show();
+  }
+
+  function show(): void {
     placeMenu();
     open = true;
     void tick().then(() => {
@@ -56,18 +60,30 @@
   function close(): void {
     if (!open) return;
     open = false;
+    leaving = null;
     button?.focus();
   }
 
-  /** Closes the menu once the panel shows another conversation; the next key goes into the message box. */
-  async function go(change: Promise<boolean>): Promise<void> {
-    if (!(await change)) return;
+  /**
+   * Shows the conversation `to`, or a new one for `null`. The menu then
+   * closes, and the next key goes into the message box.
+   */
+  async function go(to: string | null, dropUnsaved = false): Promise<void> {
+    if (!(await (to === null ? core.newChat(dropUnsaved) : core.openChat(to, dropUnsaved)))) {
+      if (core.failure?.code !== 'chat_unsaved') return;
+      // The menu asks, also after a pick in the palette.
+      core.dismissFailure();
+      leaving = { to };
+      show();
+      return;
+    }
     open = false;
+    leaving = null;
     if (actions.get('chat.focus').enabled?.() ?? true) actions.run('chat.focus');
   }
 
   function titleOf(item: ChatItem): string {
-    if (item.error !== null) return t('chats.unreadableTitle', { why: item.error });
+    if (item.error !== null) return t('chats.unreadableTitle');
     const when = item.at === '' ? '' : writtenAt(item.at);
     return when === '' ? chatName(item) : `${chatName(item)}\n${when}`;
   }
@@ -84,7 +100,7 @@
         id: 'chat.new',
         label: () => 'chat.new',
         enabled: () => held === null && core.chat.messages.length > 0,
-        run: () => void go(core.newChat()),
+        run: () => void go(null),
       }),
     ];
     return () => removes.forEach((remove) => remove());
@@ -101,9 +117,20 @@
         palette: recent.has(item.id) && item.error === null && item.id !== chats.current,
         enabled: () => held === null && item.error === null,
         pressed: () => item.id === chats.current,
-        run: () => void go(core.openChat(item.id)),
+        run: () => void go(item.id),
       }),
     );
+    return () => removes.forEach((remove) => remove());
+  });
+
+  // The answers to the menu's question are there while it asks.
+  $effect.pre(() => {
+    if (!leaving) return;
+    const { to } = leaving;
+    const removes = [
+      actions.register({ id: 'chats.stay', label: () => 'chats.stay', run: close }),
+      actions.register({ id: 'chats.leave', label: () => 'chats.leave', run: () => void go(to, true) }),
+    ];
     return () => removes.forEach((remove) => remove());
   });
 
@@ -123,6 +150,7 @@
     const target = event.target as Node | null;
     if (target && (menu?.contains(target) || button?.contains(target))) return;
     open = false;
+    leaving = null;
   }
 
   function onkeydown(event: KeyboardEvent): void {
@@ -161,43 +189,57 @@
     style:right={`${place.right}px`}
     onkeydown={onmenukey}
   >
-    {#if held}<p class="note">{t(held)}</p>{/if}
-    <button
-      type="button"
-      role="menuitem"
-      class="item"
-      data-action="chat.new"
-      title={t(held ?? 'chat.newTitle')}
-      disabled={held !== null || core.chat.messages.length === 0}
-      tabindex="-1"
-      onclick={() => actions.run('chat.new')}
-    >
-      <Icon name="plus" size={14} /><span class="label">{t('chat.new')}</span>
-    </button>
-    {#if chats.items.length > 0}
-      <div class="rule" role="separator"></div>
-      <div class="head" role="none">{t('chats.earlier')}</div>
-      <div class="list" role="group" aria-label={t('chats.earlier')}>
-        <!-- The first requests are the user's or a shared project's: they show as text (F-810). -->
-        {#each chats.items as item (item.id)}
-          {@const current = item.id === chats.current}
-          <button
-            type="button"
-            role="menuitemradio"
-            class={['item', item.error !== null && 'unreadable']}
-            data-action={`chat.open.${item.id}`}
-            aria-checked={current}
-            title={titleOf(item)}
-            disabled={held !== null || item.error !== null}
-            tabindex="-1"
-            onclick={() => actions.run(`chat.open.${item.id}`)}
-          >
-            <span class="label">{chatName(item)}</span>
-            <span class="when">{usedAt(item.at)}</span>
-            <span class="check" aria-hidden="true">{#if current}<Icon name="check" size={14} />{/if}</span>
-          </button>
-        {/each}
-      </div>
+    {#if leaving}
+      <p class="note" data-testid="chat-leaving" title={chats.save_error}>{t('chats.leaveUnsaved')}</p>
+      {#each ['chats.stay', 'chats.leave'] as const as id (id)}
+        <button type="button" role="menuitem" class="item" data-action={id} tabindex="-1" onclick={() => actions.run(id)}>
+          <span class="label">{t(id)}</span>
+        </button>
+      {/each}
+    {:else}
+      {#if held}<p class="note">{t(held)}</p>{/if}
+      <button
+        type="button"
+        role="menuitem"
+        class="item"
+        data-action="chat.new"
+        title={t(held ?? 'chat.newTitle')}
+        disabled={held !== null || core.chat.messages.length === 0}
+        tabindex="-1"
+        onclick={() => actions.run('chat.new')}
+      >
+        <Icon name="plus" size={14} /><span class="label">{t('chat.new')}</span>
+      </button>
+      {#if chats.items.length > 0}
+        <div class="rule" role="separator"></div>
+        <div class="head" role="none">{t('chats.earlier')}</div>
+        <div class="list" role="group" aria-label={t('chats.earlier')}>
+          <!-- The first requests are the user's or a shared project's: they show as text (F-810). -->
+          {#each chats.items as item (item.id)}
+            {@const current = item.id === chats.current}
+            <button
+              type="button"
+              role="menuitemradio"
+              class="item"
+              data-action={`chat.open.${item.id}`}
+              aria-checked={current}
+              title={titleOf(item)}
+              disabled={held !== null}
+              aria-disabled={item.error !== null}
+              tabindex="-1"
+              onclick={() => actions.run(`chat.open.${item.id}`)}
+            >
+              <span class="label">
+                {chatName(item)}
+                <!-- The reason shows, so it is there for the keyboard and a screen reader too. -->
+                {#if item.error !== null}<span class="why">{item.error}</span>{/if}
+              </span>
+              <span class="when">{usedAt(item.at)}</span>
+              <span class="check" aria-hidden="true">{#if current}<Icon name="check" size={14} />{/if}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
     {/if}
   </div>
 {/if}
@@ -295,12 +337,16 @@
     background: var(--accent-soft);
     outline: none;
   }
-  .item[disabled] {
+  .item[disabled],
+  .item[aria-disabled='true'] {
     color: var(--muted);
     cursor: default;
   }
-  .unreadable .label {
-    font-style: italic;
+  .why {
+    display: block;
+    font-size: 11px;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .label {
     flex: 1;

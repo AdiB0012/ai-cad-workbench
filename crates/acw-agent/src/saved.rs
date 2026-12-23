@@ -19,7 +19,7 @@
 //!
 //! The marks on outside text come back with the messages, so a call that
 //! needed the user's click needs it still (NF-12). A file this app did not
-//! write is outside text as a whole ([`Conversation::set_foreign`]).
+//! write is outside text as a whole ([`Origin`]).
 //!
 //! The ids in a file count from 1. In the app they go on from the
 //! conversation before, so a reply that ends late never names a message of
@@ -60,6 +60,19 @@ impl fmt::Display for Unreadable {
 }
 
 impl std::error::Error for Unreadable {}
+
+/// Who wrote the file a conversation came from (NF-12).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// This app, or there is no file yet.
+    Own,
+    /// Nobody can tell yet. The conversation counts as outside text until
+    /// somebody can. The file does not keep this answer.
+    Unknown,
+    /// Someone else, such as whoever shared the project. All of the
+    /// conversation counts as outside text, also in every later session.
+    Elsewhere,
+}
 
 /// What a list of conversations shows of one, from the first and the last
 /// line of its file.
@@ -705,7 +718,7 @@ impl Conversation {
                     cost_usd: self.session.cost_usd,
                     unpriced_tokens: self.session.unpriced_tokens,
                 },
-                foreign: self.foreign,
+                foreign: self.origin == Origin::Elsewhere,
             },
         };
         // Plain data: it serialises.
@@ -730,16 +743,13 @@ impl Conversation {
         };
     }
 
-    /// The conversation came from a file this app did not write, such as
-    /// one in a project someone shared, or cannot tell. All of it counts as
-    /// outside text (NF-12), also in every later session.
-    pub fn set_foreign(&mut self, foreign: bool) {
-        self.foreign = foreign;
+    /// Says who wrote the file the conversation came from (NF-12).
+    pub fn set_origin(&mut self, origin: Origin) {
+        self.origin = origin;
     }
 
-    /// Whether the conversation came from a file this app did not write.
-    pub fn is_foreign(&self) -> bool {
-        self.foreign
+    pub fn origin(&self) -> Origin {
+        self.origin
     }
 
     /// Reads a conversation back from its file's complete lines. Its ids go
@@ -805,7 +815,9 @@ impl Conversation {
             cost_usd: state.total.cost_usd,
             unpriced_tokens: state.total.unpriced_tokens,
         };
-        chat.foreign = state.foreign;
+        if state.foreign {
+            chat.origin = Origin::Elsewhere;
+        }
         let running = state.running.map(|id| ids.of(id)).transpose()?;
         if let Some(reply) = running {
             if seen.contains(&reply) {
