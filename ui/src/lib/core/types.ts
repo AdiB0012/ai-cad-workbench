@@ -41,8 +41,35 @@ export interface FeatureView {
   inputs: Record<string, InputValue>;
   /** Whether `set_feature` can change the inputs; every feature can be suppressed and moved. */
   settable: boolean;
+  /** The inputs that are plain numbers, which `make_parameter` turns into parameters (F-102). */
+  sizes: Size[];
   /** Why the feature exists (F-207); `null` when `intent.jsonl` lost its record, and the part then does not rebuild. */
   intent: IntentView | null;
+}
+
+/** A number of a feature that can become a parameter, with every other number of the feature in line with it. */
+export interface Size {
+  /** The first of its numbers, as `make_parameter` takes it: `distance_mm` or `at[h1].at_mm[0]`. */
+  field: string;
+  /** What the parameter would hold, such as `60 mm`. */
+  value: string;
+  /** The axis the numbers lie along, for the coordinates of points. */
+  axis: 'x' | 'y' | null;
+  /** The numbers lie as far to one side of the origin as to the other, and the size is the whole span. */
+  centred: boolean;
+  /** How many numbers of the feature follow the parameter. */
+  places: number;
+}
+
+/** What uses a parameter itself, not through another one (F-107). */
+export interface Users {
+  /** As `part/feature`. */
+  features: string[];
+  parameters: string[];
+  /** Elements of the skeleton (F-117). */
+  elements: string[];
+  /** Places of parts, by their offset or turn. */
+  places: string[];
 }
 
 /** An intent record: why a feature exists, who wrote it and when (D-09). */
@@ -175,6 +202,8 @@ export interface ParameterView {
   value: string | null;
   /** Why it does not evaluate. */
   error: string | null;
+  /** What its slider moves, and what stands in the way of deleting it. */
+  used_by: Users;
 }
 
 export interface History {
@@ -1186,8 +1215,16 @@ export interface ChatApproval {
 /** What a plan says it builds and how success is measured: `submit_plan`'s input (Appendix A). */
 export interface PlanInput {
   summary?: string;
+  /** The key sizes: parameters the user can change later with a slider (F-102). */
+  parameters?: PlanParameter[];
   steps: string[];
   assertions: PlanAssertion[];
+}
+
+/** A key size of a plan. Verify checks it as `parameters.<name>`. */
+export interface PlanParameter {
+  name: string;
+  value: string;
 }
 
 /** One check the core measures in Verify (F-204, AD-18). The fields beyond `id`, `kind` and `part` depend on the kind. */

@@ -1,0 +1,62 @@
+// Named sizes (F-102, F-107): what uses a parameter, whether a name can be
+// given to one, and the name the window proposes for a size of a feature.
+// The core checks every name again.
+import type { FeatureView, Size, Users } from '../core/types';
+import type { MessageKey } from '../i18n/index.svelte';
+
+const NAME = /^[a-z][a-z0-9_]*$/;
+/** The longest name the core takes. */
+const LONGEST = 64;
+
+/** Why `name` is no name for a new parameter beside `taken`, or `null` when it is one. */
+export function nameProblem(name: string, taken: readonly string[]): MessageKey | null {
+  if (!NAME.test(name) || name.length > LONGEST) return 'parameter.badName';
+  return taken.includes(name) ? 'parameter.nameTaken' : null;
+}
+
+/** Everything that uses a parameter, the features first. */
+export function usersOf({ features, parameters, elements, places }: Users): string[] {
+  return [...features, ...parameters, ...elements, ...places];
+}
+
+/** The word a name takes for a field, where the field's own would say too little. */
+const WORDS: Record<string, string> = { d: 'diameter', distance: 'height', distance2: 'distance_2' };
+
+/** The last field of a path such as `entities[r].circle.d_mm`, without its unit. */
+function word(field: string): string {
+  const last = field.split('.').at(-1) ?? field;
+  const plain = last.replace(/\[.*$/, '').replace(/_(mm|deg)$/, '');
+  return WORDS[plain] ?? plain;
+}
+
+/**
+ * A name for `size` of `feature` that is not `taken`: an outline gives its
+ * part a length and a width, points give their feature a spacing or a
+ * position, and any other number is called after its field.
+ */
+export function suggestName(part: string, feature: Pick<FeatureView, 'id' | 'kind'>, size: Size, taken: readonly string[]): string {
+  let name: string;
+  if (size.axis === null) {
+    name = `${feature.id}_${word(size.field)}`;
+  } else if (feature.kind === 'sketch') {
+    name = `${part}_${size.axis === 'x' ? 'length' : 'width'}`;
+  } else {
+    name = `${feature.id}_${size.centred ? 'spacing_' : ''}${size.axis}`;
+  }
+  // Room for a number behind it.
+  name = name.slice(0, LONGEST - 4);
+  let free = name;
+  for (let n = 2; taken.includes(free); n += 1) free = `${name}_${n}`;
+  return free;
+}
+
+/** What a size is, in words: an outline's extent along an axis, a place along it, or the field that holds it. */
+export function sizeLabel(size: Size, t: (key: MessageKey, params?: Record<string, string>) => string): string {
+  if (size.axis !== null) {
+    return t(size.centred ? 'size.along' : 'size.place', { axis: size.axis.toUpperCase() });
+  }
+  // `entities[r].circle.d_mm` is the `d_mm` of `r`; a field of its own keeps its name.
+  const last = size.field.split('.').at(-1) ?? size.field;
+  const entry = /\[([^\]]+)\][^\[]*$/.exec(size.field)?.[1];
+  return entry === undefined ? size.field : `${entry}: ${last}`;
+}

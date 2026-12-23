@@ -408,7 +408,7 @@ fn a_parameter_in_use_is_never_lost() {
     let mut model = named();
     let error = model.refused("delete_parameter", json!({ "name": "length" }));
     assert!(
-        error.message.contains("plate/holes, plate/outline"),
+        error.message.contains("plate/outline, plate/holes"),
         "{}",
         error.message
     );

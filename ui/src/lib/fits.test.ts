@@ -34,7 +34,7 @@ const PETG: MadeFor = {
 };
 
 function feature(id: string, kind: string, inputs: FeatureView['inputs'], suppressed = false): FeatureView {
-  return { id, kind, suppressed, inputs: { id, ...inputs }, settable: true, intent: null };
+  return { id, kind, suppressed, inputs: { id, ...inputs }, settable: true, sizes: [], intent: null };
 }
 
 const CORNERS = [

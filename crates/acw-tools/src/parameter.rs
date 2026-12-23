@@ -19,13 +19,13 @@
 //!   reaches as far to both sides of its origin is centred: the parameter is
 //!   then the whole span, and each side takes half of it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use acw_core::{ChangeSet, Dimension, Intent, ProjectState, Quantity, expr};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::core_executor::{author, features_using, invalid, layout_using, rewrite_quantities};
+use crate::core_executor::{author, invalid, rewrite_quantities};
 use crate::edit::{apply_set, position, to_input};
 use crate::envelope::Outcome;
 use crate::error::ToolError;
@@ -76,21 +76,69 @@ impl Users {
     }
 }
 
-/// What uses the parameter `name` itself.
-pub fn users(model: &ProjectState, name: &str) -> Users {
+/// What uses each parameter itself, by the parameter's name. A parameter
+/// without an entry is used by nothing.
+pub fn all_users(model: &ProjectState) -> BTreeMap<String, Users> {
+    let mut all: BTreeMap<String, Users> = BTreeMap::new();
     let params = model.params();
-    let names = BTreeSet::from([name.to_string()]);
-    let (elements, places) = layout_using(model, &names);
-    Users {
-        features: features_using(model, &names),
-        parameters: params
-            .names()
-            .filter(|other| params.uses(other).contains(name))
-            .map(str::to_string)
-            .collect(),
-        elements,
-        places,
+    for user in params.names() {
+        for name in params.uses(user) {
+            all.entry(name)
+                .or_default()
+                .parameters
+                .push(user.to_string());
+        }
     }
+    for part in model.part_ids() {
+        let features = model.part(part).and_then(|graph| graph.get("features"));
+        for feature in features.and_then(Value::as_array).into_iter().flatten() {
+            let Some(id) = feature.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let mut names = BTreeSet::new();
+            rewrite_quantities(&mut feature.clone(), &mut |text| {
+                names.extend(names_in(text));
+                None
+            });
+            for name in names {
+                all.entry(name)
+                    .or_default()
+                    .features
+                    .push(format!("{part}/{id}"));
+            }
+        }
+    }
+    let names_of = |quantities: Vec<(String, &str)>| -> BTreeSet<String> {
+        quantities
+            .iter()
+            .flat_map(|(_, text)| names_in(text))
+            .collect()
+    };
+    for (element, held) in model.skeleton() {
+        for name in names_of(held.quantities()) {
+            all.entry(name)
+                .or_default()
+                .elements
+                .push(element.to_string());
+        }
+    }
+    for (place, held) in model.placements() {
+        for name in names_of(held.quantities()) {
+            all.entry(name).or_default().places.push(place.to_string());
+        }
+    }
+    all
+}
+
+/// The parameters an expression uses; none for a text that is no
+/// expression.
+fn names_in(text: &str) -> BTreeSet<String> {
+    expr::parse(text).map(|e| e.names()).unwrap_or_default()
+}
+
+/// What uses the parameter `name` itself.
+fn users(model: &ProjectState, name: &str) -> Users {
+    all_users(model).remove(name).unwrap_or_default()
 }
 
 /// The unit of a parameter's value, or `None` for one that is no length,

@@ -587,6 +587,46 @@ describe('mocked core', () => {
     ).rejects.toMatchObject({ code: 'stale' });
   });
 
+  it('makes a size a parameter, renames it and deletes it, each in one step (F-102)', async () => {
+    const core = createMockCore();
+    await core.invoke('project_open', { folder: '/projects/gearbox' });
+    const slices = async () => (await core.invoke('project_snapshot')).slices;
+    const call = async (tool: string, input: unknown) =>
+      (await core.invoke('edit_call', { tool, input, label: tool, based_on: (await slices()).project!.revision })).result;
+    const holes = async () => (await slices()).parts[0]!.features.find((f) => f.id === 'bolt_holes')!;
+    const lifecycle = (await slices()).parts[0]!.lifecycle;
+
+    // The four holes lie as far to one side of the middle as to the other.
+    const spacing = { field: 'at[h1].at_mm[0]', value: '48 mm', axis: 'x', centred: true, places: 4 };
+    expect((await holes()).sizes).toContainEqual(spacing);
+    const made = await call('make_parameter', { part: 'motor_mount', id: 'bolt_holes', field: spacing.field, name: 'spacing' });
+    expect(made).toMatchObject({ ok: true, measure: { value_resolved: 48, unit: 'mm', used_by: ['motor_mount/bolt_holes'] } });
+    expect((await holes()).inputs.at).toMatchObject([
+      { id: 'h1', at_mm: [{ expr: '-spacing / 2' }, -14] },
+      { id: 'h2', at_mm: [{ expr: 'spacing / 2' }, -14] },
+      { id: 'h3', at_mm: [{ expr: 'spacing / 2' }, 14] },
+      { id: 'h4', at_mm: [{ expr: '-spacing / 2' }, 14] },
+    ]);
+    expect((await holes()).sizes.map((s) => s.field)).not.toContain(spacing.field);
+    // Nothing moved, so the part's version stays.
+    expect((await slices()).parts[0]!.lifecycle).toEqual(lifecycle);
+
+    const named = async () => (await slices()).parameters.map((p) => p.name);
+    expect((await call('rename_parameter', { name: 'spacing', to: 'base_t' })).error).toMatchObject({ field: 'to' });
+    expect((await call('rename_parameter', { name: 'spacing', to: 'hole_gap' })).ok).toBe(true);
+    expect((await holes()).inputs.at).toMatchObject([{ at_mm: [{ expr: '-hole_gap / 2' }, -14] }, {}, {}, {}]);
+    expect((await slices()).parameters.find((p) => p.name === 'hole_gap')?.used_by.features).toEqual(['motor_mount/bolt_holes']);
+
+    // plate_h uses base_t, and so does the base.
+    expect((await call('delete_parameter', { name: 'base_t' })).error?.message).toBe(
+      'base_t is in use by motor_mount/base, the parameter plate_h; give them a value of their own first',
+    );
+    expect((await call('delete_parameter', { name: 'plate_h' })).ok).toBe(true);
+    expect(await named()).toEqual(['base_t', 'wall_t', 'hole_n', 'hole_gap']);
+    await core.invoke('edit_undo', { based_on: (await slices()).project!.revision });
+    expect(await named()).toEqual(['base_t', 'plate_h', 'wall_t', 'hole_n', 'hole_gap']);
+  });
+
   it('suppresses, moves and changes a feature', async () => {
     const core = createMockCore();
     await core.invoke('project_open', { folder: '/projects/gearbox' });

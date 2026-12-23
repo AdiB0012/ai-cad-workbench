@@ -4,15 +4,20 @@
   // it; a changed field goes to the core as one set_feature call and comes
   // back as a patch. Suppressing and moving are registered actions (NF-20).
   // Fields the tool cannot change in this version stay read-only
-  // (Appendix A, 2.1).
-  import { getContext } from 'svelte';
+  // (Appendix A, 2.1). A plain number can become a parameter (F-102): then a
+  // slider changes it, and with it every number in line with it. The core
+  // says which numbers those are, also inside the lists.
+  import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
+  import type { Size } from '../lib/core';
   import { fieldText, fieldValue, isScalar, type PropertyRow, propertyRows, setFor } from '../lib/edit/fields';
+  import { nameProblem, sizeLabel, suggestName } from '../lib/edit/parameters';
   import { t } from '../lib/i18n/index.svelte';
   import { byline } from '../lib/intent';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
+  import Icon from './Icon.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
@@ -22,6 +27,17 @@
   const rows = $derived(selection ? propertyRows(selection.feature.inputs) : []);
   /** Whether a row is shown as text only: lists, and anything else the panel cannot edit as one line. */
   const fixed = (row: PropertyRow) => !selection?.feature.settable || !isScalar(row.value);
+  const sizes = $derived(selection?.feature.sizes ?? []);
+  /** The size a row of its own shows. */
+  const sizeOf = (row: PropertyRow) => sizes.find((s) => s.field === row.label);
+  /** The sizes inside the lists, such as an outline's length: the rows show no field for them. */
+  const inLists = $derived(sizes.filter((s) => !rows.some((row) => row.label === s.field)));
+  const taken = $derived(core.parameters.map((p) => p.name));
+  /** The number that is getting a name, with the name so far. */
+  let naming = $state<{ feature: string; field: string; name: string } | null>(null);
+  const named = $derived(naming?.feature === name ? naming : null);
+  const problem = $derived(named ? nameProblem(named.name.trim(), taken) : null);
+  let nameField = $state<HTMLInputElement>();
   /**
    * The core's answer to the last edit, if it was made on this feature, or
    * made the feature (F-120). A refused `add_` made none: its form says why,
@@ -30,6 +46,7 @@
   const last = $derived.by(() => {
     const answer = core.answer;
     const input = answer?.input as { part?: unknown; id?: unknown } | undefined;
+    if (answer?.tool === 'make_parameter' && answer.result.ok) return null;
     if (!answer || !selection || input?.part !== selection.part || input.id !== selection.feature.id) return null;
     return answer.result.ok || !answer.tool.startsWith('add_') ? answer.result : null;
   });
@@ -45,6 +62,36 @@
       run: () => (panel?.querySelector<HTMLElement>('input') ?? panel)?.focus(),
     }),
   );
+
+  // Each number that can become a parameter has its own action (NF-20).
+  $effect.pre(() => {
+    const sel = selection;
+    if (!sel) return;
+    const removes = sel.feature.sizes.map((size) =>
+      actions.register({
+        id: `feature.makeParameter.${size.field}`,
+        label: () => 'parameter.make',
+        title: () => (size.places > 1 ? 'parameter.makeTitleMany' : 'parameter.makeTitle'),
+        params: () => ({ what: sizeLabel(size, t), feature: name, count: String(size.places), value: size.value }),
+        run: () => {
+          naming = { feature: name, field: size.field, name: suggestName(sel.part, sel.feature, size, taken) };
+          void tick().then(() => nameField?.select());
+        },
+      }),
+    );
+    return () => removes.forEach((remove) => remove());
+  });
+
+  async function make(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    const sel = selection;
+    if (!sel || !named || problem !== null) return;
+    const { field } = named;
+    const to = named.name.trim();
+    const input = { part: sel.part, id: sel.feature.id, field, name: to };
+    const result = await core.edit('make_parameter', input, t('edit.makeParameter', { name: to, feature: name }));
+    if (result?.ok) naming = null;
+  }
 
   async function onfield(event: Event, row: PropertyRow, shown: string): Promise<void> {
     const input = event.currentTarget as HTMLInputElement;
@@ -63,6 +110,34 @@
     );
   }
 </script>
+
+{#snippet makeButton(size: Size)}
+  <ActionButton id={`feature.makeParameter.${size.field}`}><Icon name="slider" size={14} /></ActionButton>
+{/snippet}
+
+{#snippet nameForm(size: Size)}
+  {#if named?.field === size.field}
+    <!-- Escape puts the form away, wherever in it the focus is. -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <form onsubmit={make} onkeydown={(event) => event.key === 'Escape' && (naming = null)}>
+      <input
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        aria-label={t('parameter.nameFor', { what: sizeLabel(size, t) })}
+        aria-invalid={problem !== null}
+        bind:value={named.name}
+        bind:this={nameField}
+      />
+      <button type="submit" class="tb btn primary" disabled={problem !== null}>{t('parameter.create')}</button>
+      {#if problem}
+        <p class="problem" role="status">{t(problem, { name: named.name })}</p>
+      {:else if size.places > 1}
+        <p class="note">{t('parameter.inLine', { count: String(size.places) })}</p>
+      {/if}
+    </form>
+  {/if}
+{/snippet}
 
 <section class="properties" bind:this={panel} tabindex="-1" aria-labelledby="feature-properties">
   <h3 id="feature-properties">{t('properties.title')}</h3>
@@ -93,8 +168,9 @@
     <dl>
       {#each rows as row (`${name}/${row.label}`)}
         {@const shown = fieldText(row.value)}
+        {@const size = sizeOf(row)}
         <dt>{row.label}</dt>
-        <dd>
+        <dd class:sized={size}>
           {#if !fixed(row)}
             <input
               type="text"
@@ -106,9 +182,23 @@
           {:else}
             <span class="fixed">{shown}</span>
           {/if}
+          {#if size}{@render makeButton(size)}{@render nameForm(size)}{/if}
         </dd>
       {/each}
     </dl>
+    {#if inLists.length > 0}
+      <h4 id="feature-sizes">{t('properties.sizes')}</h4>
+      <ul class="sizes" aria-labelledby="feature-sizes">
+        {#each inLists as size (size.field)}
+          <li title={size.field}>
+            <span class="what">{sizeLabel(size, t)}</span>
+            <span class="value">{size.value}</span>
+            {@render makeButton(size)}
+            {@render nameForm(size)}
+          </li>
+        {/each}
+      </ul>
+    {/if}
     {#if last}
       <EditResultLine result={last} />
     {/if}
@@ -214,6 +304,62 @@
     border-radius: 6px;
     background: var(--card);
     color: inherit;
+  }
+  .sized,
+  .sizes li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .sized > input,
+  .sizes .what {
+    flex: 1;
+    min-width: 0;
+  }
+  .sized :global(.ib),
+  .sizes :global(.ib) {
+    flex: none;
+    width: 22px;
+    height: 22px;
+  }
+  h4 {
+    margin: 10px 0 4px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .sizes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 12px;
+  }
+  .sizes .what {
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  form {
+    flex: 1 0 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  form input {
+    flex: 1;
+    min-width: 0;
+  }
+  form .tb {
+    padding: 2px 8px;
+    font-size: 12px;
+  }
+  form p {
+    flex: 1 0 100%;
+    margin: 0;
+  }
+  .problem {
+    font-size: 12px;
+    color: var(--bad);
   }
   .fixed {
     overflow-wrap: anywhere;

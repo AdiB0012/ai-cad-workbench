@@ -23,7 +23,7 @@
   import ExportMenu from './ExportMenu.svelte';
   import Icon from './Icon.svelte';
   import FeatureProperties from './FeatureProperties.svelte';
-  import ParameterEditor from './ParameterEditor.svelte';
+  import ParameterList from './ParameterList.svelte';
   import PartPrints from './PartPrints.svelte';
   import type { View } from '../lib/view.svelte';
   import TargetLine from './TargetLine.svelte';
@@ -188,18 +188,7 @@
     </section>
     <FeatureProperties />
     <PartPrints />
-    <section aria-labelledby="project-parameters">
-      <h3 id="project-parameters">{t('project.parameters')}</h3>
-      {#if core.parameters.length === 0}
-        <p class="empty">{t('project.noParameters')}</p>
-      {:else}
-        <ul class="parameters" aria-labelledby="project-parameters">
-          {#each core.parameters as parameter (parameter.name)}
-            <li><ParameterEditor {parameter} /></li>
-          {/each}
-        </ul>
-      {/if}
-    </section>
+    <ParameterList />
   </div>
 {:else}
   <p class="empty">{t('project.empty')}</p>
@@ -340,9 +329,6 @@
   }
   .why.missing {
     font-style: italic;
-  }
-  .parameters > li + li {
-    border-top: 1px solid var(--divider);
   }
   .empty {
     color: var(--muted);
