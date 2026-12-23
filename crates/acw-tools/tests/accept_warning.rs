@@ -40,7 +40,8 @@ impl Geometry for Worker {
             );
         }
         let circle = &request["features"][0]["entities"][0]["circle"];
-        let r = circle["d_mm"].as_f64().unwrap() / 2.0;
+        // Any other outline is as wide as the widest disc.
+        let r = circle["d_mm"].as_f64().unwrap_or(250.0) / 2.0;
         Ok(
             json!({ "features": [], "bodies": { "main": { "volume_mm3": 100.0 * t,
             "bbox_mm": { "min": [-r, -r, 0.0], "max": [r, r, t] } } } }),
@@ -50,7 +51,8 @@ impl Geometry for Worker {
     /// At 4 mm the ledge leans out by 60 degrees and a rib is 0.6 mm thick.
     /// At 5 mm the ledge is steeper, at 3 mm flatter; at 6 mm the nose hangs
     /// over too; at 7 mm a tooth starts in mid-air; at 8 mm nothing is wrong;
-    /// at 9 mm a hole on its side joins the ledge.
+    /// at 9 mm a hole on its side joins the ledge, at 10 mm a face no
+    /// feature named.
     fn check(&mut self, request: &Value) -> Result<Value, ToolError> {
         let t = thickness(request);
         if t == 98.0 {
@@ -71,7 +73,7 @@ impl Geometry for Worker {
             (0.6, &["rib.side[a]"])
         };
         Ok(json!({
-            "overhang": { "angle_deg": angle, "faces": over, "unnamed": 0 },
+            "overhang": { "angle_deg": angle, "faces": over, "unnamed": u32::from(t == 10.0) },
             "horizontal_hole": { "widest_mm": if t == 9.0 { json!(13.0) } else { json!(null) },
                                  "faces": holes, "unnamed": 0 },
             "bridge": { "longest_mm": null, "faces": [], "unnamed": 0 },
@@ -307,6 +309,7 @@ fn it_holds_for_that_finding_alone() {
         ("8 mm", "nothing hangs over", false),
         // An edit elsewhere keeps it: the ledge is as it was.
         ("9 mm", "the hole is another check's", true),
+        ("10 mm", "a face without a name is new", false),
         ("4 mm", "back as it was", true),
     ] {
         set(&mut path, "t", t);
@@ -377,16 +380,33 @@ fn only_a_warning_can_be_accepted() {
 }
 
 /// F-802: a box in the way of an exclusion zone is a warning, so it can be
-/// accepted, until the part grows.
+/// accepted. The check sees the box alone, and a square in it reaches the
+/// corner a disc clears, so any edit asks again.
 #[test]
-fn a_zone_of_the_plate_can_be_accepted_until_the_part_grows() {
+fn a_zone_of_the_plate_can_be_accepted_for_the_part_as_it_is() {
     let mut path = made_for_pla();
     set(&mut path, "d", "250 mm");
     let envelope = accept(&mut path, "build_volume");
     assert!(envelope.ok, "{envelope:?}");
-    assert!(accepted(&mut path).contains(&Check::BuildVolume));
-    set(&mut path, "d", "252 mm");
-    assert!(!accepted(&mut path).contains(&Check::BuildVolume));
+    let zone_accepted = |path: &mut CommandPath| accepted(path).contains(&Check::BuildVolume);
+    assert!(zone_accepted(&mut path));
+    let outline = graph(&path)["accepted"][0]["outline"].clone();
+    assert_eq!(outline, version(&path));
+
+    // The box is the same, the outline is not.
+    let square = json!({ "part": "plate", "id": "outline", "upsert": [{ "id": "c",
+        "rect": { "centre_mm": [0, 0], "length_mm": 250, "width_mm": 250 } }] });
+    let edit = hand(&mut path, "edit_sketch", &square);
+    assert!(edit.ok, "{edit:?}");
+    assert!(!zone_accepted(&mut path));
+    undo(&mut path);
+    assert!(zone_accepted(&mut path));
+
+    // Neither is it for a part that lies another way.
+    let over = json!({ "part": "plate", "up": "-Z" });
+    let laid = hand(&mut path, "set_orientation", &over);
+    assert!(laid.ok, "{laid:?}");
+    assert!(!zone_accepted(&mut path));
 }
 
 #[test]

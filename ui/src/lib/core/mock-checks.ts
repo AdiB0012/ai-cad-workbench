@@ -60,10 +60,11 @@ const SUPPORTED: CheckName[] = ['overhang', 'horizontal_hole', 'bridge'];
  * Whether the user's word on `seen` holds for `now`: the same check and
  * limits, no face they did not see, and no worse, as
  * `acw_checks::acceptance::covers` decides it. Like the core, a hundredth of
- * a millimetre and a tenth of a degree are no change.
+ * a millimetre and a tenth of a degree are no change. The core keeps a zone
+ * accepted for that very part; the mocked parts are boxes, so theirs is the
+ * same while its size is.
  */
 export function mockCovers(seen: CheckResult, now: CheckResult): boolean {
-  const none = (result: CheckResult) => (result.faces ?? []).length === 0;
   const past = (was = 0, is = 0) => (now.check === 'min_wall' ? was - is : is - was);
   return (
     now.status === 'warn' &&
@@ -71,13 +72,13 @@ export function mockCovers(seen: CheckResult, now: CheckResult): boolean {
     now.limit_mm === seen.limit_mm &&
     now.limit_deg === seen.limit_deg &&
     JSON.stringify(now.usable_mm) === JSON.stringify(seen.usable_mm) &&
-    none(now) === none(seen) &&
+    (now.unnamed ?? 0) <= (seen.unnamed ?? 0) &&
     (now.faces ?? []).every((face) => seen.faces?.includes(face)) &&
     (now.zones ?? []).every((zone) => seen.zones?.includes(zone)) &&
     past(seen.value_mm, now.value_mm) <= 0.01 &&
     (now.angle_deg ?? 0) <= (seen.angle_deg ?? 0) + 0.1 &&
     (now.count ?? 0) <= (seen.count ?? 0) &&
-    [0, 1].every((i) => (now.size_mm?.[i] ?? 0) <= (seen.size_mm?.[i] ?? 0) + 0.01)
+    JSON.stringify(now.size_mm) === JSON.stringify(seen.size_mm)
   );
 }
 

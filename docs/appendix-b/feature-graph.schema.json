@@ -111,6 +111,10 @@
                   "type": "string"
                 }
               },
+              "unnamed": {
+                "type": "integer",
+                "minimum": 1
+              },
               "size_mm": {
                 "type": "array",
                 "minItems": 3,
@@ -137,6 +141,29 @@
                 "type": "boolean"
               }
             }
+          },
+          "outline": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "if": {
+          "properties": {
+            "check": {
+              "const": "build_volume"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "outline"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "outline"
+            ]
           }
         }
       }

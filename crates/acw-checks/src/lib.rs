@@ -109,6 +109,12 @@ impl Check {
         WORKER.contains(&self)
     }
 
+    /// Whether it sees only the box around the part, not its outline or its
+    /// faces, so its result cannot tell one part from another of that size.
+    pub fn reads_the_box(self) -> bool {
+        self == Self::BuildVolume
+    }
+
     /// Whether a finding of it is only a note, which holds nothing: the
     /// part prints as it is, but could be stronger.
     pub fn only_notes(self) -> bool {
@@ -191,6 +197,10 @@ pub struct CheckResult {
     /// is not listed: nothing can name it (F-106).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub faces: Option<Vec<String>>,
+    /// How many more faces are past the limit that no feature named. Left
+    /// out when there are none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unnamed: Option<u32>,
     /// build_volume, on a fail: how far the part's box reaches past the
     /// usable volume along X, Y and Z, as it lies; 0 along an axis that
     /// fits.
@@ -227,6 +237,7 @@ impl CheckResult {
             angle_deg: None,
             limit_deg: None,
             faces: None,
+            unnamed: None,
             excess_mm: None,
             size_mm: None,
             usable_mm: None,
@@ -524,7 +535,6 @@ fn overhang(limits: &Limits, measured: &Value) -> Result<CheckResult, Error> {
         .and_then(Value::as_f64)
         .filter(|a| a.is_finite())
         .ok_or_else(|| Error::Answer("gives no overhang angle_deg".into()))?;
-    let faces = names(measured)?;
     let status = if angle > limits.overhang_max_deg + ANGLE_SLACK_DEG {
         Status::Warn
     } else {
@@ -533,7 +543,8 @@ fn overhang(limits: &Limits, measured: &Value) -> Result<CheckResult, Error> {
     Ok(CheckResult {
         angle_deg: Some(angle),
         limit_deg: Some(limits.overhang_max_deg),
-        faces: Some(faces),
+        faces: Some(names(measured)?),
+        unnamed: unnamed(measured)?,
         ..CheckResult::new(Check::Overhang, status)
     })
 }
@@ -564,6 +575,7 @@ fn longest(check: Check, key: &str, limit: f64, measured: &Value) -> Result<Chec
         value_mm: value,
         limit_mm: Some(limit),
         faces: Some(names(measured)?),
+        unnamed: unnamed(measured)?,
         ..CheckResult::new(check, status)
     })
 }
@@ -579,6 +591,7 @@ fn counted(check: Check, any: Status, measured: &Value) -> Result<CheckResult, E
     Ok(CheckResult {
         count: Some(count),
         faces: Some(names(measured)?),
+        unnamed: unnamed(measured)?,
         ..CheckResult::new(check, if count > 0 { any } else { Status::Pass })
     })
 }
@@ -593,7 +606,6 @@ fn thinnest(
     measured: &Value,
 ) -> Result<CheckResult, Error> {
     let value = length(check, "thinnest_mm", measured)?;
-    let faces = names(measured)?;
     let status = match value {
         Some(t) if t < limit - LENGTH_SLACK_MM => below,
         _ => Status::Pass,
@@ -601,9 +613,21 @@ fn thinnest(
     Ok(CheckResult {
         value_mm: value,
         limit_mm: Some(limit),
-        faces: Some(faces),
+        faces: Some(names(measured)?),
+        unnamed: unnamed(measured)?,
         ..CheckResult::new(check, status)
     })
+}
+
+/// How many faces an answer counts beside the ones it names; `None` for
+/// none.
+fn unnamed(measured: &Value) -> Result<Option<u32>, Error> {
+    let count = measured
+        .get("unnamed")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| Error::Answer("does not count the faces without a name".into()))?;
+    Ok((count > 0).then_some(count))
 }
 
 /// The face names an answer lists, sorted and once each.

@@ -91,6 +91,12 @@
           "description": "build_volume: true when the box fits only turned a quarter turn\nabout Z, as the slicer may turn it on the plate.",
           "type": "boolean"
         },
+        "unnamed": {
+          "description": "How many more faces are past the limit that no feature named. Left\nout when there are none.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "usable_mm": {
           "description": "build_volume: the usable volume of the target's printer along X, Y\nand Z: the plate less its edge margin, and the printable height.",
           "items": {

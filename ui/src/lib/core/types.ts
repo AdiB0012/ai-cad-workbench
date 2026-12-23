@@ -397,6 +397,8 @@ export interface CheckResult {
   limit_deg?: number;
   /** The faces past the limit, by name, sorted. Shown as text (F-810). */
   faces?: string[];
+  /** How many more faces are past the limit that no feature named; left out for none. */
+  unnamed?: number;
   /** build_volume, on a fail: how far the part's box reaches past the usable volume along X, Y and Z, as the part lies on the plate. */
   excess_mm?: number[];
   /** build_volume: the part's bounding box as it lies on the plate, along X, Y and Z. */

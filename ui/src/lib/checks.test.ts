@@ -128,6 +128,9 @@ describe('the words for a check result (F-504)', () => {
       'a.side[c], b.side[c] lie on their side, up to 13.00 mm wide. Above 6.35 mm the top sags without support.',
     );
     expect(resultDetail({ ...hole, faces: [] })).toMatch(/^A hole without a name lies on its side and is 13\.00 mm wide\./);
+    // Beside the ones with a name, it counts them.
+    expect(resultDetail({ ...hole, unnamed: 1 })).toMatch(/without support\. That also goes for one face without a name\.$/);
+    expect(resultDetail({ ...hole, unnamed: 3 })).toMatch(/That also goes for 3 faces without a name\.$/);
     const small: CheckResult = { ...hole, status: 'pass', value_mm: 3.4, faces: [] };
     expect(resultLabel(small)).toBe('Horizontal holes');
     expect(resultDetail(small)).toBe('The widest hole on its side is 3.40 mm; up to 6.35 mm prints without support.');
@@ -459,12 +462,16 @@ describe("the mocked core's checks", () => {
     expect(mockCovers(seen, { ...seen, angle_deg: 50, faces: ['a.start'] })).toBe(true);
     expect(mockCovers(seen, { ...seen, angle_deg: 61 })).toBe(false);
     expect(mockCovers(seen, { ...seen, faces: ['a.start', 'c.start'] })).toBe(false);
-    expect(mockCovers(seen, { ...seen, faces: [] })).toBe(false);
+    expect(mockCovers(seen, { ...seen, unnamed: 1 })).toBe(false);
+    expect(mockCovers({ ...seen, unnamed: 1 }, seen)).toBe(true);
     expect(mockCovers(seen, { ...seen, limit_deg: 40 })).toBe(false);
     expect(mockCovers(seen, { ...seen, status: 'fail' })).toBe(false);
     const wall: CheckResult = { check: 'min_wall', status: 'warn', value_mm: 0.6, limit_mm: 0.84, faces: ['rib.side[a]'] };
     expect(mockCovers(wall, { ...wall, value_mm: 0.7 })).toBe(true);
     expect(mockCovers(wall, { ...wall, value_mm: 0.5 })).toBe(false);
+    const zone: CheckResult = { check: 'build_volume', status: 'warn', size_mm: [250, 250, 6], usable_mm: [256, 256, 250], zones: ['cutter'] };
+    expect(mockCovers(zone, zone)).toBe(true);
+    expect(mockCovers(zone, { ...zone, size_mm: [250, 250, 5] })).toBe(false);
   });
 
   it('takes the worst status as the core does', () => {

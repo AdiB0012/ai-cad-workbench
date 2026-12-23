@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 pub use acw_rules::fit::FitClass;
@@ -43,8 +43,14 @@ pub struct PartGraph {
     /// modeled, its +Z up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<Orientation>,
-    /// The print warnings the user accepted (F-900).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// The print warnings the user accepted (F-900). No geometry comes from
+    /// them, so an entry that does not read is left out rather than
+    /// stopping the rebuild.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "those_that_read"
+    )]
     pub accepted: Vec<Accepted>,
     pub bodies: Vec<String>,
     /// Short names that point at a face name, such as `top`.
@@ -88,6 +94,22 @@ pub struct Accepted {
     /// What the check had found: the fields of its result, such as the
     /// faces and the measured value.
     pub found: Map<String, Value>,
+    /// Which part a check of the box alone saw: its version and how it lay.
+    /// The box is no sign of the outline in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outline: Option<String>,
+}
+
+impl Accepted {
+    /// The entries of a graph's `accepted` that read.
+    pub fn those_in(listed: &Value) -> Vec<Self> {
+        let entries = listed.as_array().into_iter().flatten();
+        entries.filter_map(|e| Self::deserialize(e).ok()).collect()
+    }
+}
+
+fn those_that_read<'de, D: Deserializer<'de>>(listed: D) -> Result<Vec<Accepted>, D::Error> {
+    Ok(Accepted::those_in(&Value::deserialize(listed)?))
 }
 
 /// The fields every feature has (Appendix B, 4.1).
@@ -951,6 +973,21 @@ mod tests {
             (first.id, first.body, first.suppressed),
             ("outline", MAIN_BODY, false)
         );
+    }
+
+    /// Appendix B, section 6, rule 12: what the user accepted is no
+    /// geometry, so an entry a hand edit broke stops no rebuild.
+    #[test]
+    fn an_accepted_warning_that_does_not_read_is_left_out() {
+        let good = serde_json::json!({ "check": "overhang", "target": "p1s_pla",
+            "found": { "angle_deg": 60.0 } });
+        let mut graph: Value = serde_json::from_str(SAMPLE).unwrap();
+        graph["accepted"] = serde_json::json!([{ "check": "overhang" }, good, 7]);
+        let read = PartGraph::deserialize(&graph).unwrap();
+        assert_eq!(serde_json::to_value(&read.accepted).unwrap()[0], good);
+        assert_eq!(read.accepted.len(), 1);
+        graph["accepted"] = serde_json::json!("all of them");
+        assert!(PartGraph::deserialize(&graph).unwrap().accepted.is_empty());
     }
 
     #[test]

@@ -294,6 +294,36 @@ test('a warning can be accepted with a reason, and the part goes on to the slice
   expect(errors).toEqual([]);
 });
 
+/** F-900: a reason typed for one finding never goes to a worse one. */
+test('an open Accept form closes once the model changes', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await hangOver(page, 60);
+  const row = part(page, 'motor_mount').locator('li[data-check="overhang"]');
+  const form = row.getByRole('group', { name: 'Accept a warning of motor_mount' });
+  await row.getByRole('button', { name: 'Accept…' }).click();
+  await form.getByRole('textbox').fill('print it with supports');
+  const project = page.getByRole('complementary', { name: 'Project', exact: true });
+  const expression = project.getByRole('textbox', { name: 'Expression of base_t' });
+  await expression.fill('5 mm');
+  await expression.press('Enter');
+  await expect(form).toHaveCount(0);
+  await expect(row).toHaveAttribute('data-status', 'warn');
+  // The focus stays where the user works.
+  await expect(expression).toBeFocused();
+
+  // Opened again, it starts empty. An undo closes it too, and what had the
+  // focus in it gives it to the row.
+  await row.getByRole('button', { name: 'Accept…' }).click();
+  await expect(form.getByRole('textbox')).toHaveValue('');
+  await form.getByRole('button', { name: 'Cancel' }).focus();
+  await page.keyboard.press('Control+Z');
+  await expect(form).toHaveCount(0);
+  await expect(row).toBeFocused();
+  await expect(row).toHaveAttribute('data-status', 'warn');
+  expect(errors).toEqual([]);
+});
+
 test('an accepted warning can be taken back, from the palette too, and a failure has no Accept (F-900, AD-17)', async ({ page }) => {
   const { errors } = await open(page);
   await openGearbox(page);

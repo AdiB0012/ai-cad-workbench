@@ -157,13 +157,28 @@
   const keptFor = (part: string, check: CheckName) =>
     kept?.part === part && kept.check === check && kept.revision === core.project?.revision ? kept.result : null;
 
-  // The form is for a part of one project: its reason never reaches another's.
-  $effect(() => {
-    if (accepting && accepting.folder !== (core.project?.folder ?? '')) untrack(() => (accepting = null));
+  // The form is for the finding that stood in its row when it was opened.
+  // After an edit, an undo or an accepted build the row may show a worse one,
+  // which the reason was not for, so the form closes. So it does for another
+  // project. The core refuses an Accept that was on its way meanwhile, since
+  // it names the older revision (AD-16).
+  $effect.pre(() => {
+    const form = accepting;
+    if (!form || form.sending) return;
+    if (form.folder === (core.project?.folder ?? '') && form.revision === core.project?.revision) return;
+    const held = rowOf(form.part, form.check)?.contains(document.activeElement) === true;
+    untrack(() => (accepting = null));
+    if (held) void tick().then(() => focusRow(form.part, form.check));
   });
 
+  /** Moves the focus a closed form or a clicked button lost to its row. */
+  function focusRow(part: string, check: CheckName): void {
+    if (document.activeElement === document.body) rowOf(part, check)?.focus();
+  }
+
   async function openAccept(part: string, check: CheckName): Promise<void> {
-    accepting = { part, check, folder: core.project?.folder ?? '', reason: '', sending: false, answer: null };
+    const [folder, revision] = [core.project?.folder ?? '', core.project?.revision];
+    accepting = { part, check, folder, revision, reason: '', sending: false, answer: null };
     await tick();
     // The palette opens it too, wherever the list stands.
     const row = rowOf(part, check);
@@ -175,7 +190,7 @@
     const form = accepting;
     accepting = null;
     await tick();
-    if (form && document.activeElement === document.body) rowOf(form.part, form.check)?.focus();
+    if (form) focusRow(form.part, form.check);
   }
 
   async function accept(): Promise<void> {
@@ -198,7 +213,7 @@
     kept = result && !result.ok ? { part, check, result, revision: core.project?.revision } : null;
     await tick();
     // The clicked button goes with it, so its row takes the focus.
-    if (document.activeElement === document.body) rowOf(part, check)?.focus();
+    focusRow(part, check);
   }
 
   $effect.pre(() => {

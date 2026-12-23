@@ -60,8 +60,9 @@ export function statusName(status: PrintCheckStatus): string {
 export interface Accepting {
   part: string;
   check: CheckName;
-  /** The project it is in. */
+  /** The project it is in, and the model's revision the form was opened on. */
   folder: string;
+  revision: number | undefined;
   reason: string;
   sending: boolean;
   /** The core's refusal of the last Accept. */
@@ -279,8 +280,19 @@ export function notCheckedDetail(reason: string): string {
   return t('checks.detail.notChecked', { reason });
 }
 
-/** What the result measured, against which limit. */
+/**
+ * What the result measured, against which limit, and on which faces. Faces no
+ * feature named are counted: one more of them can bring an accepted warning
+ * back (F-900).
+ */
 export function resultDetail(result: CheckResult): string {
+  const { unnamed = 0, faces = [] } = result;
+  const detail = measuredDetail(result);
+  if (result.status === 'pass' || unnamed === 0 || faces.length === 0) return detail;
+  return `${detail} ${unnamed === 1 ? t('checks.detail.alsoUnnamed') : t('checks.detail.alsoUnnameds', { count: unnamed })}`;
+}
+
+function measuredDetail(result: CheckResult): string {
   if (result.check === 'overhang' && result.limit_deg !== undefined) {
     const limit = num(result.limit_deg);
     if (result.status === 'pass') {

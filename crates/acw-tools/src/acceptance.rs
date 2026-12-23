@@ -16,7 +16,6 @@ use acw_checks::acceptance::{acceptable, covers};
 use acw_checks::{Check, CheckResult, Status};
 use acw_core::graph::Accepted;
 use acw_core::{ChangeSet, ProjectState};
-use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::envelope::Outcome;
@@ -37,19 +36,32 @@ pub struct Covered {
 /// What the user accepted on `part` of `model`. An entry that does not
 /// read covers nothing, so it is left out.
 fn of(model: &ProjectState, part: &str) -> Vec<Accepted> {
-    model
-        .part(part)
-        .and_then(|graph| graph.get(FIELD))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| Accepted::deserialize(entry).ok())
-        .collect()
+    let listed = model.part(part).and_then(|graph| graph.get(FIELD));
+    listed.map(Accepted::those_in).unwrap_or_default()
+}
+
+/// What an entry of `check` keeps of the part it saw, with this `version`
+/// and lying as `lies` says ([`acw_core::rebuild::lies`]). A check of the
+/// box alone cannot say whether the outline in it changed, so its word goes
+/// for that very part. The others name what they find.
+fn outline(check: Check, version: &str, lies: &str) -> Option<String> {
+    check
+        .reads_the_box()
+        .then(|| format!("{version} {lies}").trim_end().to_string())
+}
+
+/// A warning the user accepted: what they saw, their reason, and the
+/// [`outline`] it was on.
+#[derive(Debug, Clone, PartialEq)]
+struct Seen {
+    found: CheckResult,
+    reason: Option<String>,
+    outline: Option<String>,
 }
 
 /// The warnings the user accepted on one part for one target.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Warnings(Vec<(CheckResult, Option<String>)>);
+pub(crate) struct Warnings(Vec<Seen>);
 
 impl Warnings {
     pub(crate) fn of(model: &ProjectState, part: &str, target: &str) -> Self {
@@ -57,18 +69,34 @@ impl Warnings {
         Self(
             entries
                 .filter(|entry| entry.target == target)
-                .filter_map(|entry| Some((found(&entry)?, entry.reason)))
+                .filter_map(|entry| {
+                    Some(Seen {
+                        found: found(&entry)?,
+                        reason: entry.reason,
+                        outline: entry.outline,
+                    })
+                })
                 .collect(),
         )
     }
 
-    /// Those among `results` that are accepted, in their order.
-    pub(crate) fn covered(&self, results: &[CheckResult]) -> Vec<Covered> {
+    /// Those among `results` that are accepted, in their order: the results
+    /// of the part with this `version`, lying as `lies` says.
+    pub(crate) fn covered(
+        &self,
+        results: &[CheckResult],
+        version: &str,
+        lies: &str,
+    ) -> Vec<Covered> {
         let covered = |now: &CheckResult| {
-            let (_, reason) = self.0.iter().find(|(seen, _)| covers(seen, now))?;
+            let outline = outline(now.check, version, lies);
+            let seen = self
+                .0
+                .iter()
+                .find(|seen| covers(&seen.found, now) && seen.outline == outline)?;
             Some(Covered {
                 check: now.check,
-                reason: reason.clone(),
+                reason: seen.reason.clone(),
             })
         };
         results.iter().filter_map(covered).collect()
@@ -76,7 +104,7 @@ impl Warnings {
 
     /// The checks whose accepted warning says to print with supports.
     pub(crate) fn supported(&self) -> Vec<Check> {
-        let checks = self.0.iter().map(|(seen, _)| seen.check);
+        let checks = self.0.iter().map(|seen| seen.found.check);
         checks.filter(|check| check.needs_support()).collect()
     }
 }
@@ -133,12 +161,13 @@ pub(crate) fn accept_warning(
         }
         None
     } else {
-        let result = finding_of(gate, model, part, check)?;
+        let (result, outline) = finding_of(gate, model, part, check)?;
         entries.push(Accepted {
             check: check.name().to_string(),
             target: target.clone(),
             reason: input.reason.as_ref().map(|r| r.as_str().to_string()),
             found: kept(&result),
+            outline,
         });
         Some(result)
     };
@@ -164,13 +193,14 @@ pub(crate) fn accept_warning(
     Ok(outcome)
 }
 
-/// The warning `check` gives on `part` now, or why there is none to accept.
+/// The warning `check` gives on `part` now, with the [`outline`] it is on,
+/// or why there is none to accept.
 fn finding_of(
     gate: &mut Gate,
     model: &ProjectState,
     part: &str,
     check: Check,
-) -> Result<CheckResult, ToolError> {
+) -> Result<(CheckResult, Option<String>), ToolError> {
     let refused = |why: String| ToolError::invalid("check", why).in_part(part);
     let checked = gate.part_checks(model, part, &[check], true)?;
     if let Some(err) = checked.failed {
@@ -182,9 +212,10 @@ fn finding_of(
             unknown.reason
         )));
     }
+    let outline = outline(check, &checked.checks.version, &checked.lies);
     let result = checked.checks.results.into_iter().next();
     match result {
-        Some(result) if acceptable(&result) => Ok(result),
+        Some(result) if acceptable(&result) => Ok((result, outline)),
         Some(result) if result.status == Status::Fail => Err(refused(format!(
             "the {check} check fails: the part does not print as it is, so only a change of the \
              part or its target helps. Only a warning can be accepted"

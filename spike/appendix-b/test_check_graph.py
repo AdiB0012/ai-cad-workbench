@@ -36,6 +36,13 @@ def test_a_part_says_how_it_lies_on_the_plate(lies: dict[str, str]) -> None:
     assert check({**copy.deepcopy(SAMPLE), "orientation": lies}).ok
 
 
+BESIDE_A_ZONE = {
+    "check": "build_volume",
+    "target": "p1s_pla",
+    "found": {"size_mm": [250.0, 250.0, 6.0], "usable_mm": [256.0, 256.0, 250.0],
+              "zones": ["filament cutter"]},
+    "outline": "3f0c",
+}
 OVERHANG = {
     "check": "overhang",
     "target": "p1s_pla",
@@ -49,7 +56,8 @@ OVERHANG = {
     # A face an edit took away: the entry covers nothing then, no rule refuses it.
     {**OVERHANG, "found": {**OVERHANG["found"], "faces": ["gone.end"]}},
     {"check": "min_wall", "target": "p1s_pla",
-     "found": {"value_mm": 0.6, "limit_mm": 0.84, "faces": []}},
+     "found": {"value_mm": 0.6, "limit_mm": 0.84, "faces": [], "unnamed": 2}},
+    BESIDE_A_ZONE,
 ])
 def test_a_part_keeps_the_warnings_the_user_accepted(entry: dict[str, Any]) -> None:
     assert check({**copy.deepcopy(SAMPLE), "accepted": [entry]}).ok
@@ -93,6 +101,10 @@ def _failure_accepted(g: dict[str, Any]) -> None:
     g["accepted"] = [{**OVERHANG, "check": "island"}]
 
 
+def _box_without_its_part(g: dict[str, Any]) -> None:
+    g["accepted"] = [{k: v for k, v in BESIDE_A_ZONE.items() if k != "outline"}]
+
+
 SCHEMA_CASES: dict[str, Callable[[dict[str, Any]], None]] = {
     "a face picked by index": _edge_by_index,
     "a diameter on a heat-insert hole": _insert_with_diameter,
@@ -102,6 +114,7 @@ SCHEMA_CASES: dict[str, Callable[[dict[str, Any]], None]] = {
     "a sketch constraint in R1": _sketch_constraint,
     "a part that lies two ways": _two_ways_to_lie,
     "a failure the user accepted": _failure_accepted,
+    "a zone accepted for any part of that box": _box_without_its_part,
 }
 
 

@@ -27,6 +27,8 @@ use crate::tools::check_printability::{CheckPrintabilityInput, Printability};
 pub struct PartChecked {
     /// The results there are, with the version and the target.
     pub checks: PartChecks,
+    /// How the part lies as it was checked ([`acw_core::rebuild::lies`]).
+    pub lies: String,
     /// The warnings among them the user accepted (F-900).
     pub accepted: Vec<Covered>,
     /// The checks that have no result yet: their rebuild or their worker
@@ -191,6 +193,7 @@ impl Gate {
                 results: Vec::new(),
                 not_checked,
             },
+            lies: lies.clone(),
             accepted: Vec::new(),
             waiting: Vec::new(),
             failed: None,
@@ -276,7 +279,7 @@ impl Gate {
         }
         let order = |check: Check| Check::ALL.iter().position(|&c| c == check);
         checked.checks.results.sort_by_key(|r| order(r.check));
-        checked.accepted = accepted.covered(&checked.checks.results);
+        checked.accepted = accepted.covered(&checked.checks.results, &version, &lies);
         checked.waiting.sort_by_key(|&c| order(c));
         Ok(checked)
     }

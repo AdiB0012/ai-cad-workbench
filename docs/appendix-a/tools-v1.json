@@ -6929,6 +6929,11 @@
                   },
                   "description": "The faces past the limit, by name, sorted"
                 },
+                "unnamed": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "How many more faces are past the limit that no feature named; left out when there are none"
+                },
                 "excess_mm": {
                   "type": "array",
                   "items": {
@@ -7553,6 +7558,11 @@
                   "type": "string"
                 },
                 "description": "The faces past the limit, by name, sorted"
+              },
+              "unnamed": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "How many more faces are past the limit that no feature named; left out when there are none"
               },
               "excess_mm": {
                 "type": "array",

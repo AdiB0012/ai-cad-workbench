@@ -24,7 +24,9 @@ pub fn acceptable(now: &CheckResult) -> bool {
 
 /// Whether the finding `accepted` covers `now`: a warning of the same
 /// check, against the same limits, at no place the user did not see, and no
-/// worse. Whoever asks compares the targets.
+/// worse. Whoever asks compares the targets, and for a check of the box
+/// alone ([`Check::reads_the_box`]) the parts too: this cannot tell a square
+/// from a disc of the same size.
 ///
 /// A check gives its worst value, not one for each place, so a place that
 /// got worse and is still better than the worst stays covered.
@@ -46,14 +48,14 @@ fn same_limits(accepted: &CheckResult, now: &CheckResult) -> bool {
         && both(&accepted.usable_mm, &now.usable_mm, usable)
 }
 
-/// The faces and the zones `now` names are among the accepted ones. A
-/// finding that names none, since no feature named its faces, is another
-/// than one that named some.
+/// The faces and the zones `now` names are among the accepted ones, and no
+/// more faces go without a name. Which of those is which nothing can tell
+/// (F-106).
 fn no_new_place(accepted: &CheckResult, now: &CheckResult) -> bool {
-    let among = |seen: &Vec<String>, now: &Vec<String>| {
-        now.is_empty() == seen.is_empty() && now.iter().all(|name| seen.contains(name))
-    };
-    both(&accepted.faces, &now.faces, among) && both(&accepted.zones, &now.zones, among)
+    let among = |seen: &Vec<String>, now: &Vec<String>| now.iter().all(|name| seen.contains(name));
+    both(&accepted.faces, &now.faces, among)
+        && both(&accepted.zones, &now.zones, among)
+        && now.unnamed.unwrap_or(0) <= accepted.unnamed.unwrap_or(0)
 }
 
 fn no_worse(accepted: &CheckResult, now: &CheckResult) -> bool {
@@ -67,22 +69,11 @@ fn no_worse(accepted: &CheckResult, now: &CheckResult) -> bool {
             *now <= seen + SAME_MM
         }
     };
-    // A zone of the plate is in the way of the part's outline, whatever its
-    // height.
-    let outline = |seen: &Vec<f64>, now: &Vec<f64>| {
-        seen.len() == now.len()
-            && seen
-                .iter()
-                .zip(now)
-                .take(2)
-                .all(|(seen, now)| *now <= seen + SAME_MM)
-    };
     both(&accepted.value_mm, &now.value_mm, length)
         && both(&accepted.angle_deg, &now.angle_deg, |seen, now| {
             *now <= seen + SAME_DEG
         })
         && both(&accepted.count, &now.count, |seen, now| now <= seen)
-        && both(&accepted.size_mm, &now.size_mm, outline)
 }
 
 /// Whether two measured fields agree: `ask` when both are there, and
@@ -121,9 +112,9 @@ mod tests {
         }
     }
 
-    fn zones(size: [f64; 3], names: &[&str]) -> CheckResult {
+    fn zones(names: &[&str]) -> CheckResult {
         CheckResult {
-            size_mm: Some(size.to_vec()),
+            size_mm: Some(vec![250.0, 250.0, 6.0]),
             usable_mm: Some(vec![256.0, 256.0, 250.0]),
             zones: faces(names),
             ..CheckResult::new(Check::BuildVolume, Status::Warn)
@@ -178,10 +169,25 @@ mod tests {
             &overhang(60.0, &["ledge.start", "nose.start"])
         ));
         assert!(!covers(&seen, &overhang(60.0, &["nose.start"])));
-        // Faces no feature named cannot be told from others.
-        assert!(!covers(&seen, &overhang(60.0, &[])));
-        assert!(!covers(&overhang(60.0, &[]), &seen));
-        assert!(covers(&overhang(60.0, &[]), &overhang(60.0, &[])));
+    }
+
+    /// A face no feature named is counted: one more is a new place, whether
+    /// or not others have a name.
+    #[test]
+    fn a_new_place_without_a_name_is_not() {
+        let and = |names: &[&str], more: u32| CheckResult {
+            unnamed: Some(more).filter(|n| *n > 0),
+            ..overhang(60.0, names)
+        };
+        let seen = and(&["ledge.start"], 1);
+        assert!(covers(&seen, &seen));
+        assert!(covers(&seen, &and(&["ledge.start"], 0)));
+        assert!(!covers(&seen, &and(&["ledge.start"], 2)));
+        assert!(!covers(&and(&["ledge.start"], 0), &seen));
+        assert!(covers(&and(&[], 1), &and(&[], 1)));
+        // The face the user saw had a name.
+        assert!(!covers(&and(&["ledge.start"], 0), &and(&[], 1)));
+        assert!(!covers(&and(&[], 1), &and(&["ledge.start"], 0)));
     }
 
     #[test]
@@ -200,21 +206,10 @@ mod tests {
     }
 
     #[test]
-    fn a_zone_of_the_plate_goes_by_the_outline() {
-        let seen = zones([250.0, 250.0, 6.0], &["filament cutter"]);
-        // Taller is no nearer to the zone.
-        assert!(covers(
-            &seen,
-            &zones([250.0, 250.0, 60.0], &["filament cutter"])
-        ));
-        assert!(!covers(
-            &seen,
-            &zones([252.0, 250.0, 6.0], &["filament cutter"])
-        ));
-        assert!(!covers(
-            &seen,
-            &zones([250.0, 250.0, 6.0], &["filament cutter", "wiper"])
-        ));
+    fn another_zone_or_plate_is_a_new_question() {
+        let seen = zones(&["filament cutter"]);
+        assert!(covers(&seen, &seen));
+        assert!(!covers(&seen, &zones(&["filament cutter", "wiper"])));
         let other = CheckResult {
             usable_mm: Some(vec![254.0, 256.0, 250.0]),
             ..seen.clone()
