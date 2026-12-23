@@ -13,6 +13,8 @@
 //! - [`builtin`]: the profiles that ship with the app.
 //! - [`library`]: the built-in and the imported printers as one list.
 //! - [`slicer`]: the printer presets of an installed slicer.
+//! - [`open`]: the slicer programs on this computer, and how one is started
+//!   with a part's file (F-509).
 //! - [`target`]: manufacturing targets (F-800, D-12): the printer, nozzle,
 //!   plate, material and fit table a part is made for, pinned with their
 //!   values in `targets.lock` (AD-13).
@@ -29,6 +31,7 @@
 
 pub mod error;
 pub mod library;
+pub mod open;
 pub mod profile;
 pub mod slicer;
 pub mod target;

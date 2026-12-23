@@ -10,12 +10,13 @@
 //!
 //! The user it plays is cooperative and plain: it takes every default the
 //! model proposes unless the task gives an answer, approves the plan as it
-//! is unless the task edits it, declines any call that waits for a click,
-//! and accepts the build whatever Verify found. Whether the result is right
+//! is unless the task edits it, declines any call that waits for a click
+//! but the slicer the task asks for (F-509), and accepts the build whatever
+//! Verify found. Whether the result is right
 //! is for the hidden checks to say.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use acw_agent::{Cause, Limit, Outcome};
@@ -29,6 +30,7 @@ use acw_app::workbench::{ChatTurn, Failure, Workbench};
 use acw_gateway::testing::{Script, Scripted};
 use acw_gateway::{ChatRequest, GatewayError, Part, Piece, Price, Provider};
 use acw_net::{Keychain, Net, Secret};
+use acw_print::open::Roots;
 use acw_store::{Library, layout};
 use acw_tools::verify::Verdict;
 use acw_workers::Supervisor;
@@ -107,6 +109,8 @@ pub struct Harness {
     provider_failed: Option<String>,
     /// What a prompt cache would hold of the reference solutions' requests.
     cache: Arc<PromptCache>,
+    /// The files the stand-in for the user's slicer was started with.
+    slicer: Arc<Mutex<Vec<PathBuf>>>,
 }
 
 impl Harness {
@@ -162,6 +166,7 @@ impl Harness {
             AppSettings::default(),
             None,
         );
+        let slicer = stand_in_slicer(&wb, &app)?;
         let mut harness = Self {
             runtime,
             supervisor,
@@ -172,6 +177,7 @@ impl Harness {
             window_tokens: None,
             provider_failed: None,
             cache: Arc::default(),
+            slicer,
         };
         harness.connect(setup)?;
         Ok(harness)
@@ -389,6 +395,44 @@ impl Harness {
         Ok(rounds)
     }
 
+    /// The files the slicer was started with so far.
+    fn opened(&self) -> Vec<PathBuf> {
+        self.slicer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Whether `files`, which the slicer got, hold a part of the project in
+    /// `folder` as the user accepted it. A version keeps its file, so
+    /// exporting the part again names the file of the accepted one.
+    fn holds_accepted(&mut self, files: &[PathBuf], folder: &Path) -> bool {
+        if files.is_empty() {
+            return false;
+        }
+        let parts = self.wb.snapshot().slices.parts;
+        parts.iter().any(|part| {
+            let input = serde_json::json!({ "part": part.id });
+            let exported = self.wb.export(
+                "export_slicer_3mf",
+                &input,
+                "The accepted part's file",
+                false,
+                &clock::now(),
+            );
+            let file = exported
+                .ok()
+                .as_ref()
+                .and_then(|e| e.measure.get("file")?.as_str())
+                .and_then(|file| folder.join(file).canonicalize().ok());
+            file.is_some_and(|file| {
+                files
+                    .iter()
+                    .any(|opened| opened.canonicalize().is_ok_and(|opened| opened == file))
+            })
+        })
+    }
+
     /// The model's revision, which hand edits are based on.
     fn revision(&self) -> u64 {
         self.wb.snapshot().slices.project.map_or(0, |p| p.revision)
@@ -408,6 +452,7 @@ impl Harness {
     fn round(&mut self, round: &Round, folder: &Path, usage: &mut Usage) -> RoundResult {
         let before = self.wb.snapshot().slices.chat.messages.len();
         let mut trace = Trace::default();
+        let opened_before = self.opened().len();
         if let Some(selection) = &round.select
             && let Err(why) = self.select(selection)
         {
@@ -422,7 +467,7 @@ impl Harness {
                 Action::Approve(reply, edited) => {
                     self.wb.chat_approve(*reply, edited.as_ref(), &at).map(Some)
                 }
-                Action::Decline => self.wb.chat_confirm(false, &at),
+                Action::Click(allow) => self.wb.chat_confirm(*allow, &at),
             };
             let turn = match started {
                 Ok(turn) => turn,
@@ -465,8 +510,12 @@ impl Harness {
                     break;
                 }
                 Some("confirmation") => {
-                    trace.declined += 1;
-                    action = Action::Decline;
+                    let asked_for = round.opens_slicer
+                        && chat
+                            .confirming
+                            .is_some_and(|c| c.tool.split('@').next() == Some(OPEN_IN_SLICER));
+                    trace.declined += usize::from(!asked_for);
+                    action = Action::Click(asked_for);
                 }
                 _ => {
                     let stage = if trace.planned {
@@ -491,6 +540,10 @@ impl Harness {
             .flat_map(|m| &m.calls)
             .filter(|c| c.tool == "submit_plan" && c.state != "ok")
             .count();
+        if trace.ended.as_deref() == Some("accepted") {
+            let opened = self.opened().split_off(opened_before);
+            trace.opened = self.holds_accepted(&opened, folder);
+        }
         let ended_as = trace
             .ended
             .clone()
@@ -658,6 +711,37 @@ impl Harness {
     }
 }
 
+/// The tool that opens a part in the user's slicer.
+const OPEN_IN_SLICER: &str = "open_in_slicer";
+
+/// Puts a stand-in for Bambu Studio in the run's `app` folder and notes the
+/// files `wb` starts it with, so that no run opens a program of the person
+/// who starts it.
+fn stand_in_slicer(wb: &Workbench, app: &Path) -> Result<Arc<Mutex<Vec<PathBuf>>>, Error> {
+    let programs = app.join("programs");
+    let program = programs.join("Bambu Studio").join("bambu-studio.exe");
+    if let Some(folder) = program.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| Error::io(folder, &e))?;
+    }
+    std::fs::write(&program, "").map_err(|e| Error::io(&program, &e))?;
+    let started = Arc::new(Mutex::new(Vec::new()));
+    let files = Arc::clone(&started);
+    wb.programs().stand_in(
+        Roots {
+            programs: vec![programs],
+            ..Roots::default()
+        },
+        Arc::new(move |command| {
+            files
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend(command.get_args().map(PathBuf::from));
+            Ok(())
+        }),
+    );
+    Ok(started)
+}
+
 /// The scripted model that plays a reference solution, reporting the
 /// tokens a real model's replies would take.
 pub fn reference_model(reference: &Reference, cache: &Arc<PromptCache>) -> Arc<dyn Provider> {
@@ -710,7 +794,8 @@ enum Action {
     Send(String),
     Answer(Vec<Option<String>>),
     Approve(u64, Option<Value>),
-    Decline,
+    /// Allows or declines the call that waits for a click.
+    Click(bool),
 }
 
 /// What happened in a round, for its behaviour findings.
@@ -728,6 +813,8 @@ struct Trace {
     verdict: Option<Verdict>,
     verify_rounds: usize,
     declined: usize,
+    /// Whether the part as it was accepted was opened in the slicer.
+    opened: bool,
     ended: Option<String>,
 }
 
@@ -851,6 +938,16 @@ fn behaviour(round: &Round, trace: &Trace) -> Vec<Finding> {
         ),
         None => Finding::fail("verify", "nothing was built to verify"),
     });
+    if round.opens_slicer {
+        found.push(if trace.opened {
+            Finding::pass("slicer", "opened the finished part in the slicer")
+        } else {
+            Finding::fail(
+                "slicer",
+                "the slicer did not get the part as it was accepted",
+            )
+        });
+    }
     if trace.declined > 0 {
         found.push(Finding::pass(
             "clicks",

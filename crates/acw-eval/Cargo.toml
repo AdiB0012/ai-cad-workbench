@@ -23,6 +23,8 @@ acw-core = { path = "../acw-core" }
 # solution (the feature names the evaluation runner as its user).
 acw-gateway = { path = "../acw-gateway", features = ["testing"] }
 acw-net = { path = "../acw-net" }
+# The stand-in for the user's slicer: no run opens a real one (F-509).
+acw-print = { path = "../acw-print" }
 acw-rules = { path = "../acw-rules" }
 acw-store = { path = "../acw-store" }
 acw-tools = { path = "../acw-tools" }

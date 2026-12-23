@@ -82,6 +82,11 @@ pub struct Round {
     /// The user's edit of the plan card before approving it (F-204).
     #[serde(default)]
     pub edit_plan: Option<PlanEdit>,
+    /// Whether the user asks for the part in their slicer (F-509): they
+    /// allow the call that opens it, and the part they accept must be the
+    /// one that was opened.
+    #[serde(default)]
+    pub opens_slicer: bool,
     /// The hidden checks of the saved project after the round.
     #[serde(default, rename = "check")]
     pub checks: Vec<Check>,

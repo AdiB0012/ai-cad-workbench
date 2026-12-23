@@ -386,6 +386,24 @@ impl Bench {
         .map_err(|err| Failure::new("io", err.to_string()))?
     }
 
+    /// Looks for the slicers on this computer off the command queue, then
+    /// sends the window what it found (F-509, NF-05). Call it on a blocking
+    /// thread.
+    pub fn look_for_slicers<R: Runtime>(&self, app: &AppHandle<R>) -> Result<Applied, Failure> {
+        self.read(Workbench::programs).look();
+        self.change(app, |_, _| Ok(()))
+    }
+
+    /// The first look for slicers, on a blocking thread at the app's start.
+    pub fn look_for_slicers_in_background<R: Runtime>(&self, app: &AppHandle<R>) {
+        let (bench, app) = (self.clone(), app.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            if let Err(err) = bench.look_for_slicers(&app) {
+                crate::report!("the slicers were not looked for: {}", err.detail);
+            }
+        });
+    }
+
     /// Detects what `provider`'s model can do, or the model in use's
     /// without one, off the command queue, and takes in what it found
     /// (F-302). Without `again`, a model detection answered for this
@@ -1206,7 +1224,8 @@ pub async fn read_call<R: Runtime>(
 /// An export tool on the committed model, such as `export` (F-702): it
 /// writes a file to the project's `exports/`. The answer names the file. It
 /// rebuilds the part, so it runs on a blocking thread, as [`edit_call`]
-/// does.
+/// does. `confirmed` is the user's click for a `confirm` tool, as there:
+/// `open_in_slicer` starts the user's slicer with the file (F-509).
 #[tauri::command(rename_all = "snake_case")]
 pub async fn export_call<R: Runtime>(
     app: AppHandle<R>,
@@ -1214,14 +1233,33 @@ pub async fn export_call<R: Runtime>(
     tool: String,
     input: Value,
     label: String,
+    confirmed: Option<bool>,
 ) -> Result<EditResult, Failure> {
     let bench = bench.inner().clone();
+    let confirmed = confirmed.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        bench.change_with(&app, |wb, at| wb.export(&tool, &input, &label, at))
+        bench.change_with(&app, |wb, at| {
+            wb.export(&tool, &input, &label, confirmed, at)
+        })
     })
     .await
     .map_err(|err| Failure::new("io", err.to_string()))?
     .map(|(result, _)| result)
+}
+
+/// Shows a file of the open project's `exports/` in the system's file
+/// manager. `file` is its path as the export's answer named it, from the
+/// project folder (F-702).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn export_show(bench: State<'_, Bench>, file: String) -> Result<(), Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (folder, programs) = bench.read(|wb| (wb.project_root(), wb.programs()));
+        let folder = folder.ok_or_else(|| Failure::new("no_project", "no project is open"))?;
+        programs.show(&folder, &file)
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
 }
 
 /// Selects a face, an edge or a part (F-110): `target` names what the
@@ -1751,6 +1789,66 @@ pub async fn materials_remove<R: Runtime>(
     id: String,
 ) -> Result<Applied, Failure> {
     in_background(app, bench, move |wb, _| wb.material_remove(&id)).await
+}
+
+/// Looks again for the slicers on this computer (F-509). The slicer slice
+/// shows what it found.
+#[tauri::command]
+pub async fn slicer_look<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || bench.look_for_slicers(&app))
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?
+}
+
+/// Opens the user's parts in `slicer` from now on, one the last look found
+/// (F-509). The choice is kept in the app's settings.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn slicer_use<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    slicer: acw_print::open::SlicerApp,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, move |wb, _| {
+        wb.choose_slicer(crate::outside::SlicerChoice::App(slicer))
+    })
+    .await
+}
+
+/// Lets the user point at a slicer's program in the system's file picker,
+/// and opens their parts in it from now on (F-509). The path never comes
+/// from the window: a script there could else have the app start any
+/// program. `title` and `filter` come from the UI, in its language
+/// (NF-19). `None` when the user cancels.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn slicer_pick<R: Runtime>(
+    window: WebviewWindow<R>,
+    bench: State<'_, Bench>,
+    title: String,
+    filter: String,
+) -> Result<Option<Applied>, Failure> {
+    let mut picker = window.dialog().file().set_title(title).set_parent(&window);
+    // On Linux a program has no extension of its own.
+    if cfg!(windows) {
+        picker = picker.add_filter(filter, &["exe"]);
+    }
+    let picked = tauri::async_runtime::spawn_blocking(move || picker.blocking_pick_file())
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?;
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let program = picked
+        .into_path()
+        .map_err(|err| Failure::new("io", err.to_string()))?;
+    in_background(window.app_handle().clone(), bench, move |wb, _| {
+        wb.choose_slicer(crate::outside::picked(&program)?)
+    })
+    .await
+    .map(Some)
 }
 
 /// The installed slicers and their printer presets, each with the profile
