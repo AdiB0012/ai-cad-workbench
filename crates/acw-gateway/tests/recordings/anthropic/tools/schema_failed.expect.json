@@ -1,0 +1,7 @@
+{
+  "text": "I'll measure both parts.",
+  "error": {
+    "code": "model_garbled",
+    "detail": "the model's answer could not be read: it does not match the schema the model was given; send the message again"
+  }
+}

@@ -120,8 +120,10 @@ pub const CACHE_WRITE_SHARE: f64 = 1.25;
 /// model the table does not name has no known price.
 pub fn claude(model: &str) -> Option<Price> {
     match model {
-        "claude-sonnet-5-5" => Some(Price::flat(2.0, 10.0).cached(0.10, 2.50)),
-        "claude-opus-5-5" => Some(Price::flat(4.0, 20.0).cached(0.20, 5.0)),
+        "claude-sonnet-5-6" | "claude-sonnet-5-5" => {
+            Some(Price::flat(2.0, 10.0).cached(0.10, 2.50))
+        }
+        "claude-opus-5-6" | "claude-opus-5-5" => Some(Price::flat(4.0, 20.0).cached(0.20, 5.0)),
         "claude-haiku-5-5" => Some(Price {
             long_prompt: Some(LongPrompt {
                 over_tokens: 100_000,
@@ -211,6 +213,11 @@ mod tests {
     fn every_model_of_the_menu_has_a_price_and_others_have_none() {
         for (id, _) in crate::anthropic::MODELS {
             assert!(claude(id).is_some(), "{id} has no price");
+        }
+        // The 5.6 models cost what the 5.5 ones do.
+        for line in ["sonnet", "opus"] {
+            let price = |version: &str| claude(&format!("claude-{line}-{version}")).unwrap();
+            assert_eq!(price("5-6"), price("5-5"), "{line}");
         }
         assert_eq!(claude("claude-sonnet-5-5[1m]"), None);
         assert_eq!(claude("gpt-5"), None);

@@ -8,7 +8,7 @@ import type { ChatReached, ChatSpent, CostsView, CostTotal, Failure, Limits, Mod
 /** The month every mocked reply falls in. */
 const MONTH = '2026-12';
 
-const SOURCE = 'https://platform.claude.com/docs/en/about-claude/pricing, 2026-12-19';
+const SOURCE = 'https://platform.claude.com/docs/en/about-claude/pricing, 2026-12-23';
 
 /** The share of a limit or a budget from which on the core warns. */
 const WARN_SHARE = 0.8;
@@ -19,7 +19,9 @@ const flat = (input: number, output: number): Price => ({ input_usd_per_mtok: in
 
 /** The list price of each Claude model, and the higher one of its long prompts. */
 const CLAUDE_PRICES: Record<string, Price & { long?: { over_tokens: number } & Price }> = {
+  'claude-sonnet-5-6': flat(2, 10),
   'claude-sonnet-5-5': flat(2, 10),
+  'claude-opus-5-6': flat(4, 20),
   'claude-opus-5-5': flat(4, 20),
   'claude-haiku-5-5': { ...flat(0.1, 0.5), long: { over_tokens: 100_000, ...flat(0.5, 2.5) } },
   'claude-fable-5-2': flat(8, 40),
