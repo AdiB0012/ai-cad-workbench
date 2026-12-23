@@ -46,18 +46,19 @@ pub struct PartChecksView {
     /// The worst of the results' statuses.
     pub worst: Option<Status>,
     /// Why a check has no result. `code` is one of `no_target`,
-    /// `target_unusable`, `not_built`, `check_failed` and `worker_failed`.
+    /// `target_unusable`, `not_built`, `rebuild_stopped`, `check_failed` and
+    /// `worker_failed`.
     pub error: Option<Failure>,
 }
 
 /// The checks of each part of the committed model, in the model's order.
 /// Only the part `run` names is checked now; the others show what the gate
-/// kept, and wait for the rest. A part whose meshes `failed` names, with
+/// kept, and wait for the rest. A part whose rebuild `failed` names, with
 /// why, is not checked: like the viewport, the checks do not rebuild a
 /// part that crashed the worker until it changes.
 pub fn view(
     path: &mut CommandPath,
-    failed: &BTreeMap<String, String>,
+    failed: &BTreeMap<String, Failure>,
     run: Option<&str>,
 ) -> Vec<PartChecksView> {
     let state = path.transactions().state();
@@ -76,9 +77,7 @@ pub fn view(
                 Some(MadeFor {
                     error: Some(why), ..
                 }) => Err(Failure::new("target_unusable", why.clone())),
-                Some(_) if failed.contains_key(&part) => {
-                    Err(Failure::new("not_built", failed[&part].clone()))
-                }
+                Some(_) if failed.contains_key(&part) => Err(failed[&part].clone()),
                 Some(_) => path
                     .part_checks(&part, &Check::ALL, run == Some(part.as_str()))
                     .map_err(|err| failure(&err)),

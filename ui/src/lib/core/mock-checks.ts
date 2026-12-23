@@ -93,7 +93,8 @@ export function mockVolume(usable: Usable, size: number[]): CheckResult {
 /**
  * Each part's checks, from its meshes, its box and what `parts` says it is
  * made for. `usableOf` gives a printer's usable volume by id. `found`
- * holds what a test made a part's checks find, by part.
+ * holds what a test made a part's checks find, by part, and `stopped` the
+ * parts whose rebuild the worker stopped.
  */
 export function mockChecks(
   meshes: PartMesh[],
@@ -101,6 +102,7 @@ export function mockChecks(
   boxes: Map<string, MockBox>,
   usableOf: (printer: string) => Usable | undefined,
   found: Map<string, Found>,
+  stopped: ReadonlySet<string> = new Set(),
 ): PartChecks[] {
   return meshes.map((mesh) => {
     const made_for = parts.find((p) => p.id === mesh.part)?.made_for ?? null;
@@ -123,7 +125,7 @@ export function mockChecks(
         results: [],
         not_checked: [],
         worst: null,
-        error: { code: 'not_built', detail: mesh.error ?? '' },
+        error: { code: stopped.has(mesh.part) ? 'rebuild_stopped' : 'not_built', detail: mesh.error ?? '' },
       };
     }
     // Standard parts are references, no body of the part (F-401): checks leave them out.

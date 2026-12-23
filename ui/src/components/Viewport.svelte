@@ -61,10 +61,7 @@
    * selected last, else the picked feature's; without one, the line shows
    * the project's.
    */
-  const shownPart = $derived.by(() => {
-    const id = core.selectedRefs.at(-1)?.part ?? core.selection?.part;
-    return core.parts.find((p) => p.id === id);
-  });
+  const shownPart = $derived(core.partInView);
 
   /** How many faces and edges the selection marks in the scene, for tests. */
   let marked = $state(0);

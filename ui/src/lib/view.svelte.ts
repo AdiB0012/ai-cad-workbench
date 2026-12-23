@@ -1,5 +1,6 @@
 // View state: which mode, panels and theme the window shows. It holds no
 // model data (AD-01): the model's state comes only from the core.
+import type { CheckName } from './core';
 import type { ModeId } from './modes';
 
 /** A side or bottom panel: open, minimized to a rail, or hidden. */
@@ -31,6 +32,12 @@ export const RESIZE_STEP = 16;
 export const THEMES = ['light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
 export type BottomTab = 'checks' | 'history';
+/**
+ * A cause the window brings into view (F-906): a part's checks in the
+ * issues panel, one check's row with `check`, or one of its print records
+ * in the project panel.
+ */
+export type Reveal = { part: string; check: CheckName | null } | { part: string; print: number };
 /**
  * A modal dialog over the window. One at a time. A recovery waiting for the
  * user's answer comes before every other dialog (F-115). `tool` is the form
@@ -68,6 +75,12 @@ export class View {
    * finding asks for them (F-504). `seq` makes each click a new request.
    */
   focus = $state<{ part: string; faces: string[]; seq: number } | null>(null);
+  /**
+   * The cause a click on a blocker asks to see (F-906). The panel that
+   * holds it shows it and clears the request, so a panel shown again later
+   * does not show it twice.
+   */
+  reveal = $state<Reveal | null>(null);
 
   constructor(theme: Theme = 'light') {
     this.theme = theme;
@@ -76,6 +89,20 @@ export class View {
   /** Asks the viewport to frame the faces `faces` of `part`. */
   frame(part: string, faces: string[]): void {
     this.focus = { part, faces: [...faces], seq: (this.focus?.seq ?? 0) + 1 };
+  }
+
+  /**
+   * Brings a cause into view: a part's checks, or one check of it, on the
+   * open Checks tab, or a print record in the open project panel (F-906).
+   */
+  show(reveal: Reveal): void {
+    if ('print' in reveal) {
+      this.expand('project');
+    } else {
+      this.bottomTab = 'checks';
+      this.expand('checks');
+    }
+    this.reveal = { ...reveal };
   }
 
   /** The header button: shows a hidden or minimized panel, hides an open one. */

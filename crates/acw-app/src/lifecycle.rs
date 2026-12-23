@@ -1,4 +1,5 @@
-//! Each part's lifecycle status, as the project tree shows it (F-900).
+//! Each part's lifecycle status, as the project tree shows it (F-900),
+//! and its next step, as the bottom panel names it (F-906).
 //!
 //! The rules are in [`acw_core::lifecycle`]. This module gathers what they
 //! read for one part of the open project: its version (AD-14), how its
@@ -100,10 +101,12 @@ pub fn of(
         _ => Vec::new(),
     };
     // F-903: every print of the part. Fit feedback (F-904) is not in the
-    // records yet, so no part is Fit confirmed.
+    // records yet, so no part is Fit confirmed: the next step of a Printed
+    // part names its newest print, where ACW-66 reports the fit (F-906).
     let prints: Vec<Print<'_>> = state
         .prints_of(part)
-        .map(|(_, record)| Print {
+        .map(|(id, record)| Print {
+            id,
             version: &record.version,
             ok: record.result == PrintResult::Ok,
             fit_confirmed: false,
