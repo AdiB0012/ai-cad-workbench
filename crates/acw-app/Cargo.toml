@@ -4,6 +4,7 @@ description = "Tauri shell: window, IPC commands and events (docs/architecture.m
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license-file.workspace = true
 publish.workspace = true
 default-run = "acw-app"
 
