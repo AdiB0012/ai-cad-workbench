@@ -1,0 +1,31 @@
+# The selection-based edit of the ticket (F-110): the user clicks the
+# plate's top and says "this face". The holes must still go through, which
+# only the volume shows.
+id = "thicker-face"
+group = "simple"
+title = "Make the selected face 2 mm thicker"
+covers = ["F-110"]
+setup = "plate-four-holes"
+
+[[round]]
+say = "Make this face 2 mm thicker."
+select = { part = "plate", face = "plate.end" }
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 40, 6]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 8
+  count = 4
+  pitch_mm = 20
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 13193.6
+  tol_pct = 0.3
+
+  [[round.check]]
+  kind = "checks_pass"

@@ -1,0 +1,65 @@
+{
+  "replies": [
+    {
+      "text": "Near the plate the round hangs over too far. A 45 degree chamfer prints.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 2 mm chamfer round the bottom in place of the round",
+            "steps": ["Delete the round", "Chamfer the four bottom edges by 2 mm"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "block",
+                "axis": "X",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "block",
+                "axis": "Y",
+                "min_mm": 39.95,
+                "max_mm": 40.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "block",
+                "axis": "Z",
+                "min_mm": 14.95,
+                "max_mm": 15.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "block"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The round goes, the chamfer comes.",
+      "calls": [
+        {"tool": "delete_feature", "input": {"part": "block", "id": "bottom_edge"}},
+        {
+          "tool": "add_chamfer",
+          "input": {
+            "part": "block",
+            "id": "bottom_chamfer",
+            "intent": "No sharp edge round the bottom, and no support",
+            "distance_mm": 2,
+            "edges": [
+              {"id": "front", "edge": ["block.start", "block.side[front]"]},
+              {"id": "right", "edge": ["block.start", "block.side[right]"]},
+              {"id": "back", "edge": ["block.start", "block.side[back]"]},
+              {"id": "left", "edge": ["block.start", "block.side[left]"]}
+            ]
+          }
+        }
+      ]
+    },
+    {"text": "The bottom edge has a chamfer and prints without supports."}
+  ]
+}

@@ -1,0 +1,35 @@
+id = "open-box"
+group = "simple"
+title = "Open box with thin walls, then thicker ones"
+covers = ["F-101"]
+
+[[round]]
+say = "Make an open box, 80 x 50 mm and 30 mm high on the outside. The walls and the floor are 2 mm thick, and the top is open."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [80, 50, 30]
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 22112
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Make the walls and the floor 3 mm thick. The outside stays the same."
+
+  [[round.check]]
+  kind = "box"
+  mm = [80, 50, 30]
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 32088
+  tol_pct = 0.5
+
+  [[round.check]]
+  kind = "checks_pass"

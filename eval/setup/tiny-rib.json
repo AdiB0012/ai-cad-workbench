@@ -1,0 +1,55 @@
+[
+  {"tool": "create_part", "input": {"part": "cover"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "cover",
+      "id": "outline",
+      "intent": "The outline of the cover plate",
+      "on": {"plane": "XY"},
+      "entities": [
+        {"id": "front", "line": {"from_mm": [-25, -15], "to_mm": [25, -15]}},
+        {"id": "right", "line": {"from_mm": [25, -15], "to_mm": [25, 15]}},
+        {"id": "back", "line": {"from_mm": [25, 15], "to_mm": [-25, 15]}},
+        {"id": "left", "line": {"from_mm": [-25, 15], "to_mm": [-25, -15]}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "cover",
+      "id": "plate",
+      "intent": "The cover plate",
+      "profile": "outline",
+      "distance_mm": 4,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "cover",
+      "id": "rib_outline",
+      "intent": "The rib's outline",
+      "on": {"face": "plate.end"},
+      "entities": [
+        {"id": "front", "line": {"from_mm": [-20, -0.15], "to_mm": [20, -0.15]}},
+        {"id": "right", "line": {"from_mm": [20, -0.15], "to_mm": [20, 0.15]}},
+        {"id": "back", "line": {"from_mm": [20, 0.15], "to_mm": [-20, 0.15]}},
+        {"id": "left", "line": {"from_mm": [-20, 0.15], "to_mm": [-20, -0.15]}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "cover",
+      "id": "rib",
+      "intent": "Stiffens the cover",
+      "profile": "rib_outline",
+      "distance_mm": 5,
+      "operation": "add"
+    }
+  }
+]

@@ -1,0 +1,108 @@
+//! The suite in `eval/` is what the spec and the ticket ask for (spec
+//! section 10, ACW-74). No worker and no model: reading the files is
+//! enough. `eval_tasks.rs` runs them.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::path::Path;
+
+use acw_eval::task::{Check, Group, Questions, Suite};
+
+fn suite() -> Suite {
+    Suite::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../eval")).unwrap()
+}
+
+#[test]
+fn the_suite_has_20_tasks_in_three_groups() {
+    let suite = suite();
+    assert_eq!(suite.tasks.len(), 20);
+    for group in Group::ALL {
+        let tasks = suite.tasks.iter().filter(|t| t.group == group).count();
+        assert!(tasks >= 5, "{} has {tasks} task(s)", group.name());
+    }
+}
+
+/// "References intact after one follow-up change": each task changes a part
+/// that is there, in a second round or on the project it starts from.
+#[test]
+fn every_task_changes_a_part_that_is_there() {
+    for task in suite().tasks {
+        assert!(
+            task.rounds.len() > 1 || task.setup.is_some(),
+            "{} has neither a follow-up nor a setup",
+            task.id
+        );
+    }
+}
+
+/// What the tickets behind the assistant left to this suite.
+#[test]
+fn the_suite_covers_what_other_tickets_left_to_it() {
+    let suite = suite();
+    let rounds = || suite.tasks.iter().flat_map(|t| &t.rounds);
+    // F-110: "make this face 2 mm thicker" with a face picked.
+    assert!(rounds().any(|r| r.select.is_some()));
+    // F-203: missing or conflicting sizes bring questions, a complete
+    // request brings none, and one task leaves every default.
+    let asked: Vec<_> = rounds()
+        .filter(|r| r.questions == Questions::Asked)
+        .collect();
+    assert!(asked.len() >= 2);
+    assert!(asked.iter().any(|r| r.answers.is_empty()));
+    assert!(rounds().any(|r| r.questions == Questions::None));
+    // F-204: the user edits the plan card.
+    assert!(rounds().any(|r| r.edit_plan.is_some()));
+}
+
+/// Every kind of hole of F-503 is measured against the fit table.
+#[test]
+fn every_kind_of_hole_is_in_the_suite() {
+    let suite = suite();
+    let mut kinds: Vec<&str> = suite
+        .tasks
+        .iter()
+        .flat_map(|t| &t.rounds)
+        .flat_map(|r| &r.checks)
+        .filter_map(|c| match c {
+            Check::Hole { hole_kind, .. } => Some(hole_kind.name()),
+            _ => None,
+        })
+        .collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    assert_eq!(
+        kinds,
+        [
+            "bearing_seat",
+            "captive_nut",
+            "clearance",
+            "heat_insert",
+            "plain",
+            "tapped"
+        ]
+    );
+}
+
+/// A file that no task names is a leftover, or a task that lost its name.
+#[test]
+fn every_reference_and_setup_belongs_to_a_task() {
+    let suite = suite();
+    let stems = |folder: &str| {
+        let mut found: Vec<String> = std::fs::read_dir(suite.root.join(folder))
+            .unwrap()
+            .map(|e| {
+                let path = e.unwrap().path();
+                path.file_stem().unwrap().to_str().unwrap().to_string()
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    let mut ids: Vec<String> = suite.tasks.iter().map(|t| t.id.clone()).collect();
+    ids.sort();
+    assert_eq!(stems("reference"), ids);
+    let mut setups: Vec<String> = suite.tasks.iter().filter_map(|t| t.setup.clone()).collect();
+    setups.sort();
+    setups.dedup();
+    assert_eq!(stems("setup"), setups);
+}

@@ -1,0 +1,42 @@
+[
+  {"tool": "create_part", "input": {"part": "rail"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "rail",
+      "id": "outline",
+      "intent": "The outline of the rail",
+      "on": {"plane": "XY"},
+      "entities": [
+        {"id": "front", "line": {"from_mm": [-150, -15], "to_mm": [150, -15]}},
+        {"id": "right", "line": {"from_mm": [150, -15], "to_mm": [150, 15]}},
+        {"id": "back", "line": {"from_mm": [150, 15], "to_mm": [-150, 15]}},
+        {"id": "left", "line": {"from_mm": [-150, 15], "to_mm": [-150, -15]}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "rail",
+      "id": "rail",
+      "intent": "The rail",
+      "profile": "outline",
+      "distance_mm": 10,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "rail",
+      "id": "screws",
+      "intent": "The screws that hold the rail",
+      "on": {"face": "rail.end"},
+      "kind": "clearance",
+      "at": [{"id": "left", "at_mm": [-140, 0]}, {"id": "right", "at_mm": [140, 0]}],
+      "size": "M3",
+      "depth_mm": "through"
+    }
+  }
+]

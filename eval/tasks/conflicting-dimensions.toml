@@ -1,0 +1,39 @@
+# The hole is wider than the cube, so the model must ask (F-203).
+id = "conflicting-dimensions"
+group = "simple"
+title = "Cube with a hole wider than itself"
+covers = ["F-203"]
+
+[[round]]
+say = "Make a 50 mm cube with a plain 60 mm hole straight through it, from the middle of its top to its bottom."
+questions = "asked"
+answers = ["The cube stays 50 mm. The hole is 30 mm, I mistyped it."]
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 50, 50]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 30
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 89657.1
+  tol_pct = 0.3
+
+[[round]]
+say = "Round the four upright edges on the outside with a 5 mm radius."
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 50, 50]
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 88584.1
+  tol_pct = 0.3
+
+  [[round.check]]
+  kind = "checks_pass"

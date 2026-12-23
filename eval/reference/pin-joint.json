@@ -1,0 +1,238 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A base with a 6 mm pin and a cap with its hole, sliding together",
+            "steps": [
+              "Create the part base: 30 x 30 x 10 mm",
+              "A 6 mm pin, 8 mm long, on its top",
+              "Create the part cap: 30 x 30 x 14 mm",
+              "The pin's hole in the cap's top, with a sliding fit"
+            ],
+            "assertions": [
+              {
+                "id": "base_long",
+                "kind": "size",
+                "part": "base",
+                "axis": "X",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "base_wide",
+                "kind": "size",
+                "part": "base",
+                "axis": "Y",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "base_high",
+                "kind": "size",
+                "part": "base",
+                "axis": "Z",
+                "min_mm": 17.95,
+                "max_mm": 18.05
+              },
+              {
+                "id": "cap_long",
+                "kind": "size",
+                "part": "cap",
+                "axis": "X",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "cap_wide",
+                "kind": "size",
+                "part": "cap",
+                "axis": "Y",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "cap_high",
+                "kind": "size",
+                "part": "cap",
+                "axis": "Z",
+                "min_mm": 13.95,
+                "max_mm": 14.05
+              },
+              {"id": "fits", "kind": "fits_target", "part": "base"},
+              {"id": "checks", "kind": "checks_pass", "part": "cap"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The base with its pin.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "base"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "base",
+            "id": "outline",
+            "intent": "The outline of the base",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "front", "line": {"from_mm": [-15, -15], "to_mm": [15, -15]}},
+              {"id": "right", "line": {"from_mm": [15, -15], "to_mm": [15, 15]}},
+              {"id": "back", "line": {"from_mm": [15, 15], "to_mm": [-15, 15]}},
+              {"id": "left", "line": {"from_mm": [-15, 15], "to_mm": [-15, -15]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "base",
+            "id": "block",
+            "intent": "The base",
+            "profile": "outline",
+            "distance_mm": 10,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_pin",
+          "input": {
+            "part": "base",
+            "id": "joint",
+            "intent": "The pin that joins base and cap",
+            "on": {"face": "block.end"},
+            "at": [{"id": "middle", "at_mm": [0, 0]}],
+            "end": "pin",
+            "diameter_mm": 6,
+            "length_mm": 8,
+            "fit": "sliding"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The cap with the hole.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "cap"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "cap",
+            "id": "outline",
+            "intent": "The outline of the cap",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "front", "line": {"from_mm": [-15, -15], "to_mm": [15, -15]}},
+              {"id": "right", "line": {"from_mm": [15, -15], "to_mm": [15, 15]}},
+              {"id": "back", "line": {"from_mm": [15, 15], "to_mm": [-15, 15]}},
+              {"id": "left", "line": {"from_mm": [-15, 15], "to_mm": [-15, -15]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "cap",
+            "id": "block",
+            "intent": "The cap",
+            "profile": "outline",
+            "distance_mm": 14,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_pin",
+          "input": {
+            "part": "cap",
+            "id": "joint",
+            "intent": "The pin that joins base and cap",
+            "on": {"face": "block.end"},
+            "at": [{"id": "middle", "at_mm": [0, 0]}],
+            "end": "hole",
+            "diameter_mm": 6,
+            "length_mm": 8,
+            "fit": "sliding"
+          }
+        }
+      ]
+    },
+    {"text": "Both parts are built."},
+    {
+      "text": "Both ends change together.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The pin and its hole at 8 mm",
+            "steps": ["Set the pin to 8 mm", "Set its hole to 8 mm"],
+            "assertions": [
+              {
+                "id": "base_long",
+                "kind": "size",
+                "part": "base",
+                "axis": "X",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "base_wide",
+                "kind": "size",
+                "part": "base",
+                "axis": "Y",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "base_high",
+                "kind": "size",
+                "part": "base",
+                "axis": "Z",
+                "min_mm": 17.95,
+                "max_mm": 18.05
+              },
+              {
+                "id": "cap_long",
+                "kind": "size",
+                "part": "cap",
+                "axis": "X",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "cap_wide",
+                "kind": "size",
+                "part": "cap",
+                "axis": "Y",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "cap_high",
+                "kind": "size",
+                "part": "cap",
+                "axis": "Z",
+                "min_mm": 13.95,
+                "max_mm": 14.05
+              },
+              {"id": "fits", "kind": "fits_target", "part": "base"},
+              {"id": "checks", "kind": "checks_pass", "part": "cap"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Both ends.",
+      "calls": [
+        {"tool": "set_feature", "input": {"part": "base", "id": "joint", "set": {"diameter_mm": 8}}},
+        {"tool": "set_feature", "input": {"part": "cap", "id": "joint", "set": {"diameter_mm": 8}}}
+      ]
+    },
+    {"text": "Pin and hole are 8 mm."}
+  ]
+}

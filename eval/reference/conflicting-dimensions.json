@@ -1,0 +1,183 @@
+{
+  "replies": [
+    {
+      "text": "A 60 mm hole does not fit into a 50 mm cube.",
+      "calls": [
+        {
+          "tool": "ask_questions",
+          "input": {
+            "questions": [
+              {
+                "question": "Which size is right: is the cube larger, or the hole smaller?",
+                "default": "The cube stays 50 mm and the hole is 40 mm"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "With a 30 mm hole, here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 50 mm cube with a 30 mm hole from top to bottom",
+            "steps": ["Create the part cube", "A 50 mm cube", "A plain 30 mm hole through its middle"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "cube",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "cube",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "cube",
+                "axis": "Z",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "hole",
+                "kind": "hole",
+                "part": "cube",
+                "feature": "bore",
+                "hole_kind": "plain",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {"id": "fits", "kind": "fits_target", "part": "cube"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The cube, then the hole.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "cube"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "cube",
+            "id": "outline",
+            "intent": "The outline of the cube",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "front", "line": {"from_mm": [-25, -25], "to_mm": [25, -25]}},
+              {"id": "right", "line": {"from_mm": [25, -25], "to_mm": [25, 25]}},
+              {"id": "back", "line": {"from_mm": [25, 25], "to_mm": [-25, 25]}},
+              {"id": "left", "line": {"from_mm": [-25, 25], "to_mm": [-25, -25]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "cube",
+            "id": "cube",
+            "intent": "The cube",
+            "profile": "outline",
+            "distance_mm": 50,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "cube",
+            "id": "bore",
+            "intent": "The hole through the cube",
+            "on": {"face": "cube.end"},
+            "kind": "plain",
+            "at": [{"id": "middle", "at_mm": [0, 0]}],
+            "diameter_mm": 30,
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {"text": "The cube is built with its hole."},
+    {
+      "text": "Here is the plan for the edges.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The cube with its four upright edges rounded at 5 mm",
+            "steps": ["Round the four upright edges with 5 mm"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "cube",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "cube",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "cube",
+                "axis": "Z",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "hole",
+                "kind": "hole",
+                "part": "cube",
+                "feature": "bore",
+                "hole_kind": "plain",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "cube"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The four edges.",
+      "calls": [
+        {
+          "tool": "add_fillet",
+          "input": {
+            "part": "cube",
+            "id": "upright",
+            "intent": "Rounded upright edges",
+            "radius_mm": 5,
+            "edges": [
+              {"id": "front_right", "edge": ["cube.side[front]", "cube.side[right]"]},
+              {"id": "back_right", "edge": ["cube.side[right]", "cube.side[back]"]},
+              {"id": "back_left", "edge": ["cube.side[back]", "cube.side[left]"]},
+              {"id": "front_left", "edge": ["cube.side[left]", "cube.side[front]"]}
+            ]
+          }
+        }
+      ]
+    },
+    {"text": "The upright edges are round."}
+  ]
+}

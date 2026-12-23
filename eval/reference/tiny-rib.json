@@ -1,0 +1,62 @@
+{
+  "replies": [
+    {
+      "text": "The rib is 0.3 mm thick, less than the nozzle's 0.4 mm.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The rib 1 mm thick",
+            "steps": ["Set the rib's outline to 40 x 1 mm"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "cover",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "cover",
+                "axis": "Y",
+                "min_mm": 29.95,
+                "max_mm": 30.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "cover",
+                "axis": "Z",
+                "min_mm": 8.95,
+                "max_mm": 9.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "cover"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change.",
+      "calls": [
+        {
+          "tool": "edit_sketch",
+          "input": {
+            "part": "cover",
+            "id": "rib_outline",
+            "upsert": [
+              {"id": "front", "line": {"from_mm": [-20, -0.5], "to_mm": [20, -0.5]}},
+              {"id": "right", "line": {"from_mm": [20, -0.5], "to_mm": [20, 0.5]}},
+              {"id": "back", "line": {"from_mm": [20, 0.5], "to_mm": [-20, 0.5]}},
+              {"id": "left", "line": {"from_mm": [-20, 0.5], "to_mm": [-20, -0.5]}}
+            ]
+          }
+        }
+      ]
+    },
+    {"text": "The rib is 1 mm thick and prints."}
+  ]
+}

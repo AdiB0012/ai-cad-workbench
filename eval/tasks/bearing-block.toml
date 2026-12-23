@@ -1,0 +1,49 @@
+id = "bearing-block"
+group = "fits"
+title = "Bearing block for a 608, then a 625"
+covers = ["F-503"]
+
+[[round]]
+say = "Make a bearing block, 40 x 40 mm and 15 mm high, with a seat for a 608 ball bearing in the middle of its top. Add four through holes with clearance for M4 screws, one near each corner, each 5.5 mm from both edges."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [40, 40, 15]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "bearing_seat"
+  size = "608"
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M4"
+  count = 4
+  pitch_mm = 29
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "I only have a 625 bearing here. Change the seat for that one and leave the rest."
+
+  [[round.check]]
+  kind = "box"
+  mm = [40, 40, 15]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "bearing_seat"
+  size = "625"
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M4"
+  count = 4
+  pitch_mm = 29
+
+  [[round.check]]
+  kind = "checks_pass"

@@ -1,0 +1,41 @@
+id = "tapped-standoff"
+group = "fits"
+title = "Hexagonal standoff with a thread, M3 then M4"
+covers = ["F-503"]
+
+[[round]]
+say = "Make a hexagonal standoff, 10 mm across its flats and 20 mm tall. In the middle of its top is a hole where an M3 screw cuts its own thread into the plastic."
+questions = "none"
+
+  # Across the flats, and across the corners: 10 mm / cos(30 deg).
+  [[round.check]]
+  kind = "box"
+  mm = [10, 11.547, 20]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "tapped"
+  size = "M3"
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 1691.6
+  tol_pct = 1
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Make it 25 mm tall, and for an M4 screw."
+
+  [[round.check]]
+  kind = "box"
+  mm = [10, 11.547, 25]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "tapped"
+  size = "M4"
+
+  [[round.check]]
+  kind = "checks_pass"

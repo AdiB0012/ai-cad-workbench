@@ -1,0 +1,51 @@
+# The first spike prompt of R0 (ACW-13): a flat part, two plain holes, then
+# a pocket cut into its top.
+id = "plate-two-holes"
+group = "simple"
+title = "Plate with two holes, then thicker with a pocket"
+covers = ["F-101", "F-205"]
+
+[[round]]
+say = "Make a plate, 60 x 40 mm and 6 mm thick, with two plain 5 mm holes straight through it. The holes are 40 mm apart along the long side, centred on the plate."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 40, 6]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 5
+  count = 2
+  pitch_mm = 40
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 14164.4
+  tol_pct = 0.3
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "Make the plate 8 mm thick, and cut a pocket 20 x 10 mm and 3 mm deep into the middle of its top. The holes stay."
+
+  [[round.check]]
+  kind = "box"
+  mm = [60, 40, 8]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "plain"
+  diameter_mm = 5
+  count = 2
+  pitch_mm = 40
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 18285.8
+  tol_pct = 0.3
+
+  [[round.check]]
+  kind = "checks_pass"

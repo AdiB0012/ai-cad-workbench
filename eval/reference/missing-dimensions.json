@@ -1,0 +1,193 @@
+{
+  "replies": [
+    {
+      "text": "Three sizes are missing.",
+      "calls": [
+        {
+          "tool": "ask_questions",
+          "input": {
+            "questions": [
+              {
+                "question": "How long, wide and thick is the plate?",
+                "default": "60 x 20 mm, 4 mm thick"
+              },
+              {"question": "Which screws go through the holes?", "default": "M4, with clearance"},
+              {"question": "How far are the holes from the ends?", "default": "8 mm"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "With those sizes, here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 60 x 20 x 4 mm plate with an M4 clearance hole at each end",
+            "steps": [
+              "Create the part plate",
+              "A 60 x 20 mm plate, 4 mm thick",
+              "Two M4 clearance holes, 8 mm from the ends"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "plate",
+                "axis": "X",
+                "min_mm": 59.95,
+                "max_mm": 60.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Y",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "plate",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M4"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "plate"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The plate and its holes.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "plate"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "plate",
+            "id": "outline",
+            "intent": "The outline of the plate",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "front", "line": {"from_mm": [-30, -10], "to_mm": [30, -10]}},
+              {"id": "right", "line": {"from_mm": [30, -10], "to_mm": [30, 10]}},
+              {"id": "back", "line": {"from_mm": [30, 10], "to_mm": [-30, 10]}},
+              {"id": "left", "line": {"from_mm": [-30, 10], "to_mm": [-30, -10]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "plate",
+            "id": "plate",
+            "intent": "The plate",
+            "profile": "outline",
+            "distance_mm": 4,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "plate",
+            "id": "screws",
+            "intent": "The screws that hold the plate",
+            "on": {"face": "plate.end"},
+            "kind": "clearance",
+            "at": [{"id": "left", "at_mm": [-22, 0]}, {"id": "right", "at_mm": [22, 0]}],
+            "size": "M4",
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {"text": "The plate is built."},
+    {
+      "text": "Now with your sizes.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The plate at 70 x 20 x 4 mm, its M4 holes 8 mm from the ends",
+            "steps": ["Move the outline's ends to 70 mm", "Move the holes to 8 mm from the new ends"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "plate",
+                "axis": "X",
+                "min_mm": 69.95,
+                "max_mm": 70.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Y",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Z",
+                "min_mm": 3.95,
+                "max_mm": 4.05
+              },
+              {
+                "id": "screws",
+                "kind": "hole",
+                "part": "plate",
+                "feature": "screws",
+                "hole_kind": "clearance",
+                "size": "M4"
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "plate"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The outline, then the holes.",
+      "calls": [
+        {
+          "tool": "edit_sketch",
+          "input": {
+            "part": "plate",
+            "id": "outline",
+            "upsert": [
+              {"id": "front", "line": {"from_mm": [-35, -10], "to_mm": [35, -10]}},
+              {"id": "right", "line": {"from_mm": [35, -10], "to_mm": [35, 10]}},
+              {"id": "back", "line": {"from_mm": [35, 10], "to_mm": [-35, 10]}},
+              {"id": "left", "line": {"from_mm": [-35, 10], "to_mm": [-35, -10]}}
+            ]
+          }
+        },
+        {
+          "tool": "set_feature",
+          "input": {
+            "part": "plate",
+            "id": "screws",
+            "set": {"at": [{"id": "left", "at_mm": [-27, 0]}, {"id": "right", "at_mm": [27, 0]}]}
+          }
+        }
+      ]
+    },
+    {"text": "The plate has your sizes."}
+  ]
+}

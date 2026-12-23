@@ -1,0 +1,162 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 50 x 50 x 5 mm plate with a 10 mm hole",
+            "steps": [
+              "Create the part plate",
+              "A 50 x 50 mm plate, 5 mm thick",
+              "A plain 10 mm hole through its middle"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "plate",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Z",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {
+                "id": "hole",
+                "kind": "hole",
+                "part": "plate",
+                "feature": "bore",
+                "hole_kind": "plain",
+                "min_mm": 9.95,
+                "max_mm": 10.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "plate"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "With your 8 mm.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "plate"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "plate",
+            "id": "outline",
+            "intent": "The outline of the plate, 8 mm thick as the plan says",
+            "on": {"plane": "XY"},
+            "entities": [
+              {"id": "front", "line": {"from_mm": [-25, -25], "to_mm": [25, -25]}},
+              {"id": "right", "line": {"from_mm": [25, -25], "to_mm": [25, 25]}},
+              {"id": "back", "line": {"from_mm": [25, 25], "to_mm": [-25, 25]}},
+              {"id": "left", "line": {"from_mm": [-25, 25], "to_mm": [-25, -25]}}
+            ]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "plate",
+            "id": "plate",
+            "intent": "The plate, 8 mm thick as the plan says",
+            "profile": "outline",
+            "distance_mm": 8,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "plate",
+            "id": "bore",
+            "intent": "The hole in the middle",
+            "on": {"face": "plate.end"},
+            "kind": "plain",
+            "at": [{"id": "middle", "at_mm": [0, 0]}],
+            "diameter_mm": 10,
+            "depth_mm": "through"
+          }
+        }
+      ]
+    },
+    {"text": "The plate is built, 8 mm thick."},
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 1 mm chamfer round the top",
+            "steps": ["Chamfer the four top edges by 1 mm"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "plate",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "plate",
+                "axis": "Z",
+                "min_mm": 7.95,
+                "max_mm": 8.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "plate"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The chamfer.",
+      "calls": [
+        {
+          "tool": "add_chamfer",
+          "input": {
+            "part": "plate",
+            "id": "top_edge",
+            "intent": "No sharp edge round the top",
+            "distance_mm": 1,
+            "edges": [
+              {"id": "front", "edge": ["plate.end", "plate.side[front]"]},
+              {"id": "right", "edge": ["plate.end", "plate.side[right]"]},
+              {"id": "back", "edge": ["plate.end", "plate.side[back]"]},
+              {"id": "left", "edge": ["plate.end", "plate.side[left]"]}
+            ]
+          }
+        }
+      ]
+    },
+    {"text": "The top edges have their chamfer."}
+  ]
+}

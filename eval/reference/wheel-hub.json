@@ -1,0 +1,215 @@
+{
+  "replies": [
+    {
+      "text": "Here is the plan.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "A 50 mm hub disc with a 20 mm boss, a 6 mm bore and five 5 mm holes on a 36 mm circle",
+            "steps": [
+              "Create the part hub",
+              "A disc 50 mm in diameter, 8 mm thick",
+              "A boss 20 mm in diameter, 10 mm high, on the disc",
+              "A 6 mm hole through the axis",
+              "One 5 mm hole on the 36 mm circle, then five of them round the axis"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "hub",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "hub",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "hub",
+                "axis": "Z",
+                "min_mm": 17.95,
+                "max_mm": 18.05
+              },
+              {
+                "id": "bore",
+                "kind": "hole",
+                "part": "hub",
+                "feature": "bore",
+                "hole_kind": "plain",
+                "min_mm": 5.95,
+                "max_mm": 6.05
+              },
+              {
+                "id": "ring",
+                "kind": "hole",
+                "part": "hub",
+                "feature": "bolt",
+                "hole_kind": "plain",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {"id": "fits", "kind": "fits_target", "part": "hub"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The disc and the boss.",
+      "calls": [
+        {"tool": "create_part", "input": {"part": "hub"}},
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "hub",
+            "id": "disc_outline",
+            "intent": "The disc's outline",
+            "on": {"plane": "XY"},
+            "entities": [{"id": "rim", "circle": {"centre_mm": [0, 0], "d_mm": 50}}]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "hub",
+            "id": "disc",
+            "intent": "The disc the wheel sits on",
+            "profile": "disc_outline",
+            "distance_mm": 8,
+            "operation": "new"
+          }
+        },
+        {
+          "tool": "add_sketch",
+          "input": {
+            "part": "hub",
+            "id": "boss_outline",
+            "intent": "The boss's outline",
+            "on": {"face": "disc.end"},
+            "entities": [{"id": "round", "circle": {"centre_mm": [0, 0], "d_mm": 20}}]
+          }
+        },
+        {
+          "tool": "add_extrude",
+          "input": {
+            "part": "hub",
+            "id": "boss",
+            "intent": "The boss round the axle",
+            "profile": "boss_outline",
+            "distance_mm": 10,
+            "operation": "add"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Now the holes.",
+      "calls": [
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "hub",
+            "id": "bore",
+            "intent": "The axle goes through",
+            "on": {"face": "boss.end"},
+            "kind": "plain",
+            "at": [{"id": "axle", "at_mm": [0, 0]}],
+            "diameter_mm": 6,
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_hole",
+          "input": {
+            "part": "hub",
+            "id": "bolt",
+            "intent": "A wheel bolt goes through",
+            "on": {"face": "disc.end"},
+            "kind": "plain",
+            "at": [{"id": "first", "at_mm": [18, 0]}],
+            "diameter_mm": 5,
+            "depth_mm": "through"
+          }
+        },
+        {
+          "tool": "add_pattern",
+          "input": {
+            "part": "hub",
+            "id": "ring",
+            "intent": "The bolts, evenly spaced",
+            "features": ["bolt"],
+            "polar": {"axis": {"axis": "Z"}, "count": 5}
+          }
+        }
+      ]
+    },
+    {"text": "The hub is built."},
+    {
+      "text": "Only the ring changes.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The hub with six holes on the 36 mm circle",
+            "steps": ["Set the ring's count to 6"],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "hub",
+                "axis": "X",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "wide",
+                "kind": "size",
+                "part": "hub",
+                "axis": "Y",
+                "min_mm": 49.95,
+                "max_mm": 50.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "hub",
+                "axis": "Z",
+                "min_mm": 17.95,
+                "max_mm": 18.05
+              },
+              {
+                "id": "ring",
+                "kind": "hole",
+                "part": "hub",
+                "feature": "bolt",
+                "hole_kind": "plain",
+                "min_mm": 4.95,
+                "max_mm": 5.05
+              },
+              {"id": "fits", "kind": "fits_target", "part": "hub"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "One change.",
+      "calls": [
+        {
+          "tool": "set_feature",
+          "input": {"part": "hub", "id": "ring", "set": {"polar": {"axis": {"axis": "Z"}, "count": 6}}}
+        }
+      ]
+    },
+    {"text": "The ring has six holes."}
+  ]
+}
