@@ -450,8 +450,9 @@ pub async fn detect(
 pub struct ModelChoice {
     pub id: &'static str,
     pub label: &'static str,
-    /// Anthropic keeps its requests and replies for 30 days, whatever else
-    /// the account agreed. The settings say so.
+    /// Anthropic keeps its requests and replies for 30 days, unless it
+    /// approved the organization to use the model without that. The settings
+    /// say so.
     pub retained: bool,
 }
 

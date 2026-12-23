@@ -986,7 +986,7 @@ export type ModelProvider = 'anthropic' | 'claude_code' | 'openai_compatible';
 export interface ModelChoice {
   id: string;
   label: string;
-  /** Anthropic keeps its requests and replies for 30 days, whatever else the account agreed. */
+  /** Anthropic keeps its requests and replies for 30 days, unless it approved the organization to use the model without that. */
   retained: boolean;
 }
 

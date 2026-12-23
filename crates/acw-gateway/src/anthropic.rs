@@ -104,12 +104,13 @@ pub const MODELS: &[(&str, &str)] = &[
 /// The models of [`MODELS`] that Anthropic serves only while it may keep
 /// their requests and replies for 30 days ("Covered Models" in
 /// <https://platform.claude.com/docs/en/manage-claude/api-and-data-retention>,
-/// read on 2026-12-23). An organization with zero data retention allows it
-/// first, or the API refuses them.
+/// read on 2026-12-23). An organization with zero data retention allows
+/// that for a workspace, or has Anthropic's approval to use them without it;
+/// otherwise the API refuses them.
 const RETAINED: &[&str] = &["claude-opus-5-6", "claude-fable-5-2"];
 
 /// Whether Anthropic keeps the requests to `model`, and its replies, for 30
-/// days, whatever else the account agreed.
+/// days, unless it approved the organization to use the model without that.
 pub fn retained(model: &str) -> bool {
     RETAINED.contains(&model)
 }

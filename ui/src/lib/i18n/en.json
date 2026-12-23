@@ -830,7 +830,7 @@
   "model.api.about": "Pay per use with a key from the Claude Console. Use this when other people use the app too.",
   "model.api.ready": "Uses the API key saved in the system keychain.",
   "model.api.noKey": "Save an API key in Settings, AI providers first.",
-  "model.retained": "Anthropic keeps what you send to {models}, and the replies, for at least 30 days. An organization with zero data retention must allow this first.",
+  "model.retained": "Anthropic keeps what you send to {models}, and the replies, for at least 30 days, unless it has approved your organization to use them with zero data retention.",
   "model.local.title": "Local model or other server",
   "model.local.about": "Ollama, LM Studio or any server with the OpenAI chat API. A server on this computer keeps working in local-only mode.",
   "model.local.key": "Only if the server needs one",
