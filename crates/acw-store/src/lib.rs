@@ -12,7 +12,7 @@
 //! intent.jsonl    design intent, one record per line
 //! prints.jsonl    print records and fit feedback, one per line
 //! checks/         latest check results
-//! logs/agent/     tool-call log per session
+//! logs/agent/     tool-call log per session, and the conversations in chats/
 //! exports/        STEP, STL, 3MF
 //! .acw/           journal and project lock; not versioned
 //! .cache/         meshes, solids and renders; safe to delete; not versioned
@@ -35,7 +35,11 @@
 //! project: the materials the user edited or added, the calibrated fit
 //! tables, the cost ledger (F-305), and later the other catalogues of the
 //! architecture's "Library database".
+//!
+//! The assistant's conversations are files of a project too ([`chats`],
+//! D-11). What a line of one means is `acw-agent`'s business.
 
+pub mod chats;
 pub mod error;
 pub mod files;
 pub mod layout;
@@ -44,6 +48,7 @@ pub mod migrate;
 pub mod project;
 pub mod session;
 
+pub use chats::{ChatFile, Listed};
 pub use error::Error;
 pub use library::ledger::{LedgerRow, LedgerTotal};
 pub use library::{CalibrationRow, Library, MaterialRow, PrinterRow};

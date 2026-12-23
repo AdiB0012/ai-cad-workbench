@@ -20,6 +20,7 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use crate::error::Error;
 
+pub mod chats;
 pub mod ledger;
 
 /// The library's file name in the app-data folder.
@@ -67,6 +68,12 @@ pub const MIGRATIONS: &[&str] = &[
     "CREATE TABLE printer_profiles (
         id TEXT PRIMARY KEY NOT NULL,
         toml TEXT NOT NULL
+    ) STRICT;",
+    // Version 5 (ACW-90, NF-12): the conversation files this app wrote,
+    // each as the SHA-256 of its bytes. A file that is not here came from
+    // somewhere else, so its text counts as outside text.
+    "CREATE TABLE chat_files (
+        sha256 TEXT PRIMARY KEY NOT NULL
     ) STRICT;",
 ];
 
@@ -374,8 +381,8 @@ mod tests {
     #[test]
     fn a_new_library_has_the_current_schema_and_no_rows() {
         let library = Library::in_memory().unwrap();
-        assert_eq!(version(library.path(), &library.conn).unwrap(), 4);
-        assert_eq!(schema_version(), 4);
+        assert_eq!(version(library.path(), &library.conn).unwrap(), 5);
+        assert_eq!(schema_version(), 5);
         assert!(library.ledger_month("2026-12").unwrap().is_empty());
         assert!(library.materials().unwrap().is_empty());
         assert!(library.calibrations().unwrap().is_empty());
@@ -580,6 +587,17 @@ mod tests {
             vec![calibration("bambu-lab-p1s", "pla", "new")]
         );
         assert_eq!(library.printers().unwrap(), vec![printer("user-a", "p")]);
+    }
+
+    #[test]
+    fn a_conversation_file_is_known_by_its_digest() {
+        let library = Library::in_memory().unwrap();
+        assert!(!library.has_chat_file("ab12").unwrap());
+        library.add_chat_file("ab12").unwrap();
+        library.add_chat_file("ab12").unwrap();
+        assert!(library.has_chat_file("ab12").unwrap());
+        library.remove_chat_file("ab12").unwrap();
+        assert!(!library.has_chat_file("ab12").unwrap());
     }
 
     #[test]

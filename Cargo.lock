@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "acw-gateway",
  "acw-tools",
+ "serde",
  "serde_json",
 ]
 
@@ -150,6 +151,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "toml",
 ]

@@ -43,8 +43,13 @@
 //! every request is sized to the model's context window: when it would
 //! not fit, old tool results give way to notes and earlier turns are left
 //! out ([`context`]).
+//!
+//! A conversation outlives the app (D-11): it says what its file does not
+//! hold yet, and comes back from that file with its marks on outside text
+//! ([`saved`]).
 
 pub mod context;
+pub mod saved;
 mod toolbox;
 
 use std::collections::BTreeSet;
@@ -305,7 +310,12 @@ pub struct Attached {
     pub id: u64,
     /// The file's name, for the window. The model is not told it.
     pub name: String,
-    pub image: Image,
+    pub media_type: MediaType,
+    /// The image's size in bytes.
+    pub bytes: usize,
+    /// The image itself. A conversation read back from its file has none:
+    /// the file says that there was an image, not what it showed.
+    pub image: Option<Image>,
 }
 
 /// Where a message stands.
@@ -324,6 +334,9 @@ pub enum State {
     /// The turn reached one of its limits here and stopped; the entry's
     /// `limit` says which (F-209).
     Limit,
+    /// The project closed before the reply ended, or while one of its calls
+    /// waited for the user's click ([`saved`]).
+    Interrupted,
 }
 
 /// One message of the conversation.
@@ -435,6 +448,9 @@ pub enum PlanState {
     /// The build ended before Verify, stopped, failed or cut off: nothing
     /// of it was kept.
     Stopped,
+    /// The project closed before the user accepted the change: nothing of
+    /// it was kept ([`saved`]).
+    Lost,
 }
 
 /// A plan card: the plan the model submitted with `submit_plan`, and what
@@ -839,6 +855,24 @@ pub struct Conversation {
     estimated: u64,
     /// The window a request needed that did not fit, in tokens.
     needed: u64,
+    /// The id before the conversation's first: its file counts from 1.
+    before: u64,
+    /// What the conversation's file does not hold yet.
+    unsaved: Unsaved,
+    /// Whose file the conversation came from. Unless it is this app's own,
+    /// all of it counts as outside text (NF-12).
+    origin: saved::Origin,
+}
+
+/// What a conversation's file does not hold yet ([`saved`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Unsaved {
+    /// Something changed.
+    any: bool,
+    /// The messages that changed.
+    entries: BTreeSet<u64>,
+    /// The plan cards that changed, by the reply that proposed each.
+    plans: BTreeSet<u64>,
 }
 
 impl Conversation {
@@ -871,7 +905,23 @@ impl Conversation {
             scale: 1.0,
             estimated: 0,
             needed: 0,
+            before: next_id.saturating_sub(1),
+            unsaved: Unsaved::default(),
+            origin: saved::Origin::Own,
         }
+    }
+
+    /// The entry `id` changed since the file was written.
+    fn entry_changed(&mut self, id: u64) {
+        self.unsaved.any = true;
+        self.unsaved.entries.insert(id);
+    }
+
+    /// The plan card of the reply `reply` changed since the file was
+    /// written.
+    fn plan_changed(&mut self, reply: u64) {
+        self.unsaved.any = true;
+        self.unsaved.plans.insert(reply);
     }
 
     /// The limits the next turn takes; a turn under way keeps its own
@@ -1064,27 +1114,33 @@ impl Conversation {
         &self.plans
     }
 
-    /// The plan the build follows while its turn runs: the approved plan
-    /// of the card that is building.
-    fn building(&mut self) -> Option<&mut Plan> {
-        self.plans
-            .last_mut()
-            .filter(|p| p.state == PlanState::Building)
+    /// The card that is building, to read.
+    fn building(&self) -> Option<&Plan> {
+        self.plans.last().filter(|p| p.state == PlanState::Building)
+    }
+
+    /// The card that is building, to change: it counts as changed.
+    fn building_mut(&mut self) -> Option<&mut Plan> {
+        let reply = self.building()?.reply;
+        self.plan_changed(reply);
+        self.plans.last_mut()
     }
 
     /// The gate's view of the turn's calls. Every image the conversation
     /// carries is outside content, and so is a tool result that quotes an
     /// imported file. The model sees both for as long as the conversation
     /// lasts, so a conversation with one counts as having read outside
-    /// text, in this turn and every later one (NF-12).
+    /// text, in this turn and every later one (NF-12). So does one from a
+    /// file this app did not write: any of its text may come from outside.
     pub fn context(&self) -> Context {
         Context {
             actor: Actor::Agent,
             phase: Some(self.phase),
-            read_outside_text: self
-                .entries
-                .iter()
-                .any(|e| !e.images.is_empty() || e.calls.iter().any(|c| c.quotes_outside_text)),
+            read_outside_text: self.origin != saved::Origin::Own
+                || self
+                    .entries
+                    .iter()
+                    .any(|e| !e.images.is_empty() || e.calls.iter().any(|c| c.quotes_outside_text)),
         }
     }
 
@@ -1111,12 +1167,23 @@ impl Conversation {
         self.draft.push(Attached {
             id,
             name: name.to_string(),
-            image: Image {
+            media_type,
+            bytes: bytes.len(),
+            image: Some(Image {
                 media_type,
                 bytes: bytes.into(),
-            },
+            }),
         });
         Ok(id)
+    }
+
+    /// Takes over the images attached to `other`'s next message: they stay
+    /// for the next message when the user goes on in this conversation.
+    pub fn take_draft(&mut self, other: &mut Self) {
+        for mut attached in std::mem::take(&mut other.draft) {
+            attached.id = self.take_id();
+            self.draft.push(attached);
+        }
     }
 
     /// Takes an image off the next message.
@@ -1240,6 +1307,7 @@ impl Conversation {
         let edited = edited.filter(|e| *e != card.proposed);
         card.state = PlanState::Building;
         card.approved = Some(edited.clone().unwrap_or_else(|| card.proposed.clone()));
+        self.plan_changed(plan);
         let mut entry = Entry::new(self.take_id(), Role::User);
         entry.approval = Some(Approval {
             plan,
@@ -1271,8 +1339,11 @@ impl Conversation {
             .filter(|p| p.state == PlanState::Review)
         {
             card.state = state;
+            let reply = card.reply;
+            self.plan_changed(reply);
         }
         self.waiting = None;
+        self.unsaved.any = true;
         Ok(())
     }
 
@@ -1307,8 +1378,10 @@ impl Conversation {
         for plan in &mut self.plans {
             if plan.state == PlanState::Proposed {
                 plan.state = PlanState::SetAside;
+                self.unsaved.plans.insert(plan.reply);
             }
         }
+        self.entry_changed(entry.id);
         self.entries.push(entry);
         self.waiting = None;
         self.pending = None;
@@ -1334,12 +1407,15 @@ impl Conversation {
         let id = self.take_id();
         let mut entry = Entry::new(id, Role::Assistant);
         entry.state = State::Streaming;
+        self.entry_changed(id);
         self.entries.push(entry);
         self.turn = Some(id);
         Some((id, request))
     }
 
+    /// The entry `id`, to change: it counts as changed.
     fn entry_mut(&mut self, id: u64) -> Option<&mut Entry> {
+        self.entry_changed(id);
         self.entries.iter_mut().find(|e| e.id == id)
     }
 
@@ -1630,6 +1706,7 @@ impl Conversation {
             return Finished::Idle;
         }
         if let Some(proposed) = so_far.proposed {
+            self.plan_changed(id);
             self.plans.push(Plan {
                 reply: id,
                 proposed,
@@ -1682,10 +1759,10 @@ impl Conversation {
         if let Some(entry) = self.entry_mut(id) {
             entry.verdict = Some(verdict.clone());
         }
-        let Some(card) = self.building() else {
+        let Some(card) = self.building_mut() else {
             return Finished::Idle;
         };
-        card.rounds += 1;
+        card.rounds = card.rounds.saturating_add(1);
         card.verdict = Some(verdict);
         let fix = failed && card.rounds < MAX_VERIFY_ROUNDS;
         if fix && over.is_none() {
@@ -1695,7 +1772,7 @@ impl Conversation {
                 None => over = Some(self.reached(Limit::Context)),
             }
         }
-        let Some(card) = self.building() else {
+        let Some(card) = self.building_mut() else {
             return Finished::Idle;
         };
         card.state = PlanState::Review;
@@ -1751,6 +1828,7 @@ impl Conversation {
             let tokens = usage.input_tokens.saturating_add(usage.output_tokens);
             let cost = price.map(|price| price.cost_usd(usage));
             self.session.add(tokens, cost);
+            self.unsaved.any = true;
         }
     }
 
@@ -1823,7 +1901,7 @@ impl Conversation {
         if self.phase != Phase::Act {
             return;
         }
-        if let Some(card) = self.building() {
+        if let Some(card) = self.building_mut() {
             card.state = PlanState::Stopped;
             card.ended = Some(id);
         }
@@ -2244,13 +2322,16 @@ impl Conversation {
         out
     }
     /// The images the request carries: the newest first, while they fit
-    /// in [`IMAGE_BUDGET`].
+    /// in [`IMAGE_BUDGET`]. An image whose pixels are gone goes nowhere.
     fn images_within_budget(&self) -> BTreeSet<u64> {
         let mut left = IMAGE_BUDGET;
         let mut kept = BTreeSet::new();
         for entry in self.entries.iter().rev() {
             for attached in entry.images.iter().rev() {
-                let bytes = attached.image.bytes.len();
+                let Some(image) = &attached.image else {
+                    continue;
+                };
+                let bytes = image.bytes.len();
                 if bytes <= left {
                     left -= bytes;
                     kept.insert(attached.id);
@@ -2340,13 +2421,19 @@ fn user_parts(entry: &Entry, kept: &BTreeSet<u64>, images: bool, plans: &[Plan])
     if !entry.selection.is_empty() {
         parts.push(Part::Text(selection_text(&entry.selection)));
     }
-    let mut left_out = 0;
+    let (mut left_out, mut gone) = (0, 0);
     for attached in &entry.images {
-        if kept.contains(&attached.id) {
-            parts.push(Part::Image(attached.image.clone()));
-        } else {
-            left_out += 1;
+        match &attached.image {
+            Some(image) if kept.contains(&attached.id) => parts.push(Part::Image(image.clone())),
+            Some(_) => left_out += 1,
+            None => gone += 1,
         }
+    }
+    if gone > 0 {
+        parts.push(Part::Text(format!(
+            "[{gone} image(s) the user attached here were not kept when the project closed. Ask \
+             for them again if you need them.]"
+        )));
     }
     if left_out > 0 && !images {
         parts.push(Part::Text(format!(
@@ -2551,6 +2638,10 @@ fn outcome_text(state: PlanState) -> Option<&'static str> {
             Some("The user rejected the change: the model is as it was before the plan.")
         }
         PlanState::Stopped => Some("The build ended before Verify: nothing of it was kept."),
+        PlanState::Lost => Some(
+            "The project was closed before the user accepted the change: nothing of it was kept, and the \
+             model is as it was before the plan.",
+        ),
         _ => None,
     }
 }

@@ -34,7 +34,7 @@
 
 use acw_checks::{Check as PrintCheck, CheckResult, Status as PrintStatus};
 use acw_core::ProjectState;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use acw_print::VolumeVerdict;
@@ -62,7 +62,7 @@ pub enum Depth {
 }
 
 /// Where one assertion stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
     /// Code measured it, and it holds.
@@ -78,7 +78,7 @@ pub enum Status {
 }
 
 /// One assertion as Verify found it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Check {
     /// The assertion's id in the plan.
     pub id: String,
@@ -111,7 +111,7 @@ impl Check {
 }
 
 /// The plan's assertions as Verify found them, in the plan's order.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Verdict {
     pub checks: Vec<Check>,
 }

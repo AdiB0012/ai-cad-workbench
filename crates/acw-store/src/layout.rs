@@ -14,6 +14,8 @@ pub const GITIGNORE: &str = ".gitignore";
 pub const PARTS: &str = "parts";
 pub const CHECKS: &str = "checks";
 pub const AGENT_LOGS: &str = "logs/agent";
+/// Inside `logs/agent/`: the assistant's conversations, one file each.
+pub const CHATS: &str = "logs/agent/chats";
 pub const EXPORTS: &str = "exports";
 /// Journal and project lock. Not versioned.
 pub const ACW: &str = ".acw";

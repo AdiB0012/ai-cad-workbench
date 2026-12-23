@@ -21,6 +21,7 @@ use acw_rules::Values;
 use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 
 use crate::chat::{ChatView, to_agent};
+use crate::chats::{Chats, ChatsView};
 use crate::first_run::FirstRun;
 use crate::fixes::{Failed, FixesView};
 use crate::keys::{KeyStatus, KeysView};
@@ -72,6 +73,8 @@ pub struct Slices {
     pub selection: Vec<Selected>,
     /// The assistant panel's conversation (F-200).
     pub chat: ChatView,
+    /// The project's conversations, for the menu of earlier ones (D-11).
+    pub chats: ChatsView,
     /// Local-only mode and the connection log (F-304, NF-17).
     pub privacy: PrivacyView,
     /// Which providers have an API key in the OS keychain (F-306).
@@ -638,6 +641,8 @@ pub struct Workbench {
     selection: Vec<Selected>,
     /// The assistant's conversation. It belongs to the open project.
     chat: Conversation,
+    /// The project's conversations and the file of the one above (D-11).
+    chats: Chats,
     /// The model the assistant talks to, once one is connected.
     provider: Option<Arc<dyn Provider>>,
     /// What the connected model's tokens cost; `None` when unknown.
@@ -769,6 +774,7 @@ impl Workbench {
             target_changes: TargetChanges::default(),
             selection: Vec::new(),
             chat: Conversation::starting_at(1),
+            chats: Chats::default(),
             provider: None,
             price: None,
             halt: Halt::default(),
@@ -884,6 +890,9 @@ impl Workbench {
         };
         // F-500: and the printers imported from a slicer.
         self.printers.load(self.materials.shared_library());
+        // NF-12: and which conversation files this app wrote.
+        self.chats
+            .ask_whose(self.materials.shared_library(), &mut self.chat);
         self.fits.library_error = library_error;
         self.show_fits();
         self.restock();
@@ -1146,6 +1155,7 @@ impl Workbench {
         }
         self.record_usage(bill, ended.usage, at);
         self.chat.count_late(reply, ended.usage, bill.price);
+        self.keep_conversation(at);
     }
 
     /// Saves the user's values for the material `id` in the library
@@ -1540,18 +1550,112 @@ impl Workbench {
         self.set_price(crate::turn::price_of(&self.settings.models));
     }
 
-    /// A project that opens or closes starts a new conversation, with the
-    /// same limits and price. A reply of the old one that ends late finds
-    /// no turn to end, and a turn under way stops.
-    fn new_conversation(&mut self) {
-        let mut chat = Conversation::starting_at(self.chat.next_id());
-        chat.set_limits(self.chat.limits());
-        chat.set_price(self.price);
-        self.chat = chat;
+    /// A project that opens or closes leaves its conversations: the panel
+    /// is empty, and a turn under way stops. The conversation's file holds
+    /// every step but the reply under way (D-11).
+    fn leave_conversations(&mut self) {
+        self.chats
+            .save_before_leaving(&mut self.chat, self.materials.shared_library());
+        self.chats = Chats::default();
+        let empty = Conversation::starting_at(self.chat.next_id());
+        self.show_conversation(empty);
         if let Some(turn) = self.live.take() {
             turn.control.stop(Cause::User);
             turn.provider.end_turn();
         }
+    }
+
+    /// Puts `chat` in the panel, with the limits and the price of the one
+    /// before. Its ids go on from that one's, so a reply that ends late
+    /// finds no turn to end.
+    fn show_conversation(&mut self, mut chat: Conversation) {
+        chat.set_limits(self.chat.limits());
+        chat.set_price(self.price);
+        self.chat = chat;
+    }
+
+    /// The project just opened: its conversations are listed, and the last
+    /// one is shown again (D-11). When that one cannot be read, the panel
+    /// is empty and the list says why.
+    fn show_last_conversation(&mut self) {
+        let Phase::Open(open) = &self.phase else {
+            return;
+        };
+        self.chats = Chats::of(open.root());
+        if let Some(last) = self.chats.last() {
+            let next_id = self.chat.next_id();
+            let library = self.materials.shared_library();
+            if let Ok(chat) = self.chats.open(&last, next_id, library) {
+                self.show_conversation(chat);
+            }
+        }
+    }
+
+    /// Writes the conversation's last step to its file (D-11, NF-08).
+    fn keep_conversation(&mut self, at: &str) {
+        self.chats
+            .save(&mut self.chat, self.materials.shared_library(), at);
+    }
+
+    /// Whether a new turn can start, and whether the user can go to another
+    /// conversation: a turn under way, a change that waits for Accept or
+    /// Reject and a call that waits for a click are about this one, and
+    /// hold the staged workspace.
+    fn conversation_is_free(&self) -> Result<(), Failure> {
+        let busy = match (self.chat.turn(), self.chat.waiting()) {
+            (Some(_), _) => AgentError::TurnRunning,
+            (None, Some(Waiting::Review)) => AgentError::ReviewWaiting,
+            (None, Some(Waiting::Confirmation)) => AgentError::ConfirmationWaiting,
+            (None, Some(Waiting::Answers | Waiting::Approval) | None) => return Ok(()),
+        };
+        Err(agent_failure(busy))
+    }
+
+    /// Writes what the conversation's file lacks before the user leaves it.
+    /// What still cannot be written would be lost, so that takes the
+    /// user's word (`drop_unsaved`).
+    fn save_or_drop(&mut self, drop_unsaved: bool) -> Result<(), Failure> {
+        self.chats
+            .save_before_leaving(&mut self.chat, self.materials.shared_library());
+        match self.chats.unsaved(&self.chat) {
+            Some(why) if !drop_unsaved => Err(Failure::new("chat_unsaved", why)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Starts a new conversation (D-11). The one before stays in its file
+    /// and in the list. The images attached to the next message go along.
+    /// `drop_unsaved` leaves a conversation that cannot be written.
+    pub fn chat_new(&mut self, drop_unsaved: bool) -> Result<(), Failure> {
+        self.open_mut()?;
+        self.conversation_is_free()?;
+        if self.chat.entries().is_empty() {
+            return Ok(());
+        }
+        self.save_or_drop(drop_unsaved)?;
+        self.chats.leave();
+        let mut chat = Conversation::starting_at(self.chat.next_id());
+        chat.take_draft(&mut self.chat);
+        self.show_conversation(chat);
+        Ok(())
+    }
+
+    /// Shows the conversation `id` of the project's list, to read it again
+    /// and go on with it (D-11). One that cannot be read leaves the panel
+    /// as it is. `drop_unsaved` leaves a conversation that cannot be
+    /// written.
+    pub fn chat_open(&mut self, id: &str, drop_unsaved: bool) -> Result<(), Failure> {
+        self.open_mut()?;
+        self.conversation_is_free()?;
+        if self.chats.current() == Some(id) {
+            return Ok(());
+        }
+        self.save_or_drop(drop_unsaved)?;
+        let library = self.materials.shared_library();
+        let mut chat = self.chats.open(id, self.chat.next_id(), library)?;
+        chat.take_draft(&mut self.chat);
+        self.show_conversation(chat);
+        Ok(())
     }
 
     /// The geometry for projects opened from now on.
@@ -1618,7 +1722,7 @@ impl Workbench {
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
-        self.new_conversation();
+        self.leave_conversations();
         self.phase = match opening {
             Opening::Ready(opened) => {
                 let geometry = (self.geometry)(opened.session.project().root());
@@ -1630,6 +1734,7 @@ impl Workbench {
             }
             Opening::Recover(recovery) => Phase::Recovering(recovery),
         };
+        self.show_last_conversation();
         // F-305: what this project has cost so far.
         self.refresh_costs(at);
     }
@@ -1715,7 +1820,7 @@ impl Workbench {
         self.target_changes = TargetChanges::default();
         self.selection.clear();
         self.failed = None;
-        self.new_conversation();
+        self.leave_conversations();
         Ok(())
     }
 
@@ -1723,7 +1828,7 @@ impl Workbench {
     /// first, so nothing it started outlives the app, also when the save
     /// fails (F-309).
     pub fn close_for_good(&mut self) -> Result<(), Failure> {
-        self.new_conversation();
+        self.leave_conversations();
         self.close()
     }
 
@@ -2170,7 +2275,9 @@ impl Workbench {
         };
         path.accept(&Context::user(), label, at, &mut sinks)
             .map_err(|err| Failure::new("refused", err.to_string()))?;
-        self.chat.accept().map_err(agent_failure)
+        self.chat.accept().map_err(agent_failure)?;
+        self.keep_conversation(at);
+        Ok(())
     }
 
     /// The user rejects the change the assistant's build left in the
@@ -2184,7 +2291,9 @@ impl Workbench {
             path.reject(&Context::user(), at, log)
                 .map_err(|err| Failure::new("refused", err.to_string()))?;
         }
-        self.chat.reject().map_err(agent_failure)
+        self.chat.reject().map_err(agent_failure)?;
+        self.keep_conversation(at);
+        Ok(())
     }
 
     /// Whether a build's change waits for the user's decision.
@@ -2212,18 +2321,9 @@ impl Workbench {
             .provider
             .clone()
             .ok_or_else(|| Failure::new("no_model", "no model is connected"))?;
-        if self.chat.turn().is_some() {
-            return Err(agent_failure(AgentError::TurnRunning));
-        }
         // The build's change holds the workspace until the user decides
         // (F-204, F-205), and so does a call that waits for a click (F-209).
-        match self.chat.waiting() {
-            Some(Waiting::Review) => return Err(agent_failure(AgentError::ReviewWaiting)),
-            Some(Waiting::Confirmation) => {
-                return Err(agent_failure(AgentError::ConfirmationWaiting));
-            }
-            _ => {}
-        }
+        self.conversation_is_free()?;
         // So does a fix under preview (F-214).
         if self.failed.as_ref().and_then(Failed::previewing).is_some() {
             return Err(Failure::new(
@@ -2302,6 +2402,7 @@ impl Workbench {
                     control: Arc::clone(&control),
                     bill: Arc::clone(&bill),
                 });
+                self.keep_conversation(at);
                 Ok(ChatTurn {
                     id,
                     request,
@@ -2395,13 +2496,14 @@ impl Workbench {
         }))
     }
 
-    /// What a step of the turn leaves: the next reply, or a turn that has
-    /// ended or waits for the user. A turn that has ended closes its
+    /// What a step of the turn leaves, once the conversation's file has it:
+    /// the next reply, or a turn that has ended or waits for the user. A turn that has ended closes its
     /// workspace, unless its change waits for Accept or Reject; one that
     /// waits for a click keeps it open. Either way its model stops what it
     /// ran for the turn, such as Claude Code on the user's plan (F-309,
     /// AD-23).
     fn settle(&mut self, finished: Finished, ctx: &Context, at: &str) -> Option<NextReply> {
+        self.keep_conversation(at);
         match finished {
             Finished::Next { id, request } => Some(NextReply { id, request }),
             Finished::Idle => {
@@ -2532,6 +2634,7 @@ impl Workbench {
             self.provider.as_ref().map(|p| p.model()),
             self.abilities(),
         );
+        slices.chats = self.chats.view(&self.chat);
         slices.privacy = crate::privacy::view(
             self.net.as_deref(),
             self.settings.local_only,
@@ -2629,6 +2732,7 @@ impl Workbench {
                     },
                     recovery: None,
                     chat: ChatView::default(),
+                    chats: ChatsView::default(),
                     privacy: PrivacyView::default(),
                     keys: KeysView::default(),
                     models: ModelsView::default(),
@@ -3217,6 +3321,7 @@ mod tests {
     use super::*;
 
     const AT: &str = "2026-12-18T09:00:00Z";
+    const LATER: &str = "2026-12-18T10:00:00Z";
 
     fn project(slices: &Slices) -> &ProjectInfo {
         slices.project.as_ref().unwrap()
@@ -4231,7 +4336,8 @@ mod tests {
         let draft = serde_json::to_value(&wb.snapshot().slices.chat.draft).unwrap();
         assert_eq!(
             draft,
-            serde_json::json!([{ "id": 1, "name": "sketch.png", "media_type": "image/png", "bytes": 15 }])
+            serde_json::json!([{ "id": 1, "name": "sketch.png", "media_type": "image/png", "bytes": 15,
+                                  "kept": true }])
         );
 
         let turn = wb.chat_send("Make this face 2 mm thicker.", AT).unwrap();
@@ -5206,17 +5312,22 @@ mod tests {
         // D-11: the session's log holds each reply's tokens and cost.
         let logs = std::fs::read_dir(folder.join("logs").join("agent")).unwrap();
         let used: Vec<acw_tools::Event> = logs
-            .flat_map(|f| FileActionLog::open(&f.unwrap().path()).read().unwrap())
+            .map(|f| f.unwrap().path())
+            .filter(|path| path.is_file())
+            .flat_map(|path| FileActionLog::open(&path).read().unwrap())
             .filter(|e| matches!(e, acw_tools::Event::Usage { .. }))
             .collect();
         assert_eq!(used.len(), 2, "{used:?}");
 
-        // Opened again, the project keeps its cost; the session starts over.
+        // Opened again, the project keeps its cost, and so does the
+        // conversation; a new one starts at zero.
         wb.close().unwrap();
         wb.open(&folder, AT).unwrap();
-        let (chat, _, again) = costs(&mut wb);
-        assert_eq!(again, of_project);
-        assert_eq!(chat["session"]["tokens"], 0);
+        let (again, _, project) = costs(&mut wb);
+        assert_eq!(project, of_project);
+        assert_eq!(again["session"], chat["session"]);
+        wb.chat_new(false).unwrap();
+        assert_eq!(costs(&mut wb).0["session"]["tokens"], 0);
     }
 
     /// F-305: a reply can end as a stop or a closing project takes its
@@ -5406,6 +5517,404 @@ mod tests {
             wb.chat_confirm(true, AT).err().map(|f| f.code),
             Some("no_confirmation")
         );
+    }
+
+    /// The files the conversations of the project in `folder` are in.
+    fn chat_files(folder: &Path) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = fs::read_dir(folder.join("logs/agent/chats"))
+            .map(|dir| dir.map(|f| f.unwrap().path()).collect())
+            .unwrap_or_default();
+        files.sort();
+        files
+    }
+
+    /// The plate with a stand-in model and the library in `dir`, which the
+    /// next start of the app opens again.
+    fn talking(dir: &TempDir) -> Workbench {
+        let mut wb = plate(dir);
+        equip(&mut wb, dir);
+        wb
+    }
+
+    /// The app starts again with the plate's project.
+    fn restarted(dir: &TempDir) -> Workbench {
+        let mut wb = Workbench::new();
+        equip(&mut wb, dir);
+        wb.set_geometry(Arc::new(|_: &Path| Box::new(acw_tools::Unchecked)));
+        wb.open(&dir.path().join("plate"), AT).unwrap();
+        wb.publish();
+        wb
+    }
+
+    fn equip(wb: &mut Workbench, dir: &TempDir) {
+        wb.set_library(Ok(Library::open(&dir.path().join("library")).unwrap()));
+        give_model(wb);
+    }
+
+    fn give_model(wb: &mut Workbench) {
+        use acw_gateway::testing::Scripted;
+
+        wb.set_provider(Some(Arc::new(Scripted::new("scripted", []))));
+    }
+
+    /// The user says `text`, and the model answers `reply`.
+    fn talk(wb: &mut Workbench, text: &str, reply: &str) {
+        let turn = wb.chat_send(text, AT).unwrap();
+        let none = wb.chat_finish(turn.id, reply.into(), replied(reply, &[]), AT);
+        assert!(none.is_none());
+    }
+
+    /// The conversation's texts as the window shows them.
+    fn texts(wb: &Workbench) -> Vec<String> {
+        let messages = &wb.chat.entries();
+        messages.iter().map(|m| m.text.clone()).collect()
+    }
+
+    fn chats(wb: &Workbench) -> ChatsView {
+        wb.chats.view(&wb.chat)
+    }
+
+    /// Everything the model gets with the user's next message.
+    fn sent(wb: &mut Workbench, text: &str) -> String {
+        let turn = wb.chat_send(text, AT).unwrap();
+        let sent = format!("{:?}", turn.request.messages);
+        wb.chat_finish(turn.id, "Ok.".into(), replied("Ok.", &[]), AT);
+        sent
+    }
+
+    /// ACW-90, first "Done when": ask, build, accept, close the app and
+    /// open the project. The conversation is there, with its plan card and
+    /// the cost, and the next question goes to the model with it (D-11).
+    #[test]
+    fn a_project_opened_again_goes_on_with_its_conversation() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = reviewing(&dir, Meshes::default());
+        wb.chat_accept("Assistant", AT).unwrap();
+        wb.publish();
+        let before = wb.snapshot().slices.chat;
+        wb.close_for_good().unwrap();
+        assert!(wb.chat.entries().is_empty());
+        drop(wb);
+
+        let mut wb = restarted(&dir);
+        let after = wb.snapshot().slices.chat;
+        assert_eq!(after.messages.len(), before.messages.len());
+        for (after, before) in after.messages.iter().zip(&before.messages) {
+            assert_eq!((after.role, after.state), (before.role, before.state));
+            assert_eq!(after.text, before.text);
+            assert_eq!(after.calls, before.calls);
+            assert_eq!(after.verdict, before.verdict);
+        }
+        assert_eq!(after.plans[0].state, "accepted");
+        assert_eq!(after.plans[0].proposed, before.plans[0].proposed);
+        assert_eq!(after.session, before.session);
+        let folder = dir.path().join("plate");
+        assert_eq!(chat_files(&folder).len(), 1);
+
+        let sent = sent(&mut wb, "Why is the base 5 mm?");
+        for known in ["Change the plate.", "set_parameter", "The user accepted"] {
+            assert!(sent.contains(known), "{known} in {sent}");
+        }
+        // It went on in its file.
+        assert_eq!(chat_files(&folder).len(), 1);
+        let texts_now = texts(&wb);
+        drop(wb);
+        assert_eq!(texts(&restarted(&dir)), texts_now);
+    }
+
+    /// NF-08: a crash in the middle of a reply loses that reply alone. The
+    /// message is written before the model is asked.
+    #[test]
+    fn a_crash_in_the_middle_of_a_reply_loses_only_the_reply() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        talk(&mut wb, "What is in it?", "A plate.");
+        wb.chat_send("How thick is it?", AT).unwrap();
+        // The process is gone: nothing closes the project.
+        drop(wb);
+        // The crash also tore a line that was being written.
+        let file = chat_files(&dir.path().join("plate")).remove(0);
+        let whole = fs::read_to_string(&file).unwrap();
+        fs::write(&file, format!("{whole}{{\"schema_ver")).unwrap();
+
+        let mut wb = restarted(&dir);
+        assert_eq!(
+            texts(&wb),
+            ["What is in it?", "A plate.", "How thick is it?", ""]
+        );
+        let last = wb.snapshot().slices.chat.messages.pop().unwrap();
+        assert_eq!(last.state, "interrupted");
+        assert_eq!(wb.chat_turn(), None);
+        // The file is this app's own, torn line or not.
+        assert!(!chats(&wb).foreign);
+        talk(&mut wb, "Again: how thick?", "4 mm.");
+        drop(wb);
+        assert_eq!(texts(&restarted(&dir)).last().unwrap(), "4 mm.");
+    }
+
+    /// ACW-90: "New conversation" sends none of the old turns to the model
+    /// and keeps the old conversation, which can be read again and gone on
+    /// with.
+    #[test]
+    fn a_new_conversation_starts_empty_and_the_old_one_stays_in_the_list() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        assert_eq!(chats(&wb), ChatsView::default());
+        // A conversation without a message has no file and is not listed.
+        wb.chat_new(false).unwrap();
+        assert!(chats(&wb).items.is_empty());
+
+        talk(&mut wb, "First: a red plate.", "Red it is.");
+        let first = chats(&wb).current.unwrap();
+        wb.chat_new(false).unwrap();
+        assert!(wb.chat.entries().is_empty());
+        assert_eq!(chats(&wb).current, None);
+        assert_eq!(chats(&wb).items.len(), 1);
+
+        let turn = wb.chat_send("Second: a blue one.", LATER).unwrap();
+        let sent_now = format!("{:?}", turn.request.messages);
+        assert!(!sent_now.contains("red plate") && !sent_now.contains("Red it is"));
+        // While a turn runs, the user stays in its conversation.
+        for refused in [wb.chat_new(false), wb.chat_open(&first, false)] {
+            assert_eq!(refused.err().map(|f| f.code), Some("turn_running"));
+        }
+        wb.chat_finish(turn.id, "Blue.".into(), replied("Blue.", &[]), LATER);
+        let listed: Vec<String> = chats(&wb).items.into_iter().map(|i| i.first).collect();
+        assert_eq!(listed, ["Second: a blue one.", "First: a red plate."]);
+
+        // An image attached to the next message goes along.
+        wb.chat_attach("sketch.png", b"\x89PNG\r\n\x1a\n-sketch".to_vec())
+            .unwrap();
+        wb.chat_open(&first, false).unwrap();
+        assert_eq!(texts(&wb), ["First: a red plate.", "Red it is."]);
+        assert_eq!(chats(&wb).current.as_deref(), Some(first.as_str()));
+        assert_eq!(wb.chat.draft().len(), 1);
+        let id = wb.chat.draft()[0].id;
+        wb.chat_detach(id).unwrap();
+        assert!(sent(&mut wb, "Go on.").contains("Red it is."));
+        assert_eq!(
+            wb.chat_open("../other", false).err().map(|f| f.code),
+            Some("no_chat")
+        );
+    }
+
+    /// While a change waits for Accept or Reject, or a call for a click,
+    /// the user stays in the conversation it is about.
+    #[test]
+    fn what_waits_for_the_user_keeps_its_conversation_open() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = reviewing(&dir, Meshes::default());
+        assert_eq!(
+            wb.chat_new(false).err().map(|f| f.code),
+            Some("review_waiting")
+        );
+        wb.chat_reject(AT).unwrap();
+        wb.chat_new(false).unwrap();
+
+        let dir = TempDir::new().unwrap();
+        let (mut wb, _) = confirming(&dir);
+        assert_eq!(
+            wb.chat_new(false).err().map(|f| f.code),
+            Some("confirmation_waiting")
+        );
+        wb.chat_stop_idle(Cause::User, AT);
+        wb.chat_new(false).unwrap();
+    }
+
+    /// A build in the conversation `wb` shows, up to its call to `export`.
+    fn export_in_a_build(wb: &mut Workbench) {
+        let turn = wb.chat_send("Export the plate.", AT).unwrap();
+        let plan = serde_json::json!({
+            "summary": "The plate as STEP",
+            "steps": ["Export the plate"],
+            "assertions": [{ "id": "checks", "kind": "checks_pass", "part": "plate" }]
+        });
+        let planned = calling("My plan.", &[("submit_plan", plan)]);
+        wb.chat_finish(turn.id, String::new(), planned, AT);
+        let reply = wb.chat.plans().last().unwrap().reply;
+        let turn = wb.chat_approve(reply, None, AT).unwrap();
+        let export = serde_json::json!({ "part": "plate", "format": "step" });
+        let outcome = calling("Exporting.", &[("export", export)]);
+        wb.chat_finish(turn.id, String::new(), outcome, AT);
+    }
+
+    /// ACW-90, NF-12: the marks on outside text survive the restart, so a
+    /// call that leaves the project still waits for the user's click.
+    #[test]
+    fn the_allow_card_still_holds_after_a_restart() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        wb.chat_attach("sketch.png", b"\x89PNG\r\n\x1a\n-sketch".to_vec())
+            .unwrap();
+        talk(&mut wb, "What is this?", "A sketch.");
+        drop(wb);
+        let mut wb = restarted(&dir);
+        assert!(!chats(&wb).foreign);
+        let image = &wb.snapshot().slices.chat.messages[0].images[0];
+        assert_eq!((image.name.as_str(), image.kept), ("sketch.png", false));
+        export_in_a_build(&mut wb);
+        assert_eq!(wb.chat.waiting(), Some(Waiting::Confirmation));
+
+        // The app closes with the card open: the call did not run, and the
+        // build kept nothing.
+        drop(wb);
+        let wb = restarted(&dir);
+        let chat = wb.snapshot().slices.chat;
+        assert_eq!((chat.waiting, chat.confirming), (None, None));
+        assert_eq!(chat.plans[0].state, "lost");
+        assert_eq!(chat.messages.last().unwrap().calls[0].state, "not_run");
+        assert!(!dir.path().join("plate/exports/plate.step").exists());
+
+        // Without outside text, the same call needs no click.
+        let mut wb = wb;
+        wb.chat_new(false).unwrap();
+        export_in_a_build(&mut wb);
+        assert_ne!(wb.chat.waiting(), Some(Waiting::Confirmation));
+    }
+
+    /// NF-12: a conversation that came with the project from someone else
+    /// is outside text, whatever its own marks say.
+    #[test]
+    fn a_conversation_this_app_did_not_write_counts_as_outside_text() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        talk(&mut wb, "Hello.", "Hello.");
+        drop(wb);
+        assert!(!chats(&restarted(&dir)).foreign);
+
+        // Another installation, with a library of its own.
+        fs::rename(dir.path().join("library"), dir.path().join("elsewhere")).unwrap();
+        let mut wb = restarted(&dir);
+        assert!(chats(&wb).foreign);
+        export_in_a_build(&mut wb);
+        assert_eq!(wb.chat.waiting(), Some(Waiting::Confirmation));
+        wb.chat_stop_idle(Cause::User, AT);
+        // It stays so once this app has written to it.
+        drop(wb);
+        let mut wb = restarted(&dir);
+        assert!(chats(&wb).foreign);
+        wb.chat_new(false).unwrap();
+        assert!(!chats(&wb).foreign);
+    }
+
+    /// The library may open after the project: until then nobody can tell
+    /// whose file it is, so it counts as outside text.
+    #[test]
+    fn a_library_that_opens_late_still_knows_the_app_s_own_conversation() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        talk(&mut wb, "Hello.", "Hello.");
+        drop(wb);
+        let mut wb = Workbench::new();
+        wb.open(&dir.path().join("plate"), AT).unwrap();
+        assert_eq!(texts(&wb), ["Hello.", "Hello."]);
+        assert!(chats(&wb).foreign);
+        // It goes on meanwhile, and that does not decide the question.
+        give_model(&mut wb);
+        talk(&mut wb, "And now?", "Still here.");
+        assert!(chats(&wb).foreign);
+        equip(&mut wb, &dir);
+        assert!(!chats(&wb).foreign);
+        drop(wb);
+        assert!(!chats(&restarted(&dir)).foreign);
+
+        // One from elsewhere is not taken for this app's own because the
+        // app wrote to it before the library could say (NF-12).
+        fs::rename(dir.path().join("library"), dir.path().join("elsewhere")).unwrap();
+        let mut wb = Workbench::new();
+        give_model(&mut wb);
+        wb.open(&dir.path().join("plate"), AT).unwrap();
+        talk(&mut wb, "Hello again.", "Hello again.");
+        equip(&mut wb, &dir);
+        assert!(chats(&wb).foreign);
+        talk(&mut wb, "And now?", "Still here.");
+        drop(wb);
+        assert!(chats(&restarted(&dir)).foreign);
+    }
+
+    /// ACW-90: a project with a broken conversation file opens with an
+    /// empty conversation. The file stays as it is, and the list says why.
+    #[test]
+    fn a_broken_conversation_leaves_the_panel_empty() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        talk(&mut wb, "First.", "One.");
+        talk(&mut wb, "Second.", "Two.");
+        drop(wb);
+        let folder = dir.path().join("plate");
+        let file = chat_files(&folder).remove(0);
+        let text = fs::read_to_string(&file).unwrap();
+        // Broken in the middle: its ends still say what it was.
+        let broken = text.replacen("One.", "One.\"", 1);
+        fs::write(&file, &broken).unwrap();
+
+        let mut wb = restarted(&dir);
+        assert!(wb.chat.entries().is_empty());
+        let item = chats(&wb).items.remove(0);
+        assert_eq!(item.first, "First.");
+        assert!(item.error.unwrap().contains("line 2"));
+        assert_eq!(
+            wb.chat_open(&item.id, false).err().map(|f| f.code),
+            Some("chat_unreadable")
+        );
+        // The next message starts a conversation of its own.
+        talk(&mut wb, "Third.", "Three.");
+        assert_eq!(fs::read_to_string(&file).unwrap(), broken);
+        assert_eq!(chat_files(&folder).len(), 2);
+
+        // Broken from the start, it is listed by the time in its name.
+        fs::write(&file, "nothing readable\n").unwrap();
+        drop(wb);
+        let wb = restarted(&dir);
+        let unreadable = chats(&wb).items.into_iter().find(|i| i.error.is_some());
+        assert_eq!(unreadable.unwrap().at, AT);
+    }
+
+    /// A conversation that cannot be written goes on, the panel says so,
+    /// and the next step that works writes everything.
+    #[test]
+    fn a_conversation_that_cannot_be_written_is_made_up_for_later() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = talking(&dir);
+        let folder = dir.path().join("plate");
+        let place = folder.join("logs/agent/chats");
+        fs::write(&place, "in the way").unwrap();
+        talk(&mut wb, "First.", "One.");
+        assert!(chats(&wb).save_error.is_some());
+        assert_eq!(texts(&wb), ["First.", "One."]);
+        // Leaving it now would lose it, so that takes the user's word.
+        let left = wb.chat_new(false).unwrap_err();
+        assert_eq!(left.code, "chat_unsaved");
+        assert_eq!(texts(&wb), ["First.", "One."]);
+        fs::remove_file(&place).unwrap();
+        talk(&mut wb, "Second.", "Two.");
+        assert_eq!(chats(&wb).save_error, None);
+
+        // Another program removes the file: the conversation gets a new
+        // one that holds all of it.
+        fs::remove_file(chat_files(&folder).remove(0)).unwrap();
+        talk(&mut wb, "Third.", "Three.");
+        let all = texts(&wb);
+        assert_eq!(all.len(), 6);
+        drop(wb);
+        let mut wb = restarted(&dir);
+        assert_eq!(texts(&wb), all);
+
+        // Once the file can be written again, leaving saves it by itself.
+        fs::remove_dir_all(&place).unwrap();
+        fs::write(&place, "in the way").unwrap();
+        talk(&mut wb, "Fourth.", "Four.");
+        assert!(chats(&wb).save_error.is_some());
+        fs::remove_file(&place).unwrap();
+        wb.chat_new(false).unwrap();
+        assert_eq!(fs::read_dir(&place).unwrap().count(), 1);
+        // And what cannot be written is dropped when the user says so.
+        fs::remove_dir_all(&place).unwrap();
+        fs::write(&place, "in the way").unwrap();
+        talk(&mut wb, "Fifth.", "Five.");
+        wb.chat_new(true).unwrap();
+        assert!(texts(&wb).is_empty());
+        assert_eq!(chats(&wb).save_error, None);
     }
 
     /// Allowed, the call runs with the user's click: the gate passes it.

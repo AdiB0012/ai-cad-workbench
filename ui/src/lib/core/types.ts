@@ -258,6 +258,8 @@ export interface Slices {
   selection: Selected[];
   /** The assistant panel's conversation (F-200). */
   chat: ChatView;
+  /** The project's conversations, for the menu of earlier ones (D-11). */
+  chats: ChatsView;
   /** Local-only mode and the connection log (F-304, NF-17). */
   privacy: PrivacyView;
   /** Which providers have an API key in the OS keychain (F-306). */
@@ -1084,14 +1086,17 @@ export interface ChatImage {
   name: string;
   media_type: string;
   bytes: number;
+  /** Whether the image still goes with the conversation: one of a conversation read back from its file is only named there (D-11). */
+  kept: boolean;
 }
 
 /**
  * Where a message stands: a reply streams, then ends done, cut off, stopped
  * or failed. `limit`: the turn reached one of its limits and stopped there
- * (F-209); `limit` on the message says which.
+ * (F-209); `limit` on the message says which. `interrupted`: the project
+ * closed before the reply ended (D-11).
  */
-export type ChatState = 'done' | 'streaming' | 'cut_off' | 'stopped' | 'failed' | 'limit';
+export type ChatState = 'done' | 'streaming' | 'cut_off' | 'stopped' | 'failed' | 'limit' | 'interrupted';
 
 /** A limit of an AI turn (F-209). `budget`: its provider's budget for the month (F-305). `context`: the model's context window, in tokens (F-307). */
 export type LimitName = 'tool_calls' | 'time' | 'tokens' | 'cost' | 'budget' | 'context';
@@ -1227,8 +1232,9 @@ export interface Verdict {
 /**
  * Where a plan card stands: it waits for approval, was set aside by another
  * message, is being built, waits for the user's Accept or Reject, or ended.
+ * `lost`: the project closed before the user accepted the change (D-11).
  */
-export type PlanState = 'proposed' | 'set_aside' | 'building' | 'review' | 'accepted' | 'rejected' | 'stopped';
+export type PlanState = 'proposed' | 'set_aside' | 'building' | 'review' | 'accepted' | 'rejected' | 'stopped' | 'lost';
 
 /** A plan card under the reply that proposed it (F-204). */
 export interface ChatPlan {
@@ -1293,12 +1299,37 @@ export interface ChatView {
   priced: boolean;
   /** What the turn under way has used, or the last one (F-305). */
   spent: ChatSpent;
-  /** What this conversation's replies cost since the project was opened (F-305). */
+  /** What this conversation's replies cost, from its first message on (F-305). */
   session: CostTotal;
   /** The limits the turn under way comes near: it has used 80% of each (F-305). */
   nearing: ChatReached[];
   /** What the model in use can do, as the panel needs it (F-302). */
   abilities: ChatAbilities;
+}
+
+/** The project's conversations (D-11): each is a file in its folder, and the last one is shown when it opens. */
+export interface ChatsView {
+  /** The last used first. */
+  items: ChatItem[];
+  /** The one the panel shows; `null` for a new one without a message. */
+  current: string | null;
+  /** Why the conversation is not kept, while it is not. */
+  save_error: string | null;
+  /** The conversation came from a file this app did not write, or cannot tell: it counts as outside text (NF-12). */
+  foreign: boolean;
+}
+
+/** A conversation in the list. */
+export interface ChatItem {
+  id: string;
+  /** When it was last used, in UTC; empty when nothing says. */
+  at: string;
+  /** The start of its first message, on one line. Shown as text (F-810). */
+  first: string;
+  /** How many images that message carried: it may have no text. */
+  images: number;
+  /** Why it cannot be read. */
+  error: string | null;
 }
 
 /** What a turn has used (F-305). */
@@ -1539,6 +1570,10 @@ export interface Commands {
   chat_answer: { args: { answers: (string | null)[] }; result: Applied };
   /** Approves the plan card of the reply `plan` and starts its build (F-204). `edited` is the user's version; the core checks it with `submit_plan`'s rules (`plan_invalid`). */
   chat_approve: { args: { plan: number; edited: PlanInput | null }; result: Applied };
+  /** Starts a new conversation; the one before stays in the list (D-11). Refused while a turn runs or its change or a call waits for the user; as `chat_unsaved` while the conversation cannot be written, unless the user lets it go with `drop_unsaved`. */
+  chat_new: { args: { drop_unsaved: boolean }; result: Applied };
+  /** Shows the conversation `id` of the list again, to go on with it (D-11); refused as `chat_new` is. */
+  chat_open: { args: { id: string; drop_unsaved: boolean }; result: Applied };
   /** Accepts the build's change: it commits as one undo step named `label` (F-205). */
   chat_accept: { args: { label: string }; result: Applied };
   /** Rejects the build's change: nothing of it is kept (F-205). */
@@ -1630,6 +1665,8 @@ export type ChangeCommand =
   | 'chat_send'
   | 'chat_answer'
   | 'chat_approve'
+  | 'chat_new'
+  | 'chat_open'
   | 'chat_accept'
   | 'chat_reject'
   | 'fix_search'
