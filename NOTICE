@@ -19,11 +19,12 @@ cadquery_ocp_novtk.libs and, in the AppImage, also in usr/lib:
   (licenses/LGPL-2.1.txt, licenses/Open-CASCADE-exception.txt). The app makes
   use of the facilities this software provides.
   Source: https://github.com/Open-Cascade-SAS/OCCT
-- FreeImage. This software uses the FreeImage open source image library. See
+- FreeImage (3.17.0 on Linux). This software uses the FreeImage open source image library. See
   http://freeimage.sourceforge.net for details. FreeImage is used under the
   FreeImage Public License, version 1.0 (licenses/FreeImage-1.0.txt).
   Source: https://freeimage.sourceforge.io/download.html
-- LibRaw: LGPL 2.1 (licenses/LGPL-2.1.txt).
+- LibRaw (0.19.5 on Linux, 0.22.2 on Windows): LGPL 2.1
+  (licenses/LGPL-2.1.txt).
   Source: https://www.libraw.org/download
 - FreeType, under the FreeType License. Portions of this software are
   copyright The FreeType Project (https://freetype.org). All rights reserved.
@@ -40,5 +41,5 @@ Elsewhere:
   Runtime Library Exception. libquadmath: LGPL 2.1. The bundled Python's
   package scipy carries the first two texts. Source: https://gcc.gnu.org
 - The AppImage also carries WebKitGTK, GTK and the libraries they need, as
-  Ubuntu ships them. Most are under the LGPL.
+  Ubuntu ships them. Many are under the LGPL.
   Source: https://packages.ubuntu.com

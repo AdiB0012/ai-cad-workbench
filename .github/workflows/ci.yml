@@ -269,11 +269,14 @@ jobs:
             echo "| Cold check | \`$cold\` |"
             echo "| Warm check | \`$warm\` |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      # The AppImage is built and tested, but not handed out: it carries
+      # libjbig, which is under the GPL (NF-25; docs/architecture.md, "The
+      # app's license").
       - name: Checksums
         shell: bash
         run: |
           cd target/release/bundle
-          find . -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*-setup.exe' \) -print0 \
+          find . -type f \( -name '*.deb' -o -name '*-setup.exe' \) -print0 \
             | xargs -0 sha256sum > SHA256SUMS
           cat SHA256SUMS
       - uses: actions/upload-artifact@v5
@@ -282,7 +285,6 @@ jobs:
           path: |
             target/release/bundle/SHA256SUMS
             target/release/bundle/deb/*.deb
-            target/release/bundle/appimage/*.AppImage
             target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
           retention-days: 14

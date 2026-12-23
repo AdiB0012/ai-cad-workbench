@@ -14,7 +14,7 @@ Version 0.94 records the app's license, which the owner chose on 2026-12-23, and
 | --- | --- |
 | Decisions | AD-24: Apache 2.0 with the Commons Clause. |
 | The app's license | New: where the license is named, what the check of the shipped parts covered, and what it found. |
-| Build and packaging | The installers carry `LICENSE`, `NOTICE` and the license texts it names. The Linux runtime ships without Berkeley DB. |
+| Build and packaging | The installers carry `LICENSE`, `NOTICE` and the license texts it names. The Linux runtime ships without Berkeley DB. The AppImage is built and tested, but not handed out. |
 
 ### Changes in version 0.93
 
@@ -2130,7 +2130,7 @@ ai-cad-workbench/
 - The GPL and the AGPL allow no further restriction such as the clause. So the app's code cannot be combined with GPL or AGPL code; such tools stay separate programs (NF-25).
 - On 2026-12-23 the parts the installers ship were checked against the license: the Rust crates of the app on Windows and Linux, the npm packages in the UI, the Python packages, the native libraries inside their wheels, the bundled Python itself, and the system libraries in an AppImage built on Ubuntu 24.04. The Windows installer and the .deb hold nothing that does not fit. Two parts did not fit:
   - The bundled Python for Linux has Berkeley DB 6.0.19 built into its `_dbm` module. Its Sleepycat License asks that software using it be freely redistributable, which the Commons Clause may not meet. The worker never loads the module, so the stage script removes it.
-  - The AppImage carries `libjbig` (JBIG-KIT, GPL 2 or later), which Ubuntu's `libtiff` needs, and GTK needs `libtiff` to read pictures. NF-25 rules it out, and so does the Commons Clause. An AppImage is therefore not published until it ships without it. The .deb takes these libraries from the user's system and ships none.
+  - The AppImage carries `libjbig` (JBIG-KIT, GPL 2 or later), which Ubuntu's `libtiff` needs, and GTK needs `libtiff` to read pictures. NF-25 rules it out, and so does the Commons Clause. CI therefore builds and tests the AppImage but does not hand it out, and a release leaves it out, until it ships without that library. The .deb takes these libraries from the user's system and ships none.
 - The stage script's audit reads what a package says about itself. The kernel's wheel names only Apache 2.0, yet also carries OpenCascade (LGPL), FreeImage (its own license or the GPL; the app takes its own) and LibRaw (LGPL or CDDL). A new or updated wheel with native libraries therefore needs a look by hand.
 - The shipped data holds sizes and material values, each with its source. They are facts: no file of a vendor, a standard or a slicer is copied.
 

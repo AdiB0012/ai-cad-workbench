@@ -123,7 +123,7 @@ jobs:
         run: |
           set -eu
           mkdir upload
-          find installers -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*-setup.exe' \) \
+          find installers -type f \( -name '*.deb' -o -name '*-setup.exe' \) \
             -exec cp {} upload/ \;
           cd upload
           # GitHub turns the spaces in an asset's name into periods; the
