@@ -512,6 +512,42 @@
       ],
       "type": "object"
     },
+    "anchor": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A face of the part.",
+          "properties": {
+            "face": {
+              "$ref": "#/$defs/face_name"
+            }
+          },
+          "required": [
+            "face"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "An axis of the part, through its origin.",
+          "properties": {
+            "axis": {
+              "description": "One of the three base axes.",
+              "enum": [
+                "X",
+                "Y",
+                "Z"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "axis"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "angle_deg": {
       "description": "An angle: a number in degrees, or an expression with units.",
       "oneOf": [
@@ -4887,6 +4923,13 @@
           },
           "part": {
             "type": "string"
+          },
+          "places_removed": {
+            "description": "The places the part stood at, which go with it; left out when it\nstood at none (F-111).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -4900,7 +4943,7 @@
         "F-209"
       ],
       "risk": "confirm",
-      "summary": "Remove a part file.",
+      "summary": "Remove a part file, and the part's places in the project.",
       "version": 1
     },
     {
@@ -5416,9 +5459,15 @@
               "status": "modeled"
             }
           ],
+          "places": {
+            "chassis": "chassis by floor.start on ground, offset 0 mm, 0 mm, ride_height"
+          },
           "selection": [
             "floor.end"
           ],
+          "skeleton": {
+            "ground": "plane XY"
+          },
           "warnings": []
         }
       },
@@ -5477,12 +5526,22 @@
             },
             "type": "array"
           },
+          "places": {
+            "additionalProperties": true,
+            "description": "Where the parts stand (F-111): each place by name, in one line. A\npart without one is not placed.",
+            "type": "object"
+          },
           "selection": {
             "description": "Names the user has selected (F-110)",
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "skeleton": {
+            "additionalProperties": true,
+            "description": "The project's skeleton (F-117): each element by name, in one line\nwith its values as written. None while there is none.",
+            "type": "object"
           },
           "warnings": {
             "items": {
@@ -5502,10 +5561,11 @@
       "name": "get_model_summary",
       "requirements": [
         "F-307",
-        "F-110"
+        "F-110",
+        "F-117"
       ],
       "risk": "safe",
-      "summary": "The compact model summary the agent works from: parts, feature trees with names, parameters, targets, open warnings (F-307).",
+      "summary": "The compact model summary the agent works from: parts, feature trees with names, parameters, the skeleton and the parts placed on it, targets, open warnings (F-307).",
       "version": 1
     },
     {
@@ -5871,6 +5931,169 @@
       ],
       "risk": "confirm",
       "summary": "Opens a part in the user's slicer, such as Bambu Studio: writes the 3MF of export_slicer_3mf to exports/ and starts the slicer with it (F-509). The user picks the printer, filament and settings there, slices and prints; nothing prints by itself. In a build, call it after the last change: the slicer keeps the part as it was then.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "anchor": {
+            "face": "bore.wall"
+          },
+          "intent": "The front left wheel",
+          "offset_mm": [
+            0,
+            {
+              "expr": "track / 2"
+            },
+            0
+          ],
+          "on": {
+            "skeleton": "front_axle"
+          },
+          "part": "wheel",
+          "place": "wheel_fl"
+        },
+        "measure": {
+          "bbox_mm": {
+            "max": [
+              245.0,
+              105.0,
+              60.0
+            ],
+            "min": [
+              185.0,
+              80.0,
+              0.0
+            ],
+            "size": [
+              60.0,
+              25.0,
+              60.0
+            ]
+          },
+          "origin_mm": [
+            215.0,
+            80.0,
+            30.0
+          ],
+          "part": "wheel",
+          "place": "wheel_fl"
+        }
+      },
+      "executor": [
+        "core",
+        "worker"
+      ],
+      "fit_critical": false,
+      "group": "modeling",
+      "id": "place_part@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "anchor": {
+            "$ref": "#/$defs/anchor",
+            "description": "What of the part goes there: a flat face, a round face by its axis,\nor an axis of the part. The part's origin when left out. The part\nturns the shortest way: a flat face against a plane, everything else\nalong the element."
+          },
+          "flip": {
+            "description": "Turns the anchor the other way round, such as for a wheel on the\nright side.",
+            "type": "boolean"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent",
+            "description": "Why it stands there, in one sentence (F-207)."
+          },
+          "offset_mm": {
+            "description": "Moves the part from there along the project's X, Y and Z.",
+            "items": {
+              "$ref": "#/$defs/length_mm"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "on": {
+            "additionalProperties": false,
+            "description": "What the part stands on. Leave it out to take the part out of this\nplace.",
+            "properties": {
+              "skeleton": {
+                "$ref": "#/$defs/id"
+              }
+            },
+            "required": [
+              "skeleton"
+            ],
+            "type": "object"
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "place": {
+            "$ref": "#/$defs/id",
+            "description": "The place's name, such as wheel_fl, for a part that stands in\nseveral places. The part's own id when left out. A place of this\nname is replaced."
+          },
+          "turn_deg": {
+            "description": "Turns the part about its anchor: about the project's X, then Y, then\nZ.",
+            "items": {
+              "$ref": "#/$defs/angle_deg"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "part"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `place_part@1` reports.",
+        "properties": {
+          "bbox_mm": {
+            "$ref": "#/$defs/bbox_mm",
+            "description": "The box around the part's box where it stands, in the project: the\npart's own box unless it is turned by other than right angles. None\nfor a part without a body."
+          },
+          "origin_mm": {
+            "description": "Where the part's origin stands in the project; none once the part is\nout of this place.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "part": {
+            "type": "string"
+          },
+          "place": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "place",
+          "part"
+        ],
+        "type": "object"
+      },
+      "name": "place_part",
+      "requirements": [
+        "F-111",
+        "F-117",
+        "F-119"
+      ],
+      "risk": "safe",
+      "summary": "Put a part in its place in the project, on an element of the skeleton, or take it out (F-111). It says where the part stands, not what it is: the part's geometry and version stay. A part may stand in several places, such as one wheel at four corners.",
       "version": 1
     },
     {
@@ -6461,6 +6684,9 @@
       "effect": "propose",
       "errors": [
         "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
         "KERNEL_FAILED",
         "WORKER_CRASHED"
       ],
@@ -6508,6 +6734,20 @@
       "measure": {
         "additionalProperties": false,
         "properties": {
+          "elements": {
+            "description": "The elements of the skeleton that use it (F-117); left out when none\ndoes. The parts they move are in the result's `moves`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "places": {
+            "description": "The places whose offset or turn uses it; left out when none does.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "unit": {
             "description": "The unit a parameter resolves to: a length, an angle or a plain number.",
             "enum": [
@@ -6539,10 +6779,201 @@
       "name": "set_parameter",
       "requirements": [
         "F-102",
-        "F-107"
+        "F-107",
+        "F-119"
       ],
       "risk": "safe",
-      "summary": "Create or change a named parameter with units, as a value or an expression (F-102). Every feature that uses it rebuilds.",
+      "summary": "Create or change a named parameter with units, as a value or an expression (F-102). Every feature that uses it rebuilds, and every part placed by it moves.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "axis": {
+            "axis": "Y",
+            "through_mm": [
+              {
+                "expr": "wheelbase / 2"
+              },
+              0,
+              {
+                "expr": "axle_h"
+              }
+            ]
+          },
+          "intent": "The front wheels turn about it",
+          "name": "front_axle"
+        },
+        "measure": {
+          "direction_unit": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "kind": "axis",
+          "name": "front_axle",
+          "places": [
+            "wheel_fl",
+            "wheel_fr"
+          ],
+          "point_mm": [
+            215.0,
+            0.0,
+            30.0
+          ]
+        }
+      },
+      "executor": [
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "modeling",
+      "id": "set_skeleton@1",
+      "input": {
+        "additionalProperties": false,
+        "properties": {
+          "axis": {
+            "additionalProperties": false,
+            "description": "Make it an axis, such as an axle.",
+            "properties": {
+              "axis": {
+                "description": "One of the three base axes.",
+                "enum": [
+                  "X",
+                  "Y",
+                  "Z"
+                ],
+                "type": "string"
+              },
+              "through_mm": {
+                "description": "A point the axis runs through: x, y and z in the project.",
+                "items": {
+                  "$ref": "#/$defs/length_mm"
+                },
+                "maxItems": 3,
+                "minItems": 3,
+                "type": "array"
+              }
+            },
+            "required": [
+              "axis",
+              "through_mm"
+            ],
+            "type": "object"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent",
+            "description": "Why it is there, in one sentence (F-207)."
+          },
+          "name": {
+            "$ref": "#/$defs/id",
+            "description": "The element's name, such as front_axle. An element of this name is\nreplaced."
+          },
+          "plane": {
+            "additionalProperties": false,
+            "description": "Make it a plane: XY looks up (+Z), XZ looks along -Y and YZ along\n+X. offset_mm moves it the way it looks.",
+            "properties": {
+              "offset_mm": {
+                "$ref": "#/$defs/length_mm"
+              },
+              "plane": {
+                "description": "One of the three base planes.",
+                "enum": [
+                  "XY",
+                  "XZ",
+                  "YZ"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "plane"
+            ],
+            "type": "object"
+          },
+          "point_mm": {
+            "description": "Make it a point: x, y and z in the project.",
+            "items": {
+              "$ref": "#/$defs/length_mm"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `set_skeleton@1` reports.",
+        "properties": {
+          "direction_unit": {
+            "description": "The way a plane looks or an axis runs.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          },
+          "kind": {
+            "description": "What it is now; none once it is removed.",
+            "enum": [
+              "plane",
+              "axis",
+              "point",
+              null
+            ],
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "places": {
+            "description": "The places on it. Those that moved are in the result's `moves`.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "point_mm": {
+            "description": "A point of it in the project, with every expression resolved.",
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 3,
+            "minItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "places"
+        ],
+        "type": "object"
+      },
+      "name": "set_skeleton",
+      "requirements": [
+        "F-117",
+        "F-119",
+        "F-411"
+      ],
+      "risk": "safe",
+      "summary": "Create or change a named plane, axis or point of the project's skeleton, or remove it when no kind is given (F-117). Its values may be expressions of parameters, such as wheelbase / 2. Parts stand on it with place_part, and move with it.",
       "version": 1
     },
     {

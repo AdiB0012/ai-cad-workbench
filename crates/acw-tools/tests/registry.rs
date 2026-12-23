@@ -272,7 +272,7 @@ fn plan_and_clarify_offer_only_read_tools() {
     // record_print and report_fit, which no model sees (never_ai, F-903,
     // F-904).
     let all = registry.entries().count();
-    assert_eq!(all, 39);
+    assert_eq!(all, 41);
     let act = ids(&Context::agent(Phase::Act));
     assert_eq!(act.len(), all - 4);
     assert!(!act.contains(&"ask_questions@1".to_string()));

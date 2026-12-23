@@ -1,0 +1,44 @@
+# Parts placed against a skeleton (F-111, F-117), and the first half of
+# AC-19: a new wheelbase moves the wheels. No plan assertion covers a place,
+# so only the hidden checks see where a part stands.
+id = "car-on-its-wheels"
+group = "assembly"
+title = "Put a car together, then change its wheelbase"
+covers = ["F-111", "F-117", "F-411"]
+setup = "loose-car"
+
+[[round]]
+say = "Put the car together from the chassis, the nose and the wheel in this project; all four wheels are the same. The car drives towards +X, the ground is at Z = 0, and X = 0 lies halfway between the axles. The wheelbase is 300 mm. The track is 160 mm, measured between the middles of the left and the right wheel. The axles are 30 mm above the ground. The chassis plate lies level and centred, with its underside 20 mm above the ground. The nose points forwards: its flat back stands at X = 130 mm, on the centre line, with the nose's middle 22 mm above the ground. I want to change the wheelbase later, so the wheels must follow it."
+
+  [[round.check]]
+  kind = "placed"
+  mm = [60, 25, 60]
+  middles_mm = [[150, 80, 30], [150, -80, 30], [-150, 80, 30], [-150, -80, 30]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [260, 90, 4]
+  middles_mm = [[0, 0, 22]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [40, 60, 20]
+  middles_mm = [[150, 0, 22]]
+
+[[round]]
+say = "Make the wheelbase 320 mm. The chassis and the nose stay where they are."
+
+  [[round.check]]
+  kind = "placed"
+  mm = [60, 25, 60]
+  middles_mm = [[160, 80, 30], [160, -80, 30], [-160, 80, 30], [-160, -80, 30]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [260, 90, 4]
+  middles_mm = [[0, 0, 22]]
+
+  [[round.check]]
+  kind = "placed"
+  mm = [40, 60, 20]
+  middles_mm = [[150, 0, 22]]

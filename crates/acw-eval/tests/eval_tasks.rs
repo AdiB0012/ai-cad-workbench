@@ -85,6 +85,12 @@ fn the_right_answers_to_the_parts_with_fits_pass() {
 
 #[test]
 #[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_right_answers_to_the_assemblies_pass() {
+    right_answers_pass(Group::Assembly);
+}
+
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
 fn the_right_answers_to_the_print_fixes_pass() {
     right_answers_pass(Group::PrintFix);
 }
@@ -326,6 +332,18 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
         hole.input["fit"] = json!("press");
     });
     assert_eq!(failed(&result), ["feature pin x1"]);
+
+    // Axles written as numbers: the car stands right, and a new wheelbase
+    // moves nothing (F-117).
+    let result = planted.run_rounds(&mut h, "car-on-its-wheels", 2, |a| {
+        for call in a.replies.iter_mut().flat_map(|r| &mut r.calls) {
+            if call.tool == "set_skeleton" && call.input["axis"].is_object() {
+                let front = call.input["name"] == "front_axle";
+                call.input["axis"]["through_mm"][0] = json!(if front { 150 } else { -150 });
+            }
+        }
+    });
+    assert_eq!(failed(&result), ["placed 60 x 25 x 60 mm x4"]);
 
     // The user reported tight holes on a print, and the model says they are
     // corrected without a change (F-904).
