@@ -37,12 +37,9 @@ export function groupLine({ kind, was, now }: TargetGroup): string {
   const target = madeForLine(now, t);
   if (!was) return t('change.first', { target });
   if (kind === 'fit_table') {
-    const key: MessageKey = !now.target?.calibrated
-      ? 'change.toDefaults'
-      : was.target?.calibrated
-        ? 'change.otherCalibration'
-        : 'change.toCalibration';
-    return t(key, { target });
+    const [before, after] = [was.target?.calibrated, now.target?.calibrated];
+    if (before) return t(after ? 'change.otherCalibration' : 'change.toDefaults', { target });
+    return t(after ? 'change.toCalibration' : 'change.otherDefaults', { target });
   }
   if (kind === 'values') return t('change.values', { target });
   // Two choices can share a name; the lines in full say no less then.
@@ -53,7 +50,7 @@ const partsOf = (change: TargetChangeView): RetargetedPart[] => change.groups.fl
 
 /** Whether the change did something to the part that the list names, as far as is known. */
 export function isChanged(part: RetargetedPart): boolean {
-  return part.status_changed || part.checks.length > 0 || part.sizes.length > 0 || part.error !== null;
+  return part.status_changed || part.checks.length > 0 || part.sizes.length > 0 || part.error !== null || part.edited;
 }
 
 /** The parts whose checks ended and came out as before. */
@@ -104,5 +101,6 @@ export function partLines(part: RetargetedPart): { text: string; badge?: 'pass' 
     ...part.checks.map((check) => ({ text: checkLine(check), badge: check.now?.status ?? ('none' as const) })),
     ...(part.error ? [{ text: checksError(part.error) }] : []),
     ...part.sizes.map((size) => ({ text: sizeLine(size) })),
+    ...(part.edited ? [{ text: t('change.edited') }] : []),
   ];
 }

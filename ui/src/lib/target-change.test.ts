@@ -28,7 +28,7 @@ const WARNED: Standing = { ...CHECKED, status: 'modeled', warnings: 1 };
 const WALL: CheckResult = { check: 'min_wall', status: 'warn', value_mm: 1, limit_mm: 1.24, faces: ['plate.side[a]'] };
 
 function part(id: string, change: Partial<RetargetedPart> = {}): RetargetedPart {
-  return { part: id, before: CHECKED, after: CHECKED, status_changed: false, checks: [], error: null, sizes: [], ...change };
+  return { part: id, before: CHECKED, after: CHECKED, status_changed: false, checks: [], error: null, edited: false, sizes: [], ...change };
 }
 
 function change(...parts: RetargetedPart[]): TargetChangeView {
@@ -62,6 +62,7 @@ describe('what a new target changed (F-805)', () => {
     expect(groupLine(group('fit_table', PLA, calibrated))).toBe(`${LINE}: default fits → your calibration`);
     expect(groupLine(group('fit_table', calibrated, PLA))).toBe(`${LINE}: your calibration → default fits`);
     expect(groupLine(group('fit_table', calibrated, calibrated))).toBe(`${LINE}: another calibration`);
+    expect(groupLine(group('fit_table', PLA, PLA))).toBe(`${LINE}: other default fits`);
     expect(groupLine(group('values', PLA, PLA))).toBe(`${LINE}: the printer’s or the material’s values changed`);
   });
 
@@ -94,6 +95,15 @@ describe('what a new target changed (F-805)', () => {
     const stopped = part('cap', { error: { code: 'worker_failed', detail: 'it crashed' } });
     expect(isChanged(stopped)).toBe(true);
     expect(partLines(stopped)).toEqual([{ text: 'The geometry worker stopped before the checks ended: it crashed.' }]);
+  });
+
+  it('says when the part was edited too', () => {
+    const edited = part('lid', { edited: true, sizes: [SIZE] });
+    expect(isChanged(part('lid', { edited: true }))).toBe(true);
+    expect(partLines(edited)).toEqual([
+      { text: 'clip: arm thickness 1.704 → 1.724 mm' },
+      { text: 'Its geometry changed too: the status and the checks count both.' },
+    ]);
   });
 
   it('words a check without a result on either side', () => {

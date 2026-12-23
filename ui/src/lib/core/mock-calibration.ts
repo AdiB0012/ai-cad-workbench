@@ -145,7 +145,11 @@ function insertHole(size: string, table: { hole_shrink_mm: number }): number | n
 /** The pinned table of a target that pins its default: the fits slice's default for its printer and material. */
 export type DefaultOf = (target: TargetView) => FitTableView | undefined;
 
-/** Each heat-insert hole whose size differs between two models, as `acw_core::fits::moved_sizes` lists it. */
+/**
+ * Each heat-insert hole the targets of `now` size otherwise than those of
+ * `was`, as `acw_core::fits::moved_sizes` lists it: both on the features of
+ * `now`, so an edit is not taken for the target's doing.
+ */
 export function changedSizes(was: Calibrated, now: Calibrated, defaultOf: DefaultOf): CalibrationSize[] {
   const holes = ({ made_for, features }: PartView, { pins = {} }: Calibrated) => {
     const target = made_for?.target;
@@ -159,8 +163,10 @@ export function changedSizes(was: Calibrated, now: Calibrated, defaultOf: Defaul
   };
   return now.parts.flatMap((part) => {
     const before = was.parts.find((p) => p.id === part.id);
-    const old = before ? holes(before, was) : [];
+    if (!before) return [];
+    const old = holes({ ...part, made_for: before.made_for }, was);
     return holes(part, now).flatMap(({ id, mm }) => {
+      if (!before.features.some((f) => f.id === id)) return [];
       const was_mm = old.find((h) => h.id === id)?.mm;
       if (was_mm === undefined || was_mm === mm) return [];
       return [{ part: part.id, feature: id, size: 'diameter_mm', was_mm, now_mm: mm }];

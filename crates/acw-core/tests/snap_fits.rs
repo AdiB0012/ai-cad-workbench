@@ -303,24 +303,48 @@ fn another_material_moves_the_arm_and_the_holes_of_a_part() {
     after
         .apply(&ChangeSet::default().set_target(TARGET, target("petg", &petg)))
         .unwrap();
-    let moved: Vec<_> = moved_sizes(&before, &after)
-        .into_iter()
-        .map(|m| {
-            let sizes: Vec<_> = m
-                .sizes
-                .iter()
-                .map(|s| (s.size, s.was_mm, s.now_mm))
-                .collect();
-            (m.part, m.feature, sizes)
-        })
-        .collect();
+    let listed = |after: &ProjectState| -> Vec<_> {
+        moved_sizes(&before, after)
+            .into_iter()
+            .map(|m| {
+                let sizes = m.sizes.iter().map(|s| (s.size, s.was_mm, s.now_mm));
+                (m.part, m.feature, sizes.collect::<Vec<_>>())
+            })
+            .collect()
+    };
     let plate = |feature: &str, sizes| ("plate".to_string(), feature.to_string(), sizes);
-    assert_eq!(
-        moved,
-        [
-            plate("clip", vec![("thickness_mm", 1.704, 1.724)]),
-            plate("insert", vec![("diameter_mm", 4.404, 4.217)]),
-        ]
-    );
-    assert!(moved_sizes(&before, &before).is_empty());
+    let both = [
+        plate("clip", vec![("thickness_mm", 1.704, 1.724)]),
+        plate("insert", vec![("diameter_mm", 4.404, 4.217)]),
+    ];
+    assert_eq!(listed(&after), both);
+    assert!(listed(&before).is_empty());
+
+    // An edit that comes with the new target is not the target's doing: the
+    // insert is an M4 on both sides, and a new one was no size before.
+    let mut edited = after.part("plate").unwrap().clone();
+    let features = edited["features"].as_array_mut().unwrap();
+    let last = features.last_mut().unwrap();
+    last["size"] = json!("M4");
+    let mut another = last.clone();
+    another["id"] = json!("another");
+    another["at"] = json!([{ "id": "a", "at": ["10 mm", "-10 mm"] }]);
+    features.push(another);
+    after
+        .apply(&ChangeSet::default().set_part("plate", edited.clone()))
+        .unwrap();
+    let with_edit = listed(&after);
+    assert_eq!(with_edit.len(), 2, "{with_edit:?}");
+    assert_eq!(with_edit[0], both[0]);
+    let (_, feature, sizes) = &with_edit[1];
+    assert_eq!((feature.as_str(), sizes.len()), ("insert", 1));
+    let (name, was, now) = sizes[0];
+    assert!(name == "diameter_mm" && was > 5.6 && now > 5.6 && was > now);
+
+    // The edit alone moves nothing.
+    let mut only_edited = before.clone();
+    only_edited
+        .apply(&ChangeSet::default().set_part("plate", edited))
+        .unwrap();
+    assert!(listed(&only_edited).is_empty());
 }

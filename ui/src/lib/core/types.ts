@@ -369,8 +369,10 @@ export interface RetargetedPart {
   status_changed: boolean;
   /** The checks that came out otherwise than before. */
   checks: CheckChange[];
-  /** Why a check has no result now, as the checks slice says it. */
+  /** Why a check has no result now, unless that is how it was before. */
   error: Failure | null;
+  /** Its geometry changed too, so its status and checks are not the target's doing alone. */
+  edited: boolean;
   sizes: CalibrationSize[];
 }
 

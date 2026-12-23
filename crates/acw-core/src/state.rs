@@ -263,6 +263,25 @@ impl ProjectState {
         self.own_target(part).or(self.default_target())
     }
 
+    /// This model with each part made for what `other` makes it for, so the
+    /// two differ in nothing a target decides (F-805). A part `other` does
+    /// not have keeps the target it names.
+    pub fn with_targets_of(&self, other: &Self) -> Self {
+        let mut state = self.clone();
+        state.targets.clone_from(&other.targets);
+        state.default_target.clone_from(&other.default_target);
+        for (id, graph) in &mut state.parts {
+            let (Some(theirs), Some(graph)) = (other.parts.get(id), graph.as_object_mut()) else {
+                continue;
+            };
+            match theirs.get("target") {
+                Some(target) => graph.insert("target".to_string(), target.clone()),
+                None => graph.remove("target"),
+            };
+        }
+        state
+    }
+
     /// A print record of `prints.jsonl` (F-903).
     pub fn print(&self, id: u64) -> Option<&PrintRecord> {
         self.prints.get(&id)
@@ -529,6 +548,41 @@ mod tests {
         assert_eq!(state.own_target("lid"), None);
         assert_eq!(state.target_of("tyre"), Some("p1s_tpu"));
         assert_eq!(state.target_of("wing"), None);
+    }
+
+    #[test]
+    fn a_model_takes_the_targets_of_another_and_keeps_its_parts() {
+        let part = |mm: u8, target: Option<&str>| {
+            let mut graph = json!({ "features": [{ "id": "body", "depth": mm }] });
+            if let Some(name) = target {
+                graph["target"] = json!(name);
+            }
+            graph
+        };
+        let mut before = ProjectState::new();
+        let first = ChangeSet::default()
+            .set_target("pla", json!({ "material": "pla" }))
+            .set_default_target(Some("pla"))
+            .set_part("lid", part(3, None))
+            .set_part("tyre", part(3, Some("pla")));
+        before.apply(&first).unwrap();
+        let mut after = before.clone();
+        let change = ChangeSet::default()
+            .set_target("pla", json!({ "material": "petg" }))
+            .set_target("tpu", json!({ "material": "tpu" }))
+            .set_default_target(Some("tpu"))
+            .set_part("lid", part(5, Some("tpu")))
+            .set_part("tyre", part(3, None))
+            .set_part("wing", part(1, None));
+        after.apply(&change).unwrap();
+
+        let mixed = after.with_targets_of(&before);
+        assert_eq!(mixed.targets, before.targets);
+        assert_eq!(mixed.default_target(), Some("pla"));
+        // The geometry is the later one, the target the earlier.
+        assert_eq!(mixed.part("lid"), Some(&part(5, None)));
+        assert_eq!(mixed.part("tyre"), before.part("tyre"));
+        assert_eq!(mixed.part("wing"), after.part("wing"));
     }
 
     #[test]

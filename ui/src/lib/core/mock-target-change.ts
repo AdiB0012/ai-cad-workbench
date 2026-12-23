@@ -3,12 +3,13 @@
 // part's new status is there with the change; the core fills it in as the
 // checks end.
 import { changedSizes, type Calibrated, type DefaultOf } from './mock-calibration';
-import type { CheckChange, MadeFor, PartChecks, PartView, RetargetedPart, Standing, TargetChangeView, TargetGroup } from './types';
+import { mockVersion } from './mock-lifecycle';
+import type { CheckChange, MadeFor, ParameterView, PartChecks, PartView, RetargetedPart, Standing, TargetChangeView, TargetGroup } from './types';
 
 /** What the window showed of the committed model at a revision. */
 export interface ShownModel {
   revision: number;
-  model: Calibrated;
+  model: Calibrated & { parameters: ParameterView[] };
   checks: PartChecks[];
 }
 
@@ -40,6 +41,13 @@ function checkChanges(was: PartChecks | undefined, now: PartChecks | undefined):
   });
 }
 
+/** Why a check has no result, unless that is how it was before and the new target did not have it tried again. */
+function newError(was: PartChecks | undefined, now: PartChecks | undefined): RetargetedPart['error'] {
+  const error = now?.error ?? null;
+  const same = JSON.stringify(was?.error ?? null) === JSON.stringify(error);
+  return error && same && !['worker_failed', 'rebuild_stopped'].includes(error.code) ? null : error;
+}
+
 function kindOf(was: MadeFor | null, now: MadeFor | null): TargetGroup['kind'] {
   const choices = (made: MadeFor | null) => JSON.stringify(made?.target && { ...made.target, calibrated: null });
   if (!was?.target || !now?.target || choices(was) !== choices(now)) return 'target';
@@ -60,7 +68,8 @@ export function mockTargetChange(was: ShownModel, now: ShownModel, defaultOf: De
       after: to,
       status_changed: JSON.stringify(from) !== JSON.stringify(to),
       checks: checkChanges(old, current),
-      error: current?.error ?? null,
+      error: newError(old, current),
+      edited: mockVersion(before, was.model.parameters) !== mockVersion(part, now.model.parameters),
       sizes: sizes.filter((s) => s.part === part.id),
     };
     const key = `${values(before.made_for, was.model)} ${values(part.made_for, now.model)}`;

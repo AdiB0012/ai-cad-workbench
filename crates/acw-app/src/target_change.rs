@@ -14,12 +14,13 @@
 //! (AD-14). It stays until the user closes it, the target changes again or
 //! the project closes, and it is in no project file.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use acw_checks::{Check, CheckResult, Status};
 use acw_core::ProjectState;
 use acw_core::fits::moved_sizes;
 use acw_core::lifecycle::{self, Lifecycle};
+use acw_core::rebuild::part_version;
 use acw_tools::target::pinned;
 use acw_tools::tools::apply_calibration::SizeMeasure;
 use serde::Serialize;
@@ -78,8 +79,13 @@ pub struct RetargetedPart {
     /// The checks that came out otherwise than before, in the order of the
     /// check list.
     pub checks: Vec<CheckChange>,
-    /// Why a check has no result now, as the checks slice says it.
+    /// Why a check has no result now, as the checks slice says it. `None`
+    /// also for one that had none before for the same reason, unless the
+    /// new target had it tried again.
     pub error: Option<Failure>,
+    /// Its geometry changed too, in the same step or before its checks
+    /// ended, so its status and its checks are not the target's doing alone.
+    pub edited: bool,
     /// The sizes the new target moved, in the order of the features.
     pub sizes: Vec<SizeMeasure>,
 }
@@ -164,6 +170,7 @@ impl TargetChanges {
         };
         let changed = retargeted(&before, model);
         if changed.is_empty() {
+            self.note_edits(model);
             return Vec::new();
         }
         let baseline = self.baseline.take().unwrap_or_else(|| Baseline {
@@ -173,6 +180,20 @@ impl TargetChanges {
         self.list = list(revision, &baseline, model);
         self.baseline = self.list.is_some().then_some(baseline);
         changed
+    }
+
+    /// Marks the parts still checked whose geometry `model` changed: their
+    /// checks end on the edited part.
+    fn note_edits(&mut self, model: &ProjectState) {
+        let (Some(baseline), Some(list)) = (&self.baseline, &mut self.list) else {
+            return;
+        };
+        let edited = edited(&baseline.model, model);
+        for change in list.groups.iter_mut().flat_map(|group| &mut group.parts) {
+            if change.after.is_none() {
+                change.edited = edited.contains(&change.part);
+            }
+        }
     }
 
     /// Fills in how each part came out, once its checks have ended in
@@ -219,12 +240,20 @@ impl TargetChanges {
     }
 }
 
+/// The failures a new target has tried again. That it failed again is news,
+/// while a part with no body to check is as it was.
+const TRIED_AGAIN: [&str; 2] = ["worker_failed", "rebuild_stopped"];
+
 impl RetargetedPart {
     fn settle(&mut self, was: Option<&Stand>, now: &Stand) {
         self.before = was.map(|s| s.standing.clone());
         self.status_changed = was.is_some_and(|s| s.standing != now.standing);
         self.checks = check_changes(was, now);
-        self.error = now.error.clone();
+        let known = was.and_then(|s| s.error.as_ref());
+        self.error = now
+            .error
+            .clone()
+            .filter(|e| known != Some(e) || TRIED_AGAIN.contains(&e.code));
         self.after = Some(now.standing.clone());
     }
 }
@@ -295,11 +324,26 @@ fn retargeted(before: &ProjectState, after: &ProjectState) -> Vec<String> {
         .collect()
 }
 
+/// The parts [`retargeted`] names whose geometry differs too: sized for the
+/// same target, `after` holds another version of them (AD-14).
+fn edited(before: &ProjectState, after: &ProjectState) -> BTreeSet<String> {
+    let unmoved = after.with_targets_of(before);
+    let (was, now) = (before.params().evaluate(), unmoved.params().evaluate());
+    retargeted(before, after)
+        .into_iter()
+        .filter(|part| {
+            let old = part_version(before, part, &was).ok().flatten();
+            old != part_version(&unmoved, part, &now).ok().flatten()
+        })
+        .collect()
+}
+
 /// The list of what `model` changed since `baseline`, with no part's status
 /// yet; `None` when each part is made for the same again.
 fn list(revision: u64, baseline: &Baseline, model: &ProjectState) -> Option<TargetChangeView> {
     let before = &baseline.model;
     let sizes = SizeMeasure::of(&moved_sizes(before, model));
+    let edited = edited(before, model);
     let mut groups: Vec<(Option<&Value>, Option<&Value>, TargetGroup)> = Vec::new();
     for part in retargeted(before, model) {
         let (was, now) = (values(before, &part), values(model, &part));
@@ -309,6 +353,7 @@ fn list(revision: u64, baseline: &Baseline, model: &ProjectState) -> Option<Targ
             status_changed: false,
             checks: Vec::new(),
             error: None,
+            edited: edited.contains(&part),
             sizes: sizes.iter().filter(|s| s.part == part).cloned().collect(),
             part,
         };

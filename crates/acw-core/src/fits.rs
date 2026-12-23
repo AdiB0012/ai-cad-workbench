@@ -265,15 +265,24 @@ pub struct MovedSizes {
     pub sizes: Vec<SizeChange>,
 }
 
-/// What turning `before` into `after` does to the numbers a part's target
-/// decides (F-805): those features take from fit tables, as [`changes`]
-/// lists them, and the thickness of each snap-fit hook's arm, which follows
-/// the target's material. The arm's root fillet is always half of that
-/// thickness, so it is not listed on its own. Only features both states
-/// have are compared, in the order of `after`'s parts and features. Only
-/// the core's rules run, no worker.
+/// What the targets of `after` do to the sizes they decide, compared with
+/// those of `before` (F-805): the numbers features take from fit tables, as
+/// [`changes`] lists them, and the thickness of each snap-fit hook's arm,
+/// which follows the target's material. The arm's root fillet is always
+/// half of that thickness, so it is not listed on its own.
+///
+/// Both sides are sized on the geometry of `after`, so a size an edit moved,
+/// such as an M3 insert that became an M4, is not taken for the target's
+/// doing. Only features both states have are listed, in the order of
+/// `after`'s parts and features. Only the core's rules run, no worker.
 pub fn moved_sizes(before: &ProjectState, after: &ProjectState) -> Vec<MovedSizes> {
-    let was = sized(before);
+    let had = |part: &str, feature: &str| {
+        let features = before.part(part).and_then(|p| p.get("features"));
+        features
+            .and_then(Value::as_array)
+            .is_some_and(|all| all.iter().any(|f| f["id"].as_str() == Some(feature)))
+    };
+    let was = sized(&after.with_targets_of(before));
     sized(after)
         .into_iter()
         .flat_map(|(part, now)| {
@@ -283,6 +292,7 @@ pub fn moved_sizes(before: &ProjectState, after: &ProjectState) -> Vec<MovedSize
                 .map(|(_, features)| features.as_slice())
                 .unwrap_or_default();
             now.into_iter()
+                .filter(|(feature, _)| had(&part, feature))
                 .filter_map(|(feature, now)| {
                     let (_, was) = old.iter().find(|(id, _)| *id == feature)?;
                     let sizes = differing(was, &now);

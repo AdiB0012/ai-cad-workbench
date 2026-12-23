@@ -5839,6 +5839,98 @@ mod tests {
         assert_eq!(lifecycle_of(&wb, "plate").status, Status::Checked);
     }
 
+    /// Makes the plate's inserts of another thread, by hand.
+    fn thread(wb: &mut Workbench, size: &str) {
+        let done = wb
+            .edit(
+                "set_feature",
+                &serde_json::json!({ "part": "plate", "id": "inserts",
+                    "set": { "size": size } }),
+                "Edit",
+                false,
+                shown_revision(wb),
+                AT,
+            )
+            .unwrap();
+        assert!(done.ok, "{done:?}");
+        wb.publish();
+    }
+
+    /// An edit made while the checks run is not the target's doing: the
+    /// list names no size it moved, and says that the part was edited, since
+    /// its checks end on the edited part.
+    #[test]
+    fn an_edit_while_checks_run_is_told_from_the_target() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.flat.lock().unwrap() = true;
+        let mut wb = clipped(&dir, geometry);
+        retarget(&mut wb, serde_json::json!({ "material": "petg" }));
+        wb.publish();
+        let arm = [("clip", "thickness_mm", 1.704, 1.724)];
+        assert_eq!(moved(&changed_part(&wb)), arm);
+        assert!(!changed_part(&wb).edited);
+
+        thread(&mut wb, "M4");
+        assert!(changed_part(&wb).edited);
+        // A second change joins the first, and finds the edit in between.
+        retarget(&mut wb, serde_json::json!({ "nozzle_mm": 0.6 }));
+        wb.publish();
+        assert_eq!(moved(&changed_part(&wb)), arm);
+        assert!(changed_part(&wb).edited);
+        // Taken back before the checks end, it was never there.
+        undo(&mut wb);
+        undo(&mut wb);
+        assert!(!changed_part(&wb).edited);
+        thread(&mut wb, "M4");
+        run_checks(&mut wb);
+        let done = changed_part(&wb);
+        assert!(done.after.is_some() && done.edited);
+
+        // Once the checks ended, the list stands as it is.
+        undo(&mut wb);
+        run_checks(&mut wb);
+        assert_eq!(changed_part(&wb), done);
+        // The next change starts from the part as it is now.
+        retarget(&mut wb, serde_json::json!({ "material": "pla" }));
+        run_checks(&mut wb);
+        assert!(!changed_part(&wb).edited);
+    }
+
+    /// A part without a body has nothing to check, before and after: that
+    /// is no news of the new target.
+    #[test]
+    fn a_failure_the_target_has_no_part_in_is_not_listed() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = clipped(&dir, Meshes::default());
+        let made = wb
+            .edit(
+                "create_part",
+                &serde_json::json!({ "part": "lid" }),
+                "New part",
+                false,
+                shown_revision(&wb),
+                AT,
+            )
+            .unwrap();
+        assert!(made.ok, "{made:?}");
+        run_checks(&mut wb);
+        let error = |wb: &Workbench| {
+            let checks = wb.snapshot().slices.checks;
+            let lid = checks.into_iter().find(|c| c.part == "lid").unwrap();
+            lid.error
+        };
+        let was = error(&wb).unwrap();
+        retarget(&mut wb, serde_json::json!({ "plate": "engineering" }));
+        run_checks(&mut wb);
+        assert_eq!(error(&wb), Some(was));
+        let change = change_of(&wb).unwrap();
+        let lid = &change.groups[0].parts[0];
+        assert_eq!(lid.part, "lid");
+        assert!(lid.after.is_some() && !lid.status_changed);
+        assert_eq!(lid.error, None);
+    }
+
     /// What the worker's trouble stopped waits until the part changes. A
     /// new target asks for a new look, so it runs again too (F-805).
     #[test]
@@ -5886,6 +5978,11 @@ mod tests {
         assert!(done.after.is_some());
         assert_eq!(done.error.unwrap().code, "worker_failed");
         assert!(!wb.checks_waiting());
+
+        // Tried again and stopped again, for the same reason: still news.
+        retarget(&mut wb, serde_json::json!({ "nozzle_mm": 0.8 }));
+        run_checks(&mut wb);
+        assert_eq!(changed_part(&wb).error.unwrap().code, "worker_failed");
     }
 
     /// The list is about parts the project has: one that goes while its
