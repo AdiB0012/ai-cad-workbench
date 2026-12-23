@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.9, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.10, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,16 @@ Dec 22, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.10
+
+Version 0.10 lets a hole or a joint keep a fit value of its own, from the user's report on a print (ACW-66, F-904).
+
+| Area | Change |
+| --- | --- |
+| 4.3 | New: "Fit corrections". `hole`, `pin`, `alignment_pin`, `dovetail` and `snap_fit` take an optional `fit_correction`: which value of the fit table it replaces, how much it is per side, and the printer and material it holds for. |
+| 6 | Rule 9: where a correction may stand and what it may hold. |
+| 7 | An optional field that is only added keeps the schema version at 1, as a new feature type does. |
 
 ### Changes in version 0.9
 
@@ -250,6 +260,13 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 - **A hook** is an arm standing on the face at each point, `width` wide across and centred on the point. Its barb points `toward`, an angle from the face frame's first axis, and reaches `undercut` past the arm. The barb's underside is square and stands `length` from the face; a lead at 30 degrees runs on from it to the arm's tip. The core makes the arm as thick as it may be while bending it by `undercut` keeps the strain at its root within the strain limit of the part's material, and `use: repeated` takes 60 % of that limit. An arm thicker than it is long, or thinner than a micrometre, is refused. The root has a fillet of half the thickness on both sides. A material without a strain limit, such as TPU, has no hook.
 - **A catch** is a pocket cut into the face the arm slides along, centred on each point. Its `toward` is the way the arm runs along that face, from its root to its tip. The pocket is the barb's lead long along `toward`, the arm's width across, and the undercut deep, each grown by the fit table's clearance for `fit` on each side and at its floor. The barb's square underside holds against the pocket's `side[back]`, its end toward the arm's root. A catch in a wall thinner than its depth is a window, with no `floor`. `length` and `use` do not change a catch.
 
+**Fit corrections.** Once a part is printed, the user reports how its holes, seats and joints fit (F-904). A `hole`, or the end of a joint that takes the other in, can then hold a `fit_correction`: a fit value of its own, in place of the fit table's. For example, `"fit_correction": { "printer": "bambu-lab-p1s", "material": "pla", "value": "hole_shrink", "per_side": "0.252 mm" }`.
+
+- **`value`** is the one value its fit rests on: `hole_shrink` for a hole that holds a metal part and for a plain hole, `loose` for a clearance hole, and the fit class for a joint. A captive nut's fit is its pocket's; its screw hole keeps the table's clearance.
+- **`per_side`** is that value for this feature, at its own size. For a plain hole it is how much larger the hole is drawn than its `diameter`, per side, and may be below zero.
+- **`printer` and `material`** are the printer's id and the material's fit key of the print. A part made for another pair is sized from that pair's table, and takes the correction again when it is made for this one.
+- **Only `propose_fit_correction` writes one**, with numbers from the rules engine, so no fit-critical number comes from a model (AD-04). A feature keeps its newest correction. An edit of its `kind`, `size`, `diameter`, `end` or `fit` removes it, since that is another fit; an edit of its place or its length keeps it.
+
 Section 8 lists the feature types that are not defined yet.
 
 ## 5. Names and references
@@ -353,13 +370,14 @@ The JSON Schema checks the structure. The core then checks:
 6. **Intent.** Every `intent` id exists in `intent.jsonl`.
 7. **R1.** In R1, a cross-part reference is `INVALID_INPUT` (section 5.3).
 8. **Standard parts.** The size exists in the tables, in its style and length. A standard part's faces may be measured, take an alias, and give the plane of a sketch, a mirror or another standard part. Everything else works on a body: a hole's face, a fillet's or chamfer's edges, a shell's open faces and an axis along an edge refuse them.
+9. **Fit corrections.** A `fit_correction` stands on a `hole`, a pin's or an alignment pin's hole, a dovetail's slot or a snap fit's catch, never on the end that is built as given. Its `value` is the one the feature's fit rests on, and its `per_side` lies within the fit table's limits: 0 to 1 mm for a clearance, 0 to 0.5 mm for the hole shrink, and up to 0.5 mm either way for a plain hole. A plain hole with one needs a target, as a hole by kind does.
 
 A failed check is `INVALID_INPUT` and names the feature and the field.
 
 ## 7. Versions and migration
 
 - `schema_version` names this schema's version. A change to a feature type, a name or a reference form is a new schema version.
-- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail` and `snap_fit` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too.
+- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail` and `snap_fit` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction`.
 - On open, the core backs the project up and migrates the file through every version in order (NF-22).
 - A feature type's meaning never changes under one schema version. Tools may get new versions (`add_hole@2`) that write the same feature types.
 

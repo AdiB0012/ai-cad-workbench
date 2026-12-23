@@ -113,7 +113,7 @@ CASES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "a name defined twice": (_duplicate_name, "defined twice"),
     "a feature type without a tool": (_missing_feature_tool, "no add_boolean"),
     "a read tool that asks for confirmation": (_confirming_read, "needs no confirmation"),
-    "one full definition too many": (_one_too_many, "37 full definitions"),
+    "one full definition too many": (_one_too_many, "39 full definitions"),
 }
 
 
@@ -245,6 +245,14 @@ def test_a_snap_fit_takes_no_thickness() -> None:
         "$ref": "#/$defs/positive_length_mm"
     }
     assert any("add_snap_fit: takes a raw thickness_mm" in p for p in check(d))
+
+
+def test_a_fit_correction_takes_no_number() -> None:
+    # F-904: the rules engine works a correction out from the user's report.
+    assert not [p for p in check() if p.startswith("propose_fit_correction:")]
+    d = copy.deepcopy(DOC)
+    tool(d, "propose_fit_correction")["input"]["properties"]["per_side_mm"] = {"type": "number"}
+    assert any("propose_fit_correction: fit-critical, but has no kind" in p for p in check(d))
 
 
 def test_a_raw_diameter_inside_a_list_item_is_refused() -> None:

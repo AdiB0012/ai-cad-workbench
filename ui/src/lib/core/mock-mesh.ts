@@ -36,9 +36,9 @@ export function boxEdges(): [number, number][] {
   return [...seen.values()].map((faces) => [faces[0]!, faces[1] ?? faces[0]!]);
 }
 
-/** A box from `min` to `max` as the bytes of a mesh file. */
-export function boxMesh(min: Vec3, max: Vec3): ArrayBuffer {
-  const faces = boxFaces(min, max);
+/** A box from `min` to `max` as the bytes of a mesh file, with `marks` as more boxes after it. */
+export function boxMesh(min: Vec3, max: Vec3, marks: [Vec3, Vec3][] = []): ArrayBuffer {
+  const faces = [[min, max] as [Vec3, Vec3], ...marks].flatMap(([low, high]) => boxFaces(low, high));
   const positions: number[] = [];
   const normals: number[] = [];
   const triangles: number[] = [];
@@ -113,6 +113,9 @@ export function mockHandle(text: string): string {
 /** Width and depth, and height, of the box that stands for a standard part, in mm. */
 const STANDARD_PART_MM = [10, 6] as const;
 
+/** Width and height of the mark that stands for a hole by kind, in mm. */
+const MARK_MM = [4, 0.2] as const;
+
 /** The gap between two parts, side by side along X, in mm. */
 const GAP_MM = 10;
 
@@ -140,7 +143,9 @@ function footprint(entities: InputValue | undefined, parameters: ParameterView[]
  * What the viewport shows of `parts`, as the core's meshes slice: each part
  * that builds is a box over its first extrusion's sketch, as deep as the
  * extrusion. Each standard part is a small box on top of it, at the first
- * point of its feature. The parts stand side by side. Each mesh's bytes go
+ * point of its feature. A hole by kind on top of the box is a flat mark at
+ * each of its points, since a box has nothing round: the mark carries the
+ * name of the hole's wall, so a click finds the hole. The parts stand side by side. Each mesh's bytes go
  * into `files` under its handle, for {@link Core.mesh}.
  */
 export function partMeshes(
@@ -168,18 +173,27 @@ export function partMeshes(
     const max: Vec3 = [x + w, h / 2, depth];
     x += w + GAP_MM;
     boxes.set(part.id, { feature: extrude.id, min, max });
-    const box = (body: string, low: Vec3, high: Vec3, faces: string[][], standard_part: boolean, shape?: unknown): BodyMesh => {
-      const handle = mockHandle(JSON.stringify([part.id, low, high, shape]));
+    const box = (body: string, low: Vec3, high: Vec3, faces: string[][], standard_part: boolean, shape?: unknown, holes: HoleMark[] = []): BodyMesh => {
+      const marks = holes.map(({ low, high }): [Vec3, Vec3] => [low, high]);
+      const handle = mockHandle(JSON.stringify([part.id, low, high, shape, ...marks]));
       if (!files.has(handle)) {
-        files.set(handle, boxMesh(low, high));
+        files.set(handle, boxMesh(low, high, marks));
       }
-      return { body, standard_part, handle, triangles: 12, faces, edges: boxEdges() };
+      const edges = [0, ...holes.map((_, i) => 6 * (i + 1))].flatMap((from) => boxEdges().map(([f, g]): [number, number] => [f + from, g + from]));
+      return {
+        body,
+        standard_part,
+        handle,
+        triangles: 12 * (1 + holes.length),
+        faces: [...faces, ...holes.flatMap(({ name }) => Array<string[]>(6).fill([name]))],
+        edges,
+      };
     };
     // The box shows no rounding, but the shape is another one, as in the core.
     const rounding = part.features
       .filter((f) => f.kind === 'fillet' && !f.suppressed)
       .map((f) => resolve(f.inputs.radius_mm, parameters));
-    const bodies = [box('main', min, max, boxFaceNames(extrude.id), false, rounding)];
+    const bodies = [box('main', min, max, boxFaceNames(extrude.id), false, rounding, holeMarks(part, extrude.id, min, max))];
     for (const placed of part.features.filter((f) => f.kind === 'standard_part' && !f.suppressed)) {
       const at = firstPoint(placed.inputs.at);
       if (at) {
@@ -193,6 +207,27 @@ export function partMeshes(
     }
     return { part: part.id, state: 'ready', bodies, error: null };
   });
+}
+
+/** The flat mark that stands for one point of a hole, and the name of the hole's wall there. */
+interface HoleMark {
+  name: string;
+  low: Vec3;
+  high: Vec3;
+}
+
+/** The marks of the holes by kind on top of the box that `extrude` makes from `min` to `max`. */
+function holeMarks(part: PartView, extrude: string, min: Vec3, max: Vec3): HoleMark[] {
+  const [across, high] = MARK_MM;
+  return part.features
+    .filter((f) => f.kind === 'hole' && (f.inputs.kind ?? 'plain') !== 'plain' && !f.suppressed && f.inputs.face === `${extrude}.end` && Array.isArray(f.inputs.at))
+    .flatMap((hole) =>
+      (hole.inputs.at as { id?: string; at_mm?: number[] }[]).flatMap(({ id, at_mm }): HoleMark[] => {
+        const [x, y] = [(min[0] + max[0]) / 2 + (at_mm?.[0] ?? 0), at_mm?.[1] ?? 0];
+        const low: Vec3 = [x - across / 2, y - across / 2, max[2]];
+        return id === undefined ? [] : [{ name: `${hole.id}[${id}].wall`, low, high: [low[0] + across, low[1] + across, max[2] + high] }];
+      }),
+    );
 }
 
 /** The first point a feature's `at` lists, on its face's own axes, in mm. */

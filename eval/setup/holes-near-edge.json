@@ -43,5 +43,13 @@
       "size": "M3",
       "depth_mm": "through"
     }
+  },
+  {
+    "tool": "record_print",
+    "input": {"part": "plate", "result": "ok", "note": "The walls beside the holes are weak"}
+  },
+  {
+    "tool": "report_fit",
+    "input": {"record": 1, "fits": [{"feature": "screws", "fit": "too_tight"}]}
   }
 ]

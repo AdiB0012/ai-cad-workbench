@@ -130,6 +130,26 @@ pub enum FitValue {
 }
 
 impl FitValue {
+    /// The value's name in a file and in a tool's answer.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Press => "press",
+            Self::Sliding => "sliding",
+            Self::Loose => "loose",
+            Self::HoleShrink => "hole_shrink",
+        }
+    }
+
+    /// The value's name in a message.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Press => "press clearance",
+            Self::Sliding => "sliding clearance",
+            Self::Loose => "loose clearance",
+            Self::HoleShrink => "hole shrink",
+        }
+    }
+
     /// The value in `table`, in mm per side.
     pub fn mm(self, table: &FitTable) -> f64 {
         match self {
@@ -158,6 +178,10 @@ pub struct HoleSize {
     /// The standard part's name in the tables, such as `M3`, `M3x5.7` for
     /// the insert `M3` stands for, or `608` for `608ZZ`.
     pub part: String,
+    /// The size of what the hole holds, which decides its fit: the screw's
+    /// thread, the hole the insert's maker asks for, the tap drill, the
+    /// nut's width across flats, or the bearing's outer diameter.
+    pub held_mm: f64,
     /// The hole's diameter: the screw's hole for a clearance hole and a
     /// captive nut, the insert's hole, the tap hole, or the bearing's seat.
     pub diameter_mm: f64,
@@ -187,9 +211,10 @@ pub fn hole(
     // A metal part's hole grows by the hole shrink at its own size.
     let grow = |d_mm: f64| d_mm + 2.0 * table.hole_shrink_at_mm(d_mm);
     let loose = 2.0 * table.loose_mm;
-    let made = |part: &str, diameter_mm: f64, uses: Vec<FitValue>| HoleSize {
+    let made = |part: &str, held_mm: f64, diameter_mm: f64, uses: Vec<FitValue>| HoleSize {
         kind,
         part: part.to_string(),
+        held_mm,
         diameter_mm: step(diameter_mm),
         depth_mm: None,
         nut: None,
@@ -199,24 +224,31 @@ pub fn hole(
     Ok(match kind {
         HoleKind::Clearance => {
             let (name, thread) = parts.thread(size)?;
-            made(name, thread.d_mm + loose, vec![FitValue::Loose])
+            made(
+                name,
+                thread.d_mm,
+                thread.d_mm + loose,
+                vec![FitValue::Loose],
+            )
         }
         HoleKind::HeatInsert => {
             let (name, insert) = parts.insert(size)?;
             HoleSize {
                 depth_mm: Some(step(insert.hole_depth_mm)),
-                ..made(name, grow(insert.hole_d_mm), vec![FitValue::HoleShrink])
+                ..made(
+                    name,
+                    insert.hole_d_mm,
+                    grow(insert.hole_d_mm),
+                    vec![FitValue::HoleShrink],
+                )
             }
         }
         HoleKind::Tapped => {
             let (name, thread) = parts.thread(size)?;
+            let drill_mm = tap_drill_mm(thread.d_mm, thread.pitch_mm);
             HoleSize {
                 depth_mm: Some(step(TAPPED_ENGAGEMENT_D * thread.d_mm)),
-                ..made(
-                    name,
-                    grow(tap_drill_mm(thread.d_mm, thread.pitch_mm)),
-                    vec![FitValue::HoleShrink],
-                )
+                ..made(name, drill_mm, grow(drill_mm), vec![FitValue::HoleShrink])
             }
         }
         HoleKind::CaptiveNut => {
@@ -229,6 +261,7 @@ pub fn hole(
                 }),
                 ..made(
                     name,
+                    nut.flats_mm,
                     thread.d_mm + loose,
                     vec![FitValue::Loose, FitValue::HoleShrink],
                 )
@@ -247,6 +280,7 @@ pub fn hole(
                 opening_d_mm: Some(step(grow((shoulder.min + shoulder.max) / 2.0))),
                 ..made(
                     name,
+                    bearing.outer_d_mm,
                     grow(bearing.outer_d_mm) - 2.0 * SEAT_INTERFERENCE_MM,
                     vec![FitValue::HoleShrink],
                 )

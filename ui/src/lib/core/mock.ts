@@ -63,7 +63,26 @@ import { MockPrinters } from './mock-printers';
 import { mockPreview } from './mock-preview';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
 import { mockChecks, type Found } from './mock-checks';
-import { fitKey, mockApplyCalibration, mockFitFlag, pinnedNew, type DefaultOf, type Library, type Pins } from './mock-calibration';
+import {
+  fitKey,
+  mockApplyCalibration,
+  mockFitFlag,
+  mockPoints,
+  pinnedNew,
+  type DefaultOf,
+  type Library,
+  type MockPoint,
+  type Pins,
+} from './mock-calibration';
+import {
+  drawnSizes,
+  mockCorrection,
+  mockReport,
+  noFeedback,
+  tableOf,
+  withFits,
+  type MockFeedback,
+} from './mock-feedback';
 import {
   CAPABILITY_NAMES,
   fixedFor,
@@ -110,6 +129,8 @@ interface Model {
   made_for: MadeFor | null;
   /** The calibrated fit table each target pins, as targets.lock holds it (AD-13). */
   pins?: Pins;
+  /** What the prints were reported to fit, and the features' own corrections (F-904). */
+  feedback?: MockFeedback;
 }
 
 /** What a hand edit makes of `model`: the new model, or none when the tool refuses. */
@@ -143,6 +164,8 @@ const EDITS = [
   'delete_feature',
   'delete_part',
   'record_print',
+  'report_fit',
+  'propose_fit_correction',
   ...ADDS,
 ];
 
@@ -170,7 +193,11 @@ function proposeEdit(tool: string, input: unknown, model: Model, context: EditCo
     case 'set_alias':
       return setAlias(args, model);
     case 'record_print':
-      return recordPrint(args, model);
+      return recordPrint(args, model, context);
+    case 'report_fit':
+      return reportFit(args, model);
+    case 'propose_fit_correction':
+      return correctPart(args, model, context);
     default:
       return ADDS.includes(tool) ? addFeature(tool, args, model) : setFeature(args, model);
   }
@@ -248,17 +275,24 @@ const RECORDED_AT = '2026-12-22T10:00:00Z';
 /** The longest note `record_print` takes (Appendix A, 2.16). */
 const NOTE_MAX = 300;
 
-/** `parts` with each print marked outdated where its part's version is another one now (AD-14). */
-function withOutdated(parts: PartView[], parameters: ParameterView[]): PartView[] {
-  return parts.map((part) => {
+/** The holes, seats and joints of `part` as `model` draws them (F-904). */
+function pointsOf(part: PartView, { pins = {}, feedback = noFeedback() }: Pick<Model, 'pins' | 'feedback'>, defaultOf: DefaultOf): MockPoint[] {
+  return mockPoints(part, tableOf(part.made_for, pins, defaultOf), feedback.corrections);
+}
+
+/** The model's parts with each print marked outdated where its part's version is another one now (AD-14), and what it says of the fits (F-904). */
+function withPrints(model: Model, defaultOf: DefaultOf): PartView[] {
+  return model.parts.map((part) => {
     if (part.prints.length === 0) return part;
-    const now = mockPartVersion(part, parameters);
-    return { ...part, prints: part.prints.map((print) => ({ ...print, outdated: print.version !== now })) };
+    const points = pointsOf(part, model, defaultOf);
+    const now = mockPartVersion(part, model.parameters, drawnSizes(points));
+    const prints = part.prints.map((print) => ({ ...print, outdated: print.version !== now }));
+    return withFits({ ...part, prints }, points, model.feedback ?? noFeedback());
   });
 }
 
 /** `record_print` (F-903): the user's record that the part as it is now was printed. */
-function recordPrint(args: Record<string, unknown>, model: Model): Proposed {
+function recordPrint(args: Record<string, unknown>, model: Model, { defaultOf }: EditContext): Proposed {
   const tool = 'record_print';
   const id = typeof args.part === 'string' ? args.part : '';
   const part = model.parts.find((p) => p.id === id);
@@ -283,11 +317,14 @@ function recordPrint(args: Record<string, unknown>, model: Model): Proposed {
     return refusal(tool, 'INVALID_INPUT', why, { part: id, field: 'part' });
   }
   const record = Math.max(0, ...model.parts.flatMap((p) => p.prints.map((r) => r.id))) + 1;
-  const print: PrintView = { ...mockPrint(part, made, model.parameters, record, RECORDED_AT), result, note };
+  const drawn = drawnSizes(pointsOf(part, model, defaultOf));
+  const print: PrintView = { ...mockPrint(part, made, model.parameters, record, RECORDED_AT, drawn), result, note };
   const version = print.version;
   const changed = { ...part, prints: [print, ...part.prints] };
+  const before = model.feedback ?? noFeedback();
+  const feedback = { ...before, prints: { ...before.prints, [record]: { drawn, said: null } } };
   return {
-    model: { ...model, parts: model.parts.map((p) => (p.id === id ? changed : p)) },
+    model: { ...model, feedback, parts: model.parts.map((p) => (p.id === id ? changed : p)) },
     result: {
       ok: true,
       measure: { record, part: id, version, target: made.name, result },
@@ -295,6 +332,30 @@ function recordPrint(args: Record<string, unknown>, model: Model): Proposed {
       affected: [id],
       error: null,
     },
+  };
+}
+
+/** `report_fit` (F-904): what the user says of a print's holes, seats and joints. */
+function reportFit(args: Record<string, unknown>, model: Model): Proposed {
+  const said = mockReport(args, model.parts, model.feedback ?? noFeedback());
+  if ('why' in said) return refusal('report_fit', 'INVALID_INPUT', said.why, { field: said.field });
+  const { part, print, feedback } = said;
+  const measure = { record: print.id, part: part.id, version: print.version };
+  return {
+    model: { ...model, feedback },
+    result: { ok: true, measure, warnings: [], affected: [part.id], error: null },
+  };
+}
+
+/** `propose_fit_correction` (F-904): the correction of this part alone, and the same in the fit table. */
+function correctPart(args: Record<string, unknown>, model: Model, context: EditContext): Proposed {
+  const id = String(args.part);
+  const feedback = model.feedback ?? noFeedback();
+  const found = mockCorrection(id, { ...context, parts: model.parts, pins: model.pins ?? {}, feedback });
+  if ('why' in found) return refusal('propose_fit_correction', 'INVALID_INPUT', found.why, { part: id, field: 'part' });
+  return {
+    model: { ...model, feedback: { ...feedback, corrections: found.corrections } },
+    result: { ok: true, measure: { ...found.measure }, warnings: [], affected: [id], error: null },
   };
 }
 
@@ -367,7 +428,7 @@ function setTarget(args: Record<string, unknown>, model: Model, { targets, libra
 
 /** `apply_calibration` (F-501): the project moves to the library's calibrations. */
 function applyCalibration(args: Record<string, unknown>, model: Model, context: EditContext): Proposed {
-  const moved = mockApplyCalibration(args, model, context.library, context.defaultOf);
+  const moved = mockApplyCalibration(args, model, context.library, context.defaultOf, model.feedback?.corrections);
   if ('why' in moved) return refusal('apply_calibration', 'INVALID_INPUT', moved.why, { field: moved.field });
   const { measure, affected, warnings } = moved;
   return {
@@ -669,6 +730,7 @@ export function mockProjects(): Record<string, MockProject> {
         lifecycle: MOCK_MODELED,
         aliases: { top: 'base.end' },
         prints: [],
+        fits_off: [],
         features: [
           feature('outline', 'sketch', {
             on: { plane: 'XY' },
@@ -707,6 +769,7 @@ export function mockProjects(): Record<string, MockProject> {
         lifecycle: MOCK_MODELED,
         aliases: {},
         prints: [],
+        fits_off: [],
         features: [
           feature('gear_outline', 'sketch', {
             on: { plane: 'XY' },
@@ -761,6 +824,7 @@ export function mockProjects(): Record<string, MockProject> {
         lifecycle: MOCK_MODELED,
         aliases: {},
         prints: [],
+        fits_off: [],
         features: [
           feature('outline', 'sketch', {
             on: { plane: 'XY' },
@@ -806,6 +870,7 @@ export function mockProjects(): Record<string, MockProject> {
         weight: null,
         aliases: {},
         prints: [],
+        fits_off: [],
         features: [
           ...plate('lid', 'Lid thick enough for the inserts'),
           feature('inserts', 'hole', { face: 'plate.end', kind: 'heat_insert', size: 'M3', at: corners }, 'Inserts for the screws that hold the cover'),
@@ -818,6 +883,7 @@ export function mockProjects(): Record<string, MockProject> {
         weight: null,
         aliases: {},
         prints: [],
+        fits_off: [],
         features: [
           ...plate('cover', 'Cover over the board'),
           feature('screw_holes', 'hole', { face: 'plate.end', kind: 'plain', diameter_mm: 3.4, depth_mm: 'through', at: corners }, 'Holes for the M3 screws'),
@@ -828,8 +894,48 @@ export function mockProjects(): Record<string, MockProject> {
     history: { undo: [], redo: [] },
     before: {},
   };
+  // Two printed parts to report fits on (F-904): a mount with holes and joints, and a lid that shares its fit table.
+  const hinges: MockProject = {
+    name: 'hinges',
+    made_for,
+    parts: [
+      {
+        id: 'mount',
+        made_for,
+        lifecycle: MOCK_MODELED,
+        weight: null,
+        aliases: {},
+        prints: [],
+        fits_off: [],
+        features: [
+          ...plate('mount', 'Mount that carries the hinge'),
+          feature('inserts', 'hole', { face: 'plate.end', kind: 'heat_insert', size: 'M3', at: corners }, 'Inserts for the screws of the lid'),
+          feature('seat', 'hole', { face: 'plate.end', kind: 'bearing_seat', size: '608', at: [{ id: 'c', at_mm: [0, 0] }] }, 'The hinge runs in a 608 bearing'),
+          feature('vent', 'hole', { face: 'plate.end', kind: 'plain', diameter_mm: 5, depth_mm: 'through', at: [{ id: 'v', at_mm: [16, 0] }] }, 'Lets warm air out'),
+        ],
+      },
+      {
+        id: 'lid',
+        made_for,
+        lifecycle: MOCK_MODELED,
+        weight: null,
+        aliases: {},
+        prints: [],
+        fits_off: [],
+        features: [
+          ...plate('lid', 'Lid over the hinge'),
+          feature('knob', 'hole', { face: 'plate.end', kind: 'heat_insert', size: 'M4', at: [{ id: 'k', at_mm: [0, 0] }] }, 'Holds the knob'),
+        ],
+      },
+    ],
+    parameters: [],
+    history: { undo: [], redo: [] },
+    before: {},
+    printed: ['mount', 'lid'],
+  };
   return {
     '/projects/gearbox': gearbox,
+    '/projects/hinges': hinges,
     '/projects/axle': axle,
     '/projects/enclosure': enclosure,
     '/projects/crashed': {
@@ -887,6 +993,7 @@ export function mockProjects(): Record<string, MockProject> {
           weight: null,
           aliases: {},
           prints: [],
+          fits_off: [],
           features: [
             feature('cover_outline', 'sketch', {
               on: { plane: 'XY' },
@@ -916,6 +1023,7 @@ export function mockProjects(): Record<string, MockProject> {
           weight: null,
           aliases: {},
           prints: [],
+          fits_off: [],
           features: [
             feature('clip_outline', 'sketch', {
               on: { plane: 'XY' },
@@ -1197,6 +1305,8 @@ export function createMockCore(
   const calibrated = new Map<string, FitTableView>();
   /** The calibrated fit table each target of the open project pins (AD-13); undo brings back the pins before. */
   let pins: Pins = {};
+  /** What the user reported on the open project's prints, and the features' own corrections (F-904); undo brings back what it was. */
+  let feedback = noFeedback();
   /** What a hand edit reads beside the model. */
   function editContext(): EditContext {
     const defaults = mockFits(printers.view().printers, new Map()).tables;
@@ -1612,7 +1722,9 @@ export function createMockCore(
 
   function publish(): void {
     // AD-14: whether a print is outdated is derived from the part as it is now.
-    state.parts = withOutdated(state.parts, state.parameters);
+    const { defaultOf } = editContext();
+    const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins, feedback }, defaultOf));
+    state.parts = withPrints(modelNow(), defaultOf);
     // F-805: a new target tries again what a crash stopped.
     if (shownModel && state.project) {
       for (const { id } of retargeted(shownModel.model, modelNow())) crashes.delete(id);
@@ -1621,7 +1733,7 @@ export function createMockCore(
     // the meshes are ready at once: no part waits as `building`.
     // A part whose rebuild crashed the worker is not tried again until it or its target changes.
     const stopped = new Set(
-      state.parts.filter((p) => crashes.get(p.id)?.version === mockVersion(p, state.parameters)).map((p) => p.id),
+      state.parts.filter((p) => crashes.get(p.id)?.version === mockVersion(p, state.parameters, sizesOf(p))).map((p) => p.id),
     );
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes).map((mesh) =>
       stopped.has(mesh.part) ? { part: mesh.part, state: 'failed', bodies: [], error: crashes.get(mesh.part)!.error } : mesh,
@@ -1630,7 +1742,7 @@ export function createMockCore(
     const [committed, fits] = [modelNow(), fitLibrary()];
     state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls).map((checks) => {
       const part = state.parts.find((p) => p.id === checks.part);
-      return { ...checks, fits: part ? mockFitFlag(part, committed, fits) : null };
+      return { ...checks, fits: part ? mockFitFlag(part, committed, fits, feedback.corrections) : null };
     });
     // F-600, F-900: each part's mass, from the rebuild the viewport shows,
     // and its lifecycle, derived again for every patch, never kept.
@@ -1644,13 +1756,14 @@ export function createMockCore(
         state.checks.find((c) => c.part === part.id),
         state.parameters,
         lifecycleFacts,
+        sizesOf(part),
       ),
     }));
     // F-805: what a new target did to the parts. A project just opened has
     // nothing to compare with.
     const now = state.project ? structuredClone({ revision: modelRevision, model: modelNow(), checks: state.checks }) : null;
     if (shownModel && now && shownModel.revision !== now.revision) {
-      state.target_change = mockTargetChange(shownModel, now, editContext().defaultOf) ?? state.target_change;
+      state.target_change = mockTargetChange(shownModel, now, defaultOf, fits) ?? state.target_change;
     }
     shownModel = now;
     // The fixes are for the model they were found on (F-214).
@@ -1721,11 +1834,12 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback };
   }
 
   function showModel(model: Model): void {
     pins = model.pins ?? {};
+    feedback = model.feedback ?? noFeedback();
     state.parts = model.parts;
     state.parameters = model.parameters;
     if (state.project) state.project = { ...state.project, made_for: model.made_for };
@@ -1734,6 +1848,9 @@ export function createMockCore(
   function showOpen(project: MockProject, at: string, saved: boolean): void {
     lifecycleFacts = noLifecycleFacts();
     pins = project.pins ?? {};
+    feedback = noFeedback();
+    const { defaultOf } = editContext();
+    const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins }, defaultOf));
     // A project's check results are its own, as the core keeps them by version.
     found.clear();
     walls.clear();
@@ -1752,7 +1869,7 @@ export function createMockCore(
         save_error: null,
         made_for: structuredClone(project.made_for),
       },
-      parts: openingPrints(structuredClone(project.parts), project.parameters, project.printed, RECORDED_AT),
+      parts: openingPrints(structuredClone(project.parts), project.parameters, project.printed, RECORDED_AT, sizesOf),
       parameters: structuredClone(project.parameters),
       history: structuredClone(project.history),
       recovery: null,
@@ -1772,6 +1889,9 @@ export function createMockCore(
       checks: [],
       target_change: null,
     };
+    for (const part of state.parts) {
+      for (const print of part.prints) feedback.prints[print.id] = { drawn: sizesOf(part), said: null };
+    }
   }
 
   function openFolder(at: string): Promise<Applied> {
@@ -2483,9 +2603,24 @@ export function createMockCore(
       };
       const warnings = misfitReason ? [{ code: 'DOES_NOT_FIT', part, message: misfitReason }] : [];
       // F-900: the file holds the part's version, so it can be Print-ready.
-      prepare(lifecycleFacts, state.parts.find((p) => p.id === part) as PartView, state.parameters);
+      const exported = state.parts.find((p) => p.id === part) as PartView;
+      prepare(lifecycleFacts, exported, state.parameters, drawnSizes(pointsOf(exported, modelNow(), editContext().defaultOf)));
       publish();
       return Promise.resolve({ ok: true, measure, warnings, affected: [part], error: null });
+    },
+    fit_table_correct: ({ part, label, based_on }) => {
+      const refused = editable('apply_calibration', based_on);
+      if (refused) return refused;
+      const context = editContext();
+      const found = mockCorrection(part, { ...context, parts: state.parts, pins, feedback });
+      const why = 'why' in found ? found.why : (found.measure.no_fit_table ?? null);
+      if ('why' in found || !found.table) {
+        return Promise.resolve({ revision, result: refusal('propose_fit_correction', 'INVALID_INPUT', why ?? '', { part, field: 'part' }).result });
+      }
+      const { table, measure } = found;
+      // The library keeps the corrected table, then the project moves to it (AD-13).
+      calibrated.set(`${table.printer} ${table.material}`, table);
+      return answers.edit_call({ tool: 'apply_calibration', input: { targets: measure.fit_table?.targets }, label, confirmed: true, based_on });
     },
     edit_preview: ({ tool, input, based_on }) => {
       const refused = editable(tool, based_on);
@@ -2586,7 +2721,10 @@ export function createMockCore(
     },
     crashOn(id, error) {
       const part = state.parts.find((p) => p.id === id);
-      if (part) crashes.set(id, { version: mockVersion(part, state.parameters), error });
+      if (part) {
+        const sizes = drawnSizes(pointsOf(part, modelNow(), editContext().defaultOf));
+        crashes.set(id, { version: mockVersion(part, state.parameters, sizes), error });
+      }
       publish();
     },
     saveCouponAs(answer) {

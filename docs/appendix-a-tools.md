@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.23, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.24, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,14 +17,24 @@ Dec 23, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.23
+### Changes in version 0.24
 
-Version 0.23 lets `set_target` list the sizes a new target moves (ACW-62, F-805).
+Version 0.24 lets `set_target` list the sizes a new target moves (ACW-62, F-805).
 
 | Area | Change |
 | --- | --- |
 | 2.9 Manufacturing targets | The result lists each hole, joint and snap-fit arm whose size the new target moves, before and after. |
 | 3. Catalogue | `set_target@1` gives `sizes`, in the shape `apply_calibration` has. |
+
+### Changes in version 0.23
+
+Version 0.23 defines `report_fit` and `propose_fit_correction` in full (ACW-66, F-904, F-501).
+
+| Area | Change |
+| --- | --- |
+| 2.16 Recording a print | A record also keeps the size each hole, seat and joint was drawn at. |
+| 2.20 Fit feedback | New: what the user reports and on which print, when a part's fit is confirmed, how far a report moves a fit value, and the two places a correction can go. |
+| 3. Catalogue | `report_fit` and `propose_fit_correction` are full: 38 full definitions. |
 
 ### Changes in version 0.22
 
@@ -425,7 +435,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 `record_print` is the user's word that a part was printed (F-903). It is `never_ai`: no model sees it or calls it, and the right-click menu does not offer it either, since that menu offers only tools a model may call (F-120, AC-23). The window asks for it from the Prints section of the project panel.
 
-- **What a record holds.** The part, its version, the target it is made for, the result, the user's note, and when it was recorded. The version is the whole geometry hash (AD-14); the answer carries its first 8 digits, as an export's file name does (2.10). The target is held by name and with every value `targets.lock` pins, since a target nothing is made for any more leaves that file (AD-13).
+- **What a record holds.** The part, its version, the target it is made for, the result, the user's note, and when it was recorded. The version is the whole geometry hash (AD-14); the answer carries its first 8 digits, as an export's file name does (2.10). The target is held by name and with every value `targets.lock` pins, since a target nothing is made for any more leaves that file (AD-13). It also keeps the size each hole, seat and joint was drawn at, so a later report on the print is about what was printed (2.20).
 - **Which version.** The part as the committed model has it when the user records the print. It must rebuild with a body. A part whose features do not resolve has no version. One the kernel cannot make, or one with no body yet, is not what was printed. Each is `INVALID_INPUT` and names why. The core asks the rebuild gate, which answers from the result it keeps where it has one.
 - **A target is needed.** A part made for no target, or for one that breaks a rule, is `INVALID_INPUT`: set the target first (2.9).
 - **The result** is `ok` or `failed`. A failed print stays as history, but the part does not count as printed (F-900).
@@ -463,6 +473,24 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **The answer** lists each target that moved with where its table came from before and now, the parts whose numbers changed, and each changed number by part, feature and its name in the rebuild, such as `diameter_mm`, before and after. A feature whose numbers stay, such as an insert's depth, is not listed. A part that still takes numbers from a default table carries `FIT_UNCALIBRATED`, which says why: the library has no calibration for its target, the call did not name the target, or the target breaks a rule. The answer quotes each printer's name, so one that moves an imported printer's target marks the turn as having read outside text (NF-12).
 - **Refused** with `INVALID_INPUT` at `targets` when no target has a calibration to move to, or when a named target is not in `targets.lock`, nothing is made for it, it breaks a rule, or it has no calibration to move to; then none of them moves. The message says which: to calibrate first where there is no calibration, and to set a target that breaks a rule again.
 - `apply_calibration` is `confirm`: a model's call waits for the user's click (F-209). The window's button is that click.
+
+### 2.20 Fit feedback
+
+After a print, the user says how each hole, seat and joint of the part fits, and the app corrects what does not (F-904, AC-17). `report_fit` keeps the user's word; `propose_fit_correction` turns it into a correction. No call takes or picks a number: every one comes from the rules engine (AD-04).
+
+- **What can be reported.** Every hole, bearing seat, and end of a joint that takes the other in: a pin's or an alignment pin's hole, a dovetail's slot, a snap fit's catch. The answer is `fits`, `too_tight` or `too_loose`, with `measured_mm` if the user knows the size: a diameter, a nut pocket's width across flats, a slot's width at its face, or a catch's width across the arm. A pattern's or a mirror's copies are reported with the feature they copy.
+- **On which print.** `report_fit` takes a print's `record`, one that came out, on the printer and in the material the part is made for now: another pair has other fits, so any other print is `INVALID_INPUT` at `record`. A print of the part's version now answers for all its features. An older one answers for a feature as long as the part draws it at the size that was printed, so a report still counts for the holes a later change left alone. A feature drawn at another size now is `INVALID_INPUT`: report on a print of the part as it is. For a feature that several prints show, a report on a print of the version now speaks first, then the newest.
+- **Each call adds.** It changes the answer of the features it names and keeps the others. It is one undo step.
+- **Fit confirmed** (F-900). The print is of the part as it is now, every hole by kind and every joint is reported, and everything reported fits. A plain hole can be reported and need not be, since the design gives its size, but one that does not fit holds the part back. A part with nothing to report by feature is confirmed with an empty `fits`: the part fits as a whole. That is refused while something reported does not fit.
+- `report_fit` is `never_ai`, as `record_print` is, and the right-click menu does not offer it (AC-23). The window asks below the print in the Prints section of the project panel, and a click on a hole in the view finds its answer there.
+- **How far a value moves.** What decides a fit is one value in mm per side: a clearance class of the fit table, or the hole shrink for a hole that holds a metal part. Too tight makes it larger, too loose smaller. Without a measured size it moves by one step of the fit coupon, 0.05 mm. With one it moves by what the hole lost beyond what the value assumes, where that is more than a step and speaks for the report. The size measured must be within 0.5 mm per side of the drawn one; anything further is `INVALID_INPUT` at `measured_mm`, as a slip of the caliper or the unit.
+- **For this part.** `propose_fit_correction` writes the new value into each feature that does not fit (Appendix B, 4.3, "Fit corrections"). It holds for the printer and the material of the print: on another one the feature takes the fit table again. This is the change the call stages, one undo step.
+- **For the fit table.** The answer's `fit_table` says what the same correction does in the table: the values, the parts whose numbers change with each number before and after, and the targets that would move. Many features take one value, so it moves only when the features reported on it agree: one that fits, or that is off the other way, keeps it where it is. It moves by a step, or by the mean of what the measured ones lost where that is more. Press stays below sliding and sliding below loose, checked once every value has moved; a value that cannot keep the order stays, and asks for the coupon. The call only reports it. The table is the user's, kept in the library, so only the user's click in the window writes it, and then moves the project to it as `apply_calibration` does (2.19), in one undo step. An undo takes the project back; the library keeps the corrected table.
+- **What the table cannot take.** `leaves` names each feature a table change does not correct, and why: a plain hole, one with a correction of its own already, or one that another reported feature speaks against. `no_fit_table` says why there is no such correction: nothing reported takes its number from the table, or the library holds another table for the printer and the material, which a corrected one would replace. A library table that cannot be read may be a calibration, so the window's click on the correction is refused too, with the reason.
+- **Which one.** `recommended` is `fit_table` when two or more features show the same and the table corrects them all, otherwise `this_part`: one hole can be off for a reason of its own.
+- **A corrected default is not a calibration.** Its `fit_source` is `corrected:<printer>/<material>`, and `FIT_UNCALIBRATED` stays, since the coupon measures all four values and a print only the ones it shows. A corrected calibration stays a calibration.
+- **Refused** with `INVALID_INPUT` at `part` when no print of the part on its printer and material was reported too tight or too loose at a feature as it is drawn now, when the part has no usable target, or when a value is at its limit already.
+- The answer quotes the printer's name, so a correction on an imported printer marks the turn as having read outside text (NF-12).
 
 ## 3. Catalogue
 
@@ -514,7 +542,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | `add_dovetail@1` | yes | propose | safe | A dovetail joint by size and fit class (F-503). Each end is a call on its own part, with the same run, depth, width and fit: end tail builds a rail standing on the face, widening along 60 degree flanks; end slot cuts the slot it slides into, which the rules engine makes wider, deeper and longer by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets. The diameter is a dowel pin size (ISO 8734); the rules engine adds its chamfer at the pin's tip and the socket's mouth, and makes the socket wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `get_fit@1` |  | read | safe | What a hole kind and size, or a fit class, resolves to in the part's targets.lock, with its source. | F-501, F-503 |
-| `propose_fit_correction@1` |  | propose | safe | From the user's fit report, propose a fit-table change or a local change, and list the parts a table change affects. | F-904, F-501 |
+| `propose_fit_correction@1` | yes | propose | safe | From the user's fit reports on a part's prints, correct this part's holes, seats and joints that do not fit, and report the same correction in the fit table with the parts it affects. | F-904, F-501 |
 
 ### 3.5 Components
 
@@ -540,7 +568,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes and the hole and fit sizes that move. | F-800, F-805 |
 | `apply_calibration@1` | yes | propose | confirm | Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes. | F-501, AD-13 |
 | `record_print@1` | yes | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
-| `report_fit@1` |  | propose | never_ai | The user reports for each hole, seat or joint: fits, too tight or too loose. | F-904 |
+| `report_fit@1` | yes | propose | never_ai | The user reports for each hole, seat or joint of a print: fits, too tight or too loose, with the measured size if known. | F-904, F-900 |
 | `delete_part@1` | yes | propose | confirm | Remove a part file. | F-209 |
 
 ## 4. Open points for the owner

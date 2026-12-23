@@ -115,6 +115,9 @@ pub struct Print<'a> {
     /// The print came out. A failed print stays in the records as history,
     /// but makes no part Printed.
     pub ok: bool,
+    /// It was made on the printer and in the material the part is made for
+    /// now, so the user can report its fit (F-904).
+    pub on_target: bool,
     /// The user confirmed that the printed part fits (F-904).
     pub fit_confirmed: bool,
 }
@@ -338,9 +341,10 @@ fn next_step(
             Some(Status::Printed)
         }
         Status::Printed => {
-            // The newest print that came out is where the fit is reported.
-            if let Some(print) = printed.iter().map(|p| p.id).max() {
-                blockers.push(Blocker::FitUnconfirmed { print });
+            // The fit is reported on the newest print that came out, one on
+            // the part's own printer and material before any other.
+            if let Some(print) = printed.iter().max_by_key(|p| (p.on_target, p.id)) {
+                blockers.push(Blocker::FitUnconfirmed { print: print.id });
             }
             Some(Status::FitConfirmed)
         }
@@ -376,6 +380,7 @@ mod tests {
             id: 1,
             version,
             ok: true,
+            on_target: true,
             fit_confirmed: false,
         }
     }
@@ -1052,6 +1057,23 @@ mod tests {
                 Status::FitConfirmed,
                 vec![Blocker::FitUnconfirmed { print: 5 }]
             )
+        );
+        // A newer print in another material cannot be reported on.
+        let prints = [
+            print(V1),
+            Print {
+                id: 3,
+                on_target: false,
+                ..print(V1)
+            },
+        ];
+        let facts = Facts {
+            prints: &prints,
+            ..modeled()
+        };
+        assert_eq!(
+            next(&facts).blockers,
+            [Blocker::FitUnconfirmed { print: 1 }]
         );
     }
 

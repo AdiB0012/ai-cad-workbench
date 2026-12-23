@@ -2,20 +2,21 @@
 // target_change.rs lists it. The mock checks every part at once, so each
 // part's new status is there with the change; the core fills it in as the
 // checks end.
-import { changedSizes, type Calibrated, type DefaultOf } from './mock-calibration';
+import { changedSizes, fitSource, mockPoints, type Calibrated, type DefaultOf, type Library, type Pins } from './mock-calibration';
+import { drawnSizes, tableOf, type MockFeedback } from './mock-feedback';
 import { mockVersion } from './mock-lifecycle';
 import type { CheckChange, MadeFor, ParameterView, PartChecks, PartView, RetargetedPart, Standing, TargetChangeView, TargetGroup } from './types';
 
 /** What the window showed of the committed model at a revision. */
 export interface ShownModel {
   revision: number;
-  model: Calibrated & { parameters: ParameterView[] };
+  model: Calibrated & { parameters: ParameterView[]; feedback?: MockFeedback };
   checks: PartChecks[];
 }
 
 /** The values a part is made for: a target's name alone says nothing. */
 function values(made: MadeFor | null, { pins = {} }: Calibrated): string {
-  return JSON.stringify(made && [made.target ?? made.error, made.target?.calibrated ? pins[made.name] : null]);
+  return JSON.stringify(made && [made.target ?? made.error, pins[made.name] ?? null]);
 }
 
 /** The parts both models have whose target holds other values. */
@@ -54,10 +55,17 @@ function kindOf(was: MadeFor | null, now: MadeFor | null): TargetGroup['kind'] {
   return 'fit_table';
 }
 
+/** The version `part` has in `model` on the fit table its target pins in `pins` (AD-14). */
+function versionOn(part: PartView, { parameters, feedback }: ShownModel['model'], pins: Pins, defaultOf: DefaultOf): string {
+  const points = mockPoints(part, tableOf(part.made_for, pins, defaultOf), feedback?.corrections ?? {});
+  return mockVersion(part, parameters, drawnSizes(points));
+}
+
 /** The list of what the change from `was` to `now` did, or `null` when each part is made for the same. */
-export function mockTargetChange(was: ShownModel, now: ShownModel, defaultOf: DefaultOf): TargetChangeView | null {
+export function mockTargetChange(was: ShownModel, now: ShownModel, defaultOf: DefaultOf, library: Library): TargetChangeView | null {
   const groups = new Map<string, TargetGroup>();
-  const sizes = changedSizes(was.model, now.model, defaultOf);
+  const sizes = changedSizes(was.model, now.model, defaultOf, now.model.feedback?.corrections ?? {});
+  const [oldPins, pins] = [was.model.pins ?? {}, now.model.pins ?? {}];
   for (const part of retargeted(was.model, now.model)) {
     const before = was.model.parts.find((p) => p.id === part.id)!;
     const [old, current] = [was.checks, now.checks].map((all) => all.find((c) => c.part === part.id));
@@ -69,13 +77,21 @@ export function mockTargetChange(was: ShownModel, now: ShownModel, defaultOf: De
       status_changed: JSON.stringify(from) !== JSON.stringify(to),
       checks: checkChanges(old, current),
       error: newError(old, current),
-      edited: mockVersion(before, was.model.parameters) !== mockVersion(part, now.model.parameters),
+      edited:
+        versionOn(before, was.model, oldPins, defaultOf) !==
+        versionOn({ ...part, made_for: before.made_for }, now.model, oldPins, defaultOf),
       sizes: sizes.filter((s) => s.part === part.id),
     };
     const key = `${values(before.made_for, was.model)} ${values(part.made_for, now.model)}`;
     const group = groups.get(key);
-    if (group) group.parts.push(change);
-    else groups.set(key, { kind: kindOf(before.made_for, part.made_for), was: before.made_for, now: part.made_for, parts: [change] });
+    if (group) {
+      group.parts.push(change);
+      continue;
+    }
+    const kind = kindOf(before.made_for, part.made_for);
+    const source = (made: MadeFor | null, all: Pins) => (made?.target ? fitSource(made.target, all[made.name], library) : '');
+    const fits = kind === 'fit_table' ? { was: source(before.made_for, oldPins), now: source(part.made_for, pins) } : null;
+    groups.set(key, { kind, was: before.made_for, now: part.made_for, fits, parts: [change] });
   }
   return groups.size > 0 ? structuredClone({ revision: now.revision, groups: [...groups.values()] }) : null;
 }

@@ -32,11 +32,15 @@ function part(id: string, change: Partial<RetargetedPart> = {}): RetargetedPart 
 }
 
 function change(...parts: RetargetedPart[]): TargetChangeView {
-  return { revision: 3, groups: [{ kind: 'target', was: PLA, now: made({ nozzle_mm: 0.6 }), parts }] };
+  return { revision: 3, groups: [{ kind: 'target', was: PLA, now: made({ nozzle_mm: 0.6 }), fits: null, parts }] };
 }
 
 function group(kind: TargetGroup['kind'], was: MadeFor | null, now: MadeFor | null): TargetGroup {
-  return { kind, was, now, parts: [] };
+  return { kind, was, now, fits: null, parts: [] };
+}
+
+function fitTable(was: string, now: string): TargetGroup {
+  return { ...group('fit_table', PLA, PLA), fits: { was: `${was}:bambu-lab-p1s/pla`, now: `${now}:bambu-lab-p1s/pla` } };
 }
 
 const SIZE = { part: 'lid', feature: 'clip', size: 'thickness_mm', was_mm: 1.704, now_mm: 1.724 };
@@ -58,11 +62,13 @@ describe('what a new target changed (F-805)', () => {
   });
 
   it('says when only the fit table or the values changed', () => {
-    const calibrated = made({ calibrated: true });
-    expect(groupLine(group('fit_table', PLA, calibrated))).toBe(`${LINE}: default fits → your calibration`);
-    expect(groupLine(group('fit_table', calibrated, PLA))).toBe(`${LINE}: your calibration → default fits`);
-    expect(groupLine(group('fit_table', calibrated, calibrated))).toBe(`${LINE}: another calibration`);
-    expect(groupLine(group('fit_table', PLA, PLA))).toBe(`${LINE}: other default fits`);
+    expect(groupLine(fitTable('default', 'calibrated'))).toBe(`${LINE}: default fits → your calibration`);
+    expect(groupLine(fitTable('calibrated', 'default'))).toBe(`${LINE}: your calibration → default fits`);
+    expect(groupLine(fitTable('calibrated', 'calibrated'))).toBe(`${LINE}: another calibration`);
+    expect(groupLine(fitTable('default', 'default'))).toBe(`${LINE}: other default fits`);
+    // A default table corrected from prints is no calibration (F-904).
+    expect(groupLine(fitTable('default', 'corrected'))).toBe(`${LINE}: default fits → corrected fits`);
+    expect(groupLine(fitTable('corrected', 'corrected'))).toBe(`${LINE}: other corrected fits`);
     expect(groupLine(group('values', PLA, PLA))).toBe(`${LINE}: the printer’s or the material’s values changed`);
   });
 

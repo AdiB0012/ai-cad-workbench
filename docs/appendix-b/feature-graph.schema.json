@@ -284,6 +284,38 @@
         "intersect"
       ]
     },
+    "fit_correction": {
+      "description": "A fit value of the feature's own, in place of the fit table's, from the user's report on a print of the part (F-904). It holds for one printer and material. Only propose_fit_correction writes it (AD-04).",
+      "type": "object",
+      "required": [
+        "printer",
+        "material",
+        "value",
+        "per_side"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "printer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "material": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "enum": [
+            "press",
+            "sliding",
+            "loose",
+            "hole_shrink"
+          ]
+        },
+        "per_side": {
+          "$ref": "#/$defs/quantity"
+        }
+      }
+    },
     "common": {
       "type": "object",
       "required": [
@@ -1069,6 +1101,9 @@
               "$ref": "#/$defs/quantity"
             }
           ]
+        },
+        "fit_correction": {
+          "$ref": "#/$defs/fit_correction"
         }
       },
       "unevaluatedProperties": false
@@ -1335,6 +1370,9 @@
             "sliding",
             "loose"
           ]
+        },
+        "fit_correction": {
+          "$ref": "#/$defs/fit_correction"
         }
       },
       "unevaluatedProperties": false
@@ -1415,6 +1453,9 @@
             "sliding",
             "loose"
           ]
+        },
+        "fit_correction": {
+          "$ref": "#/$defs/fit_correction"
         }
       },
       "unevaluatedProperties": false
@@ -1462,6 +1503,9 @@
             "sliding",
             "loose"
           ]
+        },
+        "fit_correction": {
+          "$ref": "#/$defs/fit_correction"
         }
       },
       "unevaluatedProperties": false
@@ -1557,6 +1601,9 @@
             "sliding",
             "loose"
           ]
+        },
+        "fit_correction": {
+          "$ref": "#/$defs/fit_correction"
         }
       },
       "unevaluatedProperties": false

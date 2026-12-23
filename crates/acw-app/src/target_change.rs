@@ -48,7 +48,18 @@ pub struct TargetGroup {
     /// What the parts were made for; `None` when it was nothing yet.
     pub was: Option<MadeFor>,
     pub now: Option<MadeFor>,
+    /// Where the fit tables came from, as a tool's `fit_source` names it.
+    /// Only for [`ChangeKind::FitTable`].
+    pub fits: Option<FitSources>,
     pub parts: Vec<RetargetedPart>,
+}
+
+/// The sources of two fit tables, such as `default:bambu-lab-p1s/pla` and
+/// `corrected:bambu-lab-p1s/pla` (F-501, F-904).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FitSources {
+    pub was: String,
+    pub now: String,
 }
 
 /// What differs between the two targets.
@@ -58,7 +69,7 @@ pub enum ChangeKind {
     /// Another printer, nozzle, plate or material.
     Target,
     /// The same choices on another fit table, such as after a calibration
-    /// (F-501).
+    /// (F-501) or a correction from a print (F-904).
     FitTable,
     /// The same choices with other values, such as an edited material that
     /// `refresh` took from the library.
@@ -360,8 +371,10 @@ fn list(revision: u64, baseline: &Baseline, model: &ProjectState) -> Option<Targ
         match groups.iter_mut().find(|(w, n, _)| (*w, *n) == (was, now)) {
             Some((_, _, group)) => group.parts.push(change),
             None => {
+                let (kind, fits) = kind(before, model, &change.part);
                 let group = TargetGroup {
-                    kind: kind(before, model, &change.part),
+                    kind,
+                    fits,
                     was: of_part(before, &change.part),
                     now: of_part(model, &change.part),
                     parts: vec![change],
@@ -376,22 +389,31 @@ fn list(revision: u64, baseline: &Baseline, model: &ProjectState) -> Option<Targ
     })
 }
 
-/// What differs between what `part` is made for in the two models.
-fn kind(before: &ProjectState, after: &ProjectState, part: &str) -> ChangeKind {
+/// What differs between what `part` is made for in the two models, and the
+/// two fit tables when only they do.
+fn kind(
+    before: &ProjectState,
+    after: &ProjectState,
+    part: &str,
+) -> (ChangeKind, Option<FitSources>) {
     let read = |model: &ProjectState| pinned(model, model.target_of(part)?).ok();
     let (Some(was), Some(now)) = (read(before), read(after)) else {
-        return ChangeKind::Target;
+        return (ChangeKind::Target, None);
     };
     if was.selection() != now.selection() {
-        ChangeKind::Target
+        (ChangeKind::Target, None)
     } else if (acw_print::Target {
         fit_table: was.fit_table.clone(),
         ..now.clone()
     }) == was
     {
-        ChangeKind::FitTable
+        let fits = FitSources {
+            was: was.fit_table.fit_source(),
+            now: now.fit_table.fit_source(),
+        };
+        (ChangeKind::FitTable, Some(fits))
     } else {
-        ChangeKind::Values
+        (ChangeKind::Values, None)
     }
 }
 

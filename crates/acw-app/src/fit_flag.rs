@@ -25,7 +25,9 @@ pub struct FitFlag {
     /// The features whose numbers came from the fit table, by id, in the
     /// part's order.
     pub features: Vec<String>,
-    /// Where they came from, such as `default:bambu-lab-p1s/pla`.
+    /// Where they came from, such as `default:bambu-lab-p1s/pla`, or
+    /// `corrected:bambu-lab-p1s/pla` for a default table corrected from the
+    /// user's prints, whose other values are not measured (F-904).
     pub fit_source: String,
     /// The material the fit table is for, by name: for a material the user
     /// added, the built-in one whose tables it builds with, which is the
@@ -40,6 +42,9 @@ pub struct FitFlag {
     /// part. Empty while the library holds no calibration for the part, or
     /// its target breaks a rule.
     pub ready: Vec<String>,
+    /// What they move to is a default table corrected from the user's
+    /// prints, not a calibration (F-904).
+    pub ready_corrected: bool,
 }
 
 /// The flag of each part that has one, by part.
@@ -47,31 +52,40 @@ pub fn flags(model: &ProjectState, catalog: &Catalog) -> BTreeMap<String, FitFla
     let movable = movable(model, catalog);
     let mut flags = BTreeMap::new();
     for (part, uses) in acw_core::fits::uses(model) {
+        // A feature with a correction of its own, from the user's print, has
+        // nothing to take from another table (F-904).
+        let uses: Vec<_> = uses
+            .into_iter()
+            .filter(|f| !(f.own && f.calibrated))
+            .collect();
         // A part builds with one target, so its features share a table.
         let (Some(first), Fits::Table { table, .. }) = (uses.first(), Fits::of_part(model, &part))
         else {
             continue;
         };
-        let ready: Vec<String> = match movable.iter().find(|m| m.name == first.target) {
-            Some(own) => movable
+        let own = movable.iter().find(|m| m.name == first.target);
+        let ready: Vec<String> = own.map_or_else(Vec::new, |own| {
+            movable
                 .iter()
                 .filter(|m| m.table == own.table)
                 .map(|m| m.name.clone())
-                .collect(),
-            None => Vec::new(),
-        };
+                .collect()
+        });
         let calibrated = uses.iter().all(|f| f.calibrated);
         if calibrated && ready.is_empty() {
             continue;
         }
         let flag = FitFlag {
             features: uses.iter().map(|f| f.feature.clone()).collect(),
-            fit_source: first.fit_source.clone(),
+            // Not a feature's own source: one corrected for itself alone
+            // names its print (F-904).
+            fit_source: table.fit_source(),
             material: catalog
                 .material(&table.material)
-                .map_or(table.material, |m| m.name.clone()),
+                .map_or_else(|| table.material.clone(), |m| m.name.clone()),
             calibrated,
             ready,
+            ready_corrected: own.is_some_and(|own| !own.table.is_calibrated()),
         };
         flags.insert(part, flag);
     }
@@ -184,6 +198,7 @@ mod tests {
                     material: "PLA".into(),
                     calibrated: false,
                     ready: Vec::new(),
+                    ready_corrected: false,
                 }
             )])
         );
@@ -253,5 +268,25 @@ mod tests {
         let shown = flags(&model, &catalog(vec![calibration(0.1)]));
         assert!(!shown["plate"].calibrated);
         assert_eq!(shown["plate"].ready, [""; 0]);
+    }
+
+    /// F-904: a hole the user's print corrected takes nothing from another
+    /// table, so it asks for no calibration. One corrected on another
+    /// printer or material still builds on the default.
+    #[test]
+    fn a_hole_with_a_correction_of_its_own_is_not_flagged() {
+        let builtin = catalog(Vec::new());
+        let mut model = model(pinned(&builtin));
+        let mut correct = |material: &str| {
+            let mut plate = model.part("plate").unwrap().clone();
+            plate["features"][2]["fit_correction"] = json!({ "printer": "bambu-lab-p1s",
+                "material": material, "value": "hole_shrink", "per_side": "0.25 mm" });
+            model
+                .apply(&ChangeSet::default().set_part("plate", plate))
+                .unwrap();
+            flags(&model, &builtin)
+        };
+        assert!(correct("pla").is_empty());
+        assert_eq!(correct("petg")["plate"].features, ["inserts"]);
     }
 }

@@ -211,6 +211,36 @@ def test_each_joint_makes_its_own_faces(joint: str, role: str, made: bool) -> No
     assert (errors == []) == made, errors
 
 
+@pytest.mark.parametrize(
+    ("joint", "value", "ok"),
+    [
+        ("alignment_pin", "press", True),
+        ("alignment_pin", "sliding", False),
+        ("catch", "loose", True),
+        ("hook", "loose", False),
+        ("pin", "sliding", False),
+    ],
+)
+def test_a_fit_correction_stands_where_the_fit_is(joint: str, value: str, ok: bool) -> None:
+    # F-904: rule 9.
+    correction = {"printer": "bambu-lab-p1s", "material": "pla", "per_side": "0.25 mm"}
+    g = copy.deepcopy(SAMPLE)
+    at = g["features"].index(feature(g, "insert_chamfer"))
+    g["features"].insert(at, {"id": "j", "intent": "i-0015", "on": {"face": "rail.end"},
+                              **JOINTS[joint], "fit_correction": {**correction, "value": value}})
+    assert (check(g).errors == []) == ok
+
+    g = copy.deepcopy(SAMPLE)
+    inserts = feature(g, "servo_inserts")
+    inserts["fit_correction"] = {**correction, "value": "hole_shrink"}
+    assert check(g).errors == []
+    inserts["fit_correction"]["value"] = value
+    assert any("its fit is hole_shrink" in e for e in check(g).errors)
+    # A number without its unit is no quantity.
+    inserts["fit_correction"] = {**correction, "value": "hole_shrink", "per_side": 0.25}
+    assert any(e.startswith("schema:") for e in check(g).errors)
+
+
 @pytest.mark.parametrize("case", list(RULE_CASES))
 def test_rules_refuse(case: str) -> None:
     g = copy.deepcopy(SAMPLE)

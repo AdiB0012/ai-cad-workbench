@@ -1,8 +1,9 @@
-// The Checks tab's words for a part's flag on default fits (F-501), and for
-// a size that another fit table or target moved (F-805). The core flags the
-// part and sizes its holes with the rules engine (AD-04); this file only
-// words the flag and the numbers. Feature ids come from the model and show as text (F-810).
-import type { CalibrationSize, FeatureView, FitFlag, MadeFor, PartView } from './core';
+// The Checks tab's words for a part's flag on default fits (F-501), for a
+// size that another fit table or target moved (F-805), and for fit
+// corrections (F-904). The core flags the part and sizes its holes with the
+// rules engine (AD-04); this file only words the flag and the numbers.
+// Feature ids come from the model and show as text (F-810).
+import type { CalibrationSize, FeatureCorrection, FeatureView, FitFlag, FitVerdict, MadeFor, PartView, PastFit } from './core';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 
 /** What a feature that takes fit-table numbers is, as the tab names it: the plural and the singular. */
@@ -40,7 +41,7 @@ function countOf(feature: FeatureView, part: PartView): number {
   return copied ? points + 1 : points;
 }
 
-function listed(items: string[]): string {
+export function listed(items: string[]): string {
   return new Intl.ListFormat(locale(), { type: 'conjunction' }).format(items);
 }
 
@@ -67,12 +68,18 @@ function what(flag: FitFlag, part: PartView | undefined): { text: string; one: b
   return { text: capitalised(listed([...words, ...named])), one: total === 1 };
 }
 
+/** How a fit source begins when the table is a default one corrected from the user's prints (F-904). */
+const CORRECTED = 'corrected:';
+
+const corrected = (flag: FitFlag) => flag.fit_source.startsWith(CORRECTED);
+
 /**
  * The row's label: default fits, or another calibration than the one in
  * Settings. A calibration holds no date, so the row never says which of
  * the two is newer.
  */
 export function fitsLabel(flag: FitFlag): string {
+  if (corrected(flag)) return t('fits.label.corrected');
   return t(flag.calibrated ? 'fits.label.other' : 'fits.label.default');
 }
 
@@ -91,17 +98,16 @@ export function fitsStep(flag: FitFlag, madeFor: MadeFor | null): 'apply' | 'tar
  */
 export function fitsDetail(flag: FitFlag, part: PartView | undefined, madeFor: MadeFor | null): string {
   const { text, one } = what(flag, part);
-  const first: MessageKey = flag.calibrated
-    ? one
-      ? 'fits.detail.otherOne'
-      : 'fits.detail.other'
-    : one
-      ? 'fits.detail.defaultOne'
-      : 'fits.detail.default';
+  const [several, single]: [MessageKey, MessageKey] = flag.calibrated
+    ? ['fits.detail.other', 'fits.detail.otherOne']
+    : corrected(flag)
+      ? ['fits.detail.corrected', 'fits.detail.correctedOne']
+      : ['fits.detail.default', 'fits.detail.defaultOne'];
+  const first = one ? single : several;
   const then: Record<ReturnType<typeof fitsStep>, MessageKey> = {
-    apply: flag.calibrated ? 'fits.detail.move' : 'fits.detail.ready',
+    apply: flag.ready_corrected ? 'fits.detail.readyCorrected' : flag.calibrated ? 'fits.detail.move' : 'fits.detail.ready',
     target: 'fits.detail.target',
-    coupon: 'fits.detail.calibrate',
+    coupon: corrected(flag) ? 'fits.detail.calibrateRest' : 'fits.detail.calibrate',
   };
   return `${t(first, { what: text, material: flag.material })} ${t(then[fitsStep(flag, madeFor)])}`;
 }
@@ -122,17 +128,63 @@ const SIZES: Record<string, MessageKey> = {
 };
 
 /** A size as the rules engine keeps it: to the micrometre, at least to 0.01 mm (NF-21). */
-function mm(value: number): string {
+export function mm(value: number): string {
   return new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 3 }).format(value);
 }
 
-/** One changed number, such as "inserts: Ø 4.404 → 4.217 mm". */
+function sizeWords({ feature, size, was_mm, now_mm }: CalibrationSize) {
+  const key = SIZES[size];
+  return { feature, size: key ? t(key) : size, was: mm(was_mm), now: mm(now_mm) };
+}
+
+/** One changed number with its part, such as "inserts in lid: Ø 4.404 → 4.217 mm". */
 export function sizeLine(size: CalibrationSize): string {
-  const key = SIZES[size.size];
-  return t('fits.changed', {
-    feature: size.feature,
-    size: key ? t(key) : size.size,
-    was: mm(size.was_mm),
-    now: mm(size.now_mm),
-  });
+  return t('fits.changed', { ...sizeWords(size), part: size.part });
+}
+
+/** The same below the part's name, such as "inserts: Ø 4.404 → 4.217 mm". */
+export function partSizeLine(size: CalibrationSize): string {
+  return t('fitCorrect.changed', sizeWords(size));
+}
+
+/** How a fit table came to be: a default one, one corrected from prints or the user's calibration. */
+export function fitOrigin(source: string): 'default' | 'corrected' | 'calibrated' {
+  if (source.startsWith(CORRECTED)) return 'corrected';
+  return source.startsWith('calibrated:') ? 'calibrated' : 'default';
+}
+
+/** The kind of a joint, a key of `KINDS`, by the feature type a print's row names. */
+const JOINTS: Record<string, string> = { pin: 'pin_hole', alignment_pin: 'pin_hole', dovetail: 'dovetail_slot', snap_fit: 'snap_catch' };
+
+/** What one row of a print's fits is, such as "heat-insert hole" (F-904). */
+export function fitKind(kind: string): string {
+  const words = KINDS[JOINTS[kind] ?? kind];
+  return words ? t(words[1]) : t('fits.kind.plainHole');
+}
+
+/** The size of a hole, a seat or a joint that the user measures: across, across a nut's flats, or a slot's neck. */
+export function dimension(kind: string): MessageKey {
+  if (kind === 'captive_nut') return 'fits.size.nutFlats';
+  if (kind === 'dovetail') return 'fits.size.neck';
+  if (kind === 'snap_fit') return 'fits.size.width';
+  return 'fits.size.diameter';
+}
+
+/** The feature a face belongs to, by the face's name (Appendix B, section 5.1). */
+export function featureOfFace(face: string): string {
+  return face.split(/[[./]/, 1)[0] ?? face;
+}
+
+/** One hole's correction for its part alone, such as "inserts: Ø 4.404 → 4.504 mm". */
+export function featureLine(change: FeatureCorrection, kind: string): string {
+  const { feature, was_mm, now_mm } = change;
+  return t('fitCorrect.changed', { feature, size: t(dimension(kind)), was: mm(was_mm), now: mm(now_mm) });
+}
+
+/** What was said of a fit, in the user's words, with the size measured if there is one. */
+export function saidLine({ feature, fit, measured_mm }: Pick<PastFit, 'feature' | 'measured_mm'> & { fit: FitVerdict }): string {
+  const said = t(`fitReport.said.${fit}`);
+  return measured_mm === null
+    ? t('fitReport.saidOf', { feature, said })
+    : t('fitReport.saidMeasured', { feature, said, measured: mm(measured_mm) });
 }

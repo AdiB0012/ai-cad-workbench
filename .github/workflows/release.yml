@@ -20,8 +20,7 @@ concurrency:
 
 jobs:
   # First, so a release that cannot pass spends no build minutes: a layer
-  # that is not built yet, such as the Print feedback flow (ACW-66), or a tag
-  # that is not the app's version.
+  # that is not built yet, or a tag that is not the app's version.
   gate:
     name: Release gate
     runs-on: ubuntu-24.04

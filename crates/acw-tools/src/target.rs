@@ -69,6 +69,10 @@ impl Executor for LibraryExecutor {
                 let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
                 crate::calibration::apply_calibration(input, model, &catalog)
             }
+            Call::ProposeFitCorrection(input) => {
+                let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+                crate::fit_feedback::propose_fit_correction(input, ctx, model, &catalog)
+            }
             other => CoreExecutor.run(other, ctx, model),
         }
     }

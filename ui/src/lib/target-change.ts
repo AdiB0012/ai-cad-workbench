@@ -4,17 +4,13 @@
 // as text (F-810).
 import type { CheckChange, RetargetedPart, TargetChangeView, TargetGroup, TargetView } from './core';
 import { checkName, checksError, resultLabel, statusName } from './checks';
-import { sizeLine } from './fits';
-import { locale, t, type MessageKey } from './i18n/index.svelte';
+import { fitOrigin, listed, partSizeLine } from './fits';
+import { t, type MessageKey } from './i18n/index.svelte';
 import { lifecycleLabel } from './lifecycle';
 import { madeForLine, nozzleLabel } from './target';
 
 function arrow(was: string, now: string): string {
   return t('change.from', { was, now });
-}
-
-function listed(items: string[]): string {
-  return new Intl.ListFormat(locale(), { type: 'conjunction' }).format(items);
 }
 
 /** The choices that differ, such as "0.4 mm nozzle → 0.6 mm nozzle · PLA → PETG". */
@@ -31,16 +27,24 @@ function differences(was: TargetView, now: TargetView): string {
     .join(' · ');
 }
 
+const FITS: Record<ReturnType<typeof fitOrigin>, [MessageKey, MessageKey]> = {
+  default: ['change.fits.default', 'change.fits.otherDefault'],
+  corrected: ['change.fits.corrected', 'change.fits.otherCorrected'],
+  calibrated: ['change.fits.calibrated', 'change.fits.otherCalibrated'],
+};
+
+/** What another fit table is, such as "default fits → your calibration", or "another calibration". */
+function fitTables(was: string, now: string): string {
+  const [before, after] = [fitOrigin(was), fitOrigin(now)];
+  return before === after ? t(FITS[after][1]) : arrow(t(FITS[before][0]), t(FITS[after][0]));
+}
+
 /** What the group's parts moved from and to. */
-export function groupLine({ kind, was, now }: TargetGroup): string {
+export function groupLine({ kind, was, now, fits }: TargetGroup): string {
   if (!now) return t('change.none');
   const target = madeForLine(now, t);
   if (!was) return t('change.first', { target });
-  if (kind === 'fit_table') {
-    const [before, after] = [was.target?.calibrated, now.target?.calibrated];
-    if (before) return t(after ? 'change.otherCalibration' : 'change.toDefaults', { target });
-    return t(after ? 'change.toCalibration' : 'change.otherDefaults', { target });
-  }
+  if (fits) return t('change.fitTable', { target, fits: fitTables(fits.was, fits.now) });
   if (kind === 'values') return t('change.values', { target });
   // Two choices can share a name; the lines in full say no less then.
   return (was.target && now.target && differences(was.target, now.target)) || arrow(madeForLine(was, t), target);
@@ -100,7 +104,7 @@ export function partLines(part: RetargetedPart): { text: string; badge?: 'pass' 
   return [
     ...part.checks.map((check) => ({ text: checkLine(check), badge: check.now?.status ?? ('none' as const) })),
     ...(part.error ? [{ text: checksError(part.error) }] : []),
-    ...part.sizes.map((size) => ({ text: sizeLine(size) })),
+    ...part.sizes.map((size) => ({ text: partSizeLine(size) })),
     ...(part.edited ? [{ text: t('change.edited') }] : []),
   ];
 }

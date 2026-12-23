@@ -63,7 +63,9 @@ test('a finding blocks the checks, and a click shows its row and selects its fac
 
   // The palette lists the blocker too (NF-20).
   await page.evaluate(() => window.__acwMockCore?.invoke('selection_clear'));
+  await expect(next(page)).toHaveCount(0);
   await select(page, 'motor_mount');
+  await expect(next(page)).toHaveText('Next step: pass the print checks, blocked by Overhang 90°');
   await page.keyboard.press('Control+K');
   await page
     .getByRole('dialog', { name: 'Command palette' })
