@@ -32,6 +32,7 @@ import type {
   MadeFor,
   MenuTool,
   ParameterView,
+  PartMesh,
   PartView,
   PrintView,
   Patch,
@@ -79,6 +80,7 @@ import { MockSlicer, type MockProgram } from './mock-slicer';
 import { mockPreview } from './mock-preview';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
 import { mockChecks, type Found } from './mock-checks';
+import { flatFace, liesKey, type Laid, type WayChange } from './mock-orientation';
 import {
   fitKey,
   mockApplyCalibration,
@@ -139,6 +141,8 @@ export interface MockProject {
   layout?: MockLayout;
   /** Whether each part is drawn where it was sketched, as an assembly needs it. */
   asSketched?: boolean;
+  /** How each part was laid on the plate as the project opens (F-506). */
+  laid?: Record<string, Laid>;
 }
 
 /** The model as the mocked core keeps it: what an edit changes and undo puts back. */
@@ -155,6 +159,8 @@ interface Model {
   layout?: MockLayout;
   /** Whether each part is drawn where it was sketched (see {@link partMeshes}). */
   asSketched?: boolean;
+  /** How each part was laid on the plate (F-506). */
+  laid?: Record<string, Laid>;
 }
 
 /** Where the parts of `model` stand, with the elements they stand on (F-111). */
@@ -194,6 +200,7 @@ const EDITS = [
   'set_target',
   'apply_calibration',
   'set_alias',
+  'set_orientation',
   'delete_feature',
   'delete_part',
   'record_print',
@@ -212,6 +219,9 @@ interface EditContext {
   targets: TargetChoices;
   library: Library;
   defaultOf: DefaultOf;
+  /** What the viewport shows, to look a face up in. */
+  meshes: PartMesh[];
+  boxes: Map<string, MockBox>;
 }
 
 /** Runs a tool of `EDITS` on `model` the way the core answers it, with the places it moves (Appendix A, F-119). */
@@ -259,6 +269,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return deletePart(args, model);
     case 'set_alias':
       return setAlias(args, model);
+    case 'set_orientation':
+      return setOrientation(args, model, context);
     case 'record_print':
       return recordPrint(args, model, context);
     case 'report_fit':
@@ -444,6 +456,45 @@ function correctPart(args: Record<string, unknown>, model: Model, context: EditC
   return {
     model: { ...model, feedback: { ...feedback, corrections: found.corrections } },
     result: { ok: true, measure: { ...found.measure }, warnings: [], affected: [id], moves: [], error: null },
+  };
+}
+
+/** `set_orientation` (F-506): lays a part on a flat face or with a direction up, or names its main load. */
+function setOrientation(args: Record<string, unknown>, model: Model, { meshes, boxes }: EditContext): Proposed {
+  const tool = 'set_orientation';
+  const id = String(args.part);
+  const part = model.parts.find((p) => p.id === id);
+  if (!part) {
+    return refusal(tool, 'INVALID_INPUT', `there is no part "${id}"`, { field: 'part' });
+  }
+  const was = model.laid?.[id] ?? {};
+  const now: Laid = { ...was };
+  if (typeof args.face === 'string') {
+    const face = flatFace(meshes.find((m) => m.part === id), boxes.get(id), part.aliases, args.face);
+    if (!face) {
+      const [code, why] = face === null ? ['INVALID_INPUT', 'it is not flat'] : ['REF_NOT_FOUND', 'no feature of the part makes it'];
+      return refusal(tool, code, `the part cannot lie on ${args.face}: ${why}`, { part: id, field: 'face' });
+    }
+    now.face = face;
+    delete now.up;
+  }
+  if (typeof args.up === 'string') {
+    delete now.face;
+    now.up = args.up;
+  }
+  if (args.load === 'auto') delete now.load;
+  else if (typeof args.load === 'string') now.load = args.load as Laid['load'];
+  const lies = (laid: Laid) => laid.face ?? laid.up ?? '+Z';
+  return {
+    model: { ...model, laid: { ...model.laid, [id]: now } },
+    result: {
+      ok: true,
+      measure: { lies: lies(now), was: lies(was), ...(now.load ? { load: now.load } : {}) },
+      warnings: [],
+      affected: [id],
+      moves: [],
+      error: null,
+    },
   };
 }
 
@@ -723,6 +774,8 @@ export interface MockCore extends Core {
   checkAs(part: string, results: CheckResult[] | null, notChecked?: NotChecked[]): void;
   /** The thinnest wall of `part`, in mm, which the wall checks measure from now on; 4 without one. */
   wallAs(part: string, mm: number): void;
+  /** What the ways to lay `part` on the plate come to from now on, by the face that lies there (F-506). */
+  waysAs(part: string, ways: Record<string, WayChange>): void;
   /**
    * The geometry worker crashes on the rebuild of `part` as it is now, for
    * `error`. As in the core, it is tried again only once the part or its
@@ -1258,6 +1311,13 @@ export function mockProjects(): Record<string, MockProject> {
         },
       ],
     },
+    // The motor mount was laid on a face that a later edit took away (F-506).
+    '/projects/turned': {
+      ...gearbox,
+      name: 'turned',
+      history: { undo: [], redo: [] },
+      laid: { motor_mount: { face: 'rib.end' } },
+    },
     '/projects/cut-off': {
       ...gearbox,
       name: 'cut-off',
@@ -1540,13 +1600,15 @@ export function createMockCore(
   let pins: Pins = {};
   /** What the user reported on the open project's prints, and the features' own corrections (F-904); undo brings back what it was. */
   let feedback = noFeedback();
+  /** How each part of the open project was laid on the plate (F-506); undo brings back how it lay. */
+  let laid: Record<string, Laid> = {};
   /** What a hand edit reads beside the model. */
   function editContext(): EditContext {
     const defaults = mockFits(printers.view().printers, new Map()).tables;
     const library = fitLibrary();
     const defaultOf = (target: TargetView) =>
       defaults.find((t) => t.printer === target.printer.id && t.material === fitKey(target, library));
-    return { targets: state.targets, library, defaultOf };
+    return { targets: state.targets, library, defaultOf, meshes: state.meshes, boxes };
   }
   function fitLibrary(): Library {
     return { calibrated, materials: materials.view().materials };
@@ -1559,6 +1621,8 @@ export function createMockCore(
   const found = new Map<string, Found>();
   /** The thinnest wall a test gave each part, in mm. */
   const walls = new Map<string, number>();
+  /** What a test made of the ways a part can lie, by part and face (F-506). */
+  const wayChanges = new Map<string, Record<string, WayChange>>();
   /** The model of the last patch, with its checks: a change of target is found against it (F-805). */
   let shownModel: ShownModel | null = null;
   /** The part versions a test made the geometry worker crash on, and why. */
@@ -2006,7 +2070,7 @@ export function createMockCore(
     Object.assign(state, laidOut(modelNow()));
     // F-504: the core checks each part after its rebuild; here at once.
     const [committed, fits] = [modelNow(), fitLibrary()];
-    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls).map((checks) => {
+    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls, laid, wayChanges).map((checks) => {
       const part = state.parts.find((p) => p.id === checks.part);
       return { ...checks, fits: part ? mockFitFlag(part, committed, fits, feedback.corrections) : null };
     });
@@ -2023,6 +2087,7 @@ export function createMockCore(
         state.parameters,
         lifecycleFacts,
         sizesOf(part),
+        liesKey(laid[part.id]),
       ),
     }));
     // F-805: what a new target did to the parts. A project just opened has
@@ -2113,13 +2178,14 @@ export function createMockCore(
 
   /** The committed model: what an edit starts from and undo keeps. */
   function modelNow(): Model {
-    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched };
+    return { parts: state.parts, parameters: state.parameters, made_for: state.project?.made_for ?? null, pins, feedback, layout, asSketched, laid };
   }
 
   function showModel(model: Model): void {
     pins = model.pins ?? {};
     feedback = model.feedback ?? noFeedback();
     layout = model.layout ?? NO_LAYOUT;
+    laid = model.laid ?? {};
     state.parts = model.parts;
     state.parameters = model.parameters;
     if (state.project) state.project = { ...state.project, made_for: model.made_for };
@@ -2131,11 +2197,13 @@ export function createMockCore(
     feedback = noFeedback();
     layout = structuredClone(project.layout) ?? NO_LAYOUT;
     asSketched = project.asSketched ?? false;
+    laid = structuredClone(project.laid ?? {});
     const { defaultOf } = editContext();
     const sizesOf = (part: PartView) => drawnSizes(pointsOf(part, { pins }, defaultOf));
     // A project's check results are its own, as the core keeps them by version.
     found.clear();
     walls.clear();
+    wayChanges.clear();
     crashes.clear();
     shownModel = null;
     for (const [part, results] of Object.entries(project.checks ?? {})) {
@@ -2949,7 +3017,8 @@ export function createMockCore(
       }
       // F-900: the file holds the part's version, so it can be Print-ready.
       const exported = state.parts.find((p) => p.id === part) as PartView;
-      prepare(lifecycleFacts, exported, state.parameters, drawnSizes(pointsOf(exported, modelNow(), editContext().defaultOf)));
+      const sizes = drawnSizes(pointsOf(exported, modelNow(), editContext().defaultOf));
+      prepare(lifecycleFacts, exported, state.parameters, sizes, liesKey(laid[part]));
       publish();
       return Promise.resolve({ ok: true, measure, warnings, affected: [part], moves: [], error: null });
     },
@@ -3071,6 +3140,10 @@ export function createMockCore(
     },
     wallAs(part, mm) {
       walls.set(part, mm);
+      publish();
+    },
+    waysAs(part, ways) {
+      wayChanges.set(part, structuredClone(ways));
       publish();
     },
     crashOn(id, error) {

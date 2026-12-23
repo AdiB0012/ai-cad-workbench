@@ -421,22 +421,27 @@ fn a_result_reads_back_as_it_was_written() {
 #[test]
 fn kept_results_follow_the_version_and_the_limits() {
     let limits = limits();
-    let a = Kept::key("v1", Check::Overhang, &limits);
-    assert_eq!(a, Kept::key("v1", Check::Overhang, &limits));
-    assert_ne!(a, Kept::key("v2", Check::Overhang, &limits));
+    let a = Kept::key("v1", "", Check::Overhang, &limits);
+    assert_eq!(a, Kept::key("v1", "", Check::Overhang, &limits));
+    assert_ne!(a, Kept::key("v2", "", Check::Overhang, &limits));
+    // The same part laid on a face is checked on its own (F-506).
+    assert_ne!(
+        a,
+        Kept::key("v1", "face:wing.end", Check::Overhang, &limits)
+    );
     let tighter = Limits {
         overhang_max_deg: 40.0,
         ..limits.clone()
     };
-    assert_ne!(a, Kept::key("v1", Check::Overhang, &tighter));
+    assert_ne!(a, Kept::key("v1", "", Check::Overhang, &tighter));
     // A wall check follows its own limits only.
-    let wall = Kept::key("v1", Check::MinWall, &limits);
-    assert_eq!(wall, Kept::key("v1", Check::MinWall, &tighter));
+    let wall = Kept::key("v1", "", Check::MinWall, &limits);
+    assert_eq!(wall, Kept::key("v1", "", Check::MinWall, &tighter));
     let thicker = Limits {
         min_wall_mm: Ok(1.2),
         ..limits.clone()
     };
-    assert_ne!(wall, Kept::key("v1", Check::MinWall, &thicker));
+    assert_ne!(wall, Kept::key("v1", "", Check::MinWall, &thicker));
 
     let mut kept: Kept = Kept::default();
     let pass = CheckResult::new(Check::Overhang, Status::Pass);
@@ -471,11 +476,11 @@ fn only_the_failures_picked_of_one_version_are_let_go() {
     let limits = limits();
     let mut kept: Kept = Kept::default();
     let crashed = || Err("crashed".to_string());
-    let overhang = Kept::key("v1", Check::Overhang, &limits);
-    let wall = Kept::key("v1", Check::MinWall, &limits);
-    let small = Kept::key("v1", Check::SmallestFeature, &limits);
+    let overhang = Kept::key("v1", "", Check::Overhang, &limits);
+    let wall = Kept::key("v1", "", Check::MinWall, &limits);
+    let small = Kept::key("v1", "", Check::SmallestFeature, &limits);
     // Another part whose version starts with the same digits.
-    let other = Kept::key("v10", Check::Overhang, &limits);
+    let other = Kept::key("v10", "", Check::Overhang, &limits);
     kept.put(overhang.clone(), crashed(), 0);
     kept.put(wall.clone(), Err("no walls".into()), 0);
     let pass = CheckResult::new(Check::SmallestFeature, Status::Pass);

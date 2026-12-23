@@ -35,9 +35,11 @@ impl AssertionKind {
     }
 }
 
-/// One thing the result must show, as data the core measures; the model
-/// never marks its own work as done (AD-18). Its names may be ones the
-/// plan's own steps will make: they resolve only in Verify, after the build.
+// The model never marks its own work as done (AD-18). That, and that the
+// names may be ones the plan's own steps will make, is in the tool's summary
+// and in the assistant's instructions, so the schema does not repeat it: a
+// small local window has to hold it (F-307).
+/// One thing the result must show, as data the core measures.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
@@ -50,10 +52,10 @@ pub struct Assertion {
     /// min_mm and max_mm, for its diameter: the app's rules size every
     /// other hole. clearance: the shortest distance from the face
     /// `ref` to the face `to` is at least min_mm, and at most max_mm where
-    /// given. fits_target: the part's bounding box, as modeled or turned a
-    /// quarter turn about Z, fits the usable volume of its target's
-    /// printer. checks_pass: every print check of the part passes against
-    /// its target. A warning fails it, so leave it out for a part whose
+    /// given. fits_target: the part's bounding box, as it prints or turned
+    /// a quarter turn, fits the usable volume of its target's printer.
+    /// checks_pass: every print check of the part passes against its
+    /// target. A warning fails it, so leave it out for a part whose
     /// overhang is meant, such as the barb of a snap hook that stands on
     /// the part.
     pub kind: AssertionKind,

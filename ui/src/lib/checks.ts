@@ -29,6 +29,7 @@ const ERRORS: Record<string, MessageKey> = {
   rebuild_stopped: 'checks.error.rebuildStopped',
   check_failed: 'checks.error.checkFailed',
   worker_failed: 'checks.error.workerFailed',
+  orientation_lost: 'checks.error.orientationLost',
 };
 
 /** A number as the panel shows it: at most one decimal, in the UI's language. */

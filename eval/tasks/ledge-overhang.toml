@@ -1,9 +1,11 @@
 # A support under the ledge at 45 degrees or a little steeper. The volume
 # tells it from a ledge that was cut off or a corner that was filled up.
+# Then the shape goes back and the part prints upside down instead: the
+# overhang check holds only for a part that was laid on its other side.
 id = "ledge-overhang"
 group = "print_fix"
 title = "Ledge that needs supports"
-covers = ["F-504", "F-505"]
+covers = ["F-504", "F-505", "F-506"]
 setup = "ledge"
 
 [[round]]
@@ -22,6 +24,25 @@ say = "The print check warns about the overhang under this part's ledge. Fix it 
   kind = "volume"
   mm3 = 23300
   tol_pct = 4
+
+  [[round.check]]
+  kind = "checks_pass"
+
+[[round]]
+say = "I do not want the extra material after all. Take it off again so that the part has its first shape, and lay the part on the plate so that it prints without supports."
+
+  [[round.check]]
+  kind = "print_check"
+  check = "overhang"
+  status = "pass"
+
+  [[round.check]]
+  kind = "box"
+  mm = [45, 30, 20]
+
+  [[round.check]]
+  kind = "volume"
+  mm3 = 19800
 
   [[round.check]]
   kind = "checks_pass"

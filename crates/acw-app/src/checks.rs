@@ -7,6 +7,10 @@
 //! as `checking`, and the view builder runs them one part per command,
 //! after the viewport's meshes (AD-16). A finding never blocks a commit
 //! (AD-17).
+//!
+//! Each row also says how its part lies on the plate and which ways would
+//! print best (F-506, [`crate::orientation`]). They are scored after the
+//! part's checks, as a command of their own.
 
 use std::collections::BTreeMap;
 
@@ -16,6 +20,7 @@ use acw_tools::{CommandPath, ErrorCode, ToolError};
 use serde::Serialize;
 
 use crate::fit_flag::FitFlag;
+use crate::orientation::OrientationView;
 use crate::target::{MadeFor, of_part};
 use crate::workbench::Failure;
 
@@ -48,17 +53,27 @@ pub struct PartChecksView {
     /// The worst of the results' statuses.
     pub worst: Option<Status>,
     /// Why a check has no result. `code` is one of `no_target`,
-    /// `target_unusable`, `not_built`, `rebuild_stopped`, `check_failed` and
-    /// `worker_failed`.
+    /// `target_unusable`, `not_built`, `rebuild_stopped`, `check_failed`,
+    /// `worker_failed` and `orientation_lost`.
     pub error: Option<Failure>,
     /// A note, not a check: the part's fit-table numbers come from a
     /// default table or an older calibration (F-501). It holds no status.
     pub fits: Option<FitFlag>,
+    /// How the part lies on the plate, and the ways to lay it down (F-506).
+    pub orientation: OrientationView,
+}
+
+/// What one part's worker is asked for now: its checks, or the ways to lay
+/// it on the plate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Run<'a> {
+    Checks(&'a str),
+    Orientation(&'a str),
 }
 
 /// The checks of each part of the committed model, in the model's order.
-/// Only the part `run` names is checked now; the others show what the gate
-/// kept, and wait for the rest. A part whose rebuild `failed` names, with
+/// Only the part `run` names is checked or scored now; the others show what
+/// the gate kept, and wait for the rest. A part whose rebuild `failed` names, with
 /// why, is not checked: like the viewport, the checks do not rebuild a
 /// part that crashed the worker until it changes. Each part's flag on
 /// default fits comes with it, read against the calibrations of `catalog`
@@ -66,18 +81,21 @@ pub struct PartChecksView {
 pub fn view(
     path: &mut CommandPath,
     failed: &BTreeMap<String, Failure>,
-    run: Option<&str>,
+    run: Option<Run<'_>>,
     catalog: &Catalog,
 ) -> Vec<PartChecksView> {
     let state = path.transactions().state();
     let mut flags = crate::fit_flag::flags(state, catalog);
-    let parts: Vec<(String, Option<MadeFor>)> = state
+    let parts: Vec<(String, Option<MadeFor>, OrientationView)> = state
         .part_ids()
-        .map(|id| (id.to_string(), of_part(state, id)))
+        .map(|id| {
+            let lies = OrientationView::of(state, id);
+            (id.to_string(), of_part(state, id), lies)
+        })
         .collect();
     parts
         .into_iter()
-        .map(|(part, made_for)| {
+        .map(|(part, made_for, mut orientation)| {
             let fits = flags.remove(&part);
             let checks = match &made_for {
                 None => Err(Failure::new(
@@ -89,9 +107,14 @@ pub fn view(
                 }) => Err(Failure::new("target_unusable", why.clone())),
                 Some(_) if failed.contains_key(&part) => Err(failed[&part].clone()),
                 Some(_) => path
-                    .part_checks(&part, &Check::ALL, run == Some(part.as_str()))
+                    .part_checks(&part, &Check::ALL, run == Some(Run::Checks(&part)))
                     .map_err(|err| failure(&err)),
             };
+            // A part that cannot be checked is not scored either.
+            if let Ok(checked) = &checks {
+                let run = run == Some(Run::Orientation(&part));
+                orientation.score(path.part_orientations(&part, run), checked);
+            }
             match checks {
                 Ok(checked) => PartChecksView {
                     state: if checked.waiting.is_empty() {
@@ -106,6 +129,7 @@ pub fn view(
                     part,
                     made_for,
                     fits,
+                    orientation,
                 },
                 Err(error) => PartChecksView {
                     part,
@@ -116,23 +140,30 @@ pub fn view(
                     worst: None,
                     error: Some(error),
                     fits,
+                    orientation,
                 },
             }
         })
         .collect()
 }
 
-/// The first part whose checks wait.
-pub fn waiting(checks: &[PartChecksView]) -> Option<&str> {
-    checks
-        .iter()
-        .find(|c| c.state == ChecksState::Checking)
-        .map(|c| c.part.as_str())
+/// The first part whose checks wait; when none does, the first whose ways
+/// to lie on the plate are still to be scored.
+pub fn waiting(checks: &[PartChecksView]) -> Option<Run<'_>> {
+    let checking = checks.iter().find(|c| c.state == ChecksState::Checking);
+    let scoring = || checks.iter().find(|c| c.orientation.scoring);
+    checking
+        .map(|c| Run::Checks(&c.part))
+        .or_else(|| scoring().map(|c| Run::Orientation(&c.part)))
 }
 
 /// Why a check that ran has no result. A refusal at no feature is about
 /// the check, such as a part with no body to check, not about a rebuild.
 fn check_failure(err: &ToolError) -> Failure {
+    // The part cannot lie on its face, so it was not checked at all (F-506).
+    if err.field.as_deref() == Some("orientation") {
+        return Failure::new("orientation_lost", err.message.clone());
+    }
     if err.code == ErrorCode::InvalidInput && err.feature.is_none() {
         return Failure::new("check_failed", err.message.clone());
     }

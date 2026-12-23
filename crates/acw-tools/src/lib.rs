@@ -28,6 +28,7 @@ pub mod geometry;
 pub mod joints;
 pub mod log;
 pub mod mass;
+pub mod orientation;
 pub mod policy;
 pub mod print_record;
 pub mod recovery;

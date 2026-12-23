@@ -20,8 +20,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use acw_core::rebuild::lies;
 use acw_store::{files, layout};
-use acw_tools::tools::export::{Exported, Format};
+use acw_tools::tools::export::{Exported, Format, laid_tag};
 use acw_tools::tools::export_slicer_3mf;
 use acw_tools::{ErrorCode, Geometry, ToolError};
 use acw_workers::{Supervisor, WorkerError, WorkerSpec, rpc};
@@ -613,6 +614,7 @@ impl WorkerGeometry {
     /// project's `.cache/export/`, and copies the file to `exports/` as
     /// `<part>-<version>.<extension>`. With `print`, the worker's field of
     /// that name, the file is the one for a slicer, `<part>-<version>-print.3mf`.
+    /// A part that `request` turns has [`laid_tag`] after the version.
     fn write_export(
         &mut self,
         request: &Value,
@@ -640,9 +642,10 @@ impl WorkerGeometry {
             .get("part")
             .and_then(Value::as_str)
             .unwrap_or("part");
+        let laid = laid_tag(&lies(request));
         let stem = match print {
-            None => format!("{part}-{version}"),
-            Some(_) => format!("{part}-{version}-{}", export_slicer_3mf::SUFFIX),
+            None => format!("{part}-{version}{laid}"),
+            Some(_) => format!("{part}-{version}{laid}-{}", export_slicer_3mf::SUFFIX),
         };
         let (name, bytes) = place_export(&cached, &exports, &stem, extension).map_err(|err| {
             // The kind, not the text, which may hold the path and in it

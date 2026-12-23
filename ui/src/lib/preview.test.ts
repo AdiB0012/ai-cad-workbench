@@ -87,6 +87,18 @@ describe('the preview list (F-205)', () => {
     ]);
   });
 
+  it('says how a part lay on the plate before and after (F-506)', () => {
+    const fields = [
+      { field: 'orientation.lies', before: '+Z', after: 'wing.end' },
+      { field: 'orientation.load', before: 'auto', after: 'Y' },
+    ];
+    const rows = previewRows({ ...EMPTY, parts: [{ part: 'wing', change: 'changed', fields, features: [], before: null, after: null }] }, t);
+    expect(rows).toEqual([
+      { label: 'preview.lies(wing)', before: 'as modeled', after: 'on wing.end', note: null },
+      { label: 'preview.load(wing)', before: 'Along its long side', after: 'Along Y', note: null },
+    ]);
+  });
+
   it('shows only the sizes that change, axis by axis, and the volume to 0.01 cm³', () => {
     const rows = previewRows(
       {

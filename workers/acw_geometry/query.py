@@ -36,6 +36,9 @@ and with `near_mm`, how far the faces lie from that point. The core filters
 the list and adds the aliases. A face no feature named is not listed: no
 reference can name it.
 
+`orientations` measures the ways to lay the part on the plate for
+`score_orientations@1` (F-506); see `orient.py`.
+
 Two more look at a planar face for a joint between two pieces (F-507), in
 the face's own frame (Appendix B, 4.2). `outline` gives the face's borders
 as closed lines of points, the frame, and the body it lies in with its box.
@@ -79,6 +82,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS
 
 from acw_geometry.errors import RebuildError
 from acw_geometry.naming import faces_of, subshapes
+from acw_geometry.orient import Lost, orientations, orientations_request
 from acw_geometry.rebuild import Replay, planar_frame, replay, shared_edges
 from acw_geometry.rebuild import _resolved as _report
 from acw_geometry.sketch import Frame, outward_normal
@@ -87,6 +91,8 @@ from acw_geometry.sketch import Frame, outward_normal
 QUANTITIES = ("bbox", "distance", "angle", "radius", "area", "thickness")
 # The face list of `find_faces@1`.
 FACES = "faces"
+# The ways to lay the part down, for `score_orientations@1` (F-506).
+ORIENTATIONS = "orientations"
 
 # What a joint between two pieces needs to know of a face.
 OUTLINE, INSIDE = "outline", "inside"
@@ -144,10 +150,12 @@ def check(spec: Any) -> str | None:
     checks the same against the tool's schema first."""
     if isinstance(spec, dict) and spec.get("what") == FACES:
         return _check_faces(spec)
+    if isinstance(spec, dict) and spec.get("what") == ORIENTATIONS:
+        return orientations_request(spec)
     if isinstance(spec, dict) and spec.get("what") in (OUTLINE, INSIDE):
         return _check_face(spec)
     if not isinstance(spec, dict) or spec.get("what") not in QUANTITIES:
-        return f"measure takes {{\"what\": one of {', '.join((*QUANTITIES, FACES))}}}"
+        return f"measure takes {{\"what\": one of {', '.join((*QUANTITIES, FACES, ORIENTATIONS))}}}"
     refs = spec.get("refs") or []
     if not isinstance(refs, list) or len(refs) not in REFS[spec["what"]]:
         counts = " or ".join(str(n) for n in REFS[spec["what"]])
@@ -203,6 +211,13 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
     what = spec["what"]
     if what == FACES:
         return {"faces": _faces(state, spec.get("near_mm"))}
+    if what == ORIENTATIONS:
+        if not state.bodies:
+            raise QueryError("INVALID_INPUT", "the part has no body to lay down")
+        try:
+            return orientations(state, float(spec["max_deg"]), spec.get("face"))
+        except Lost as lost:
+            raise QueryError(lost.code, lost.detail, lost.reference) from lost
     refs = [_resolve(state, ref) for ref in spec.get("refs") or []]
     if what in (OUTLINE, INSIDE):
         frame = _face_frame(refs[0])
