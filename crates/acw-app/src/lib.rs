@@ -13,6 +13,7 @@ pub mod commands;
 pub mod costs;
 pub mod coupon;
 mod error;
+pub mod fit_flag;
 pub mod fixes;
 pub mod geometry;
 pub mod keys;

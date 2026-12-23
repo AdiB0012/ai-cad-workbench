@@ -43,7 +43,8 @@ use crate::tools::set_target::{SetTargetInput, TargetMeasure};
 pub type SharedCatalog = Arc<RwLock<Catalog>>;
 
 /// The [`CoreExecutor`] with the app's library behind it: `set_target` pins
-/// the user's own materials and calibrations too, not only built-in data.
+/// the user's own materials and calibrations too, not only built-in data,
+/// and `apply_calibration` moves a project to the user's calibrations.
 pub struct LibraryExecutor {
     catalog: SharedCatalog,
 }
@@ -62,6 +63,10 @@ impl Executor for LibraryExecutor {
                 // is still whole.
                 let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
                 set_target(input, model, &catalog)
+            }
+            Call::ApplyCalibration(input) => {
+                let catalog = self.catalog.read().unwrap_or_else(PoisonError::into_inner);
+                crate::calibration::apply_calibration(input, model, &catalog)
             }
             other => CoreExecutor.run(other, ctx, model),
         }
@@ -343,7 +348,7 @@ pub(crate) fn without_unused(
 
 /// The names of the targets something is made for: the project's default,
 /// and each part's own.
-fn in_use(model: &ProjectState) -> BTreeSet<String> {
+pub(crate) fn in_use(model: &ProjectState) -> BTreeSet<String> {
     model
         .part_ids()
         .filter_map(|id| model.own_target(id))

@@ -77,11 +77,16 @@ export interface Targeted {
   made_for: MadeFor | null;
 }
 
-/** Runs `set_target` on `model`; a refusal names the field and says why. */
+/**
+ * Runs `set_target` on `model`; a refusal names the field and says why.
+ * A target the project has already keeps what it pins; `pinNew` says what
+ * another one pins, the user's calibration included (F-501).
+ */
 export function mockSetTarget(
   args: Record<string, unknown>,
   model: Targeted,
   offered: TargetChoices,
+  pinNew: (made: MadeFor) => MadeFor,
 ): { model: Targeted; made: MadeFor } | { field: string; why: string } {
   const part = typeof args.part === 'string' ? args.part : null;
   const current = part === null ? model.made_for : (model.parts.find((p) => p.id === part)?.made_for ?? null);
@@ -114,7 +119,9 @@ export function mockSetTarget(
     material,
     calibrated: false,
   };
-  return put(model, part, made(target, part !== null));
+  const next = made(target, part !== null);
+  const held = [model.made_for, ...model.parts.map((p) => p.made_for)].find((m) => m?.target && m.name === next.name);
+  return put(model, part, held ? { ...held, own: next.own } : pinNew(next));
 }
 
 /** `next` as the part's target, or as the project's and that of every part that follows it. */

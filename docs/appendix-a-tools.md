@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.21, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.22, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,15 @@ Dec 22, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.22
+
+Version 0.22 defines `apply_calibration` in full (ACW-82, F-501, AD-13).
+
+| Area | Change |
+| --- | --- |
+| 2.19 Moving to a calibration | New: which targets move and to which table, that only the fit table changes, what the answer lists, and when the call is refused. |
+| 3. Catalogue | `apply_calibration` is full: 36 full definitions. |
 
 ### Changes in version 0.21
 
@@ -435,9 +444,20 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **The measurements** give the numbers built. A hook gives `thickness_mm`, `root_fillet_mm`, `lead_mm` and `strain_pct`, and its `fit_source` is `material:<id>`. A catch gives `width_mm`, `length_mm` and `depth_mm`, and its `fit_source` names the fit table. Both give `snaps`, the ids of the points.
 - **Faces.** A hook names `<id>[<point>].side[front]` on the barb's side, `.side[back]`, `.side[left]` and `.side[right]` as seen looking the way the barb points, `.top`, `.chamfer` for the lead, `.under` for the barb's underside, and `.face[front]` and `.face[back]` for the root's fillets. A catch names `.side[front]` and `.side[back]`, its ends toward the arm's tip and its root, so the barb's underside holds against `.side[back]`; `.side[left]` and `.side[right]` as seen looking along `toward_deg`; and `.floor` unless it is a window (Appendix B, 4.3).
 
+### 2.19 Moving to a calibration
+
+`apply_calibration` moves the project to the user's calibration (F-501). A target pins its fit table, so a calibration saved in the library changes no project by itself (AD-13). This call is the explicit step, and the window's one click after a calibration.
+
+- **Which targets.** Without `targets`, every target something is made for whose printer and material the library holds a calibration for, where it differs from the table the target pins. With `targets`, a list of names in `targets.lock`, exactly those. The calibration is found as `set_target` finds a table: by the printer's id and the material's fit key (2.9). The window's button names the targets that take the calibration of the row's printer and material.
+- **Only the fit table changes.** The printer profile and the material keep the values they pinned, so a material edited in the library comes along only through `set_target` with `refresh`. A default table is never one to move to, so a project never gives up a calibration for a default. A calibration made again after the last move differs from the pinned one, and the call takes it. A table holds no date: the call knows that two calibrations differ, not which was measured later.
+- **One change.** Every target moves in one change and one undo step. The rebuild gate rebuilds each part whose numbers change, as after any edit.
+- **The answer** lists each target that moved with where its table came from before and now, the parts whose numbers changed, and each changed number by part, feature and its name in the rebuild, such as `diameter_mm`, before and after. A feature whose numbers stay, such as an insert's depth, is not listed. A part that still takes numbers from a default table carries `FIT_UNCALIBRATED`, which says why: the library has no calibration for its target, the call did not name the target, or the target breaks a rule. The answer quotes each printer's name, so one that moves an imported printer's target marks the turn as having read outside text (NF-12).
+- **Refused** with `INVALID_INPUT` at `targets` when no target has a calibration to move to, or when a named target is not in `targets.lock`, nothing is made for it, it breaks a rule, or it has no calibration to move to; then none of them moves. The message says which: to calibrate first where there is no calibration, and to set a target that breaks a rule again.
+- `apply_calibration` is `confirm`: a model's call waits for the user's click (F-209). The window's button is that click.
+
 ## 3. Catalogue
 
-"Full" marks the 35 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, pins, dovetails and snap fits, checks, standard parts, export and the file for the slicer. `record_print` joins them because the window calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 36 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, pins, dovetails and snap fits, checks, standard parts, export and the file for the slicer. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
@@ -486,7 +506,6 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | `add_alignment_pin@1` | yes | propose | safe | Alignment pin and socket pair by size and fit class (F-503). Each end is a call on its own part, with the same diameter, length and fit: end pin builds the pins, end hole the sockets. The diameter is a dowel pin size (ISO 8734); the rules engine adds its chamfer at the pin's tip and the socket's mouth, and makes the socket wider and deeper by the fit from the part's fit table in targets.lock (AD-04, AD-13). | F-503, F-501, F-101 |
 | `get_fit@1` |  | read | safe | What a hole kind and size, or a fit class, resolves to in the part's targets.lock, with its source. | F-501, F-503 |
 | `propose_fit_correction@1` |  | propose | safe | From the user's fit report, propose a fit-table change or a local change, and list the parts a table change affects. | F-904, F-501 |
-| `apply_calibration@1` |  | propose | confirm | Move the project to a newer fit table; lists the parts it changes. | F-501, AD-13 |
 
 ### 3.5 Components
 
@@ -510,6 +529,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | `submit_plan@1` | yes | read | safe | Plan phase: the plan card with parts, key dimensions, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). Assertions may name parts, features and faces the plan's steps will make: they resolve in Verify, after the build. The turn waits for the user's approval. | F-204 |
 | `create_part@1` | yes | propose | safe | Add an empty part file. Its own manufacturing target, if it needs one, comes from set_target. | F-100 |
 | `set_target@1` | yes | propose | confirm | Change the project's or a part's manufacturing target: printer, nozzle, plate and material. The fit table follows from the printer and the material. Lists the parts it changes. | F-800, F-805 |
+| `apply_calibration@1` | yes | propose | confirm | Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes. | F-501, AD-13 |
 | `record_print@1` | yes | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
 | `report_fit@1` |  | propose | never_ai | The user reports for each hole, seat or joint: fits, too tight or too loose. | F-904 |
 | `delete_part@1` | yes | propose | confirm | Remove a part file. | F-209 |

@@ -197,6 +197,7 @@ mod tests {
             }],
             worst: None,
             error: None,
+            fits: None,
         };
         assert_eq!(
             required(Some(&view)),
