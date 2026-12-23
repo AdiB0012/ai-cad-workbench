@@ -16,11 +16,15 @@
 
 mod window;
 
+use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use acw_app::calibration::Coupons;
+use acw_app::commands::Bench;
+use acw_app::workbench::Workbench;
 use acw_gateway::testing::{Script, Scripted};
+use acw_print::open::Roots;
 use serde_json::{Value, json};
 use tauri::{Listener, Manager};
 use window::Run;
@@ -466,6 +470,95 @@ fn a_first_start_leads_to_a_motor_mount_for_the_slicer_on_default_fits() {
     let kept: Value = serde_json::from_str(&kept).unwrap();
     assert_eq!(kept["first_run"]["open"], false, "{kept}");
     assert_eq!(kept["first_run"]["printable_s"], took, "{kept}");
+    run.stop();
+}
+
+/// One click opens a checked part in the slicer (F-509, spec section 4.8):
+/// the slicer gets the 3MF on the target's plate as one argument, from a
+/// project folder with spaces, umlauts and a shell's signs in its name, and
+/// the part is Print-ready. Without a slicer the file is there all the
+/// same, and the answer says that nothing opened it.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn one_click_opens_a_checked_part_in_the_slicer() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let programs = dir.path().join("programs");
+    let bambu = programs.join("Bambu Studio/bambu-studio.exe");
+    std::fs::create_dir_all(bambu.parent().unwrap()).unwrap();
+    std::fs::write(&bambu, "").unwrap();
+    let mut run = window::launch(dir.path(), None);
+    let (tx, started) = mpsc::channel();
+    let slicers = run.app.state::<Bench>().read(Workbench::programs);
+    slicers.stand_in(
+        Roots {
+            programs: vec![programs],
+            ..Roots::default()
+        },
+        Arc::new(move |command| {
+            let args: Vec<_> = command.get_args().map(ToOwned::to_owned).collect();
+            tx.send((command.get_program().to_owned(), args)).unwrap();
+            Ok(())
+        }),
+    );
+    run.project = dir.path().join("Räder & Flügel (50%) $HOME");
+    run.create_project();
+    run.edit("create_part", json!({ "part": "plate" }));
+    run.edit(
+        "add_sketch",
+        json!({ "part": "plate", "id": "outline", "intent": "Its outline", "on": { "plane": "XY" },
+            "entities": [
+                line("e_front", [0.0, 0.0], [30.0, 0.0]),
+                line("e_right", [30.0, 0.0], [30.0, 20.0]),
+                line("e_back", [30.0, 20.0], [0.0, 20.0]),
+                line("e_left", [0.0, 20.0], [0.0, 0.0]),
+            ] }),
+    );
+    run.edit(
+        "add_extrude",
+        json!({ "part": "plate", "id": "body", "intent": "Its body",
+            "profile": "outline", "distance_mm": 4, "operation": "new" }),
+    );
+    let asked = Instant::now();
+    while run.status("plate") != "checked" {
+        assert!(asked.elapsed() < TURN, "{}", run.part("plate"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let open = || {
+        let call = json!({ "tool": "open_in_slicer", "input": { "part": "plate" },
+            "label": "Open plate in Bambu Studio", "confirmed": true });
+        let opened = run.invoke("export_call", call).unwrap();
+        assert_eq!(opened["ok"], true, "{opened}");
+        opened
+    };
+    let opened = open();
+    assert_eq!(opened["measure"]["slicer"], "Bambu Studio", "{opened}");
+    assert_eq!(opened["warnings"], json!([]), "{opened}");
+    let file = run
+        .project
+        .join(opened["measure"]["file"].as_str().unwrap());
+    assert!(std::fs::read(&file).unwrap().starts_with(b"PK\x03\x04"));
+    let (program, args) = started.try_recv().unwrap();
+    assert_eq!(program, bambu.as_os_str());
+    assert_eq!(args.iter().map(PathBuf::from).collect::<Vec<_>>(), [&*file]);
+    assert_eq!(run.status("plate"), "print_ready");
+    assert_eq!(run.undo().as_array().unwrap().len(), 3, "no undo step");
+
+    // The second click opens the same file, and writes no other.
+    assert_eq!(open()["measure"]["file"], opened["measure"]["file"]);
+    assert_eq!(started.try_iter().count(), 1);
+    let files = || std::fs::read_dir(run.project.join("exports")).unwrap();
+    assert_eq!(files().count(), 1);
+
+    // The slicer is gone: the file stays, and the answer says why nothing
+    // opened it.
+    std::fs::remove_file(&bambu).unwrap();
+    let alone = open();
+    assert_eq!(alone["measure"]["slicer"], Value::Null, "{alone}");
+    assert_eq!(alone["warnings"][0]["code"], "SLICER_NOT_OPENED", "{alone}");
+    assert_eq!(alone["measure"]["file"], opened["measure"]["file"]);
+    assert_eq!(started.try_iter().count(), 0);
+    assert_eq!(run.slices()["slicer"]["in_use"], Value::Null);
     run.stop();
 }
 

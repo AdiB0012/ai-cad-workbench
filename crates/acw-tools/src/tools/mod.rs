@@ -35,6 +35,7 @@ pub mod find_faces;
 mod get_model_summary;
 pub mod mass_properties;
 pub mod measure;
+pub mod open_in_slicer;
 pub mod propose_fit_correction;
 pub mod record_print;
 pub mod report_fit;
@@ -158,4 +159,5 @@ catalogue! {
     // Export
     Export => export::Export,
     ExportSlicer3mf => export_slicer_3mf::ExportSlicer3mf,
+    OpenInSlicer => open_in_slicer::OpenInSlicer,
 }

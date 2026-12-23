@@ -132,7 +132,11 @@
           "tool": "submit_plan",
           "input": {
             "summary": "The mount 6 mm thick, for M2.5 screws",
-            "steps": ["Set the plate's thickness to 6 mm", "Set the screw holes to M2.5"],
+            "steps": [
+              "Set the plate's thickness to 6 mm",
+              "Set the screw holes to M2.5",
+              "Open the mount in the slicer"
+            ],
             "assertions": [
               {
                 "id": "long",
@@ -182,6 +186,10 @@
         {"tool": "set_feature", "input": {"part": "mount", "id": "screws", "set": {"size": "M2.5"}}}
       ]
     },
-    {"text": "The mount is 6 mm thick and takes M2.5 screws."}
+    {
+      "text": "Now your slicer.",
+      "calls": [{"tool": "open_in_slicer", "input": {"part": "mount"}}]
+    },
+    {"text": "The mount is 6 mm thick, takes M2.5 screws and is open in your slicer."}
   ]
 }

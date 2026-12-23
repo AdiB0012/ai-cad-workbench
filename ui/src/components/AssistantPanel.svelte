@@ -18,7 +18,7 @@
   // with no text says so.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
-  import type { ChatCall, ChatImage, ChatMessage, ChatReached } from '../lib/core';
+  import type { ChatCall, ChatConfirming, ChatImage, ChatMessage, ChatReached } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { fixText } from '../lib/fixes';
   import { failureMessage, locale, t } from '../lib/i18n/index.svelte';
@@ -311,6 +311,20 @@
     return t(`chat.limit.${reached.limit}`, { allowed: number.format(reached.allowed) });
   }
 
+  /**
+   * What the user allows. Opening a part in the slicer starts a program with
+   * the part of a build the user has not accepted yet, so it says that
+   * (F-509). The model wrote the part's id: only one that reads as an id is
+   * put into the sentence.
+   */
+  function confirmText({ tool, input, why }: ChatConfirming): string {
+    const part = (input as { part?: unknown } | null)?.part;
+    if (tool.split('@')[0] === 'open_in_slicer' && typeof part === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(part)) {
+      return t('chat.confirmSlicer', { part, slicer: core.slicer.in_use ?? t('chat.yourSlicer') });
+    }
+    return t(why === 'risky' ? 'chat.confirmRisky' : 'chat.confirmOutside', { tool });
+  }
+
   /** The waiting call's input, as text: the model wrote it, so it never shows as HTML (F-810). */
   function inputText(input: unknown): string {
     return JSON.stringify(input, null, 2) ?? '';
@@ -406,7 +420,7 @@
         {#if confirming && confirming.reply === message.id}
           <div class="confirm card" role="group" aria-label={t('chat.confirm')}>
             <p class="ask">
-              {t(confirming.why === 'risky' ? 'chat.confirmRisky' : 'chat.confirmOutside', { tool: confirming.tool })}
+              {confirmText(confirming)}
             </p>
             <pre class="input" aria-label={t('chat.confirmInput')}>{inputText(confirming.input)}</pre>
             <div class="row">

@@ -41,6 +41,7 @@ import type {
   RecoveryView,
   SavedCoupon,
   SliceName,
+  SlicerApp,
   SlicerView,
   Slices,
   Snapshot,
@@ -61,6 +62,7 @@ import { mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
 import { mockWeight } from './mock-mass';
 import { mockTargetChange, retargeted, type ShownModel } from './mock-target-change';
 import { MockPrinters } from './mock-printers';
+import { MockSlicer, type MockProgram } from './mock-slicer';
 import { mockPreview } from './mock-preview';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
 import { mockChecks, type Found } from './mock-checks';
@@ -618,6 +620,12 @@ export interface MockCore extends Core {
   closeLibrary(failure: Failure | null): void;
   /** The slicers on this computer and their printer presets, from the next scan on (F-500). */
   installSlicers(slicers: SlicerView[]): void;
+  /** The slicers that can open a part on this computer, from the next look on; it has Bambu Studio at first (F-509). */
+  installApps(apps: SlicerApp[]): void;
+  /** Whether the slicer in use starts when a part is opened in it (F-509). */
+  startSlicer(starts: boolean): void;
+  /** The program the next pick of a slicer returns; `null` cancels it (F-509). */
+  pickProgram(program: MockProgram | null): void;
   /** Puts an imported printer in the library whose row cannot be read (F-500). */
   breakPrinter(id: string, error: string): void;
   /** Puts replies of earlier sessions in the ledger: their tokens, and their cost in US dollars, `null` when unpriced (F-305). */
@@ -1211,6 +1219,7 @@ function emptySlices(): Slices {
     // A browser starts as an app in use does: the guide is closed until a
     // test or the user opens it (see `firstStart`).
     first_run: { open: false, printer_picked: false, printable_s: null },
+    slicer: new MockSlicer().view(),
   };
 }
 
@@ -1356,6 +1365,8 @@ export function createMockCore(
   const materials = new MockMaterials();
   /** The printers, the slicers they come from, and the default one (F-500). They belong to the app too. */
   const printers = new MockPrinters();
+  /** The slicers of this mocked computer and the user's pick (F-509). They belong to the app too. */
+  const slicer = new MockSlicer();
   /**
    * A printer's usable volume, for the fit check (F-802). The core reads
    * the values `targets.lock` pins; the mock reads the library's, so a part
@@ -1911,6 +1922,7 @@ export function createMockCore(
     const printable = state.parts.some((p) => ['print_ready', 'printed', 'fit_confirmed'].includes(p.lifecycle.status));
     if (firstTook !== null && firstRun.printable_s === null && printable) firstRun = { ...firstRun, printable_s: firstTook };
     state.first_run = { ...firstRun };
+    state.slicer = slicer.view();
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
       if (JSON.stringify(state[key]) !== JSON.stringify(shown[key])) {
@@ -1998,6 +2010,7 @@ export function createMockCore(
       checks: [],
       target_change: null,
       first_run: { ...firstRun },
+      slicer: slicer.view(),
     };
     for (const part of state.parts) {
       for (const print of part.prints) feedback.prints[print.id] = { drawn: sizesOf(part), said: null };
@@ -2507,6 +2520,19 @@ export function createMockCore(
       if (!failure) firstRun = { ...firstRun, printer_picked: true };
       return failure ? Promise.reject(failure) : applied();
     },
+    slicer_look: () => {
+      slicer.look();
+      return applied();
+    },
+    slicer_use: ({ slicer: app }) => {
+      const failure = slicer.use(app);
+      return failure ? Promise.reject(failure) : savedSettings();
+    },
+    slicer_pick: () => {
+      const picked = slicer.pick();
+      if (picked === null) return Promise.resolve(null);
+      return picked === 'picked' ? savedSettings() : Promise.reject(picked);
+    },
     first_run_set: ({ open }) => {
       firstRun = { ...firstRun, open };
       return savedSettings();
@@ -2698,15 +2724,24 @@ export function createMockCore(
       }
       return Promise.resolve(mockMeasure(input, boxes));
     },
-    export_call: ({ tool, input }) => {
+    export_show: ({ file }) => {
+      if (!state.project) return fail('no_project', 'no project is open');
+      return file.startsWith('exports/') ? Promise.resolve(null) : fail('not_an_exported_file', "it is not a file of the project's exports/");
+    },
+    export_call: ({ tool, input, confirmed }) => {
       if (state.recovery) {
         return fail('recovery_waiting', 'decide about the recovered edits first');
       }
       if (!state.project) {
         return fail('no_project', 'no project is open');
       }
-      if (tool !== 'export' && tool !== 'export_slicer_3mf') {
+      const opens = tool === 'open_in_slicer';
+      if (tool !== 'export' && tool !== 'export_slicer_3mf' && !opens) {
         return fail('not_an_export', `${tool} is not an export`);
+      }
+      // F-209: it leaves the project, so the button that says so is the click.
+      if (opens && !confirmed) {
+        return Promise.resolve(refusal(tool, 'DENIED', `${tool} waits for the user's click`, {}).result);
       }
       const { part, format } = input as { part: string; format?: string };
       if (!state.parts.some((p) => p.id === part)) {
@@ -2730,7 +2765,10 @@ export function createMockCore(
         return Promise.resolve(refusal(tool, 'INVALID_INPUT', why, { field: 'part' }).result);
       }
       const { printer, nozzle_mm, material, plate } = made.target;
+      // F-509: a slicer that does not open the file is a warning; the file stays.
+      const opened = opens ? slicer.open() : null;
       const measure = {
+        ...(opened && 'slicer' in opened ? { slicer: opened.slicer } : {}),
         file: `exports/${part}-${version}-print.3mf`,
         version,
         bytes: 48_213,
@@ -2738,7 +2776,12 @@ export function createMockCore(
         made_for: [printer.name, `${nozzle_mm} mm nozzle`, material.name, plate.name].join(' · '),
         settings: MOCK_SLICER_SETTINGS,
       };
-      const warnings = misfitReason ? [{ code: 'DOES_NOT_FIT', part, message: misfitReason }] : [];
+      const warnings: { code: string; part: string; message: string }[] = [];
+      if (misfitReason) warnings.push({ code: 'DOES_NOT_FIT', part, message: misfitReason });
+      if (opened && 'why' in opened) {
+        const message = `the file is written, but no slicer opened it: ${opened.why}`;
+        warnings.push({ code: 'SLICER_NOT_OPENED', part, message });
+      }
       // F-900: the file holds the part's version, so it can be Print-ready.
       const exported = state.parts.find((p) => p.id === part) as PartView;
       prepare(lifecycleFacts, exported, state.parameters, drawnSizes(pointsOf(exported, modelNow(), editContext().defaultOf)));
@@ -2827,6 +2870,15 @@ export function createMockCore(
       // As in the core: the same file keeps the fit calibrations.
       calibrationLibrary = failure && failure.detail;
       publish();
+    },
+    installApps(apps) {
+      slicer.installed = apps;
+    },
+    startSlicer(starts) {
+      slicer.starts = starts;
+    },
+    pickProgram(program) {
+      slicer.picks = program;
     },
     installSlicers(slicers) {
       printers.slicers = slicers;

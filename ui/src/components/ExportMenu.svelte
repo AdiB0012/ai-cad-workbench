@@ -5,15 +5,22 @@
   // folder, and a line under the row names the file or says why there is
   // none. The core names the file and picks no other place. For the slicer,
   // the line also says what the user picks there, since the file carries no
-  // slicer project. `lead` goes right before the button, such as the part's
-  // lifecycle status, so the two stay side by side when the row wraps; the
-  // lines under the row keep the row's whole width.
+  // slicer project.
+  //
+  // The button before it opens the part in the user's slicer with one click:
+  // the core writes that 3MF if this version has none and starts the slicer
+  // with it (F-509). Without a slicer the file is still there, and the line
+  // offers to pick the slicer's program and to show the file in its folder.
+  //
+  // `lead` goes right before the buttons, such as the part's lifecycle
+  // status, so they stay side by side when the row wraps; the lines under
+  // the row keep the row's whole width.
   import { getContext, tick, type Snippet } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
   import type { SlicerSettings } from '../lib/core';
   import { locale, t } from '../lib/i18n/index.svelte';
-  import { EXPORT_KINDS } from '../lib/project-actions';
+  import { EXPORT_KINDS, openInSlicerText } from '../lib/project-actions';
   import { madeForLine } from '../lib/target';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
@@ -34,7 +41,11 @@
   const menuId = $derived(`export.menu.${part}`);
   const running = $derived(core.exporting === part);
   const exported = $derived(core.exported?.part === part ? core.exported.result : null);
-  const file = $derived(exported?.ok && typeof exported.measure.file === 'string' ? exported.measure.file : null);
+  const file = $derived(core.exportedFile(part));
+  // F-509: the slicer that opened the file, by the name the core found, or
+  // that none did; the core's reason, in English, is then the tooltip.
+  const openedIn = $derived(file && typeof exported?.measure.slicer === 'string' ? exported.measure.slicer : null);
+  const notOpened = $derived(file ? (exported?.warnings.find((w) => w.code === 'SLICER_NOT_OPENED') ?? null) : null);
   const size = $derived(typeof exported?.measure.bytes === 'number' ? exported.measure.bytes : 0);
   // What the file is made for, such as "Bambu Lab P1S · 0.4 mm nozzle ·
   // PLA · …". The line goes with any change of the model, a new target
@@ -102,10 +113,10 @@
     picker?.querySelector('button')?.focus({ preventScroll: true });
   }
 
-  /** Runs the picked format's action, which the window registers for every part. */
-  function pick(format: string): void {
+  /** Runs the picked entry's action, which the window registers for every part. */
+  function pick(action: string): void {
     close();
-    actions.run(`export.${format}.${part}`);
+    actions.run(action);
   }
 
   $effect.pre(() =>
@@ -146,6 +157,12 @@
   }
 </script>
 
+{#snippet item(action: string, name: string, use: string)}
+  <button type="button" role="menuitem" class="item" tabindex="-1" data-action={action} onclick={() => pick(action)}>
+    <span>{name}</span><span class="use">{use}</span>
+  </button>
+{/snippet}
+
 <svelte:document
   onpointerdown={onoutside}
   onfocusin={onoutside}
@@ -156,6 +173,7 @@
 
 <span class="end">
   {@render lead?.()}
+  <span class="opener"><ActionButton id={`slicer.open.${part}`}><Icon name="open" size={14} /></ActionButton></span>
   <span class="picker" bind:this={picker}>
     <ActionButton id={menuId} popup={open}><Icon name="export" size={14} /></ActionButton>
     {#if open}
@@ -169,17 +187,9 @@
         style:top={`${place.top}px`}
         {onkeydown}
       >
+        {@render item(`slicer.open.${part}`, openInSlicerText(core), t('slicer.openUse'))}
         {#each EXPORT_KINDS as kind (kind.id)}
-          <button
-            type="button"
-            role="menuitem"
-            class="item"
-            tabindex="-1"
-            data-action={`export.${kind.id}.${part}`}
-            onclick={() => pick(kind.id)}
-          >
-            <span>{t(kind.name)}</span><span class="use">{t(kind.use)}</span>
-          </button>
+          {@render item(`export.${kind.id}.${part}`, t(kind.name), t(kind.use))}
         {/each}
       </div>
     {/if}
@@ -189,8 +199,21 @@
   <p class="said" role="status">{t('export.running')}</p>
 {:else if file}
   <p class="said" role="status" title={core.project ? `${core.project.folder}/${file}` : undefined}>
-    {t('export.saved', { file, size: String(Math.max(1, Math.round(size / 1000))) })}
+    {#if openedIn}
+      {t('slicer.opened', { file, slicer: openedIn })}
+    {:else}
+      {t('export.saved', { file, size: String(Math.max(1, Math.round(size / 1000))) })}
+    {/if}
   </p>
+  {#if notOpened}
+    <p class="said warns" role="status" title={notOpened.message ?? undefined}>
+      {core.slicer.in_use === null ? t('slicer.none') : t('slicer.notOpened')}
+    </p>
+  {/if}
+  <div class="acts">
+    {#if notOpened}<ActionButton id={`slicer.pick.${part}`} variant="text" tone="primary" />{/if}
+    <ActionButton id={`export.show.${part}`} variant="text" tone={notOpened ? 'secondary' : undefined} />
+  </div>
   {#if madeFor}
     <p class="said">{t('export.madeFor', { target: madeFor })}</p>
   {/if}
@@ -198,7 +221,7 @@
     <p class="said">{settingsLine(settings)}</p>
   {/if}
   {#if misfit}
-    <p class="said misfit" title={misfit.message ?? undefined}>{t('export.doesNotFit')}</p>
+    <p class="said warns" title={misfit.message ?? undefined}>{t('export.doesNotFit')}</p>
   {/if}
 {:else if exported}
   <div class="said"><EditResultLine result={exported} /></div>
@@ -213,9 +236,11 @@
     gap: 6px;
     margin-left: auto;
   }
+  .opener,
   .picker {
     flex: none;
   }
+  .opener :global(.ib),
   .picker :global(.ib) {
     width: 24px;
     height: 24px;
@@ -265,8 +290,27 @@
     font-size: 12px;
     color: var(--muted);
   }
-  .misfit {
+  .said.warns {
     color: var(--warn);
+  }
+  /* What to do with the file, under the line that names it. */
+  .acts {
+    flex-basis: 100%;
+    margin: 2px 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .acts :global(.tb) {
+    min-height: 24px;
+    padding: 1px 8px;
+    font-size: 12px;
+  }
+  .acts :global(.tb:not(.btn)) {
+    min-height: 0;
+    padding: 1px 3px;
+    margin: 0 -3px;
+    color: var(--accent);
   }
   .said {
     flex-basis: 100%;

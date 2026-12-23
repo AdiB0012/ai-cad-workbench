@@ -36,8 +36,9 @@ use crate::log::{ActionLog, Event, redact, was_redacted};
 use crate::policy::{Actor, Confirm, Context};
 use crate::recovery::{Bench, FixCall, Search};
 use crate::registry::{Confirmation, Executor, Registry};
+use crate::slicer::{NoSlicer, SlicerOpener};
 use crate::spec::Effect;
-use crate::tools::Call;
+use crate::tools::{Call, open_in_slicer};
 
 /// One call as a caller makes it.
 #[derive(Clone, Copy)]
@@ -87,6 +88,8 @@ pub struct CommandPath {
     registry: Registry,
     executor: Box<dyn Executor + Send>,
     gate: Gate,
+    /// Opens a part's file for `open_in_slicer` (F-509).
+    slicer: Box<dyn SlicerOpener + Send>,
     transactions: Transactions,
     turn: Option<Turn>,
     /// The search for the fixes of the last hand edit, when a part's
@@ -121,6 +124,8 @@ impl Bench for Trials<'_> {
         let checked = self.registry.check(ctx, &call.tool, &call.input)?;
         let routed = Routed {
             core: self.executor,
+            // A trial starts no program.
+            slicer: &NoSlicer,
             gate: RefCell::new(&mut *self.gate),
         };
         let mut envelope = self.registry.dispatch(&checked, ctx, None, &routed, state);
@@ -162,10 +167,19 @@ impl CommandPath {
             registry,
             executor,
             gate: Gate::new(geometry),
+            slicer: Box::new(NoSlicer),
             transactions,
             turn: None,
             search: None,
         }
+    }
+
+    /// `open_in_slicer` starts a program through `slicer` from now on
+    /// (F-509). Without one, it writes the file and opens nothing.
+    #[must_use]
+    pub fn with_slicer(mut self, slicer: Box<dyn SlicerOpener + Send>) -> Self {
+        self.slicer = slicer;
+        self
     }
 
     /// The search for the fixes of the last hand edit, once, when a part's
@@ -378,6 +392,7 @@ impl CommandPath {
         }
         let routed = Routed {
             core: self.executor.as_ref(),
+            slicer: self.slicer.as_ref(),
             gate: RefCell::new(&mut self.gate),
         };
         let model = if workspace {
@@ -526,6 +541,7 @@ impl CommandPath {
         let id = checked.spec().id();
         let routed = Routed {
             core: self.executor.as_ref(),
+            slicer: self.slicer.as_ref(),
             gate: RefCell::new(&mut self.gate),
         };
         let mut envelope = self.registry.dispatch(
@@ -669,6 +685,7 @@ impl CommandPath {
         let id = checked.spec().id();
         let routed = Routed {
             core: self.executor.as_ref(),
+            slicer: self.slicer.as_ref(),
             gate: RefCell::new(&mut self.gate),
         };
         let mut envelope = self.registry.dispatch(
@@ -1194,6 +1211,7 @@ pub(crate) fn runs(call: &Call) -> bool {
     let mut gate = Gate::new(Box::new(NoWorker));
     let routed = Routed {
         core: &CoreExecutor,
+        slicer: &NoSlicer,
         gate: RefCell::new(&mut gate),
     };
     let tried = routed.run(call, &Context::user(), &ProjectState::new());
@@ -1205,9 +1223,11 @@ pub(crate) fn runs(call: &Call) -> bool {
 /// `check_printability` and `mass_properties`, run on the gate's worker
 /// (Appendix A: executor `worker`), for the user's window and for a turn
 /// alike; every other tool goes to the core's executor. `record_print`
-/// asks the gate first whether its part rebuilds with a body.
+/// asks the gate first whether its part rebuilds with a body, and
+/// `open_in_slicer` hands the exported file to the user's slicer.
 struct Routed<'a> {
     core: &'a dyn Executor,
+    slicer: &'a dyn SlicerOpener,
     gate: RefCell<&'a mut Gate>,
 }
 
@@ -1218,6 +1238,18 @@ impl Executor for Routed<'_> {
             Call::FindFaces(input) => self.gate.borrow_mut().find_faces(model, input),
             Call::Export(input) => self.gate.borrow_mut().export_part(model, input),
             Call::ExportSlicer3mf(input) => self.gate.borrow_mut().export_slicer_part(model, input),
+            // F-509: the same file, then the user's slicer with it.
+            Call::OpenInSlicer(input) => {
+                let exported = self
+                    .gate
+                    .borrow_mut()
+                    .export_slicer_part(model, &input.export())?;
+                Ok(open_in_slicer::open(
+                    exported,
+                    input.part.as_str(),
+                    self.slicer,
+                ))
+            }
             Call::CheckPrintability(input) => {
                 self.gate.borrow_mut().check_printability(model, input)
             }

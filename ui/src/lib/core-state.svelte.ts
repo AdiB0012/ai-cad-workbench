@@ -46,6 +46,8 @@ import type {
   RecoveryView,
   SavedCoupon,
   Slicer,
+  SlicerApp,
+  SlicerInUse,
   SlicerView,
   Slices,
   TargetChangeView,
@@ -149,6 +151,8 @@ export class CoreState {
   fits = $state<FitsView>({ printers: [], materials: [], tables: [], coupon: { steps_mm: [], peg_mm: 0 }, error: null, library_error: null });
   /** The first-run guide (spec section 7, "First run"): the core's first_run slice. */
   firstRun = $state<FirstRunView>({ open: false, printer_picked: false, printable_s: null });
+  /** The slicer that opens the user's parts, and what else could (F-509): the core's slicer slice. */
+  slicer = $state<SlicerInUse>({ looked: false, found: [], chosen: null, in_use: null });
   /** What the open project and its parts can be made for (F-800): the core's targets slice. */
   targets = $state<TargetChoices>({ printers: [], materials: [] });
   /**
@@ -338,6 +342,7 @@ export class CoreState {
     if (set.checks !== undefined) this.checks = set.checks;
     if (set.target_change !== undefined) this.targetChange = set.target_change;
     if (set.first_run !== undefined) this.firstRun = set.first_run;
+    if (set.slicer !== undefined) this.slicer = set.slicer;
     this.revision = revision;
     const still = [];
     for (const waiter of this.waiting) {
@@ -854,11 +859,26 @@ export class CoreState {
       kind === 'slicer'
         ? { tool: 'export_slicer_3mf', input: { part } }
         : { tool: 'export', input: { part, format: kind } };
+    await this.sendExport(part, { ...call, label });
+  }
+
+  /**
+   * Opens `part` in the slicer in use, on its target's plate, writing its
+   * 3MF first if this version has none (F-509). The button that says so is
+   * the click the tool asks for (F-209). `exported` holds the result, as
+   * for {@link exportPart}: without a slicer, the file is there and a
+   * warning says that nothing opened it.
+   */
+  async openInSlicer(part: string, label: string): Promise<void> {
+    await this.sendExport(part, { tool: 'open_in_slicer', input: { part }, label, confirmed: true });
+  }
+
+  private async sendExport(part: string, call: Commands['export_call']['args']): Promise<void> {
     await this.send(async () => {
       this.exporting = part;
       this.exported = null;
       try {
-        const result = await this.core.invoke('export_call', { ...call, label });
+        const result = await this.core.invoke('export_call', call);
         this.failure = null;
         this.exported = { part, result };
       } catch (err) {
@@ -867,6 +887,51 @@ export class CoreState {
         this.exporting = null;
       }
     });
+  }
+
+  /** The file the last export of `part` wrote, from the project folder, while the model is as it was then. */
+  exportedFile(part: string): string | null {
+    const result = this.exported?.part === part ? this.exported.result : null;
+    return result?.ok && typeof result.measure.file === 'string' ? result.measure.file : null;
+  }
+
+  /** Shows a file of the project's `exports/` in the system's file manager (F-702). */
+  async showExport(file: string): Promise<void> {
+    try {
+      await this.core.invoke('export_show', { file });
+      this.failure = null;
+    } catch (err) {
+      this.failed(err);
+    }
+  }
+
+  /** Looks again for the slicers on this computer (F-509). */
+  lookForSlicers(): Promise<boolean> {
+    return this.run('slicer_look');
+  }
+
+  /** Opens the user's parts in `slicer`, which the last look found, from now on (F-509). */
+  useSlicer(slicer: SlicerApp): Promise<boolean> {
+    return this.run('slicer_use', { slicer });
+  }
+
+  /**
+   * Lets the user point at their slicer's program in the system's file
+   * picker, which opens their parts from then on (F-509). Resolves to
+   * whether they picked one that can be used. While the picker is open the
+   * user is busy, not the core, so it does not count as pending.
+   */
+  async pickSlicer(title: string, filter: string): Promise<boolean> {
+    try {
+      const applied = await this.core.invoke('slicer_pick', { title, filter });
+      this.failure = null;
+      if (applied === null) return false;
+      await this.caughtUp(applied.revision);
+      return true;
+    } catch (err) {
+      this.failed(err);
+      return false;
+    }
   }
 
   /** Queues `work` behind the commands sent before it, counting it as pending. */

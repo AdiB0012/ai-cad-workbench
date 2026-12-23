@@ -67,6 +67,7 @@ dependencies = [
  "acw-core",
  "acw-gateway",
  "acw-net",
+ "acw-print",
  "acw-rules",
  "acw-store",
  "acw-tools",

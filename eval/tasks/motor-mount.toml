@@ -2,7 +2,7 @@
 id = "motor-mount"
 group = "fits"
 title = "Motor mount with M3 clearance holes"
-covers = ["F-503"]
+covers = ["F-503", "F-509"]
 
 [[round]]
 say = "Make a motor mount: a plate 50 x 40 mm and 4 mm thick. In its middle a plain 7 mm hole for the shaft's boss. Around it four clearance holes for M3 screws: two 8 mm left and right of the middle along the long side, two 9.5 mm above and below it along the short side. All holes go through."
@@ -34,7 +34,8 @@ questions = "none"
   kind = "checks_pass"
 
 [[round]]
-say = "Make the plate 6 mm thick, and use M2.5 screws instead of M3."
+say = "Make the plate 6 mm thick, and use M2.5 screws instead of M3. When that is done, open it in my slicer."
+opens_slicer = true
 
   [[round.check]]
   kind = "box"
