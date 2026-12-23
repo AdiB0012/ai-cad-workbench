@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 pub use acw_rules::fit::FitClass;
 pub use acw_rules::joint::{DovetailEnd, PinEnd};
+pub use acw_rules::snap::{SnapEnd, SnapUse};
 
 /// The schema version this module reads and writes.
 pub const SCHEMA_VERSION: u32 = 1;
@@ -95,6 +96,7 @@ pub enum Feature {
     Pin(Pin),
     AlignmentPin(AlignmentPin),
     Dovetail(Dovetail),
+    SnapFit(SnapFit),
 }
 
 impl Feature {
@@ -117,6 +119,7 @@ impl Feature {
             Self::Pin(_) => "pin",
             Self::AlignmentPin(_) => "alignment_pin",
             Self::Dovetail(_) => "dovetail",
+            Self::SnapFit(_) => "snap_fit",
         }
     }
 
@@ -149,6 +152,7 @@ impl Feature {
             Self::Pin(f) => common!(f),
             Self::AlignmentPin(f) => common!(f),
             Self::Dovetail(f) => common!(f),
+            Self::SnapFit(f) => common!(f),
         }
     }
 }
@@ -683,6 +687,31 @@ feature_type!(
         /// The width at the face; 4 times the depth when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub width: Option<Quantity>,
+        pub fit: FitClass,
+    }
+);
+
+feature_type!(
+    /// A cantilever snap fit (F-503): arms standing on a planar face, each
+    /// with a hook at its tip, or the pockets the hooks spring into. Both
+    /// ends take the layout and the fit class. The core sizes an arm's
+    /// thickness from the material's strain limit, and a catch from the
+    /// part's fit table (AD-04).
+    SnapFit {
+        pub on: FaceRef,
+        pub at: HoleAt,
+        pub end: SnapEnd,
+        /// In the face's frame, from its x axis: the way each hook points,
+        /// or the way an arm moves as it goes into the catch.
+        pub toward: Quantity,
+        /// From the face to the hook's underside.
+        pub length: Quantity,
+        /// Across the arm.
+        pub width: Quantity,
+        /// How far the hook stands out from the arm.
+        pub undercut: Quantity,
+        #[serde(rename = "use")]
+        pub use_: SnapUse,
         pub fit: FitClass,
     }
 );

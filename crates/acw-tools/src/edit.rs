@@ -32,7 +32,7 @@ use crate::registry::{Tool, read_input};
 use crate::tools::set_feature::SetFeatureInput;
 use crate::tools::{
     AddExtrude, AddHole, add_alignment_pin, add_boolean, add_chamfer, add_dovetail, add_fillet,
-    add_loft, add_mirror, add_pattern, add_pin, add_revolve, add_shell, add_sketch,
+    add_loft, add_mirror, add_pattern, add_pin, add_revolve, add_shell, add_sketch, add_snap_fit,
     add_standard_part, add_sweep,
 };
 
@@ -222,7 +222,7 @@ fn apply_set(part: &str, feature: &Value, set: &Map<String, Value>) -> Result<Va
 
 /// The feature types whose inputs `set` can change: every type with an add
 /// tool, which is every type of Appendix B, 4.3.
-pub const SETTABLE: [&str; 16] = [
+pub const SETTABLE: [&str; 17] = [
     "sketch",
     "extrude",
     "revolve",
@@ -239,6 +239,7 @@ pub const SETTABLE: [&str; 16] = [
     "pin",
     "alignment_pin",
     "dovetail",
+    "snap_fit",
 ];
 
 /// Read `input` with the add tool of a feature of type `kind`, and give it
@@ -267,6 +268,7 @@ fn read_as(kind: &str, input: &Value) -> Result<Value, ToolError> {
         "pin" => read::<add_pin::AddPin>(input),
         "alignment_pin" => read::<add_alignment_pin::AddAlignmentPin>(input),
         "dovetail" => read::<add_dovetail::AddDovetail>(input),
+        "snap_fit" => read::<add_snap_fit::AddSnapFit>(input),
         other => Err(invalid(
             "set",
             format!(
@@ -286,7 +288,7 @@ pub(crate) fn plain_name(key: &str) -> &str {
 
 /// Graph fields that hold a length, a point or a list of points, which the
 /// add tools name with `_mm`.
-const LENGTHS: [&str; 15] = [
+const LENGTHS: [&str; 16] = [
     "centre",
     "d",
     "depth",
@@ -301,6 +303,7 @@ const LENGTHS: [&str; 15] = [
     "thickness",
     "through",
     "to",
+    "undercut",
     "width",
 ];
 
@@ -330,7 +333,7 @@ fn input_field(key: &str, value: &Value) -> (String, Value) {
     if LENGTHS.contains(&key) || (key == "at" && point(value)) {
         return (format!("{key}_mm"), input_quantity(value, "mm"));
     }
-    if key == "angle" {
+    if matches!(key, "angle" | "toward") {
         return (format!("{key}_deg"), input_quantity(value, "deg"));
     }
     if key == "count" {

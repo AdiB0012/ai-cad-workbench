@@ -113,7 +113,7 @@ CASES: dict[str, tuple[Callable[[dict[str, Any]], None], str]] = {
     "a name defined twice": (_duplicate_name, "defined twice"),
     "a feature type without a tool": (_missing_feature_tool, "no add_boolean"),
     "a read tool that asks for confirmation": (_confirming_read, "needs no confirmation"),
-    "one full definition too many": (_one_too_many, "35 full definitions"),
+    "one full definition too many": (_one_too_many, "36 full definitions"),
 }
 
 
@@ -220,7 +220,9 @@ def test_a_fit_critical_tool_without_a_kind_is_refused() -> None:
     assert any("has no kind" in p for p in check(d))
 
 
-@pytest.mark.parametrize("name", ["add_pin", "add_dovetail", "add_alignment_pin"])
+@pytest.mark.parametrize(
+    "name", ["add_pin", "add_dovetail", "add_alignment_pin", "add_snap_fit"]
+)
 def test_a_joint_takes_a_fit_class_and_no_clearance(name: str) -> None:
     # F-503: a joint's layout is the model's, its female end's size the
     # fit table's.
@@ -234,6 +236,15 @@ def test_a_joint_takes_a_fit_class_and_no_clearance(name: str) -> None:
     d = copy.deepcopy(DOC)
     tool(d, name)["input"]["required"].remove("fit")
     assert any(f"{name}: a joint needs fit" in p for p in check(d))
+
+
+def test_a_snap_fit_takes_no_thickness() -> None:
+    # F-503: the material's strain limit sizes a snap fit's arm.
+    d = copy.deepcopy(DOC)
+    tool(d, "add_snap_fit")["input"]["properties"]["thickness_mm"] = {
+        "$ref": "#/$defs/positive_length_mm"
+    }
+    assert any("add_snap_fit: takes a raw thickness_mm" in p for p in check(d))
 
 
 def test_a_raw_diameter_inside_a_list_item_is_refused() -> None:

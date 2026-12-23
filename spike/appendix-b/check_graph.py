@@ -301,6 +301,18 @@ class Rules:
             allowed |= {"top"} if f["end"] == "tail" else {"floor"}
             if key is None and role in allowed:
                 return None
+        elif t == "snap_fit":
+            if self.no_point(f, key):
+                return f"{name!r}: {f['id']!r} has no point {key!r}"
+            # F-503: an arm's sides, a hook's top, lead and underside and the
+            # root's fillets, or a catch's sides and floor.
+            allowed = {f"side[{s}]" for s in ("front", "back", "left", "right")}
+            if f["end"] == "hook":
+                allowed |= {"top", "chamfer", "under", "face[front]", "face[back]"}
+            else:
+                allowed |= {"floor"}
+            if role in allowed:
+                return None
         elif t == "standard_part":
             if self.no_point(f, key):
                 return f"{name!r}: {f['id']!r} has no point {key!r}"

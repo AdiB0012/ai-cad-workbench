@@ -86,6 +86,7 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
     'Hole…',
     'Pin…',
     'Alignment pin…',
+    'Snap fit…',
     'Standard part…',
     'Shell…',
     'Mirror…',
@@ -331,6 +332,51 @@ test('a pin hole is added from the menu with its fit class, never a clearance (F
         fit: 'sliding',
         diameter_mm: 3,
         length_mm: 5,
+        at: [{ id: 'p1', at_mm: [10, 0] }],
+      },
+    },
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test('a snap fit is added from the menu with its use and fit class, never a thickness (F-503, AD-04)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await menuAt(page, TOP);
+  await menu(page).getByRole('menuitem', { name: 'Snap fit…', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'Snap fit' });
+  // The material sizes the arm and the fit table the catch: no field takes a thickness.
+  await expect(form.getByLabel('Thickness')).toHaveCount(0);
+  await expect(form.getByLabel('End').getByRole('option')).toHaveText(['Choose…', 'The hook', 'The catch it snaps into']);
+  await expect(form.getByLabel('Use').getByRole('option')).toHaveText([
+    'Choose…',
+    'Once: snapped in and left',
+    'Repeated: opened again and again',
+  ]);
+  await form.getByLabel('End').selectOption({ label: 'The hook' });
+  await form.getByLabel('Direction').fill('90');
+  await form.getByLabel('Length').fill('15');
+  await form.getByLabel('Width').fill('6');
+  await form.getByLabel('Undercut').fill('1.2');
+  await form.getByLabel('Use').selectOption({ label: 'Repeated: opened again and again' });
+  await form.getByLabel('Fit').selectOption({ label: 'Loose: drops in with play' });
+  await form.getByLabel('Position X').fill('10');
+  await form.getByLabel('Position Y').fill('0');
+  await form.getByRole('button', { name: 'Add' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(feature(page, 'motor_mount.snap_fit_1')).toHaveCount(1);
+  expect(await sent(page, 'edit_call')).toMatchObject([
+    {
+      tool: 'add_snap_fit',
+      input: {
+        on: { face: 'base.end' },
+        end: 'hook',
+        toward_deg: 90,
+        length_mm: 15,
+        width_mm: 6,
+        undercut_mm: 1.2,
+        use: 'repeated',
+        fit: 'loose',
         at: [{ id: 'p1', at_mm: [10, 0] }],
       },
     },
