@@ -130,6 +130,8 @@ pub struct FitUse {
     /// was, or the user's print gave the feature its own correction. A hole
     /// on a default table is flagged (F-501).
     pub calibrated: bool,
+    /// A correction of its own decides its fit, not the table (F-904).
+    pub own: bool,
     /// The numbers, and the values of the table they used.
     pub size: FitSize,
 }

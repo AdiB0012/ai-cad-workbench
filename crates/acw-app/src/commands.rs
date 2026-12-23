@@ -1108,6 +1108,34 @@ pub async fn edit_call<R: Runtime>(
     })
 }
 
+/// Corrects the fit table of a part's printer and material from what the
+/// user reported on its prints (F-904): the library keeps the corrected
+/// table and the project moves to it, in one undo step. The window sends
+/// only which part: the core works the numbers out (AD-04). `label` names
+/// the step in the history. A correction that is refused answers with its
+/// error, and changes nothing.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fit_table_correct<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    part: String,
+    label: String,
+    based_on: u64,
+) -> Result<Edited, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change_with(&app, |wb, at| {
+            wb.correct_fit_table(&part, &label, based_on, at)
+        })
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+    .map(|(result, applied)| Edited {
+        revision: applied.revision,
+        result,
+    })
+}
+
 /// What [`edit_call`] would answer, without committing anything: a slider
 /// shows each value of a drag this way (architecture, "Live edits").
 #[tauri::command(rename_all = "snake_case")]

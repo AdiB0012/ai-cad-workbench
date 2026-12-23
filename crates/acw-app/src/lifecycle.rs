@@ -12,7 +12,7 @@ use std::path::Path;
 use acw_core::ProjectState;
 use acw_core::lifecycle::{self, Check, Facts, Geometry, Lifecycle, Outcome, Print};
 use acw_core::params::Evaluation;
-use acw_core::prints::PrintResult;
+use acw_core::prints::{self, PrintResult};
 use acw_core::rebuild;
 use acw_store::layout;
 
@@ -73,7 +73,9 @@ pub fn of(
     checks: Option<&PartChecksView>,
     files: &[String],
 ) -> Lifecycle {
-    let version = rebuild::part_version(state, part, values).ok().flatten();
+    let build = rebuild::part_build(state, part, values).ok().flatten();
+    let version = build.as_ref().map(|b| rebuild::version(&b.request));
+    let points = build.map(|b| b.points).unwrap_or_default();
     // A target that cannot be used gets no check results.
     let target = state
         .target_of(part)
@@ -100,16 +102,18 @@ pub fn of(
             .unwrap_or_default(),
         _ => Vec::new(),
     };
-    // F-903: every print of the part. Fit feedback (F-904) is not in the
-    // records yet, so no part is Fit confirmed: the next step of a Printed
-    // part names its newest print, where ACW-66 reports the fit (F-906).
+    // F-903, F-904: every print of the part, and whether the user confirmed
+    // its fit. The fits are those of the part as it is now, so they speak
+    // only for a print of this version; the rules read no other.
+    // The next step of a Printed part names its newest print, where the
+    // user reports the fit (F-906).
     let prints: Vec<Print<'_>> = state
         .prints_of(part)
         .map(|(id, record)| Print {
             id,
             version: &record.version,
             ok: record.result == PrintResult::Ok,
-            fit_confirmed: false,
+            fit_confirmed: prints::fit_confirmed(record, &points),
         })
         .collect();
     let prepared = prepared(part, files);

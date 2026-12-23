@@ -153,6 +153,7 @@ class Rules:
             self.need(fid, "at.hole", at["hole"], here, {"hole"})
             if self.by_id.get(at["hole"], {}).get("suppressed"):
                 self.error(fid, f"at.hole: {at['hole']!r} is suppressed")
+        self.check_correction(f)
         for path, ref in walk(f):
             self.check_ref(fid, here, path, ref)
 
@@ -171,6 +172,24 @@ class Rules:
             self.error(fid, f"{key}: {target!r} is {where}")
         elif (types and other["type"] not in types) or (not_types and other["type"] in not_types):
             self.error(fid, f"{key}: {target!r} is a {other['type']}")
+
+    def check_correction(self, f: dict[str, Any]) -> None:
+        """Rule 9: a fit correction (F-904) replaces the one value the
+        feature's fit rests on, and stands on the end that takes the fit."""
+        correction = f.get("fit_correction")
+        if correction is None:
+            return
+        if f["type"] == "hole":
+            rests_on = "loose" if f["kind"] == "clearance" else "hole_shrink"
+        elif f["end"] in {"hole", "slot", "catch"}:
+            rests_on = f["fit"]
+        else:
+            self.error(f["id"], f"a {f['end']} is built as given and takes no fit_correction")
+            return
+        if correction["value"] != rests_on:
+            self.error(
+                f["id"], f"fit_correction.value is {correction['value']}, and its fit is {rests_on}"
+            )
 
     def check_ref(self, fid: str, here: int, path: str, ref: dict[str, Any]) -> None:
         if CROSS_PART_KEYS & ref.keys():

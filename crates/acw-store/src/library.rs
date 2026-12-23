@@ -227,6 +227,18 @@ impl Library {
             .map(|_| ())
             .map_err(database(&self.path))
     }
+
+    /// Removes the fit calibration row of a printer and a material. One
+    /// that is not there changes nothing.
+    pub fn remove_calibration(&self, printer: &str, material: &str) -> Result<(), Error> {
+        self.conn
+            .execute(
+                "DELETE FROM fit_calibrations WHERE printer = ?1 AND material = ?2",
+                params![printer, material],
+            )
+            .map(|_| ())
+            .map_err(database(&self.path))
+    }
 }
 
 impl Library {

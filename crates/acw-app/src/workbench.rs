@@ -136,6 +136,9 @@ pub struct PartView {
     /// The part's print records, newest first, each marked outdated once
     /// the part has changed since (F-903, AD-14).
     pub prints: Vec<PrintView>,
+    /// The features the user's prints show not to fit as they are drawn
+    /// now, so `propose_fit_correction` has something to correct (F-904).
+    pub fits_off: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1144,12 +1147,7 @@ impl Workbench {
         report: &acw_rules::fit::CouponReport,
     ) -> Result<(), Failure> {
         let table = self.preview_calibration(printer, material, report)?;
-        let library = self.materials.shared_library().map_err(|why| {
-            Failure::new(
-                "library_unavailable",
-                format!("the library database cannot keep fit calibrations: {why}"),
-            )
-        })?;
+        let library = self.materials.shared_library().map_err(no_calibrations)?;
         crate::calibration::keep(library, &table)?;
         self.calibrated
             .insert((printer.to_owned(), material.to_owned()), Ok(table));
@@ -1711,6 +1709,72 @@ impl Workbench {
                 .map(|search| Failed::new(search, Some(label.to_string()), based_on));
         }
         Ok(envelope.into())
+    }
+
+    /// Corrects the fit table of `part`'s printer and material from what
+    /// the user reported on its prints (F-904, F-501): the library keeps
+    /// the corrected table, and every target of the project that pinned the
+    /// old one moves to it, in one undo step. It is the user's click on
+    /// what `propose_fit_correction` reported, and the numbers are worked
+    /// out again here, never taken from the window (AD-04).
+    ///
+    /// A correction that cannot be made, or a part that does not rebuild
+    /// with it, is an answer, as for [`Workbench::edit`], and the library
+    /// then holds what it held before.
+    pub fn correct_fit_table(
+        &mut self,
+        part: &str,
+        label: &str,
+        based_on: u64,
+        at: &str,
+    ) -> Result<EditResult, Failure> {
+        let catalog = self
+            .catalog
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Open { path, .. } = self.open_mut()?;
+        check_base(path, based_on)?;
+        let transactions = path.transactions();
+        if transactions.is_staging() {
+            return Err(Failure::new(
+                "refused",
+                "a change is waiting: accept or reject it first",
+            ));
+        }
+        let refused = |err: ToolError| EditResult::from(Envelope::from(Err(err)));
+        let user = Context::user();
+        let state = transactions.state();
+        let change = match acw_tools::fit_feedback::correction(state, part, &catalog, &user) {
+            Ok(found) => match found.table {
+                Ok(change) => change,
+                Err(why) => return Ok(refused(ToolError::invalid("part", why).in_part(part))),
+            },
+            Err(err) => return Ok(refused(err)),
+        };
+        let table = change.correction.table;
+        let pair = (table.printer.clone(), table.material.clone());
+        let library = self.materials.shared_library().map_err(no_calibrations)?;
+        let row = library
+            .calibrations()?
+            .into_iter()
+            .find(|row| row.printer == pair.0 && row.material == pair.1);
+        crate::calibration::keep(library, &table)?;
+        let before = self.calibrated.insert(pair.clone(), Ok(table));
+        self.restock();
+        let input = serde_json::json!({ "targets": change.targets });
+        let edited = self.edit("apply_calibration", &input, label, true, based_on, at);
+        if !edited.as_ref().is_ok_and(|result| result.ok) {
+            match before {
+                Some(before) => self.calibrated.insert(pair.clone(), before),
+                None => self.calibrated.remove(&pair),
+            };
+            self.restock();
+            let library = self.materials.shared_library().map_err(no_calibrations)?;
+            crate::calibration::put_back(library, &pair.0, &pair.1, row.as_ref())?;
+        }
+        self.show_fits();
+        edited
     }
 
     /// Looks for the fixes of a part that does not rebuild, such as one
@@ -2393,21 +2457,25 @@ impl Workbench {
                         state
                             .part_ids()
                             .zip(crate::target::of_parts(state))
-                            .map(|(id, made_for)| PartView {
-                                id: id.to_string(),
-                                made_for,
-                                weight: self.weight_of(id, &mut weigher),
-                                lifecycle: crate::lifecycle::of(
-                                    state,
-                                    id,
-                                    &evaluation,
-                                    self.geometry_of(id),
-                                    self.checks.iter().find(|c| c.part == id),
-                                    &exports,
-                                ),
-                                aliases: aliases_of(state.part(id)),
-                                features: features_of(state.part(id), state),
-                                prints: crate::prints::of_part(state, id, &evaluation),
+                            .map(|(id, made_for)| {
+                                let printed = crate::prints::of_part(state, id, &evaluation);
+                                PartView {
+                                    id: id.to_string(),
+                                    made_for,
+                                    weight: self.weight_of(id, &mut weigher),
+                                    lifecycle: crate::lifecycle::of(
+                                        state,
+                                        id,
+                                        &evaluation,
+                                        self.geometry_of(id),
+                                        self.checks.iter().find(|c| c.part == id),
+                                        &exports,
+                                    ),
+                                    aliases: aliases_of(state.part(id)),
+                                    features: features_of(state.part(id), state),
+                                    prints: printed.prints,
+                                    fits_off: printed.off,
+                                }
                             })
                             .collect()
                     },
@@ -2710,6 +2778,14 @@ fn an_edit(path: &CommandPath, tool: &str) -> Result<(), Failure> {
             format!("there is no tool {tool:?}"),
         )),
     }
+}
+
+/// Why no fit table can be kept: the library database did not open.
+fn no_calibrations(why: impl std::fmt::Display) -> Failure {
+    Failure::new(
+        "library_unavailable",
+        format!("the library database cannot keep fit calibrations: {why}"),
+    )
 }
 
 /// Refuse a tool that is not an export: the window's export command writes

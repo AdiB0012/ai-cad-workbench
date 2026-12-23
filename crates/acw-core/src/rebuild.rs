@@ -1872,6 +1872,7 @@ impl<'g> Resolver<'g> {
                 _ => table.fit_source(),
             },
             calibrated: table.is_calibrated() || (own && size.uses().len() == 1),
+            own,
             size,
         });
     }
