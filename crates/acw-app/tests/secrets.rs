@@ -498,6 +498,8 @@ fn a_session_that_sends_a_key_writes_it_nowhere() {
     let shown = run.slices();
     assert_eq!(shown["chats"]["save_error"], Value::Null, "{shown}");
     run.invoke("project_close", json!({})).unwrap();
+    // The app closes: on Windows nobody can read the mark of a running one.
+    run.app.state::<Shell>().problems.finish_run();
 
     let mut files = Vec::new();
     collect(dir.path(), &mut files);
@@ -506,8 +508,8 @@ fn a_session_that_sends_a_key_writes_it_nowhere() {
         .map(|f| f.strip_prefix(dir.path()).unwrap().display().to_string())
         .collect();
     // The scan reads what the session wrote: the settings, the library,
-    // the project and its agent log.
-    for wrote in ["settings.json", "project.toml"] {
+    // the project with its agent log, and the app's own logs.
+    for wrote in ["settings.json", "project.toml", "errors.log", "calls.log"] {
         assert!(names.iter().any(|n| n.ends_with(wrote)), "{names:?}");
     }
     assert!(names.iter().any(|n| n.starts_with("data")), "{names:?}");
