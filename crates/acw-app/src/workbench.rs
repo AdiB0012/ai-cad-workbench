@@ -1599,9 +1599,9 @@ impl Workbench {
 
     /// Writes the step the last command left for the conversation's file,
     /// and says whether there was one: the list of conversations then needs
-    /// a [`Workbench::publish`] of its own. Every command calls it, once the
-    /// window has what the command changed: a slow disk must not hold up a
-    /// stop (NF-05).
+    /// a [`Workbench::publish`] of its own. Whoever runs a command calls it,
+    /// once the window has what the command changed: a slow disk must not
+    /// hold up a stop (NF-05).
     pub fn save_conversation(&mut self) -> bool {
         self.chats
             .save_due(&mut self.chat, self.materials.shared_library())
@@ -2504,10 +2504,10 @@ impl Workbench {
         }))
     }
 
-    /// What a step of the turn leaves, once the conversation's file has it:
-    /// the next reply, or a turn that has ended or waits for the user. A turn that has ended closes its
-    /// workspace, unless its change waits for Accept or Reject; one that
-    /// waits for a click keeps it open. Either way its model stops what it
+    /// What a step of the turn leaves: a line for the conversation's file,
+    /// and the next reply, or a turn that has ended or waits for the user. A
+    /// turn that has ended closes its workspace, unless its change waits for
+    /// Accept or Reject; one that waits for a click keeps it open. Either way its model stops what it
     /// ran for the turn, such as Claude Code on the user's plan (F-309,
     /// AD-23).
     fn settle(&mut self, finished: Finished, ctx: &Context, at: &str) -> Option<NextReply> {
@@ -6096,6 +6096,8 @@ mod tests {
         let turn = wb.chat_approve(reply, None, AT).unwrap();
         let control = wb.turn_control().unwrap();
         let halt = wb.halt();
+        // What is left to write below is the stop alone.
+        assert!(wb.save_conversation());
 
         let base = serde_json::json!({ "name": "base_t", "value": "5 mm", "intent": "The base" });
         let outcome = calling("", &[("set_parameter", base)]);
@@ -6109,7 +6111,7 @@ mod tests {
         let (mut wb, next) = running.join().unwrap();
         let took = asked.elapsed();
         assert!(took < Duration::from_millis(100), "the stop took {took:?}");
-        assert!(wb.save_conversation(), "the stop waited for the disk");
+        assert!(wb.save_conversation(), "the stop left its step to write");
         assert!(next.is_none(), "no reply follows a stop");
         assert_eq!(model.turns_ended(), 2, "the model stops as well");
         assert!(!halt.held(), "the next call may start the worker again");
