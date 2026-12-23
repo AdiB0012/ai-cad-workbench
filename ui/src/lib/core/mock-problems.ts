@@ -29,7 +29,7 @@ System
 
 Geometry worker
   running, process 9312
-  started 2 times, 0 failures in a row
+  starts: 2, failures in a row: 0
   kernel: OCCT 7.9.3
 
 Settings

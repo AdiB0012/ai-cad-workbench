@@ -425,7 +425,7 @@ fn worker_state(supervisor: &Supervisor) -> Vec<String> {
             _ => "not running".to_owned(),
         });
         lines.push(format!(
-            "started {} times, {} failures in a row",
+            "starts: {}, failures in a row: {}",
             status.starts, status.failures_in_row
         ));
     }
