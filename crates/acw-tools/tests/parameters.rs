@@ -524,3 +524,17 @@ fn every_quantity_of_a_tool_is_known() {
     }
     assert!(seen > 30, "only {seen} quantities were found");
 }
+
+/// AD-04, F-507: the rules engine sizes both ends of a joint between two
+/// pieces, so a slider on one of them would pull it from the other.
+#[test]
+fn a_joint_between_two_pieces_has_no_size_of_its_own() {
+    let end = |kind: &str| {
+        json!({ "id": "seam", "type": kind, "on": { "face": "body.end" }, "shape": "tenon",
+            "end": "plug", "at": [{ "id": "a", "at": ["6 mm", "0 mm"], "toward": "90 deg" }],
+            "length": "8 mm", "width": "10 mm" })
+    };
+    assert!(sizes(&end("split_joint")).is_empty());
+    // The same fields of another type have sizes.
+    assert!(!sizes(&end("dovetail")).is_empty());
+}

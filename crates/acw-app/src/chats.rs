@@ -8,6 +8,10 @@
 //! is open, and whether this app wrote it: a project from someone else can
 //! hold conversations, and their text counts as outside text (NF-12).
 //!
+//! A step is written once the window shows it ([`Chats::due`],
+//! [`Chats::save_due`]): a write waits for the disk, and what the user sees,
+//! such as a stop, must not (NF-05).
+//!
 //! A file that cannot be written never stops the assistant. The panel says
 //! that the conversation is not kept, and the next step tries again with
 //! everything the file lacks.
@@ -61,6 +65,8 @@ pub struct Chats {
     items: Vec<ChatItem>,
     /// The file of the conversation the panel shows, once it has one.
     file: Option<ChatFile>,
+    /// When the step that waits to be written was made.
+    due: Option<String>,
     /// When a step was last to be written, for the try after a failed one.
     tried: Option<String>,
     save_error: Option<String>,
@@ -148,6 +154,7 @@ impl Chats {
     /// message.
     pub fn leave(&mut self) {
         self.file = None;
+        self.due = None;
         self.tried = None;
         self.save_error = None;
         self.unsure = None;
@@ -179,10 +186,25 @@ impl Chats {
         self.unsure = None;
     }
 
+    /// The conversation has a step to write, made `at`.
+    pub fn due(&mut self, at: &str) {
+        self.due = Some(at.to_string());
+    }
+
+    /// Writes the step that waits, if one does. Says whether it tried, since
+    /// the slice changes with it.
+    pub fn save_due(&mut self, chat: &mut Conversation, library: Result<&Library, &str>) -> bool {
+        let Some(at) = self.due.take() else {
+            return false;
+        };
+        self.save(chat, library, &at);
+        true
+    }
+
     /// Writes what `chat`'s file does not hold yet, `at` the time now. A
     /// file that was removed or changed by another program is left alone,
     /// and the whole conversation goes into a new one.
-    pub fn save(&mut self, chat: &mut Conversation, library: Result<&Library, &str>, at: &str) {
+    fn save(&mut self, chat: &mut Conversation, library: Result<&Library, &str>, at: &str) {
         self.ask_whose(library, chat);
         let Some(root) = self.root.clone().filter(|_| chat.is_unsaved()) else {
             return;
@@ -233,14 +255,15 @@ impl Chats {
         Ok(())
     }
 
-    /// Tries once more to write what the last step could not, before the
-    /// conversation closes.
+    /// Writes a step that still waits, or tries once more to write what the
+    /// last one could not, before the conversation closes.
     pub fn save_before_leaving(
         &mut self,
         chat: &mut Conversation,
         library: Result<&Library, &str>,
     ) {
-        if self.save_error.is_some()
+        if !self.save_due(chat, library)
+            && self.save_error.is_some()
             && let Some(at) = self.tried.clone()
         {
             self.save(chat, library, &at);

@@ -12,6 +12,7 @@ pub mod add_dovetail;
 mod add_extrude;
 pub mod add_fillet;
 mod add_hole;
+pub mod add_joint;
 pub mod add_loft;
 pub mod add_mirror;
 pub mod add_pattern;
@@ -48,10 +49,12 @@ pub mod set_feature;
 mod set_parameter;
 pub mod set_skeleton;
 pub mod set_target;
+pub mod split_joint;
 pub mod submit_plan;
+pub mod suggest_joints;
 
 pub use add_extrude::{AddExtrude, AddExtrudeInput, Direction};
-pub use add_hole::{AddHole, AddHoleInput, Depth, HoleAt, HoleKind, HoleMeasure, HolePoint};
+pub use add_hole::{AddHole, AddHoleInput, Depth, HoleAt, HoleKind, HoleMeasure, HolePoint, Size};
 pub use get_model_summary::{Detail, GetModelSummary, GetModelSummaryInput, ModelSummary};
 pub use set_parameter::{ParameterMeasure, ParameterUnit, SetParameter, SetParameterInput};
 
@@ -162,6 +165,8 @@ catalogue! {
     AddDovetail => add_dovetail::AddDovetail,
     AddAlignmentPin => add_alignment_pin::AddAlignmentPin,
     AddSnapFit => add_snap_fit::AddSnapFit,
+    SuggestJoints => suggest_joints::SuggestJoints,
+    AddJoint => add_joint::AddJoint,
     ProposeFitCorrection => propose_fit_correction::ProposeFitCorrection,
     CheckPrintability => check_printability::CheckPrintability,
     // Component

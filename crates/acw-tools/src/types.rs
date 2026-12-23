@@ -207,10 +207,12 @@ macro_rules! quantity {
     };
 }
 
+// The descriptions of these shared types go into every tool that takes one,
+// so a word here costs the model's window a hundred times (F-307).
 quantity!(
     /// A length in millimetres, or an expression (NF-21).
     Length, "length_mm",
-    "A length: a number in millimetres, or an expression with units (F-102).",
+    "Millimetres, or an expression with units.",
     number_schema: { "type": "number" },
     check: |n| n.is_finite(), "{} is not a length"
 );
@@ -220,7 +222,7 @@ quantity!(
     /// or depth (Appendix A, 2.1). The core checks an expression's value
     /// against the same bound.
     PositiveLength, "positive_length_mm",
-    "A length greater than zero: a number in millimetres, or an expression with units. The core checks an expression's value against the same bound.",
+    "Millimetres above zero, or an expression with units.",
     number_schema: { "type": "number", "exclusiveMinimum": 0 },
     check: |n| n.is_finite() && n > 0.0, "{} mm must be above 0"
 );
@@ -331,21 +333,21 @@ impl JsonSchema for FaceName {
     }
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
-            "description": "A face name or alias (Appendix B, section 5.1).",
+            "description": "A face name or alias.",
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]*((\\[[a-z0-9_]+\\])?[./]\\S+)?$"
         })
     }
 }
 
-/// How many faces a reference must resolve to.
+/// How many faces the name must stand for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
 pub enum Expect {
-    /// Exactly one, or the call fails with `REF_AMBIGUOUS`.
+    /// Exactly one, or the call fails.
     One,
-    /// Every face the name resolves to.
+    /// All of them.
     All,
 }
 
@@ -932,7 +934,7 @@ impl JsonSchema for Intent {
     }
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
-            "description": "Why the feature exists, in one sentence. The core stores it in intent.jsonl (F-207).",
+            "description": "Why it exists, in one sentence.",
             "type": "string",
             "minLength": 3,
             "maxLength": 300

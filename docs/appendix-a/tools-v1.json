@@ -1,13 +1,13 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.27: full definitions of the 39 most-used tools, and of record_print and apply_calibration, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.28: full definitions of the 41 most-used tools, and of record_print and apply_calibration, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*$"
     },
     "length_mm": {
-      "description": "A length: a number in millimetres, or an expression with units (F-102).",
+      "description": "Millimetres, or an expression with units.",
       "oneOf": [
         {
           "type": "number"
@@ -49,7 +49,7 @@
       ]
     },
     "positive_length_mm": {
-      "description": "A length greater than zero: a number in millimetres, or an expression with units. The core checks an expression's value against the same bound.",
+      "description": "Millimetres above zero, or an expression with units.",
       "oneOf": [
         {
           "type": "number",
@@ -123,7 +123,7 @@
       "maxItems": 2
     },
     "face_name": {
-      "description": "A face name or alias (Appendix B, section 5.1).",
+      "description": "A face name or alias.",
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*((\\[[a-z0-9_]+\\])?[./]\\S+)?$"
     },
@@ -256,7 +256,7 @@
       ]
     },
     "intent": {
-      "description": "Why the feature exists, in one sentence. The core stores it in intent.jsonl (F-207).",
+      "description": "Why it exists, in one sentence.",
       "type": "string",
       "minLength": 3,
       "maxLength": 300
@@ -962,7 +962,7 @@
       "executor": [
         "core"
       ],
-      "summary": "Plan phase: the plan card with parts, key sizes, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). Assertions may name parts, features and faces the plan's steps will make: they resolve in Verify, after the build. The turn waits for the user's approval.",
+      "summary": "Plan phase: the plan card with the key sizes, the steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval.",
       "requirements": [
         "F-204"
       ],
@@ -1727,7 +1727,7 @@
               "properties": {
                 "feature": {
                   "$ref": "#/$defs/id",
-                  "description": "The hole, the seat, or the end of a joint that takes the other in: a pin's hole, a dovetail's slot, a snap fit's catch. The copies of a pattern or a mirror are reported with the feature they copy."
+                  "description": "The hole, the seat, or the end of a joint that takes the other in: a pin's hole, a dovetail's slot, a snap fit's catch, a split joint's socket. The copies of a pattern or a mirror are reported with the feature they copy."
                 },
                 "fit": {
                   "type": "string",
@@ -1741,7 +1741,7 @@
                 "measured_mm": {
                   "type": "number",
                   "exclusiveMinimum": 0,
-                  "description": "The size measured on the print, if known: a hole's or a seat's diameter, a nut pocket's width across flats, a slot's width at its face, or a catch's width across the arm."
+                  "description": "The size measured on the print, if known: a hole's or a seat's diameter, a nut pocket's width across flats, a slot's or a socket's width at its face, or a catch's width across the arm. None for the socket of a lap or a scarf, which has one wall only."
                 }
               },
               "description": "How one feature of the print fits."
@@ -1783,7 +1783,7 @@
               "properties": {
                 "feature": {
                   "$ref": "#/$defs/id",
-                  "description": "The hole, the seat, or the end of a joint that takes the other in: a pin's hole, a dovetail's slot, a snap fit's catch. The copies of a pattern or a mirror are reported with the feature they copy."
+                  "description": "The hole, the seat, or the end of a joint that takes the other in: a pin's hole, a dovetail's slot, a snap fit's catch, a split joint's socket. The copies of a pattern or a mirror are reported with the feature they copy."
                 },
                 "fit": {
                   "type": "string",
@@ -1797,7 +1797,7 @@
                 "measured_mm": {
                   "type": "number",
                   "exclusiveMinimum": 0,
-                  "description": "The size measured on the print, if known: a hole's or a seat's diameter, a nut pocket's width across flats, a slot's width at its face, or a catch's width across the arm."
+                  "description": "The size measured on the print, if known: a hole's or a seat's diameter, a nut pocket's width across flats, a slot's or a socket's width at its face, or a catch's width across the arm. None for the socket of a lap or a scarf, which has one wall only."
                 }
               },
               "description": "How one feature of the print fits."
@@ -5792,6 +5792,580 @@
           "thickness_mm": 1.022,
           "volume_change_mm3": 225.7,
           "volume_mm3": 14625.7
+        }
+      }
+    },
+    {
+      "name": "suggest_joints",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "read",
+      "risk": "safe",
+      "executor": [
+        "worker",
+        "rules"
+      ],
+      "fit_critical": true,
+      "summary": "The joints that fit where two pieces meet, such as the halves of a split part (F-507): how strong each kind is, whether it comes apart, glue or screws, and why a kind does not fit. One is recommended; add_joint builds it.",
+      "requirements": [
+        "F-507",
+        "F-503"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "a",
+          "b"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "a": {
+            "type": "object",
+            "required": [
+              "part",
+              "face"
+            ],
+            "additionalProperties": false,
+            "description": "The piece that carries the pins, tails or tabs.",
+            "properties": {
+              "part": {
+                "$ref": "#/$defs/id"
+              },
+              "face": {
+                "$ref": "#/$defs/face_name",
+                "description": "Its flat face at the cut"
+              }
+            }
+          },
+          "b": {
+            "type": "object",
+            "required": [
+              "part",
+              "face"
+            ],
+            "additionalProperties": false,
+            "description": "The piece they go into.",
+            "properties": {
+              "part": {
+                "$ref": "#/$defs/id"
+              },
+              "face": {
+                "$ref": "#/$defs/face_name",
+                "description": "Its flat face at the cut"
+              }
+            }
+          },
+          "comes_apart": {
+            "type": "boolean",
+            "description": "true: they must come apart again; false: they may be glued. Left out, the recommendation goes by the cut alone"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "thickness_mm",
+          "length_mm",
+          "in_place",
+          "joints"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "thickness_mm": {
+            "type": "number",
+            "description": "How thick the material is across the seam: the most of a strip, the average of any other cut"
+          },
+          "length_mm": {
+            "type": "number",
+            "description": "How long the seam is"
+          },
+          "in_place": {
+            "type": "boolean",
+            "description": "The two faces lie on each other where the pieces are drawn. Otherwise the joint lays them on each other, their middles together"
+          },
+          "joints": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "fits",
+                "recommended",
+                "strength",
+                "comes_apart",
+                "glue",
+                "screws",
+                "avoid"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "screw_flange",
+                    "pins",
+                    "glue_tabs",
+                    "lap",
+                    "scarf",
+                    "finger",
+                    "puzzle",
+                    "bow_tie",
+                    "dovetail",
+                    "slide_catch",
+                    "v_guide",
+                    "tongue_groove"
+                  ],
+                  "description": "The kinds of section 2.23"
+                },
+                "fits": {
+                  "type": "boolean",
+                  "description": "Whether it can be built here"
+                },
+                "recommended": {
+                  "type": "boolean",
+                  "description": "The one to take. None is recommended when none fits"
+                },
+                "why_not": {
+                  "enum": [
+                    "too_thin",
+                    "too_thick",
+                    "not_a_strip",
+                    "no_room",
+                    "no_depth",
+                    "no_access"
+                  ],
+                  "description": "Why it cannot be built here (section 2.23)"
+                },
+                "least_mm": {
+                  "type": "number",
+                  "description": "The thinnest cut it takes, when this one is too thin"
+                },
+                "most_mm": {
+                  "type": "number",
+                  "description": "The thickest cut it takes, when this one is too thick"
+                },
+                "strength": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3,
+                  "description": "1 weak to 3 strong, against the other kinds: a rank, no load"
+                },
+                "comes_apart": {
+                  "type": "boolean",
+                  "description": "Whether the pieces come apart again, unless they are glued"
+                },
+                "glue": {
+                  "enum": [
+                    "none",
+                    "for_strength",
+                    "needed"
+                  ],
+                  "description": "none: it holds by itself; for_strength: it stays together and is weak until it is glued; needed: it does not hold without glue"
+                },
+                "screws": {
+                  "type": "boolean",
+                  "description": "Whether it takes screws and heat inserts"
+                },
+                "avoid": {
+                  "type": "boolean",
+                  "description": "Published practice asks to avoid it on printed parts"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "How many pins, lugs, tabs or keys it would get"
+                },
+                "adds_mm": {
+                  "type": "number",
+                  "description": "How much longer piece a gets past the cut"
+                },
+                "adds_b_mm": {
+                  "type": "number",
+                  "description": "How much longer piece b gets, when its lugs carry the pins"
+                }
+              }
+            },
+            "description": "Every kind, those that do not fit too"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS"
+      ],
+      "example": {
+        "input": {
+          "a": {
+            "part": "floor_front",
+            "face": "cut.end"
+          },
+          "b": {
+            "part": "floor_rear",
+            "face": "cut.start"
+          },
+          "comes_apart": true
+        },
+        "measure": {
+          "thickness_mm": 4.0,
+          "length_mm": 180.0,
+          "in_place": true,
+          "joints": [
+            {
+              "kind": "screw_flange",
+              "fits": true,
+              "recommended": true,
+              "strength": 3,
+              "comes_apart": true,
+              "glue": "none",
+              "screws": true,
+              "avoid": false,
+              "count": 3,
+              "adds_mm": 4.5
+            },
+            {
+              "kind": "lap",
+              "fits": true,
+              "recommended": false,
+              "strength": 3,
+              "comes_apart": false,
+              "glue": "needed",
+              "screws": false,
+              "avoid": false,
+              "count": 1,
+              "adds_mm": 12.0
+            },
+            {
+              "kind": "v_guide",
+              "fits": false,
+              "recommended": false,
+              "why_not": "too_thin",
+              "least_mm": 8.0,
+              "strength": 1,
+              "comes_apart": true,
+              "glue": "none",
+              "screws": false,
+              "avoid": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "add_joint",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "safe",
+      "executor": [
+        "worker",
+        "rules",
+        "worker"
+      ],
+      "fit_critical": true,
+      "summary": "Joins two pieces where they meet, such as the halves of a split part (F-507): one call builds both sides. The app places the joint along the cut and sizes it, with the clearance from each part's fit table (AD-04, AD-13). Ask suggest_joints first which kinds fit.",
+      "requirements": [
+        "F-507",
+        "F-503",
+        "F-501"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "id",
+          "intent",
+          "a",
+          "b",
+          "kind"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id",
+            "description": "The joint's id; the ids of its features start with it"
+          },
+          "intent": {
+            "$ref": "#/$defs/intent"
+          },
+          "a": {
+            "type": "object",
+            "required": [
+              "part",
+              "face"
+            ],
+            "additionalProperties": false,
+            "description": "The piece that carries the pins, tails or tabs.",
+            "properties": {
+              "part": {
+                "$ref": "#/$defs/id"
+              },
+              "face": {
+                "$ref": "#/$defs/face_name",
+                "description": "Its flat face at the cut"
+              }
+            }
+          },
+          "b": {
+            "type": "object",
+            "required": [
+              "part",
+              "face"
+            ],
+            "additionalProperties": false,
+            "description": "The piece they go into.",
+            "properties": {
+              "part": {
+                "$ref": "#/$defs/id"
+              },
+              "face": {
+                "$ref": "#/$defs/face_name",
+                "description": "Its flat face at the cut"
+              }
+            }
+          },
+          "kind": {
+            "enum": [
+              "screw_flange",
+              "pins",
+              "glue_tabs",
+              "lap",
+              "scarf",
+              "finger",
+              "puzzle",
+              "bow_tie",
+              "dovetail",
+              "slide_catch",
+              "v_guide",
+              "tongue_groove"
+            ],
+            "description": "The kinds of section 2.23"
+          },
+          "fit": {
+            "enum": [
+              "press",
+              "sliding",
+              "loose"
+            ],
+            "description": "The fit class of every clearance in the joint; sliding when left out"
+          },
+          "screw": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9.x-]*$",
+            "description": "The screw of a flange, such as M3, which it takes when left out"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 12,
+            "description": "How many pins, lugs, tabs, fingers, tails or keys; left out, the app chooses. A lap, a scarf, a V guide and a tongue and groove run along the whole seam and take none"
+          },
+          "flip": {
+            "type": "boolean",
+            "description": "true: on the other side of the plate, or open to it"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "kind",
+          "count",
+          "in_place",
+          "adds_mm",
+          "glue",
+          "added",
+          "buy",
+          "print",
+          "fit_sources"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "screw_flange",
+              "pins",
+              "glue_tabs",
+              "lap",
+              "scarf",
+              "finger",
+              "puzzle",
+              "bow_tie",
+              "dovetail",
+              "slide_catch",
+              "v_guide",
+              "tongue_groove"
+            ],
+            "description": "The kinds of section 2.23"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "How many pins, lugs, tabs or keys were placed"
+          },
+          "in_place": {
+            "type": "boolean",
+            "description": "The two faces lie on each other where the pieces are drawn. Otherwise the joint lays them on each other, their middles together"
+          },
+          "adds_mm": {
+            "type": "number",
+            "description": "How much longer piece a got past the cut"
+          },
+          "adds_b_mm": {
+            "type": "number",
+            "description": "How much longer piece b got, when its lugs carry the pins"
+          },
+          "glue": {
+            "enum": [
+              "none",
+              "for_strength",
+              "needed"
+            ],
+            "description": "none: it holds by itself; for_strength: it stays together and is weak until it is glued; needed: it does not hold without glue"
+          },
+          "added": {
+            "type": "array",
+            "description": "The features added to each part",
+            "items": {
+              "type": "object",
+              "required": [
+                "part",
+                "features"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "part": {
+                  "type": "string"
+                },
+                "features": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "buy": {
+            "type": "array",
+            "description": "Screws and heat inserts to buy",
+            "items": {
+              "type": "object",
+              "required": [
+                "what",
+                "size",
+                "count"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "what": {
+                  "enum": [
+                    "screw",
+                    "heat_insert"
+                  ]
+                },
+                "size": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "print": {
+            "type": "array",
+            "description": "Parts of their own to print for it, such as a bow-tie key",
+            "items": {
+              "type": "object",
+              "required": [
+                "part",
+                "count"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "part": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          },
+          "fit_sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Where the clearances came from, such as default:bambu-lab-p1s/petg"
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "REF_NOT_FOUND",
+        "REF_AMBIGUOUS",
+        "KERNEL_FAILED"
+      ],
+      "example": {
+        "input": {
+          "id": "seam",
+          "intent": "Holds the two halves of the floor together",
+          "a": {
+            "part": "floor_front",
+            "face": "cut.end"
+          },
+          "b": {
+            "part": "floor_rear",
+            "face": "cut.start"
+          },
+          "kind": "screw_flange"
+        },
+        "measure": {
+          "kind": "screw_flange",
+          "count": 3,
+          "in_place": true,
+          "adds_mm": 4.5,
+          "glue": "none",
+          "added": [
+            {
+              "part": "floor_front",
+              "features": [
+                "seam_head_lugs",
+                "seam_screw_holes",
+                "seam_pins"
+              ]
+            },
+            {
+              "part": "floor_rear",
+              "features": [
+                "seam_insert_lugs",
+                "seam_inserts",
+                "seam_pin_holes"
+              ]
+            }
+          ],
+          "buy": [
+            {
+              "what": "screw",
+              "size": "M3x10",
+              "count": 3
+            },
+            {
+              "what": "heat_insert",
+              "size": "M3x5.7",
+              "count": 3
+            }
+          ],
+          "print": [],
+          "fit_sources": [
+            "default:bambu-lab-p1s/petg"
+          ]
         }
       }
     },

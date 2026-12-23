@@ -3,12 +3,12 @@
 //! targets").
 //!
 //! A part is flagged when a hole by kind or a joint's female end (a pin's
-//! hole, a dovetail's slot, a snap fit's catch) takes its numbers from a
-//! default fit table, or from another calibration than the library's. A
-//! part with no such feature is never flagged: no number of it comes from
-//! a fit table. The flag says which targets the library holds a calibration
-//! for, and `apply_calibration` moves those in one undoable step.
-//! Everything here is derived from the model and the library on each
+//! hole, a dovetail's slot, a snap fit's catch, a split joint's socket)
+//! takes its numbers from a default fit table, or from another calibration
+//! than the library's. A part with no such feature is never flagged: no
+//! number of it comes from a fit table. The flag says which targets the
+//! library holds a calibration for, and `apply_calibration` moves those in
+//! one undoable step. Everything here is derived from the model and the library on each
 //! publish; nothing is stored.
 
 use std::collections::BTreeMap;

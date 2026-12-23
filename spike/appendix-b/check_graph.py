@@ -41,6 +41,32 @@ STANDARD_ROLES = {
 # Where a standard part's face gives a plane: its only uses inside a part
 # (section 6, rule 8).
 PLANE_FIELDS = {("sketch", "on"), ("mirror", "plane"), ("standard_part", "on")}
+# The faces of each shape of a split joint, a plug's and a socket's
+# (section 4.3).
+RUN = {"start", "end"}
+SPLIT_ROLES: dict[str, tuple[set[str], set[str]]] = {
+    **{
+        shape: (RUN | {"side[front]", "side[back]", "top"}, RUN | {"side[front]", "side[back]", "floor"})
+        for shape in ("tongue", "catch")
+    },
+    **{
+        shape: (
+            RUN | {"side[front]", "side[back]", "top", "outer"},
+            RUN | {"side[front]", "side[back]", "floor"},
+        )
+        for shape in ("v", "finger")
+    },
+    "puzzle": (
+        RUN | {"side[front]", "side[back]", "top", "outer"},
+        RUN | {"side[front]", "side[back]", "floor", "chamfer"},
+    ),
+    **{
+        shape: (RUN | {"side[back]", "top", "outer"}, RUN | {"side[back]", "floor"})
+        for shape in ("lap", "scarf")
+    },
+    "tab": (RUN | {"side[front]", "side[back]", "top", "bottom"}, set()),
+    "lug": (RUN | {"side[front]", "top", "bottom"}, set()),
+}
 TABLE_DEPTH_KINDS = {"heat_insert", "tapped", "captive_nut", "bearing_seat"}
 
 
@@ -181,7 +207,7 @@ class Rules:
             return
         if f["type"] == "hole":
             rests_on = "loose" if f["kind"] == "clearance" else "hole_shrink"
-        elif f["end"] in {"hole", "slot", "catch"}:
+        elif f["end"] in {"hole", "slot", "catch", "socket"}:
             rests_on = f["fit"]
         else:
             self.error(f["id"], f"a {f['end']} is built as given and takes no fit_correction")
@@ -331,6 +357,13 @@ class Rules:
             else:
                 allowed |= {"floor"}
             if role in allowed:
+                return None
+        elif t == "split_joint":
+            if self.no_point(f, key):
+                return f"{name!r}: {f['id']!r} has no point {key!r}"
+            # F-507: the roles of the shape's plug or socket.
+            plug, socket = SPLIT_ROLES[f["shape"]]
+            if role in (plug if f["end"] == "plug" else socket):
                 return None
         elif t == "standard_part":
             if self.no_point(f, key):

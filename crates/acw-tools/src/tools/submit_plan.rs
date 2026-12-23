@@ -37,14 +37,15 @@ impl AssertionKind {
     }
 }
 
-/// One thing the result must show, as data the core measures; the model
-/// never marks its own work as done (AD-18). Its names may be ones the
-/// plan's own steps will make: they resolve only in Verify, after the build.
+/// One thing the result must show.
+//
+// AD-18: the model never marks its own work as done. The names may be ones
+// the plan's own steps will make: they resolve only in Verify.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub struct Assertion {
-    /// A short id of its own, unique in the plan, such as `length`.
+    /// Unique in the plan, such as `length`.
     pub id: Id,
     /// size: the part's extent along `axis`, within min_mm and max_mm.
     /// hole: every hole of `feature`, or its hole at `point`, is built,
@@ -52,14 +53,12 @@ pub struct Assertion {
     /// min_mm and max_mm, for its diameter: the app's rules size every
     /// other hole. clearance: the shortest distance from the face
     /// `ref` to the face `to` is at least min_mm, and at most max_mm where
-    /// given. fits_target: the part's bounding box, as modeled or turned a
-    /// quarter turn about Z, fits the usable volume of its target's
-    /// printer. checks_pass: every print check of the part passes against
-    /// its target. A warning fails it, so leave it out for a part whose
-    /// overhang is meant, such as the barb of a snap hook that stands on
-    /// the part.
+    /// given. fits_target: the part fits its printer, as modeled or turned
+    /// a quarter turn about Z. checks_pass: every print check of the part
+    /// passes. A warning fails it, so leave it out for a part whose
+    /// overhang is meant, such as a snap hook's barb.
     pub kind: AssertionKind,
-    /// The part it is about, which may be one a step of the plan creates.
+    /// The part it is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Id>,
     /// size: the axis of the part's bounding box.
@@ -70,12 +69,12 @@ pub struct Assertion {
     /// add_pin or add_alignment_pin feature with `end` hole.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feature: Option<Id>,
-    /// hole: one hole of the feature, by the id of its add_hole point or of
-    /// the circle it was cut from. Without it, every hole of the feature.
+    /// hole: one hole, by the id of its add_hole point or of the circle it
+    /// was cut from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point: Option<Id>,
     /// clearance: the face the distance is measured from, named as its
-    /// feature names it (Appendix B, 5.1), or an alias. An extrude `base`
+    /// feature names it, or an alias. An extrude `base`
     /// names `base.start` on its sketch's plane, `base.end` at its far end
     /// and `base.side[e]` for each sketch entity `e`. A pocket is an extrude
     /// too: its floor is its `.end`, or its `.start` when it is symmetric. A
@@ -221,9 +220,7 @@ pub struct SubmitPlanInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<Text<0, 500>>,
     /// The key sizes: parameters the user changes later with a slider, such
-    /// as {"name": "plate_length", "value": "60 mm"}. Never a size the
-    /// app's rules decide. Verify checks that the build uses each one and
-    /// still rebuilds when it moves.
+    /// as plate_length at 60 mm. Never a size the app's rules decide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameters: Option<List<PlanParameter, 0, MAX_PARAMETERS>>,
     pub steps: List<Text<3, ANY>, 1, ANY>,
@@ -307,7 +304,7 @@ impl Tool for SubmitPlan {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Plan phase: the plan card with parts, key sizes, components and the assertions that prove success, as data the core evaluates in Verify (F-204, AD-18). Assertions may name parts, features and faces the plan's steps will make: they resolve in Verify, after the build. The turn waits for the user's approval.",
+        summary: "Plan phase: the plan card with the key sizes, the steps and the assertions that prove success, which the core evaluates in Verify (F-204, AD-18). The turn waits for the user's approval.",
         requirements: &["F-204"],
         errors: &[ErrorCode::InvalidInput],
     };

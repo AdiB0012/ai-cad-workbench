@@ -325,7 +325,7 @@ pub enum Axis {
 /// The sizes of a feature of the graph that can become a parameter, in the
 /// order its fields stand in.
 pub fn sizes(feature: &Value) -> Vec<Size> {
-    lines(&to_input(feature))
+    lines(feature, &to_input(feature))
         .into_iter()
         .map(|line| Size {
             field: line.numbers[0].path.clone(),
@@ -361,9 +361,14 @@ struct Line {
     numbers: Vec<Number>,
 }
 
-fn lines(input: &Value) -> Vec<Line> {
+/// The lines of `feature`, whose inputs are `input`. The joint between two
+/// pieces has none: the rules engine sizes both of its ends, which have to
+/// match (AD-04, F-507).
+fn lines(feature: &Value, input: &Value) -> Vec<Line> {
     let mut numbers = Vec::new();
-    collect(input, "", "", &mut numbers);
+    if feature["type"] != "split_joint" {
+        collect(input, "", "", &mut numbers);
+    }
     let mut lines: Vec<Line> = Vec::new();
     for number in numbers {
         let at = lines.iter().position(|line| {
@@ -497,7 +502,7 @@ pub fn make_parameter(
 
     let feature = &features[index];
     let mut fields = to_input(feature);
-    let mut lines = lines(&fields);
+    let mut lines = lines(feature, &fields);
     let field = input.field.as_str();
     let Some(at) = lines
         .iter()

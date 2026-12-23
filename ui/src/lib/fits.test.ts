@@ -98,6 +98,10 @@ describe('the flag on default fits (F-501)', () => {
     expect(takesFits(feature('h', 'dovetail', { end: 'tail' }))).toBe(false);
     expect(takesFits(feature('i', 'snap_fit', { end: 'catch' }))).toBe(true);
     expect(takesFits(feature('j', 'snap_fit', { end: 'hook' }))).toBe(false);
+    expect(takesFits(feature('k', 'split_joint', { shape: 'lap', end: 'socket' }))).toBe(true);
+    expect(takesFits(feature('l', 'split_joint', { shape: 'lap', end: 'plug' }))).toBe(false);
+    // A glue tab is a plug, and keeps the fit from the other piece's wall.
+    expect(takesFits(feature('m', 'split_joint', { shape: 'tab', end: 'plug' }))).toBe(true);
   });
 
   it('flags a part until it pins the calibration of the library', () => {
@@ -264,13 +268,14 @@ describe('fit feedback in words (F-904)', () => {
   });
 
   it('names a fit and the size to measure by its kind', () => {
-    expect(['heat_insert', 'plain', 'pin', 'alignment_pin', 'dovetail', 'snap_fit'].map(fitKind)).toEqual([
+    expect(['heat_insert', 'plain', 'pin', 'alignment_pin', 'dovetail', 'snap_fit', 'split_joint'].map(fitKind)).toEqual([
       'heat-insert hole',
       'plain hole',
       'pin hole',
       'pin hole',
       'dovetail slot',
       'snap-fit catch',
+      'joint between pieces',
     ]);
     expect(['captive_nut', 'dovetail', 'snap_fit', 'bearing_seat'].map(dimension)).toEqual([
       'fits.size.nutFlats',
