@@ -23,18 +23,14 @@ npm --prefix ui ci
 npm --prefix ui run tauri -- dev
 ```
 
-Run the tests:
+Run the tests, one layer at a time or every layer CI runs on a commit (it needs Rust, Python 3.12 with `uv`, and Node):
 
 ```bash
-cargo test --workspace
+python tools/run_tests.py --list
 ```
 
 ```bash
-npm --prefix ui test
-```
-
-```bash
-npm --prefix ui run test:ui
+python tools/run_tests.py commit
 ```
 
 Build the installers (Windows: NSIS; Linux: AppImage and .deb) into `target/release/bundle/`:

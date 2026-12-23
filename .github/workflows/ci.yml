@@ -1,23 +1,36 @@
-# Each layer's tests on Windows and Linux, and the installers built and
-# started (docs/architecture.md, "Code organisation, build and test").
+# Each test layer on Windows and Linux, and the installers built and started
+# (docs/architecture.md, "Tests" and "Build and packaging"). Each step runs
+# its layers with tools/run_tests.py, the command a developer runs locally.
 name: CI
 
 on:
   pull_request:
   push:
     branches: [main]
+  # A manual run (Actions, CI, Run workflow) checks a branch and builds its
+  # installers.
+  workflow_dispatch:
+  # A release runs every layer first (release.yml).
+  workflow_call:
+    inputs:
+      release:
+        description: Run the release set, with the kernel suites on Windows too
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
   # Linux packages Tauri needs to build the app and its WebKitGTK webview.
   TAURI_LINUX_PACKAGES: libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+  # The layers of each commit, or every layer of a release.
+  LAYERS: ${{ inputs.release && 'release' || 'commit' }}
 
 jobs:
   rust:
@@ -27,7 +40,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - name: Linux packages
@@ -35,41 +48,57 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $TAURI_LINUX_PACKAGES
       # rustup installs the toolchain that rust-toolchain.toml pins.
       - uses: Swatinem/rust-cache@v2
-      # The geometry check's tests run a fake worker on Python (ACW-71).
+      # The runner, and the fake worker of the geometry check's tests (ACW-71).
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - name: Format
-        if: runner.os == 'Linux'
-        run: cargo fmt --all --check
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Tests
-        run: cargo test --workspace --locked
+      - name: Rust suites
+        shell: bash
+        run: python tools/run_tests.py $LAYERS --kind rust
+      # The kernel suites run through the core and the real geometry worker,
+      # on the Python the installer ships, staged by the runner: on Linux
+      # for each commit, on both systems for a release. Their times, such
+      # as NF-02's rebuild and F-309's stop, go to the run's summary.
+      - name: uv
+        if: runner.os == 'Linux' || inputs.release
+        run: python -m pip install --require-hashes --only-binary=":all:" -r workers/build-tools.txt
+      - name: Kernel suites
+        if: runner.os == 'Linux' || inputs.release
+        shell: bash
+        run: |
+          set -eu -o pipefail
+          python tools/run_tests.py $LAYERS --kind kernel 2>&1 | tee kernel.log
+          { echo "### Times through the core ($RUNNER_OS)"; echo; grep -E "^(NF-02|F-309)" kernel.log || true; } >> "$GITHUB_STEP_SUMMARY"
 
   ui:
-    name: UI
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: ui
+    name: UI (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows too in a release.
+        os: ${{ inputs.release && fromJSON('["ubuntu-24.04", "windows-2025"]') || fromJSON('["ubuntu-24.04"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
       - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: ui/package-lock.json
-      - run: npm ci
-      - name: Type check
-        run: npm run check
-      - name: Unit tests
-        run: npm test
+      - name: UI packages
+        working-directory: ui
+        run: npm ci
       - name: Browser for the UI flows
-        run: npx playwright install --with-deps chromium
-      - name: UI flows against the mocked core
-        run: npm run test:ui
+        working-directory: ui
+        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} chromium
+      # The type check, the unit tests and the flows against the mocked core.
+      - name: UI suites
+        shell: bash
+        run: python tools/run_tests.py $LAYERS --kind ui
 
   python:
     name: Python worker (${{ matrix.os }})
@@ -86,16 +115,17 @@ jobs:
           python-version: "3.12"
       - name: uv
         run: python -m pip install --require-hashes --only-binary=":all:" -r workers/build-tools.txt
-      - name: Lock file is current
-        working-directory: workers
-        run: uv lock --check
-      - name: Tests
-        working-directory: workers
-        run: uv run --frozen pytest -q
+      # The lock file, the unit tests and the golden projects in the worker.
+      - name: Python suites
+        shell: bash
+        run: python tools/run_tests.py $LAYERS --kind python
 
   installer:
     name: Installer (${{ matrix.os }})
     needs: [rust, ui, python]
+    # The installers take the longest, so a pull request leaves them to
+    # main, to a manual run and to a release.
+    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -194,21 +224,6 @@ jobs:
             echo "| .deb, warm check | \`$deb_warm\` |"
             echo "| AppImage check | \`$appimage_check\` |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
-      # F-104, NF-02: the 50-feature golden part rebuilds through the core and
-      # the staged worker within 2 s, and an edit that breaks it is refused at
-      # its feature. F-309: a stop in the middle of an AI turn's tool call
-      # ends the call in the worker and keeps the model as it was. The times
-      # go to the run's summary.
-      - name: Rebuild through the core (Linux)
-        if: runner.os == 'Linux'
-        shell: bash
-        timeout-minutes: 20
-        env:
-          ACW_PYTHON: ${{ github.workspace }}/target/python-runtime/python/bin/python3
-        run: |
-          set -eu -o pipefail
-          cargo test -p acw-app --test rebuild --test recovery --test stop --locked -- --ignored --nocapture 2>&1 | tee rebuild.log
-          { echo "### Rebuild through the core (Linux)"; echo; grep -E "^(NF-02|F-309)" rebuild.log; } >> "$GITHUB_STEP_SUMMARY"
       - name: Install and start (Windows)
         if: runner.os == 'Windows'
         shell: bash
