@@ -87,6 +87,7 @@ from OCP.TopoDS import TopoDS, TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS
 
 from acw_geometry.errors import RebuildError
 from acw_geometry.cache import mesh_folder
+from acw_geometry.loft import LoftError, SamePlace, smooth_loft
 from acw_geometry.mesh import tessellate, write
 from acw_geometry.naming import (
     BuilderHistory,
@@ -654,26 +655,55 @@ def do_revolve(replay: Replay, f: dict[str, Any]) -> None:
 
 
 def do_loft(replay: Replay, f: dict[str, Any]) -> None:
+    """Loft through the profiles, in their order.
+
+    Two profiles, or `ruled`, give straight sides from each profile to the
+    next, made by the kernel. Three or more give one smooth surface, made in
+    `acw_geometry.loft`. Either way the sides take the names of the first
+    profile's curves (Appendix B, 4.3).
+    """
     fid = f["id"]
     ids = f["profiles"]
     if len(ids) < 2:
         raise RebuildError("INVALID_INPUT", fid, "a loft needs at least two profiles")
-    profiles = [profile(replay.sketch(sid, fid)[0], fid) for sid in ids]
-    builder = BRepOffsetAPI_ThruSections(True, bool(f.get("ruled", False)))
+    sketches = [replay.sketch(sid, fid)[0] for sid in ids]
+    profiles = [profile(sketch, fid) for sketch in sketches]
+    wires = []
     for sid, prof in zip(ids, profiles, strict=True):
         if len(prof.faces) != 1 or len(subshapes(prof.faces[0], TopAbs_WIRE)) != 1:
             raise RebuildError("INVALID_INPUT", fid,
                                f"loft profile {sid!r} must be one loop without holes")
-        builder.AddWire(BRepTools.OuterWire_s(prof.faces[0]))
-    builder.Build()
-    if not builder.IsDone():
-        raise RebuildError("KERNEL_FAILED", fid, "the loft failed in the kernel")
+        wires.append(BRepTools.OuterWire_s(prof.faces[0]))
     names = Names()
-    names.add(f"{fid}.start", [builder.FirstShape()])
-    names.add(f"{fid}.end", [builder.LastShape()])
-    # Sides take the names of the first profile's curves (Appendix B, 4.3).
-    _name_sides(names, fid, builder, profiles[0])
-    tool = builder.Shape()
+    tool: TopoDS_Shape
+    if len(ids) == 2 or f.get("ruled", False):
+        builder = BRepOffsetAPI_ThruSections(True, True)
+        for wire in wires:
+            builder.AddWire(wire)
+        builder.Build()
+        if not builder.IsDone():
+            raise RebuildError("KERNEL_FAILED", fid, "the loft failed in the kernel")
+        names.add(f"{fid}.start", [builder.FirstShape()])
+        names.add(f"{fid}.end", [builder.LastShape()])
+        _name_sides(names, fid, builder, profiles[0])
+        tool = builder.Shape()
+    else:
+        edges = profiles[0].edges
+        try:
+            made = smooth_loft(wires, sketches[0].frame.plane(), sketches[-1].frame.plane(),
+                               list(edges.values()))
+        except SamePlace as err:
+            raise RebuildError("INVALID_INPUT", fid,
+                               f"loft profiles {ids[err.gap]!r} and {ids[err.gap + 1]!r} lie in "
+                               "one place; each profile lies further along the loft") from err
+        except (LoftError, Standard_Failure) as err:
+            raise RebuildError("KERNEL_FAILED", fid, f"the loft failed: {err}") from err
+        names.add(f"{fid}.start", [made.start])
+        names.add(f"{fid}.end", [made.end])
+        for eid, faces in zip(edges, made.sides, strict=True):
+            if faces:
+                names.add(f"{fid}.side[{eid}]", faces)
+        tool = made.solid
     if _volume(tool) <= MIN_VOLUME_MM3:
         raise RebuildError("INVALID_INPUT", fid,
                            "the profiles span no volume; place them on different planes")
