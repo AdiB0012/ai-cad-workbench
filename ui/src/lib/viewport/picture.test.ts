@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { PartMesh, PlaceView, Pose } from '../core';
 import { boxMesh } from '../core/mock-mesh';
 import { parseMesh } from './mesh';
-import { pictureDistance, pictureKey, pictureScene, pictureStands } from './picture';
+import { pictureEye, pictureKey, pictureScene, pictureStands } from './picture';
 import { directionOf } from './views';
 
 const at = (x: number): Pose => ({ rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [x, 0, 0] });
@@ -52,17 +52,27 @@ describe('the picture of a project (ACW-96)', () => {
     expect(pictureKey('/a', one)).not.toBe(pictureKey('/b', one));
   });
 
-  it('holds all of a flat, a tall and a long model, and is filled by it', () => {
+  it('holds all of a flat, a tall, a long and a tiny model, in its middle, and is filled by it', () => {
     for (const size of [[200, 150, 3], [10, 10, 250], [400, 8, 8], [1, 1, 1]] as const) {
       const box = new Box3(new Vector3(20, -30, 5), new Vector3(20 + size[0], -30 + size[1], 5 + size[2]));
       const camera = new PerspectiveCamera(35, 16 / 9, 0.1, 5000);
-      const middle = box.getCenter(new Vector3());
+      const direction = directionOf('iso');
       camera.up.set(0, 0, 1);
-      camera.position.copy(middle).addScaledVector(directionOf('iso'), pictureDistance(box, directionOf('iso'), 35, 16 / 9));
-      camera.lookAt(middle);
-      const most = Math.max(...corners(box, camera).flatMap((c) => [Math.abs(c.x), Math.abs(c.y)]));
-      expect(most, size.join('x')).toBeLessThan(0.98);
-      expect(most, size.join('x')).toBeGreaterThan(size[0] === 1 ? 0.3 : 0.8);
+      camera.position.copy(pictureEye(box, direction, 35, 16 / 9));
+      camera.lookAt(camera.position.clone().sub(direction));
+      const seen = corners(box, camera);
+      const reach = (['x', 'y'] as const).map((axis) => {
+        const values = seen.map((c) => c[axis]);
+        return { least: Math.min(...values), most: Math.max(...values) };
+      });
+      // The side that decides fills the picture up to the margin, evenly.
+      const full = reach.reduce((a, b) => (b.most > a.most ? b : a));
+      expect(full.most, size.join('x')).toBeCloseTo(1 / 1.12, 5);
+      expect(full.least, size.join('x')).toBeCloseTo(-1 / 1.12, 5);
+      for (const { least, most } of reach) {
+        expect(most, size.join('x')).toBeLessThan(0.9);
+        expect(least + most, size.join('x')).toBeCloseTo(0, 3);
+      }
     }
   });
 

@@ -158,7 +158,7 @@
     flex-direction: column;
     gap: 2px;
     min-width: 0;
-    padding: 0 14px 12px;
+    padding: 0 0 8px;
     border: 0;
     border-radius: 9px;
     background: none;
@@ -179,17 +179,20 @@
     cursor: default;
   }
   .picture {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
     aspect-ratio: 16 / 9;
-    margin: 0 -14px 10px;
+    margin-bottom: 10px;
     border-bottom: 1px solid var(--card-line);
     border-radius: 9px 9px 0 0;
     background: var(--viewport);
     overflow: hidden;
   }
   .picture img {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: contain;
@@ -201,6 +204,11 @@
   .missing .picture img {
     opacity: 0.35;
     filter: grayscale(1);
+  }
+  .name,
+  .folder,
+  .when {
+    margin: 0 14px;
   }
   .name {
     font-weight: 600;
@@ -224,7 +232,9 @@
   }
   .when {
     margin-top: auto;
-    padding-top: 6px;
+    min-height: 30px;
+    display: flex;
+    align-items: center;
     font-size: 12px;
     color: var(--muted);
   }
@@ -241,13 +251,22 @@
     border-radius: 50%;
     background: var(--warn);
   }
+  /* Beside the words, so a card with it is no taller than its neighbours. */
   .find {
-    padding: 0 14px 12px;
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
   }
   .remove {
     position: absolute;
     top: 6px;
     right: 6px;
+  }
+  /* Out of the picture's way until the pointer or the focus is on the card. */
+  @media (hover: hover) {
+    .card:not(.missing, :hover, :focus-within) .remove {
+      opacity: 0;
+    }
   }
   .remove :global(.ib) {
     background: var(--card);

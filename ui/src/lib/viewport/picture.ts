@@ -53,26 +53,36 @@ export function pictureKey(folder: string, stands: Stand[]): string {
 }
 
 /**
- * How far a camera that looks along `-direction` at the middle of `box`
- * stays from it, so that all eight corners are in the picture and the model
- * fills it. `fov` is the camera's vertical angle in degrees.
+ * Where a camera that looks along `-direction` stands, so that all eight
+ * corners of `box` are in the picture, in its middle, and the model fills it.
+ * `fov` is the camera's vertical angle in degrees.
  */
-export function pictureDistance(box: Box3, direction: Vector3, fov: number, aspect: number): number {
-  const middle = box.getCenter(new Vector3());
+export function pictureEye(box: Box3, direction: Vector3, fov: number, aspect: number): Vector3 {
   const right = new Vector3(0, 0, 1).cross(direction).normalize();
   const up = direction.clone().cross(right).normalize();
-  const tall = Math.tan((fov * Math.PI) / 360);
-  let distance = 1;
-  for (let i = 0; i < 8; i += 1) {
-    const corner = new Vector3(
-      i & 1 ? box.max.x : box.min.x,
-      i & 2 ? box.max.y : box.min.y,
-      i & 4 ? box.max.z : box.min.z,
-    ).sub(middle);
-    const reach = Math.max(Math.abs(corner.dot(right)) / (tall * aspect), Math.abs(corner.dot(up)) / tall);
-    distance = Math.max(distance, corner.dot(direction) + reach * MARGIN);
-  }
-  return distance;
+  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map(
+    (i) => new Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z),
+  );
+  const tall = Math.tan((fov * Math.PI) / 360) / MARGIN;
+  // A corner is in the picture while it is no further to a side than the
+  // camera is away from it, times the tangent of half the angle. So two
+  // corners say how far away the camera must be, and what is between them.
+  const reach = (axis: Vector3, tan: number) => {
+    const most = Math.max(...corners.map((c) => c.dot(axis) + tan * c.dot(direction)));
+    const least = Math.min(...corners.map((c) => c.dot(axis) - tan * c.dot(direction)));
+    return { middle: (most + least) / 2, half: (most - least) / 2 };
+  };
+  const away = Math.max(reach(right, tall * aspect).half / (tall * aspect), reach(up, tall).half / tall);
+  // The model does not fill the other way of the picture. Its middle there is
+  // that of the smaller angle that it does fill from `away`, found in steps.
+  const middle = (axis: Vector3, tan: number, steps = 10): number => {
+    const { middle: at, half } = reach(axis, tan);
+    return steps === 0 ? at : middle(axis, half / away, steps - 1);
+  };
+  return new Vector3()
+    .addScaledVector(right, middle(right, tall * aspect))
+    .addScaledVector(up, middle(up, tall))
+    .addScaledVector(direction, away);
 }
 
 /** A scene of `bodies` alone, lit as the viewport's, and the camera that looks at them. */
@@ -110,15 +120,14 @@ export function pictureScene(bodies: SceneBody[], colors: PictureColors): { scen
 
   const direction = directionOf('iso');
   const camera = new PerspectiveCamera(35, PICTURE_WIDTH / PICTURE_HEIGHT);
-  const distance = pictureDistance(box, direction, camera.fov, camera.aspect);
+  camera.up.set(0, 0, 1);
+  camera.position.copy(pictureEye(box, direction, camera.fov, camera.aspect));
+  camera.lookAt(camera.position.clone().sub(direction));
+  const distance = camera.position.distanceTo(box.getCenter(new Vector3()));
   const size = box.getSize(new Vector3()).length();
   camera.near = Math.max(distance - size, distance / 1000);
   camera.far = distance + size;
   camera.updateProjectionMatrix();
-  const middle = box.getCenter(new Vector3());
-  camera.up.set(0, 0, 1);
-  camera.position.copy(middle).addScaledVector(direction, distance);
-  camera.lookAt(middle);
   const headlight = new DirectionalLight(0xffffff, 1.6);
   headlight.position.set(0.3, 0.5, 1);
   camera.add(headlight);
