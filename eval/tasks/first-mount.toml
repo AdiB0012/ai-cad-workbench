@@ -1,0 +1,90 @@
+# The part the first-run guide asks for (NF-18, AC-16), in the guide's own
+# words: `firstRun.request` in ui/src/lib/i18n/en.json. A test holds the two
+# together. The guide promises that its length, width and thickness change
+# later, so each is a parameter (F-102).
+id = "first-mount"
+group = "parametric"
+title = "The first-run guide's motor mount, then thicker"
+covers = ["NF-18", "F-102", "F-503"]
+
+[[round]]
+say = "Make a motor mount for a 28 mm brushless outrunner, such as an A2212: a flat plate, 50 x 40 mm and 4 mm thick, that prints lying down. In its middle a plain 7 mm hole for the shaft. Around it four clearance holes for the motor's M3 screws: two 8 mm left and right of the middle along the long side, two 9.5 mm in front of and behind it along the short side. Near each corner one more M3 clearance hole, 5 mm in from both edges, to screw the mount down. All holes go through the plate. I want to change its length, width and thickness later."
+questions = "none"
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 40, 4]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 8
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 4
+  pitch_mm = 30
+  corner_mm = 5
+
+  [[round.check]]
+  kind = "spacing"
+  holes = [{ hole_kind = "plain", diameter_mm = 7 }, { hole_kind = "clearance", size = "M3" }]
+  mm = 8
+
+  [[round.check]]
+  kind = "checks_pass"
+
+  # The mount grows, and the motor's screws stay where the motor has them.
+  [[round.check]]
+  kind = "parameter"
+  value_mm = 50
+  to_mm = 70
+  then = [
+    { kind = "box", mm = [70, 40, 4] },
+    { kind = "hole", hole_kind = "clearance", size = "M3", count = 4, pitch_mm = 30, corner_mm = 5 },
+    { kind = "spacing", holes = [{ hole_kind = "plain", diameter_mm = 7 }, { hole_kind = "clearance", size = "M3" }], mm = 8 },
+  ]
+
+  [[round.check]]
+  kind = "parameter"
+  value_mm = 40
+  to_mm = 50
+  then = [
+    { kind = "box", mm = [50, 50, 4] },
+    { kind = "hole", hole_kind = "clearance", size = "M3", count = 4, pitch_mm = 40, corner_mm = 5 },
+    { kind = "spacing", holes = [{ hole_kind = "plain", diameter_mm = 7 }, { hole_kind = "clearance", size = "M3" }], mm = 8 },
+  ]
+
+  [[round.check]]
+  kind = "parameter"
+  value_mm = 4
+  to_mm = 6
+  then = [
+    { kind = "box", mm = [50, 40, 6] },
+    { kind = "hole", hole_kind = "clearance", size = "M3", count = 8 },
+  ]
+
+[[round]]
+say = "Make it 5 mm thick."
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 40, 5]
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  count = 8
+
+  [[round.check]]
+  kind = "checks_pass"
+
+  [[round.check]]
+  kind = "parameter"
+  value_mm = 5
+  to_mm = 8
+  then = [{ kind = "box", mm = [50, 40, 8] }]

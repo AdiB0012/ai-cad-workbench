@@ -37,7 +37,7 @@ function niceSteps(span: number): number[] {
   const power = Math.floor(Math.log10(rough));
   // Dividing by a whole power of ten gives the decimal itself, such as 0.2.
   const nice = [power + 1, power, power - 1].flatMap((p) => [5, 2, 1].map((f) => (p < 0 ? f / 10 ** -p : f * 10 ** p)));
-  const first = nice.findLastIndex((step) => step >= rough * (1 - 1e-9));
+  const first = nice.filter((step) => step >= rough * (1 - 1e-9)).length - 1;
   return nice.slice(first, first + 4);
 }
 

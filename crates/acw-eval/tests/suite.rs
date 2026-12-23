@@ -13,14 +13,43 @@ fn suite() -> Suite {
 }
 
 #[test]
-fn the_suite_has_the_20_tasks_of_r1_in_three_groups_and_the_first_assembly() {
+fn the_suite_has_the_20_tasks_of_r1_in_three_groups_and_two_groups_beside_them() {
     let suite = suite();
     let tasks = |group: Group| suite.tasks.iter().filter(|t| t.group == group).count();
     for group in [Group::Simple, Group::Fits, Group::PrintFix] {
         assert!(tasks(group) >= 5, "{} has {}", group.name(), tasks(group));
     }
+    // AC-01 and AC-02 name the 20-task suite.
+    let counted = suite.tasks.iter().filter(|t| t.group.counts()).count();
+    assert_eq!(counted, 20);
+    assert_eq!(tasks(Group::Parametric), 2);
     assert_eq!(tasks(Group::Assembly), 1);
-    assert_eq!(suite.tasks.len(), 21);
+    assert_eq!(suite.tasks.len(), 23);
+}
+
+/// The first part of the guide is measured as the guide asks for it
+/// (NF-18): the text of the message, with a number for each `{size}`.
+#[test]
+fn the_first_mount_is_the_one_the_guide_asks_for() {
+    let suite = suite();
+    let task = suite.tasks.iter().find(|t| t.id == "first-mount").unwrap();
+    let texts = suite.root.join("../ui/src/lib/i18n/en.json");
+    let texts: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(texts).unwrap()).unwrap();
+    let request = texts["firstRun.request"].as_str().unwrap();
+    let mut said = task.rounds[0].say.as_str();
+    for (n, piece) in request.split('{').enumerate() {
+        let text = if n == 0 {
+            piece
+        } else {
+            said = said.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+            piece.split_once('}').unwrap().1
+        };
+        said = said
+            .strip_prefix(text)
+            .unwrap_or_else(|| panic!("the task says {said:?} where the guide says {text:?}"));
+    }
+    assert_eq!(said, "");
 }
 
 /// "References intact after one follow-up change": each task changes a part
@@ -60,6 +89,13 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
         c,
         Check::Hole { corrected_mm, .. } if *corrected_mm != 0.0
     )));
+    // F-102: a key size is a parameter, and changing it changes what
+    // belongs to it.
+    assert!(
+        rounds()
+            .flat_map(|r| &r.checks)
+            .any(|c| matches!(c, Check::Parameter { .. }))
+    );
 }
 
 /// Every kind of hole of F-503 is measured against the fit table.
