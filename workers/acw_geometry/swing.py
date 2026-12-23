@@ -8,15 +8,16 @@ part shows it (ACW-188).
 The distance to the straight line between two profiles does not tell it
 either: a tube bent round a quarter circle through four profiles strays from
 that line as far as a wave does. So the surface is held against a calm one
-through the same profiles, which goes past none of them: where a run stays
-level, or turns back, at a profile, the calm surface is level there. That is
-the monotone cubic of F. N. Fritsch and J. Butland, "A Method for Constructing
-Local Monotone Piecewise Cubic Interpolants", SIAM Journal on Scientific and
-Statistical Computing 5 (2), 1984. Their slope for even gaps, the harmonic
-mean of the two beside a point, is taken here for directions in space: in the
-plane of each profile and across it. So a tube whose profiles stand across
-its bend is calm however far apart they are, and a straight run stays
-straight up to the profile where the turn starts.
+through the same profiles, which swings out beside none of them: where a run
+is level at a profile, or turns back there, the calm surface is level too.
+At each profile it takes the slope of the parabola through the profile and
+its two neighbours, held to three times the smaller of the slopes on either
+side. That is the limit of J. M. Hyman, "Accurate Monotonicity Preserving
+Cubic Interpolation", SIAM Journal on Scientific and Statistical Computing
+4 (4), 1983, taken here for directions in space: in the plane of each profile
+and across it. So a straight run stays straight up to the profile where the
+turn starts, and a bend that the profiles draw is taken as drawn. Which arc
+was meant, where few profiles stand far apart on it, the measure cannot know.
 """
 
 from __future__ import annotations
@@ -36,9 +37,13 @@ Floats = NDArray[np.float64]
 AROUND = 32
 AROUND_FACE = 4
 # Where the surface is held against the calm one, as shares of a gap. The two
-# meet at each profile and are cubics between: a swing to one side is
-# furthest off between a third and two thirds of the way.
-ALONG = np.linspace(1 / 3, 2 / 3, 5)
+# meet at each profile and are cubics between.
+ALONG = np.linspace(1 / 8, 7 / 8, 7)
+# How much steeper than the flatter side of a profile the calm surface may be
+# there and still not swing out beside it (Hyman).
+STEEPEST = 3.0
+# Two gaps swing out alike when the smaller share is this part of the larger.
+ALIKE = 0.98
 
 
 @dataclass
@@ -54,13 +59,19 @@ class Swing:
     thickness_mm: float
 
 
-def _between(before: Floats, after: Floats) -> Floats:
-    """The harmonic mean of two slopes for each track: zero when they point
-    apart or one is zero, and their mean when they are equally steep."""
-    b = np.linalg.norm(before, axis=1)[:, None]
-    a = np.linalg.norm(after, axis=1)[:, None]
-    both = b + a
-    return np.divide(before * a + after * b, both, out=np.zeros_like(before), where=both > 0)
+def _held(before: Floats, after: Floats, gap: float, following: float) -> Floats:
+    """The slope of each track at a profile, from the slopes in the gaps
+    before and after it: that of the parabola through the three points, held
+    to `STEEPEST` times the smaller one. Less, the more the two turn away
+    from each other, and nothing when they are opposed or one is zero."""
+    b, a = np.linalg.norm(before, axis=1), np.linalg.norm(after, axis=1)
+    slope = (following * before + gap * after) / (gap + following)
+    steep = np.linalg.norm(slope, axis=1)
+    along = np.divide((before * after).sum(axis=1), a * b, out=np.zeros_like(a), where=a * b > 0)
+    most = STEEPEST * np.minimum(a, b) * (1 + along) / 2
+    share = np.divide(most, steep, out=np.ones_like(steep), where=steep > most)
+    held: Floats = slope * share[:, None]
+    return held
 
 
 def calm_slopes(at: Floats, points: Floats) -> Floats:
@@ -69,19 +80,18 @@ def calm_slopes(at: Floats, points: Floats) -> Floats:
     `points[i, j]` is where track j passes profile i, at the parameter
     `at[i]`, with the tracks in their order round the loft. At the two ends
     the surface goes on as the parabola with the slope of the profile beside
-    them, which goes past neither.
+    them. It goes past an end by an eighth of the way to the next profile at
+    most.
     """
-    slope = np.diff(points, axis=0) / np.diff(at)[:, None, None]
+    gaps = np.diff(at)
+    slope = np.diff(points, axis=0) / gaps[:, None, None]
     out = np.empty_like(points)
     for i in range(1, len(at) - 1):
-        facing = _area(points[i])
-        size = np.linalg.norm(facing)
-        # A profile that shrinks to a point has no plane.
-        facing = facing / size if size > 0 else facing
+        facing = _facing(points[i])
         before, after = slope[i - 1], slope[i]
-        through = [(s @ facing)[:, None] * facing for s in (before, after)]
-        out[i] = (_between(before - through[0], after - through[1])
-                  + _between(through[0], through[1]))
+        level = [_across(s, facing) for s in (before, after)]
+        out[i] = (_held(level[0], level[1], gaps[i - 1], gaps[i])
+                  + _held(before - level[0], after - level[1], gaps[i - 1], gaps[i]))
     out[0] = 2 * slope[0] - out[1]
     out[-1] = 2 * slope[-1] - out[-2]
     return out
@@ -92,6 +102,20 @@ def _area(ring: Floats) -> Floats:
     around = ring - ring.mean(axis=0)
     area: Floats = np.cross(around, np.roll(around, -1, axis=0)).sum(axis=0) / 2
     return area
+
+
+def _facing(ring: Floats) -> Floats:
+    """The unit normal of a flat ring of points. One that shrinks to a point
+    has none, and gets 0."""
+    area = _area(ring)
+    size = np.linalg.norm(area)
+    return area / size if size > 0 else area
+
+
+def _across(ways: Floats, facing: Floats) -> Floats:
+    """The part of each way that runs in the plane with the normal `facing`."""
+    across: Floats = ways - (ways @ facing)[:, None] * facing
+    return across
 
 
 def _thickness(ring: Floats) -> float:
@@ -156,5 +180,11 @@ def worst_swing(surfaces: Sequence[Geom_BSplineSurface], at: Sequence[float]) ->
     off = np.round(off, 3)
     thickness = np.array([_thickness(ring) for ring in points])
     thickness = np.maximum(thickness[:-1], thickness[1:])
-    gap = int(np.argmax(off / thickness))
+    share = off / thickness
+    # Beside a turn the two gaps often swing out alike. The straighter one is
+    # the place: there the surface goes where no profile is.
+    aside = [np.linalg.norm(_across(step, _facing(ring)), axis=1).max()
+             for step, ring in zip(np.diff(points, axis=0), points[:-1], strict=True)]
+    alike = np.flatnonzero(share >= ALIKE * share.max()).tolist()
+    gap = min(alike, key=lambda i: round(aside[i], 3))
     return Swing(gap, float(off[gap]), float(thickness[gap]))

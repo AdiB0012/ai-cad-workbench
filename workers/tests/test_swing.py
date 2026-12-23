@@ -67,8 +67,14 @@ def test_the_calm_surface_keeps_a_line_and_an_even_arch() -> None:
 def test_the_calm_surface_is_level_where_a_run_is_level_or_turns_back() -> None:
     assert slopes([0, 1, 2, 3], [0, 0, 5, 5]) == pytest.approx([0, 0, 0, 0])
     assert slopes([0, 1, 2, 3], [0, 4, 1, 3])[1:3] == pytest.approx([0, 0])
-    # Where it goes on, it takes the harmonic mean of the two slopes.
-    assert slopes([0, 1, 2], [0, 1, 4])[1] == pytest.approx(1.5)
+
+
+def test_the_calm_surface_takes_the_parabola_but_never_too_steep_for_the_flatter_side() -> None:
+    # z = x², at even and at uneven places.
+    assert slopes([0, 1, 2, 3], [0, 1, 4, 9]) == pytest.approx([0, 2, 4, 6])
+    assert slopes([0, 1, 4], [0, 1, 16]) == pytest.approx([0, 2, 8])
+    # Three times the flatter side at most.
+    assert slopes([0, 1, 2], [0, 1, 10])[1] == pytest.approx(3)
 
 
 def test_profiles_in_one_spot_have_no_slope() -> None:
@@ -83,10 +89,11 @@ def test_profiles_in_one_spot_have_no_slope() -> None:
     (through(tube([0.0, 20.0, 0.0, 0.0, 0.0, 0.0, 0.0])), ["s2", "s3"], 1.83),
     (through(tube([0.0, 0.0, 0.0, 0.0, 0.0, 20.0, 0.0])), ["s3", "s4"], 1.83),
     # A sudden step to the side: a wave before it and one after it.
-    (through(tube([0.0, 0.0, 0.0, 20.0, 20.0, 20.0])), ["s1", "s2"], 1.63),
+    (through(tube([0.0, 0.0, 0.0, 20.0, 20.0, 20.0])), ["s1", "s2"], 1.65),
     # A straight run, then a turn.
     (through(tube([0.0, 0.0, 20.0])), ["s0", "s1"], 1.89),
-    (through(tube([0.0, 0.0, 0.0, 20.0])), ["s2", "s3"], 1.55),
+    (through(tube([20.0, 0.0, 0.0])), ["s1", "s2"], 1.89),
+    (through(tube([0.0, 0.0, 0.0, 20.0])), ["s2", "s3"], 1.62),
     # A long gap beside a short one: the straight belly of a bottle bulges.
     (bottle([(60, 0), (60, 80), (30, 100), (30, 130)]), ["s0", "s1"], 10.4),
     (bottle([(60, 0), (60, 60), (30, 90), (30, 120)]), ["s0", "s1"], 5.09),
@@ -102,11 +109,7 @@ def test_a_loft_that_swings_out_names_the_place(
     assert found is not None
     assert share(found) > LIMIT
     assert found["mm"] == pytest.approx(mm, rel=0.02)
-    if len(features) == 7 and mm == 1.63:
-        # The two waves of the step are alike, so either may be named.
-        assert found["between"] in (between, ["s3", "s4"])
-    else:
-        assert found["between"] == between
+    assert found["between"] == between
 
 
 @pytest.mark.parametrize("shoulder", [60, 70, 80])
@@ -175,6 +178,22 @@ def test_gentle_shapes_stay_calm() -> None:
         through([SLOT, [circle("c", [0, 0], 20)], SLOT]),
     ]:
         assert share(swing(features)) < 0.03
+
+
+@pytest.mark.parametrize("profiles", [3, 4, 5, 6])
+def test_a_thin_fin_with_a_smooth_taper_stays_calm(profiles: int) -> None:
+    # Its limit is 0.2 mm, so the calm surface must bend as the fin does.
+    widths = [100 - 60 * (i / (profiles - 1)) ** 2 for i in range(profiles)]
+    assert share(swing(through([rect("e", 0, 0, width, 2) for width in widths]))) < 0.02
+
+
+@pytest.mark.parametrize("sizes", [
+    # The loft and the calm surface cross within a gap.
+    [(60, 0), (30, 30), (60, 60), (30, 120), (60, 130)],
+    [(60, 0), (40, 20), (40, 80), (30, 90)],
+])
+def test_a_swing_to_both_sides_of_a_gap_is_seen(sizes: list[tuple[float, float]]) -> None:
+    assert share(swing(bottle(sizes))) > LIMIT
 
 
 def test_straight_sides_have_no_swing() -> None:

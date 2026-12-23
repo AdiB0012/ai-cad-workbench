@@ -12,9 +12,10 @@ use crate::envelope::Warning;
 
 /// How far a loft may swing out, as a share of its thickness: four times a
 /// profile's area over its outline, the diameter of a round one. In the
-/// trials evenly bent tubes, a vase, a nose and a watering can the owner took
-/// as good stayed below 0.047. Bellies and necks that should be straight, a
-/// profile well out of line and sudden steps gave 0.055 and more (ACW-188).
+/// trials evenly bent tubes, a vase, a nose, a smoothly tapered fin and a
+/// watering can the owner took as good stayed below 0.043. Bellies and
+/// necks that should be straight, a profile well out of line and sudden
+/// steps gave 0.055 and more (ACW-188).
 pub const LIMIT: f64 = 0.05;
 
 /// By how much of itself a loft's share may change and still count as the
