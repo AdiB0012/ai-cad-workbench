@@ -321,12 +321,14 @@ export class ViewportScene {
   }
 
   /**
-   * Hides the bodies `handles` names, and shows every other one (F-109). A
-   * hidden body keeps its geometry, so showing it again costs nothing. It
-   * takes no click and no cut, and no view makes room for it.
+   * Hides the bodies `handles` names and the ghost's bodies `ghosts` names,
+   * and shows every other one (F-109). A hidden body keeps its geometry, so
+   * showing it again costs nothing. It takes no click and no cut, and no
+   * view makes room for it.
    */
-  setHidden(handles: Iterable<string>): void {
+  setHidden(handles: Iterable<string>, ghosts: Iterable<string>): void {
     this.hidden = new Set(handles);
+    this.ghost.setHidden(ghosts);
     for (const [handle, drawn] of this.bodies) {
       this.dress(handle, drawn);
     }
@@ -357,7 +359,7 @@ export class ViewportScene {
     this.requestRender();
   }
 
-  /** The bodies the ghost draws, for tests. */
+  /** The bodies the ghost shows, for the legend and for tests. */
   get ghosted(): number {
     return this.ghost.size;
   }
@@ -574,6 +576,11 @@ export class ViewportScene {
   /** How many faces and edges the selection marks, for tests. */
   get marked(): number {
     return this.selectionMarks.length;
+  }
+
+  /** How many picked faces the view draws, for tests. */
+  get picked(): number {
+    return this.highlights.length;
   }
 
   /** Draws the faces in `picked` over their bodies, in the picked colour. */

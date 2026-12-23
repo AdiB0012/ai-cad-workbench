@@ -55,6 +55,8 @@
   /** Measuring: up to two picked faces, and what the core measured on them (F-109). */
   let measuring = $state(false);
   let picks = $state<{ at: FaceAt; picked: Picked<FaceRef> }[]>([]);
+  /** How many of them the scene draws, for tests. */
+  let highlighted = $state(0);
   let lines = $state<Line[]>([]);
   /** Counts the measurements asked for, so only the newest answer shows. */
   let asked = 0;
@@ -182,7 +184,7 @@
     if (picks.length === 0) {
       return;
     }
-    const meshes = shownMeshes();
+    const meshes = inScene.filter((m) => !view.hidden.has(m.part));
     const kept = picks.flatMap(({ at, picked }) => {
       const part = meshes.find((m) => m.part === picked.part);
       const name = picked.ref?.face;
@@ -226,14 +228,29 @@
   }
 
   /**
-   * Hides the bodies of the parts the user hid (F-109), and brings the cut,
-   * the picks and the count of what is drawn in line with what shows. Parts
-   * of one shape share a mesh: it shows while one of them does.
+   * The parts whose meshes the scene draws, and those of the ghost. They
+   * follow the core's slices once the meshes have loaded, so a hidden part
+   * stays hidden meanwhile and a pick waits for its new mesh.
+   */
+  let inScene: PartMesh[] = [];
+  let inGhost: PartMesh[] = [];
+
+  /** The handles in `meshes` that only hidden parts have: parts of one shape share a mesh, which shows while one of them does. */
+  function hiddenHandles(meshes: PartMesh[]): string[] {
+    const handles = (parts: PartMesh[]) => parts.flatMap((m) => m.bodies.map((b) => b.handle));
+    const shown = new Set(handles(meshes.filter((m) => !view.hidden.has(m.part))));
+    return handles(meshes).filter((handle) => !shown.has(handle));
+  }
+
+  /**
+   * Hides the bodies of the parts the user hid, and their ghosts (F-109),
+   * and brings the cut, the picks and the count of what is drawn in line
+   * with what shows.
    */
   function followShown(current: ViewportScene): void {
-    const shown = new Set(shownMeshes().flatMap((m) => m.bodies.map((b) => b.handle)));
-    current.setHidden(core.meshes.flatMap((m) => m.bodies.map((b) => b.handle)).filter((handle) => !shown.has(handle)));
+    current.setHidden(hiddenHandles(inScene), hiddenHandles(inGhost));
     drawn = current.drawn;
+    ghosted = current.ghosted;
     keepSection(current);
     keepPicks();
     if (drawn.bodies === 0) {
@@ -446,15 +463,16 @@
         return;
       }
       current.setBodies(loaded.bodies);
+      inScene = meshes;
       unloaded = loaded.failed;
       followShown(current);
     });
   });
 
-  // The user hid a part or shows it again.
+  // The user hid a part or shows it again. New meshes are followed above,
+  // once the scene has them.
   $effect(() => {
-    void view.hidden.size;
-    for (const part of core.meshes) void view.hidden.has(part.part);
+    void [...view.hidden];
     const current = scene;
     if (current) untrack(() => followShown(current));
   });
@@ -463,7 +481,7 @@
   // the parts the change replaces see-through. A hidden part hides its ghost.
   $effect(() => {
     const current = scene;
-    const ghost = (core.pendingChange?.meshes ?? []).filter((m) => !view.hidden.has(m.part));
+    const ghost = core.pendingChange?.meshes ?? [];
     if (!current) {
       return;
     }
@@ -472,8 +490,9 @@
         return;
       }
       current.setGhost(loaded.bodies);
-      ghosted = current.ghosted;
+      inGhost = ghost;
       ghostUnloaded = loaded.failed;
+      followShown(current);
     });
   });
 
@@ -509,6 +528,7 @@
   // The picked faces show over their bodies, and the core measures them.
   $effect(() => {
     scene?.setPicked(picks.map((p) => p.at));
+    highlighted = scene?.picked ?? 0;
   });
 
   $effect(() => {
@@ -570,7 +590,7 @@
     data-standard-parts={drawn.standardParts}
     data-section={section ? `${section.axis}:${section.at.toFixed(2)}` : undefined}
     data-transparent={transparent}
-    data-picked={picks.length}
+    data-picked={highlighted}
     data-marked={marked}
     data-ghost={ghosted}
     class:measuring

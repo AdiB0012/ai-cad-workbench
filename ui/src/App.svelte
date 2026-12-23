@@ -70,11 +70,13 @@
   });
 
   // The parts a new plan or a waiting change points at show again when it
-  // arrives (F-109). The user may hide them once more meanwhile.
+  // arrives (F-109), also when one fix's preview takes the place of
+  // another's. The user may hide them once more meanwhile.
   const plan = $derived(coreState.chat.plans.find((p) => p.state === 'proposed')?.reply ?? null);
   const pointedAt = $derived(partsPointedAt(coreState).join(' '));
   $effect.pre(() => {
     void plan;
+    void coreState.fixes?.previewing;
     void pointedAt;
     untrack(() => view.setHidden(partsPointedAt(coreState), false));
   });

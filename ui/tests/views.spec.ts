@@ -64,6 +64,47 @@ async function clickAt(page: Page, at: [number, number, number], options: Parame
 /** The commands the window sent the core so far. */
 const commands = (page: Page) => page.evaluate(() => window.__acwMockCore?.calls.map((c) => c.command) ?? []);
 
+/** Makes the first extrusion of `part` `depth` mm deep, as a hand edit does; the part rebuilds. */
+async function deepen(page: Page, id: string, depth: number) {
+  await page.evaluate(
+    ([part, distance_mm]) =>
+      window.__acwMockCore?.invoke('edit_call', {
+        tool: 'set_feature',
+        input: { part, id: 'body', set: { distance_mm } },
+        label: 'Deeper',
+        based_on: 0,
+      }),
+    [id, depth] as const,
+  );
+}
+
+/** Asks the mocked model for a rear wheel `depth` mm deep, and approves its plan, so the change waits. */
+async function proposeWheel(page: Page, depth: number) {
+  await page.evaluate((distance_mm) => {
+    const core = window.__acwMockCore;
+    const call = { state: 'ok' as const, code: null, detail: null };
+    const plan = {
+      steps: ['Make the rear wheel wider'],
+      assertions: [{ id: 'wide', kind: 'size', part: 'wheel_rear', axis: 'Z', min_mm: distance_mm - 1, max_mm: distance_mm + 1 }],
+    };
+    const build = { part: 'wheel_rear', id: 'body', set: { distance_mm } };
+    core?.scriptReply({ pieces: ['A plan.'], calls: [{ id: 'p', tool: 'submit_plan', input: plan, ...call }] });
+    core?.scriptReply({ pieces: ['Building.'], calls: [{ id: 'b', tool: 'set_feature', input: build, ...call }] });
+    core?.scriptReply({ pieces: ['Built.'] });
+  }, depth);
+  await assistant(page).getByRole('textbox', { name: 'Message to the assistant' }).fill('A wider rear wheel');
+  await page.keyboard.press('Enter');
+  await expect(plan(page)).toContainText('Waits for your approval');
+}
+
+const assistant = (page: Page) => page.getByRole('complementary', { name: 'Assistant', exact: true });
+const plan = (page: Page) => assistant(page).getByRole('region', { name: 'Plan from the assistant' });
+
+async function approve(page: Page) {
+  await plan(page).getByRole('button', { name: 'Approve' }).click();
+  await expect(assistant(page).getByRole('group', { name: "The assistant's change" })).toBeVisible();
+}
+
 /** Turns the view with the mouse. */
 async function orbit(page: Page, dx: number, dy: number) {
   const box = (await canvas(page).boundingBox())!;
@@ -115,6 +156,11 @@ test('the eye hides and shows a part, and a hidden part takes no click, no measu
   // The click goes through to the wheel below. Both wheels are there; the first takes it.
   await clickAt(page, WHEEL_TOP);
   await expect(selection(page).getByRole('listitem')).toHaveText(['wheel_front: body.end']);
+  // An edge too: the nose cone in front of it hides it no more.
+  await clickAt(page, [60, -20, 25]);
+  await expect(selection(page).getByRole('listitem')).toHaveText([
+    'wheel_front: the edge between body.end and body.side[front]',
+  ]);
   // Where only the nose cone was, a click meets nothing.
   await clickAt(page, NOSE_ALONE);
   await expect(selection(page)).toHaveCount(0);
@@ -303,36 +349,118 @@ test('a plan and a change that waits show the hidden parts they point at', async
   const { errors } = await openCar(page);
   await only(page, 'side_pod').click();
   await shows(page, ['side_pod']);
-  await page.evaluate(
-    ([plan, build]) => {
-      const core = window.__acwMockCore;
-      const call = { state: 'ok' as const, code: null, detail: null };
-      core?.scriptReply({ pieces: ['A plan.'], calls: [{ id: 'p', tool: 'submit_plan', input: plan, ...call }] });
-      core?.scriptReply({ pieces: ['Building.'], calls: [{ id: 'b', tool: 'set_feature', input: build, ...call }] });
-      core?.scriptReply({ pieces: ['Built.'] });
-    },
-    [
-      {
-        steps: ['Make the rear wheel wider'],
-        assertions: [{ id: 'wide', kind: 'size', part: 'wheel_rear', axis: 'Z', min_mm: 29, max_mm: 31 }],
-      },
-      { part: 'wheel_rear', id: 'body', set: { distance_mm: 30 } },
-    ] as const,
-  );
-  const assistant = page.getByRole('complementary', { name: 'Assistant', exact: true });
-  await assistant.getByRole('textbox', { name: 'Message to the assistant' }).fill('A wider rear wheel');
-  await page.keyboard.press('Enter');
-  const plan = assistant.getByRole('region', { name: 'Plan from the assistant' });
-  await expect(plan).toContainText('Waits for your approval');
+  await proposeWheel(page, 30);
   await shows(page, ['side_pod', 'wheel_rear']);
 
   // The user may hide it once more; the change that then waits for Accept shows it again.
   await eye(page, 'wheel_rear').click();
   await shows(page, ['side_pod']);
-  await plan.getByRole('button', { name: 'Approve' }).click();
-  await expect(assistant.getByRole('group', { name: "The assistant's change" })).toBeVisible();
+  await approve(page);
   await expect(eye(page, 'wheel_rear')).toHaveAccessibleName('Hide wheel_rear');
   expect(errors).toEqual([]);
+});
+
+test('a hidden part stays hidden while it rebuilds, and a measured face keeps its mark', async ({ page }) => {
+  await openCar(page);
+  await page.getByRole('button', { name: 'Measure', exact: true }).click();
+  await clickAt(page, NOSE_TOP);
+  await expect(canvas(page)).toHaveAttribute('data-picked', '1');
+  await eye(page, 'side_pod').click();
+  await shows(page, ['nose_cone', 'wheel_front', 'wheel_rear']);
+
+  // Meshes that take a moment to load, and every count of drawn bodies meanwhile.
+  await page.evaluate(() => {
+    const mock = window.__acwMockCore!;
+    const original = mock.mesh.bind(mock);
+    mock.mesh = (handle: string) => new Promise((done) => setTimeout(() => done(original(handle)), 300));
+    const canvas = document.querySelector('main canvas')!;
+    const seen: (string | null)[] = [];
+    new MutationObserver(() => seen.push(canvas.getAttribute('data-bodies'))).observe(canvas, { attributeFilter: ['data-bodies'] });
+    (window as unknown as { __seen: typeof seen }).__seen = seen;
+  });
+  const extent = () => page.evaluate(() => window.__acwScene?.extent('z')?.[1]);
+  await deepen(page, 'side_pod', 80);
+  await expect.poll(() => page.evaluate(() => window.__acwMockCore?.calls.filter((c) => c.command === 'edit_call').length)).toBe(1);
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(() => (window as unknown as { __seen: string[] }).__seen)).toEqual([]);
+  expect(await extent()).toBe(50);
+
+  // The nose cone rebuilds: its measured face is marked on the new mesh.
+  await page.evaluate(() =>
+    window.__acwMockCore?.invoke('edit_call', {
+      tool: 'set_feature',
+      input: { part: 'nose_cone', id: 'body', set: { distance_mm: 55 } },
+      label: 'Deeper',
+      based_on: 1,
+    }),
+  );
+  await expect.poll(extent).toBe(55);
+  await expect(canvas(page)).toHaveAttribute('data-picked', '1');
+  await eye(page, 'side_pod').click();
+  await expect.poll(extent).toBe(80);
+});
+
+test('the ghost of a hidden part takes no room in the cut or the view', async ({ page }) => {
+  await openCar(page);
+  await proposeWheel(page, 120);
+  await approve(page);
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  await page.getByRole('button', { name: 'Section view' }).click();
+  const cut = page.getByRole('group', { name: 'Section' }).getByRole('slider', { name: 'Cut at' });
+  await expect(cut).toHaveAttribute('max', /^120/);
+  await eye(page, 'wheel_rear').click();
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '0');
+  await expect(cut).toHaveAttribute('max', '50');
+  await eye(page, 'wheel_rear').click();
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  await expect(cut).toHaveAttribute('max', /^120/);
+  await page.getByRole('button', { name: 'Section view' }).click();
+
+  // The fit after "Show only" already leaves the ghost out: another fit changes nothing.
+  await only(page, 'side_pod').click();
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '0');
+  const corner = async () => (await pointOf(page, [120, 25, 0])).map((c) => Math.round(c * 100) / 100);
+  const shown = await corner();
+  await page.keyboard.press('f');
+  await page.waitForTimeout(100);
+  expect(await corner()).toEqual(shown);
+});
+
+test('another fix for a hidden part shows it again (F-214)', async ({ page }) => {
+  await openProject(page, 'gearbox');
+  await project(page).getByRole('option', { name: /corners/ }).click();
+  const radius = project(page).getByRole('textbox', { name: 'radius_mm of motor_mount.corners' });
+  await radius.fill('30');
+  await radius.press('Enter');
+  const previews = page.getByRole('region', { name: 'Guided recovery' }).getByRole('button', { name: 'Preview fix' });
+  await expect(previews).toHaveCount(2);
+  await eye(page, 'motor_mount').click();
+  await previews.nth(1).click();
+  await expect(eye(page, 'motor_mount')).toHaveAccessibleName('Hide motor_mount');
+  await eye(page, 'motor_mount').click();
+  await expect(eye(page, 'motor_mount')).toHaveAccessibleName('Show motor_mount');
+  await previews.first().click();
+  await expect(eye(page, 'motor_mount')).toHaveAccessibleName('Hide motor_mount');
+});
+
+test('the eye and "Show only" cover nothing of a part\'s row in the narrowest panel', async ({ page }) => {
+  await openCar(page);
+  await page.getByRole('separator', { name: 'Resize the project panel' }).press('Home');
+  for (const id of PARTS) {
+    await only(page, id).focus();
+    const row = project(page).locator('.parts > li', { has: page.locator(`[data-action="part.eye.${id}"]`) });
+    const buttons = [await eye(page, id).boundingBox(), await only(page, id).boundingBox()];
+    const others = [await part(page, id).boundingBox(), await row.locator('.status').boundingBox(), await row.locator('.what').boundingBox()];
+    for (const button of buttons) {
+      for (const other of others) {
+        if (!button || !other) throw new Error('not in view');
+        const apart =
+          button.x + button.width <= other.x + 0.5 || other.x + other.width <= button.x + 0.5 ||
+          button.y + button.height <= other.y + 0.5 || other.y + other.height <= button.y + 0.5;
+        expect(apart, `${id}: ${JSON.stringify([button, other])}`).toBe(true);
+      }
+    }
+  }
 });
 
 test('another project starts with every part in view, and one part alone has nothing to be shown without', async ({ page }) => {

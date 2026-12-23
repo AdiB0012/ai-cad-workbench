@@ -9,7 +9,7 @@
   // its estimated mass for that target once its rebuild is known (F-600). A
   // right-click, or the keyboard's menu key, opens the menu of a feature or
   // a part (F-120). The eye beside each part hides it in the viewport and
-  // shows it again, and the button after its name shows only that part
+  // shows it again, and the button below the eye shows only that part
   // (F-109). Below the properties, the prints of the part in view
   // (F-903).
   import { getContext, tick } from 'svelte';
@@ -133,9 +133,10 @@
             <li>
               <div class="row" class:hidden>
                 <span class="eye"><ActionButton id={`part.eye.${part.id}`}><Icon name={hidden ? 'eyeOff' : 'eye'} size={14} /></ActionButton></span>
+                {#if core.parts.length > 1}<span class="only"><ActionButton id={`part.only.${part.id}`}><Icon name="only" size={14} /></ActionButton></span>{/if}
                 <!-- The menu key reaches this from the button inside. -->
                 <!-- svelte-ignore a11y_no_static_element_interactions -->
-                <span class="part" oncontextmenu={(event) => onpartmenu(event, part.id)}><ActionButton id={`selection.part.${part.id}`} variant="text">{part.id}</ActionButton>{#if core.parts.length > 1}<span class="only"><ActionButton id={`part.only.${part.id}`}><Icon name="only" size={14} /></ActionButton></span>{/if}</span>
+                <span class="part" oncontextmenu={(event) => onpartmenu(event, part.id)}><ActionButton id={`selection.part.${part.id}`} variant="text">{part.id}</ActionButton></span>
                 {#if part.made_for?.own}<span class="own">{t('target.own')}</span>{/if}
                 <!-- The status goes with the export button, so a narrow panel keeps them side by side. -->
                 <ExportMenu part={part.id}>
@@ -229,12 +230,14 @@
   .parts > li {
     padding: 3px 0 3px 8px;
   }
-  .eye {
+  .eye,
+  .only {
     position: absolute;
     top: 0;
     left: -20px;
   }
-  .eye :global(.ib) {
+  .eye :global(.ib),
+  .only :global(.ib) {
     width: 20px;
     height: 24px;
   }
@@ -242,33 +245,20 @@
   .hidden .eye :global(.ib) {
     color: var(--muted);
   }
-  /* Right after the name, over what follows: it shows while the pointer or
-     the focus is in the row, and while only this part shows. */
+  /* Below the eye, where it covers nothing at any width: it shows while the
+     pointer is on the part or the focus in its row, and while only this
+     part shows. */
   .only {
-    position: absolute;
-    top: 50%;
-    left: 100%;
-    transform: translateY(-50%);
-    z-index: 1;
-    margin-left: 2px;
-    border-radius: 6px;
-    background: var(--well);
+    top: 24px;
     opacity: 0;
   }
-  .row:hover .only,
+  .parts > li:hover .only,
   .row:focus-within .only,
   .only:has(:global([aria-pressed='true'])) {
     opacity: 1;
   }
-  .only :global(.ib) {
-    width: 22px;
-    height: 22px;
-  }
   .only :global(.ib[aria-pressed='true']) {
     color: var(--accent);
-  }
-  .part {
-    position: relative;
   }
   .row {
     position: relative;
