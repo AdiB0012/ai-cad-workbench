@@ -2,25 +2,22 @@
   // The form of a button of the Design tool bar (F-101, F-902;
   // docs/architecture.md, "Design tool bar"). It has the fields of the
   // right-click menu's form, and asks for what that one takes from the
-  // selection: an edge, a face, a sketch or the features to copy. It is no
-  // modal dialog: the view and the project tree stay usable beside it, and a
-  // click there fills it.
+  // selection: an edge, a face, a sketch or the features to copy. A click
+  // in the view or the project tree beside it fills it.
   import { getContext, onMount, tick, untrack } from 'svelte';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
-  import { isTextField } from '../lib/keyboard';
   import { pickHint } from '../lib/menu/actions';
   import { DESIGN_TOOLS, lockedBy, type DesignTool, type Way } from '../lib/menu/design-bar';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { barForm, choicesOf, takesPick, targetIn, type AskedField, type ToolForm, type Values } from '../lib/menu/forms';
-  import type { View } from '../lib/view.svelte';
   import ToolFields from './ToolFields.svelte';
+  import ToolPanel from './ToolPanel.svelte';
 
   let { button }: { button: DesignTool } = $props();
 
   const core = getContext<CoreState>('core');
   const menu = getContext<EditMenu>('menu');
-  const view = getContext<View>('view');
 
   // The form is made for one button: another button makes another form.
   const ways: readonly Way[] = untrack(() => DESIGN_TOOLS[button]);
@@ -32,8 +29,7 @@
   /** A feature the user picked that the form has no field for. */
   let misfit = $state<string | null>(null);
   let fields = $state<ToolFields>();
-  let box = $state<HTMLElement>();
-  let partSelect = $state<HTMLSelectElement>();
+  let panel = $state<ToolPanel>();
 
   const form = $derived(part ? formIn(part.id) : null);
   /** What to do while no part is chosen: a pick in the view that the tool takes chooses its part too. */
@@ -130,28 +126,20 @@
     menu.bar = null;
   }
 
-  // A click in the view picks for the form, so the focus stays in it: what
-  // the user types next is its value, not a shortcut of the view.
-  function onmousedown(event: MouseEvent): void {
-    if (event.target instanceof HTMLCanvasElement && box?.contains(document.activeElement)) event.preventDefault();
-  }
-
-  // Escape leaves the form, also with the focus in the view. In a text field
-  // elsewhere the key stays with that field.
-  function onkeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || view.dialog !== null || menu.open) return;
-    if (isTextField(event.target) && !box?.contains(event.target as Node)) return;
-    event.preventDefault();
+  function cancel(): void {
     if (fields) fields.cancel();
     else close();
   }
 </script>
 
-<svelte:document {onkeydown} {onmousedown} />
-
-<div class="form" role="dialog" aria-labelledby="design-form-title" bind:this={box}>
-  <h2 id="design-form-title">{t(ways.length > 1 && way.group === null ? way.label : `design.${button}`)}</h2>
-  <div class="body">
+<ToolPanel
+  bind:this={panel}
+  title={t(ways.length > 1 && way.group === null ? way.label : `design.${button}`)}
+  part={part?.id ?? null}
+  onpart={goTo}
+  oncancel={cancel}
+>
+  {#snippet lead()}
     {#if ways.length > 1}
       <div class="ways" role="radiogroup" aria-label={t('design.kind')}>
         {#each ways as one (one.label)}
@@ -162,123 +150,24 @@
         {/each}
       </div>
     {/if}
-    {#if core.parts.length > 1 || !part}
-      <div class="part">
-        <label for="design-part">{t('design.part')}</label>
-        <select id="design-part" bind:this={partSelect} value={part?.id ?? ''} onchange={(event) => goTo(event.currentTarget.value)}>
-          {#if !part}<option value="">{t('form.choose')}</option>{/if}
-          {#each core.parts as { id } (id)}<option value={id}>{id}</option>{/each}
-        </select>
-      </div>
-    {/if}
-    {#if form}
-      {#if misfit}<p class="misfit" role="status">{t('design.misfit', { feature: misfit })}</p>{/if}
-      <ToolFields
-        bind:this={fields}
-        bind:typed
-        {form}
-        scope={`design.${button}`}
-        locked={lockedBy(core)}
-        keepsFocus={() => partSelect !== undefined && document.activeElement === partSelect}
-        onclose={close}
-      />
-    {:else}
-      <p class="misfit" role="status">{choose}</p>
-    {/if}
-  </div>
-</div>
+  {/snippet}
+  {#if form}
+    {#if misfit}<p class="misfit" role="status">{t('design.misfit', { feature: misfit })}</p>{/if}
+    <ToolFields
+      bind:this={fields}
+      bind:typed
+      {form}
+      scope={`design.${button}`}
+      locked={lockedBy(core)}
+      keepsFocus={() => panel?.choosesPart() ?? false}
+      onclose={close}
+    />
+  {:else}
+    <p class="misfit" role="status">{choose}</p>
+  {/if}
+</ToolPanel>
 
 <style>
-  /* Beside the view tools, below the bar. It scrolls in a low window. */
-  .form {
-    --label: 84px;
-    pointer-events: auto;
-    flex: 0 1 auto;
-    align-self: flex-start;
-    box-sizing: border-box;
-    width: min(280px, calc(100% - 48px));
-    margin-left: 48px;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    box-shadow: var(--elev-2);
-  }
-  h2 {
-    flex: none;
-    margin: 0;
-    padding: 10px 14px 0;
-    font-size: 14px;
-    font-weight: 600;
-  }
-  .body {
-    min-height: 0;
-    overflow-y: auto;
-    padding: 10px 14px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  /* The buttons stay in sight when the fields scroll. */
-  .body :global(.choices) {
-    position: sticky;
-    bottom: -12px;
-    margin: -4px 0 -12px;
-    padding: 8px 0 12px;
-    background: var(--panel);
-  }
-  .ways {
-    display: flex;
-    gap: 2px;
-    padding: 2px;
-    background: var(--sunken);
-    border-radius: 7px;
-  }
-  .ways label {
-    position: relative;
-    flex: 1;
-    padding: 3px 8px;
-    border-radius: 5px;
-    text-align: center;
-    color: var(--muted);
-  }
-  .ways label.on {
-    background: var(--raised);
-    color: var(--text);
-    box-shadow: var(--elev-1);
-  }
-  .ways label:focus-within {
-    outline: 2px solid var(--accent);
-    outline-offset: 1px;
-  }
-  /* The segments show the choice. The radio over each one is for the pointer, the keyboard and screen readers. */
-  .ways input {
-    position: absolute;
-    inset: 0;
-    margin: 0;
-    opacity: 0;
-    cursor: pointer;
-  }
-  .part {
-    display: grid;
-    grid-template-columns: var(--label) minmax(0, 1fr);
-    align-items: center;
-    gap: 2px 10px;
-  }
-  .part label {
-    color: var(--muted);
-  }
-  select {
-    min-width: 0;
-    font: inherit;
-    padding: 4px 8px;
-    border: 1px solid var(--input-border);
-    border-radius: 6px;
-    background: var(--card);
-    color: var(--text);
-  }
   .misfit {
     margin: 0;
     font-size: 12px;

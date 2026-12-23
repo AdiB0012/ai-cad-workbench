@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.35, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.36, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,17 @@ Dec 23, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.36
+
+Version 0.36 cuts through the whole body without a length (ACW-104, F-101).
+
+| Area | Change |
+| --- | --- |
+| 2.7 Removing, naming and new parts | `create_part` refuses a name its file cannot have. |
+| 2.25 Named sizes | `through` is also the word for a cut that goes through. |
+| 2.26 Shapes in a sketch | How a cut follows a shape on a face. |
+| 3. Catalogue | `distance_mm` of `add_extrude@1` takes `through` for a cut. |
 
 ### Changes in version 0.35
 
@@ -435,7 +446,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - The intent records of its features stay, as a deleted feature's record does (F-207). The call's `intent`, when given, is a record of its own, `delete.<part>.<n>`, numbered from 1, since a part of the same id may be made and deleted again.
   - It reports the part and the ids of the features it held, in their order. One undo brings the part back whole.
 - **`set_alias`** adds an alias, points it at another face name, or removes it when `face` is left out. It reports the face it points at and the one it pointed at before (`was`). An alias points at a face name some feature makes, never at another alias (Appendix B, 5.1). A reference that uses the alias follows it to its new face, so the part rebuilds. An alias a reference still uses cannot be removed (`INVALID_INPUT`).
-- **`create_part`** adds a part with no body and no feature. Its first feature declares its body. A part that exists already refuses the call. A part gets its own manufacturing target from `set_target`, as every part does (F-800). `create_part` is `safe` and `set_target` is `confirm`, so a new part cannot change a target without the user's click.
+- **`create_part`** adds a part with no body and no feature. Its first feature declares its body. A part that exists already refuses the call, and so does a name its file cannot have: one longer than 64 characters, or one Windows keeps for a device, such as `con`. A part gets its own manufacturing target from `set_target`, as every part does (F-800). `create_part` is `safe` and `set_target` is `confirm`, so a new part cannot change a target without the user's click.
 - **`add_boolean`** never makes a body, so its `operation` has no `new`, and its `tool` is another body than the one it changes. It names no faces, so `faces_made` is empty.
 - **`add_loft`** lists each profile once. Each profile is one loop without holes; the rebuild refuses others. **`add_sweep`** takes another sketch as its path than its profile. A path is open lines and arcs, so a path with a circle or a shape is `INVALID_INPUT`.
 
@@ -698,7 +709,7 @@ A parameter is a size with a name, and the window shows each one with a slider. 
   - A number that is zero, that uses a parameter already or that the rules engine decides is none of its own, and the call fails with `INVALID_INPUT` at `field`, naming the ones there are. A `split_joint` has none at all: the rules engine sizes both of its ends, which have to match (2.23). A size that a print's correction was made for is none either: a slider would take the correction to a size that no print showed (F-904, 2.20). A name that is taken is refused at `name`.
 - **`rename_parameter`** changes the name everywhere it is used: in the features, suppressed ones too, in the other parameters, in the skeleton and in the places of parts. It lists them. The parameter's intent record goes with it.
 - **`delete_parameter`** removes a parameter that nothing uses. While something uses it, the call fails with `INVALID_INPUT` and names the users, so a size is never lost. The parameter's intent record goes with it.
-- `through` is no name for a new parameter, in `set_parameter` and in a plan too: it is the word for a hole's depth that goes through.
+- `through` is no name for a new parameter, in `set_parameter` and in a plan too: it is the word for a hole's depth, or a cut's distance, that goes through.
 - The intent record of a parameter is `parameter.<name>` (F-207).
 
 ### 2.26 Shapes in a sketch
@@ -712,6 +723,7 @@ A parameter is a size with a name, and the window shows each one with a slider. 
 - **A polygon** takes exactly one of `across_flats_mm` and `across_corners_mm`.
 - **Named sizes.** `make_parameter` takes a shape's sizes as well (2.25), such as `entities[left].slot.between_centres_mm` or `entities[nut].polygon.sides`. Two equal slots of one sketch follow one parameter.
 - **Measurements** are those of the lines and arcs the shape draws: one closed loop and its area.
+- **A cut from a face** runs into the part: a sketch on a face looks out of it, so `add_extrude` takes `direction` `reverse` with `operation` `cut` (Appendix B, 4.2). With `distance_mm` `through`, the cut runs through the whole body, however thick it is or becomes. Every other operation needs a length, and `through` is `INVALID_INPUT` at `distance_mm` there.
 
 ### 2.27 Reading what a feature was made with
 

@@ -137,6 +137,10 @@ describe('schema', () => {
     expect(insert.refused).toEqual(['diameter_mm', 'depth_mm']);
     expect(rulesOf(hole, { kind: 'clearance' }).refused).toEqual(['diameter_mm']);
     expect(rulesOf(hole, { kind: 'clearance' }).words).toEqual({});
+    // A length that is not there yet is not a cut through the body.
+    const extrude = tool('add_extrude').input;
+    expect(rulesOf(extrude, {}).words).toEqual({});
+    expect(rulesOf(extrude, { distance_mm: 'through' }).words).toEqual({ operation: ['cut'] });
     const standard = tool('add_standard_part').input;
     expect(rulesOf(standard, { kind: 'nut' })).toMatchObject({ refused: ['length_mm'], words: { style: ['hex', 'thin'] } });
   });
@@ -279,6 +283,12 @@ describe('a tool form', () => {
     });
     expect(holds(tool('add_hole').input, input)).toBe(true);
     expect(inputOf(form, { ...values, at: ['10', ''] }, [])).toBeNull();
+    // One hole at each of several positions is one feature.
+    expect(inputOf(form, { ...values, at: ['10', '-5.5', '20', 'w / 2'] }, ['w'])?.at).toEqual([
+      { id: 'p1', at_mm: [10, -5.5] },
+      { id: 'p2', at_mm: [20, { expr: 'w / 2' }] },
+    ]);
+    expect(inputOf(form, { ...values, at: ['10', '-5.5', '', ''] }, [])).toBeNull();
   });
 
   it('follows the kind of a standard part', () => {
@@ -588,13 +598,14 @@ describe("the tool bar's forms", () => {
     };
     for (const button of DESIGN_BUTTONS) {
       const ways: readonly Way[] = DESIGN_TOOLS[button];
-      for (const way of ways) {
+      // Sketch has a form of its own (shapes.ts).
+      for (const way of button === 'sketch' ? [] : ways) {
         const selection = way.tool === 'add_hole' ? [face('base.end')] : [edge('base.end', 'base.side[a]')];
         const input = send(formOn(way.tool, part, selection, way.group), part, typed);
         expect(holds(tool(way.tool).input, input), `${button}: ${JSON.stringify(input)}`).toBe(true);
       }
     }
-    // A sketch's shapes are more than a form can ask for.
+    // A sketch's shapes are more than a form made from the schema can ask for.
     expect(barForm(tool('add_sketch'), targetIn(part, [], MESHES))).toBeNull();
   });
 });

@@ -8,6 +8,7 @@ import type { CoreState } from '../core-state.svelte';
 import { isMessageKey, t } from '../i18n/index.svelte';
 import type { View } from '../view.svelte';
 import type { EditMenu } from './edit-menu.svelte';
+import { lockedBy, openTool } from './design-bar';
 import { formsFor, rankOf, takesReferences, targetOf } from './forms';
 import { offersJoints, startOf } from '../joints/pieces';
 import type { FieldKind } from './schema';
@@ -110,9 +111,26 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
     });
   }
   const offered = (name: string) => core.tools.find((tool) => tool.name === name);
+  const face = first.reference && 'face' in first.reference ? first.reference.face : null;
+  // A shape lies on a flat face, or on a base plane of the part. Its form
+  // stays open beside the view (F-107).
+  const flat = face !== null && target?.body != null && (menu.flat?.({ part: first.part, face }) ?? true);
+  if (selection.length === 1 && (flat || first.kind === 'part') && offered('add_sketch') && offered('add_extrude')) {
+    const why = () => (menu.sending ? 'design.sending' : lockedBy(core));
+    entries.unshift({
+      group: 'tools',
+      action: {
+        id: 'selection.add_shape',
+        label: () => 'menu.shape',
+        title: () => (face === null ? 'menu.shapePartTitle' : 'menu.shapeFaceTitle'),
+        enabled: () => why() === null,
+        why,
+        run: () => openTool({ actions, view, menu }, 'sketch'),
+      },
+    });
+  }
   // `place_part` takes more than a short form asks, so it has a form of its
   // own in Assemble mode (F-111).
-  const face = first.reference && 'face' in first.reference ? first.reference.face : null;
   if (selection.length === 1 && (face !== null || first.kind === 'part') && offered('place_part')) {
     entries.push({
       group: 'tools',

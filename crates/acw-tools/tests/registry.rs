@@ -431,7 +431,10 @@ fn the_checked_input_is_stored_in_a_stable_form() {
     let Call::AddExtrude(typed) = checked.call() else {
         panic!();
     };
-    assert_eq!(typed.distance_mm.0, Quantity::Expr("rail_h".into()));
+    let acw_tools::tools::Depth::Length(distance) = &typed.distance_mm else {
+        panic!();
+    };
+    assert_eq!(distance.0, Quantity::Expr("rail_h".into()));
 }
 
 /// The action log stores the checked input (`Call::input`); every tool's
