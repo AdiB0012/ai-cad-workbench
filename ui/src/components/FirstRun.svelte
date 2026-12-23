@@ -1,10 +1,10 @@
 <script lang="ts">
   // The first-run guide (spec section 7, "First run"; NF-18, AC-16): four
   // steps from the first start to a motor mount the user can print. It is
-  // no dialog: every panel stays usable beside it. The steps that set the
-  // app up, and every step while no project is open, show as a card over
-  // the empty viewport; with a project open, the guide is a strip above the
-  // model and names the one thing to do next. What is done comes from the
+  // no dialog: every panel stays usable beside it. The two steps that set
+  // the app up, and every step while no project is open, show as a card over
+  // the viewport. With a project open, the other two are a strip above the
+  // model that names the one thing to do next. What is done comes from the
   // core's slices (lib/first-run.ts), so it follows what the user does
   // elsewhere too. The step in view changes only on a click, so nothing
   // jumps away under the user.
@@ -193,7 +193,7 @@
       <ActionButton id="firstRun.toModel" variant="text" tone="primary" />
     {:else if stage === 'ask'}
       <ActionButton id="firstRun.write" variant="text" tone="primary" />
-    {:else if stage === 'checking' || stage === 'fix'}
+    {:else if stage === 'checking' || stage === 'unchecked' || stage === 'fix'}
       <ActionButton id="firstRun.checks" variant="text" tone="secondary" />
     {:else if stage === 'save' && part && actions.has(`export.slicer.${part.id}`)}
       {#key part.id}<ActionButton id={`export.slicer.${part.id}`} variant="text" tone="primary" />{/key}

@@ -60,16 +60,33 @@ describe('the first-run guide (NF-18)', () => {
     const claude = { ...defaultModels(), provider: 'anthropic' as const };
     expect(modelGap(using({ models: claude }))).toBe('no_key');
     const keys = { providers: [{ provider: 'anthropic', saved: true }], error: null };
-    expect(modelGap(using({ models: claude, keys }))).toBeNull();
+    // Until detection answers, nobody knows whether the key or the model works.
+    expect(modelGap(using({ models: claude, keys }))).toBe('checking');
+    const answered = { ...claude, anthropic: { ...claude.anthropic, capabilities: { ...claude.anthropic.capabilities!, detected: true } } };
+    expect(modelGap(using({ models: answered, keys }))).toBeNull();
     expect(modelGap(using({ models: claude, keys, privacy: { ...facts.privacy, local_only: true } }))).toBe('local_only');
     const capabilities = { ...claude.anthropic.capabilities!, error: { code: 'model_refused', detail: '401' } };
     const refused = { ...claude, anthropic: { ...claude.anthropic, capabilities } };
     expect(modelGap(using({ models: refused, keys }))).toBe('refused');
     const plan = { ...defaultModels(), provider: 'claude_code' as const };
     expect(modelGap(using({ models: { ...plan, claude_code: { ...plan.claude_code, signed_in: false } } }))).toBe('signed_out');
-    expect(modelGap(using({ models: { ...plan, claude_code: { ...plan.claude_code, signed_in: true } } }))).toBeNull();
+    const known = { ...plan.claude_code.capabilities!, detected: true };
+    expect(modelGap(using({ models: { ...plan, claude_code: { ...plan.claude_code, signed_in: true, capabilities: known } } }))).toBeNull();
     const talks = { ...facts.chat, model: 'tiny', abilities: { ...facts.chat.abilities, tools: false } };
     expect(modelGap({ ...facts, chat: talks })).toBe('no_tools');
+  });
+
+  it('waits for detection before it goes on, but not when it opens', async () => {
+    const facts = factsOf(await slicesOf('/projects/gearbox', null));
+    facts.firstRun = { ...facts.firstRun, printer_picked: true };
+    facts.chat = { ...facts.chat, model: 'claude-sonnet-5-5' };
+    facts.keys = { providers: [{ provider: 'anthropic', saved: true }], error: null };
+    facts.models = { ...defaultModels(), provider: 'anthropic' };
+    facts.parts = [];
+    expect(modelGap(facts)).toBe('checking');
+    expect(stepDone('model', facts)).toBe(false);
+    expect(firstOpenStep(facts)).toBe('part');
+    expect(mountStage(facts)).toBe('ask');
   });
 
   it('offers the way that needs least first', async () => {
@@ -98,6 +115,13 @@ describe('the first-run guide (NF-18)', () => {
       mountStage({ ...facts, parts: [at(mount, status, blockers)] });
     expect(stage('modeled', [{ kind: 'building' }])).toBe('checking');
     expect(stage('modeled', [{ kind: 'unchecked', check: 'min_wall' }])).toBe('checking');
+    // A check that failed is not run again until the part changes.
+    const parts = [at(mount, 'modeled', [{ kind: 'unchecked', check: 'min_wall' }])];
+    const [checks] = facts.checks.filter((c) => c.part === mount.id);
+    const error = { code: 'worker_failed', detail: 'the worker stopped' };
+    expect(mountStage({ ...facts, parts, checks: [{ ...checks!, state: 'checked', error }] })).toBe('unchecked');
+    // The other checks still wait for the worker.
+    expect(mountStage({ ...facts, parts, checks: [{ ...checks!, state: 'checking', error }] })).toBe('checking');
     expect(stage('modeled', [{ kind: 'finding', check: 'overhang', outcome: 'warn' }])).toBe('fix');
     expect(stage('planned', [{ kind: 'does_not_rebuild' }])).toBe('fix');
     expect(stage('checked')).toBe('save');
@@ -109,14 +133,21 @@ describe('the first-run guide (NF-18)', () => {
 
   it('takes the part that can be printed, else the newest', async () => {
     const facts = factsOf(await slicesOf('/projects/gearbox'));
-    const [mount, gear] = facts.parts as [PartView, PartView];
-    expect(firstPart({ ...facts, parts: [at(mount, 'checked'), at(gear, 'checked')] })?.id).toBe(gear.id);
-    expect(firstPart({ ...facts, parts: [at(mount, 'print_ready'), at(gear, 'checked')] })?.id).toBe(mount.id);
+    const begun = (part: PartView, at: string): PartView => ({
+      ...part,
+      features: part.features.map((f) => ({ ...f, intent: { text: 'why', author: 'ai', at } })),
+    });
+    // The core lists parts by name, not by age: here the first one is newer.
+    const mount = begun(facts.parts[0]!, '2026-12-23T08:00:00Z');
+    const gear = begun(facts.parts[1]!, '2026-12-01T08:00:00Z');
+    expect(firstPart({ ...facts, parts: [at(mount, 'checked'), at(gear, 'checked')] })?.id).toBe(mount.id);
+    expect(firstPart({ ...facts, parts: [at(gear, 'checked'), at(mount, 'checked')] })?.id).toBe(mount.id);
+    expect(firstPart({ ...facts, parts: [at(mount, 'checked'), at(gear, 'print_ready')] })?.id).toBe(gear.id);
   });
 
   it('prints the coupon for the printer and material of the first part', async () => {
     const facts = factsOf(await slicesOf('/projects/gearbox'));
-    const target = facts.parts.at(-1)?.made_for?.target;
+    const target = firstPart(facts)?.made_for?.target;
     const pair = couponPair(facts);
     expect(pair).toEqual({ printer: target?.printer.id, material: target?.material.id });
     expect(calibrated(facts)).toBe(false);

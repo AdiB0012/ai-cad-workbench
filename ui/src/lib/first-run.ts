@@ -17,7 +17,7 @@ export type GuideStep = (typeof GUIDE_STEPS)[number];
 /** The slices the guide reads. */
 export type GuideFacts = Pick<
   CoreState,
-  'chat' | 'fits' | 'firstRun' | 'keys' | 'models' | 'parts' | 'printers' | 'privacy' | 'project'
+  'chat' | 'checks' | 'fits' | 'firstRun' | 'keys' | 'models' | 'parts' | 'printers' | 'privacy' | 'project'
 >;
 
 /**
@@ -53,7 +53,7 @@ export function mountRequest(): string {
 }
 
 /** Why the model in use cannot build the first part yet, or `null` when it can. */
-export type ModelGap = 'none' | 'local_only' | 'no_key' | 'signed_out' | 'refused' | 'no_tools';
+export type ModelGap = 'none' | 'local_only' | 'no_key' | 'signed_out' | 'refused' | 'checking' | 'no_tools';
 
 /** What the model in use still needs (F-300, F-302, F-304, F-306, F-313). */
 export function modelGap({ chat, keys, models, privacy }: GuideFacts): ModelGap | null {
@@ -63,6 +63,9 @@ export function modelGap({ chat, keys, models, privacy }: GuideFacts): ModelGap 
   if (provider === 'anthropic' && keys.providers.find((k) => k.provider === provider)?.saved === false) return 'no_key';
   if (provider === 'claude_code' && models.claude_code.signed_in === false) return 'signed_out';
   if (provider && models[provider].capabilities?.error) return 'refused';
+  // Until detection answers, a wrong key or a model without tools would
+  // pass for one that can build (F-302).
+  if (provider && models[provider].capabilities?.detected === false) return 'checking';
   return chat.abilities.tools ? null : 'no_tools';
 }
 
@@ -75,16 +78,22 @@ export function firstWay({ models, privacy }: GuideFacts): ModelProvider {
 
 const isPrintable = (part: PartView) => ['print_ready', 'printed', 'fit_confirmed'].includes(part.lifecycle.status);
 
+/** When a part got its first feature, in UTC (F-207). The core lists parts by name, which says nothing of their age. */
+const begun = (part: PartView) => part.features.reduce((first, { intent }) => (intent && (!first || intent.at < first) ? intent.at : first), '');
+
 /** The first part, once it has geometry: one that can be printed, or the newest. */
 export function firstPart({ parts }: GuideFacts): PartView | null {
-  return parts.find(isPrintable) ?? parts.filter((part) => part.features.length > 0).at(-1) ?? null;
+  const built = parts.filter((part) => part.features.length > 0);
+  const newest = built.reduce<PartView | null>((last, part) => (last && begun(part) < begun(last) ? last : part), null);
+  return parts.find(isPrintable) ?? newest;
 }
 
 /**
  * Where the first part stands, by what the user does next: open a project,
  * connect a model, send the request, answer the assistant's questions,
  * approve its plan, allow a call, wait, accept the change, look at a check's
- * finding, or export the part for the slicer. `done` once it can be printed.
+ * finding or at why a check could not run, or export the part for the slicer.
+ * `done` once it can be printed.
  */
 export type MountStage =
   | 'project'
@@ -96,6 +105,7 @@ export type MountStage =
   | 'wait'
   | 'accept'
   | 'checking'
+  | 'unchecked'
   | 'fix'
   | 'save'
   | 'done';
@@ -113,14 +123,22 @@ export function mountStage(facts: GuideFacts): MountStage {
   if (chat.turn !== null) return 'wait';
   if (chat.waiting !== null) return WAITING[chat.waiting];
   const part = firstPart(facts);
-  if (part === null) return modelGap(facts) === null ? 'ask' : 'model';
+  // A message waits for detection on its own, so the request needs no answer yet.
+  if (part === null) return ready(modelGap(facts)) ? 'ask' : 'model';
   if (isPrintable(part)) return 'done';
   const { blockers } = part.lifecycle.next;
   // A check that waits comes back on its own; a finding, a part that does
   // not rebuild and a missing target need the user.
   if (blockers.some((b) => !['building', 'unchecked'].includes(b.kind))) return 'fix';
-  return blockers.length > 0 ? 'checking' : 'save';
+  if (blockers.length === 0) return 'save';
+  // A check that failed or whose worker stopped runs again only once the
+  // part changes, so waiting for it would never end.
+  const stopped = facts.checks.some((c) => c.part === part.id && c.state !== 'checking' && c.error !== null);
+  return stopped && blockers.every((b) => b.kind === 'unchecked') ? 'unchecked' : 'checking';
 }
+
+/** Whether the model can take a request: nothing is missing, or detection still asks. */
+const ready = (gap: ModelGap | null) => gap === null || gap === 'checking';
 
 /** The printer and material the coupon is printed with: those of the first part. */
 export function couponPair(facts: GuideFacts): { printer: string; material: string } {
@@ -140,7 +158,7 @@ export function calibrated(facts: GuideFacts): boolean {
 }
 
 /** Whether the calibration can move the first part's holes to the measured fits (F-501). */
-export function canMoveFits(facts: GuideFacts & Pick<CoreState, 'checks'>): boolean {
+export function canMoveFits(facts: GuideFacts): boolean {
   const part = firstPart(facts);
   return facts.checks.some((c) => c.part === part?.id && (c.fits?.ready.length ?? 0) > 0);
 }
@@ -158,9 +176,14 @@ export function stepDone(step: GuideStep, facts: GuideFacts): boolean {
   }
 }
 
-/** The step the guide opens at: the first one that is not done, or the last. */
+/**
+ * The step the guide opens at: the first one that is not done, or the last.
+ * At the start of the app, detection still asks the model picked before; that
+ * is no reason to go back to the model step.
+ */
 export function firstOpenStep(facts: GuideFacts): GuideStep {
-  return GUIDE_STEPS.find((step) => !stepDone(step, facts)) ?? 'coupon';
+  const done = (step: GuideStep) => (step === 'model' ? ready(modelGap(facts)) : stepDone(step, facts));
+  return GUIDE_STEPS.find((step) => !done(step)) ?? 'coupon';
 }
 
 /** The minutes the first printable part took, rounded up, so 15 never hides more (AC-16). */

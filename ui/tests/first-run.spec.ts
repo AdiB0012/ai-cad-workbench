@@ -166,7 +166,7 @@ test('the first start leads from the printer to a motor mount for the slicer and
   await expect(guide(page)).toContainText('one click on “Use calibrated fits” updates the part');
   await button(page, 'Show the checks').click();
   await page.getByRole('button', { name: 'Use calibrated fits' }).click();
-  await expect(guide(page)).toContainText('New parts use your measured fits.');
+  await expect(guide(page)).toContainText('New projects start with your measured fits.');
 
   await button(page, 'Finish').click();
   await expect(guide(page)).toHaveCount(0);
