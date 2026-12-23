@@ -394,9 +394,10 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 /// A session saves two keys, sends one to a model that quotes it back in
-/// its refusal, edits by hand and closes. No file it wrote holds a key:
-/// settings, library, project, agent log and caches alike; nor does
-/// anything the window was sent.
+/// its refusal, edits by hand, pastes the other key into a message and
+/// closes. No file it wrote holds a key: settings, library, project, agent
+/// log, conversation and caches alike; nor does anything the core sent the
+/// window on its own.
 #[test]
 fn a_session_that_sends_a_key_writes_it_nowhere() {
     let dir = tempfile::TempDir::new().unwrap();
@@ -447,6 +448,12 @@ fn a_session_that_sends_a_key_writes_it_nowhere() {
         .unwrap();
     assert_eq!(edited["result"]["ok"], true, "{edited}");
     let window = run.sent_to_window();
+    // The user pastes a key into a message. The window shows what they
+    // typed; the conversation's file does not keep it (D-11).
+    let typed = format!("Does the provider take my key {SHAPED_KEY}?");
+    assert_eq!(run.ask(&typed)["state"], "failed");
+    let shown = run.slices();
+    assert_eq!(shown["chats"]["save_error"], Value::Null, "{shown}");
     run.invoke("project_close", json!({})).unwrap();
 
     let mut files = Vec::new();
@@ -462,6 +469,19 @@ fn a_session_that_sends_a_key_writes_it_nowhere() {
     }
     assert!(names.iter().any(|n| n.starts_with("data")), "{names:?}");
     assert!(names.iter().any(|n| n.contains("agent")), "{names:?}");
+    let chat = files
+        .iter()
+        .find(|f| {
+            f.parent()
+                .is_some_and(|dir| dir.ends_with("logs/agent/chats"))
+        })
+        .expect("the conversation has a file");
+    let chat = std::fs::read_to_string(chat).unwrap();
+    assert!(chat.contains("How thick is the plate?"), "{chat}");
+    assert!(
+        chat.contains("Does the provider take my key [redacted]?"),
+        "{chat}"
+    );
     for file in &files {
         let bytes = std::fs::read(file).unwrap();
         for key in [PLAIN_KEY, SHAPED_KEY] {

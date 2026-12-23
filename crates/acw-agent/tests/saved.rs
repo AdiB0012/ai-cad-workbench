@@ -1,6 +1,9 @@
 //! The conversation in its file (D-11, NF-08, NF-12, NF-13): what is
 //! written, and what comes back after the app closed.
 
+// Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
+#![allow(clippy::unwrap_used)]
+
 use acw_agent::saved::{CHAT_SCHEMA_VERSION, head};
 use acw_agent::{
     Answered, Cause, Check, Confirm, Conversation, Depth, Finished, Host, Outcome, PlanInput,

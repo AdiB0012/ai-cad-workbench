@@ -156,6 +156,71 @@ fn a_reply_streams_in_pieces_and_ends_in_the_conversation() {
     assert_eq!(asked[1].messages.len(), 3);
 }
 
+/// The conversation is there when the project opens again, the model gets
+/// it, and a new one sends the model none of it; the user goes back to the
+/// first (D-11).
+#[test]
+fn a_conversation_outlives_its_project_and_a_new_one_starts_empty() {
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [
+            Script::reply(&["It is 4.4 mm wide."]),
+            Script::reply(&["For the heat insert."]),
+            Script::reply(&["A 608."]),
+        ],
+    ));
+    let s = session(Some(Arc::clone(&model)));
+    let folder = s._dir.path().join("gearbox");
+    let slices = || s.invoke("project_snapshot", json!({})).unwrap()["slices"].clone();
+    let ask = |text: &str| {
+        s.invoke("chat_send", json!({ "text": text })).unwrap();
+        while !s.next_chat()["turn"].is_null() {}
+    };
+    let empty = json!({ "items": [], "current": null, "save_error": null, "foreign": false });
+    assert_eq!(slices()["chats"], empty);
+
+    ask("How wide is that hole?");
+    let first = slices()["chats"]["current"].clone();
+    assert_eq!(slices()["chats"]["items"][0]["id"], first);
+    assert_eq!(
+        slices()["chats"]["items"][0]["first"],
+        "How wide is that hole?"
+    );
+
+    s.invoke("project_close", json!({})).unwrap();
+    assert_eq!(slices()["chat"]["messages"], json!([]));
+    assert_eq!(slices()["chats"], empty);
+    s.invoke(
+        "project_open",
+        json!({ "folder": folder.to_str().unwrap() }),
+    )
+    .unwrap();
+    let opened = slices();
+    assert_eq!(opened["chats"]["current"], first);
+    assert_eq!(opened["chat"]["messages"][1]["text"], "It is 4.4 mm wide.");
+    // The answer that follows knows it.
+    while s.patches.try_recv().is_ok() {}
+    ask("Why?");
+    assert_eq!(model.requests()[1].messages.len(), 3);
+
+    s.invoke("chat_new", json!({})).unwrap();
+    assert_eq!(slices()["chat"]["messages"], json!([]));
+    assert_eq!(slices()["chats"]["current"], Value::Null);
+    while s.patches.try_recv().is_ok() {}
+    ask("Which bearing fits an 8 mm shaft?");
+    assert_eq!(model.requests()[2].messages.len(), 1);
+    assert_eq!(slices()["chats"]["items"].as_array().unwrap().len(), 2);
+
+    s.invoke("chat_open", json!({ "id": first })).unwrap();
+    assert_eq!(
+        slices()["chat"]["messages"][3]["text"],
+        "For the heat insert."
+    );
+    let unknown = s.invoke("chat_open", json!({ "id": "../../project" }));
+    assert_eq!(unknown.unwrap_err()["code"], "no_chat");
+    assert_eq!(slices()["chats"]["current"], first);
+}
+
 /// A thinking model says so before its text, and the reply says it
 /// thought: a reply its reasoning cut off with no text can say why
 /// (F-302, F-309).
