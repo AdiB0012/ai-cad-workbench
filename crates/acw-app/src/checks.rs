@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 
 use acw_checks::{Check, CheckResult, NotChecked, Status};
 use acw_print::Catalog;
+use acw_tools::acceptance::Covered;
 use acw_tools::{CommandPath, ErrorCode, ToolError};
 use serde::Serialize;
 
@@ -37,6 +38,27 @@ pub enum ChecksState {
     Unchecked,
 }
 
+/// A warning the user accepted, and the part still gives (F-900).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AcceptedView {
+    pub check: Check,
+    /// Why, in the user's words.
+    pub reason: Option<String>,
+    /// Whether the part prints that way only with support, so the slicer
+    /// must have it turned on.
+    pub supports: bool,
+}
+
+impl From<Covered> for AcceptedView {
+    fn from(covered: Covered) -> Self {
+        Self {
+            check: covered.check,
+            reason: covered.reason,
+            supports: covered.check.needs_support(),
+        }
+    }
+}
+
 /// One part's checks.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PartChecksView {
@@ -47,10 +69,14 @@ pub struct PartChecksView {
     pub made_for: Option<MadeFor>,
     /// One result for each check that ran, in the order of the check list.
     pub results: Vec<CheckResult>,
+    /// The warnings among `results` the user accepted. Their results stay
+    /// warnings: the part still prints that way.
+    pub accepted: Vec<AcceptedView>,
     /// The checks that could not run because the target lacks what they
     /// measure against, such as a line width, each with the reason.
     pub not_checked: Vec<NotChecked>,
-    /// The worst of the results' statuses.
+    /// The worst of the results' statuses. An accepted warning counts as a
+    /// note, since it holds nothing.
     pub worst: Option<Status>,
     /// Why a check has no result. `code` is one of `no_target`,
     /// `target_unusable`, `not_built`, `rebuild_stopped`, `check_failed`,
@@ -61,6 +87,13 @@ pub struct PartChecksView {
     pub fits: Option<FitFlag>,
     /// How the part lies on the plate, and the ways to lay it down (F-506).
     pub orientation: OrientationView,
+}
+
+impl PartChecksView {
+    /// Whether the user accepted the warning `check` gives.
+    pub fn accepts(&self, check: Check) -> bool {
+        self.accepted.iter().any(|a| a.check == check)
+    }
 }
 
 /// What one part's worker is asked for now: its checks, or the ways to lay
@@ -116,26 +149,31 @@ pub fn view(
                 orientation.score(path.part_orientations(&part, run), checked);
             }
             match checks {
-                Ok(checked) => PartChecksView {
-                    state: if checked.waiting.is_empty() {
-                        ChecksState::Checked
-                    } else {
-                        ChecksState::Checking
-                    },
-                    worst: acw_checks::worst(&checked.checks.results),
-                    results: checked.checks.results,
-                    not_checked: checked.checks.not_checked,
-                    error: checked.failed.as_ref().map(check_failure),
-                    part,
-                    made_for,
-                    fits,
-                    orientation,
-                },
+                Ok(checked) => {
+                    let accepted: Vec<Check> = checked.accepted.iter().map(|a| a.check).collect();
+                    PartChecksView {
+                        state: if checked.waiting.is_empty() {
+                            ChecksState::Checked
+                        } else {
+                            ChecksState::Checking
+                        },
+                        worst: acw_checks::worst(&checked.checks.results, &accepted),
+                        results: checked.checks.results,
+                        accepted: checked.accepted.into_iter().map(Into::into).collect(),
+                        not_checked: checked.checks.not_checked,
+                        error: checked.failed.as_ref().map(check_failure),
+                        part,
+                        made_for,
+                        fits,
+                        orientation,
+                    }
+                }
                 Err(error) => PartChecksView {
                     part,
                     state: ChecksState::Unchecked,
                     made_for,
                     results: Vec::new(),
+                    accepted: Vec::new(),
                     not_checked: Vec::new(),
                     worst: None,
                     error: Some(error),

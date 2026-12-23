@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 pub use acw_rules::fit::FitClass;
 pub use acw_rules::hole::FitValue;
@@ -42,6 +43,9 @@ pub struct PartGraph {
     /// modeled, its +Z up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<Orientation>,
+    /// The print warnings the user accepted (F-900).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accepted: Vec<Accepted>,
     pub bodies: Vec<String>,
     /// Short names that point at a face name, such as `top`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -66,6 +70,24 @@ pub struct Orientation {
     /// score. Absent: its shape suggests one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load: Option<Axis>,
+}
+
+/// A print warning the user accepted (Appendix B, section 2; F-900). It
+/// changes nothing in the model. The core only keeps it: whether it still
+/// covers what a check finds is decided where the checks run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Accepted {
+    /// The check that warned, by its name.
+    pub check: String,
+    /// The target it warned for, by its name in `targets.lock`.
+    pub target: String,
+    /// Why the user accepts it, in their own words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// What the check had found: the fields of its result, such as the
+    /// faces and the measured value.
+    pub found: Map<String, Value>,
 }
 
 /// The fields every feature has (Appendix B, 4.1).

@@ -17,7 +17,8 @@
 //!   (F-802).
 //!   `checks_pass` runs the part's print checks against its target (F-504):
 //!   it holds when every check passes, since a warning holds the part back
-//!   from Checked too (AD-17, spec 4.9).
+//!   from Checked too (AD-17, spec 4.9). One the user accepted holds
+//!   nothing any more, and no model can accept one (F-900).
 //! - **What this version cannot check is said, not passed.** Verify
 //!   reports as not checked `checks_pass` on a part without a usable
 //!   target, or with a check that could not run, such as a minimum wall
@@ -370,15 +371,22 @@ fn checks_pass(id: &str, part: &str, state: &ProjectState, gate: &mut Gate, dept
             _ => return Check::failed(id, None, err.message.clone()),
         },
     };
+    let accepted = |r: &CheckResult| checked.accepted.iter().any(|a| a.check == r.check);
     let of = |held: bool| -> Vec<String> {
         let results = checked.checks.results.iter();
         results
             .filter(|r| match r.status {
                 PrintStatus::Pass => false,
                 PrintStatus::Note => !held,
-                PrintStatus::Warn | PrintStatus::Fail => held,
+                PrintStatus::Warn | PrintStatus::Fail => held != accepted(r),
             })
-            .map(finding)
+            .map(|r| {
+                let mut text = finding(r);
+                if accepted(r) {
+                    text.push_str(", accepted by the user");
+                }
+                text
+            })
             .collect()
     };
     let findings = of(true);
@@ -409,7 +417,8 @@ fn checks_pass(id: &str, part: &str, state: &ProjectState, gate: &mut Gate, dept
             .collect();
         return unchecked(why.join("; "));
     }
-    // A note holds nothing: the part passes, and says what it noted.
+    // A note holds nothing, and neither does a warning the user accepted
+    // (F-900): the part passes, and says which there are.
     let notes = of(false);
     let said = (!notes.is_empty()).then(|| notes.join("; "));
     Check::new(id, Status::Passed, None, said)

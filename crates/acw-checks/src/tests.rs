@@ -492,13 +492,24 @@ fn the_worst_status_decides_a_part_s_badge() {
     let pass = CheckResult::new(Check::Overhang, Status::Pass);
     let warn = CheckResult::new(Check::MinWall, Status::Warn);
     let fail = CheckResult::new(Check::SmallestFeature, Status::Fail);
-    assert_eq!(worst(&[]), None);
-    assert_eq!(worst(std::slice::from_ref(&pass)), Some(Status::Pass));
+    assert_eq!(worst(&[], &[]), None);
+    assert_eq!(worst(std::slice::from_ref(&pass), &[]), Some(Status::Pass));
     let note = CheckResult::new(Check::SharpCorner, Status::Note);
-    assert_eq!(worst(&[note.clone(), pass.clone()]), Some(Status::Note));
-    assert_eq!(worst(&[note, warn.clone()]), Some(Status::Warn));
-    assert_eq!(worst(&[pass.clone(), warn.clone()]), Some(Status::Warn));
-    assert_eq!(worst(&[fail, pass, warn]), Some(Status::Fail));
+    assert_eq!(
+        worst(&[note.clone(), pass.clone()], &[]),
+        Some(Status::Note)
+    );
+    assert_eq!(worst(&[note, warn.clone()], &[]), Some(Status::Warn));
+    assert_eq!(
+        worst(&[pass.clone(), warn.clone()], &[]),
+        Some(Status::Warn)
+    );
+    // One the user accepted counts as a note; a failure stays one (F-900).
+    let accepted = [Check::MinWall, Check::SmallestFeature];
+    let warned = [pass.clone(), warn.clone()];
+    assert_eq!(worst(&warned, &accepted), Some(Status::Note));
+    assert_eq!(worst(&[pass.clone()], &accepted), Some(Status::Pass));
+    assert_eq!(worst(&[fail, pass, warn], &accepted), Some(Status::Fail));
 }
 
 #[test]

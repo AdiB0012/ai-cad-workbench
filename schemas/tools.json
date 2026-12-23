@@ -1203,6 +1203,144 @@
       "effect": "propose",
       "errors": [
         "INVALID_INPUT",
+        "KERNEL_FAILED",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "CHECK_FAILED",
+        "DENIED"
+      ],
+      "example": {
+        "input": {
+          "check": "overhang",
+          "part": "chassis",
+          "reason": "Print it with supports"
+        },
+        "measure": {
+          "accepted": true,
+          "check": "overhang",
+          "finding": {
+            "angle_deg": 90.0,
+            "check": "overhang",
+            "faces": [
+              "bridge.start"
+            ],
+            "limit_deg": 45.0,
+            "status": "warn"
+          },
+          "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg"
+        }
+      },
+      "executor": [
+        "worker",
+        "core"
+      ],
+      "fit_critical": false,
+      "group": "manufacturing",
+      "id": "accept_warning@1",
+      "input": {
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "withdraw": {
+              "const": true
+            }
+          },
+          "required": [
+            "withdraw"
+          ]
+        },
+        "properties": {
+          "check": {
+            "description": "The check that warns.",
+            "enum": [
+              "overhang",
+              "horizontal_hole",
+              "bridge",
+              "island",
+              "trapped_volume",
+              "min_wall",
+              "smallest_feature",
+              "sharp_corner",
+              "build_volume"
+            ],
+            "type": "string"
+          },
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "reason": {
+            "$ref": "#/$defs/print_note",
+            "description": "Why the user accepts it, such as \"Print it with supports\"."
+          },
+          "withdraw": {
+            "description": "true: takes the acceptance back, so the warning holds the part again.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "part",
+          "check"
+        ],
+        "then": {
+          "not": {
+            "required": [
+              "reason"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "measure": {
+        "additionalProperties": false,
+        "description": "What `accept_warning@1` reports.",
+        "properties": {
+          "accepted": {
+            "description": "Whether the warning is accepted now.",
+            "type": "boolean"
+          },
+          "check": {
+            "enum": [
+              "overhang",
+              "horizontal_hole",
+              "bridge",
+              "island",
+              "trapped_volume",
+              "min_wall",
+              "smallest_feature",
+              "sharp_corner",
+              "build_volume"
+            ],
+            "type": "string"
+          },
+          "finding": {
+            "$ref": "#/$defs/CheckResult",
+            "description": "What was accepted: the check's result as it is now. Left out when\nthe acceptance was taken back."
+          },
+          "target": {
+            "description": "The target the warning is about, by its name in targets.lock.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "check",
+          "target",
+          "accepted"
+        ],
+        "type": "object"
+      },
+      "name": "accept_warning",
+      "requirements": [
+        "F-900",
+        "F-504"
+      ],
+      "risk": "never_ai",
+      "summary": "The user accepts a warning of a print check, such as an overhang to print with supports, so it no longer holds the part back; or takes that back. It holds for this finding on this target. A failure cannot be accepted.",
+      "version": 1
+    },
+    {
+      "effect": "propose",
+      "errors": [
+        "INVALID_INPUT",
         "LIMIT_EXCEEDED",
         "WORKER_CRASHED",
         "REF_NOT_FOUND",
@@ -5219,6 +5357,24 @@
       "measure": {
         "additionalProperties": false,
         "properties": {
+          "accepted": {
+            "description": "The checks whose warning the user accepted: it holds the part no\nmore.",
+            "items": {
+              "enum": [
+                "overhang",
+                "horizontal_hole",
+                "bridge",
+                "island",
+                "trapped_volume",
+                "min_wall",
+                "smallest_feature",
+                "sharp_corner",
+                "build_volume"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
           "not_checked": {
             "description": "The checks asked for that could not run, because the target lacks\nwhat they measure against, each with the reason.",
             "items": {
@@ -5890,6 +6046,10 @@
           "settings": {
             "$ref": "#/$defs/SlicerSettings",
             "description": "The settings to pick in the slicer. Left out when the target pins none."
+          },
+          "supports": {
+            "description": "true when the user accepted a warning that needs it, such as an\noverhang: turn supports on in the slicer (F-900). Left out otherwise.",
+            "type": "boolean"
           },
           "target": {
             "description": "The name of the target the file is made for (F-800).",
@@ -6630,6 +6790,10 @@
           "slicer": {
             "description": "The slicer the file was opened in. Left out, with a SLICER_NOT_OPENED warning that says why, when the file was written but no slicer started.",
             "type": "string"
+          },
+          "supports": {
+            "description": "true when the user accepted a warning that needs it, such as an\noverhang: turn supports on in the slicer (F-900). Left out otherwise.",
+            "type": "boolean"
           },
           "target": {
             "description": "The name of the target the file is made for (F-800).",

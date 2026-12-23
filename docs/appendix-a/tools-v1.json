@@ -1,6 +1,6 @@
 {
   "catalogue_version": 1,
-  "description": "Appendix A, version 0.28: full definitions of the 41 most-used tools, and of record_print and apply_calibration, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
+  "description": "Appendix A, version 0.33: full definitions of the 41 most-used tools, and of record_print, apply_calibration and accept_warning, which the window calls. The envelope, effects, risks and error codes follow docs/architecture.md, 'Tool layer contract'.",
   "$defs": {
     "id": {
       "type": "string",
@@ -6975,6 +6975,23 @@
                 }
               }
             }
+          },
+          "accepted": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "overhang",
+                "horizontal_hole",
+                "bridge",
+                "island",
+                "trapped_volume",
+                "min_wall",
+                "smallest_feature",
+                "sharp_corner",
+                "build_volume"
+              ]
+            },
+            "description": "The checks whose warning the user accepted (accept_warning): it holds the part no more. Left out when there is none."
           }
         }
       },
@@ -7363,6 +7380,226 @@
         "measure": {
           "lies": "wing.end",
           "was": "+Z"
+        }
+      }
+    },
+    {
+      "name": "accept_warning",
+      "version": 1,
+      "group": "manufacturing",
+      "effect": "propose",
+      "risk": "never_ai",
+      "executor": [
+        "worker",
+        "core"
+      ],
+      "summary": "The user accepts a warning of a print check, such as an overhang to print with supports, so it no longer holds the part back; or takes that back. It holds for this finding on this target. A failure cannot be accepted.",
+      "requirements": [
+        "F-900",
+        "F-504"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part",
+          "check"
+        ],
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "withdraw": {
+              "const": true
+            }
+          },
+          "required": [
+            "withdraw"
+          ]
+        },
+        "then": {
+          "not": {
+            "required": [
+              "reason"
+            ]
+          }
+        },
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          },
+          "check": {
+            "enum": [
+              "overhang",
+              "horizontal_hole",
+              "bridge",
+              "island",
+              "trapped_volume",
+              "min_wall",
+              "smallest_feature",
+              "sharp_corner",
+              "build_volume"
+            ],
+            "description": "The check that warns."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "Why the user accepts it, such as \"Print it with supports\"."
+          },
+          "withdraw": {
+            "type": "boolean",
+            "description": "true: takes the acceptance back, so the warning holds the part again."
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "check",
+          "target",
+          "accepted"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "check": {
+            "enum": [
+              "overhang",
+              "horizontal_hole",
+              "bridge",
+              "island",
+              "trapped_volume",
+              "min_wall",
+              "smallest_feature",
+              "sharp_corner",
+              "build_volume"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "description": "The target the warning is about, by its name in targets.lock."
+          },
+          "accepted": {
+            "type": "boolean",
+            "description": "Whether the warning is accepted now."
+          },
+          "finding": {
+            "type": "object",
+            "required": [
+              "check",
+              "status"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "check": {
+                "enum": [
+                  "overhang",
+                  "horizontal_hole",
+                  "bridge",
+                  "island",
+                  "trapped_volume",
+                  "min_wall",
+                  "smallest_feature",
+                  "sharp_corner",
+                  "build_volume"
+                ]
+              },
+              "status": {
+                "enum": [
+                  "pass",
+                  "note",
+                  "warn",
+                  "fail"
+                ]
+              },
+              "value_mm": {
+                "type": "number"
+              },
+              "limit_mm": {
+                "type": "number"
+              },
+              "count": {
+                "type": "integer",
+                "description": "How many there are: of island the places that start in mid-air, of trapped_volume the hollows, of sharp_corner the pairs of faces that meet at one"
+              },
+              "angle_deg": {
+                "type": "number",
+                "description": "overhang: the steepest overhang, from the vertical"
+              },
+              "limit_deg": {
+                "type": "number",
+                "description": "overhang: the limit, from the vertical"
+              },
+              "faces": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The faces past the limit, by name, sorted"
+              },
+              "excess_mm": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "build_volume, on a fail: how far the part's box reaches past the usable volume along X, Y and Z, as it lies; 0 along an axis that fits"
+              },
+              "size_mm": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "build_volume: the box of the part as it lies, along X, Y and Z: X and Y on the plate, Z up"
+              },
+              "usable_mm": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "build_volume: the usable volume of the target's printer along X, Y and Z"
+              },
+              "zones": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "build_volume, on a warning: the exclusion zones that leave the box no place on the plate"
+              },
+              "turned": {
+                "type": "boolean",
+                "description": "build_volume: true when the box fits only turned a quarter turn about Z"
+              }
+            },
+            "description": "What was accepted: the check's result as it is now, as check_printability gives it. Left out when the acceptance was taken back."
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "KERNEL_FAILED",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "CHECK_FAILED",
+        "DENIED"
+      ],
+      "example": {
+        "input": {
+          "check": "overhang",
+          "part": "chassis",
+          "reason": "Print it with supports"
+        },
+        "measure": {
+          "accepted": true,
+          "check": "overhang",
+          "finding": {
+            "angle_deg": 90.0,
+            "check": "overhang",
+            "faces": [
+              "bridge.start"
+            ],
+            "limit_deg": 45.0,
+            "status": "warn"
+          },
+          "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg"
         }
       }
     },
@@ -7905,6 +8142,10 @@
                 "type": "number"
               }
             }
+          },
+          "supports": {
+            "type": "boolean",
+            "description": "true when the user accepted a warning that needs it, such as an overhang: turn supports on in the slicer (F-900). Left out otherwise."
           }
         }
       },
@@ -8036,6 +8277,10 @@
                 "type": "number"
               }
             }
+          },
+          "supports": {
+            "type": "boolean",
+            "description": "true when the user accepted a warning that needs it, such as an overhang: turn supports on in the slicer (F-900). Left out otherwise."
           }
         }
       },

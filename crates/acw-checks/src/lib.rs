@@ -26,8 +26,11 @@
 //! corners of a part whose main load nobody named are no question at all, so
 //! that check is left out ([`Limits::concerning`]).
 //!
-//! A finding never blocks a commit; only a failed rebuild does (AD-17).
+//! A finding never blocks a commit; only a failed rebuild does (AD-17). It
+//! holds the part's status until the user accepts it, which only a warning
+//! allows: [`acceptance`].
 
+pub mod acceptance;
 pub mod orientation;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -110,6 +113,13 @@ impl Check {
     /// part prints as it is, but could be stronger.
     pub fn only_notes(self) -> bool {
         self == Self::SharpCorner
+    }
+
+    /// Whether support in the slicer is the way to print a part it warns
+    /// about as it is. A closed hollow is none: nothing takes the support
+    /// out.
+    pub fn needs_support(self) -> bool {
+        matches!(self, Self::Overhang | Self::HorizontalHole | Self::Bridge)
     }
 
     /// Whether this version runs it.
@@ -251,9 +261,15 @@ pub struct PartChecks {
     pub not_checked: Vec<NotChecked>,
 }
 
-/// The worst status among `results`; `None` for none.
-pub fn worst(results: &[CheckResult]) -> Option<Status> {
-    results.iter().map(|r| r.status).max()
+/// The worst status among `results`; `None` for none. A warning of a check
+/// in `accepted` counts as a note: the user accepted it, so it holds
+/// nothing (F-900).
+pub fn worst(results: &[CheckResult], accepted: &[Check]) -> Option<Status> {
+    let status = |result: &CheckResult| match result.status {
+        Status::Warn if accepted.contains(&result.check) => Status::Note,
+        status => status,
+    };
+    results.iter().map(status).max()
 }
 
 /// What can keep a check from running.
