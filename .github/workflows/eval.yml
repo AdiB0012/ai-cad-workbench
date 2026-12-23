@@ -85,6 +85,22 @@ jobs:
       - name: Summary
         if: always()
         run: cat target/eval/*/*/summary.md >> "$GITHUB_STEP_SUMMARY"
+      # Why a task failed is often only in what the model said and called.
+      # A line of the model's that looks like a workflow command does nothing
+      # between the two markers.
+      - name: Transcripts of the failed tasks
+        if: always()
+        run: |
+          set -eu
+          marker="$(openssl rand -hex 16)"
+          echo "::stop-commands::$marker"
+          for results in target/eval/*/*/results.json; do
+            jq -r '.tasks[] | select(.passed | not) | .id' "$results" | while read -r id; do
+              echo "=== $id"
+              jq -c '.messages[], .plans[]' "$(dirname "$results")/transcripts/$id.json"
+            done
+          done
+          echo "::$marker::"
       - uses: actions/upload-artifact@v5
         if: always()
         with:

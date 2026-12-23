@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.24, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.25, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -16,6 +16,14 @@ Dec 23, 2026
 - `spike/appendix-a/check_tools.py` checks every definition against the contract, the tool rules and Appendix B.
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
+
+### Changes in version 0.25
+
+Version 0.25 keeps guessed diameters out of a plan, and lets a plan ask for a pin's hole (ACW-86, F-204, AD-04).
+
+| Area | Change |
+| --- | --- |
+| 2.8 Plans and Verify | Only a `plain` hole takes `min_mm` and `max_mm`. The hole end of a pin or an alignment pin counts as a hole. A `hole` assertion may name its feature alone. |
 
 ### Changes in version 0.24
 
@@ -333,7 +341,8 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Names resolve later.** An assertion may name a part, a feature and faces that the plan's own steps will make. The call checks only their form, so it fails only with `INVALID_INPUT`. Verify resolves them after the build. A name the build did not make fails its check, and the check says which name.
 - **Each kind takes its own fields.** Every kind names its `part`. A field that belongs to another kind is `INVALID_INPUT` at that field.
   - `size` takes `axis`, `min_mm` and `max_mm`. The part's bounding box along the axis lies within them.
-  - `hole` takes `feature` and at least one of `hole_kind`, `size`, `min_mm` and `max_mm`, and may take `point`. The feature is an `add_hole` feature, or an `add_extrude` that cuts the circles of its profile. Every hole of the feature, or its hole at `point`, is built, of the kind and size given, with its diameter within the bounds. A cut of circles makes `plain` holes without a size.
+  - `hole` takes `feature`, and may take `point`, `hole_kind`, `size`, `min_mm` and `max_mm`. The feature is an `add_hole` feature, an `add_extrude` that cuts the circles of its profile, or an `add_pin` or `add_alignment_pin` with `end` `hole`. Every hole of the feature, or its hole at `point`, is built, of the kind and size given, with its diameter within the bounds. A cut of circles makes `plain` holes without a size. A pin's hole has neither a kind nor a size.
+  - A `hole` takes `min_mm` and `max_mm` only with `hole_kind` `plain`. The rules engine sizes every other hole (AD-04), so a diameter for it in a plan would be the model's guess. A `plain` hole takes no `size`. Either is `INVALID_INPUT` at that field.
   - `clearance` takes `ref`, `to` and `min_mm`, and may take `max_mm`. The shortest distance between the two faces lies within them. Faces are named as Appendix B, 5.1 names them, or by an alias.
   - `checks_pass` and `fits_target` take nothing more.
   - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.

@@ -388,16 +388,17 @@ fn hole(
             None,
             format!(
                 "feature {feature:?} is of type {} and makes no holes: a hole is an add_hole \
-                 feature, or an extrude that cuts circles",
+                 feature, an extrude that cuts circles, or the hole end of a pin",
                 found["type"].as_str().unwrap_or("unknown")
             ),
         );
     };
-    // An extrude cuts plain holes, without a size.
-    let (kind, size) = if found["type"] == "hole" {
-        (found["kind"].as_str(), found["size"].as_str())
-    } else {
-        (Some("plain"), None)
+    // An extrude cuts plain holes, and a pin's hole has a kind of its own;
+    // neither has a size.
+    let (kind, size) = match found["type"].as_str() {
+        Some("hole") => (found["kind"].as_str(), found["size"].as_str()),
+        Some("extrude") => (Some("plain"), None),
+        _ => (Some("pin"), None),
     };
     if let Some(want) = a.hole_kind {
         let want = serde_json::to_value(want).unwrap_or_default();
@@ -575,12 +576,13 @@ fn clearance(
 }
 
 /// The holes `feature` makes, as (point id, wall name): an add_hole
-/// feature's `<id>[<point>].wall` for each of its points, or an extrude
-/// cut's `<id>.side[<circle>]` for each circle of its profile (Appendix B,
-/// 5.1). Whether each was built is for the caller to see in the part's
-/// names. Points that come from elsewhere, such as an interface, are known
-/// only by the names the rebuild carries. `None` for a feature that makes
-/// no holes. A plain hole may also be an extrude that cuts circles.
+/// feature's or a pin's hole end's `<id>[<point>].wall` for each of its
+/// points, or an extrude cut's `<id>.side[<circle>]` for each circle of its
+/// profile (Appendix B, 5.1). Whether each was built is for the caller to
+/// see in the part's names. Points that come from elsewhere, such as an
+/// interface, are known only by the names the rebuild carries. `None` for a
+/// feature that makes no holes. A plain hole may also be an extrude that
+/// cuts circles.
 fn holes_of(
     state: &ProjectState,
     part: &str,
@@ -606,8 +608,10 @@ fn holes_of(
             .filter_map(|e| e["id"].as_str().map(str::to_string))
             .collect()
     };
-    match feature["type"].as_str()? {
-        "hole" => {
+    let kind = feature["type"].as_str()?;
+    let pin_hole = matches!(kind, "pin" | "alignment_pin") && feature["end"] == "hole";
+    match kind {
+        _ if kind == "hole" || pin_hole => {
             let points: Vec<String> = match &feature["at"] {
                 Value::Array(points) => points
                     .iter()

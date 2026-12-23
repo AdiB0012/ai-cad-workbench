@@ -6650,10 +6650,10 @@
                 },
                 "feature": {
                   "$ref": "#/$defs/id",
-                  "description": "hole: the feature that makes the holes, by the id its call gives\nit: an add_hole feature, or an add_extrude that cuts circles."
+                  "description": "hole: the feature that makes the holes, by the id its call gives\nit: an add_hole feature, an add_extrude that cuts circles, or an\nadd_pin or add_alignment_pin feature with `end` hole."
                 },
                 "hole_kind": {
-                  "description": "hole: the kind of hole, as add_hole takes it.",
+                  "description": "hole: the kind of hole, as add_hole takes it. The hole of a pin has\nnone, and no size.",
                   "enum": [
                     "plain",
                     "clearance",
@@ -6670,7 +6670,7 @@
                   "description": "A short id of its own, unique in the plan, such as `length`."
                 },
                 "kind": {
-                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given, with its diameter within\nmin_mm and max_mm. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven. fits_target: the part's bounding box, as modeled or turned a\nquarter turn about Z, fits the usable volume of its target's\nprinter. checks_pass: every print check of the part passes against\nits target.",
+                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, for its diameter: the app's rules size every\nother hole. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven. fits_target: the part's bounding box, as modeled or turned a\nquarter turn about Z, fits the usable volume of its target's\nprinter. checks_pass: every print check of the part passes against\nits target. A warning fails it, so leave it out for a part whose\noverhang is meant, such as the barb of a snap hook that stands on\nthe part.",
                   "enum": [
                     "size",
                     "hole",
@@ -6698,7 +6698,7 @@
                 },
                 "ref": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face the distance is measured from, named as its\nfeature names it, such as `base.end` or `holes[a].wall` (Appendix B,\n5.1), or an alias."
+                  "description": "clearance: the face the distance is measured from, named as its\nfeature names it (Appendix B, 5.1), or an alias. An extrude `base`\nnames `base.start` on its sketch's plane, `base.end` at its far end\nand `base.side[e]` for each sketch entity `e`. A pocket is an extrude\ntoo: its floor is its `.end`, or its `.start` when it is symmetric. A\nhole at point `a` names `holes[a].wall`, and its floor\n`holes[a].floor`, or `holes[a].seat` for a bearing seat."
                 },
                 "size": {
                   "description": "hole: the screw or bearing size, as add_hole takes it.",
