@@ -175,7 +175,7 @@ describe('the menu for a selection', () => {
   it('offers the tools that take every selected thing', () => {
     expect(names(edge('base.end', 'base.side[a]'))).toEqual(['add_fillet', 'add_chamfer', 'add_revolve']);
     expect(names(edge('base.end', 'base.side[a]'), edge('base.end', 'base.side[b]'))).toEqual(['add_fillet', 'add_chamfer']);
-    expect(names(face('base.end'))).toEqual(['add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_shell', 'add_mirror', 'set_alias']);
+    expect(names(face('base.end'))).toEqual(['add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_shell', 'add_mirror', 'set_alias', 'set_orientation']);
     expect(names(face('base.end'), face('base.side[a]'))).toEqual(['add_shell']);
     // A sketch needs entities, and a dovetail two points, which a short form cannot ask for.
     expect(names(face('base.end'))).not.toContain('add_sketch');
@@ -206,6 +206,7 @@ describe('the menu for a selection', () => {
     expect(targetOf([face('base.end')], [{ part: 'plate', state: 'building', bodies: [], error: null }])?.body).toBe('main');
     // A standard part is no body, so nothing changes it, but the next part may stand on it.
     expect(target(face('axle_bearing[c].end')).body).toBeNull();
+    // It is not printed either, so the part cannot lie on it.
     expect(names(face('axle_bearing[c].end'))).toEqual(['add_standard_part', 'set_alias']);
     expect(targetOf([face('axle_bearing[c].end')], [mesh({}, { axle_bearing: ['axle_bearing[c].end'] })])?.body).toBeNull();
     const form = formFor(tool('add_fillet'), target(edge('pin.end', 'pin.side[c]')))!;
@@ -240,6 +241,19 @@ describe('a tool form', () => {
     expect(holds(tool('add_fillet').input, input)).toBe(true);
     expect(inputOf(form, { ...start, radius_mm: 'wall_t', id: ' ' }, ['wall_t'])).toBeNull();
     expect(inputOf(form, { ...start, radius_mm: 'wall_t' }, ['wall_t'])).toMatchObject({ radius_mm: { expr: 'wall_t' } });
+  });
+
+  it('lays the part on the selected face, and asks only for the main load (F-506)', () => {
+    const form = formFor(tool('set_orientation'), target(face('base.end')))!;
+    const start = startValues(form, PART, 'Lay on the plate');
+    // The face says how the part lies, so the form asks for no direction.
+    const fields = shownFields(form, start);
+    expect(fields.map((f) => `${f.name}${f.required ? '*' : ''}`)).toEqual(['load']);
+    expect(fields[0]!.kind).toEqual({ kind: 'choice', options: ['X', 'Y', 'Z', 'auto'] });
+    expect(inputOf(form, start, [])).toEqual({ part: 'plate', face: 'base.end' });
+    const loaded = inputOf(form, { ...start, load: 'Y' }, []);
+    expect(loaded).toEqual({ part: 'plate', face: 'base.end', load: 'Y' });
+    expect(holds(tool('set_orientation').input, loaded)).toBe(true);
   });
 
   it('follows the kind of a hole', () => {

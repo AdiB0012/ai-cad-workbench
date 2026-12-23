@@ -1,11 +1,11 @@
 //! Whether a part fits a printer's usable volume (F-802).
 //!
-//! The check reads the part's box as modeled: X and Y lie on the plate and
-//! Z points up, as the part's own axes do. R1 stores no print orientation
-//! (orientation scoring is F-506, R2), and the excess is reported along the
-//! axes the user models in. A quarter turn about Z is tried too: the
-//! slicer turns a part on the plate freely, and the turn changes nothing
-//! about how it prints, unlike laying it on another face.
+//! The check reads the box of the part as it lies on the plate: X and Y on
+//! the plate and Z up. For a part as modeled those are its own axes; one
+//! that was laid on a face has the box it has there (F-506). A quarter turn
+//! about Z is tried too: the slicer turns a part on the plate freely, and
+//! the turn changes nothing about how it prints, unlike laying it on
+//! another face.
 //!
 //! - **The limits** are the usable area less the edge margin on both sides,
 //!   and the printable height (D-07, F-801). Where the box sits in model
@@ -30,18 +30,18 @@ pub const SLACK_MM: f64 = 1e-6;
 /// How a part's box sits in a printer's usable volume.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct VolumeFit {
-    /// The box's length along X, Y and Z, in mm, as modeled.
+    /// The box's length along X, Y and Z, in mm, as it was given.
     pub size_mm: [f64; 3],
     /// The usable length along X, Y and Z, in mm.
     pub limit_mm: [f64; 3],
-    /// How far the box, as modeled, reaches past each limit, in mm: 0
+    /// How far the box, as given, reaches past each limit, in mm: 0
     /// where it fits.
     pub excess_mm: [f64; 3],
-    /// What the fit means: for the box as modeled, or turned where the
-    /// turn does better.
+    /// What the fit means: for the box as given, or turned where the turn
+    /// does better.
     pub verdict: VolumeVerdict,
     /// The verdict is that of the box turned a quarter turn about Z, which
-    /// does better than the box as modeled.
+    /// does better than the box as given.
     pub turned: bool,
     /// The exclusion zones that leave the box no place on the plate, by
     /// name, in the profile's order, for the box as the verdict has it.
@@ -171,8 +171,8 @@ impl Usable {
     }
 
     /// How a box of `size_mm`, along X, Y and Z, sits in this volume
-    /// (F-802): as modeled, or turned a quarter turn about Z where that
-    /// does better. The excess is always the box's as modeled. A length
+    /// (F-802): as given, or turned a quarter turn about Z where that does
+    /// better. The excess is always the box's as given. A length
     /// that is not a finite number, or below zero, never fits: its excess
     /// is infinite.
     pub fn fit(&self, size_mm: [f64; 3]) -> VolumeFit {
@@ -268,7 +268,7 @@ impl Usable {
 }
 
 impl Usable {
-    /// Where a box of `width_mm` by `depth_mm`, as modeled, goes on the
+    /// Where a box of `width_mm` by `depth_mm`, as given, goes on the
     /// plate for the slicer (F-509): the middle of its footprint, in plate
     /// coordinates. It is the middle of the printable area when the box
     /// lies there inside the margins and clear of every exclusion zone, and

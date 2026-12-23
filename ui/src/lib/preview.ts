@@ -6,6 +6,7 @@
 import type { FieldChange, InputValue, Measured, PreviewView, TargetChange, Valued, Weight } from './core';
 import { grams } from './mass';
 import type { MessageKey } from './i18n/index.svelte';
+import { liesText, loadText } from './orientation';
 import { madeForLine } from './target';
 
 /** One row of the preview's list. */
@@ -85,6 +86,13 @@ function massRow(part: string, was: Weight | null, now: Weight | null, t: Transl
 /** A field's row: before and after, or a word when the value is a list. */
 function fieldRow(label: string, change: FieldChange, t: Translate): PreviewRow {
   const { field, before, after } = change;
+  // How a part lies on the plate, in the words of the Checks tab (F-506).
+  if (field === 'orientation.lies') {
+    return { label: t('preview.lies', { part: label }), before: liesText(String(before)), after: liesText(String(after)), note: null };
+  }
+  if (field === 'orientation.load') {
+    return { label: t('preview.load', { part: label }), before: loadText(String(before)), after: loadText(String(after)), note: null };
+  }
   if (field === 'suppressed') {
     const word = (off: InputValue) => t(off === true ? 'preview.suppressed' : 'preview.active');
     return { label, before: word(before), after: word(after), note: null };

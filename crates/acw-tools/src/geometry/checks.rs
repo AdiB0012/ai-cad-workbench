@@ -4,20 +4,21 @@
 //! A part is checked against the target it is made for, with the limits
 //! that target and the rules engine give (AD-04). Core checks read the
 //! rebuild the gate kept; worker checks go to the geometry worker's
-//! `check` and are kept by the part's version and their limits, so an
-//! unchanged part is never checked twice. A crash or a time limit is not
-//! kept, as a rebuild's is not: the next ask tries again.
+//! `check` and are kept by the part's version, how it lies on the plate
+//! (F-506) and their limits, so an unchanged part is never checked twice. A
+//! crash or a time limit is not kept, as a rebuild's is not: the next ask
+//! tries again.
 
 use acw_checks::{Check, Kept, Limits, NotChecked, PartChecks};
 use acw_core::ProjectState;
-use acw_core::rebuild::{request_key, version};
+use acw_core::rebuild::{lies, request_key, version};
 use serde_json::Value;
 
 use super::{Gate, Request};
 use crate::envelope::Outcome as Envelope;
 use crate::error::{ErrorCode, ToolError};
 use crate::target::made_for;
-use crate::tools::check_printability::{CheckPrintabilityInput, Orientation, Printability};
+use crate::tools::check_printability::{CheckPrintabilityInput, Printability};
 
 /// What a part's checks came to.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,12 +40,12 @@ pub struct PartChecked {
 /// by the next call that runs checks.
 #[derive(Debug, Clone)]
 pub(crate) struct Failed {
-    err: ToolError,
-    lasting: bool,
+    pub(super) err: ToolError,
+    pub(super) lasting: bool,
 }
 
 impl Failed {
-    fn of(err: ToolError) -> Self {
+    pub(super) fn of(err: ToolError) -> Self {
         let lasting = !matches!(
             err.code,
             ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded
@@ -69,16 +70,28 @@ impl Gate {
         wanted: &[Check],
         run: bool,
     ) -> Result<PartChecked, ToolError> {
-        let request = match Self::request(state, part, &state.params().evaluate()) {
-            Request::Made(request) => request,
-            Request::Absent => {
-                return Err(ToolError::invalid(
-                    "part",
-                    format!("there is no part {part:?}"),
-                ));
-            }
-            Request::Refused(err) => return Err(not_built(part, err)),
-        };
+        let request = self.wanted(state, part)?;
+        self.checks_of(state, part, &request, wanted, run)
+    }
+
+    /// The request of `part` in `state`, or why the part cannot be checked.
+    pub(super) fn wanted(&self, state: &ProjectState, part: &str) -> Result<Value, ToolError> {
+        match Self::request(state, part, &state.params().evaluate()) {
+            Request::Made(request) => Ok(request),
+            Request::Absent => Err(ToolError::invalid(
+                "part",
+                format!("there is no part {part:?}"),
+            )),
+            Request::Refused(err) => Err(not_built(part, err)),
+        }
+    }
+
+    /// The target `part` of `state` is made for, with its name, or why the
+    /// part cannot be checked against it.
+    pub(super) fn target_of(
+        state: &ProjectState,
+        part: &str,
+    ) -> Result<(String, acw_print::Target), ToolError> {
         let (target_name, target) = made_for(state, part).ok_or_else(|| {
             ToolError::invalid(
                 "part",
@@ -99,10 +112,22 @@ impl Gate {
                 err
             }
         })?;
-        let rules = acw_checks::rules()
-            .map_err(|err| ToolError::new(ErrorCode::CheckFailed, err.to_string()).in_part(part))?;
-        let limits = Limits::of(&target, rules);
-        let version = version(&request);
+        Ok((target_name, target))
+    }
+
+    /// [`Gate::part_checks`] on the part as `request` lays it on the plate.
+    fn checks_of(
+        &mut self,
+        state: &ProjectState,
+        part: &str,
+        request: &Value,
+        wanted: &[Check],
+        run: bool,
+    ) -> Result<PartChecked, ToolError> {
+        let (target_name, target) = Self::target_of(state, part)?;
+        let limits = Limits::of(&target, rules(part)?);
+        let version = version(request);
+        let lies = lies(request);
         let asked: Vec<Check> = Check::ALL
             .into_iter()
             .filter(|c| wanted.contains(c) && c.runs())
@@ -122,7 +147,7 @@ impl Gate {
             .into_iter()
             .filter(|&c| limits.unknown(c).is_none())
             .collect();
-        let key = |check: Check| Kept::key(&version, check, &limits);
+        let key = |check: Check| Kept::key(&version, &lies, check, &limits);
         let mut checked = PartChecked {
             checks: PartChecks {
                 part: part.to_string(),
@@ -135,10 +160,18 @@ impl Gate {
             failed: None,
         };
         let rebuilt = if run {
-            Some(self.rebuild(&request))
+            Some(self.rebuild(request))
         } else {
-            self.kept(&request_key(&request))
+            self.kept(&request_key(request))
         };
+        // A part that cannot lie on its face is checked no other way
+        // (F-106): the user lays it down again.
+        if let Some(Ok(rebuilt)) = &rebuilt
+            && let Some(lost) = acw_checks::orientation::lost(rebuilt)
+        {
+            checked.failed = Some(super::orientation::lost_error(part, &lost));
+            return Ok(checked);
+        }
         match rebuilt {
             Some(Ok(rebuilt)) => match acw_checks::core_results(&target, &rebuilt, &wanted) {
                 Ok(results) => checked.checks.results = results,
@@ -193,7 +226,7 @@ impl Gate {
         }
         if !missing.is_empty() {
             if run {
-                if let Err(err) = self.run_checks(part, &request, &version, &limits, &missing) {
+                if let Err(err) = self.run_checks(part, request, &version, &limits, &missing) {
                     checked.failed = Some(err);
                 }
                 for &check in &missing {
@@ -218,8 +251,11 @@ impl Gate {
     /// part's target asks for a new look, so it calls this (F-805).
     pub fn retry_checks(&mut self, state: &ProjectState, part: &str) {
         if let Request::Made(request) = Self::request(state, part, &state.params().evaluate()) {
+            let version = version(&request);
             self.checks
-                .forget_failures(&version(&request), |failed| !failed.lasting);
+                .forget_failures(&version, |failed| !failed.lasting);
+            self.ways
+                .forget_failures(&version, |failed| !failed.lasting);
         }
     }
 
@@ -241,6 +277,7 @@ impl Gate {
             fields.insert("checks".into(), spec);
         }
         let room = 3 * self.room;
+        let lies = lies(request);
         let answer = self
             .geometry
             .check(&call)
@@ -253,14 +290,14 @@ impl Gate {
         match results {
             Ok(results) => {
                 for result in results {
-                    let key = Kept::key(version, result.check, limits);
+                    let key = Kept::key(version, &lies, result.check, limits);
                     self.checks.put(key, Ok(result), room);
                 }
                 Ok(())
             }
             Err(err) => {
                 for &check in checks {
-                    let key = Kept::key(version, check, limits);
+                    let key = Kept::key(version, &lies, check, limits);
                     self.checks.put(key, Err(Failed::of(err.clone())), room);
                 }
                 Err(err)
@@ -269,21 +306,14 @@ impl Gate {
     }
 
     /// `check_printability@1` on the worker and the rules, on `input`'s
-    /// part of `state` (F-504). The part is checked as modeled: scoring
-    /// orientations is F-506's, so `best` is refused rather than guessed.
+    /// part of `state` (F-504), as the part lies on the plate or as the
+    /// call says (F-506).
     pub fn check_printability(
         &mut self,
         state: &ProjectState,
         input: &CheckPrintabilityInput,
     ) -> Result<Envelope, ToolError> {
         let part = input.part.as_str();
-        if input.orientation == Some(Orientation::Best) {
-            return Err(ToolError::invalid(
-                "orientation",
-                "this version does not score orientations (F-506); check the part as_modeled",
-            )
-            .in_part(part));
-        }
         let wanted: Vec<Check> = match &input.checks {
             None => Check::ALL.into_iter().filter(|c| c.runs()).collect(),
             Some(asked) => {
@@ -297,7 +327,9 @@ impl Gate {
                 asked.clone()
             }
         };
-        let checked = self.part_checks(state, part, &wanted, true)?;
+        let request = self.wanted(state, part)?;
+        let request = self.laid(state, part, request, input.orientation)?;
+        let checked = self.checks_of(state, part, &request, &wanted, true)?;
         if let Some(err) = checked.failed {
             return Err(err);
         }
@@ -318,12 +350,20 @@ impl Gate {
     }
 }
 
+/// The rules the checks and the scores of `part` go by.
+pub(super) fn rules(
+    part: &str,
+) -> Result<&'static acw_rules::printability::Printability, ToolError> {
+    acw_checks::rules()
+        .map_err(|err| ToolError::new(ErrorCode::CheckFailed, err.to_string()).in_part(part))
+}
+
 /// Why a part that does not rebuild cannot be checked: `INVALID_INPUT` at
 /// its feature, as `check_printability@1`'s error list has no kernel
 /// failure. A kernel failure at no feature is the worker's, such as a
 /// kernel that did not load: `WORKER_CRASHED`, which the next call tries
 /// again. A crash or a time limit stays as it is.
-fn not_built(part: &str, err: ToolError) -> ToolError {
+pub(super) fn not_built(part: &str, err: ToolError) -> ToolError {
     let mut out = err;
     out.part = Some(part.to_string());
     match (out.code, &out.feature) {
@@ -343,7 +383,7 @@ fn not_built(part: &str, err: ToolError) -> ToolError {
 /// Why a core check has no result: a part with no body is `INVALID_INPUT`,
 /// as the worker's checks refuse it; a rebuild result that lacks what the
 /// check reads is `CHECK_FAILED`.
-fn core_error(part: &str, err: &acw_checks::Error) -> ToolError {
+pub(super) fn core_error(part: &str, err: &acw_checks::Error) -> ToolError {
     let code = match err {
         acw_checks::Error::NoBody => ErrorCode::InvalidInput,
         _ => ErrorCode::CheckFailed,
@@ -355,7 +395,7 @@ fn core_error(part: &str, err: &acw_checks::Error) -> ToolError {
 /// kernel failure at no feature is the check's own: `CHECK_FAILED`. One at
 /// a feature means the part does not rebuild. A part with no body to check
 /// stays `INVALID_INPUT`.
-fn check_error(part: &str, err: ToolError) -> ToolError {
+pub(super) fn check_error(part: &str, err: ToolError) -> ToolError {
     match (err.code, &err.feature) {
         (ErrorCode::KernelFailed, None) => {
             let mut out = err;

@@ -33,6 +33,34 @@ cite = ["prusa-modeling"]
 nozzles = 1.0
 cite = ["prusa-thin-walls"]
 
+# How the ways to lay a part on the plate are scored (F-506): four points
+# from 0 to 1, added up by their weights. The sources say what each point
+# measures and which way is better. They give no weights and no limits
+# between good and bad, so those are the app's own choice.
+#
+# - Support: the volume of the prisms under the surfaces that overhang too
+#   far, against the part's own volume. At `half_support_share` the point
+#   is one half.
+# - Strength: how much of the material's strength along the layers is left
+#   for the main load. Prusa's guide compares a print with wood, and
+#   Hankinson's equation gives wood's strength at an angle to its grain. The
+#   strengths along and across the layers are the material's (F-502).
+# - Surface: the share of the surface that comes out smooth. A step of a
+#   leaning surface is as high as the layer times the cosine of the angle
+#   between its normal and the build direction.
+# - Bed: a tall part on a small or narrow foot comes loose or tips over. Its
+#   foot is what lies flat on the plate: as wide as that is at its
+#   narrowest, and no wider than a square of the same area. At a height of
+#   `half_slenderness` times the foot, the point is one half.
+[orientation]
+support_weight = 0.4
+strength_weight = 0.2
+surface_weight = 0.2
+bed_weight = 0.2
+half_support_share = 0.25
+half_slenderness = 5.0
+cite = ["livesu-2017", "prusa-modeling", "hankinson", "bambu-auto-brim"]
+
 [sources.prusa-modeling]
 title = "Modeling with 3D printing in mind, section Overhangs and support material (Prusa Knowledge Base)"
 url = "https://help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135"
@@ -42,3 +70,18 @@ checked = "2026-12-22"
 title = "Modeling with 3D printing in mind, section Thin walls and minimum feature size (Prusa Knowledge Base)"
 url = "https://help.prusa3d.com/article/modeling-with-3d-printing-in-mind_164135"
 checked = "2026-12-22"
+
+[sources.livesu-2017]
+title = "From 3D Models to 3D Prints: an Overview of the Processing Pipeline, on support volume, cusp height and anisotropy (Livesu et al., Eurographics 2017)"
+url = "https://arxiv.org/pdf/1705.03811"
+checked = "2026-12-23"
+
+[sources.hankinson]
+title = "Hankinson's equation (Wikipedia)"
+url = "https://en.wikipedia.org/wiki/Hankinson%27s_equation"
+checked = "2026-12-23"
+
+[sources.bambu-auto-brim]
+title = "Auto brim, on tall parts with a small footprint (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/en/software/bambu-studio/auto-brim"
+checked = "2026-12-23"

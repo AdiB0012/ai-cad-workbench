@@ -21,6 +21,10 @@
 //!   again costs nothing. The [`KEPT`] results used last are kept, and at
 //!   least two for each part of the model, so a change that touches every
 //!   part still finds the result it compares with.
+//! - **A part that can no longer lie on its face says so** (F-506). How a
+//!   part lies on the plate is no geometry, so an edit that takes the face
+//!   away goes through with an `ORIENTATION_LOST` warning (AD-17). A call
+//!   that lays the part on a face it cannot lie on is refused.
 //! - **A reference that moved is reported** (F-106; Appendix B, 5.4). The
 //!   worker says what each face reference resolved to: how many faces,
 //!   their kind and, for planar faces, the way they face. When a change
@@ -37,7 +41,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use acw_core::ProjectState;
-use acw_core::rebuild::{part_request, request_key, version};
+use acw_core::rebuild::{lies, part_request, request_key, version};
 use serde_json::{Map, Value, json};
 
 use crate::core_executor::from_core;
@@ -51,9 +55,11 @@ use crate::tools::mass_properties::{MassMeasure, MassPropertiesInput};
 use crate::tools::measure::MeasureInput;
 
 mod checks;
+mod orientation;
 mod places;
 
 pub use checks::PartChecked;
+pub use orientation::PartOrientations;
 pub use places::Placed;
 
 /// Rebuilds a part from its `rebuild_part` request (architecture, "Worker
@@ -157,6 +163,9 @@ pub struct Gate {
     room: usize,
     /// The worker checks' results, by part version, check and limits.
     checks: acw_checks::Kept<checks::Failed>,
+    /// The ways to lay a part on the plate, as the worker measured them, by
+    /// part version and what was asked (F-506).
+    ways: acw_checks::Kept<checks::Failed, acw_checks::orientation::Ways>,
 }
 
 /// What the part as it was before a change came to.
@@ -205,13 +214,17 @@ impl Gate {
             order: VecDeque::new(),
             room: KEPT,
             checks: acw_checks::Kept::default(),
+            ways: acw_checks::Kept::default(),
         }
     }
 
     /// Refuse the change from `before` to `after` if it makes a part fail
-    /// that rebuilt before it, or that it adds. The error names the part.
+    /// that rebuilt before it, or that it adds, or if it lays a part on a
+    /// face the part cannot lie on (F-506). The error names the part.
     /// A change that passes comes with a `REF_MOVED` warning for each
-    /// reference that moved, by part and in the order the rebuild met them.
+    /// reference that moved, by part and in the order the rebuild met them,
+    /// and an `ORIENTATION_LOST` one for each part that can no longer lie on
+    /// its face.
     pub fn check(
         &mut self,
         before: &ProjectState,
@@ -250,6 +263,16 @@ impl Gate {
                 Request::Refused(err) => err.clone(),
                 Request::Made(request) => match self.rebuild(request) {
                     Ok(result) => {
+                        let old = match &was {
+                            Request::Made(old) => Some(lies(old)),
+                            Request::Absent | Request::Refused(_) => None,
+                        };
+                        let before = match &last {
+                            Last::Built(last) => Some(last),
+                            Last::Absent | Last::Failed | Last::Unknown(_) => None,
+                        };
+                        let laid = old != Some(lies(request));
+                        warnings.extend(orientation::lost_now(id, laid, before, &result)?);
                         match &last {
                             Last::Built(last) => warnings.extend(moved(id, last, &result)),
                             // A part that failed before, or that the change
@@ -473,21 +496,14 @@ impl Gate {
     /// `export@1` on the worker, on `input`'s part of `state` (F-702). The
     /// version in the file's name is the part's own in `state` (AD-14), so
     /// an export from a turn's workspace is named after what the turn
-    /// built. The part goes out as it was modeled: scoring orientations is
-    /// F-506's, so `best` is refused rather than guessed.
+    /// built. The part goes out as it was modeled unless the call asks for
+    /// the way it prints best (F-506).
     pub fn export_part(
         &mut self,
         state: &ProjectState,
         input: &ExportInput,
     ) -> Result<Envelope, ToolError> {
         let part = input.part.as_str();
-        if input.orientation == Some(Orientation::Best) {
-            return Err(ToolError::invalid(
-                "orientation",
-                "this version does not score orientations (F-506); export the part as_modeled",
-            )
-            .in_part(part));
-        }
         let request = match Self::request(state, part, &state.params().evaluate()) {
             Request::Made(request) => request,
             Request::Absent => {
@@ -498,6 +514,12 @@ impl Gate {
             }
             Request::Refused(err) => return Err(export_error(part, err)),
         };
+        // The part as modeled is another CAD tool's; only a call that says
+        // `best` turns it.
+        let wanted = input.orientation.unwrap_or(Orientation::AsModeled);
+        let request = self
+            .laid(state, part, request, Some(wanted))
+            .map_err(|err| export_error(part, err))?;
         // Appendix A: an export carries the version's first digits.
         let mut version = version(&request);
         version.truncate(VERSION_DIGITS);
@@ -552,7 +574,7 @@ impl Gate {
     }
 
     /// `export_slicer_3mf@1` on the worker, on `input`'s part of `state`
-    /// (F-509). The part goes out as modeled, as for `export@1`, onto the
+    /// (F-509). The part goes out as it lies on the plate (F-506), onto the
     /// middle of the plate of the target it is made for. The core decides
     /// the placement and every word of the file's metadata from the values
     /// `targets.lock` pins (AD-04, AD-13); the worker writes the file.
@@ -562,13 +584,6 @@ impl Gate {
         input: &ExportSlicer3mfInput,
     ) -> Result<Envelope, ToolError> {
         let part = input.part.as_str();
-        if input.orientation == Some(Orientation::Best) {
-            return Err(ToolError::invalid(
-                "orientation",
-                "this version does not score orientations (F-506); export the part as_modeled",
-            )
-            .in_part(part));
-        }
         let request = match Self::request(state, part, &state.params().evaluate()) {
             Request::Made(request) => request,
             Request::Absent => {
@@ -608,16 +623,19 @@ impl Gate {
                 .in_part(part));
             }
         };
+        let request = self
+            .laid(state, part, request, input.orientation)
+            .map_err(|err| export_error(part, err))?;
         let full = version(&request);
         let mut short = full.clone();
         short.truncate(VERSION_DIGITS);
-        // F-802: the part's box, from the kept rebuild, picks its place on
-        // the plate clear of the exclusion zones, or says why it has none.
-        let size = self
+        // F-802: the box of the part as it lies, from the kept rebuild,
+        // picks its place on the plate clear of the exclusion zones, or says
+        // why it has none.
+        let rebuilt = self
             .rebuild(&request)
             .map_err(|err| export_error(part, err))?;
-        let size = part_size(&size)
-            .map(|(_, bbox)| [0, 1, 2].map(|i| bbox["size"][i].as_f64().unwrap_or(f64::NAN)));
+        let size = acw_checks::orientation::print_size(&rebuilt).ok();
         let placed = export_slicer_3mf::placement(&target, size);
         let settings = export_slicer_3mf::settings(&target);
         let layout = export_slicer_3mf::layout(
@@ -627,6 +645,7 @@ impl Gate {
             &target,
             settings.as_ref(),
             placed.plate_center_mm,
+            &lies(&request),
         );
         let exported = self
             .geometry

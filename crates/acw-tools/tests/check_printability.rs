@@ -318,18 +318,16 @@ fn a_missing_part_is_invalid_input() {
     );
 }
 
+/// The ways to lie themselves are in `tests/orientation.rs` (F-506).
 #[test]
-fn orientations_are_not_scored_yet() {
+fn a_worker_that_cannot_measure_the_ways_gives_no_best() {
     let worker = Worker::new();
     let mut path = made_for_pla(&worker);
     let envelope = check(
         &mut path,
         &json!({ "part": "plate", "orientation": "best" }),
     );
-    assert_eq!(
-        error_of(&envelope),
-        (ErrorCode::InvalidInput, Some("orientation".into()))
-    );
+    assert_eq!(error_of(&envelope), (ErrorCode::WorkerCrashed, None));
     let modeled = check(
         &mut path,
         &json!({ "part": "plate", "orientation": "as_modeled" }),
