@@ -35,6 +35,8 @@
 //!   that vanished stops the rebuild with `REF_NOT_FOUND`. When the last
 //!   good state cannot be rebuilt for the comparison (the worker crashed or
 //!   ran out of time), the change says so with `REF_CHECK_SKIPPED`.
+//!
+//! Where the parts stand is worked out here too ([`Gate::check_places`]).
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -54,9 +56,11 @@ use crate::tools::measure::MeasureInput;
 
 mod checks;
 mod orientation;
+mod places;
 
 pub use checks::PartChecked;
 pub use orientation::PartOrientations;
+pub use places::Placed;
 
 /// Rebuilds a part from its `rebuild_part` request (architecture, "Worker
 /// API"). The app's geometry worker in a session; a stand-in in tests.

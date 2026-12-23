@@ -79,6 +79,16 @@ pub enum Error {
         id: u64,
         reason: &'static str,
     },
+    /// An element of the skeleton is not allowed (F-117).
+    BadElement {
+        name: String,
+        reason: &'static str,
+    },
+    /// A placement of a part is not allowed (F-111).
+    BadPlacement {
+        id: String,
+        reason: &'static str,
+    },
     /// There is no open workspace to stage into, accept or reject.
     NoWorkspace,
     /// The command was based on an older revision than the current one.
@@ -114,6 +124,51 @@ pub enum Error {
         reference: String,
         message: String,
     },
+    /// An element of the skeleton does not resolve to numbers: `field`
+    /// names the input, such as `through[1]` (F-117).
+    Skeleton {
+        name: String,
+        field: String,
+        message: String,
+    },
+    /// A placement does not resolve as written: `field` names the input,
+    /// such as `offset[1]` (F-111).
+    Placement {
+        id: String,
+        part: String,
+        field: String,
+        message: String,
+    },
+    /// The element or the face a placement names cannot be used. The part
+    /// is then placed nowhere, never at the nearest place (F-106).
+    PlacementReference {
+        id: String,
+        part: String,
+        reference: String,
+        fault: Fault,
+        message: String,
+    },
+}
+
+/// What is wrong with a name a placement uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// The skeleton has no such element: `REF_NOT_FOUND`.
+    NoElement,
+    /// The part has no such face: `REF_NOT_FOUND`.
+    NoFace,
+    /// The name stands for several faces: `REF_AMBIGUOUS`.
+    SeveralFaces,
+}
+
+impl Fault {
+    /// The input that holds the name.
+    pub fn field(self) -> &'static str {
+        match self {
+            Self::NoElement => "on.skeleton",
+            Self::NoFace | Self::SeveralFaces => "anchor.face",
+        }
+    }
 }
 
 impl fmt::Display for Error {
@@ -157,6 +212,8 @@ impl fmt::Display for Error {
             Self::BadPart { id, reason } => write!(f, "part {id:?}: {reason}"),
             Self::BadTarget { name, reason } => write!(f, "target {name:?}: {reason}"),
             Self::BadPrint { id, reason } => write!(f, "print record {id}: {reason}"),
+            Self::BadElement { name, reason } => write!(f, "skeleton element {name:?}: {reason}"),
+            Self::BadPlacement { id, reason } => write!(f, "placement {id:?}: {reason}"),
             Self::NoWorkspace => write!(f, "nothing is staged"),
             Self::Stale { based_on, current } => write!(
                 f,
@@ -189,6 +246,27 @@ impl fmt::Display for Error {
             } => write!(
                 f,
                 "part {part:?}, feature {feature:?}, {field}: {reference:?}: {message}"
+            ),
+            Self::Skeleton {
+                name,
+                field,
+                message,
+            } => write!(f, "skeleton element {name:?}, {field}: {message}"),
+            Self::Placement {
+                id,
+                part,
+                field,
+                message,
+            } => write!(f, "placement {id:?} of part {part:?}, {field}: {message}"),
+            Self::PlacementReference {
+                id,
+                part,
+                reference,
+                message,
+                ..
+            } => write!(
+                f,
+                "placement {id:?} of part {part:?} on {reference:?}: {message}"
             ),
             Self::Journal { message } => {
                 write!(

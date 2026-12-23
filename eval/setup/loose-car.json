@@ -1,0 +1,91 @@
+[
+  {"tool": "create_part", "input": {"part": "chassis"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "chassis",
+      "id": "outline",
+      "intent": "The outline of the chassis plate",
+      "on": {"plane": "XY"},
+      "entities": [
+        {"id": "front", "line": {"from_mm": [-130, -45], "to_mm": [130, -45]}},
+        {"id": "right", "line": {"from_mm": [130, -45], "to_mm": [130, 45]}},
+        {"id": "back", "line": {"from_mm": [130, 45], "to_mm": [-130, 45]}},
+        {"id": "left", "line": {"from_mm": [-130, 45], "to_mm": [-130, -45]}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "chassis",
+      "id": "floor",
+      "intent": "The plate that carries the car",
+      "profile": "outline",
+      "distance_mm": 4,
+      "operation": "new"
+    }
+  },
+  {"tool": "create_part", "input": {"part": "nose"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "nose",
+      "id": "outline",
+      "intent": "The nose seen from the front",
+      "on": {"plane": "XY"},
+      "entities": [
+        {"id": "front", "line": {"from_mm": [-10, -30], "to_mm": [10, -30]}},
+        {"id": "right", "line": {"from_mm": [10, -30], "to_mm": [10, 30]}},
+        {"id": "back", "line": {"from_mm": [10, 30], "to_mm": [-10, 30]}},
+        {"id": "left", "line": {"from_mm": [-10, 30], "to_mm": [-10, -30]}}
+      ]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "nose",
+      "id": "shell",
+      "intent": "The nose, standing on its flat back as it is printed",
+      "profile": "outline",
+      "distance_mm": 40,
+      "operation": "new"
+    }
+  },
+  {"tool": "create_part", "input": {"part": "wheel"}},
+  {
+    "tool": "add_sketch",
+    "input": {
+      "part": "wheel",
+      "id": "outline",
+      "intent": "The outline of the wheel",
+      "on": {"plane": "XY"},
+      "entities": [{"id": "rim", "circle": {"centre_mm": [0, 0], "d_mm": 60}}]
+    }
+  },
+  {
+    "tool": "add_extrude",
+    "input": {
+      "part": "wheel",
+      "id": "tyre",
+      "intent": "The wheel, lying flat as it is printed",
+      "profile": "outline",
+      "distance_mm": 25,
+      "operation": "new"
+    }
+  },
+  {
+    "tool": "add_hole",
+    "input": {
+      "part": "wheel",
+      "id": "bore",
+      "intent": "The axle goes through it",
+      "on": {"face": "tyre.end"},
+      "kind": "plain",
+      "diameter_mm": 8,
+      "depth_mm": "through",
+      "at": [{"id": "axle", "at_mm": [0, 0]}]
+    }
+  }
+]

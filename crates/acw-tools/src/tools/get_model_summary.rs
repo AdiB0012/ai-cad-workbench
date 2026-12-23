@@ -49,6 +49,14 @@ pub struct ModelSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub made_for: Option<String>,
     pub parameters: Map<String, Value>,
+    /// The project's skeleton (F-117): each element by name, in one line
+    /// with its values as written. None while there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skeleton: Option<Map<String, Value>>,
+    /// Where the parts stand (F-111): each place by name, in one line. A
+    /// part without one is not placed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub places: Option<Map<String, Value>>,
     pub warnings: Vec<Map<String, Value>>,
     /// Names the user has selected (F-110)
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -64,8 +72,8 @@ impl Tool for GetModelSummary {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "The compact model summary the agent works from: parts, feature trees with names, parameters, targets, open warnings (F-307).",
-        requirements: &["F-307", "F-110"],
+        summary: "The compact model summary the agent works from: parts, feature trees with names, parameters, the skeleton and the parts placed on it, targets, open warnings (F-307).",
+        requirements: &["F-307", "F-110", "F-117"],
         errors: &[ErrorCode::InvalidInput],
     };
     type Input = GetModelSummaryInput;
@@ -78,6 +86,8 @@ impl Tool for GetModelSummary {
                 "parts": [{ "part": "chassis", "status": "modeled", "features": ["outline", "floor"] }],
                 "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate",
                 "parameters": { "floor_t": "3 mm" },
+                "skeleton": { "ground": "plane XY" },
+                "places": { "chassis": "chassis by floor.start on ground, offset 0 mm, 0 mm, ride_height" },
                 "warnings": [],
                 "selection": ["floor.end"]
             }),

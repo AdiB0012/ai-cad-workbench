@@ -100,6 +100,7 @@ from acw_geometry.naming import (
     subshapes,
     unique,
 )
+from acw_geometry.placing import frames
 from acw_geometry.sketch import (
     Frame,
     Profile,
@@ -1925,6 +1926,9 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
     them the same way, under the feature that placed them, when there are
     any (F-401).
 
+    `frames` says beside a body's `names` which plane or axis each named
+    face lies on, by which the core places the part (F-111).
+
     With an `orientation`, the result says beside the bodies as modeled how
     the part prints: which way is up and the box of the turned part, or why
     it cannot lie that way, which stops no rebuild (F-506)."""
@@ -1934,7 +1938,8 @@ def rebuild_part(params: dict[str, Any]) -> dict[str, Any]:
     def described(solids: dict[str, Body]) -> dict[str, Any]:
         out = {}
         for name, body in sorted(solids.items()):
-            out[name] = {**measure(body.shape), "names": body.names.counts()}
+            out[name] = {**measure(body.shape), "names": body.names.counts(),
+                         "frames": frames(body.names)}
             if folder is not None:
                 out[name].update(_mesh(body, folder))
         return out

@@ -100,6 +100,13 @@ function everNeeded(schema: Schema): string[] {
 }
 
 /**
+ * Tools whose schema alone makes no right form. `place_part` without `on`
+ * takes the part out of its place, and no short form asks for a place on
+ * the skeleton.
+ */
+const NOT_BY_SCHEMA = ['place_part'];
+
+/**
  * The form for `tool` on the selection, or `null` when the menu does not
  * offer it: it takes no such selection, or it needs a value that a short
  * form cannot ask for, such as a sketch's entities.
@@ -107,7 +114,7 @@ function everNeeded(schema: Schema): string[] {
 export function formFor(tool: MenuTool, target: Target): ToolForm | null {
   const schema = tool.input;
   const fields = fieldsOf(schema);
-  if (tool.effect !== 'propose' || !('part' in fields) || ('body' in fields && target.body === null)) {
+  if (NOT_BY_SCHEMA.includes(tool.name) || tool.effect !== 'propose' || !('part' in fields) || ('body' in fields && target.body === null)) {
     return null;
   }
   // A standard part is not printed, so the part cannot lie on it (F-401, F-506).

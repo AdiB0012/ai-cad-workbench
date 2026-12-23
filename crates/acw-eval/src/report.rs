@@ -231,6 +231,27 @@ impl RunResult {
         rate(self.total)
     }
 
+    /// The tasks a bar counts: those of R1, which AC-01 and AC-02 name, so
+    /// a group of a later release neither lifts nor sinks them. A run
+    /// without any counts what it has.
+    pub fn counted(&self) -> Tally {
+        let tally = |of: &[&TaskResult]| Tally {
+            tasks: of.len(),
+            passed: of.iter().filter(|t| t.passed).count(),
+        };
+        let r1: Vec<_> = self.tasks.iter().filter(|t| t.group.in_r1()).collect();
+        if r1.is_empty() {
+            self.total
+        } else {
+            tally(&r1)
+        }
+    }
+
+    /// Whether the run passes the bar `min_pass`, from 0 to 1.
+    pub fn meets(&self, min_pass: f64) -> bool {
+        rate(self.counted()) + 1e-9 >= min_pass
+    }
+
     pub fn read(path: &Path) -> Result<Self, Error> {
         let text = std::fs::read_to_string(path).map_err(|e| Error::io(path, &e))?;
         serde_json::from_str(&text).map_err(|e| Error::Task {
@@ -360,12 +381,17 @@ pub fn summary(run: &RunResult, comparison: Option<&Comparison>, min_pass: Optio
         run.total.tasks,
         min_pass
             .map(|m| {
-                let verdict = if run.pass_rate() + 1e-9 >= m {
-                    "meets"
+                let verdict = if run.meets(m) { "meets" } else { "misses" };
+                let of = run.counted();
+                let which = if of.tasks == run.total.tasks {
+                    String::new()
                 } else {
-                    "misses"
+                    format!(
+                        " with {} of the {} tasks of R1, which it counts",
+                        of.passed, of.tasks
+                    )
                 };
-                format!(" It {verdict} the bar of {}.", pct(m))
+                format!(" It {verdict} the bar of {}{which}.", pct(m))
             })
             .unwrap_or_default()
     );
@@ -548,6 +574,19 @@ mod tests {
         assert_eq!(r.usage.requests, 9);
         assert!((r.usage.cost_usd.unwrap() - 0.03).abs() < 1e-12);
         assert!((r.pass_rate() - 2.0 / 3.0).abs() < 1e-12);
+        // The bar counts the tasks of R1 (AC-01), not a later group's.
+        let later = run(vec![
+            task("a", Group::Simple, true, 1),
+            task("b", Group::Fits, false, 1),
+            task("c", Group::Assembly, false, 1),
+        ]);
+        assert!(later.meets(0.5) && !later.meets(0.51));
+        let said = summary(&later, None, Some(0.5));
+        assert!(
+            said.contains("It meets the bar of 50% with 1 of the 2 tasks of R1, which it counts."),
+            "{said}"
+        );
+        assert!(!run(vec![task("c", Group::Assembly, false, 1)]).meets(0.5));
         let mut unknown = task("d", Group::Fits, true, 0);
         unknown.usage.cost_usd = None;
         assert_eq!(

@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.27, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.28, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,16 +17,27 @@ Dec 23, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.27
+### Changes in version 0.28
 
-Version 0.27 lays a part on the plate (ACW-88, F-506).
+Version 0.28 lays a part on the plate (ACW-88, F-506).
 
 | Area | Change |
 | --- | --- |
 | 2.2 Results | A name that ends in `score` runs from 0 to 100. |
-| 2.22 Laying a part on the plate | New: what a way to lie is and how it scores, how a part is laid down, what `best` means, and what happens when the face is gone. |
+| 2.23 Laying a part on the plate | New: what a way to lie is and how it scores, how a part is laid down, what `best` means, and what happens when the face is gone. |
 | 2.10, 2.12, 2.14 | The checks and the file for the slicer take the part as it lies. `best` works, also for `export`. |
-| 3. Catalogue | `score_orientations` and `set_orientation` are new and full: 41 full definitions. |
+| 3. Catalogue | `score_orientations` and `set_orientation` are new and full: 43 full definitions. |
+
+### Changes in version 0.27
+
+Version 0.27 adds the skeleton and the places of the parts (ACW-94, F-111, F-117, F-119).
+
+| Area | Change |
+| --- | --- |
+| 2.22 Skeleton and places | New: `set_skeleton` and `place_part`, both in full. |
+| 2.2 Results | `moves` lists the places a change moves, beside the parts it rebuilds. |
+| 2.7 Removing, naming and new parts | `delete_part` takes the part's places with it. |
+| 3. Catalogue | `set_parameter` names the skeleton elements and places that use the parameter, and the model summary holds both. |
 
 ### Changes in version 0.26
 
@@ -295,7 +306,8 @@ This appendix adds the rules in section 2 and fills the catalogue in section 3.
 
 ### 2.2 Results
 
-- **The envelope** is the architecture's: `ok`, `change`, `measure`, `warnings`, `affected`.
+- **The envelope** is the architecture's: `ok`, `change`, `measure`, `warnings`, `affected`, `moves`.
+- **`moves`** lists each place whose part stands elsewhere after the change, with the part (F-119). A part that only moves is not in `affected`: it is not rebuilt and keeps its version (2.22).
 - **Measurements.** Each definition fixes its `measure` fields, with their units in their names, so Verify can compare them with the plan's assertions (AD-18). A name that ends in `score` is a number from 0 to 100, 100 the best.
 - **Feature tools** report the part's volume and its change, the bounding box, and `faces_made`: the names the feature made. The agent refers to faces by those names in later calls.
 - **Edits** report the same fields, measured on the rebuild that checked the edit. The volume and box are the part's, over every body it holds after the edit: a helper body that a `boolean` used up counts in the body it went into. A part with no body left has no measurements, and the edit carries `MEASURE_MISSING`. A part of standard parts alone never had one, so the edit reports `faces_made` only (2.11). `faces_made` lists only the names the edit made: none when an edit keeps the feature's names, all of them when a suppressed feature comes back.
@@ -323,7 +335,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 | The server ran free Python, and a failed script came back as text, not as an error | Every input is typed, and every error is one of the fixed codes |
 | The model picked a hole's diameter itself | A fit-critical size is never an input |
 | Faces had no stable names | Every reference is a name from Appendix B |
-| It offered 47 tools at once (spike notes on ACW-13) | Each phase offers only its own tools, and R1 has the 40 below |
+| It offered 47 tools at once (spike notes on ACW-13) | Each phase offers only its own tools, of the 42 below |
 
 ### 2.6 Finding faces
 
@@ -347,6 +359,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - It reports like an edit, over the whole part: `faces_made` lists the names the part has again, such as faces a deleted cut had taken away.
 - **`delete_part`** removes a part and its file. It is `confirm`, so it waits for the user's click, whoever calls it: the AI's turn asks with an Allow card, and the right-click menu asks in a dialog first (F-209). The call fails with `DENIED` without that click, and with `INVALID_INPUT` for a part that does not exist.
   - Parts meet only through the skeleton and named interfaces, never through each other's faces (architecture rule 9), so no other part stops the deletion.
+  - The part's places go with it, and the result lists them (2.22).
   - The intent records of its features stay, as a deleted feature's record does (F-207). The call's `intent`, when given, is a record of its own, `delete.<part>.<n>`, numbered from 1, since a part of the same id may be made and deleted again.
   - It reports the part and the ids of the features it held, in their order. One undo brings the part back whole.
 - **`set_alias`** adds an alias, points it at another face name, or removes it when `face` is left out. It reports the face it points at and the one it pointed at before (`was`). An alias points at a face name some feature makes, never at another alias (Appendix B, 5.1). A reference that uses the alias follows it to its new face, so the part rebuilds. An alias a reference still uses cannot be removed (`INVALID_INPUT`).
@@ -366,7 +379,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `clearance` takes `ref`, `to` and `min_mm`, and may take `max_mm`. The shortest distance between the two faces lies within them. Faces are named as Appendix B, 5.1 names them, or by an alias.
   - `checks_pass` and `fits_target` take nothing more.
   - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
-  - `fits_target` holds when the part's bounding box, as the part lies on the plate (2.22) or turned a quarter turn there, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis of the printer, as the part lies. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
+  - `fits_target` holds when the part's bounding box, as the part lies on the plate (2.23) or turned a quarter turn there, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis of the printer, as the part lies. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.
 - **After each step** of Act, the core checks the assertions about the parts the call changed, from the rebuild the gate kept, and adds the result to the call's result. Sizes, the fit in the target's usable volume, and whether a hole is built and of what kind and size, are checked then. Diameters and distances need the kernel, so they wait for Verify, and so does a hole feature that a later step makes. A failed check after a step may belong to a step still to come: Verify decides.
 - **Verify** runs when a reply of Act makes no call. It measures every assertion on the staged workspace, with the kernel. A bound holds within 1e-6 mm. The model gets the verdict and cannot overrule it. A failed check sends the model back to fix the build, up to 3 rounds in all. Then the change waits for the user's decision (F-205).
 - **Done** means every check passed. A check that could not be measured, or that this version does not check, keeps the work from counting as done.
@@ -394,7 +407,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 - **Name.** The file is `<part>-<version>.<format>`. `<version>` is the first 8 digits of the part's version, its geometry hash (AD-14), in the name and in the answer.
 - **No overwriting** (F-209). An export never replaces a file that differs. If such a file has the name, the export takes the next free one, `<part>-<version>-2.<format>`, and `file` says so. Exporting the same version again gives the same bytes and the same file.
 - **What is exported.** A call by hand exports the committed model. A call inside a turn exports the turn's workspace, and its file stays when the user rejects the change.
-- **Orientation.** The part goes out as modeled, also when it was laid on the plate: another CAD tool wants the model. `best` turns it as 2.22 says, and the file's name then says so: `<part>-<version>-laid<4 digits>.<format>`. The digits stand for the way the part lies.
+- **Orientation.** The part goes out as modeled, also when it was laid on the plate: another CAD tool wants the model. `best` turns it as 2.23 says, and the file's name then says so: `<part>-<version>-laid<4 digits>.<format>`. The digits stand for the way the part lies.
 - **Measurements.** `volume_mm3` is the exact volume of the bodies. `triangles` is there for STL and 3MF only: a STEP file holds exact surfaces.
 - **Errors.** A part that does not rebuild is `INVALID_INPUT` and names the feature. A file that cannot be made or written is `CHECK_FAILED`. A failure of the worker itself is `WORKER_CRASHED`.
 
@@ -421,7 +434,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `smallest_feature` is one nozzle diameter. A thinner detail is a failure: the nozzle cannot draw it.
 - **Build volume.** The box around the part's bodies, as the part lies or turned a quarter turn about the vertical, against the usable volume of the target's printer (architecture, "Checks and targets"). `size_mm` is the box and `usable_mm` the usable volume, along X and Y of the plate and Z up. A box past a limit fails, and `excess_mm` gives the excess along each axis as the part lies, 0 where it fits. A box that fits but finds no place on the plate clear of the exclusion zones warns, and `zones` names them: the part fits only if its outline clears them. `turned` is true when the box fits only turned. The check reads the kept rebuild, so it needs no worker.
 - **Not checked.** A check the target cannot measure gives no result. `not_checked` names it with the reason, such as a printer imported from a slicer, which holds no line width. It is left out when every check ran.
-- **Orientation.** Without `orientation`, the part is checked as it lies: as `set_orientation` laid it down, or as modeled. `as_modeled` checks it as modeled whatever was chosen, and `best` as 2.22 says (F-506). A part that cannot lie on its face is `INVALID_INPUT` at `orientation`.
+- **Orientation.** Without `orientation`, the part is checked as it lies: as `set_orientation` laid it down, or as modeled. `as_modeled` checks it as modeled whatever was chosen, and `best` as 2.23 says (F-506). A part that cannot lie on its face is `INVALID_INPUT` at `orientation`.
 - **Errors.** A part that does not exist, is made for no printer, has a target that cannot be read, has no body, or does not rebuild is `INVALID_INPUT`. A check that could not measure the part is `CHECK_FAILED`. A worker that crashed, whose kernel did not load or that ran out of time is `WORKER_CRASHED` or `LIMIT_EXCEEDED`, and the next call tries again.
 
 ### 2.13 Holes by kind
@@ -525,7 +538,7 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 
 `open_in_slicer` writes a part's file for the slicer and starts the user's slicer with it (F-509).
 
-- **The file** is the one `export_slicer_3mf` writes, by the same rules (2.14), so the part shows as Print-ready by it once its checks pass. A version that has its file already keeps that one. Three things give it a fresh file beside the old one, which is never replaced: a new target, another way to lie on the plate (2.22), and a file the user saved over in the slicer. The slicer then opens the fresh one.
+- **The file** is the one `export_slicer_3mf` writes, by the same rules (2.14), so the part shows as Print-ready by it once its checks pass. A version that has its file already keeps that one. Three things give it a fresh file beside the old one, which is never replaced: a new target, another way to lie on the plate (2.23), and a file the user saved over in the slicer. The slicer then opens the fresh one.
 - **The slicer** is the one the user picked in Settings: Bambu Studio, OrcaSlicer, PrusaSlicer or a program they pointed at. Until they pick one, it is the first of the three that is installed, in that order. No call names a slicer or a program.
 - **A program of its own.** The slicer gets the file's path as one argument, and no shell reads it. The app never links or ships a slicer (NF-25). The slicer shows the part on its plate; the user picks the rest there, slices it and prints it. Nothing prints by this call (F-810).
 - **Whose click.** The tool is `confirm`: it leaves the project and starts a program. For the user's own call, the button that says "Open in Bambu Studio" is the click. A model's call shows the Allow card first, every time. The card names the part and the slicer, and says that a program starts.
@@ -534,7 +547,21 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 - **What `slicer` says.** It names the slicer that was started with the file. Whether it shows the part, the app cannot see. No answer names a path on the user's computer (NF-13).
 - It fails as `export_slicer_3mf` does, and then no slicer starts.
 
-### 2.22 Laying a part on the plate
+### 2.22 Skeleton and places
+
+`set_skeleton` shapes the layout of the project, and `place_part` puts the parts on it (F-111, F-117). What they write, and how a part comes to stand, is in the architecture, "Skeleton and placed parts".
+
+- **An element** is a plane level with a base plane, an axis along X, Y or Z, or a point. The call gives exactly one of `plane`, `axis` and `point_mm`. Without any, it removes the element. An element of that name is replaced as a whole.
+- **Values are expressions** of the project's parameters, such as `{"expr": "wheelbase / 2"}`. Elements never name each other: what two of them share is a parameter. The layout values of F-411, such as the wheelbase and the ride height, are therefore parameters the elements use.
+- **A place** holds one part by an anchor on one element, `on`. The anchor is a flat face, a round face by its axis, or an axis of the part, and the part's origin when left out. `offset_mm` and `turn_deg` go along and about the project's axes, and `flip` turns the anchor the other way round.
+- **A part may stand in several places,** such as one wheel at four corners. `place` names each one, and is the part's id when left out. A call without `on` takes the part out of the place.
+- **Names stay names.** A place on an element or a face that does not exist is `REF_NOT_FOUND`, and a face whose pieces lie on no one plane or axis is `REF_AMBIGUOUS`. A face that is neither flat nor round is `INVALID_INPUT`. A part is never put at the nearest face or element (F-106).
+- **A change may not break a place.** A call that takes away an element or a face that a part stands by is refused with `REF_NOT_FOUND`, whichever tool it is. The error names the part, its places and what is gone. A place that was broken before, as after a hand edit of the files, blocks no change elsewhere.
+- **The measurements.** `set_skeleton` gives the element's point and direction with every expression resolved, and the places on it. `place_part` gives where the part's origin and its box are in the project. `set_parameter` lists the elements and the places that use the parameter.
+- **Before it is applied.** A preview of the call gives the same `moves`, so the window lists the parts a change moves before the user applies it (F-119).
+- Their intent records are `skeleton.<name>` and `place.<place>` (F-207).
+
+### 2.23 Laying a part on the plate
 
 `score_orientations` finds the ways to lay a part on the plate and scores them. `set_orientation` keeps the one the user picks (F-506). The numbers come from the kernel, the part's target and the rules engine, never from the model (AD-04).
 
@@ -549,13 +576,13 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 
 ## 3. Catalogue
 
-"Full" marks the 41 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, holes, pins, dovetails and snap fits, checks, how a part lies on the plate, standard parts, export, the file for the slicer and opening it there. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
+"Full" marks the 43 tools defined in full in `tools-v1.json`. They were chosen as the ones an R1 session calls most: reading the model, the clarify and plan steps, every F-101 feature, removing and naming, a new part, its target and removing it, the skeleton and the parts' places on it, holes, pins, dovetails and snap fits, checks, how a part lies on the plate, standard parts, export, the file for the slicer and opening it there. `record_print` joins them because the window calls it, and `apply_calibration` because the window's one click after a calibration calls it. The others have one-line entries and get full definitions in a later version.
 
 ### 3.1 Query
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `get_model_summary@1` | yes | read | safe | The compact model summary the agent works from: parts, feature trees with names, parameters, targets, open warnings (F-307). | F-307, F-110 |
+| `get_model_summary@1` | yes | read | safe | The compact model summary the agent works from: parts, feature trees with names, parameters, the skeleton and the parts placed on it, targets, open warnings (F-307). | F-307, F-110, F-117 |
 | `measure@1` | yes | read | safe | Exact measurements of named faces, edges or a whole part from the kernel, never from the mesh (F-109): size, distance, angle, radius, area. | F-109, F-201 |
 | `find_faces@1` | yes | read | safe | Names of the faces that match a description: by feature, role, surface type, normal or position. The agent picks references from the answer, never by index (F-106). A standard part's faces are listed only when feature names the add_standard_part feature, or the pattern or mirror that copied it. | F-106, F-110 |
 
@@ -569,7 +596,7 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 
 | Tool | Full | Effect | Risk | Does | Requirements |
 | --- | --- | --- | --- | --- | --- |
-| `set_parameter@1` | yes | propose | safe | Create or change a named parameter with units, as a value or an expression (F-102). Every feature that uses it rebuilds. | F-102, F-107 |
+| `set_parameter@1` | yes | propose | safe | Create or change a named parameter with units, as a value or an expression (F-102). Every feature that uses it rebuilds, and every part placed by it moves. | F-102, F-107, F-119 |
 | `set_feature@1` | yes | propose | safe | Change inputs of an existing feature, suppress it or move it (F-107). Fields the call leaves out keep their value. | F-107 |
 | `add_sketch@1` | yes | propose | safe | A sketch on a base plane or a planar face, with lines, arcs, circles and points that each carry an id (Appendix B, 4.2). | F-101, F-106 |
 | `edit_sketch@1` | yes | propose | safe | Add, change or delete entities of a sketch. A changed entity keeps its id; a new one needs a new id (Appendix B, 5.1 rule 1). | F-101, F-106, F-107 |
@@ -585,6 +612,8 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 | `add_boolean@1` | yes | propose | safe | Add, cut or intersect a helper body into a body; the helper body is used up. | F-101 |
 | `delete_feature@1` | yes | propose | safe | Remove a feature. References to its names fail loudly and start guided recovery. | F-107 |
 | `set_alias@1` | yes | propose | safe | Give a face name a short alias, such as top. | F-106, F-110 |
+| `set_skeleton@1` | yes | propose | safe | Create or change a named plane, axis or point of the project's skeleton, or remove it when no kind is given (F-117). Its values may be expressions of parameters, such as wheelbase / 2. Parts stand on it with place_part, and move with it. | F-117, F-119, F-411 |
+| `place_part@1` | yes | propose | safe | Put a part in its place in the project, on an element of the skeleton, or take it out (F-111). It says where the part stands, not what it is: the part's geometry and version stay. A part may stand in several places, such as one wheel at four corners. | F-111, F-117, F-119 |
 
 ### 3.4 Manufacturing
 
@@ -626,7 +655,7 @@ After a print, the user says how each hole, seat and joint of the part fits, and
 | `apply_calibration@1` | yes | propose | confirm | Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes. | F-501, AD-13 |
 | `record_print@1` | yes | propose | never_ai | The user marks a part version as printed, with target, material and result. | F-903, F-900 |
 | `report_fit@1` | yes | propose | never_ai | The user reports for each hole, seat or joint of a print: fits, too tight or too loose, with the measured size if known. | F-904, F-900 |
-| `delete_part@1` | yes | propose | confirm | Remove a part file. | F-209 |
+| `delete_part@1` | yes | propose | confirm | Remove a part file, and the part's places in the project. | F-209 |
 
 ## 4. Open points for the owner
 

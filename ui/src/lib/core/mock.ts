@@ -1284,10 +1284,12 @@ function emptySlices(): Slices {
 
 /** The Claude models the core's menu offers (F-300, F-313). */
 export const CLAUDE_MODELS = [
-  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
-  { id: 'claude-opus-5-5', label: 'Opus 5.5' },
-  { id: 'claude-haiku-5-5', label: 'Haiku 5.5' },
-  { id: 'claude-fable-5-2', label: 'Fable 5.2' },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', retained: false },
+  { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6', retained: false },
+  { id: 'claude-opus-5-6', label: 'Opus 5.6', retained: true },
+  { id: 'claude-haiku-5-5', label: 'Haiku 5.5', retained: false },
+  { id: 'claude-fable-5-2', label: 'Fable 5.2', retained: true },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5', retained: false },
 ];
 
 /** The models slice of a first start, as the core's settings have it (F-300, F-313). */

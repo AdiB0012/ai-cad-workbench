@@ -1,7 +1,8 @@
 //! Picking the model, and going on with one conversation on another model,
 //! through Tauri IPC on Tauri's mock runtime (F-300, F-313, UC-08). A
 //! server on this computer stands in for an OpenAI-compatible one such as
-//! Ollama; the cloud model is reached only as far as the egress guard.
+//! Ollama, and another for the Anthropic API; the real one is reached only
+//! as far as the egress guard.
 
 // Test helpers sit outside #[test] functions, where clippy.toml allows unwrap.
 #![allow(clippy::unwrap_used)]
@@ -79,9 +80,7 @@ fn start_with(settings: &Path, claude_code: Option<PathBuf>) -> Run {
 }
 
 impl Run {
-    /// The app's bench, for the tests that run a stand-in Claude Code,
-    /// which is a shell script and so needs Unix.
-    #[cfg(unix)]
+    /// The app's bench, for what the window cannot do.
     fn bench(&self) -> tauri::State<'_, Bench> {
         self._app.state::<Bench>()
     }
@@ -348,10 +347,12 @@ fn one_conversation_goes_on_with_another_model() {
                 "found": [],
             },
             "claude_models": [
-                { "id": "claude-sonnet-5-5", "label": "Sonnet 5.5" },
-                { "id": "claude-opus-5-5", "label": "Opus 5.5" },
-                { "id": "claude-haiku-5-5", "label": "Haiku 5.5" },
-                { "id": "claude-fable-5-2", "label": "Fable 5.2" },
+                { "id": "claude-sonnet-5-5", "label": "Sonnet 5.5", "retained": false },
+                { "id": "claude-sonnet-5-6", "label": "Sonnet 5.6", "retained": false },
+                { "id": "claude-opus-5-6", "label": "Opus 5.6", "retained": true },
+                { "id": "claude-haiku-5-5", "label": "Haiku 5.5", "retained": false },
+                { "id": "claude-fable-5-2", "label": "Fable 5.2", "retained": true },
+                { "id": "claude-opus-5-5", "label": "Opus 5.5", "retained": false },
             ],
             "error": null,
         })
@@ -596,6 +597,169 @@ fn a_reply_under_way_ends_on_the_model_it_started_on() {
     assert_eq!(run.ask("And the bracket?")["text"], "Grey.");
     let request = asked_second.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(request["model"], "llama3.2:1b");
+}
+
+/// A reply of the Messages API as its stream gives it: a thinking block
+/// with `signature`, then `block`, ended by `stop`.
+fn claude_reply(signature: &str, block: &Value, stop: &str) -> String {
+    let (start, delta) = if block["type"] == "tool_use" {
+        let mut start = block.clone();
+        start["input"] = json!({});
+        let input = block["input"].to_string();
+        (
+            start,
+            json!({ "type": "input_json_delta", "partial_json": input }),
+        )
+    } else {
+        (
+            json!({ "type": "text", "text": "" }),
+            json!({ "type": "text_delta", "text": block["text"] }),
+        )
+    };
+    [
+        json!({ "type": "message_start", "message": { "usage": { "input_tokens": 100, "output_tokens": 1 } } }),
+        json!({ "type": "content_block_start", "index": 0,
+                "content_block": { "type": "thinking", "thinking": "", "signature": "" } }),
+        json!({ "type": "content_block_delta", "index": 0,
+                "delta": { "type": "signature_delta", "signature": signature } }),
+        json!({ "type": "content_block_stop", "index": 0 }),
+        json!({ "type": "content_block_start", "index": 1, "content_block": start }),
+        json!({ "type": "content_block_delta", "index": 1, "delta": delta }),
+        json!({ "type": "content_block_stop", "index": 1 }),
+        json!({ "type": "message_delta", "delta": { "stop_reason": stop }, "usage": { "output_tokens": 20 } }),
+        json!({ "type": "message_stop" }),
+    ]
+    .iter()
+    .map(|event| format!("event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap()))
+    .collect()
+}
+
+/// A server on this computer that stands in for the Messages API: it
+/// answers one request with each of `replies`, and gives back the requests'
+/// bodies. Each answer waits for a word from the sender it gives back.
+fn claude_server(replies: Vec<String>) -> (String, mpsc::Receiver<Value>, mpsc::Sender<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let (tx, rx) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        for reply in replies {
+            let (mut socket, _) = listener.accept().unwrap();
+            let (line, body) = read_request(&mut socket);
+            assert!(line.starts_with("POST /v1/messages "), "{line}");
+            tx.send(serde_json::from_slice(&body).unwrap()).unwrap();
+            released.recv().unwrap();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\
+                 content-length: {}\r\nconnection: close\r\n\r\n",
+                reply.len()
+            );
+            socket.write_all((head + &reply).as_bytes()).unwrap();
+        }
+    });
+    (url, rx, release)
+}
+
+/// Opus 5.6 and Sonnet 5.6 refuse a request in which anything before a
+/// thinking block changed since the model wrote it (ACW-95). So a turn ends
+/// on the model it started on, whatever the user picks meanwhile; the next
+/// one takes the text, the calls and their results to the new model, but no
+/// thinking; and within a turn a request repeats the one before it.
+#[test]
+fn a_conversation_goes_on_from_sonnet_5_5_to_opus_5_6_picked_in_the_middle_of_a_turn() {
+    use acw_gateway::{Keys, anthropic};
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = start(&dir.path().join("config"));
+    run.keys_known();
+    run.invoke(
+        "project_create",
+        json!({ "folder": dir.path().join("gearbox").to_str().unwrap() }),
+    )
+    .unwrap();
+    let look = |id: &str| {
+        json!({ "type": "tool_use", "id": id, "name": "get_model_summary",
+                "input": { "detail": "outline" } })
+    };
+    let text = |words: &str| json!({ "type": "text", "text": words });
+    let (url, asked, release) = claude_server(vec![
+        claude_reply("ByFiveFive", &look("toolu_01MadeUp"), "tool_use"),
+        claude_reply("ByFiveFiveToo", &text("It has no parts yet."), "end_turn"),
+        claude_reply("ByFiveSix", &look("toolu_02MadeUp"), "tool_use"),
+        claude_reply("ByFiveSixToo", &text("Still none."), "end_turn"),
+    ]);
+    let keychain = Keychain::with_store(Arc::new(MemoryStore::default()));
+    keychain
+        .save(anthropic::PROVIDER, &acw_net::Secret::new(KEY).unwrap())
+        .unwrap();
+    // Local-only: nothing can reach the real API.
+    let net = Arc::new(acw_net::Net::new(true, String::new).unwrap());
+    let talk_to = |model: &str| {
+        let keys = Keys::new(keychain.clone(), anthropic::PROVIDER);
+        let claude = anthropic::Anthropic::new(Arc::clone(&net), keys, model).at(&url);
+        run.bench().set_provider(Some(Arc::new(claude)));
+    };
+    let request = || asked.recv_timeout(Duration::from_secs(5)).unwrap();
+    // The last message, once the turn has ended.
+    let ended = || {
+        let started = Instant::now();
+        loop {
+            let chat = run.slices()["chat"].take();
+            if chat["turn"].is_null() {
+                return chat["messages"].as_array().unwrap().last().unwrap().clone();
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "{chat}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    // `next` is `before` with one reply and its result at the end; the
+    // reply goes back as the API gave it.
+    let goes_on = |before: &Value, next: &Value, signature: &str, call: Value| {
+        for same in ["model", "system", "tools", "max_tokens"] {
+            assert_eq!(next[same], before[same], "{same}");
+        }
+        let sent = before["messages"].as_array().unwrap();
+        let messages = next["messages"].as_array().unwrap();
+        assert_eq!(messages[..sent.len()], sent[..]);
+        let [reply, result] = &messages[sent.len()..] else {
+            panic!("not a reply and its result: {messages:?}");
+        };
+        let thinking = json!({ "type": "thinking", "thinking": "", "signature": signature });
+        assert_eq!(result["content"][0]["tool_use_id"], call["id"]);
+        assert_eq!(reply["content"], json!([thinking, call]));
+    };
+
+    talk_to("claude-sonnet-5-5");
+    run.invoke("chat_send", json!({ "text": "What is in the project?" }))
+        .unwrap();
+    let first = request();
+    assert_eq!(first["model"], "claude-sonnet-5-5");
+    // The user picks Opus 5.6 while Sonnet 5.5 still answers.
+    talk_to("claude-opus-5-6");
+    release.send(()).unwrap();
+    goes_on(&first, &request(), "ByFiveFive", look("toolu_01MadeUp"));
+    release.send(()).unwrap();
+    ended();
+
+    run.invoke("chat_send", json!({ "text": "And now?" }))
+        .unwrap();
+    let third = request();
+    assert_eq!(third["model"], "claude-opus-5-6");
+    let kinds: Vec<&str> = third["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|m| m["content"].as_array().unwrap())
+        .map(|block| block["type"].as_str().unwrap())
+        .collect();
+    assert!(!kinds.contains(&"thinking"), "{kinds:?}");
+    assert!(kinds.contains(&"tool_use") && kinds.contains(&"tool_result"));
+    let said = third["messages"].to_string();
+    assert!(said.contains("It has no parts yet."), "{said}");
+    release.send(()).unwrap();
+    goes_on(&third, &request(), "ByFiveSix", look("toolu_02MadeUp"));
+    release.send(()).unwrap();
+    assert_eq!(ended()["text"], "Still none.");
 }
 
 #[test]
