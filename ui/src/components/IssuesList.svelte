@@ -57,7 +57,12 @@
     const want = view.reveal;
     if (want === null || typeof want === 'string' || 'print' in want || !root) return;
     untrack(() => (view.reveal = null));
-    void tick().then(() => {
+    void tick().then(async () => {
+      if (want.check === 'orientation') {
+        // The ways to lie show side by side for who asks to turn the part (F-506).
+        compared[want.part] = true;
+        await tick();
+      }
       const section = [...(root?.querySelectorAll<HTMLElement>('section.part') ?? [])].find((s) => s.dataset.part === want.part);
       const row = want.check ? [...(section?.querySelectorAll<HTMLElement>('li') ?? [])].find((li) => li.dataset.check === want.check) : undefined;
       if (row) jumpTo(row);

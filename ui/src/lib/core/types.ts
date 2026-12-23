@@ -155,6 +155,8 @@ export interface PrintView {
   printed_with: TargetView | null;
   /** The part has changed since: its version now is another one (AD-14). */
   outdated: boolean;
+  /** The edit that made it so, by its name in the history (F-905); `null` while it is not outdated, or where no edit is known. */
+  outdated_by: string | null;
   /** The print the user is asked to report on (F-904): one of the part's version now before a newer one of another. At most one print of a part. */
   asks: boolean;
   /** Made on another printer or in another material than the part is made for now, so its fits are not the part's. */
@@ -285,6 +287,8 @@ export interface Slices {
   skeleton: ElementView[];
   /** The places the parts stand at, by name (F-111). A part in no place is not in it. */
   places: PlaceView[];
+  /** How each part lies on its target's plate (F-506, F-801). A part without a target that can be used is not in it. */
+  plates: OnPlate[];
   history: History;
   recovery: RecoveryView | null;
   /** Each part in the model's order, as the viewport shows it. */
@@ -752,6 +756,8 @@ export interface PreviewView {
   skeleton: ElementChange[];
   /** Each place the change adds, removes, alters or moves. */
   places: PlaceChange[];
+  /** How the change lays each part of its model on the plate. */
+  plates: OnPlate[];
 }
 
 /** One connection the core asked for: sent, or refused by the guard. */
@@ -808,6 +814,30 @@ export interface PlaceView {
   /** Why the part stands nowhere: a tool's error code, or `rebuild_stopped`. */
   error: Failure | null;
   intent: IntentView | null;
+}
+
+/** A part on the plate it is made for (F-506, F-801, F-802). */
+export interface OnPlate {
+  part: string;
+  plate: PlateArea;
+  /**
+   * Where the part's own mesh lies: X and Y from the front-left corner of
+   * the plate, Z up from it. `null` until the part is rebuilt, and for one
+   * that has no body or cannot lie as it was laid.
+   */
+  pose: Pose | null;
+}
+
+/** The area of a plate that the printer prints on, in mm. */
+export interface PlateArea {
+  /** Along X and Y. */
+  size_mm: [number, number];
+  /** How high the printer prints. */
+  height_mm: number;
+  /** Kept free on every side. */
+  edge_margin_mm: number;
+  /** What must stay free, such as the corner of a filament cutter: a rectangle by two corners. */
+  zones: { name: string; min_mm: [number, number]; max_mm: [number, number] }[];
 }
 
 /** An element a waiting change adds, removes, alters or moves (F-205). */

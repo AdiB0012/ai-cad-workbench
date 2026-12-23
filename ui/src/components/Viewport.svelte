@@ -2,7 +2,7 @@
   import { getContext, onMount, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { t } from '../lib/i18n/index.svelte';
+  import { locale, t } from '../lib/i18n/index.svelte';
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { facesNamed } from '../lib/checks';
   import type { Theme, View } from '../lib/view.svelte';
@@ -19,18 +19,20 @@
     type Section,
   } from '../lib/viewport/scene';
   import { STANDARD_VIEWS, VIEW_KEYS, type StandardView } from '../lib/viewport/views';
-  import { ghostOf, hiddenKeys, replacedBy, sceneBodies, standsOf, type Ghost, type Stand } from '../lib/viewport/stands';
+  import { ghostOf, hiddenKeys, plateGhost, plateStands, replacedBy, sceneBodies, standsOf, type Ghost, type Stand } from '../lib/viewport/stands';
   import type { SelectTarget, Selected } from '../lib/core';
   import { skeletonMarks } from '../lib/assembly';
   import { selectionLabel } from '../lib/selection-label';
   import { contactOf, isFlat } from '../lib/joints/contact';
   import { wrongFace, type Piece } from '../lib/joints/pieces';
+  import { askedPrint, partShown, plateOf, whyOffPlate } from '../lib/print-prep';
   import { pickedParts } from '../lib/visibility';
   import ActionButton from './ActionButton.svelte';
   import AssembleBar from './AssembleBar.svelte';
   import DesignBar from './DesignBar.svelte';
   import DesignForm from './DesignForm.svelte';
   import Icon from './Icon.svelte';
+  import PrintBar from './PrintBar.svelte';
   import TargetLine from './TargetLine.svelte';
   import ViewMenu from './ViewMenu.svelte';
 
@@ -72,10 +74,10 @@
 
   /**
    * The part whose target the "made for" line shows (F-800): the one
-   * selected last, else the picked feature's; without one, the line shows
-   * the project's.
+   * selected last, else the picked feature's, and in Print prep the one on
+   * the plate; without one, the line shows the project's.
    */
-  const shownPart = $derived(core.partInView);
+  const shownPart = $derived(partShown(core, view));
 
   /** How many faces and edges the selection marks in the scene, for tests. */
   let marked = $state(0);
@@ -85,12 +87,37 @@
   /** What the scene shows under a canvas point: a face, or an edge by the two faces it lies between. */
   type Hit = NonNullable<ReturnType<ViewportScene['pickEdgeOrFace']>>;
 
-  /** The model's bodies: as modeled, or in Assemble mode at the parts' places (F-111). */
-  const stands = $derived(standsOf(view.mode, core.meshes, core.places));
+  /** In Print prep, how the part lies on its plate (F-506, F-801). */
+  const onPlate = $derived(view.mode === 'print' ? plateOf(core.plates, shownPart?.id) : null);
+  /** The plate the scene draws, with its lengths in words. */
+  const drawnPlate = $derived.by(() => {
+    if (!onPlate) return null;
+    const number = new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 });
+    const [x, y] = onPlate.plate.size_mm.map((length) => t('prep.length', { length: number.format(length) })) as [string, string];
+    return { area: onPlate.plate, lengths: [x, y] as [string, string] };
+  });
+  /** Why the plate is empty, where the view does not say it already. */
+  const offPlate = $derived(
+    view.mode === 'print' && shownPart
+      ? whyOffPlate(onPlate, core.meshes.find((m) => m.part === shownPart.id), core.checks.find((c) => c.part === shownPart.id))
+      : null,
+  );
+  /** The print the fit report beside the model asks about: its holes can be clicked here (F-904). */
+  const asking = $derived(view.showsFit ? askedPrint(shownPart) : null);
+
+  /** The model's bodies: as modeled, in Assemble mode at the parts' places (F-111), or one part on its plate. */
+  const stands = $derived(view.mode === 'print' ? plateStands(core.meshes, onPlate) : standsOf(view.mode, core.meshes, core.places));
 
   /** The bodies the scene draws of the parts the user did not hide: only they are clicked, measured and marked (F-109). */
   function shownStands(): Stand[] {
-    return inScene.filter((s) => !view.hidden.has(s.part));
+    const hidden = hiddenParts();
+    return inScene.filter((s) => !hidden.has(s.part));
+  }
+
+  const NONE: ReadonlySet<string> = new Set();
+  /** The parts the user hid. The one on the plate shows all the same: it is what Print prep is open for. */
+  function hiddenParts(): ReadonlySet<string> {
+    return sceneMode === 'print' ? NONE : view.hidden;
   }
 
   /** The part in view whose body in the scene is `key`. */
@@ -289,7 +316,8 @@
    * with what shows.
    */
   function followShown(current: ViewportScene): void {
-    current.setHidden(hiddenKeys(inScene, view.hidden), hiddenKeys(inGhost, view.hidden));
+    const hidden = hiddenParts();
+    current.setHidden(hiddenKeys(inScene, hidden), hiddenKeys(inGhost, hidden));
     current.setGround(sceneMode === 'assemble');
     drawn = current.drawn;
     ghosted = current.ghosted;
@@ -301,9 +329,9 @@
     }
   }
 
-  /** Looks from `standard` at all in view, with the selected parts in the middle (F-109). */
+  /** Looks from `standard` at all in view, with the selected parts in the middle (F-109), or at the whole plate. */
   function look(current: ViewportScene, standard: StandardView): void {
-    const picked = pickedParts(core);
+    const picked = sceneMode === 'print' ? [] : pickedParts(core);
     current.lookFrom(standard, shownStands().filter((s) => picked.includes(s.part)).map((s) => s.key));
   }
 
@@ -325,14 +353,17 @@
     ]),
   );
 
+  /** The parts the view speaks of: in Print prep the one on the plate. */
+  const spokenOf = $derived(view.mode === 'print' ? core.meshes.filter((m) => m.part === shownPart?.id) : core.meshes);
   /** Parts that wait for a rebuild, and parts or bodies the view cannot show, with why. */
-  const waiting = $derived(core.meshes.filter((m) => m.state === 'building').length);
+  const waiting = $derived(spokenOf.filter((m) => m.state === 'building').length);
   /** Parts of the ghost that wait for a rebuild: the ghost draws them fainter, as their mesh may be out of date. */
   const ghostWaiting = $derived((core.pendingChange?.meshes ?? []).filter((m) => m.state === 'building').length);
   const notShown = $derived<[string, string][]>([
-    ...core.meshes.filter((m) => m.error !== null).map((m): [string, string] => [m.part, m.error ?? '']),
-    ...unloaded,
+    ...spokenOf.filter((m) => m.error !== null).map((m): [string, string] => [m.part, m.error ?? '']),
+    ...unloaded.filter(([part]) => spokenOf.some((m) => m.part === part)),
   ]);
+  const hiddenCount = $derived(view.mode === 'print' ? 0 : view.hidden.size);
   /** Parts that do not rebuild, as after opening a project: the core looks for their fixes on request (F-214). */
   const broken = $derived(new Set(core.meshes.filter((m) => m.state === 'failed').map((m) => m.part)));
   $effect.pre(() => {
@@ -370,6 +401,8 @@
       ghost: style.getPropertyValue('--accent').trim() || '#2563EB',
       skeleton: style.getPropertyValue('--muted').trim() || '#62626B',
       label: style.getPropertyValue('--panel').trim() || '#FFFFFF',
+      plate: style.getPropertyValue('--panel').trim() || '#FFFFFF',
+      zone: style.getPropertyValue('--bad').trim() || '#DC2626',
     };
   }
 
@@ -510,11 +543,12 @@
     };
   });
 
-  // The scene follows the core's meshes slice, and in Assemble mode where
-  // the parts stand (F-111).
+  // The scene follows the core's meshes slice, in Assemble mode where the
+  // parts stand (F-111), and in Print prep the plate and how the part lies
+  // on it (F-506).
   $effect(() => {
     const current = scene;
-    const [now, mode] = [stands, view.mode];
+    const [now, mode, plate] = [stands, view.mode, drawnPlate];
     if (!current) {
       return;
     }
@@ -523,6 +557,11 @@
       if (!loaded || scene !== current) {
         return;
       }
+      // A plate shows whole when it comes into view, and the camera stays
+      // when another part lies on it.
+      const appears = plate !== null && !current.plated;
+      const goes = plate === null && current.plated;
+      current.setPlate(plate);
       current.setBodies(sceneBodies(now, loaded.bodies));
       loadedBodies = loaded.bodies;
       inScene = now;
@@ -531,7 +570,8 @@
       unloaded = loaded.failed;
       followShown(current);
       // One part and a whole assembly differ in size: the view fits the new mode's.
-      if (switched) current.fitView();
+      if (appears) current.fitPlate();
+      else if (switched || goes) current.fitView();
     });
   });
 
@@ -547,7 +587,9 @@
   // the parts the change replaces see-through. A hidden part hides its ghost.
   const ghost = $derived.by((): Ghost => {
     const change = core.pendingChange;
-    return change ? ghostOf(view.mode, change.meshes, core.meshes, core.places, change.places) : { meshes: [], stands: [] };
+    if (!change) return { meshes: [], stands: [] };
+    if (view.mode === 'print') return plateGhost(change.meshes, core.meshes, onPlate, plateOf(change.plates, shownPart?.id));
+    return ghostOf(view.mode, change.meshes, core.meshes, core.places, change.places);
   });
   $effect(() => {
     const current = scene;
@@ -682,6 +724,8 @@
     data-marked={marked}
     data-ghost={ghosted}
     data-skeleton={elements}
+    data-plate={drawnPlate ? drawnPlate.area.size_mm.join('x') : undefined}
+    data-zones={drawnPlate?.area.zones.length}
     class:measuring={measuring || joining}
     onpointerdown={(event) => {
       // A click of the primary button picks and one of the right button opens
@@ -753,11 +797,21 @@
         <ActionButton id="selection.clear" variant="text" />
       </section>
     {/if}
-    {#if view.hidden.size > 0 || waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
+    {#if hiddenCount > 0 || offPlate || waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
       <ul class="status" role="status" aria-label={t('viewport.status')}>
-        {#if view.hidden.size > 0}
+        {#if offPlate && shownPart}
+          <li class="hidden" data-off-plate={offPlate}>
+            <span>{t(`prep.off.${offPlate}`, { part: shownPart.id })}</span>
+            {#if offPlate === 'target'}
+              <ActionButton id="prep.target" variant="text" tone="secondary" />
+            {:else if offPlate === 'lost'}
+              <ActionButton id="prep.orient" variant="text" tone="secondary" />
+            {/if}
+          </li>
+        {/if}
+        {#if hiddenCount > 0}
           <li class="hidden">
-            <span>{t('viewport.hidden', { count: view.hidden.size })}</span>
+            <span>{t('viewport.hidden', { count: hiddenCount })}</span>
             <ActionButton id="parts.showAll" variant="text" tone="secondary" />
           </li>
         {/if}
@@ -785,7 +839,10 @@
        tool bar, the legend, what the next click does for a joint, the cut
        and the form of the tool in use. -->
   <div class="top">
-    {#if core.project && view.mode === 'design'}<DesignBar />{:else if view.mode === 'assemble'}<AssembleBar />{/if}
+    {#if core.project && view.mode === 'design'}<DesignBar />{:else if view.mode === 'assemble'}<AssembleBar />{:else if core.project && view.mode === 'print'}<PrintBar />{/if}
+    {#if asking && asking.fits.length > 0}
+      <p class="hint">{t('prep.hint', { version: asking.version })}</p>
+    {/if}
     <!-- The legend names the assistant's change; a fix's card names its preview itself (F-214). -->
     {#if ghosted > 0 && core.fixes === null}
       <p class="legend"><span class="dash" aria-hidden="true"></span>{t('viewport.legendPreview')}</p>
@@ -1026,6 +1083,17 @@
     font-size: 12px;
     color: var(--accent);
     pointer-events: none;
+    box-shadow: var(--elev-2);
+  }
+  .hint {
+    flex: none;
+    align-self: center;
+    margin: 0;
+    padding: 5px 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 12px;
     box-shadow: var(--elev-2);
   }
   /* What the next click does, where the eye is: over the model, below the tool bar. */

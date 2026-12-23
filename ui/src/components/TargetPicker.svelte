@@ -96,11 +96,14 @@
     box?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled)')?.focus({ preventScroll: true });
   }
 
-  /** The line the picker opens at: the one just pressed, else one that shows. */
+  /** The line the picker opens at: the one just pressed, or Print prep's button for it, else one that shows. */
   function lineFor(next: string | null): HTMLElement | null {
     const id = next === null ? 'target.choose' : `target.choose.${next}`;
     const focused = document.activeElement;
-    if (focused instanceof HTMLElement && focused.dataset.targetLine && focused.dataset.action === id) return focused;
+    if (focused instanceof HTMLElement) {
+      const { action, targetLine } = focused.dataset;
+      if ((targetLine && action === id) || action === 'prep.target') return focused;
+    }
     const lines = [...document.querySelectorAll<HTMLElement>('[data-target-line]')];
     return lines.find((line) => line.dataset.action === id) ?? lines[0] ?? null;
   }

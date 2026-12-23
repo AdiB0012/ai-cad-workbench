@@ -18,6 +18,7 @@
     minimizedLabel,
     icon,
     flush = false,
+    tabs,
     extra,
     children,
   }: {
@@ -30,6 +31,8 @@
     icon: 'cube' | 'chat';
     /** Whether the content fills the panel and scrolls its own parts, as the assistant does. */
     flush?: boolean;
+    /** What the open panel's head shows in the title's place, such as tabs. */
+    tabs?: Snippet;
     /** What the open panel's head shows before the minimize button. */
     extra?: Snippet;
     children: Snippet;
@@ -46,7 +49,7 @@
 {#if state === 'open'}
   <aside class="panel {side}" aria-label={t(title)} style:width={`${width}px`}>
     <div class="head">
-      <h2>{t(title)}</h2>
+      {#if tabs}{@render tabs()}{:else}<h2>{t(title)}</h2>{/if}
       {@render extra?.()}
       <ActionButton id={`panel.${panel}.minimize`}><Icon name={toward} /></ActionButton>
     </div>

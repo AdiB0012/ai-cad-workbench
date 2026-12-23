@@ -30,6 +30,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Pose } from '../core';
 import { GhostLayer } from './ghost';
 import { edgeSegments, segmentEdges, type ParsedMesh } from './mesh';
+import { PlateLayer, type PlateDrawing } from './plate';
 import { stand } from './pose';
 import { SkeletonLayer, type SkeletonMark } from './skeleton';
 import { directionOf, viewOf, type StandardView } from './views';
@@ -54,6 +55,9 @@ export interface SceneColors {
   skeleton: string;
   /** The plate behind an element's name. */
   label: string;
+  /** The print plate a part lies on, and what must stay free of it (F-801). */
+  plate: string;
+  zone: string;
 }
 
 /** One face of one body: the body's key in the scene and the face's number in its mesh. */
@@ -221,6 +225,8 @@ export class ViewportScene {
   private readonly ghost = new GhostLayer();
   /** The named planes, axes and points the parts stand on, in Assemble mode (F-117). */
   private readonly skeleton = new SkeletonLayer();
+  /** The plate the part prints on, in Print prep (F-801). It takes the grid's place. */
+  private readonly plate = new PlateLayer();
   /** The bodies a waiting change replaces: drawn see-through, like a part that waits. */
   private replaced = new Set<string>();
   /** The bodies of hidden parts: kept, but neither drawn nor picked, cut or fitted (F-109). */
@@ -250,7 +256,7 @@ export class ViewportScene {
     headlight.position.set(0.3, 0.5, 1);
     this.camera.add(headlight);
     this.scene.add(this.camera);
-    this.scene.add(this.ghost.group, this.skeleton.group);
+    this.scene.add(this.ghost.group, this.skeleton.group, this.plate.group);
 
     // Cuts apply to the model only, not to the build plane.
     this.renderer.localClippingEnabled = true;
@@ -263,7 +269,8 @@ export class ViewportScene {
    * Draws `bodies` and nothing else. A body drawn before keeps its
    * geometry, also when it stands elsewhere now; one no longer listed is
    * removed and freed. When the first
-   * bodies appear in an empty scene, the iso view fits them.
+   * bodies appear in an empty scene, the iso view fits them. On a plate the
+   * camera stays, since the plate was there to look at.
    */
   setBodies(bodies: SceneBody[]): void {
     const wasEmpty = this.bodies.size === 0;
@@ -307,7 +314,7 @@ export class ViewportScene {
       drawn.standard = body.standard;
       this.dress(body.key, drawn);
     }
-    if (wasEmpty && this.bodies.size > 0) {
+    if (wasEmpty && this.bodies.size > 0 && !this.plate.shown) {
       this.lookFrom('iso');
     }
     this.requestRender();
@@ -385,6 +392,18 @@ export class ViewportScene {
   setSkeleton(marks: SkeletonMark[]): void {
     this.skeleton.set(marks, this.box());
     this.requestRender();
+  }
+
+  /** Draws the plate a part prints on in the grid's place, or the grid again with `null` (F-801). */
+  setPlate(drawing: PlateDrawing | null): void {
+    this.plate.set(drawing);
+    if (this.grid) this.grid.visible = drawing === null;
+    this.requestRender();
+  }
+
+  /** Whether a plate shows. */
+  get plated(): boolean {
+    return this.plate.shown;
   }
 
   /** How many elements of the skeleton show, for the legend and for tests. */
@@ -743,6 +762,7 @@ export class ViewportScene {
     const grid = new GridHelper(this.across, this.across / GRID_STEP_MM, new Color(gridMajor), new Color(lines));
     // GridHelper lies in XZ; turn it into the XY build plane.
     grid.rotation.x = Math.PI / 2;
+    grid.visible = !this.plate.shown;
     this.grid = grid;
     this.scene.add(grid);
   }
@@ -767,6 +787,14 @@ export class ViewportScene {
     this.waitingCut.color.set(colors.modelCut);
     this.ghost.setColor(colors.ghost);
     this.skeleton.setColors(colors.skeleton, colors.picked, colors.label);
+    this.plate.setColors({
+      sheet: colors.plate,
+      grid: colors.grid,
+      edge: colors.gridMajor,
+      zone: colors.zone,
+      text: colors.skeleton,
+      behind: colors.label,
+    });
     this.requestRender();
   }
 
@@ -778,9 +806,15 @@ export class ViewportScene {
     this.aim(this.direction());
   }
 
+  /** Looks at the part and its whole plate from where the camera looks now. */
+  fitPlate(): void {
+    this.aim(this.direction(), new Box3(), true);
+  }
+
   /**
-   * Looks from a standard view at all in view, with the bodies `around`
-   * names in the middle, or the middle of all when none of them is in view.
+   * Looks from a standard view at all in view, and the whole plate where
+   * one shows, with the bodies `around` names in the middle, or the middle
+   * of all when none of them is in view.
    * The picture depends on what is in view and on the canvas alone, never
    * on where the camera was.
    */
@@ -792,7 +826,7 @@ export class ViewportScene {
         middle.expandByObject(drawn.mesh);
       }
     }
-    this.aim(directionOf(view), middle);
+    this.aim(directionOf(view), middle, true);
   }
 
   /** The standard view the camera shows, or `null` once the user turned it. Moving and zooming keep it. */
@@ -806,11 +840,12 @@ export class ViewportScene {
     return direction.lengthSq() === 0 ? directionOf('iso') : direction.normalize();
   }
 
-  /** Looks at all in view from `direction`, with `middle` in the middle unless it is empty. */
-  private aim(direction: Vector3, middle: Box3 = new Box3()): void {
+  /** Looks at all in view from `direction`, with `middle` in the middle unless it is empty; with `plate`, at the plate too. */
+  private aim(direction: Vector3, middle: Box3 = new Box3(), plate = false): void {
     const parts = this.box();
-    // Without a part in view, the skeleton is all there is to look at.
+    // Without a part in view, the skeleton or the plate is all there is to look at.
     const box = parts.isEmpty() ? this.skeleton.box : parts;
+    if (plate || box.isEmpty()) box.union(this.plate.box);
     if (box.isEmpty()) {
       this.place(new Vector3(), direction, HOME_DISTANCE_MM);
       return;
@@ -878,6 +913,7 @@ export class ViewportScene {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.skeleton.setScreen(height, this.camera.fov);
+    this.plate.setScreen(height, this.camera.fov);
     this.requestRender();
   }
 
@@ -904,6 +940,7 @@ export class ViewportScene {
     this.setBodies([]);
     this.ghost.dispose();
     this.skeleton.dispose();
+    this.plate.dispose();
     this.setPicked([]);
     this.setSelected([], []);
     for (const material of [

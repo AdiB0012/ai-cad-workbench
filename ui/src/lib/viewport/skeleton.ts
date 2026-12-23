@@ -9,7 +9,6 @@ import {
   Box3,
   BufferAttribute,
   BufferGeometry,
-  CanvasTexture,
   DoubleSide,
   Group,
   LineBasicMaterial,
@@ -19,11 +18,10 @@ import {
   Mesh,
   MeshBasicMaterial,
   Sprite,
-  SRGBColorSpace,
-  SpriteMaterial,
   Vector3,
 } from 'three';
 import type { Frame } from '../core';
+import { clearDrawn, nameSprite, pixelAt } from './label';
 
 /** One element as the layer draws it. */
 export interface SkeletonMark {
@@ -41,10 +39,6 @@ const MIN_SIZE_MM = 100;
 /** The arms of a point's cross and the dashes, as shares of the size drawn for. */
 const CROSS = 1 / 40;
 const DASH = 1 / 60;
-
-/** A name's height on the screen, in CSS pixels, and how sharp it is drawn. */
-const LABEL_PX = 12;
-const LABEL_SCALE = 3;
 
 /** Drawn after the model and its ghost, the names last. */
 const ORDER = 3;
@@ -88,7 +82,7 @@ export class SkeletonLayer {
 
   /** Keeps the names at their size on a screen `height` CSS pixels high, seen at `fov` degrees. */
   setScreen(height: number, fov: number): void {
-    this.pixel = (2 * Math.tan((fov * Math.PI) / 360)) / height;
+    this.pixel = pixelAt(height, fov);
     this.draw();
   }
 
@@ -97,7 +91,7 @@ export class SkeletonLayer {
   }
 
   private draw(): void {
-    this.clear();
+    clearDrawn(this.group);
     const box = this.box;
     const size = box.getSize(new Vector3()).length();
     for (const { frame, label, accent } of this.marks) {
@@ -126,19 +120,6 @@ export class SkeletonLayer {
       for (const child of group.children) child.renderOrder = child instanceof Sprite ? ORDER + 1 : ORDER;
       this.group.add(group);
     }
-  }
-
-  private clear(): void {
-    this.group.traverse((object) => {
-      if (object instanceof Sprite) {
-        object.material.map?.dispose();
-        object.material.dispose();
-      } else if (object instanceof LineSegments || object instanceof Mesh) {
-        object.geometry.dispose();
-        (object.material as Material).dispose();
-      }
-    });
-    this.group.clear();
   }
 }
 
@@ -192,37 +173,4 @@ function span(box: Box3, point: Vector3, direction: Vector3, size: number): [Vec
   }
   const past = Math.min((high - low) * REACH, size * REACH);
   return [point.clone().addScaledVector(direction, low - past), point.clone().addScaledVector(direction, high + past)];
-}
-
-/** `text` as a picture that keeps its size on the screen, or `null` where nothing can draw it. */
-function nameSprite(text: string, color: string, behind: string, pixel: number): Sprite | null {
-  if (typeof document === 'undefined') return null;
-  const canvas = document.createElement('canvas');
-  const context = canvas.getContext('2d');
-  if (!context) return null;
-  const font = `500 ${LABEL_PX * LABEL_SCALE}px "Segoe UI", system-ui, sans-serif`;
-  context.font = font;
-  const height = Math.ceil(LABEL_PX * LABEL_SCALE * 1.5);
-  const margin = 4 * LABEL_SCALE;
-  canvas.width = Math.ceil(context.measureText(text).width) + 2 * margin;
-  canvas.height = height;
-  // Sizing the canvas cleared its state.
-  context.font = font;
-  context.globalAlpha = 0.8;
-  context.fillStyle = behind;
-  context.beginPath();
-  context.roundRect(0, 0, canvas.width, height, margin);
-  context.fill();
-  context.globalAlpha = 1;
-  context.fillStyle = color;
-  context.textBaseline = 'middle';
-  context.fillText(text, margin, height / 2);
-  const map = new CanvasTexture(canvas);
-  map.colorSpace = SRGBColorSpace;
-  const material = new SpriteMaterial({ map, depthTest: false, depthWrite: false, sizeAttenuation: false });
-  const sprite = new Sprite(material);
-  sprite.scale.set((canvas.width / LABEL_SCALE) * pixel, (height / LABEL_SCALE) * pixel, 1);
-  // Beside the end of its line, not over it.
-  sprite.center.set(-6 / (canvas.width / LABEL_SCALE), 0.5);
-  return sprite;
 }

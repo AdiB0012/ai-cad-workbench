@@ -81,6 +81,7 @@ import { mockWeight } from './mock-mass';
 import { mockTargetChange, retargeted, type ShownModel } from './mock-target-change';
 import { MockPrinters } from './mock-printers';
 import { MockSlicer, type MockProgram } from './mock-slicer';
+import { mockPlates } from './mock-plate';
 import { mockPreview } from './mock-preview';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
 import { mockChecks, type Found } from './mock-checks';
@@ -482,9 +483,26 @@ function withPrints(model: Model, defaultOf: DefaultOf): PartView[] {
     if (part.prints.length === 0) return part;
     const points = pointsOf(part, model, defaultOf);
     const now = mockPartVersion(part, model.parameters, drawnSizes(points));
-    const prints = part.prints.map((print) => ({ ...print, outdated: print.version !== now }));
+    const prints = part.prints.map((print) => {
+      const outdated = print.version !== now;
+      return { ...print, outdated, outdated_by: outdated ? print.outdated_by : null };
+    });
     return withFits({ ...part, prints }, points, model.feedback ?? noFeedback());
   });
+}
+
+/**
+ * `now` with the edit `label` named on each print it makes outdated (F-905),
+ * as `acw_core::prints::causes` finds them: the first edit away from the
+ * printed version counts, until the part is back at it.
+ */
+function withCauses(was: Model, now: Model, label: string, defaultOf: DefaultOf): Model {
+  const before = new Set(withPrints(was, defaultOf).flatMap((part) => part.prints.filter((p) => p.outdated).map((p) => p.id)));
+  const parts = withPrints(now, defaultOf).map((part) => ({
+    ...part,
+    prints: part.prints.map((print) => (print.outdated && !before.has(print.id) ? { ...print, outdated_by: label } : print)),
+  }));
+  return { ...now, parts };
 }
 
 /** `record_print` (F-903): the user's record that the part as it is now was printed. */
@@ -1523,6 +1541,7 @@ function emptySlices(): Slices {
     parameters: [],
     skeleton: [],
     places: [],
+    plates: [],
     history: { undo: [], redo: [] },
     recovery: null,
     meshes: [],
@@ -2195,6 +2214,8 @@ export function createMockCore(
     );
     // F-111, F-117: the elements and the places, worked out from the model.
     Object.assign(state, laidOut(modelNow()));
+    // F-506, F-801: how each part lies on the plate it is made for.
+    state.plates = mockPlates(state.parts, state.meshes, boxes, laid, usableOf);
     // F-504: the core checks each part after its rebuild; here at once.
     const [committed, fits] = [modelNow(), fitLibrary()];
     state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls, laid, wayChanges).map((checks) => {
@@ -2234,14 +2255,16 @@ export function createMockCore(
       previewing: failed.previewing,
     };
     // F-205: a change, a build's or a fix's, waits with its ghost and what it alters.
-    state.preview =
-      (state.chat.waiting === 'review' || (failed && failed.previewing !== null)) && staged
-        ? {
-            ...mockPreview({ ...modelNow(), meshes: state.meshes }, staged, partMeshes(staged.parts, staged.parameters, meshFiles, stagedBoxes, asSketched), boxes, stagedBoxes, library),
-            skeleton: mockElementChanges(state.skeleton, laidOut(staged).skeleton),
-            places: mockPlaceChanges(state.places, laidOut(staged).places),
-          }
-        : null;
+    const change = state.chat.waiting === 'review' || (failed && failed.previewing !== null) ? staged : null;
+    const ghost = change ? partMeshes(change.parts, change.parameters, meshFiles, stagedBoxes, asSketched) : [];
+    state.preview = change
+      ? {
+          ...mockPreview({ ...modelNow(), meshes: state.meshes }, change, ghost, boxes, stagedBoxes, library),
+          skeleton: mockElementChanges(state.skeleton, laidOut(change).skeleton),
+          places: mockPlaceChanges(state.places, laidOut(change).places),
+          plates: mockPlates(change.parts, ghost, stagedBoxes, change.laid ?? {}, usableOf),
+        }
+      : null;
     // As in the core: Claude has a price, and a server on this computer costs nothing.
     const priced = model !== null && (models.provider === null || costs.price(models, models.provider).state !== 'unknown');
     const live = state.chat.turn !== null || state.chat.waiting === 'confirmation';
@@ -2350,6 +2373,7 @@ export function createMockCore(
       parameters: structuredClone(project.parameters),
       skeleton: [],
       places: [],
+      plates: [],
       history: structuredClone(project.history),
       recovery: null,
       meshes: [],
@@ -2667,7 +2691,7 @@ export function createMockCore(
       // One AI turn is one undo step (F-205).
       steps = { undo: [modelNow(), ...steps.undo], redo: [] };
       state.history = { undo: [label, ...state.history.undo], redo: [] };
-      showModel(staged);
+      showModel(withCauses(modelNow(), staged, label, editContext().defaultOf));
       staged = null;
       modelRevision += 1;
       state.project = { ...state.project, revision: modelRevision, saved: false };
@@ -2708,7 +2732,7 @@ export function createMockCore(
       if (!failed || failed.previewing === null || !staged) return fail('no_fix', 'that fix is not on offer');
       steps = { undo: [modelNow(), ...steps.undo], redo: [] };
       state.history = { undo: [label, ...state.history.undo], redo: [] };
-      showModel(staged);
+      showModel(withCauses(modelNow(), staged, label, editContext().defaultOf));
       modelRevision += 1;
       state.project = { ...state.project, revision: modelRevision, saved: false };
       dropFixes();
@@ -3036,7 +3060,7 @@ export function createMockCore(
       }
       steps = { undo: [modelNow(), ...steps.undo], redo: [] };
       state.history = { undo: [label, ...state.history.undo], redo: [] };
-      showModel(model);
+      showModel(withCauses(modelNow(), model, label, editContext().defaultOf));
       modelRevision += 1;
       state.project = { ...state.project, revision: modelRevision, saved: false };
       publish();

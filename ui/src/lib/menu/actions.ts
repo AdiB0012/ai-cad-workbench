@@ -40,7 +40,7 @@ export function registerFeatureEntries({ actions, core, view }: MenuContext): ()
       title: () => 'feature.edit.title',
       enabled: () => picked() !== null,
       run: () => {
-        view.expand('project');
+        view.showTree();
         // Once the panel shows, and the menu or palette has given its focus back.
         void tick().then(() => actions.has('properties.focus') && actions.run('properties.focus'));
       },
@@ -146,7 +146,7 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
       label: () => 'menu.ask',
       title: () => 'menu.askTitle',
       run: () => {
-        view.expand('assistant');
+        view.showAssistant();
         void tick().then(() => actions.has('chat.focus') && actions.run('chat.focus'));
       },
     },
