@@ -205,6 +205,33 @@ test('a refusal shows in the form, which stays open with what was typed', async 
   await expect(feature(page, 'motor_mount.post_sketch')).toHaveCount(1);
 });
 
+test('no answer moves the form or hides the field in use', async ({ page }) => {
+  // So low that the fields scroll.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openGearbox(page);
+  await clickAt(page, [15, 0, 4]);
+  await button(page, 'Sketch').click();
+  await fill(page, { Length: '10', Width: '8' });
+  const height = shape(page).getByLabel('Height');
+  while (!(await height.evaluate((field) => field === document.activeElement))) await page.keyboard.press('Tab');
+  const [form, field] = [await shape(page).boundingBox(), await height.boundingBox()];
+  await page.keyboard.type('6');
+  await expect(legend(page)).toBeVisible();
+  await expect(shape(page).getByRole('status').last()).toContainText('Volume');
+  expect(await shape(page).boundingBox()).toEqual(form);
+  expect(await height.boundingBox()).toEqual(field);
+
+  // A refusal is longer: the field stays above it.
+  await height.fill('0');
+  const refusal = shape(page).getByRole('status').last();
+  await expect(refusal).toContainText('Refused: distance_mm');
+  await expect(async () => {
+    const [low, top] = [await height.boundingBox(), await refusal.boundingBox()];
+    expect(low!.y + low!.height).toBeLessThanOrEqual(top!.y);
+  }).toPass({ timeout: 5000 });
+  expect((await shape(page).boundingBox())!.y).toBe(form!.y);
+});
+
 test('a click on another face takes the shape there, and a base plane needs no face', async ({ page }) => {
   await openGearbox(page);
   await button(page, 'Sketch').click();

@@ -82,8 +82,7 @@
   .form {
     --label: 84px;
     pointer-events: auto;
-    flex: 0 1 auto;
-    align-self: flex-start;
+    flex: none;
     box-sizing: border-box;
     width: min(280px, calc(100% - 48px));
     margin-left: 48px;

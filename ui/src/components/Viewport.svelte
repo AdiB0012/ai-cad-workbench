@@ -856,9 +856,12 @@
       <p class="hint">{t('prep.hint', { version: asking.version })}</p>
     {/if}
     <!-- The legend says whose change it is; a fix's card names its preview itself (F-214). -->
-    {#if ghosted > 0 && core.fixes === null}
-      <p class="legend"><span class="dash" aria-hidden="true"></span>{t(core.pendingChange ? 'viewport.legendPreview' : 'viewport.legendDraft')}</p>
-    {/if}
+    {#snippet legend()}
+      {#if ghosted > 0 && core.fixes === null}
+        <p class="legend"><span class="dash" aria-hidden="true"></span>{t(core.pendingChange ? 'viewport.legendPreview' : 'viewport.legendDraft')}</p>
+      {/if}
+    {/snippet}
+    {#if !menu.bar}{@render legend()}{/if}
     {#if joining && menu.joint}
       <div class="joining">
         <p role="status">{#if refusedFace}{t(`joint.refused.${refusedFace}`)}{:else if !menu.joint.a}{t('joint.pickFirst')}{:else}{t('joint.pickOther', { part: menu.joint.a.part })}{/if}</p>
@@ -899,7 +902,13 @@
         </label>
       </div>
     {/if}
-    {#if menu.bar === 'sketch'}<ShapeForm />{:else if menu.bar}{#key menu.bar}<DesignForm button={menu.bar} />{/key}{/if}
+    {#if menu.bar}
+      <!-- The legend comes and goes while the user types, so it stands beside the form and never moves it. -->
+      <div class="tool">
+        {#if menu.bar === 'sketch'}<ShapeForm />{:else}{#key menu.bar}<DesignForm button={menu.bar} />{/key}{/if}
+        {@render legend()}
+      </div>
+    {/if}
   </div>
   {#if core.project}
     <TargetLine part={shownPart?.id ?? null} made={(shownPart ?? core.project).made_for} place="viewport" />
@@ -1080,6 +1089,16 @@
   .not-shown :global(.btn) {
     flex: none;
     color: var(--text);
+  }
+  .tool {
+    flex: 0 1 auto;
+    min-height: 0;
+    display: flex;
+    gap: 8px;
+  }
+  .tool .legend {
+    flex: 0 1 auto;
+    align-self: flex-start;
   }
   .legend {
     flex: none;

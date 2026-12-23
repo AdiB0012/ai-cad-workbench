@@ -35,6 +35,8 @@
   /** What the user typed or chose. Every other field holds what the form starts with. */
   let typed = $state.raw<Partial<ShapeValues>>({});
   let frame = $state<HTMLElement>();
+  /** How high the answer and the buttons are, which stay below the fields. */
+  let foot = $state(0);
 
   /** The faces picked in the view, and the one of them a shape can lie on. */
   const picks = $derived(part ? targetIn(part, core.selectedRefs, core.meshes) : null);
@@ -114,6 +116,13 @@
     const texts = [...(frame?.querySelectorAll<HTMLInputElement>('input[type="text"]') ?? [])];
     (texts.find((field) => field.value === '' && field.dataset.optional === undefined) ?? texts[0])?.focus();
   }
+
+  // A longer answer takes room from the fields: the one in use stays in sight.
+  $effect(() => {
+    void foot;
+    const field = document.activeElement;
+    if (field && frame?.contains(field)) field.scrollIntoView({ block: 'nearest' });
+  });
 
   function close(): void {
     menu.bar = null;
@@ -203,7 +212,7 @@
   {#if values && target}
     <!-- Enter in a field sends the form, as its button does. -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="fields" bind:this={frame} {onkeydown}>
+    <div class="fields" bind:this={frame} style:--foot="{foot}px" {onkeydown}>
       <div class="field">
         <label for="shape-on">{t('shape.on')}</label>
         <div class="value">
@@ -344,10 +353,12 @@
       </div>
     </div>
     <!-- What the core answers stays in sight with the buttons, however far the fields scroll. -->
-    <div class="choices">
-      {#if shown?.result}<EditResultLine result={shown.result} />{/if}
-      {#if shown && !shown.result && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
-      {#if locked}<p class="hint" role="status">{t(locked)}</p>{/if}
+    <div class="choices" bind:offsetHeight={foot}>
+      <div class="answer">
+        {#if shown?.result}<EditResultLine result={shown.result} />{/if}
+        {#if shown && !shown.result && core.failure}<Notice failure={core.failure} dismiss={false} />{/if}
+        {#if locked}<p class="hint" role="status">{t(locked)}</p>{/if}
+      </div>
       <div class="buttons">
         <Working busy={menu.sending} />
         <ActionButton id="design.sketch.cancel" variant="text" tone="secondary" />
@@ -398,6 +409,10 @@
     border-radius: 6px;
     background: var(--card);
     color: var(--text);
+  }
+  .fields input,
+  .fields select {
+    scroll-margin-bottom: var(--foot);
   }
   input:disabled {
     opacity: 0.5;
@@ -458,6 +473,10 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+  }
+  /* Room for a line, so the first answer moves nothing. */
+  .answer {
+    min-height: 19px;
   }
   .buttons {
     display: flex;
