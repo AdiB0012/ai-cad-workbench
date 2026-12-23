@@ -71,11 +71,13 @@ fn the_fixed_part_of_each_phase_stays_within_its_budget() {
 
 /// A host that builds: each call answers what its tool's example measures,
 /// with the change set of a part that grows with every step, and Verify
-/// finds the plan's assertions one after the other.
+/// finds the plan's assertions one after the other. The one `late` names
+/// fails after every step, and holds only at the end.
 #[derive(Default)]
 struct Building {
     ran: Vec<ToolCall>,
     features: Vec<Value>,
+    late: Option<&'static str>,
 }
 
 impl Host for Building {
@@ -98,7 +100,7 @@ impl Host for Building {
         let done = self.ran.len();
         let check = |(n, a): (usize, &acw_tools::tools::submit_plan::Assertion)| Check {
             id: a.id.as_str().to_string(),
-            status: if depth == Depth::Full || done > 6 * n {
+            status: if depth == Depth::Full || (self.late != Some(a.id.as_str()) && done > 6 * n) {
                 Status::Passed
             } else {
                 Status::Failed
@@ -382,4 +384,38 @@ fn a_long_build_in_a_small_window_cuts_seldom() {
         .count();
     println!("80 steps at {LOCAL}: {cuts} cuts");
     assert!((1..=16).contains(&cuts), "{cuts} cuts in 80 steps");
+}
+
+/// A check that fails after every step keeps its numbers in every request,
+/// also when the result that first said them was cut.
+#[test]
+fn a_check_that_still_fails_can_be_read_after_a_cut() {
+    let mut host = Building {
+        late: Some("check_0"),
+        ..Building::default()
+    };
+    let (mut chat, id, request) = approved(Some(LOCAL), plan(80, &["add_sketch"]), &mut host);
+    let requests = built(&mut chat, (id, request), long_build(80), &mut host);
+    let room = window(LOCAL).input();
+    let mut pointed = 0;
+    for request in &requests[1..] {
+        assert!(context::request_tokens(request) <= room);
+        let results: Vec<&str> = request
+            .messages
+            .iter()
+            .flat_map(|m| &m.parts)
+            .filter_map(|part| match part {
+                Part::ToolResult(result) => Some(result.content.as_str()),
+                _ => None,
+            })
+            .collect();
+        let said = |text: &str| results.iter().position(|r| r.contains(text));
+        let numbers = said("- check_0: failed, 12.345 mm (the plan wants 39.95 to 40.05 mm)");
+        assert!(numbers.is_some(), "{results:#?}");
+        if let Some(at) = said("failed as before: check_0") {
+            assert!(numbers.unwrap() < at);
+            pointed += 1;
+        }
+    }
+    assert!(pointed > 70, "{pointed} requests point back");
 }

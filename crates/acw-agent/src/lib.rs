@@ -605,8 +605,7 @@ impl Called {
 
     /// The call's result as the model gets it, with what the plan check
     /// after it found new: `before` holds how each assertion stood after the
-    /// turn's earlier calls.
-    ///
+    /// turn's earlier calls, as far as the model can still read it.
     fn result(&self, before: &BTreeMap<&str, &Check>) -> ToolResult {
         let (mut content, is_error) = match &self.ran {
             Ran::Answered(envelope) => (read_by_the_model(envelope), !self.ok()),
@@ -2026,22 +2025,19 @@ impl Conversation {
         } else if let Some(window) = window {
             let budget = self.scaled_budget(window);
             let fixed = context::fixed_tokens(system, &tools);
-            let mut costs = self.costs(head, &kept);
+            let costs = self.costs(head, &kept);
             if fixed + self.carried_tokens(head, &costs) > budget {
                 // A cut changes what the turn sent before, so the turn's
                 // opaque pieces stay behind from now on, and a provider's
                 // cache no longer holds the messages after it. One cut
                 // therefore makes room for several calls to come.
                 self.fit.cut = true;
-                costs = self.costs(head, &kept);
+                let costs = self.costs(head, &kept);
                 let target = fixed + budget.saturating_sub(fixed) / 4 * 3;
                 while fixed + self.carried_tokens(head, &costs) > target
                     && self.cut_once(head, Cuts::Replies, &costs)
                 {}
-            }
-            while fixed + self.carried_tokens(head, &costs) > budget {
-                if !self.cut_once(head, Cuts::All, &costs) {
-                    self.needed = self.needs(fixed + self.carried_tokens(head, &costs));
+                if !self.cut_to_fit(budget, fixed, head, &kept) {
                     return None;
                 }
             }
@@ -2134,13 +2130,27 @@ impl Conversation {
         while self.history_tokens(head, &costs) > room / 2
             && self.cut_once(head, Cuts::Earlier, &costs)
         {}
-        while fixed + self.carried_tokens(head, &costs) > budget {
-            if !self.cut_once(head, Cuts::All, &costs) {
-                self.needed = self.needs(fixed + self.carried_tokens(head, &costs));
-                return false;
+        self.cut_to_fit(budget, fixed, head, kept)
+    }
+
+    /// Cuts the request until it takes `budget` tokens at most, `fixed` of
+    /// them its instructions and tools. `false` when even every cut leaves
+    /// it too large.
+    fn cut_to_fit(&mut self, budget: u64, fixed: u64, head: usize, kept: &BTreeSet<u64>) -> bool {
+        loop {
+            // Counted anew after the cuts: a result says again what a cut
+            // one said of the plan's checks ([`Self::checks_before`]).
+            let costs = self.costs(head, kept);
+            if fixed + self.carried_tokens(head, &costs) <= budget {
+                return true;
+            }
+            while fixed + self.carried_tokens(head, &costs) > budget {
+                if !self.cut_once(head, Cuts::All, &costs) {
+                    self.needed = self.needs(fixed + self.carried_tokens(head, &costs));
+                    return false;
+                }
             }
         }
-        true
     }
 
     /// The reply limit of the turn's model: [`THINKING_MAX_TOKENS`] for a
@@ -2189,9 +2199,8 @@ impl Conversation {
     /// first one the fit keeps on: as they are, and with their tool
     /// results as notes. The notes the fit puts in front of the turn's
     /// message or the conversation are left out. Opaque pieces count where
-    /// they go: in the turn's replies until a cut. Counted once for each
-    /// request, and again after its first cut, so that each cut costs only
-    /// a sum.
+    /// they go: in the turn's replies until a cut. Counted before the cuts
+    /// and once more after them, so that each cut costs only a sum.
     fn costs(&self, head: usize, kept: &BTreeSet<u64>) -> Vec<Cost> {
         let count = |at: usize, noted: bool| -> u64 {
             let opaque = at > head && !self.fit.cut;
@@ -2435,7 +2444,9 @@ impl Conversation {
     }
 
     /// How each of the plan's assertions stood after the calls of the turn's
-    /// replies before the entry at `at`, by its id.
+    /// replies before the entry at `at`, by its id, as far as the request
+    /// still says it: what a cut took out of an earlier result, the next one
+    /// says again.
     fn checks_before(&self, at: usize) -> BTreeMap<&str, &Check> {
         let start = self.entries[..at]
             .iter()
@@ -2443,6 +2454,7 @@ impl Conversation {
             .unwrap_or(0);
         self.entries[start..at]
             .iter()
+            .filter(|e| !self.fit.noted.contains(&e.id) && !self.fit.dropped.contains(&e.id))
             .flat_map(|entry| &entry.calls)
             .flat_map(Called::checks)
             .collect()
@@ -2652,7 +2664,7 @@ fn step_check_text(check: &Verdict, before: &BTreeMap<&str, &Check>) -> Option<S
     if !still.is_empty() {
         text.push_str(&format!("\n- failed as before: {}", still.join(", ")));
     }
-    // Said once in a turn.
+    // Said once, while the result that says it is there.
     if check.failed() && before.values().all(|c| c.status != Status::Failed) {
         text.push_str(
             "\nA check may fail until the plan's later steps are built. Fix what this call \

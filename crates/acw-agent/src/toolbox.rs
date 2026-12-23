@@ -354,47 +354,86 @@ fn act_tool(name: &str) -> Option<&'static ToolDef> {
 
 /// The call a [`USE_TOOL`] call stands for, under the same id: the gate, the
 /// user's click, the action log and the window then see the tool itself.
-/// Every other call stays as it is, and so does one that asks what a tool
-/// takes ([`described`]).
+/// Every other call stays as it is, and so does one that runs nothing
+/// ([`described`]).
 pub fn unwrapped(call: ToolCall) -> ToolCall {
     if call.name != USE_TOOL {
         return call;
     }
-    let Some(tool) = call.input["tool"].as_str() else {
-        return call;
-    };
-    // Some models write an object in an object as text.
-    let input = match &call.input["input"] {
-        Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
-        input => input.clone(),
-    };
-    let asks = match input.as_object() {
-        None => true,
-        // An empty input asks, too, unless the tool can run on it.
-        Some(fields) => {
-            fields.is_empty()
-                && act_tool(tool).is_some_and(|t| t.input_schema.get("required").is_some())
-        }
-    };
-    if asks {
-        return call;
-    }
-    ToolCall {
-        id: call.id,
-        name: tool.to_string(),
-        input,
+    match (call.input["tool"].as_str(), wanted(&call.input)) {
+        (Some(tool), Wanted::Runs(input)) => ToolCall {
+            id: call.id,
+            name: tool.to_string(),
+            input,
+        },
+        _ => call,
     }
 }
 
-/// The envelope of a [`USE_TOOL`] call that asks what a tool does and takes:
-/// its description and its input's schema, as the tool list would have them.
-/// Only tools a build may call are described.
+/// What a [`USE_TOOL`] call wants of the tool it names.
+enum Wanted {
+    /// To run it with this input.
+    Runs(Value),
+    /// To know what it does and takes.
+    Asks,
+    /// Its input cannot be read; why, and the field at fault.
+    Unreadable(String, String),
+}
+
+/// Reads the input of a [`USE_TOOL`] call. An input that cannot be read is
+/// an error and not a question, or the model would take the answer to the
+/// question for a call that worked.
+fn wanted(call: &Value) -> Wanted {
+    let beside = call.as_object().and_then(|fields| {
+        fields
+            .keys()
+            .find(|k| !["tool", "input"].contains(&k.as_str()))
+    });
+    if let Some(field) = beside {
+        let why = "nothing ran: the fields the tool takes go inside `input`, not beside it";
+        return Wanted::Unreadable(field.clone(), why.into());
+    }
+    let input = match &call["input"] {
+        // Some models write an object in an object as text.
+        Value::String(text) => match serde_json::from_str(text) {
+            Ok(input) => input,
+            Err(e) => {
+                let why = format!("nothing ran: the text is no JSON object ({e})");
+                return Wanted::Unreadable("input".into(), why);
+            }
+        },
+        input => input.clone(),
+    };
+    match &input {
+        Value::Null => Wanted::Asks,
+        // An empty input asks, too, unless the tool can run on it.
+        Value::Object(fields)
+            if fields.is_empty()
+                && call["tool"]
+                    .as_str()
+                    .and_then(act_tool)
+                    .is_some_and(|t| t.input_schema.get("required").is_some()) =>
+        {
+            Wanted::Asks
+        }
+        Value::Object(_) => Wanted::Runs(input),
+        _ => Wanted::Unreadable("input".into(), "nothing ran: it takes a JSON object".into()),
+    }
+}
+
+/// The envelope of a [`USE_TOOL`] call that runs nothing. One that asks gets
+/// what the tool does and its input's schema, as the tool list would have
+/// them; only tools a build may call are described. One whose input cannot
+/// be read gets an error that says why.
 pub fn described(call: &ToolCall) -> Value {
     let name = call.input["tool"].as_str().unwrap_or_default();
     let Some(tool) = act_tool(name) else {
         let error = ToolError::invalid("tool", format!("there is no tool {name:?} to use"));
         return json!({ "ok": false, "error": error });
     };
+    if let Wanted::Unreadable(field, why) = wanted(&call.input) {
+        return json!({ "ok": false, "error": ToolError::invalid(&field, why) });
+    }
     json!({
         "ok": true,
         "measure": {
@@ -681,7 +720,6 @@ mod tests {
             json!({ "tool": "add_shell" }),
             json!({ "tool": "add_shell", "input": {} }),
             json!({ "tool": "add_shell", "input": null }),
-            json!({ "tool": "add_shell", "input": "no JSON" }),
         ] {
             let call = using(input);
             assert_eq!(unwrapped(call.clone()), call);
@@ -698,6 +736,50 @@ mod tests {
             assert_eq!(said["error"]["code"], "INVALID_INPUT");
         }
         assert_eq!(described(&using(json!("add_shell")))["ok"], false);
+    }
+
+    /// Nothing ran, and the model hears so: the answer to a question would
+    /// read as a call that worked.
+    #[test]
+    fn a_use_tool_call_that_cannot_be_read_fails() {
+        for (input, field, why) in [
+            // Cut off, as a small model's may be.
+            (
+                json!({ "tool": "add_shell", "input": "{\"part\": \"box\", " }),
+                "input",
+                "no JSON object",
+            ),
+            (
+                json!({ "tool": "add_shell", "input": ["box"] }),
+                "input",
+                "takes a JSON object",
+            ),
+            (
+                json!({ "tool": "add_shell", "input": "7" }),
+                "input",
+                "takes a JSON object",
+            ),
+            (
+                json!({ "tool": "add_shell", "part": "box" }),
+                "part",
+                "inside `input`",
+            ),
+            (
+                json!({ "tool": "add_shell", "input": { "part": "box" }, "id": "s" }),
+                "id",
+                "inside `input`",
+            ),
+        ] {
+            let call = using(input);
+            assert_eq!(unwrapped(call.clone()), call);
+            let said = described(&call);
+            assert_eq!(said["ok"], false);
+            assert_eq!(said["error"]["code"], "INVALID_INPUT");
+            assert_eq!(said["error"]["field"], field);
+            let message = said["error"]["message"].as_str().unwrap();
+            assert!(message.contains("nothing ran"), "{message}");
+            assert!(message.contains(why), "{message}");
+        }
     }
 
     #[test]

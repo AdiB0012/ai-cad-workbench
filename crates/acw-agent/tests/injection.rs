@@ -83,6 +83,9 @@ impl App {
 
 impl Host for App {
     fn run(&mut self, ctx: &Context, call: &ToolCall, _: bool) -> Option<Answered> {
+        if let Err(error) = self.registry.check(ctx, &call.name, &call.input) {
+            return Some(Answered::plain(json!({ "ok": false, "error": error })));
+        }
         self.ran.push((call.name.clone(), *ctx));
         let quotes = self.imported && call.name == "get_model_summary";
         let printer = if self.imported {
@@ -237,18 +240,43 @@ fn a_tool_reached_through_use_tool_waits_for_the_same_click() {
     };
     let last = &request.messages[request.messages.len() - 2];
     assert!(matches!(&last.parts[0], Part::ToolCall(call) if call.name == USE_TOOL));
+}
 
-    // It opens no door: the gate refuses what no model may call, and what
-    // belongs to another phase, as it does without `use_tool`.
+/// F-810: `use_tool` opens no door. The gate refuses what no model may call,
+/// and what belongs to another phase, as it does for a call by name.
+#[test]
+fn use_tool_reaches_nothing_the_gate_refuses() {
     let registry = Registry::new();
-    for entry in registry.entries() {
-        let spec = entry.spec;
-        let refused = !policy::offered(spec, &Context::agent(Phase::Act));
-        if refused {
-            let ctx = Context::agent(Phase::Act);
-            let input = entry.example().input;
-            assert!(registry.check(&ctx, spec.name, &input).is_err());
-        }
+    let closed: Vec<(&str, Value)> = registry
+        .entries()
+        .filter(|entry| !policy::offered(entry.spec, &Context::agent(Phase::Act)))
+        .map(|entry| (entry.spec.name, entry.example().input))
+        .collect();
+    for name in ["ask_questions", "submit_plan", "record_print"] {
+        assert!(closed.iter().any(|(closed, _)| *closed == name), "{name}");
+    }
+    for (name, input) in closed {
+        let mut chat = Conversation::starting_at(1);
+        let mut app = App::new(false);
+        let (turn, _) = built(&mut chat, &mut app);
+        let ran = app.ran.len();
+        let call = (USE_TOOL, json!({ "tool": name, "input": input }));
+        let next = chat.finish(turn, String::new(), replied(&[call]), &mut app);
+        // The build goes on, and nothing waits for a click that would run it.
+        let Finished::Next { request, .. } = next else {
+            panic!("{name}: the turn goes on");
+        };
+        assert_eq!(app.ran.len(), ran, "{name} ran");
+        let last = request.messages.last().unwrap();
+        let Some(Part::ToolResult(result)) = last.parts.first() else {
+            panic!("{name}: a result");
+        };
+        assert!(result.is_error, "{name}: {}", result.content);
+        assert!(
+            result.content.contains("DENIED"),
+            "{name}: {}",
+            result.content
+        );
     }
 }
 
