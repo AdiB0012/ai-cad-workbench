@@ -975,6 +975,15 @@ fn rules_only_rust_can_check() {
             json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "hole", "part": "c", "feature": "h", "max_mm": 3.6}]}),
             "assertions[0].max_mm",
         ),
+        // AD-04 again: how deep the hole goes, too (ACW-185).
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [
+                {"id": "a", "kind": "hole", "part": "c", "feature": "h", "hole_kind": "tapped", "size": "M3"},
+                {"id": "b", "kind": "clearance", "part": "c", "ref": "h[a].floor", "to": "f.start", "min_mm": 11.99, "max_mm": 12.01}
+            ]}),
+            "assertions[1].max_mm",
+        ),
         (
             "submit_plan@1",
             json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "hole", "part": "c", "feature": "h", "size": "M3", "ref": "h[a].wall"}]}),
@@ -1162,4 +1171,68 @@ fn a_plan_can_name_every_tool_a_build_may_call() {
         .unwrap_err();
     assert_eq!(refused.field.as_deref(), Some("tools[1]"));
     assert!(refused.message.contains("add_loft"), "{}", refused.message);
+}
+
+/// AD-04, ACW-185: a plan may ask for the material left under a hole whose
+/// depth the rules engine decides, and never says how deep the hole goes.
+#[test]
+fn a_plan_never_guesses_a_depth_the_app_decides() {
+    use acw_tools::Phase;
+    use serde_json::json;
+    let registry = Registry::new();
+    let submit = |kind: &str, of: &str, face: &str, bounds: &Value| {
+        let mut left = json!({ "id": "left", "kind": "clearance", "part": "block",
+            "ref": "base.start", "to": face });
+        for (field, value) in bounds.as_object().unwrap() {
+            left[field] = value.clone();
+        }
+        let hole = json!({ "id": "hole", "kind": "hole", "part": of, "feature": "bolt",
+            "hole_kind": kind });
+        let plan = json!({ "steps": ["A block with a hole"], "assertions": [left, hole] });
+        registry
+            .check(&Context::agent(Phase::Plan), "submit_plan", &plan)
+            .map(|_| ())
+    };
+    let exact = json!({ "min_mm": 11.99, "max_mm": 12.01 });
+    for (kind, face, says) in [
+        ("tapped", "bolt[a].floor", "bolt is a tapped hole"),
+        // The name the model of 2026-12-23 made up for the same floor.
+        ("tapped", "bolt.holes[a].floor", "bolt is a tapped hole"),
+        (
+            "heat_insert",
+            "bolt[a].floor",
+            "bolt is a heat insert's hole",
+        ),
+        (
+            "captive_nut",
+            "bolt[a].nut",
+            "bolt is a captive nut's pocket",
+        ),
+        ("bearing_seat", "bolt[a].seat", "bolt is a bearing seat"),
+        ("tapped", "row[2]/bolt[a].floor", "bolt is a tapped hole"),
+    ] {
+        let refused = submit(kind, "block", face, &exact).unwrap_err();
+        assert_eq!(refused.field.as_deref(), Some("assertions[0].max_mm"));
+        assert!(
+            refused.message.contains(says) && refused.message.contains("to the face below"),
+            "{}",
+            refused.message
+        );
+        // The material the user wants under the hole.
+        let least = json!({ "min_mm": 2 });
+        assert!(submit(kind, "block", face, &least).is_ok(), "{face}");
+    }
+    // Any other distance keeps both limits: where the hole stands, how deep
+    // a hole goes whose depth the plan decides, and other features' floors.
+    for (kind, of, face) in [
+        ("tapped", "block", "bolt[a].wall"),
+        ("clearance", "block", "bolt[a].floor"),
+        ("plain", "block", "bolt[a].floor"),
+        ("tapped", "block", "bolts[a].floor"),
+        ("tapped", "block", "pocket.end"),
+        ("tapped", "lid", "bolt[a].floor"),
+    ] {
+        let read = submit(kind, of, face, &exact);
+        assert!(read.is_ok(), "{kind} {of} {face}: {read:?}");
+    }
 }

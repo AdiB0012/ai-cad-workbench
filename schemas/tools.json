@@ -8308,7 +8308,7 @@
                   "description": "Unique in the plan, such as `length`."
                 },
                 "kind": {
-                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, for its diameter: the app's rules size every\nother hole. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven. fits_target: the part fits its printer, as it prints or\nturned a quarter turn. checks_pass: every print check of the part\npasses. A warning fails it, so leave it out for a part whose\noverhang is meant, such as a snap hook's barb.",
+                  "description": "size: the part's extent along `axis`, within min_mm and max_mm.\nhole: every hole of `feature`, or its hole at `point`, is built,\nof `hole_kind` and `size` where given. Only a plain hole takes\nmin_mm and max_mm, for its diameter: the app's rules size every\nother hole. clearance: the shortest distance from the face\n`ref` to the face `to` is at least min_mm, and at most max_mm where\ngiven, but none to the floor of a hole whose depth the app decides.\nfits_target: the part fits its printer, as it prints or turned a\nquarter turn. checks_pass: every print check of the part passes. A\nwarning fails it, so leave it out for a part whose overhang is\nmeant, such as a snap hook's barb.",
                   "enum": [
                     "size",
                     "hole",
@@ -8336,7 +8336,7 @@
                 },
                 "ref": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face the distance is measured from, named as its\nfeature names it, or an alias. An extrude `base`\nnames `base.start` on its sketch's plane, `base.end` at its far end\nand `base.side[e]` for each line, arc or circle `e` of the sketch. A\nrect or slot `e` has `base.side[e.south]`, east, north and west, its\nlength running east, and `e.south_east` at a round corner; a polygon\nhas `e.s1`, `e.s2` and so on. A pocket is an extrude too: its floor is\nits `.end`, or its `.start` when it is symmetric. A hole at point `a`\nnames `holes[a].wall`, and its floor `holes[a].floor`, or\n`holes[a].seat` for a bearing seat."
+                  "description": "clearance: the face the distance is measured from, named as its\nfeature names it, or an alias. An extrude `base`\nnames `base.start` on its sketch's plane, `base.end` at its far end\nand `base.side[e]` for each line, arc or circle `e` of the sketch. A\nrect or slot `e` has `base.side[e.south]`, east, north and west, its\nlength running east, and `e.south_east` at a round corner; a polygon\nhas `e.s1`, `e.s2` and so on. A pocket is an extrude too: its floor is\nits `.end`, or its `.start` when it is symmetric. A hole feature\n`bolt` names `bolt[a].wall` at its point `a`, and its floor\n`bolt[a].floor`, `bolt[a].seat` for a bearing seat, or `bolt[a].nut`\nfor a captive nut's pocket; a through hole has none."
                 },
                 "size": {
                   "description": "hole: the screw or bearing size, as add_hole takes it.",
