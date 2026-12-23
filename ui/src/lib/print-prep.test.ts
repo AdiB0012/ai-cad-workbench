@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Actions } from './actions';
-import type { FitRow, OnPlate, PartChecks, PartMesh, PrintView } from './core';
+import type { FitRow, MadeFor, OnPlate, PartChecks, PartMesh, PrintView } from './core';
 import { CoreState } from './core-state.svelte';
 import { createMockCore } from './core/mock';
 import { setLocale, t } from './i18n/index.svelte';
@@ -85,6 +85,29 @@ describe('the parts by what they need (spec section 7, "Modes")', () => {
   });
 });
 
+describe('a part printed in another material (F-904)', () => {
+  it('says to print it again, in the list and on the greyed button', async () => {
+    const { core, state, actions, view, part } = await open('hinges');
+    view.mode = 'print';
+    await state.selectTarget({ part: { part: 'mount' } }, false);
+    await expect.poll(() => state.partInView?.id).toBe('mount');
+    expect(actions.get('prep.report').enabled?.()).toBe(true);
+    const { revision } = (await core.invoke('project_snapshot')).slices.project!;
+    await core.invoke('edit_call', { tool: 'set_target', input: { material: 'petg' }, label: 'PETG', confirmed: true, based_on: revision });
+    await expect.poll(() => part('mount').prints.some((p) => p.other_target)).toBe(true);
+    expect(needOf(part('mount'))).toBe('report');
+    const again = 'Printed on another printer or in another material. Print it again to report the fit.';
+    expect(rowNote(part('mount'))).toBe(again);
+    const report = actions.get('prep.report');
+    expect(report.enabled?.()).toBe(false);
+    expect(t(report.why!()!)).toBe(again);
+    // The row opens the prints, which say the same.
+    view.showAssistant();
+    actions.run('prep.part.mount');
+    expect(view.showsFit).toBe(true);
+  });
+});
+
 describe('the part on the plate', () => {
   it('is the one in view, else the last one, else the first of the list, and is never selected by itself (F-110)', async () => {
     const { state, view } = await open('hinges');
@@ -113,13 +136,15 @@ describe('the part on the plate', () => {
     const lies = { part: 'a', plate: {}, pose: {} } as OnPlate;
     const off: OnPlate = { ...lies, pose: null };
     const checks = (lost: string | null) => ({ orientation: { lost } }) as PartChecks;
-    expect(whyOffPlate(null, mesh(), undefined)).toBe('target');
-    expect(whyOffPlate(lies, mesh(), checks(null))).toBeNull();
-    expect(whyOffPlate(off, mesh(), checks('rib.end'))).toBe('lost');
-    expect(whyOffPlate(off, mesh({ bodies: [{ ...body, standard_part: true }] }), checks(null))).toBe('empty');
+    const made = { name: 'pla', target: null } as MadeFor;
+    expect(whyOffPlate(null, null, mesh(), undefined)).toBe('target');
+    expect(whyOffPlate(null, made, mesh(), undefined)).toBe('unreadable');
+    expect(whyOffPlate(lies, made, mesh(), checks(null))).toBeNull();
+    expect(whyOffPlate(off, made, mesh(), checks('rib.end'))).toBe('lost');
+    expect(whyOffPlate(off, made, mesh({ bodies: [{ ...body, standard_part: true }] }), checks(null))).toBe('empty');
     // The view names a rebuild that runs or stopped by itself.
-    expect(whyOffPlate(off, mesh({ state: 'building' }), undefined)).toBeNull();
-    expect(whyOffPlate(off, mesh({ state: 'failed' }), undefined)).toBeNull();
+    expect(whyOffPlate(off, made, mesh({ state: 'building' }), undefined)).toBeNull();
+    expect(whyOffPlate(off, made, mesh({ state: 'failed' }), undefined)).toBeNull();
     expect(plateOf([lies], 'b')).toBeNull();
   });
 });

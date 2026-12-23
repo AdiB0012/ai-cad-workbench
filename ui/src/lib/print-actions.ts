@@ -7,7 +7,7 @@
 import type { Actions } from './actions';
 import type { CoreState } from './core-state.svelte';
 import { t, type MessageKey } from './i18n/index.svelte';
-import { askedPrint, canOrient, partShown } from './print-prep';
+import { askedPrint, canOrient, needOf, partShown, printedElsewhere } from './print-prep';
 import type { View } from './view.svelte';
 
 /** Opens the form that records a print of `part`, and puts the part in view first: the form shows with it in every mode. */
@@ -66,7 +66,7 @@ export function registerPrintActions(actions: Actions, core: CoreState, view: Vi
   ] as const) {
     actions.register({ id, label: () => id, enabled: () => false, why: () => why, run: () => {} });
   }
-  const cannotReport = () => noPart(askedPrint(part()) ? null : 'prep.whyNoReport');
+  const cannotReport = () => noPart(askedPrint(part()) ? null : printedElsewhere(part()) ? 'prep.whyPrintAgain' : 'prep.whyNoReport');
   actions.register({
     id: 'prep.report',
     label: () => 'prep.report',
@@ -125,7 +125,8 @@ export function registerPrintActions(actions: Actions, core: CoreState, view: Vi
   });
   actions.register({
     id: 'prep.showAssistant',
-    label: () => 'panel.assistant',
+    // Behind the fit report, the tab says that the assistant waits for the user.
+    label: () => (view.showsFit && core.chat.waiting !== null ? 'prep.tab.assistantWaits' : 'panel.assistant'),
     palette: false,
     pressed: () => !view.showsFit,
     run: () => view.showAssistant(),
@@ -168,7 +169,8 @@ export function registerPrintRows(actions: Actions, core: CoreState, view: View)
       params: () => ({ part: id }),
       run: () => void startRecording(core, view, id),
     }),
-    // A click shows the part on its plate, and the fit report of one that waits for it.
+    // A click shows the part on its plate, and the fit report of a printed
+    // one, or why it cannot be given on the print there is.
     actions.register({
       id: `prep.part.${id}`,
       label: () => 'prep.showPart',
@@ -177,8 +179,8 @@ export function registerPrintRows(actions: Actions, core: CoreState, view: View)
       run: () => {
         view.mode = 'print';
         void core.selectTarget({ part: { part: id } }, false);
-        const part = core.parts.find((p) => p.id === id) ?? null;
-        if (askedPrint(part) && part?.lifecycle.status === 'printed') view.showPrints();
+        const part = core.parts.find((p) => p.id === id);
+        if (part && needOf(part) === 'report') view.showPrints();
       },
     }),
     ...prints.map(({ id: print }) =>

@@ -99,7 +99,7 @@
   /** Why the plate is empty, where the view does not say it already. */
   const offPlate = $derived(
     view.mode === 'print' && shownPart
-      ? whyOffPlate(onPlate, core.meshes.find((m) => m.part === shownPart.id), core.checks.find((c) => c.part === shownPart.id))
+      ? whyOffPlate(onPlate, shownPart.made_for, core.meshes.find((m) => m.part === shownPart.id), core.checks.find((c) => c.part === shownPart.id))
       : null,
   );
   /** The print the fit report beside the model asks about: its holes can be clicked here (F-904). */
@@ -290,14 +290,20 @@
     section = span ? { axis, at: at(part, span) } : null;
   }
 
-  /** After the model or what shows of it changed: the cut stays where it was, inside what shows, and ends with it. */
-  function keepSection(current: ViewportScene): void {
+  /**
+   * After the model or what shows of it changed: the cut stays where it was,
+   * inside what shows, and ends with it. Where the parts `moved`, as into
+   * another mode or on the plate, which holds each part in its middle, it
+   * keeps its share of what shows instead: its old place could hide all of it.
+   */
+  function keepSection(current: ViewportScene, moved: boolean): void {
     if (!section) {
       return;
     }
     const span = current.extent(section.axis);
+    const now = span && moved && extent ? at(share(section.at, extent), span) : section.at;
     extent = span;
-    section = span ? { ...section, at: snapped(section.at, span) } : null;
+    section = span ? { ...section, at: snapped(now, span) } : null;
   }
 
   /**
@@ -317,13 +323,13 @@
    * and brings the cut, the picks and the count of what is drawn in line
    * with what shows.
    */
-  function followShown(current: ViewportScene): void {
+  function followShown(current: ViewportScene, moved = false): void {
     const hidden = hiddenParts();
     current.setHidden(hiddenKeys(inScene, hidden), hiddenKeys(inGhost, hidden));
     current.setGround(sceneMode === 'assemble');
     drawn = current.drawn;
     ghosted = current.ghosted;
-    keepSection(current);
+    keepSection(current, moved);
     keepPicks();
     if (drawn.bodies === 0) {
       measuring = false;
@@ -573,7 +579,7 @@
       const switched = mode !== sceneMode;
       sceneMode = mode;
       unloaded = loaded.failed;
-      followShown(current);
+      followShown(current, switched || mode === 'print');
       // One part and a whole assembly differ in size: the view fits the new mode's.
       if (reports || (!appears && (switched || goes))) current.fitView();
       else if (appears) current.fitPlate();
@@ -807,7 +813,7 @@
         {#if offPlate && shownPart}
           <li class="hidden" data-off-plate={offPlate}>
             <span>{t(`prep.off.${offPlate}`, { part: shownPart.id })}</span>
-            {#if offPlate === 'target'}
+            {#if offPlate === 'target' || offPlate === 'unreadable'}
               <ActionButton id="prep.target" variant="text" tone="secondary" />
             {:else if offPlate === 'lost'}
               <ActionButton id="prep.orient" variant="text" tone="secondary" />

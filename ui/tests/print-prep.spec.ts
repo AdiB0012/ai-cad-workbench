@@ -334,6 +334,107 @@ test('a change of another part shows in Design, where all of it shows (F-205)', 
   expect(errors).toEqual([]);
 });
 
+test('another part can go on the plate while a change waits', async ({ page }) => {
+  const { errors } = await openPrep(page, 'car');
+  await pick(page, 'wheel_rear');
+  await propose(page, 'wheel_rear');
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  await pick(page, 'nose_cone');
+  await expect(line(page, 'nose_cone').getByRole('button').first()).toHaveAttribute('aria-pressed', 'true');
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '0');
+  await expect(mode(page, 'Print prep')).toHaveAttribute('aria-pressed', 'true');
+  await pick(page, 'wheel_rear');
+  await expect(canvas(page)).toHaveAttribute('data-ghost', '1');
+  expect(errors).toEqual([]);
+});
+
+/** Has the mocked model ask for approval of a plan, the next time it is asked. */
+const scriptPlan = (page: Page) =>
+  page.evaluate(() => {
+    const plan = { steps: ['Make it deeper'], assertions: [{ id: 'deep', kind: 'size', part: 'mount', axis: 'Z', min_mm: 29, max_mm: 31 }] };
+    window.__acwMockCore?.scriptReply({ pieces: ['A plan.'], calls: [{ id: 'p', tool: 'submit_plan', input: plan, state: 'ok', code: null, detail: null }] });
+  });
+
+test('what the assistant waits for takes the place of the fit report', async ({ page }) => {
+  const { errors } = await openPrep(page, 'hinges');
+  await scriptPlan(page);
+  await message(page).fill('Deeper');
+  // Sent and turned away from at once: the answer comes while the report shows.
+  await page.evaluate(() => {
+    const press = (id: string) => document.querySelector<HTMLElement>(`[data-action="${id}"]`)?.click();
+    press('chat.send');
+    press('prep.showFit');
+  });
+  const plan = right(page).getByRole('region', { name: 'Plan from the assistant' });
+  await expect(plan).toBeVisible();
+  await expect(tab(page, 'Assistant')).toHaveAttribute('aria-selected', 'true');
+  // The user may go back to the report: the tab says who waits.
+  await tab(page, 'Fit report').click();
+  await expect(tab(page, 'Assistant · waiting')).toBeVisible();
+  await expect(plan).toBeHidden();
+  await tab(page, 'Assistant · waiting').click();
+  await expect(plan).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('a note half written stays in front when the assistant waits', async ({ page }) => {
+  const { errors } = await openPrep(page, 'hinges');
+  await scriptPlan(page);
+  await message(page).fill('Deeper');
+  await tool(page, 'Mark as printed…').click();
+  const note = right(page).getByRole('textbox', { name: /Note/ });
+  await note.fill('A little');
+  await page.evaluate(() => document.querySelector<HTMLElement>('[data-action="chat.send"]')?.click());
+  await expect(tab(page, 'Assistant · waiting')).toBeVisible();
+  await expect(note).toBeFocused();
+  await page.keyboard.type(' stringing');
+  await expect(note).toHaveValue('A little stringing');
+  expect(errors).toEqual([]);
+});
+
+test('a form of the folded project tree opens the tree', async ({ page }) => {
+  const { errors } = await openPrep(page, 'workshop');
+  const run = async (words: string) => {
+    await page.keyboard.press('Control+K');
+    await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill(words);
+    await page.keyboard.press('Enter');
+  };
+  const tree = left(page).getByRole('button', { name: /^Project tree/ });
+  await run('Add a parameter');
+  await expect(tree).toHaveAttribute('aria-expanded', 'true');
+  await expect(left(page).getByRole('textbox', { name: 'Name' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await tree.click();
+  await expect(tree).toHaveAttribute('aria-expanded', 'false');
+  await run('Rename base_t');
+  await expect(tree).toHaveAttribute('aria-expanded', 'true');
+  await expect(left(page).locator('input:focus')).toHaveValue('base_t');
+  expect(errors).toEqual([]);
+});
+
+test('a section keeps its share of the part on the way to the plate, from part to part and back', async ({ page }) => {
+  const { errors } = await openProject(page, 'car');
+  await page.keyboard.press('s');
+  await page.getByRole('radio', { name: 'X' }).check();
+  const slider = page.getByRole('slider', { name: 'Cut at' });
+  const share = () =>
+    slider.evaluate((node) => {
+      const { value, min, max } = node as HTMLInputElement;
+      return (Number(value) - Number(min)) / (Number(max) - Number(min));
+    });
+  await expect.poll(share).toBeCloseTo(0.5, 1);
+  await mode(page, 'Print prep').click();
+  await expect(canvas(page)).toHaveAttribute('data-plate');
+  await expect.poll(share).toBeCloseTo(0.5, 1);
+  await pick(page, 'side_pod');
+  await expect(line(page, 'side_pod').getByRole('button').first()).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(share).toBeCloseTo(0.5, 1);
+  await mode(page, 'Design').click();
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '3');
+  await expect.poll(share).toBeCloseTo(0.5, 1);
+  expect(errors).toEqual([]);
+});
+
 test('the project tree is folded below the list, and every button is in the palette (NF-20)', async ({ page }) => {
   const { errors } = await openPrep(page, 'hinges');
   const tree = left(page).getByRole('button', { name: /^Project tree/ });

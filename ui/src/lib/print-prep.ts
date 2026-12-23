@@ -82,6 +82,11 @@ export function askedPrint(part: PartView | null): PrintView | null {
   return part?.prints.find((print) => print.asks) ?? null;
 }
 
+/** Whether the good print of `part` is on another printer or in another material than the part is made for now, so none says how it fits (F-904). */
+export function printedElsewhere(part: PartView | null): boolean {
+  return part !== null && !askedPrint(part) && part.prints.some((print) => print.result === 'ok' && print.other_target && !print.outdated);
+}
+
 /** The good print that counts for a part: the newest. Records come newest first. */
 function lastGood(part: PartView): PrintView | undefined {
   return part.prints.find((print) => print.result === 'ok');
@@ -119,7 +124,8 @@ export function rowNote(part: PartView): string | null {
     case 'print':
       return part.prints.some((p) => p.result === 'failed' && !p.outdated) ? t('prep.lastFailed') : null;
     case 'report':
-      return part.fits_off.length > 0 ? t('prep.fitsOff', { features: listed(part.fits_off) }) : null;
+      if (part.fits_off.length > 0) return t('prep.fitsOff', { features: listed(part.fits_off) });
+      return printedElsewhere(part) ? t('prep.whyPrintAgain') : null;
     default:
       return null;
   }
@@ -162,12 +168,18 @@ export function printRecords(parts: readonly PartView[]): { part: string; print:
 }
 
 /**
- * Why the plate is empty: the part has no target that can be used, the face
- * it lay on is gone, or it has no body yet. `null` while it lies there, and
- * while it rebuilds or does not rebuild, which the view says for itself.
+ * Why the plate is empty: the part has no target, or one that cannot be
+ * used, the face it lay on is gone, or it has no body yet. `null` while it
+ * lies there, and while it rebuilds or does not rebuild, which the view
+ * says for itself.
  */
-export function whyOffPlate(on: OnPlate | null, mesh: PartMesh | undefined, checks: PartChecks | undefined): 'target' | 'lost' | 'empty' | null {
-  if (!on) return 'target';
+export function whyOffPlate(
+  on: OnPlate | null,
+  made: MadeFor | null,
+  mesh: PartMesh | undefined,
+  checks: PartChecks | undefined,
+): 'target' | 'unreadable' | 'lost' | 'empty' | null {
+  if (!on) return made ? 'unreadable' : 'target';
   if (on.pose || !mesh || mesh.state !== 'ready') return null;
   if (checks && checks.orientation.lost !== null) return 'lost';
   return mesh.bodies.some((body) => !body.standard_part) ? null : 'empty';

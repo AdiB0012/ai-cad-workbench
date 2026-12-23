@@ -160,16 +160,20 @@
   });
 
   // Print prep shows one part, so a change that alters or takes away another
-  // one shows in Design, where the user sees all of it (F-205).
-  const elsewhere = $derived(
-    coreState.pendingChange !== null &&
-      [
-        ...coreState.pendingChange.meshes.map((m) => m.part),
-        ...coreState.pendingChange.parts.filter((p) => p.change === 'removed').map((p) => p.part),
-      ].some((part) => part !== view.plated),
+  // one shows in Design, where the user sees all of it (F-205). That is
+  // decided once, when the change arrives: the user may put another part on
+  // the plate while it waits.
+  const altered = $derived(
+    [
+      ...(coreState.pendingChange?.meshes ?? []).map((m) => m.part),
+      ...(coreState.pendingChange?.parts ?? []).filter((p) => p.change === 'removed').map((p) => p.part),
+    ].join(' '),
   );
   $effect.pre(() => {
-    if (elsewhere && untrack(() => view.mode) === 'print') view.mode = 'design';
+    const parts = altered === '' ? [] : altered.split(' ');
+    untrack(() => {
+      if (view.mode === 'print' && parts.some((part) => part !== view.plated)) view.mode = 'design';
+    });
   });
 
   let info = $state<AppInfo | null>(null);
@@ -204,14 +208,18 @@
 
   // When an AI turn shows a preview, the assistant panel comes to the front
   // (spec section 7, F-205), with the Accept and Reject the preview needs. A
-  // fix's preview has its own card over the model (F-214).
-  let previewing = false;
+  // fix's preview has its own card over the model (F-214). Whatever else the
+  // assistant waits for, such as an answer, takes the fit report's place in
+  // Print prep. A user who is writing there keeps the report: the
+  // assistant's tab says that it waits.
+  const waitsFor = $derived(coreState.chat.waiting === 'review' && coreState.pendingChange === null ? null : coreState.chat.waiting);
   $effect(() => {
-    const now = coreState.pendingChange !== null && coreState.chat.waiting === 'review';
-    if (now && !previewing) {
-      view.showAssistant();
-    }
-    previewing = now;
+    const now = waitsFor;
+    untrack(() => {
+      if (now === null || (view.showsFit && isTextField(document.activeElement))) return;
+      if (now === 'review') view.showAssistant();
+      else view.sideTab = 'assistant';
+    });
   });
 
   // The page behind the app follows the theme too (scroll bars, overscroll).
