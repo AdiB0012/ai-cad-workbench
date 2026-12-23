@@ -47,11 +47,14 @@ test('a new conversation starts empty, and an earlier one opens again and goes o
   // Nothing yet: the menu has the new conversation only, and that is this one.
   await trigger(page).click();
   await expect(trigger(page)).toHaveAttribute('aria-expanded', 'true');
+  // The button's tooltip would cover the menu's first item.
+  await expect(trigger(page)).not.toHaveAttribute('title');
   await expect(fresh(page)).toBeDisabled();
   await expect(earlier(page)).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(menu(page)).toHaveCount(0);
   await expect(trigger(page)).toBeFocused();
+  await expect(trigger(page)).toHaveAttribute('title', /Start a new conversation/);
 
   await ask(page, 'How thick is the base?');
   await trigger(page).click();

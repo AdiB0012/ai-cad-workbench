@@ -164,6 +164,7 @@
 <svelte:document onpointerdown={onoutside} onfocusin={onoutside} {onkeydown} />
 <svelte:window onresize={() => open && placeMenu()} />
 
+<!-- The system draws the tooltip over the page: it would cover the menu's first item. -->
 <button
   bind:this={button}
   type="button"
@@ -173,7 +174,7 @@
   aria-haspopup="menu"
   aria-expanded={open}
   aria-label={t('chats.menu')}
-  title={t('chats.menuTitle')}
+  title={open ? undefined : t('chats.menuTitle')}
   onclick={() => actions.run('chats.menu')}
 >
   <Icon name="history" />
