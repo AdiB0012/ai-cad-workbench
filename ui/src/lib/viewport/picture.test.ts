@@ -1,8 +1,9 @@
-import { Box3, PerspectiveCamera, Vector3 } from 'three';
+import { readFileSync } from 'node:fs';
+import { Box3, type LineBasicMaterial, LineSegments, PerspectiveCamera, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import type { PartMesh, PlaceView, Pose } from '../core';
 import { boxMesh } from '../core/mock-mesh';
-import { parseMesh } from './mesh';
+import { edgeLines, parseMesh } from './mesh';
 import { pictureEye, pictureKey, pictureScene, pictureStands } from './picture';
 import { directionOf } from './views';
 
@@ -88,6 +89,21 @@ describe('the picture of a project (ACW-96)', () => {
     for (const corner of corners(box, camera)) {
       expect(Math.max(Math.abs(corner.x), Math.abs(corner.y), Math.abs(corner.z))).toBeLessThan(1);
     }
+    dispose();
+  });
+
+  it('draws the lines between smooth faces lighter than sharp edges (F-109)', () => {
+    // A plate with a rounded edge around its top, as the worker made it.
+    const bytes = readFileSync(new URL('./fixtures/rounded-plate.bin', import.meta.url));
+    const mesh = parseMesh(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    const { scene, dispose } = pictureScene(
+      [{ key: 'a', pose: null, waiting: false, standard: false, mesh }],
+      { model: '#fff', standardPart: '#888', modelEdge: '#000' },
+    );
+    const lines: LineSegments[] = [];
+    scene.traverse((object) => object instanceof LineSegments && lines.push(object));
+    expect(lines.map((l) => (l.material as LineBasicMaterial).opacity)).toEqual([1, 0.3]);
+    expect(lines.map((l) => l.geometry.getAttribute('position').array)).toEqual([edgeLines(mesh, false).points, edgeLines(mesh, true).points]);
     dispose();
   });
 });

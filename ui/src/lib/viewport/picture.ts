@@ -17,7 +17,7 @@ import {
   Vector3,
 } from 'three';
 import type { PartMesh, PlaceView } from '../core';
-import { edgeSegments } from './mesh';
+import { edgeLines, LIGHTER_SHARE } from './mesh';
 import { stand } from './pose';
 import type { SceneBody } from './scene';
 import { standsOf, type Stand } from './stands';
@@ -99,6 +99,8 @@ export function pictureScene(bodies: SceneBody[], colors: PictureColors): { scen
   const standard = faces.clone();
   standard.color.set(colors.standardPart);
   const lines = new LineBasicMaterial({ color: colors.modelEdge });
+  // Lighter whatever the view's setting is, so the same model gives the same picture.
+  const lighter = new LineBasicMaterial({ color: colors.modelEdge, transparent: true, opacity: LIGHTER_SHARE });
   const geometries: BufferGeometry[] = [];
   const geometry = (position: Float32Array): BufferGeometry => {
     const made = new BufferGeometry().setAttribute('position', new BufferAttribute(position, 3));
@@ -112,7 +114,11 @@ export function pictureScene(bodies: SceneBody[], colors: PictureColors): { scen
     solid.setIndex(new BufferAttribute(body.mesh.triangles, 1));
     const mesh = new Mesh(solid, body.standard ? standard : faces);
     const group = new Group();
-    group.add(mesh, new LineSegments(geometry(edgeSegments(body.mesh)), lines));
+    group.add(
+      mesh,
+      new LineSegments(geometry(edgeLines(body.mesh, false).points), lines),
+      new LineSegments(geometry(edgeLines(body.mesh, true).points), lighter),
+    );
     stand(group, body.pose);
     scene.add(group);
     box.expandByObject(mesh);
@@ -137,7 +143,7 @@ export function pictureScene(bodies: SceneBody[], colors: PictureColors): { scen
     camera,
     dispose: () => {
       for (const made of geometries) made.dispose();
-      for (const material of [faces, standard, lines]) material.dispose();
+      for (const material of [faces, standard, lines, lighter]) material.dispose();
     },
   };
 }

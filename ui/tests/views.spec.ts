@@ -274,9 +274,11 @@ for (const theme of ['light', 'dark'] as const) {
 test('the view menu lists the views with their keys, and marks the one that shows', async ({ page }) => {
   await openCar(page);
   await viewMenu(page).click();
-  const menu = page.getByRole('menu', { name: 'Look from a standard view' });
+  const menu = page.getByRole('menu', { name: 'Standard views and lines' });
   const items = menu.getByRole('menuitemradio');
-  await expect(items).toHaveText(['Iso 0', 'Front 1', 'Back 4', 'Left 6', 'Right 3', 'Top 2', 'Bottom 5']);
+  const lines = menu.getByRole('group', { name: 'Lines between smooth faces' }).getByRole('menuitemradio');
+  await expect(lines).toHaveText(['Like sharp edges', 'Lighter', 'Hidden']);
+  await expect(items).toHaveText(['Iso 0', 'Front 1', 'Back 4', 'Left 6', 'Right 3', 'Top 2', 'Bottom 5', 'Like sharp edges', 'Lighter', 'Hidden']);
   await expect(items.nth(0)).toHaveAttribute('aria-checked', 'true');
   await expect(items.nth(0)).toBeFocused();
   await page.keyboard.press('ArrowDown');
