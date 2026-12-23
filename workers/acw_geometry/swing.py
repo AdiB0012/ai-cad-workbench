@@ -43,7 +43,7 @@ ALONG = np.linspace(1 / 8, 7 / 8, 7)
 # there and still not swing out beside it (Hyman).
 STEEPEST = 3.0
 # Two gaps swing out alike when the smaller share is this part of the larger.
-ALIKE = 0.98
+ALIKE = 0.999
 
 
 @dataclass
