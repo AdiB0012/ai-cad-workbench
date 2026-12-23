@@ -27,7 +27,6 @@ use acw_app::models::{CapabilityValue, ClaudeCodeFound};
 use acw_app::selection::Target;
 use acw_app::settings::AppSettings;
 use acw_app::workbench::{ChatTurn, Failure, Workbench};
-use acw_core::lifecycle::Status;
 use acw_gateway::testing::{Script, Scripted};
 use acw_gateway::{ChatRequest, GatewayError, Part, Piece, Price, Provider};
 use acw_net::{Keychain, Net, Secret};
@@ -110,8 +109,8 @@ pub struct Harness {
     provider_failed: Option<String>,
     /// What a prompt cache would hold of the reference solutions' requests.
     cache: Arc<PromptCache>,
-    /// How many files the stand-in for the user's slicer was started with.
-    slicer: Arc<Mutex<usize>>,
+    /// The files the stand-in for the user's slicer was started with.
+    slicer: Arc<Mutex<Vec<PathBuf>>>,
 }
 
 impl Harness {
@@ -396,9 +395,42 @@ impl Harness {
         Ok(rounds)
     }
 
-    /// How many files the slicer was started with so far.
-    fn opened(&self) -> usize {
-        *self.slicer.lock().unwrap_or_else(PoisonError::into_inner)
+    /// The files the slicer was started with so far.
+    fn opened(&self) -> Vec<PathBuf> {
+        self.slicer
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Whether `files`, which the slicer got, hold a part of the project in
+    /// `folder` as the user accepted it. A version keeps its file, so
+    /// exporting the part again names the file of the accepted one.
+    fn holds_accepted(&mut self, files: &[PathBuf], folder: &Path) -> bool {
+        if files.is_empty() {
+            return false;
+        }
+        let parts = self.wb.snapshot().slices.parts;
+        parts.iter().any(|part| {
+            let input = serde_json::json!({ "part": part.id });
+            let exported = self.wb.export(
+                "export_slicer_3mf",
+                &input,
+                "The accepted part's file",
+                false,
+                &clock::now(),
+            );
+            let file = exported
+                .ok()
+                .as_ref()
+                .and_then(|e| e.measure.get("file")?.as_str())
+                .and_then(|file| folder.join(file).canonicalize().ok());
+            file.is_some_and(|file| {
+                files
+                    .iter()
+                    .any(|opened| opened.canonicalize().is_ok_and(|opened| opened == file))
+            })
+        })
     }
 
     /// The model's revision, which hand edits are based on.
@@ -420,7 +452,7 @@ impl Harness {
     fn round(&mut self, round: &Round, folder: &Path, usage: &mut Usage) -> RoundResult {
         let before = self.wb.snapshot().slices.chat.messages.len();
         let mut trace = Trace::default();
-        let opened_before = self.opened();
+        let opened_before = self.opened().len();
         if let Some(selection) = &round.select
             && let Err(why) = self.select(selection)
         {
@@ -508,16 +540,10 @@ impl Harness {
             .flat_map(|m| &m.calls)
             .filter(|c| c.tool == "submit_plan" && c.state != "ok")
             .count();
-        // A part's file for the slicer makes it Print-ready only while the
-        // part is as it was then (F-900).
-        trace.opened = self.opened() > opened_before
-            && self
-                .wb
-                .snapshot()
-                .slices
-                .parts
-                .iter()
-                .any(|p| p.lifecycle.status == Status::PrintReady);
+        if trace.ended.as_deref() == Some("accepted") {
+            let opened = self.opened().split_off(opened_before);
+            trace.opened = self.holds_accepted(&opened, folder);
+        }
         let ended_as = trace
             .ended
             .clone()
@@ -688,25 +714,28 @@ impl Harness {
 /// The tool that opens a part in the user's slicer.
 const OPEN_IN_SLICER: &str = "open_in_slicer";
 
-/// Puts a stand-in for Bambu Studio in the run's `app` folder and counts
-/// how often `wb` starts it, so that no run opens a program of the person
+/// Puts a stand-in for Bambu Studio in the run's `app` folder and notes the
+/// files `wb` starts it with, so that no run opens a program of the person
 /// who starts it.
-fn stand_in_slicer(wb: &Workbench, app: &Path) -> Result<Arc<Mutex<usize>>, Error> {
+fn stand_in_slicer(wb: &Workbench, app: &Path) -> Result<Arc<Mutex<Vec<PathBuf>>>, Error> {
     let programs = app.join("programs");
     let program = programs.join("Bambu Studio").join("bambu-studio.exe");
     if let Some(folder) = program.parent() {
         std::fs::create_dir_all(folder).map_err(|e| Error::io(folder, &e))?;
     }
     std::fs::write(&program, "").map_err(|e| Error::io(&program, &e))?;
-    let started = Arc::new(Mutex::new(0));
-    let count = Arc::clone(&started);
+    let started = Arc::new(Mutex::new(Vec::new()));
+    let files = Arc::clone(&started);
     wb.programs().stand_in(
         Roots {
             programs: vec![programs],
             ..Roots::default()
         },
-        Arc::new(move |_| {
-            *count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        Arc::new(move |command| {
+            files
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend(command.get_args().map(PathBuf::from));
             Ok(())
         }),
     );

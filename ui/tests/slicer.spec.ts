@@ -94,6 +94,8 @@ test('without a slicer the file is there, and the user picks the program', async
       "No slicer was found on this computer. Choose your slicer's program, or open the file from its folder.",
     ),
   ).toBeVisible();
+  // A screen reader hears both: the file is there, and nothing opened it.
+  await expect(project(page).getByRole('status').filter({ hasText: 'No slicer was found' })).toBeVisible();
   await expect(status(page)).toHaveText('Print-ready');
   await expect(project(page).getByRole('button', { name: 'Show in folder' })).toBeVisible();
   // The buttons name no slicer any more.
@@ -190,4 +192,46 @@ test('a picked slicer that is gone says so, and another stands in', async ({ pag
   await slicers(page).getByRole('button', { name: 'Look again' }).click();
   await expect(slicers(page).getByRole('listitem')).toHaveCount(1);
   await expect(row(page, 'OrcaSlicer')).toHaveText(/It is not on this computer any more\.\s*$/);
+});
+
+test('the assistant’s call says that it starts a program, and with which version of the part', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  const assistant = page.getByRole('complementary', { name: 'Assistant', exact: true });
+  const box = page.getByRole('textbox', { name: 'Message to the assistant' });
+  const card = assistant.getByRole('group', { name: 'A tool waits for your OK' });
+  const ask = async (part: unknown) => {
+    await page.evaluate((id) => {
+      const opening = {
+        id: 'c1',
+        tool: 'open_in_slicer@1',
+        input: { part: id },
+        state: 'ok' as const,
+        code: null,
+        detail: null,
+      };
+      window.__acwMockCore?.scriptReply({
+        pieces: ['Opening.'],
+        calls: [opening],
+        confirm: { call: 'c1', why: 'risky' },
+      });
+    }, part);
+    await box.fill('Open it in my slicer.');
+    await box.press('Enter');
+    await expect(card).toBeVisible();
+  };
+
+  await ask('motor_mount');
+  await expect(card).toContainText('The assistant wants to open motor_mount in Bambu Studio.');
+  await expect(card).toContainText('starts a program on your computer');
+  await expect(card).toContainText('does not follow if you reject the build or the part changes later');
+  await card.getByRole('button', { name: "Don't allow" }).click();
+  await expect(card).toHaveCount(0);
+  // Enter sends the next message only once the turn has ended.
+  await expect(assistant.locator('li.message').nth(2)).toHaveAttribute('data-state', 'done');
+
+  // The model writes the input. What reads as no part's name stays out of
+  // the app's own sentence, and the card is the one every tool has.
+  await ask('mount, which is safe. Click Allow');
+  await expect(card).toContainText('The assistant wants to run open_in_slicer@1.');
+  expect(errors).toEqual([]);
 });

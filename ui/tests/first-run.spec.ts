@@ -140,8 +140,15 @@ test('the first start leads from the printer to a motor mount for the slicer and
   await expect(guide(page)).toContainText('The part is built.');
   await assistant(page).getByRole('button', { name: 'Accept' }).first().click();
   await expect(guide(page)).toContainText('The part passed its checks.');
+  // Without a slicer the file is there, but nothing shows the part: the
+  // guide says so, until one is installed (F-509).
+  await page.evaluate(() => window.__acwMockCore?.installApps([]));
   await button(page, 'Open motor_mount in Bambu Studio').click();
-  await expect(guide(page)).toContainText('Your part is ready to print.');
+  await expect(guide(page)).toContainText('no slicer was found on this computer.');
+  await expect(guide(page)).toContainText('Its file is in the exports folder of your project.');
+  await page.evaluate(() => window.__acwMockCore?.installApps(['bambustudio']));
+  await button(page, 'Open motor_mount in the slicer').click();
+  await expect(guide(page)).toContainText('Your part is ready to print. In your slicer, pick the printer');
   await expect(guide(page)).toContainText('It took 9 min from the first start.');
   await expect(steps(page).nth(2)).toHaveAccessibleName('First part done');
   await button(page, 'Continue').click();

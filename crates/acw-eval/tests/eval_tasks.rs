@@ -231,6 +231,18 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
     });
     assert_eq!(failed(&result), ["slicer"]);
 
+    // The same, and the changed part is then exported, so it is
+    // Print-ready: the slicer still has the old one.
+    let result = planted.run_rounds(&mut h, "motor-mount", 2, |a| {
+        let opens = |r: &ReferenceReply| r.calls.iter().any(|c| c.tool == "open_in_slicer");
+        let at = a.replies.iter().position(opens).unwrap();
+        a.replies.swap(at - 1, at);
+        let mut export = a.replies[at - 1].calls[0].clone();
+        export.tool = "export_slicer_3mf".into();
+        a.replies[at].calls.push(export);
+    });
+    assert_eq!(failed(&result), ["slicer"]);
+
     // Two holes of different kinds, each right, but not where they belong.
     let result = planted.run(&mut h, "captive-nut-strap", |a| {
         input(a, "add_hole", Some("screw"))["at"][0]["at_mm"] = json!([10, 0]);

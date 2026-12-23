@@ -99,19 +99,31 @@ impl Programs {
     /// pointed at. It only asks the file system, which may be slow: it
     /// holds no lock meanwhile, and runs off the main thread (NF-05).
     pub fn look(&self) -> Looked {
-        let (roots, choice) = {
-            let inner = self.inner();
-            (inner.roots.clone(), inner.choice.clone())
-        };
-        let looked = Looked {
-            found: open::find(&roots.unwrap_or_else(Roots::system)),
-            picked: match choice {
-                Some(SlicerChoice::Program(path)) => Some(Installed::picked(Path::new(&path))),
-                Some(SlicerChoice::App(_)) | None => None,
-            },
-        };
-        self.inner().looked = Some(looked.clone());
-        looked
+        self.look_with(open::find)
+    }
+
+    /// [`Programs::look`], with `find` to look for the installed ones. It
+    /// looks again when the user picked another slicer meanwhile: what it
+    /// found is then no answer to that pick.
+    fn look_with(&self, find: impl Fn(&Roots) -> Vec<Installed>) -> Looked {
+        loop {
+            let (roots, choice) = {
+                let inner = self.inner();
+                (inner.roots.clone(), inner.choice.clone())
+            };
+            let looked = Looked {
+                found: find(&roots.unwrap_or_else(Roots::system)),
+                picked: match &choice {
+                    Some(SlicerChoice::Program(path)) => Some(Installed::picked(Path::new(path))),
+                    Some(SlicerChoice::App(_)) | None => None,
+                },
+            };
+            let mut inner = self.inner();
+            if inner.choice == choice {
+                inner.looked = Some(looked.clone());
+                return looked;
+            }
+        }
     }
 
     /// Whether one of `app`'s kind was found at the last look.
@@ -519,6 +531,26 @@ mod tests {
             .open("exports/hub.3mf")
             .unwrap_err();
         assert!(started.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_pick_during_a_look_is_looked_at_too() {
+        let dir = TempDir::new().unwrap();
+        let (programs, _) = programs(dir.path(), &[BAMBU]);
+        let own = std::env::current_exe().unwrap();
+        let picks = Mutex::new(vec![SlicerChoice::Program(own.to_str().unwrap().into())]);
+        // The user picks a program while the first look still runs.
+        programs.look_with(|roots| {
+            if let Some(pick) = picks.lock().unwrap().pop() {
+                programs.choose(Some(pick));
+            }
+            open::find(roots)
+        });
+        let view = programs.view();
+        let chosen = view.chosen.unwrap();
+        assert_eq!(chosen.problem, None);
+        assert!(!chosen.name.is_empty());
+        assert_eq!(view.in_use, Some(chosen.name));
     }
 
     #[test]

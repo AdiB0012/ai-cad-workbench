@@ -206,7 +206,7 @@
     {/if}
   </p>
   {#if notOpened}
-    <p class="said warns" title={notOpened.message ?? undefined}>
+    <p class="said warns" role="status" title={notOpened.message ?? undefined}>
       {core.slicer.in_use === null ? t('slicer.none') : t('slicer.notOpened')}
     </p>
   {/if}

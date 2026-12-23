@@ -39,6 +39,8 @@
   let step = $state<GuideStep>(untrack(() => firstOpenStep(core)));
   const stage = $derived(mountStage(core));
   const part = $derived(firstPart(core));
+  /** The app looked for a slicer and found none, so nothing shows the part yet (F-509). */
+  const noSlicer = $derived(core.slicer.looked && core.slicer.in_use === null);
   /** The setup steps need room; the others only say what to do next. */
   const card = $derived(step === 'printer' || step === 'model' || core.project === null);
   const printer = $derived(core.printers.printers.find((p) => p.id === core.printers.default)?.profile?.name ?? '');
@@ -178,7 +180,7 @@
 {#snippet mount()}
   <p class="hint" role="status" data-stage={stage}>
     {#if stage === 'done'}
-      {t('firstRun.stage.done')}
+      {t(noSlicer ? 'firstRun.stage.doneNoSlicer' : 'firstRun.stage.done')}
       {#if core.firstRun.printable_s !== null}
         {t('firstRun.took', { minutes: minutesTaken(core.firstRun.printable_s) })}
       {/if}
