@@ -227,6 +227,11 @@ fn holes_too_tight_correct_the_fit_table_and_name_the_parts_to_reprint() {
     for part in ["mount", "lid"] {
         let shown = run.part(part);
         assert_eq!(shown["prints"][0]["outdated"], true, "{shown}");
+        // F-905: the reprint list names the edit for both parts.
+        assert_eq!(
+            shown["prints"][0]["outdated_by"], "Correct the fit table",
+            "{shown}"
+        );
         assert_eq!(shown["lifecycle"]["outdated"], true, "{shown}");
         let again = print(&run, part);
         let fits: Vec<Value> = run.part(part)["prints"][0]["fits"]

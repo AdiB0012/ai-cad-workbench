@@ -497,7 +497,7 @@ mod tests {
         boxless["orientation"] = json!({ "up": [0.0, 1.0, 0.0] });
         assert!(matches!(print_size(&boxless), Err(Error::Rebuilt(_))));
 
-        let mut gone = standing;
+        let mut gone = standing.clone();
         gone["orientation"] = json!({ "lost": {
             "code": "REF_NOT_FOUND", "reference": "wing.end",
             "message": "its faces were removed by feature 'cut'" } });
@@ -506,6 +506,17 @@ mod tests {
             err.to_string(),
             "the part cannot lie on wing.end: its faces were removed by feature 'cut'"
         );
+
+        // The same, with the way it is turned and where its box is.
+        let modeled = Lying::of(&body([60.0, 180.0, 10.0])).unwrap();
+        assert_eq!(modeled.up, [0.0, 0.0, 1.0]);
+        assert_eq!(modeled.size_mm(), [60.0, 180.0, 10.0]);
+        let lying = Lying::of(&standing).unwrap();
+        assert_eq!(lying.up, [0.0, 1.0, 0.0]);
+        assert_eq!(lying.size_mm(), [60.0, 10.0, 180.0]);
+        assert_eq!(Lying::of(&json!({ "bodies": {} })), Err(Error::NoBody));
+        assert!(matches!(Lying::of(&boxless), Err(Error::Rebuilt(_))));
+        assert!(matches!(Lying::of(&gone), Err(Error::Lost(_))));
         assert_eq!(lost(&gone).unwrap().face, "wing.end");
     }
 

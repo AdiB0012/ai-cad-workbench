@@ -3562,8 +3562,10 @@ mod tests {
             Some(face) => return Some(lost("INVALID_INPUT", face, "it is not flat")),
             None => panic!("the stand-in lies on a face only"),
         };
+        // Half a turn about X puts the box of the plate below zero.
+        let (low, high) = if up[2] < 0.0 { (-t, 0.0) } else { (0.0, t) };
         Some(serde_json::json!({ "up": up, "bbox_mm": {
-            "min": [0.0, 0.0, 0.0], "max": [20.0, 20.0, t], "size": [20.0, 20.0, t] } }))
+            "min": [-10.0, -10.0, low], "max": [10.0, 10.0, high], "size": [20.0, 20.0, t] } }))
     }
 
     impl Geometry for Meshes {
@@ -3712,7 +3714,7 @@ mod tests {
         let patch = wb.publish().unwrap();
         // The checks follow the rebuild, and the parts too: the rebuild
         // gives the part its mass (F-504, F-600).
-        assert_eq!(keys(&patch), ["checks", "meshes", "parts"]);
+        assert_eq!(keys(&patch), ["checks", "meshes", "parts", "plates"]);
         assert!(wb.snapshot().slices.parts[0].weight.is_some());
         let shown = mesh_of(&wb);
         assert_eq!(shown.state, MeshState::Ready);
@@ -3723,6 +3725,12 @@ mod tests {
         assert!(!wb.view_waiting());
         assert!(!wb.build_view());
         assert_eq!(geometry.rebuilds(), 1);
+    }
+
+    /// Where the plate lies on its printer's plate (F-506).
+    fn pose_of(wb: &Workbench) -> Option<acw_core::Pose> {
+        let plates = wb.snapshot().slices.plates;
+        plates.iter().find(|p| p.part == "plate").unwrap().pose
     }
 
     fn checks_of(wb: &Workbench) -> crate::checks::PartChecksView {
@@ -3835,6 +3843,9 @@ mod tests {
         assert_eq!(modeled.worst, Some(acw_checks::Status::Warn));
         let version = version_of(&wb, "plate");
         let meshes = mesh_of(&wb);
+        // On its plate it stands in the middle, as modeled.
+        let as_modeled = pose_of(&wb).unwrap();
+        assert_eq!(as_modeled.move_mm, [128.0, 128.0, 0.0]);
 
         let laid = lay(&mut wb, serde_json::json!({ "face": "body.end" }));
         assert!(laid.ok, "{laid:?}");
@@ -3847,14 +3858,19 @@ mod tests {
         assert_eq!(turned.worst, Some(acw_checks::Status::Pass));
         assert_eq!(lifecycle_of(&wb, "plate").status, Status::Checked);
         assert_eq!(version_of(&wb, "plate"), version);
-        // The viewport shows the part as modeled.
+        // The mesh stays the part's as modeled; on its plate it lies on its
+        // top now, as the slicer file has it.
         assert_eq!(mesh_of(&wb), meshes);
+        let on_its_top = pose_of(&wb).unwrap();
+        assert_eq!(on_its_top.apply([10.0, 10.0, 4.0]), [138.0, 118.0, 0.0]);
+        assert_eq!(on_its_top.apply([10.0, 10.0, 0.0]), [138.0, 118.0, 4.0]);
         // What the worker measured holds however the part lies.
         assert_eq!((geometry.checks(), geometry.measures()), (2, 1));
 
         // Undo: the warning is back, and nothing runs again.
         undo(&mut wb);
         assert_eq!(checks_of(&wb), modeled);
+        assert_eq!(pose_of(&wb), Some(as_modeled));
         assert!(!wb.checks_waiting());
         assert_eq!((geometry.checks(), geometry.measures()), (2, 1));
     }
@@ -3884,6 +3900,9 @@ mod tests {
         assert_eq!(lies.face.as_deref(), Some("body.end"));
         assert_eq!(lies.lost.as_deref(), Some("it is gone"));
         assert!(lies.better && !lies.scoring);
+        // It lies nowhere on its plate, which still shows.
+        assert_eq!(pose_of(&wb), None);
+        assert_eq!(wb.snapshot().slices.plates.len(), 1);
         assert!(!lies.ways.is_empty() && lies.ways.iter().all(|w| !w.chosen));
         // The assistant's summary says it too.
         let summary = serde_json::json!({ "parts": [], "warnings": [] });
@@ -5182,6 +5201,11 @@ mod tests {
         assert!(preview.meshes[0].bodies[0].handle.ends_with('5'));
         assert!(!wb.view_waiting());
         assert_eq!(geometry.rebuilds(), 2);
+        // Each side lies on its plate (F-506).
+        let lies = |plates: &[OnPlate]| plates[0].pose.unwrap().apply([0.0; 3]);
+        assert_eq!(lies(&slices.plates), [128.0, 128.0, 0.0]);
+        assert_eq!(lies(&preview.plates), [128.0, 128.0, 0.0]);
+        assert_eq!(preview.plates[0].plate, slices.plates[0].plate);
         let base = &preview.parameters[0];
         assert_eq!(base.name, "base_t");
         assert_eq!(
@@ -7717,10 +7741,13 @@ mod tests {
 
         assert!(wb.set_parameter("base_t", "5 mm", AT));
         wb.publish();
-        assert!(wb.snapshot().slices.parts[0].prints[0].outdated);
+        // The reprint list names the edit that did it (F-905).
+        let changed = wb.snapshot().slices.parts[0].prints[0].clone();
+        assert!(changed.outdated);
+        assert_eq!(changed.outdated_by.as_deref(), Some("Hand edit"));
         wb.undo(shown_revision(&wb), AT).unwrap();
         wb.publish();
-        assert!(!wb.snapshot().slices.parts[0].prints[0].outdated);
+        assert_eq!(wb.snapshot().slices.parts[0].prints, *prints);
 
         // prints.jsonl keeps it.
         let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);

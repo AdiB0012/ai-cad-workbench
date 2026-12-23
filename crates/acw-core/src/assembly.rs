@@ -549,6 +549,47 @@ mod tests {
         assert!(near(a, b, 1e-9), "{a:?} is not {b:?}");
     }
 
+    /// F-506: the rows are what the worker's `orient._rotation` gives for
+    /// the same directions, so the window shows a part as it is checked and
+    /// exported.
+    #[test]
+    fn a_part_is_stood_upright_as_the_geometry_worker_turns_it() {
+        for (up, rows) in [
+            (
+                [1.0, 0.0, 0.0],
+                [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+            ),
+            (
+                [-1.0, 0.0, 0.0],
+                [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]],
+            ),
+            (
+                [0.0, 1.0, 0.0],
+                [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
+            ),
+            (
+                [0.0, -1.0, 0.0],
+                [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]],
+            ),
+            ([0.0, 0.0, 1.0], Pose::AS_MODELED.rotation),
+            (
+                [0.0, 0.0, -1.0],
+                [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]],
+            ),
+            (
+                [0.48, -0.6, -0.64],
+                [[0.36, 0.8, -0.48], [0.8, 0.0, 0.6], [0.48, -0.6, -0.64]],
+            ),
+        ] {
+            let upright = Pose::upright(up);
+            let expected = Pose {
+                rotation: rows,
+                move_mm: [0.0; 3],
+            };
+            assert!(!upright.differs(&expected), "{up:?}: {upright:?}");
+        }
+    }
+
     #[test]
     fn a_wheel_s_bore_goes_on_the_axle() {
         let state = car();
