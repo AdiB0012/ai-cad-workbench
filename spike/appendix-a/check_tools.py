@@ -49,7 +49,7 @@ DOCS = [REPO / "docs" / "pflichtenheft.md", REPO / "docs" / "architecture.md"]
 GROUPS = {"modeling", "query", "component", "manufacturing", "analysis", "export", "project"}
 EFFECTS = {"read", "propose", "io"}
 RISKS = {"safe", "confirm", "never_ai"}
-EXECUTORS = {"core", "rules", "worker", "analysis", "outside"}
+EXECUTORS = {"core", "rules", "worker", "analysis", "program"}
 ERRORS = {
     "INVALID_INPUT",
     "REF_NOT_FOUND",
