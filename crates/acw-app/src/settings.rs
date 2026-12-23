@@ -3,8 +3,9 @@
 //! (F-304), the model the assistant uses (F-300, F-313), what the user
 //! set by hand of what each model can do (F-302), the limits of an AI turn
 //! (F-209), the prices and monthly budgets the user set (F-305), the
-//! printer new projects start with (F-500) and the first-run guide (NF-18)
-//! live here. No secret does: keys stay in the OS keychain (F-306).
+//! printer new projects start with (F-500), the first-run guide (NF-18)
+//! and the slicer that opens the user's parts (F-509) live here. No secret
+//! does: keys stay in the OS keychain (F-306).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,6 +14,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::first_run::FirstRun;
+use crate::outside::SlicerChoice;
 use crate::workbench::Failure;
 
 /// The settings file's name in the app's config folder.
@@ -25,10 +27,10 @@ pub const SET_ASIDE: &str = "settings.unreadable.json";
 
 /// The version of the file's layout. Version 1 had no models, version 2
 /// no Claude subscription, version 3 no capabilities set by hand, version
-/// 4 no turn limits, version 5 no prices or budgets, version 6 no printer
-/// and version 7 no first-run guide; each reads as version 8 with the
-/// defaults of what it lacked.
-const SCHEMA_VERSION: u32 = 8;
+/// 4 no turn limits, version 5 no prices or budgets, version 6 no printer,
+/// version 7 no first-run guide and version 8 no slicer; each reads as
+/// version 9 with the defaults of what it lacked.
+const SCHEMA_VERSION: u32 = 9;
 
 /// The app's own settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,6 +54,10 @@ pub struct AppSettings {
     /// before version 8 and in an app that never showed it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_run: Option<FirstRun>,
+    /// The slicer the user picked to open parts in (F-509). `None` until
+    /// then, and in files before version 9: the first one found opens them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slicer: Option<SlicerChoice>,
 }
 
 impl Default for AppSettings {
@@ -63,6 +69,7 @@ impl Default for AppSettings {
             limits: LimitSettings::default(),
             printer: None,
             first_run: None,
+            slicer: None,
         }
     }
 }
@@ -82,6 +89,7 @@ impl AppSettings {
             && (v >= 6 || models.sets_no_costs())
             && (v >= 7 || self.printer.is_none())
             && (v >= 8 || self.first_run.is_none())
+            && (v >= 9 || self.slicer.is_none())
     }
 }
 
@@ -607,6 +615,7 @@ pub fn save(folder: &Path, settings: &AppSettings) -> Result<(), Failure> {
 
 #[cfg(test)]
 mod tests {
+    use acw_print::open::SlicerApp;
     use tempfile::TempDir;
 
     use super::*;
@@ -665,7 +674,7 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "schema_version": 8,
+  "schema_version": 9,
   "local_only": true,
   "models": {
     "provider": null,
@@ -767,6 +776,46 @@ mod tests {
             assert!(loaded.unreadable.is_some(), "{text}");
             assert!(!loaded.first_start);
             assert_eq!(loaded.settings.first_run, None);
+        }
+    }
+
+    #[test]
+    fn the_picked_slicer_is_kept_and_a_version_8_file_has_none() {
+        let dir = TempDir::new().unwrap();
+        fs::write(
+            dir.path().join(FILE),
+            r#"{"schema_version": 8, "local_only": false}"#,
+        )
+        .unwrap();
+        let loaded = load(dir.path());
+        assert_eq!(loaded.unreadable, None);
+        assert_eq!(loaded.settings.slicer, None);
+        for (slicer, text) in [
+            (
+                SlicerChoice::App(SlicerApp::OrcaSlicer),
+                r#""app": "orcaslicer""#,
+            ),
+            (
+                SlicerChoice::Program("/opt/mein slicer".into()),
+                r#""program": "/opt/mein slicer""#,
+            ),
+        ] {
+            let picked = AppSettings {
+                slicer: Some(slicer),
+                ..loaded.settings.clone()
+            };
+            save(dir.path(), &picked).unwrap();
+            assert_eq!(load(dir.path()).settings, picked);
+            let saved = fs::read_to_string(dir.path().join(FILE)).unwrap();
+            assert!(saved.contains(text), "{saved}");
+        }
+        for text in [
+            // A version 8 file cannot name what only version 9 knows.
+            r#"{"schema_version": 8, "local_only": false, "slicer": {"app": "orcaslicer"}}"#,
+            r#"{"schema_version": 9, "local_only": false, "slicer": {"app": "cura"}}"#,
+        ] {
+            fs::write(dir.path().join(FILE), text).unwrap();
+            assert!(load(dir.path()).unreadable.is_some(), "{text}");
         }
     }
 
@@ -929,7 +978,7 @@ mod tests {
         // A version 3 file cannot name what only a later version knows.
         fs::write(
             dir.path().join(FILE),
-            text.replace("\"schema_version\": 8", "\"schema_version\": 3"),
+            text.replace("\"schema_version\": 9", "\"schema_version\": 3"),
         )
         .unwrap();
         assert!(load(dir.path()).unreadable.is_some());
@@ -1076,7 +1125,7 @@ mod tests {
             "{ not json",
             "{\"schema_version\": 1}",
             "{\"schema_version\": 0, \"local_only\": false}",
-            "{\"schema_version\": 9, \"local_only\": false}",
+            "{\"schema_version\": 10, \"local_only\": false}",
             "{\"schema_version\": 6, \"local_only\": false, \"printer\": \"bambu-lab-p1s\"}",
             "{\"schema_version\": 1, \"local_only\": false, \"extra\": 1}",
             "{\"schema_version\": 2, \"local_only\": false, \"models\": {\"provider\": \"ollama\"}}",

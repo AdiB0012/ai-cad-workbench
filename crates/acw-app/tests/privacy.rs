@@ -142,7 +142,7 @@ fn without_a_settings_folder_the_app_starts_in_local_only_mode() {
 fn switching_the_mode_keeps_the_rest_of_the_settings_file() {
     let dir = tempfile::TempDir::new().unwrap();
     let saved = json!({
-        "schema_version": 8,
+        "schema_version": 9,
         "local_only": true,
         "models": {
             "provider": "openai_compatible",
@@ -162,6 +162,7 @@ fn switching_the_mode_keeps_the_rest_of_the_settings_file() {
         },
         "limits": { "tool_calls": 20, "minutes": 5, "tokens": 200000, "cost_usd": 0.5 },
         "printer": "bambu-lab-p1p",
+        "slicer": { "app": "orcaslicer" },
     });
     std::fs::write(dir.path().join("settings.json"), saved.to_string()).unwrap();
     let (_app, window) = app(dir.path());

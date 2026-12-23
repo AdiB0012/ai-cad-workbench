@@ -8,12 +8,17 @@
   // a part that does not rebuild to its fixes, a missing target to the
   // picker, and a print to its record. A running rebuild links nowhere: the
   // user waits it out. A click also shows the part when it was hidden (F-109).
+  //
+  // While the step is to export the part or to print it, and nothing blocks
+  // it, the bar offers the button that does it: the part opens in the
+  // user's slicer (F-509).
   import { getContext } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { showFaces } from '../lib/checks';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { blockerEntries, entryText, stepText, type BlockerEntry } from '../lib/next-step';
+  import { openInSlicerText } from '../lib/project-actions';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
 
@@ -24,6 +29,10 @@
   const part = $derived(core.partInView);
   const entries = $derived(part ? blockerEntries(part.lifecycle.next.blockers) : []);
   const results = $derived(core.checks.find((c) => c.part === part?.id)?.results ?? []);
+
+  const forSlicer = $derived(
+    entries.length === 0 && (part?.lifecycle.next.step === 'print_ready' || part?.lifecycle.next.step === 'printed'),
+  );
 
   /** The action a click on `entry` of `part` runs, or `null` for one with nowhere to go. */
   function actionId(part: string, entry: BlockerEntry): string | null {
@@ -127,6 +136,11 @@
             data-blocker={entry.kind}><ActionButton {id} variant="text">{entryText(entry, results, t)}</ActionButton></span
           >{:else}<span class="blocker waits" data-blocker={entry.kind}>{entryText(entry, results, t)}</span>{/if}{/each}{/if}
   </p>
+  {#if forSlicer}
+    <span class="does"
+      ><ActionButton id={`slicer.open.${part.id}`} variant="text" tone="secondary">{openInSlicerText(core)}</ActionButton></span
+    >
+  {/if}
 {/if}
 
 <style>
@@ -146,5 +160,13 @@
     margin: 0 -3px;
     color: var(--accent);
     font-weight: 500;
+  }
+  /* The step's own button: small, so the bar keeps its height. */
+  .does {
+    flex: none;
+  }
+  .does :global(.tb) {
+    min-height: 22px;
+    padding: 1px 8px;
   }
 </style>

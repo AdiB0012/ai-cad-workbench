@@ -29,7 +29,13 @@ test('the menu exports the part and the row names the file', async ({ page }) =>
   await expect(steps).not.toHaveCount(0);
   const before = await steps.allTextContents();
   await trigger(page).click();
-  await expect(menu(page).getByRole('menuitem')).toHaveText([/^For the slicer/, /^3MF/, /^STEP/, /^STL/]);
+  await expect(menu(page).getByRole('menuitem')).toHaveText([
+    /^Open in Bambu Studio/,
+    /^For the slicer/,
+    /^3MF/,
+    /^STEP/,
+    /^STL/,
+  ]);
   // The whole menu is in the window, over the panel's edge if need be.
   const box = await menu(page).boundingBox();
   const size = page.viewportSize();
@@ -56,9 +62,9 @@ test('the keyboard works the menu, and Escape gives the focus back', async ({ pa
   await openGearbox(page);
   await trigger(page).focus();
   await page.keyboard.press('Enter');
-  await expect(menu(page).getByRole('menuitem', { name: /^For the slicer/ })).toBeFocused();
+  await expect(menu(page).getByRole('menuitem', { name: /^Open in Bambu Studio/ })).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(menu(page).getByRole('menuitem', { name: /^3MF/ })).toBeFocused();
+  await expect(menu(page).getByRole('menuitem', { name: /^For the slicer/ })).toBeFocused();
   await page.keyboard.press('Home');
   await page.keyboard.press('ArrowUp');
   await expect(menu(page).getByRole('menuitem', { name: 'STL' })).toBeFocused();
@@ -126,7 +132,7 @@ test('a part that does not fit the plate still gets its file, and the row says s
   await trigger(page).click();
   await menu(page).getByRole('menuitem', { name: /^For the slicer/ }).click();
   await expect(panel(page).getByText(/^Saved exports\/motor_mount-.*-print\.3mf/)).toBeVisible();
-  const said = panel(page).getByText('It does not fit the plate as modeled. Turn, scale or split it in the slicer.');
+  const said = panel(page).getByText('It does not fit the plate as it lies. Lay it another way in Checks, or scale or split it in the slicer.');
   await expect(said).toBeVisible();
   // The core's reason, in English, is its tooltip.
   await expect(said).toHaveAttribute('title', reason);
@@ -153,7 +159,7 @@ test('the palette opens the menu with the focus in it', async ({ page }) => {
   await page.keyboard.type('Export motor_mount');
   const palette = page.getByRole('dialog', { name: 'Command palette' });
   await palette.locator('[data-action-id="export.menu.motor_mount"]').click();
-  await expect(menu(page).getByRole('menuitem', { name: /^For the slicer/ })).toBeFocused();
+  await expect(menu(page).getByRole('menuitem', { name: /^Open in Bambu Studio/ })).toBeFocused();
 });
 
 test('the menu closes when its panel scrolls, not when another list does', async ({ page }) => {
@@ -161,7 +167,7 @@ test('the menu closes when its panel scrolls, not when another list does', async
   await trigger(page).click();
   // The chat scrolls by itself while a reply comes in.
   await page.getByRole('list', { name: 'Conversation' }).dispatchEvent('scroll');
-  await expect(menu(page).getByRole('menuitem', { name: /^For the slicer/ })).toBeFocused();
+  await expect(menu(page).getByRole('menuitem', { name: /^Open in Bambu Studio/ })).toBeFocused();
   await panel(page).locator('.content').dispatchEvent('scroll');
   await expect(menu(page)).toBeHidden();
   await expect(trigger(page)).toBeFocused();
@@ -175,4 +181,23 @@ test('the palette exports while the project panel is closed, and opens it for th
   await page.keyboard.type('motor_mount as STL');
   await page.keyboard.press('Enter');
   await expect(panel(page).getByText(/^Saved exports\/motor_mount-.*\.stl/)).toBeVisible();
+});
+
+test('any export can be shown in its folder', async ({ page }) => {
+  const { errors } = await openGearbox(page);
+  await expect(panel(page).getByRole('button', { name: 'Show in folder' })).toHaveCount(0);
+  await trigger(page).click();
+  await menu(page).getByRole('menuitem', { name: /^STL/ }).click();
+  await panel(page).getByRole('button', { name: 'Show in folder' }).click();
+  const shown = () =>
+    page.evaluate(
+      () => window.__acwMockCore?.calls.filter((call) => call.command === 'export_show').map((call) => call.args) ?? [],
+    );
+  await expect.poll(shown).toEqual([{ file: expect.stringMatching(/^exports\/motor_mount-[0-9a-f]{8}\.stl$/) }]);
+  // The palette has it too, for the part it is about.
+  await page.keyboard.press('Control+k');
+  await page.keyboard.type('Show the exported file of motor_mount');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await shown()).length).toBe(2);
+  expect(errors).toEqual([]);
 });

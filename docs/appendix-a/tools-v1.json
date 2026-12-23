@@ -6517,6 +6517,138 @@
           }
         }
       }
+    },
+    {
+      "name": "open_in_slicer",
+      "version": 1,
+      "group": "export",
+      "effect": "io",
+      "risk": "confirm",
+      "executor": [
+        "worker",
+        "core",
+        "program"
+      ],
+      "summary": "Opens a part in the user's slicer, such as Bambu Studio: writes the 3MF of export_slicer_3mf to exports/ and starts the slicer with it (F-509). The user picks the printer, filament and settings there, slices and prints; nothing prints by itself. In a build, call it after the last change: the slicer keeps the part as it was then.",
+      "requirements": [
+        "F-509",
+        "section 4.8",
+        "F-800"
+      ],
+      "input": {
+        "type": "object",
+        "required": [
+          "part"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "part": {
+            "$ref": "#/$defs/id"
+          }
+        }
+      },
+      "measure": {
+        "type": "object",
+        "required": [
+          "file",
+          "version",
+          "bytes",
+          "target",
+          "made_for"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "slicer": {
+            "type": "string",
+            "description": "The slicer the file was opened in. Left out, with a SLICER_NOT_OPENED warning that says why, when the file was written but no slicer started."
+          },
+          "file": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "triangles": {
+            "type": "integer"
+          },
+          "volume_mm3": {
+            "type": "number"
+          },
+          "target": {
+            "type": "string",
+            "description": "The name of the target the file is made for (F-800)."
+          },
+          "made_for": {
+            "type": "string",
+            "description": "Printer, nozzle, material and plate: what to pick in the slicer."
+          },
+          "settings": {
+            "type": "object",
+            "description": "The settings to pick in the slicer: the defaults of the target's printer for its nozzle. Left out when the target pins none.",
+            "required": [
+              "layer_height_mm",
+              "line_width_mm",
+              "wall_count",
+              "top_layer_count",
+              "bottom_layer_count",
+              "sparse_infill_pct"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "layer_height_mm": {
+                "type": "number"
+              },
+              "line_width_mm": {
+                "type": "number"
+              },
+              "wall_count": {
+                "type": "integer"
+              },
+              "top_layer_count": {
+                "type": "integer"
+              },
+              "bottom_layer_count": {
+                "type": "integer"
+              },
+              "sparse_infill_pct": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
+        "WORKER_CRASHED",
+        "CHECK_FAILED"
+      ],
+      "example": {
+        "input": {
+          "part": "motor_mount"
+        },
+        "measure": {
+          "slicer": "Bambu Studio",
+          "file": "exports/motor_mount-3f9a2c1e-print.3mf",
+          "version": "3f9a2c1e",
+          "bytes": 96211,
+          "triangles": 4380,
+          "volume_mm3": 18420.5,
+          "target": "bambu_lab_p1s_0_4_stainless_steel_textured_pei_pla",
+          "made_for": "Bambu Lab P1S · 0.4 mm nozzle · PLA · Bambu Textured PEI Plate",
+          "settings": {
+            "layer_height_mm": 0.2,
+            "line_width_mm": 0.42,
+            "wall_count": 2,
+            "top_layer_count": 5,
+            "bottom_layer_count": 3,
+            "sparse_infill_pct": 15.0
+          }
+        }
+      }
     }
   ],
   "catalogue_only": [
@@ -6534,21 +6666,6 @@
         "F-503"
       ],
       "summary": "What a hole kind and size, or a fit class, resolves to in the part's targets.lock, with its source."
-    },
-    {
-      "name": "open_in_slicer",
-      "version": 1,
-      "group": "export",
-      "effect": "io",
-      "risk": "confirm",
-      "executor": [
-        "core"
-      ],
-      "requirements": [
-        "F-509",
-        "section 4.8"
-      ],
-      "summary": "Open the project's 3MF in the installed slicer."
     }
   ]
 }

@@ -39,6 +39,8 @@
   let step = $state<GuideStep>(untrack(() => firstOpenStep(core)));
   const stage = $derived(mountStage(core));
   const part = $derived(firstPart(core));
+  /** The app looked for a slicer and found none, so nothing shows the part yet (F-509). */
+  const noSlicer = $derived(core.slicer.looked && core.slicer.in_use === null);
   /** The setup steps need room; the others only say what to do next. */
   const card = $derived(step === 'printer' || step === 'model' || core.project === null);
   const printer = $derived(core.printers.printers.find((p) => p.id === core.printers.default)?.profile?.name ?? '');
@@ -178,7 +180,7 @@
 {#snippet mount()}
   <p class="hint" role="status" data-stage={stage}>
     {#if stage === 'done'}
-      {t('firstRun.stage.done')}
+      {t(noSlicer ? 'firstRun.stage.doneNoSlicer' : 'firstRun.stage.done')}
       {#if core.firstRun.printable_s !== null}
         {t('firstRun.took', { minutes: minutesTaken(core.firstRun.printable_s) })}
       {/if}
@@ -195,8 +197,11 @@
       <ActionButton id="firstRun.write" variant="text" tone="primary" />
     {:else if stage === 'checking' || stage === 'unchecked' || stage === 'fix'}
       <ActionButton id="firstRun.checks" variant="text" tone="secondary" />
-    {:else if stage === 'save' && part && actions.has(`export.slicer.${part.id}`)}
-      {#key part.id}<ActionButton id={`export.slicer.${part.id}`} variant="text" tone="primary" />{/key}
+    {:else if (stage === 'save' || stage === 'done') && part && actions.has(`slicer.open.${part.id}`)}
+      <!-- F-509: without a slicer the file is written all the same, and the part's row says what to do with it. -->
+      {#key part.id}
+        <ActionButton id={`slicer.open.${part.id}`} variant="text" tone={stage === 'save' ? 'primary' : 'secondary'} />
+      {/key}
     {/if}
     {#if stepDone('part', core)}
       <ActionButton id="firstRun.next" variant="text" tone={stage === 'done' ? 'primary' : 'secondary'} />
