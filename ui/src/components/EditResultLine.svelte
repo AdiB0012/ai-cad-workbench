@@ -1,11 +1,13 @@
 <script lang="ts">
   // What the core answered for an edit or its preview: the refusal, the
   // warnings, the measurements that say what changed (Appendix A, 2.2), and
-  // the parts it moves (F-119).
+  // the parts it moves (F-119). When not the input but the kernel or its
+  // process failed, it offers a problem report (NF-16).
   // Text from the core is shown as text, never as HTML (F-810).
   import type { EditResult } from '../lib/core';
   import { movedParts } from '../lib/assembly';
   import { t } from '../lib/i18n/index.svelte';
+  import ReportLink from './ReportLink.svelte';
 
   let {
     result,
@@ -15,6 +17,9 @@
     /** Whether the change is one of the layout: it then says so when it moves nothing. */
     layout?: boolean;
   } = $props();
+
+  const BROKEN = ['KERNEL_FAILED', 'WORKER_CRASHED', 'LIMIT_EXCEEDED'];
+  const broken = $derived(result.error !== null && BROKEN.includes(result.error.code));
 
   const lines = $derived.by(() => {
     const out: { text: string; bad: boolean }[] = [];
@@ -56,6 +61,7 @@
     {/each}
   </ul>
 {/if}
+{#if broken}<ReportLink />{/if}
 
 <style>
   .result {

@@ -13,6 +13,7 @@
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
+  import LastRunNotice from './LastRunNotice.svelte';
   import Notice from './Notice.svelte';
 
   const core = getContext<CoreState>('core');
@@ -69,6 +70,7 @@
       </div>
     </div>
     {#if core.failure && view.dialog === null}<div class="failure"><Notice failure={core.failure} /></div>{/if}
+    {#if core.lastRun}<div class="failure"><LastRunNotice run={core.lastRun} /></div>{/if}
     <ul bind:this={list} class="projects" aria-label={t('recent.title')}>
       {#each core.recent.items as item, i (item.folder)}
         {@const { folder, name, missing } = item}

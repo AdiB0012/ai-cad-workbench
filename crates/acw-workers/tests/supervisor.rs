@@ -386,3 +386,113 @@ async fn a_cancel_or_shutdown_stops_the_back_off_wait() {
     );
     assert_eq!(sup.status("geometry").unwrap().starts, 1);
 }
+
+type Told = std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>;
+
+/// Keeps what the supervisor tells about failures: the error and what the
+/// worker said.
+fn told(sup: &Supervisor) -> Told {
+    let told = Told::default();
+    let keep = std::sync::Arc::clone(&told);
+    sup.on_failure(move |err, said| {
+        keep.lock()
+            .unwrap()
+            .push((err.to_string(), said.to_owned()));
+    });
+    told
+}
+
+/// ACW-158: the retry hides a first crash from the caller. The app's error
+/// log gets it all the same, with what the worker wrote since it started,
+/// and nothing from the one before it.
+#[tokio::test]
+async fn a_failure_a_retry_hides_is_told_with_the_workers_last_words() {
+    let dir = std::env::temp_dir().join(format!("acw-workers-told-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut logged = spec("geometry");
+    logged.log_file = Some(dir.join("geometry.log"));
+    let sup = one(logged);
+    let told = told(&sup);
+    let say = |text: &'static str| sup.call("geometry", "log", json!({ "text": text }));
+    say("in the first worker").await.unwrap();
+    let marker = json!({ "marker": dir.join("crash_once").to_string_lossy() });
+    sup.call_with_retry("geometry", "crash_once", marker)
+        .await
+        .unwrap();
+    say("in the second worker").await.unwrap();
+    sup.call("geometry", "crash", json!({"code": 4}))
+        .await
+        .unwrap_err();
+    let told = told.lock().unwrap().clone();
+    let died = |method: &str, code: u8| {
+        format!("the geometry worker died during {method} (exit code {code})")
+    };
+    assert_eq!(
+        told,
+        [
+            (died("crash_once", 3), "in the first worker\n".to_owned()),
+            (died("crash", 4), "in the second worker\n".to_owned()),
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    sup.shutdown().await;
+}
+
+/// The log then still ends with what the worker before it wrote.
+#[tokio::test]
+async fn a_worker_that_does_not_start_is_told_without_the_words_of_another() {
+    let program = std::path::Path::new(env!("CARGO_BIN_EXE_acw-test-worker"));
+    let link = program.with_file_name(format!("acw-gone-{}.exe", std::process::id()));
+    let _ = std::fs::remove_file(&link);
+    std::fs::hard_link(program, &link).unwrap();
+    let dir = std::env::temp_dir().join(format!("acw-workers-gone-{}", std::process::id()));
+    let mut gone = spec("geometry");
+    gone.program = link.clone();
+    gone.log_file = Some(dir.join("geometry.log"));
+    let sup = one(gone);
+    let told = told(&sup);
+    sup.call("geometry", "log", json!({"text": "the last words"}))
+        .await
+        .unwrap();
+    sup.call("geometry", "crash", json!({"code": 4}))
+        .await
+        .unwrap_err();
+    std::fs::remove_file(&link).unwrap();
+    let err = sup.call("geometry", "health", json!({})).await.unwrap_err();
+    assert!(matches!(err, WorkerError::Start { .. }), "{err:?}");
+    let said: Vec<String> = told.lock().unwrap().iter().map(|t| t.1.clone()).collect();
+    assert_eq!(said, ["the last words\n", ""]);
+    let _ = std::fs::remove_dir_all(&dir);
+    sup.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_worker_the_heartbeat_replaces_is_told_and_a_cancelled_call_is_not() {
+    let mut beating = spec("geometry");
+    beating.heartbeat_every = Duration::from_millis(50);
+    beating.health_limit = Duration::from_millis(100);
+    let sup = std::sync::Arc::new(one(beating));
+    let told = told(&sup);
+    let first = pid(&sup, "geometry").await;
+    assert_eq!(sup.health("geometry").unwrap()["pid"], first);
+    let running = {
+        let sup = std::sync::Arc::clone(&sup);
+        tokio::spawn(async move { sup.call("geometry", "sleep", json!({"ms": 5000})).await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    sup.cancel("geometry").unwrap();
+    assert!(running.await.unwrap().is_err());
+    assert_eq!(told.lock().unwrap().len(), 0);
+    sup.call("geometry", "stall_health", json!({}))
+        .await
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while told.lock().unwrap().is_empty() {
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (err, said) = told.lock().unwrap()[0].clone();
+    assert!(err.contains("longer than 0.1 s for health"), "{err}");
+    assert_eq!(said, "");
+    sup.shutdown().await;
+}

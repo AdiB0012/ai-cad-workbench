@@ -329,8 +329,54 @@ export interface Slices {
   first_run: FirstRunView;
   /** The slicer that opens the user's parts, and what else could (F-509). */
   slicer: SlicerInUse;
+  /** How the run of the app before this one ended, when it did not end as it should, until the user closes the notice (NF-16). */
+  last_run: LastRunView | null;
   /** The projects opened last, for the start page and the project menu (ACW-96). */
   recent: RecentView;
+}
+
+/** A run of the app that did not end as it should (NF-16). */
+export interface LastRunView {
+  /** When it started, as RFC 3339 in UTC. */
+  started: string;
+  /** The app noted a crash. Without one, something else ended it, such as the computer going off. */
+  crashed: boolean;
+}
+
+/** What only the window knows about itself, for a problem report (NF-16). */
+export interface WindowInfo {
+  language: string;
+  width: number;
+  height: number;
+  /** How many of the screen's pixels one of the window's has. */
+  scale: number;
+  /** The graphics card, as the browser engine names it; empty without one. */
+  graphics: string;
+}
+
+/** A problem report before it is saved: the core saves exactly these texts (NF-16). */
+export interface ReportView {
+  /** The report's texts, whole, by their path in the zip file. */
+  files: { name: string; text: string }[];
+  /** What comes along when the user wants the project in it too; `null` while none is open. */
+  project: ReportProject | null;
+  /** Whether the saved API keys were looked for word for word; the keychain may not answer. */
+  keys_checked: boolean;
+}
+
+/** The project's part of a problem report. */
+export interface ReportProject {
+  name: string;
+  /** The files that come along, from the project folder. */
+  files: string[];
+  bytes: number;
+  /** The project's other files, which stay out: pictures and models, and what is over the limit. */
+  left_out: string[];
+}
+
+/** A saved problem report. */
+export interface SavedReport {
+  bytes: number;
 }
 
 /** The projects opened last, as this computer's library keeps them (ACW-96). */
@@ -2018,6 +2064,16 @@ export interface Commands {
   slicer_use: { args: { slicer: SlicerApp }; result: Applied };
   /** The system's file picker for a slicer's program, which opens the parts from then on; `null` when the user cancels (F-509). */
   slicer_pick: { args: { title: string; filter: string }; result: Applied | null };
+  /** Keeps an error of the window in the app's error log (NF-16). */
+  problem_note: { args: { text: string }; result: null };
+  /** Makes a problem report and shows it: nothing is saved, and nothing is sent (NF-16). */
+  problem_report: { args: { window: WindowInfo }; result: ReportView };
+  /** Saves the report shown last as one zip file in the system's save dialog, with the project's files if the user wants them in it; `null` when the user cancels (NF-16). */
+  problem_report_save: { args: { title: string; filter: string; project: boolean }; result: SavedReport | null };
+  /** Shows the report saved last in the system's file manager. */
+  problem_report_show: { args: NoArgs; result: null };
+  /** Closes the notice on how the last run ended (NF-16). */
+  problem_dismiss: { args: NoArgs; result: Applied };
 }
 
 /** The commands that change what the window shows; each answers with {@link Applied}. */
@@ -2069,7 +2125,8 @@ export type ChangeCommand =
   | 'printers_set_default'
   | 'first_run_set'
   | 'slicer_look'
-  | 'slicer_use';
+  | 'slicer_use'
+  | 'problem_dismiss';
 
 export type CommandName = keyof Commands;
 

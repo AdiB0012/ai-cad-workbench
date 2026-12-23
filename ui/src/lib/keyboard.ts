@@ -48,7 +48,7 @@ export function runShortcut(press: KeyPress, target: KeyTarget, actions: Actions
   if (target.inTextField && belongsToTextField(shortcut)) {
     return false;
   }
-  if (view.dialog !== null && !(view.dialog === 'palette' && action.id === 'palette.toggle')) {
+  if (view.problem || (view.dialog !== null && !(view.dialog === 'palette' && action.id === 'palette.toggle'))) {
     return false;
   }
   if (action.passWhenDisabled && !actions.isEnabled(action.id)) {

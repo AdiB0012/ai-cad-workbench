@@ -22,6 +22,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use crate::Shell;
 use crate::chat::{AGENT_STREAM, Piece};
 use crate::clock;
+use crate::problem_report::{ReportView, Reports, SavedReport, WindowInfo};
 use crate::recent::Look;
 use crate::selection::Target;
 use crate::settings::{LimitSettings, PriceSettings};
@@ -104,6 +105,10 @@ pub struct Bench {
     /// The AI turn under way or waiting for a click, kept apart from the
     /// workbench so a stop never waits for a tool call (F-209).
     control: Arc<Mutex<Option<Arc<TurnControl>>>>,
+    /// The keychain and the file manager, kept apart from the workbench so
+    /// a problem report never waits for a command that hangs (NF-16).
+    keychain: Arc<Mutex<Option<acw_net::Keychain>>>,
+    programs: crate::outside::Programs,
     /// The folders of the recent projects a thread looks at now, so a drive
     /// that does not answer keeps one thread and not one for each look.
     looking: Arc<Mutex<BTreeSet<String>>>,
@@ -168,6 +173,7 @@ impl Default for Bench {
     fn default() -> Self {
         let workbench = Workbench::new();
         let shown = workbench.snapshot();
+        let programs = workbench.programs();
         Self {
             workbench: Arc::new(Mutex::new(workbench)),
             shown: Arc::new(Mutex::new(shown)),
@@ -176,6 +182,8 @@ impl Default for Bench {
             queued: Arc::new(AtomicUsize::new(0)),
             reply: Arc::new(Mutex::new(None)),
             control: Arc::new(Mutex::new(None)),
+            keychain: Arc::new(Mutex::new(None)),
+            programs,
             looking: Arc::default(),
         }
     }
@@ -186,6 +194,7 @@ impl Bench {
     /// blocking thread which providers have one (F-306). Until it answers,
     /// the window shows that as unknown.
     pub fn start_keys<R: Runtime>(&self, app: &AppHandle<R>, keychain: acw_net::Keychain) {
+        *self.keychain.lock().unwrap_or_else(PoisonError::into_inner) = Some(keychain.clone());
         let bench = self.clone();
         let app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
@@ -227,6 +236,14 @@ impl Bench {
         self.read(Workbench::keychain)
     }
 
+    /// The keychain, without waiting for a command under way.
+    pub fn keychain_now(&self) -> Option<acw_net::Keychain> {
+        self.keychain
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     /// The model the assistant talks to (F-300). The app connects it before
     /// the window starts, so the window's first snapshot names it; no window
     /// listens for the patch yet.
@@ -236,6 +253,19 @@ impl Bench {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         bench.set_provider(provider);
+        if bench.publish().is_some() {
+            *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
+        }
+    }
+
+    /// The app's own logs (NF-16), before the window starts: its first
+    /// snapshot says how the last run ended.
+    pub fn set_problems(&self, problems: crate::problems::Problems) {
+        let mut bench = self
+            .workbench
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        bench.set_problems(problems);
         if bench.publish().is_some() {
             *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = bench.snapshot();
         }
@@ -1510,6 +1540,86 @@ pub async fn export_show(bench: State<'_, Bench>, file: String) -> Result<(), Fa
     })
     .await
     .map_err(|err| Failure::new("io", err.to_string()))?
+}
+
+/// Keeps an error of the window in the app's error log, for a problem
+/// report (NF-16): one it shows, or a bug in its own code. It answers
+/// nothing, since nothing is to be done about it.
+#[tauri::command(rename_all = "snake_case")]
+pub fn problem_note(shell: State<'_, Shell>, text: String) {
+    shell.problems.window_said(&text);
+}
+
+/// Makes a problem report and shows it to the window: nothing is saved, and
+/// nothing is sent (NF-16). It does not wait for a command that hangs.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn problem_report<R: Runtime>(
+    app: AppHandle<R>,
+    reports: State<'_, Reports>,
+    window: WindowInfo,
+) -> Result<ReportView, Failure> {
+    reports.prepare(&app, window).await
+}
+
+/// Saves the report the window shows as one zip file where the user picks,
+/// in the system's save dialog, with the project's files if they want them
+/// in it. `title` and `filter` come from the UI, in its language (NF-19).
+/// `None` when the user cancels.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn problem_report_save<R: Runtime>(
+    app: AppHandle<R>,
+    window: WebviewWindow<R>,
+    reports: State<'_, Reports>,
+    title: String,
+    filter: String,
+    project: bool,
+) -> Result<Option<SavedReport>, Failure> {
+    let picker = window
+        .dialog()
+        .file()
+        .set_title(title)
+        .set_parent(&window)
+        .set_file_name(reports.file_name())
+        .add_filter(filter, &["zip"]);
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = picker.blocking_save_file() else {
+            return Ok(None);
+        };
+        let target = picked
+            .into_path()
+            .map_err(|err| Failure::new("io", err.to_string()))?;
+        app.state::<Reports>().save(&target, project).map(Some)
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+}
+
+/// Shows the report saved last in the system's file manager.
+#[tauri::command]
+pub async fn problem_report_show(
+    bench: State<'_, Bench>,
+    reports: State<'_, Reports>,
+) -> Result<(), Failure> {
+    let programs = bench.programs.clone();
+    let file = reports
+        .saved()
+        .ok_or_else(|| Failure::new("no_report", "no report was saved in this session"))?;
+    tauri::async_runtime::spawn_blocking(move || programs.show_saved(&file))
+        .await
+        .map_err(|err| Failure::new("io", err.to_string()))?
+}
+
+/// Closes the notice on how the last run of the app ended (NF-16).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn problem_dismiss<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+) -> Result<Applied, Failure> {
+    in_background(app, bench, |wb, _| {
+        wb.last_run_dismiss();
+        Ok(())
+    })
+    .await
 }
 
 /// Selects a face, an edge or a part (F-110): `target` names what the
