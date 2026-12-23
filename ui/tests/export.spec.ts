@@ -132,7 +132,7 @@ test('a part that does not fit the plate still gets its file, and the row says s
   await trigger(page).click();
   await menu(page).getByRole('menuitem', { name: /^For the slicer/ }).click();
   await expect(panel(page).getByText(/^Saved exports\/motor_mount-.*-print\.3mf/)).toBeVisible();
-  const said = panel(page).getByText('It does not fit the plate as it lies. Lay it another way in Checks, or scale or split it in the slicer.');
+  const said = panel(page).getByText('It does not fit the plate as it lies. Lay it another way in Checks, or turn, scale or split it in the slicer.');
   await expect(said).toBeVisible();
   // The core's reason, in English, is its tooltip.
   await expect(said).toHaveAttribute('title', reason);

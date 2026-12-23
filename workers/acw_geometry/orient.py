@@ -21,7 +21,9 @@ says why. Nothing falls back to another face (F-106).
 `query` with `{"what": "orientations", "max_deg": …}` measures the ways to
 lay the part down, for the core to score. They are the six directions of
 the model's axes and every named flat face that can carry the part, at most
-`MAX_FACES` of them, the largest contact first. Each holds:
+`MAX_FACES` of them, the largest contact first. With a `face`, they are the
+one way that lays the part on it, for a part laid on a face that is not
+among those. Each holds:
 
 - `up`, the direction of the model that points up, and `axis`, its name
   when it is one of the six;
@@ -126,7 +128,7 @@ def orientation_request(spec: Any) -> str | None:
     if isinstance(spec, dict):
         if set(spec) == {"face"} and isinstance(spec["face"], str):
             return None
-        if set(spec) == {"up"} and spec["up"] in AXES:
+        if set(spec) == {"up"} and isinstance(spec["up"], str) and spec["up"] in AXES:
             return None
     return f"orientation is {{\"face\": name}} or {{\"up\": one of {', '.join(AXES)}}}"
 
@@ -380,8 +382,10 @@ def _spread(face: TopoDS_Face) -> tuple[float, Vec, tuple[float, float, float, f
 
 def orientations_request(spec: dict[str, Any]) -> str | None:
     """Why an `orientations` query is not one, or None."""
-    if set(spec) != {"what", "max_deg"}:
-        return "orientations takes max_deg"
+    if set(spec) - {"face"} != {"what", "max_deg"}:
+        return "orientations takes max_deg, and may take a face"
+    if "face" in spec and not isinstance(spec["face"], str):
+        return "face is the name of a face"
     limit = spec["max_deg"]
     if isinstance(limit, bool) or not isinstance(limit, (int, float)) \
             or not math.isfinite(limit) or not 0 < limit < 90:
@@ -389,22 +393,30 @@ def orientations_request(spec: dict[str, Any]) -> str | None:
     return None
 
 
-def orientations(state: Replay, max_deg: float) -> dict[str, Any]:
+def orientations(state: Replay, max_deg: float, face: str | None = None) -> dict[str, Any]:
     """The ways to lay the part down, each measured, with the part's volume
-    and its box as modeled."""
+    and its box as modeled. With `face`, only the way that lays the part on
+    it. Raises `Lost` when it cannot lie there."""
     bodies = [body for _, body in sorted(state.bodies.items())]
     surface = _Surface.of(bodies)
     low, high = _box(bodies)
     size = [b - a for a, b in zip(low, high, strict=True)]
     found = []
-    for axis, up in AXES.items():
+    if face is not None:
+        up = up_of(state, {"face": face})
+        corner, far = _box([turned(body, up) for body in bodies])
+        around = [b - a for a, b in zip(corner, far, strict=True)]
+        axis = next((name for name, way in AXES.items() if way == up), None)
+        found.append(_measured(surface, up, axis, _seat(surface, up, corner[2]), around,
+                               corner[2], max_deg))
+    for axis, up in AXES.items() if face is None else ():
         # The box of a part turned by quarters is its box as modeled, turned.
         lowest = min(_dot(low, up), _dot(high, up))
         rows = _rotation(up)
         around = [abs(_dot(row, size)) for row in rows]
         found.append(_measured(surface, up, axis, _seat(surface, up, lowest), around,
                                lowest, max_deg))
-    for up, seat in _face_ways(surface):
+    for up, seat in _face_ways(surface) if face is None else ():
         corner, far = _box([turned(body, up) for body in bodies])
         # The mesh said that nothing reaches past the face; the exact box
         # has the last word, as it has for a request's own face.

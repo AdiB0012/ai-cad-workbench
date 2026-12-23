@@ -69,7 +69,7 @@ from OCP.TopoDS import TopoDS_Compound, TopoDS_Edge, TopoDS_Face, TopoDS_Shape
 
 from acw_geometry.errors import RebuildError
 from acw_geometry.naming import faces_of
-from acw_geometry.orient import orientations, orientations_request
+from acw_geometry.orient import Lost, orientations, orientations_request
 from acw_geometry.rebuild import Replay, replay, shared_edges
 from acw_geometry.rebuild import _resolved as _report
 from acw_geometry.sketch import outward_normal
@@ -168,7 +168,10 @@ def query(params: dict[str, Any]) -> dict[str, Any]:
     if what == ORIENTATIONS:
         if not state.bodies:
             raise QueryError("INVALID_INPUT", "the part has no body to lay down")
-        return orientations(state, float(spec["max_deg"]))
+        try:
+            return orientations(state, float(spec["max_deg"]), spec.get("face"))
+        except Lost as lost:
+            raise QueryError(lost.code, lost.detail, lost.reference) from lost
     refs = [_resolve(state, ref) for ref in spec.get("refs") or []]
     whole = [body.shape for _, body in sorted(state.bodies.items())]
     if not whole and not refs:

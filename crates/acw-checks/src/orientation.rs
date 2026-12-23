@@ -193,9 +193,33 @@ pub struct Ways {
     size_mm: [f64; 3],
 }
 
-/// The worker's `query` for the ways to lay a part down.
-pub fn request(rules: &Printability) -> Value {
-    json!({ "what": "orientations", "max_deg": rules.overhang.max_deg })
+impl Ways {
+    /// Whether the way the part of `rebuilt` lies in now is among these. One
+    /// that cannot lie as it was laid lies in none.
+    pub fn hold(&self, rebuilt: &Value) -> bool {
+        up(rebuilt).is_ok_and(|now| self.orientations.iter().any(|way| same_way(now, way.up)))
+    }
+
+    /// These ways and those of `more`, of the same part.
+    #[must_use]
+    pub fn with(mut self, more: Self) -> Self {
+        self.orientations.extend(more.orientations);
+        self
+    }
+}
+
+fn same_way(a: [f64; 3], b: [f64; 3]) -> bool {
+    (0..3).all(|i| (a[i] - b[i]).abs() < SAME_WAY)
+}
+
+/// The worker's `query` for the ways to lay a part down: the axes and the
+/// largest flat faces, or with `face` the one way that lays the part on it.
+pub fn request(rules: &Printability, face: Option<&str>) -> Value {
+    let mut query = json!({ "what": "orientations", "max_deg": rules.overhang.max_deg });
+    if let Some(face) = face {
+        query["face"] = json!(face);
+    }
+    query
 }
 
 /// The worker's answer to [`request`].
@@ -271,8 +295,7 @@ pub fn scored(
                 contact_mm2: way.contact_mm2,
                 size_mm: way.size_mm,
                 fits: target.printer.usable.fit(way.size_mm).verdict != VolumeVerdict::TooBig,
-                chosen: now
-                    .is_some_and(|now| (0..3).all(|i| (now[i] - way.up[i]).abs() < SAME_WAY)),
+                chosen: now.is_some_and(|now| same_way(now, way.up)),
             }
         })
         .collect();
@@ -465,7 +488,7 @@ mod tests {
         none["orientations"] = json!([]);
         assert!(read(&none).is_err());
         assert_eq!(
-            request(rules()),
+            request(rules(), None),
             json!({ "what": "orientations", "max_deg": 45.0 })
         );
     }

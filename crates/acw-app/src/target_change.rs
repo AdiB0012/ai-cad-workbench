@@ -145,15 +145,19 @@ pub struct CheckChange {
     pub now: Option<CheckResult>,
 }
 
-/// How a part stood with its target once its checks had ended.
+/// How a part stood with its target once its checks had ended. The ways to
+/// lay it down may still be scored: they come after the checks (F-506).
 #[derive(Debug, Clone)]
 struct Stand {
     standing: Standing,
     results: Vec<CheckResult>,
     not_checked: Vec<Check>,
     error: Option<Failure>,
-    /// The ways to lay it on the plate, the best first.
+    /// The ways to lay it on the plate, the best first; none while they wait
+    /// or could not be measured.
     ways: Vec<Way>,
+    /// Whether they wait.
+    scoring: bool,
 }
 
 /// What the list compares with: the model before the change, and how each
@@ -236,7 +240,8 @@ impl TargetChanges {
                 change.after.is_some() || now.parts.iter().any(|p| p.id == change.part)
             });
             for change in group.parts.iter_mut().filter(|c| c.after.is_none()) {
-                if let Some(stand) = stands.get(&change.part) {
+                // A new target scores the ways anew, so the list waits for them.
+                if let Some(stand) = stands.get(&change.part).filter(|s| !s.scoring) {
                     change.settle(baseline.stands.get(&change.part), stand);
                 }
             }
@@ -325,13 +330,13 @@ fn best_change(was: &[Way], now: &[Way]) -> Option<BestChange> {
     })
 }
 
-/// How each part of `slices` stands, but those whose rebuild, checks or
-/// scores still run.
+/// How each part of `slices` stands, but those whose rebuild or checks still
+/// run.
 fn stands(slices: &Slices) -> BTreeMap<String, Stand> {
     let ended = |part: &str| -> Option<&PartChecksView> {
         let mesh = slices.meshes.iter().find(|m| m.part == part)?;
         let checks = slices.checks.iter().find(|c| c.part == part)?;
-        let runs = checks.state == ChecksState::Checking || checks.orientation.scoring;
+        let runs = checks.state == ChecksState::Checking;
         (mesh.state != MeshState::Building && !runs).then_some(checks)
     };
     slices
@@ -345,6 +350,7 @@ fn stands(slices: &Slices) -> BTreeMap<String, Stand> {
                 not_checked: checks.not_checked.iter().map(|n| n.check).collect(),
                 error: checks.error.clone(),
                 ways: checks.orientation.ways.clone(),
+                scoring: checks.orientation.scoring,
             };
             Some((part.id.clone(), stand))
         })
@@ -470,6 +476,7 @@ mod tests {
             not_checked: not_checked.to_vec(),
             error: None,
             ways: Vec::new(),
+            scoring: false,
         }
     }
 

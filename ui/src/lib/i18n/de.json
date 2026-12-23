@@ -1176,7 +1176,7 @@
   "export.saved": "{file} gespeichert ({size} kB)",
   "export.madeFor": "Wählen Sie im Slicer den Drucker, das Filament und die Platte, für die es gemacht ist: {target}.",
   "export.settings": "Empfohlene Einstellungen: {layer} mm Schichten, {line} mm Linienbreite, {walls} Wände, {top} obere und {bottom} untere Schichten, {infill} % Füllung.",
-  "export.doesNotFit": "So, wie es liegt, passt es nicht auf die Druckplatte. Legen Sie es unter „Prüfungen“ anders hin, oder skalieren oder teilen Sie es im Slicer.",
+  "export.doesNotFit": "So, wie es liegt, passt es nicht auf die Druckplatte. Legen Sie es unter „Prüfungen“ anders hin, oder drehen, skalieren oder teilen Sie es im Slicer.",
   "export.show": "Im Ordner zeigen",
   "export.showTitle": "Die exportierte Datei von {part} in ihrem Ordner zeigen",
   "slicer.open": "Im Slicer öffnen",

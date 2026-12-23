@@ -1176,7 +1176,7 @@
   "export.saved": "Saved {file} ({size} kB)",
   "export.madeFor": "In the slicer, pick the printer, filament and plate it is made for: {target}.",
   "export.settings": "Suggested settings: {layer} mm layers, {line} mm lines, {walls} walls, {top} top and {bottom} bottom layers, {infill} % infill.",
-  "export.doesNotFit": "It does not fit the plate as it lies. Lay it another way in Checks, or scale or split it in the slicer.",
+  "export.doesNotFit": "It does not fit the plate as it lies. Lay it another way in Checks, or turn, scale or split it in the slicer.",
   "export.show": "Show in folder",
   "export.showTitle": "Show the exported file of {part} in its folder",
   "slicer.open": "Open in the slicer",

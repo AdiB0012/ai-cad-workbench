@@ -54,14 +54,16 @@ impl OrientationView {
 
     /// Takes the ways `found` for the part whose checks are `checked`. They
     /// wait until the checks have ended. A part the worker could not check
-    /// or measure has none, and is not tried: the checks say what is wrong
-    /// with it. One that lost its face is, since it needs another way.
+    /// has none, and is not tried: the checks say what is wrong with it. One
+    /// that lost its face is, since it needs another way. What the worker
+    /// could not measure is not tried again until the part changes.
     pub fn score(&mut self, found: Result<PartOrientations, ToolError>, checked: &PartChecked) {
         let Ok(found) = found else {
             return;
         };
         self.lost = found.lost.map(|lost| lost.why);
         match found.ways {
+            None if found.failed.is_some() => {}
             None => {
                 let checked = checked.waiting.is_empty() && checked.failed.is_none();
                 self.scoring = checked || self.lost.is_some();
@@ -71,8 +73,7 @@ impl OrientationView {
                 let now = self.ways.iter().find(|way| way.chosen);
                 self.better = match (self.ways.first(), now) {
                     (Some(best), Some(now)) => best.beats(now),
-                    // It lies in none of the ways: on a face that is gone, or
-                    // one that was not measured.
+                    // It lies in none of the ways: its face is gone.
                     (Some(_), None) => self.lost.is_some(),
                     (None, _) => false,
                 };

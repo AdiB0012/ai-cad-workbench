@@ -3776,6 +3776,32 @@ mod tests {
         assert_eq!(checks_of(&wb).worst, Some(acw_checks::Status::Warn));
     }
 
+    /// A part that lost its face says so also when the worker cannot measure
+    /// the ways to lay it down, and nothing waits for them.
+    #[test]
+    fn a_lost_face_is_said_without_the_ways_too() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        assert!(lay(&mut wb, serde_json::json!({ "face": "body.end" })).ok);
+        run_checks(&mut wb);
+        *geometry.measure_fails.lock().unwrap() = Some(ToolError::new(
+            acw_tools::ErrorCode::KernelFailed,
+            "the kernel could not measure it",
+        ));
+        assert!(wb.set_parameter("base_t", "7 mm", AT));
+        run_checks(&mut wb);
+        assert!(!wb.checks_waiting());
+        let lost = checks_of(&wb);
+        assert_eq!(lost.error.unwrap().code, "orientation_lost");
+        let lies = lost.orientation;
+        assert_eq!(lies.lost.as_deref(), Some("it is gone"));
+        assert!(lies.ways.is_empty() && !lies.better && !lies.scoring);
+        let summary = serde_json::json!({ "parts": [], "warnings": [] });
+        let warnings = with_findings(summary, &wb.checks, false)["warnings"].clone();
+        assert_eq!(warnings[0]["code"], "ORIENTATION_LOST");
+    }
+
     /// Scores the worker could not give are left out, and it is not asked
     /// again until the part or its target changes. The checks stand.
     #[test]
@@ -6843,6 +6869,47 @@ mod tests {
         undo(&mut wb);
         assert_eq!(change_of(&wb), None);
         assert_eq!(lifecycle_of(&wb, "plate").status, Status::Checked);
+    }
+
+    /// F-506, F-805: the ways to lay a part down are scored after its
+    /// checks. A change of target in between still knows how the part stood,
+    /// and its list waits for the new scores.
+    #[test]
+    fn a_change_before_the_ways_are_scored_keeps_what_the_checks_said() {
+        use acw_core::lifecycle::Status;
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.flat.lock().unwrap() = true;
+        *geometry.wall_mm.lock().unwrap() = Some(1.0);
+        let mut wb = clipped(&dir, geometry);
+        thread(&mut wb, "M4");
+        wb.publish();
+        // The rebuild and the checks run; the scores still wait.
+        while wb.build_view() {
+            wb.publish();
+        }
+        while checks_of(&wb).state == crate::checks::ChecksState::Checking {
+            assert!(wb.build_checks());
+            wb.publish();
+        }
+        assert!(checks_of(&wb).orientation.scoring);
+
+        retarget(&mut wb, serde_json::json!({ "nozzle_mm": 0.6 }));
+        wb.publish();
+        while checks_of(&wb).state == crate::checks::ChecksState::Checking {
+            assert_eq!(changed_part(&wb).after, None);
+            assert!(wb.build_checks());
+            wb.publish();
+        }
+        assert!(checks_of(&wb).orientation.scoring);
+        assert_eq!(changed_part(&wb).after, None);
+        run_checks(&mut wb);
+        let done = changed_part(&wb);
+        assert_eq!(done.before.unwrap().status, Status::Checked);
+        assert_eq!(done.after.unwrap().status, Status::Modeled);
+        assert!(done.status_changed);
+        assert_eq!(done.checks.len(), 1);
+        assert!(done.checks[0].was.is_some());
     }
 
     /// Makes the plate's inserts of another thread, by hand.

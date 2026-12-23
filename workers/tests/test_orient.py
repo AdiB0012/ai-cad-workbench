@@ -27,9 +27,9 @@ def lying(features: list[dict[str, Any]], **orientation: str) -> dict[str, Any]:
     return {**part(*features), "orientation": orientation}
 
 
-def ways(features: list[dict[str, Any]]) -> dict[str, Any]:
+def ways(features: list[dict[str, Any]], **face: str) -> dict[str, Any]:
     params = part(*features)
-    params["measure"] = {"what": "orientations", "max_deg": 45.0}
+    params["measure"] = {"what": "orientations", "max_deg": 45.0, **face}
     return query(params)
 
 
@@ -260,13 +260,44 @@ def test_the_steps_of_a_leaning_side_count_by_how_far_it_leans() -> None:
         0.5 * 4.0 * 10.0 / math.cos(math.radians(30)) / area, abs=1e-6)
 
 
+def test_a_face_that_is_not_among_the_largest_is_measured_when_asked() -> None:
+    # A bar with 30 equal sides has more faces than the answer lists.
+    sides = 30
+    rim = [(20.0 * math.cos(2 * math.pi * i / sides), 20.0 * math.sin(2 * math.pi * i / sides))
+           for i in range(sides)]
+    prism = [sketch("s", outline("e", rim)), extrude("bar", "s", 40.0)]
+    names = [face["name"] for face in query({**part(*prism), "measure": {"what": "faces"}})["faces"]]
+    listed = {way.get("face") for way in ways(prism)["orientations"]}
+    left_out = [name for name in names if name not in listed]
+    assert left_out
+    [on_it] = ways(prism, face=left_out[0])["orientations"]
+    assert on_it["face"] == left_out[0]
+    # It is the way the part lies in when it is laid on that face.
+    lies = box_of(prism, face=left_out[0])
+    assert on_it["up"] == pytest.approx(lies["up"], abs=1e-6)
+    assert on_it["size_mm"] == pytest.approx(lies["bbox_mm"]["size"], abs=1e-5)
+
+
+def test_one_way_is_measured_as_it_is_among_all() -> None:
+    for features in (wing(), ledge()):
+        for among in ways(features)["orientations"]:
+            if "face" in among:
+                assert ways(features, face=among["face"])["orientations"] == [among]
+
+
+def test_a_way_on_a_face_that_cannot_carry_the_part_says_why() -> None:
+    with pytest.raises(QueryError) as stopped:
+        ways(ledge(), face="plate.side[e_left]")
+    assert (stopped.value.code, stopped.value.reference) == ("INVALID_INPUT", "plate.side[e_left]")
+
+
 def test_the_answer_is_the_same_each_time() -> None:
     first = json.dumps(ways(wing()), sort_keys=True)
     assert all(json.dumps(ways(wing()), sort_keys=True) == first for _ in range(2))
 
 
 @pytest.mark.parametrize("spec", [
-    {}, {"face": 3}, {"up": "Z"}, {"face": "a", "up": "+X"}, "face", {"up": None}])
+    {}, {"face": 3}, {"up": "Z"}, {"face": "a", "up": "+X"}, "face", {"up": None}, {"up": []}, {"up": {}}])
 def test_an_orientation_that_is_none_is_refused(spec: Any) -> None:
     assert "orientation is" in (orientation_request(spec) or "")
     kernel = Kernel()
@@ -292,6 +323,7 @@ def test_the_server_says_why_a_part_cannot_be_exported_as_it_lies(tmp_path: Path
 @pytest.mark.parametrize("spec", [
     {"what": "orientations"}, {"what": "orientations", "max_deg": 0},
     {"what": "orientations", "max_deg": 90}, {"what": "orientations", "max_deg": True},
-    {"what": "orientations", "max_deg": 45, "refs": []}])
+    {"what": "orientations", "max_deg": 45, "refs": []},
+    {"what": "orientations", "max_deg": 45, "face": 3}, {"what": "orientations", "face": "a.b"}])
 def test_a_query_for_ways_takes_only_its_limit(spec: dict[str, Any]) -> None:
     assert orientations_request(spec) is not None

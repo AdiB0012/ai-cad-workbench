@@ -257,6 +257,9 @@ impl CommandPath {
             return Ok(Vec::new());
         }
         let mut warnings = self.gate.check(before, &after)?;
+        if let Some(part) = envelope.lays.take() {
+            self.gate.lies_as_laid(&after, &part)?;
+        }
         if let Some(at) = envelope.measure_from.take() {
             match self.gate.measure(before, &after, &at) {
                 Ok(measure) => {

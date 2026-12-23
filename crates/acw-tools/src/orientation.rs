@@ -85,6 +85,7 @@ pub fn set_orientation(
     });
     outcome.change = serde_json::to_value(ChangeSet::default().set_part(part, graph)).ok();
     outcome.affected = vec![part.to_string()];
+    outcome.lays = input.face.is_some().then(|| part.to_string());
     Ok(outcome)
 }
 

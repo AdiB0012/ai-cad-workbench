@@ -27,8 +27,9 @@ type Asked = Arc<Mutex<Vec<(&'static str, Value)>>>;
 
 /// A stand-in for the worker with a wing section 60 mm deep, 10 mm thick and
 /// `span` long, along Y. It lies on `wing.end` or `wing.start`; `wing.side[a]`
-/// is not flat, and at a span of 99 mm an edit has taken `wing.end` away. At
-/// a span of 98 mm the worker crashes.
+/// is not flat, and `wing.side[tip]` leans and is too small to be measured unasked.
+/// At a span of 99 mm an edit has taken `wing.end` away. At 97 mm it has too,
+/// and the worker cannot measure the ways. At 98 mm the worker crashes.
 #[derive(Clone, Default)]
 struct Wing {
     asked: Asked,
@@ -63,7 +64,8 @@ fn lying(request: &Value) -> Option<Value> {
     let orientation = request.get("orientation")?;
     let on_end = |sign: f64| lies([0.0, sign, 0.0], [60.0, 10.0, span]);
     Some(match orientation.get("face").and_then(Value::as_str) {
-        Some("wing.end") if span != 99.0 => on_end(1.0),
+        Some("wing.end") if span != 99.0 && span != 97.0 => on_end(1.0),
+        Some("wing.side[tip]") => lies([0.0, 0.6, 0.8], [60.0, span, span]),
         Some("wing.start") => on_end(-1.0),
         Some("wing.side[a]") => lost("INVALID_INPUT", "wing.side[a]", "it is not flat"),
         Some(gone) => lost(
@@ -100,11 +102,24 @@ impl Geometry for Wing {
         self.note("query", request);
         assert_eq!(request["measure"]["what"], "orientations");
         let span = span(request);
+        if span == 97.0 {
+            return Err(ToolError::new(ErrorCode::KernelFailed, "it has no mesh"));
+        }
         let way = |up: [f64; 3], axis: &str, size: [f64; 3], contact: f64, support: f64| {
             json!({ "up": up, "axis": axis, "size_mm": size, "contact_mm2": contact, "foot_mm": contact / 60.0,
                     "overhang_deg": if support > 0.0 { 88.0 } else { 0.0 },
                     "support_mm3": support, "rough_share": if support > 0.0 { 0.9 } else { 0.0 } })
         };
+        if let Some(face) = request["measure"].get("face") {
+            assert_eq!(face, "wing.side[tip]");
+            let mut tip = way([0.0, 0.6, 0.8], "", [60.0, span, span], 20.0, 9.0);
+            tip.as_object_mut().unwrap().remove("axis");
+            tip["face"] = face.clone();
+            return Ok(
+                json!({ "volume_mm3": 290.0 * span, "size_mm": [60.0, span, 10.0],
+                "orientations": [tip] }),
+            );
+        }
         let mut start = way([0.0, -1.0, 0.0], "-Y", [60.0, 10.0, span], 290.0, 0.0);
         start["face"] = json!("wing.start");
         let mut end = way([0.0, 1.0, 0.0], "+Y", [60.0, 10.0, span], 290.0, 0.0);
@@ -440,6 +455,12 @@ fn an_edit_that_takes_the_face_away_says_so_and_nothing_takes_its_place() {
     assert_eq!(wing.asked("check").len(), checks);
     assert!(wing.asked("slicer").is_empty());
 
+    // Laying it on the same face again changes nothing in the part, and is
+    // refused all the same.
+    let again = lay(&mut path, json!({ "face": "wing.end" }));
+    let gone = (ErrorCode::RefNotFound, Some("face"), Some("wing.end"));
+    assert_eq!(error_of(&again), gone, "{again:?}");
+
     // As modeled still works when it is asked for, and the scores say what
     // is wrong and what is left.
     let modeled = json!({ "part": "wing", "orientation": "as_modeled" });
@@ -509,6 +530,60 @@ fn the_ways_are_measured_once_and_scored_for_each_target() {
     assert!(span_of(&mut path, "120 mm").ok);
     assert!(read(&mut path, "score_orientations", part).ok);
     assert_eq!(wing.asked("query").len(), 2);
+}
+
+/// The worker measures the largest faces. A part laid on another one has
+/// that way measured as well, so the user sees how it compares.
+#[test]
+fn a_part_on_a_face_nobody_measured_has_its_way_scored_too() {
+    let wing = Wing::default();
+    let mut path = project(&wing);
+    let part = json!({ "part": "wing" });
+    assert!(lay(&mut path, json!({ "face": "wing.side[tip]" })).ok);
+    assert_eq!(path.part_orientations("wing", false).unwrap().ways, None);
+    let scores = read(&mut path, "score_orientations", part.clone());
+    assert!(scores.ok, "{scores:?}");
+    let ways = scores.measure["ways"].as_array().unwrap();
+    let chosen: Vec<_> = ways.iter().filter(|way| way["chosen"] == true).collect();
+    let [tip] = chosen.as_slice() else {
+        panic!("{ways:?}")
+    };
+    assert_eq!(tip["face"], "wing.side[tip]");
+    let measured: Vec<_> = wing
+        .asked("query")
+        .iter()
+        .map(|asked| asked["measure"].get("face").cloned())
+        .collect();
+    assert_eq!(measured, [None, Some(json!("wing.side[tip]"))]);
+
+    // Both are kept, and a part that lies otherwise needs only the first.
+    let waits = path.part_orientations("wing", false).unwrap();
+    assert!(waits.ways.is_some() && waits.failed.is_none());
+    assert!(lay(&mut path, json!({ "face": "wing.end" })).ok);
+    let scores = read(&mut path, "score_orientations", part);
+    let ways = scores.measure["ways"].as_array().unwrap();
+    assert!(ways.iter().all(|way| way["face"] != "wing.side[tip]"));
+    assert_eq!(wing.asked("query").len(), 2);
+}
+
+/// That the part lost its face is said also when its ways cannot be scored.
+#[test]
+fn a_lost_face_is_said_also_when_the_ways_cannot_be_measured() {
+    let wing = Wing::default();
+    let mut path = project(&wing);
+    assert!(lay(&mut path, json!({ "face": "wing.end" })).ok);
+    assert!(span_of(&mut path, "97 mm").ok);
+    let waits = path.part_orientations("wing", false).unwrap();
+    assert!(waits.lost.is_some() && waits.failed.is_none());
+    // Asked once, it is kept: reading it again waits for nothing.
+    for run in [true, false] {
+        let found = path.part_orientations("wing", run).unwrap();
+        assert_eq!(found.lost.unwrap().face, "wing.end");
+        assert_eq!(found.ways, None);
+        assert!(found.failed.unwrap().message.contains("it has no mesh"));
+    }
+    let refused = read(&mut path, "score_orientations", json!({ "part": "wing" }));
+    assert!(refused.error.unwrap().message.contains("it has no mesh"));
 }
 
 #[test]

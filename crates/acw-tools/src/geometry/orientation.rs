@@ -32,12 +32,26 @@ pub struct PartOrientations {
     pub ways: Option<Vec<Way>>,
     /// Why the part cannot lie on the face it was laid on.
     pub lost: Option<Lost>,
+    /// Why the worker could not measure the ways, with `ways` `None`.
+    pub failed: Option<ToolError>,
+}
+
+impl PartOrientations {
+    /// Every way, or why there is none.
+    fn ways(self) -> Result<Vec<Way>, ToolError> {
+        match self.failed {
+            Some(err) => Err(err),
+            None => Ok(self.ways.unwrap_or_default()),
+        }
+    }
 }
 
 impl Gate {
     /// The ways to lay `part` of `state` on the plate, scored for the
     /// target the part is made for. With `run`, a rebuild or a measurement
-    /// that is not kept is made now; without, it waits.
+    /// that is not kept is made now; without, it waits. The error is that
+    /// of a part that cannot be scored at all. How the part lies is said
+    /// also when the ways could not be measured.
     pub fn part_orientations(
         &mut self,
         state: &ProjectState,
@@ -47,12 +61,13 @@ impl Gate {
         let request = self.wanted(state, part)?;
         let (target_name, target) = Self::target_of(state, part)?;
         let rules = rules(part)?;
-        let key = key(&request, rules);
+        let key = key(&request, rules, None);
         let mut out = PartOrientations {
             target: target_name,
             version: version(&request),
             ways: None,
             lost: None,
+            failed: None,
         };
         let rebuilt = if run {
             let rebuilt = self.rebuild(&request);
@@ -76,22 +91,46 @@ impl Gate {
         }
         .map_err(|err| not_built(part, err))?;
         out.lost = lost(&rebuilt);
-        let Some(ways) = self.ways(part, &request, key, rules, run)? else {
-            return Ok(out);
+        let mut ways = match self.ways(part, &request, key, rules, None, run) {
+            Ok(Some(ways)) => ways,
+            Ok(None) => return Ok(out),
+            Err(err) => {
+                out.failed = Some(err);
+                return Ok(out);
+            }
         };
+        // The worker measures the largest faces. A part that lies on another
+        // one has that way measured too, so it can be compared.
+        let on = request
+            .pointer("/orientation/face")
+            .and_then(Value::as_str)
+            .filter(|_| out.lost.is_none() && !ways.hold(&rebuilt));
+        if let Some(face) = on {
+            let key = self::key(&request, rules, Some(face));
+            match self.ways(part, &request, key, rules, Some(face), run) {
+                Ok(Some(more)) => ways = ways.with(more),
+                Ok(None) => return Ok(out),
+                Err(err) => {
+                    out.failed = Some(err);
+                    return Ok(out);
+                }
+            }
+        }
         let load = laid_down::of(state, part).and_then(|o| o.load);
         out.ways = Some(scored(&ways, &rebuilt, &target, load, rules));
         Ok(out)
     }
 
     /// What the worker measures of the ways to lay the part of `request`
-    /// down: kept, or with `run` asked for now. `None` when it waits.
+    /// down, or of the one way on `face`: kept, or with `run` asked for now.
+    /// `None` when it waits.
     fn ways(
         &mut self,
         part: &str,
         request: &Value,
         key: String,
         rules: &Printability,
+        face: Option<&str>,
         run: bool,
     ) -> Result<Option<Ways>, ToolError> {
         match self.ways.get(&key) {
@@ -103,7 +142,7 @@ impl Gate {
         }
         let mut call = as_modeled(request);
         if let Some(fields) = call.as_object_mut() {
-            fields.insert("measure".into(), ways_request(rules));
+            fields.insert("measure".into(), ways_request(rules, face));
         }
         let outcome = self
             .geometry
@@ -135,9 +174,8 @@ impl Gate {
         match wanted {
             Some(Orientation::AsModeled) => return Ok(as_modeled(&request)),
             Some(Orientation::Best) if !laid_down::is_chosen(state, part) => {
-                let ways = self.part_orientations(state, part, true)?.ways;
-                let best = ways.as_ref().and_then(|ways| ways.first());
-                request = match best {
+                let ways = self.part_orientations(state, part, true)?.ways()?;
+                request = match ways.first() {
                     Some(way) if !way.as_modeled() => {
                         let mut laid = as_modeled(&request);
                         laid["orientation"] = match (&way.face, &way.up) {
@@ -161,6 +199,22 @@ impl Gate {
         Ok(request)
     }
 
+    /// Refuse to lay `part` of `state` on a face it cannot lie on, also when
+    /// it was laid there before and an edit took the face away since: then
+    /// the call changes nothing, and [`Gate::check`] has nothing to compare.
+    /// It reads the rebuild the gate kept.
+    pub(crate) fn lies_as_laid(
+        &mut self,
+        state: &ProjectState,
+        part: &str,
+    ) -> Result<(), ToolError> {
+        match self.rebuilt(state, part) {
+            Ok(Some(rebuilt)) => lost_now(part, true, None, &rebuilt).map(|_| ()),
+            // The gate has said what it makes of a part that does not rebuild.
+            Ok(None) | Err(_) => Ok(()),
+        }
+    }
+
     /// `score_orientations@1` on the worker and the rules, on `input`'s part
     /// of `state` (F-506).
     pub fn score_orientations(
@@ -170,26 +224,29 @@ impl Gate {
     ) -> Result<Envelope, ToolError> {
         let part = input.part.as_str();
         let found = self.part_orientations(state, part, true)?;
+        let target = found.target.clone();
+        let lost = found.lost.as_ref().map(ToString::to_string);
         let mut outcome = Envelope::measured(&ScoredOrientations {
-            target: found.target.clone(),
-            version: found.version,
+            target: target.clone(),
+            version: found.version.clone(),
             load: laid_down::of(state, part)
                 .and_then(|o| o.load)
                 .map(|axis| axis.name().to_string()),
-            ways: few(found.ways.unwrap_or_default()),
-            lost: found.lost.map(|lost| lost.to_string()),
+            ways: few(found.ways()?),
+            lost,
         });
         outcome.affected = vec![part.to_string()];
         // NF-12: an imported printer's target is named after its id, as for
         // check_printability.
-        outcome.quotes_outside_text = crate::target::imported_printer(state, &found.target);
+        outcome.quotes_outside_text = crate::target::imported_printer(state, &target);
         Ok(outcome)
     }
 }
 
-/// What the ways of the part of `request` are kept under.
-fn key(request: &Value, rules: &Printability) -> String {
-    format!("{} {}", version(request), ways_request(rules))
+/// What the ways of the part of `request` are kept under, or the one way
+/// that lays it on `face`.
+fn key(request: &Value, rules: &Printability, face: Option<&str>) -> String {
+    format!("{} {}", version(request), ways_request(rules, face))
 }
 
 /// Why `part` is neither checked nor written: it cannot lie as it was laid.
