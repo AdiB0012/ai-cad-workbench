@@ -18,12 +18,12 @@ import type {
   ToolWarning,
 } from './types';
 
-/** The calibrated table each target pins, by its name in targets.lock; a target missing here pins its default (AD-13). */
+/** The calibrated or corrected table each target pins, by its name in targets.lock; a target missing here pins its default (AD-13). */
 export type Pins = Record<string, FitTableView>;
 
 /** What the flag and the move read of the library. */
 export interface Library {
-  /** The calibrations, by `printer material`, as the mock keeps them. */
+  /** The user's tables, by `printer material`: calibrations, and default tables corrected from prints (F-904). */
   calibrated: Map<string, FitTableView>;
   materials: Pick<MaterialView, 'id' | 'values' | 'fit_material'>[];
 }
@@ -59,12 +59,14 @@ export function fitKey(target: TargetView, library: Library): string {
   return library.materials.find((m) => m.id === target.material.id)?.fit_material ?? target.material.id;
 }
 
-function fitSource(target: TargetView, library: Library): string {
-  return `${target.calibrated ? 'calibrated' : 'default'}:${target.printer.id}/${fitKey(target, library)}`;
+/** Where the numbers of a target's `table` come from, as the core names it; without a table it is the target's default. */
+export function fitSource(target: TargetView, table: FitTableView | undefined, library: Library): string {
+  const from = table?.calibrated ? 'calibrated' : table?.corrected ? 'corrected' : 'default';
+  return `${from}:${target.printer.id}/${fitKey(target, library)}`;
 }
 
 /** The library's calibration for a target's printer and material. */
-function calibrationOf(target: TargetView, library: Library): FitTableView | undefined {
+export function calibrationOf(target: TargetView, library: Library): FitTableView | undefined {
   return library.calibrated.get(`${target.printer.id} ${fitKey(target, library)}`);
 }
 
@@ -75,10 +77,10 @@ function calibrationOf(target: TargetView, library: Library): FitTableView | und
 export function pinnedNew(made: MadeFor, library: Library): { made: MadeFor; table: FitTableView | null } {
   const table = made.target && calibrationOf(made.target, library);
   if (!made.target || !table) return { made, table: null };
-  return { made: { ...made, target: { ...made.target, calibrated: true } }, table };
+  return { made: { ...made, target: { ...made.target, calibrated: table.calibrated } }, table };
 }
 
-function sameTable(a: FitTableView | undefined, b: FitTableView): boolean {
+export function sameTable(a: FitTableView | undefined, b: FitTableView): boolean {
   return (
     a !== undefined &&
     a.press_mm === b.press_mm &&
@@ -93,7 +95,9 @@ function otherCalibration(made: MadeFor, library: Library, pins: Pins): FitTable
   const target = made.target;
   const table = target && calibrationOf(target, library);
   if (!table) return null;
-  return target.calibrated && sameTable(pins[made.name], table) ? null : table;
+  // A corrected default does not take the place of a calibration (F-904).
+  if (target.calibrated && !table.calibrated) return null;
+  return sameTable(pins[made.name], table) ? null : table;
 }
 
 /** Each target something is made for, once, in the order of targets.lock. */
@@ -106,22 +110,25 @@ function inUse(model: Pick<Calibrated, 'parts' | 'made_for'>): MadeFor[] {
  * The part's flag, as `fit_flag::flags` gives it: `null` for a part with
  * no fit-table number, or one whose target pins the library's calibration.
  */
-export function mockFitFlag(part: PartView, model: Calibrated, library: Library): FitFlag | null {
+export function mockFitFlag(part: PartView, model: Calibrated, library: Library, corrections: Record<string, number> = {}): FitFlag | null {
   const pins = model.pins ?? {};
   const made = part.made_for;
   const target = made?.target;
   if (!made || !target) return null;
-  const features = part.features.filter(takesFits).map((f) => f.id);
+  // A hole with a correction of its own takes nothing from another table (F-904).
+  const own = (feature: string) => `${part.id}/${feature}` in corrections;
+  const features = part.features.filter((f) => takesFits(f) && !own(f.id)).map((f) => f.id);
   if (features.length === 0) return null;
   const table = otherCalibration(made, library, pins);
   if (target.calibrated && !table) return null;
   const key = fitKey(target, library);
   return {
     features,
-    fit_source: fitSource(target, library),
+    fit_source: fitSource(target, pins[made.name], library),
     material: library.materials.find((m) => m.id === key)?.values?.name ?? key,
     calibrated: target.calibrated,
     ready: table ? inUse(model).flatMap((m) => (otherCalibration(m, library, pins) === table ? [m.name] : [])) : [],
+    ready_corrected: table !== null && !table.calibrated,
   };
 }
 
@@ -134,12 +141,16 @@ const PEG_MM = 6;
 /** Bambu Studio's hole compensation at a diameter, per side (`acw-rules`, fit.rs). */
 const compensation = (d: number) => Math.min(Math.max(0.23415 - 0.008 * d, 0.088), 0.22);
 
+/** A table's hole shrink per side at the diameter `d`, scaled from the coupon's. */
+export const shrinkAt = (table: { hole_shrink_mm: number }, d: number) => (table.hole_shrink_mm * compensation(d)) / compensation(PEG_MM);
+
+/** The hole a heat insert of `size` asks for, before any shrink. */
+export const insertHole = (size: string): number | null => INSERT_HOLE_MM[size.split('x')[0] ?? ''] ?? null;
+
 /** A heat-insert hole's diameter on `table`, kept to the micrometre as the rules engine keeps it. */
-function insertHole(size: string, table: { hole_shrink_mm: number }): number | null {
-  const hole = INSERT_HOLE_MM[size.split('x')[0] ?? ''];
-  if (hole === undefined) return null;
-  const shrink = (table.hole_shrink_mm * compensation(hole)) / compensation(PEG_MM);
-  return Math.round((hole + 2 * shrink) * 1000) / 1000;
+function insertDiameter(size: string, table: { hole_shrink_mm: number }): number | null {
+  const hole = insertHole(size);
+  return hole === null ? null : Math.round((hole + 2 * shrinkAt(table, hole)) * 1000) / 1000;
 }
 
 /** Why a call that names no target moves none, in the core's words. */
@@ -170,6 +181,7 @@ export function mockApplyCalibration(
   model: Calibrated,
   library: Library,
   defaultOf: DefaultOf,
+  corrections: Record<string, number> = {},
 ):
   | { model: Calibrated; measure: CalibrationMeasure; affected: string[]; warnings: ToolWarning[] }
   | { field: string; why: string } {
@@ -187,9 +199,9 @@ export function mockApplyCalibration(
       continue;
     }
     const table = otherCalibration(current, library, pins);
-    const source = fitSource(current.target, library);
+    const source = fitSource(current.target, pins[current.name], library);
     if (table) {
-      moves.set(current.name, { made: { ...current, target: { ...current.target, calibrated: true } }, table, was: source });
+      moves.set(current.name, { made: { ...current, target: { ...current.target, calibrated: table.calibrated } }, table, was: source });
     } else if (named !== null) {
       const why = current.target.calibrated
         ? `no other calibration than the one it pins (${source})`
@@ -205,11 +217,12 @@ export function mockApplyCalibration(
     const move = part.made_for && moves.get(part.made_for.name);
     const target = part.made_for?.target;
     if (!move || !target) continue;
-    const was = target.calibrated ? pins[part.made_for?.name ?? ''] : defaultOf(target);
+    const was = pins[part.made_for?.name ?? ''] ?? defaultOf(target);
     for (const feature of part.features.filter(takesFits)) {
+      if (`${part.id}/${feature.id}` in corrections) continue;
       const size = feature.inputs.size;
       if (feature.kind !== 'hole' || feature.inputs.kind !== 'heat_insert' || typeof size !== 'string' || !was) continue;
-      const [was_mm, now_mm] = [insertHole(size, was), insertHole(size, move.table)];
+      const [was_mm, now_mm] = [insertDiameter(size, was), insertDiameter(size, move.table)];
       if (was_mm !== null && now_mm !== null && was_mm !== now_mm) {
         sizes.push({ part: part.id, feature: feature.id, size: 'diameter_mm', was_mm, now_mm });
       }
@@ -229,7 +242,7 @@ export function mockApplyCalibration(
       targets: [...moves].map(([target, { made, table, was }]) => {
         const { printer, nozzle_mm, material, plate } = made.target as TargetView;
         const made_for = [printer.name, `${nozzle_mm} mm nozzle`, material.name, plate.name].join(' · ');
-        return { target, made_for, was, fit_source: `calibrated:${table.printer}/${table.material}` };
+        return { target, made_for, was, fit_source: fitSource(made.target as TargetView, table, library) };
       }),
       parts: model.parts.filter((p) => sizes.some((s) => s.part === p.id)).map((p) => p.id),
       sizes,

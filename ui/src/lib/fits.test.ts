@@ -31,7 +31,7 @@ const CORNERS = [
 ];
 
 function part(id: string, features: FeatureView[], made_for: MadeFor | null = PETG): PartView {
-  return { id, made_for, lifecycle: MOCK_MODELED, aliases: {}, features, prints: [], weight: null };
+  return { id, made_for, lifecycle: MOCK_MODELED, aliases: {}, features, prints: [], fits_off: [], weight: null };
 }
 
 const LID = part('lid', [
@@ -44,6 +44,7 @@ const TABLE: FitTableView = {
   printer: 'bambu-lab-p1s',
   material: 'petg',
   calibrated: false,
+  corrected: false,
   default_of: null,
   press_mm: 0.1,
   sliding_mm: 0.25,
@@ -94,6 +95,7 @@ describe('the flag on default fits (F-501)', () => {
       material: 'PETG',
       calibrated: false,
       ready: [],
+    ready_corrected: false,
     });
     expect(mockFitFlag(LID, project(LID), LIBRARY)?.ready).toEqual([PETG.name]);
     // A part with no fit-table number, or with no target, is never flagged.
@@ -115,7 +117,7 @@ describe('the flag on default fits (F-501)', () => {
     const clip = part('clip', LID.features, RED);
     const model = project(LID, clip);
     // The row names the material to calibrate, not the copy.
-    expect(mockFitFlag(clip, model, EMPTY)).toMatchObject({ fit_source: 'default:bambu-lab-p1s/petg', material: 'PETG', ready: [] });
+    expect(mockFitFlag(clip, model, EMPTY)).toMatchObject({ fit_source: 'default:bambu-lab-p1s/petg', material: 'PETG', ready: [], ready_corrected: false });
     // One calibration covers both, so both parts' buttons move both targets.
     expect(mockFitFlag(clip, model, LIBRARY)?.ready).toEqual([PETG.name, RED.name]);
     expect(mockFitFlag(LID, model, LIBRARY)?.ready).toEqual([PETG.name, RED.name]);
@@ -171,7 +173,14 @@ describe('the flag on default fits (F-501)', () => {
   });
 
   it('words the flag by what the features are, and what the user can do next', () => {
-    const flag: FitFlag = { features: ['inserts'], fit_source: 'default:bambu-lab-p1s/petg', material: 'PETG', calibrated: false, ready: [] };
+    const flag: FitFlag = {
+      features: ['inserts'],
+      fit_source: 'default:bambu-lab-p1s/petg',
+      material: 'PETG',
+      calibrated: false,
+      ready: [],
+      ready_corrected: false,
+    };
     expect(fitsLabel(flag)).toBe('Default fits');
     expect(fitsDetail(flag, LID, PETG)).toBe(
       'Heat-insert holes use the uncalibrated PETG fit table. Print the fit coupon to measure your printer.',

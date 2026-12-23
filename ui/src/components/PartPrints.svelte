@@ -7,7 +7,10 @@
   // one hand edit, so it is one undo step (F-107). No model may call that
   // tool, and the right-click menu offers none a model may not (AC-23), so
   // the form lives here. The part in view is the one the viewport's line
-  // names: the last thing selected, else the picked feature's part.
+  // names: the last thing selected, else the picked feature's part. The
+  // newest print that came out asks how each hole, seat and joint fits
+  // (FitReport), and where one does not, the app proposes the correction
+  // (FitCorrection, F-904).
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { EditResult, PrintView } from '../lib/core';
@@ -16,9 +19,12 @@
   import { writtenAt } from '../lib/intent';
   import { jumpTo } from '../lib/reveal';
   import { targetLine } from '../lib/target';
+  import { saidLine } from '../lib/fits';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
+  import FitCorrection from './FitCorrection.svelte';
+  import FitReport from './FitReport.svelte';
 
   /** The longest note `record_print` takes (Appendix A, 2.16). */
   const NOTE_MAX = 300;
@@ -28,6 +34,14 @@
   const view = getContext<View>('view');
 
   const shown = $derived(core.partInView);
+  /** The print the user reports on: the newest one that came out. */
+  const newest = $derived(shown?.prints.find((p) => p.result === 'ok')?.id ?? null);
+
+  /** What was said of a print, for a line below it: all of an older print, and of the newest what has changed since. */
+  function said(print: PrintView): string[] {
+    const rows = print.id === newest ? [] : print.fits.flatMap(({ fit, ...row }) => (fit ? [{ ...row, fit }] : []));
+    return [...rows, ...print.past].map(saidLine);
+  }
 
   /** The part the form is open for, or `null`, and the project it is in. */
   let formFor = $state<string | null>(null);
@@ -174,10 +188,13 @@
               </p>
               <p class="what">{t('prints.version', { version: print.version })} · {made(print)}</p>
               {#if print.note}<p class="note">{print.note}</p>{/if}
+              {#each said(print) as line, i (i)}<p class="what">{line}</p>{/each}
+              {#if print.id === newest}<FitReport part={shown.id} {print} />{/if}
             </li>
           {/each}
         </ul>
       {/if}
+      <FitCorrection part={shown} />
       {#if open}
         <!-- Escape closes the form from any field inside it. -->
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

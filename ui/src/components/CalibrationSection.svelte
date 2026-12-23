@@ -245,7 +245,7 @@
       <div class="card-head">
         <h4 id="fit-table-title">{t('calibration.table')}</h4>
         <span class={table.calibrated ? 'badge' : 'badge plain'}>
-          {t(table.calibrated ? 'calibration.calibrated' : 'calibration.default')}
+          {t(table.calibrated ? 'calibration.calibrated' : table.corrected ? 'calibration.corrected' : 'calibration.default')}
         </span>
       </div>
       <table class="values">
@@ -265,7 +265,7 @@
         {#if table.default_of}
           <p class="note">{t('calibration.defaultOf', { printer: table.default_of, material: materialName })}</p>
         {/if}
-        <p class="note">{t('calibration.defaultNote')}</p>
+        <p class="note">{t(table.corrected ? 'calibration.correctedNote' : 'calibration.defaultNote')}</p>
         <h5>{t('calibration.sources')}</h5>
         <ul class="sources">
           {#each table.sources as source (source.url)}
