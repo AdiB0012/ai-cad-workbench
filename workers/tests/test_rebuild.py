@@ -111,6 +111,56 @@ def test_caps_follow_the_direction() -> None:
             direction
 
 
+def cut_through(profile: str, direction: str = "normal", **kw: Any) -> dict[str, Any]:
+    return {"id": "slit", "type": "extrude", "body": "main", "profile": profile, "through": True,
+            "direction": direction, "operation": "cut", **kw}
+
+
+def test_a_cut_through_the_body_leaves_no_floor() -> None:
+    # Appendix B, 4.3: from the top face against its normal, past the whole
+    # body, however high it is.
+    result = rebuild_part(part(
+        *plate(),
+        sketch("boss_sketch", rect("b", -15, -5, -5, 5), face="plate.end"),
+        extrude("boss", "boss_sketch", 90.0, "add"),
+        sketch("slit_sketch", rect("s", -12, -2, -8, 2), face="boss.end"),
+        cut_through("slit_sketch", "reverse"),
+    ))
+    body = main(result)
+    assert body["volume_mm3"] == pytest.approx(40 * 20 * 6 + 10 * 10 * 90 - 4 * 4 * 96)
+    made = {f["id"]: f["faces_made"] for f in result["features"]}
+    assert made["slit"] == [f"slit.side[s_{side}]" for side in ("back", "front", "left", "right")]
+
+
+@pytest.mark.parametrize(("direction", "left"), [
+    # The sketch lies in the middle of the plate: one side of it is cut, the
+    # other, or both.
+    ("normal", 40 * 20 * 6 - 10 * 10 * 4),
+    ("reverse", 40 * 20 * 6 - 10 * 10 * 2),
+    ("symmetric", 40 * 20 * 6 - 10 * 10 * 6),
+])
+def test_a_cut_through_runs_the_way_its_direction_says(direction: str, left: float) -> None:
+    result = rebuild_part(part(
+        *plate(),
+        sketch("slit_sketch", rect("s", 0, 0, 10, 10), offset_mm=2.0),
+        cut_through("slit_sketch", direction),
+    ))
+    assert main(result)["volume_mm3"] == pytest.approx(left)
+    made = {f["id"]: f["faces_made"] for f in result["features"]}
+    # It starts on the sketch's plane, which a symmetric one does not.
+    assert ("slit.start" in made["slit"]) == (direction != "symmetric")
+    assert "slit.end" not in made["slit"]
+
+
+def test_a_cut_through_away_from_the_body_cuts_nothing() -> None:
+    result = rebuild_part(part(
+        *plate(),
+        sketch("slit_sketch", rect("s", 0, 0, 10, 10), face="plate.end"),
+        cut_through("slit_sketch"),
+    ))
+    assert main(result)["volume_mm3"] == pytest.approx(40 * 20 * 6)
+
+
 @pytest.mark.parametrize(("plane", "lo", "hi"), [
     # The normal is the cross product of the plane's two letters.
     ("XY", [0, 0, 2], [10, 5, 6]),
@@ -340,6 +390,8 @@ def test_unknown_values_are_named(feature: dict[str, Any], says: str) -> None:
     ([*plate(), extrude("again", "outline", 1.0)], "exists already"),
     ([sketch("s", rect("e", 0, 0, 1, 1)), extrude("x", "s", 1.0, "add")], "does not exist"),
     ([extrude("x", "nowhere", 1.0)], "no earlier sketch"),
+    ([sketch("s", rect("e", 0, 0, 1, 1)), cut_through("s", operation="new")],
+     "only a cut runs through"),
     ([sketch("s", rect("e", 0, 0, 1, 1)), extrude("x", "s", 0.0)], "above zero"),
     ([{"id": "f", "type": "script"}], "does not replay 'script'"),
 ])

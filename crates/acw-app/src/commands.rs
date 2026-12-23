@@ -23,7 +23,9 @@ use crate::selection::Target;
 use crate::settings::{LimitSettings, PriceSettings};
 use crate::startup::SmokeReport;
 use crate::turn::TurnControl;
-use crate::workbench::{Applied, ChatTurn, EditResult, Failure, MakeGeometry, Snapshot, Workbench};
+use crate::workbench::{
+    Applied, ChatTurn, EditCall, EditDraft, EditResult, Failure, MakeGeometry, Snapshot, Workbench,
+};
 
 /// The event that carries a [`crate::workbench::Patch`] to the UI.
 pub const STATE_PATCH: &str = "state:patch";
@@ -1153,6 +1155,48 @@ pub async fn edit_call<R: Runtime>(
         revision: applied.revision,
         result,
     })
+}
+
+/// A hand edit that takes several calls, such as a shape and the extrusion
+/// of it (F-107, F-902): the calls the assistant would make, as one undo
+/// step. The first refused call refuses the edit.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn edit_calls<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    calls: Vec<EditCall>,
+    label: String,
+    based_on: u64,
+) -> Result<Edited, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change_with(&app, |wb, at| wb.edit_all(&calls, &label, based_on, at))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+    .map(|(result, applied)| Edited {
+        revision: applied.revision,
+        result,
+    })
+}
+
+/// What [`edit_calls`] would answer, and the change as the view shows one
+/// that waits (F-205), without committing anything (architecture, "Live
+/// edits").
+#[tauri::command(rename_all = "snake_case")]
+pub async fn edit_calls_preview<R: Runtime>(
+    app: AppHandle<R>,
+    bench: State<'_, Bench>,
+    calls: Vec<EditCall>,
+    based_on: u64,
+) -> Result<EditDraft, Failure> {
+    let bench = bench.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        bench.change_with(&app, |wb, at| wb.preview_all(&calls, based_on, at))
+    })
+    .await
+    .map_err(|err| Failure::new("io", err.to_string()))?
+    .map(|(draft, _)| draft)
 }
 
 /// Corrects the fit table of a part's printer and material from what the

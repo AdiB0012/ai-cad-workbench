@@ -57,7 +57,7 @@ use acw_tools::{
     Geometry, LibraryExecutor, Moved, NoWorker, Registry, Request, SharedCatalog, Shown, Sinks,
     ToolError, Warning,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 /// What the window shows. Each field is a slice with its own UI store.
@@ -566,6 +566,52 @@ impl From<Envelope> for EditResult {
             error: envelope.error,
         }
     }
+}
+
+impl EditResult {
+    /// The answer of an edit made of several calls: refused by the first
+    /// refusal, else with the measurements of the last call, which sees
+    /// what they all made, and the warnings of each.
+    fn of_all(answers: Vec<Envelope>) -> Self {
+        let mut all = Self {
+            ok: true,
+            measure: Map::new(),
+            warnings: Vec::new(),
+            affected: Vec::new(),
+            moves: Vec::new(),
+            error: None,
+        };
+        for answer in answers {
+            let mut answer = Self::from(answer);
+            if !answer.ok {
+                return answer;
+            }
+            all.warnings.append(&mut answer.warnings);
+            all.affected.append(&mut answer.affected);
+            all.measure = answer.measure;
+            all.moves = answer.moves;
+        }
+        all.affected.sort();
+        all.affected.dedup();
+        all
+    }
+}
+
+/// One call of an edit that takes several (F-107).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditCall {
+    pub tool: String,
+    pub input: Value,
+}
+
+/// What an edit of several calls would do: its answer, and what it would
+/// change in the view, like a build that waits for the user (F-205). `None`
+/// when it is refused.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EditDraft {
+    pub result: EditResult,
+    pub preview: Option<PreviewView>,
 }
 
 /// Why a command did not work. `code` picks the message the UI shows in
@@ -2188,6 +2234,63 @@ impl Workbench {
         Ok(path.preview(request, based_on).into())
     }
 
+    /// A hand edit that takes several calls, such as a shape and the
+    /// extrusion of it, as one undo step named `label` (F-107, F-902). Each
+    /// call sees what the ones before it made, and the first refused one
+    /// refuses the edit. A tool that waits for a click is refused: the edit
+    /// carries none (F-209).
+    pub fn edit_all(
+        &mut self,
+        calls: &[EditCall],
+        label: &str,
+        based_on: u64,
+        at: &str,
+    ) -> Result<EditResult, Failure> {
+        let Open { session, path, log } = self.open_mut()?;
+        let requests = requests(path, calls, at)?;
+        check_base(path, based_on)?;
+        let mut sinks = Sinks {
+            journal: session.journal(),
+            log,
+        };
+        let answers = path.hand_all(&requests, label, based_on, at, &mut sinks);
+        // As after any edit, an older failure's fixes go, unless one of
+        // them waits as a preview.
+        if !path.transactions().is_staging() {
+            self.failed = None;
+        }
+        Ok(EditResult::of_all(answers))
+    }
+
+    /// What [`Workbench::edit_all`] would answer, and the change as the
+    /// view shows one that waits (F-205). Nothing is committed, journaled
+    /// or logged, and nothing waits: the window that asked holds the
+    /// answer (architecture, "Live edits").
+    pub fn preview_all(
+        &mut self,
+        calls: &[EditCall],
+        based_on: u64,
+        at: &str,
+    ) -> Result<EditDraft, Failure> {
+        let Open { path, .. } = self.open_mut()?;
+        let requests = requests(path, calls, at)?;
+        check_base(path, based_on)?;
+        let (answers, previewed) = path.preview_all(&requests, based_on);
+        let committed = path.transactions().state().clone();
+        let preview = previewed.map(|after| {
+            let ghost: Vec<Viewed> = altered(&self.view, after.shown)
+                .into_iter()
+                .map(|(part, shown)| viewed(part, shown, None))
+                .collect();
+            let stood = crate::assembly::stood(&after.model, after.placed, &[], &BTreeMap::new());
+            self.change_to(&committed, &after.model, &ghost, &stood)
+        });
+        Ok(EditDraft {
+            result: EditResult::of_all(answers),
+            preview,
+        })
+    }
+
     /// A read tool on the committed model, such as `measure` (F-109). It
     /// changes nothing; a tool that is not a read is refused with the
     /// tool's `DENIED` error.
@@ -2852,29 +2955,41 @@ impl Workbench {
         if !self.reviewing() || !transactions.is_staging() {
             return None;
         }
-        let (before, after) = measured_sides(
-            &self.view,
-            &self.ghost,
+        Some(self.change_to(
             transactions.state(),
             transactions.view(),
-        );
+            &self.ghost,
+            &self.ghost_stood,
+        ))
+    }
+
+    /// What changes from the committed model to `after`, whose altered
+    /// parts are `ghost` and whose places are `stood` (F-205).
+    fn change_to(
+        &self,
+        committed: &ProjectState,
+        after: &ProjectState,
+        ghost: &[Viewed],
+        stood: &[Stood],
+    ) -> PreviewView {
+        let (measured, changed) = measured_sides(&self.view, ghost, committed, after);
         let preview = crate::preview::view(
             Side {
-                model: transactions.state(),
-                measured: &before,
+                model: committed,
+                measured: &measured,
                 stood: &self.stood,
             },
             Side {
-                model: transactions.view(),
-                measured: &after,
-                stood: &self.ghost_stood,
+                model: after,
+                measured: &changed,
+                stood,
             },
-            self.ghost.iter().map(|v| v.mesh.clone()).collect(),
+            ghost.iter().map(|v| v.mesh.clone()).collect(),
         );
-        Some(PreviewView {
-            plates: on_plates(transactions.view(), &self.ghost),
+        PreviewView {
+            plates: on_plates(after, ghost),
             ..preview
-        })
+        }
     }
 
     /// The patch from what the window holds to the state now, if anything
@@ -3152,6 +3267,26 @@ fn an_edit(path: &CommandPath, tool: &str) -> Result<(), Failure> {
             format!("there is no tool {tool:?}"),
         )),
     }
+}
+
+/// The calls of an edit as the command path takes them (F-107).
+fn requests<'a>(
+    path: &CommandPath,
+    calls: &'a [EditCall],
+    at: &'a str,
+) -> Result<Vec<Request<'a>>, Failure> {
+    calls
+        .iter()
+        .map(|call| {
+            an_edit(path, &call.tool)?;
+            Ok(Request {
+                tool: &call.tool,
+                input: &call.input,
+                confirmation: None,
+                at,
+            })
+        })
+        .collect()
 }
 
 /// Why no fit table can be kept: the library database did not open.

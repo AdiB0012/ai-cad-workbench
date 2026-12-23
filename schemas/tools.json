@@ -2017,6 +2017,24 @@
       "id": "add_extrude@1",
       "input": {
         "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "distance_mm": {
+                  "const": "through"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "operation": {
+                  "const": "cut"
+                }
+              }
+            }
+          }
+        ],
         "properties": {
           "body": {
             "$ref": "#/$defs/id"
@@ -2039,8 +2057,15 @@
             ]
           },
           "distance_mm": {
-            "$ref": "#/$defs/positive_length_mm",
-            "description": "The total length, also for a symmetric extrusion."
+            "description": "The total length, also for a symmetric extrusion; `through` for a\ncut through the body.",
+            "oneOf": [
+              {
+                "const": "through"
+              },
+              {
+                "$ref": "#/$defs/positive_length_mm"
+              }
+            ]
           },
           "id": {
             "$ref": "#/$defs/id"
