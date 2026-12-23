@@ -595,9 +595,90 @@ fn the_schema_and_the_rust_checks_agree_on_every_tool() {
             true,
         ),
         (
+            "add_sketch@1",
+            sketch(
+                json!([
+                    {"id": "a", "rect": {"centre_mm": [0, 0], "length_mm": 60, "width_mm": {"expr": "w"},
+                                         "corner_radius_mm": 5, "angle_deg": -30}},
+                    {"id": "b", "slot": {"centre_mm": [0, 0], "between_centres_mm": 8, "width_mm": 3.4}},
+                    {"id": "c", "polygon": {"centre_mm": [0, 0], "sides": 6, "across_flats_mm": 5.5}},
+                    {"id": "d", "polygon": {"centre_mm": [0, 0], "sides": {"expr": "n"},
+                                            "across_corners_mm": 9, "angle_deg": 30}}
+                ]),
+                xy.clone(),
+            ),
+            true,
+        ),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "rect": {"centre_mm": [0, 0], "length_mm": 60}}]),
+                xy.clone(),
+            ),
+            false,
+        ),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "rect": {"centre_mm": [0, 0], "length_mm": 60, "width_mm": 40, "corner_radius_mm": 0}}]),
+                xy.clone(),
+            ),
+            false,
+        ),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "slot": {"centre_mm": [0, 0], "between_centres_mm": 0, "width_mm": 3.4}}]),
+                xy.clone(),
+            ),
+            false,
+        ),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "polygon": {"centre_mm": [0, 0], "sides": 6}}]),
+                xy.clone(),
+            ),
+            false,
+        ),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "polygon": {"centre_mm": [0, 0], "sides": 6, "across_flats_mm": 5, "across_corners_mm": 6}}]),
+                xy.clone(),
+            ),
+            false,
+        ),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "polygon": {"centre_mm": [0, 0], "sides": 2, "across_flats_mm": 5}}]),
+                xy.clone(),
+            ),
+            false,
+        ),
+        (
+            "add_sketch@1",
+            sketch(
+                json!([{"id": "a", "polygon": {"centre_mm": [0, 0], "sides": 101, "across_flats_mm": 5}}]),
+                xy.clone(),
+            ),
+            false,
+        ),
+        (
             "add_revolve@1",
             revolve(json!({"sketch_line": "p.axis", "reverse": true})),
             true,
+        ),
+        (
+            "add_revolve@1",
+            revolve(json!({"sketch_line": "p.plate.south"})),
+            true,
+        ),
+        (
+            "add_revolve@1",
+            revolve(json!({"sketch_line": "p.plate.south.x"})),
+            false,
         ),
         (
             "add_revolve@1",
@@ -770,6 +851,30 @@ fn rules_only_rust_can_check() {
                 {"id": "a", "kind": "checks_pass", "part": "c"}
             ]}),
             "assertions[1].id",
+        ),
+        (
+            "submit_plan@1",
+            json!({"parameters": [{"name": "t", "value": "3 mm"}, {"name": "t", "value": "4 mm"}],
+                   "steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target", "part": "c"}]}),
+            "parameters[1].name",
+        ),
+        (
+            "submit_plan@1",
+            json!({"parameters": [{"name": "mm", "value": "3 mm"}],
+                   "steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target", "part": "c"}]}),
+            "parameters[0].name",
+        ),
+        (
+            "submit_plan@1",
+            json!({"parameters": [{"name": "through", "value": "3 mm"}],
+                   "steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target", "part": "c"}]}),
+            "parameters[0].name",
+        ),
+        (
+            "submit_plan@1",
+            json!({"parameters": [{"name": "t", "value": "3 mm +"}],
+                   "steps": ["Floor"], "assertions": [{"id": "a", "kind": "fits_target", "part": "c"}]}),
+            "parameters[0].value",
         ),
         ("set_feature@1", json!({"part": "c", "id": "floor"}), ""),
         (

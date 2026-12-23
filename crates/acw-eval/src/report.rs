@@ -239,7 +239,7 @@ impl RunResult {
             tasks: of.len(),
             passed: of.iter().filter(|t| t.passed).count(),
         };
-        let r1: Vec<_> = self.tasks.iter().filter(|t| t.group.in_r1()).collect();
+        let r1: Vec<_> = self.tasks.iter().filter(|t| t.group.counts()).collect();
         if r1.is_empty() {
             self.total
         } else {

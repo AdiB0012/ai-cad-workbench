@@ -1,6 +1,6 @@
 # The agent evaluation suite
 
-21 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02): the 20 of R1, and the first assembly. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
+25 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02): the 20 of R1, two about key sizes, two with sketch shapes, and the first assembly. How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
 
 | Folder | Holds |
 | --- | --- |
@@ -31,7 +31,7 @@ The reference solutions are free and prove the tasks. A real model:
 
 - `cargo run -p acw-eval -- estimate` says what a run costs on each Claude model, from the reference solutions.
 - `--max-usd 5` starts no further task once the run has cost 5 US dollars. The task that runs still ends, so a run can cost a little more. A model whose price is unknown is not held.
-- `--min-pass 0.70` fails a run below that pass rate: 0.70 for AC-01, 0.40 for AC-02. It counts the 20 tasks of R1, which both name; the assemblies show in the summary only.
+- `--min-pass 0.70` fails a run below that pass rate: 0.70 for AC-01, 0.40 for AC-02. It counts the 20 tasks of R1, which both name; the tasks about key sizes, the shapes and the assemblies show in the summary only.
 - `--window` sets the context window the turns go by: `detected`, `unknown` (nothing is cut) or a number of tokens (F-307).
 
 On GitHub, "Agent evaluation" (`.github/workflows/eval.yml`) runs it by hand, and every release runs it.
@@ -54,7 +54,7 @@ The command ends with 0, with 1 when `--min-pass` is missed, and with 2 when the
 1. Write `tasks/<id>.toml` as a user would speak: no tool names, no hint at a check. Give every size, unless the task is about a missing one.
 2. Change a part that is there, in a second round or on a project from `setup/`, so references have to hold.
 3. Measure the result, not the way: prefer a box, a volume and holes to a feature type, since a part can be built in several ways. Use `feature` only where the type is the point, such as a pin that must take the fit table's clearance.
-4. Never write a diameter that the fit table gives: a `hole` check names the kind and the size, and the runner asks the rules engine.
+4. Never write a diameter that the fit table gives: a `hole` check names the kind and the size, and the runner asks the rules engine. A slot has its own check, `slot`, by its width and the distance between the centres of its ends. The round checks the part's volume as well, since two round holes can lie just as far apart.
 5. Write `reference/<id>.json`, a right answer, and run it: `--model reference --task <id>`.
 6. Plant a mistake in `crates/acw-eval/tests/eval_tasks.rs` when the task measures something no other one does.
 

@@ -57,7 +57,7 @@ const REPLIES = [
         id: 'outline',
         intent: "The plate's outline",
         on: { plane: 'XY' },
-        entities: [{ id: 'r', rect: { centre_mm: [0, 0], w_mm: 50, h_mm: 40 } }],
+        entities: [{ id: 'r', rect: { centre_mm: [0, 0], length_mm: 50, width_mm: 40 } }],
       }),
       call('add_extrude', { part, id: 'plate', intent: 'The motor sits on it', profile: 'outline', distance_mm: 4, operation: 'new' }),
       m3('motor_screws', [[8, 0], [-8, 0], [0, 9.5], [0, -9.5]]),

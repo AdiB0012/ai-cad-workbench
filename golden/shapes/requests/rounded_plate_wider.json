@@ -1,0 +1,187 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "plate.south",
+          "line": {
+            "from_mm": [
+              -18.0,
+              -20.0
+            ],
+            "to_mm": [
+              18.0,
+              -20.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              18.0,
+              -20.0
+            ],
+            "through_mm": [
+              26.48528137423857,
+              -16.48528137423857
+            ],
+            "to_mm": [
+              30.0,
+              -8.0
+            ]
+          },
+          "id": "plate.south_east"
+        },
+        {
+          "id": "plate.east",
+          "line": {
+            "from_mm": [
+              30.0,
+              -8.0
+            ],
+            "to_mm": [
+              30.0,
+              8.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              30.0,
+              8.0
+            ],
+            "through_mm": [
+              26.48528137423857,
+              16.48528137423857
+            ],
+            "to_mm": [
+              18.0,
+              20.0
+            ]
+          },
+          "id": "plate.north_east"
+        },
+        {
+          "id": "plate.north",
+          "line": {
+            "from_mm": [
+              18.0,
+              20.0
+            ],
+            "to_mm": [
+              -18.0,
+              20.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -18.0,
+              20.0
+            ],
+            "through_mm": [
+              -26.48528137423857,
+              16.48528137423857
+            ],
+            "to_mm": [
+              -30.0,
+              8.0
+            ]
+          },
+          "id": "plate.north_west"
+        },
+        {
+          "id": "plate.west",
+          "line": {
+            "from_mm": [
+              -30.0,
+              8.0
+            ],
+            "to_mm": [
+              -30.0,
+              -8.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              -30.0,
+              -8.0
+            ],
+            "through_mm": [
+              -26.48528137423857,
+              -16.48528137423857
+            ],
+            "to_mm": [
+              -18.0,
+              -20.0
+            ]
+          },
+          "id": "plate.south_west"
+        }
+      ],
+      "hash": "a05f35ea1185786069d52ad1ae5674a538eafed003efef31cc3be5106e39111d",
+      "id": "outline",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XY"
+      },
+      "type": "sketch"
+    },
+    {
+      "body": "main",
+      "direction": "normal",
+      "distance_mm": 6.0,
+      "hash": "4889ee5ccfa8b3d135e509666e845378cfb540ef485ec26d5ff915fa1ca08fb0",
+      "id": "base",
+      "operation": "new",
+      "profile": "outline",
+      "type": "extrude"
+    },
+    {
+      "body": "main",
+      "depth_mm": 5.0,
+      "diameter_mm": 3.0,
+      "hash": "81fab454386665af5fbbabe3538fa0c9484bd7e61c79fb42850a48b0ad792bf1",
+      "id": "stop",
+      "kind": "plain",
+      "on": {
+        "expect": "one",
+        "face": "base.side[plate.east]"
+      },
+      "points": [
+        {
+          "at_mm": [
+            0.0,
+            3.0
+          ],
+          "id": "a"
+        }
+      ],
+      "through": false,
+      "type": "hole"
+    },
+    {
+      "body": "main",
+      "edges": [
+        {
+          "edge": [
+            "base.end",
+            "base.side[plate.south]"
+          ],
+          "expect": "one",
+          "id": "top"
+        }
+      ],
+      "hash": "6417a2af3a11fe553b5a7b8523574b3031f0bf260b5886504a233f9dbbf4eb9b",
+      "id": "rim",
+      "radius_mm": 1.0,
+      "type": "fillet"
+    }
+  ],
+  "part": "rounded_plate_wider"
+}

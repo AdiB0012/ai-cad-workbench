@@ -29,12 +29,13 @@ use crate::graph::{
     AlignmentPin, AxisRef, BaseAxis, BasePlane, BasePlaneRef, Boolean, BooleanOperation, Chamfer,
     Count, Direction, Dovetail, DovetailEnd, Entity, Expect, Extrude, FaceRef, Feature, Fillet,
     FitClass, FitCorrection, Hole, HoleAt, HoleKind, HolePoint, Loft, MAIN_BODY, Mirror,
-    NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Revolve,
-    SCHEMA_VERSION, Shell, ShellDirection, Sketch, SnapEnd, SnapFit, SplitEnd, SplitJoint,
-    SplitShape, StandardAt, StandardPart, Sweep, Up,
+    NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Polygon, Rect,
+    Revolve, SCHEMA_VERSION, Shell, ShellDirection, Sketch, Slot, SnapEnd, SnapFit, SplitEnd,
+    SplitJoint, SplitShape, StandardAt, StandardPart, Sweep, Up,
 };
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
+use crate::shape::{self, Across, Curve};
 use crate::standard;
 use crate::state::ProjectState;
 use crate::units::Dimension;
@@ -457,6 +458,19 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex
 }
 
+/// One side of shape `id` as the worker takes a line or an arc.
+fn drawn(id: &str, side: &shape::Side) -> Value {
+    let name = format!("{id}.{}", side.name);
+    match side.curve {
+        Curve::Line { from, to } => {
+            json!({ "id": name, "line": { "from_mm": from, "to_mm": to } })
+        }
+        Curve::Arc { from, through, to } => {
+            json!({ "id": name, "arc": { "from_mm": from, "through_mm": through, "to_mm": to } })
+        }
+    }
+}
+
 fn canonical(value: &Value, out: &mut String) {
     match value {
         Value::Object(map) => {
@@ -794,6 +808,10 @@ impl<'g> Resolver<'g> {
     }
 
     fn point(&self, feature: &str, field: &str, point: &Point) -> Result<Value, Error> {
+        self.place(feature, field, point).map(|p| json!(p))
+    }
+
+    fn place(&self, feature: &str, field: &str, point: &Point) -> Result<[f64; 2], Error> {
         let x = self.quantity(
             feature,
             &format!("{field}[0]"),
@@ -806,7 +824,7 @@ impl<'g> Resolver<'g> {
             &point[1],
             Dimension::LENGTH,
         )?;
-        Ok(json!([x, y]))
+        Ok([x, y])
     }
 
     /// An earlier feature by id (rules 2 and 3).
@@ -900,15 +918,7 @@ impl<'g> Resolver<'g> {
                 let Some(&(_, Feature::Sketch(sketch))) = self.index.get(profile) else {
                     return Err(format!("its profile {profile:?} is not a sketch"));
                 };
-                let makes_side = sketch
-                    .entities
-                    .iter()
-                    .any(|e| e.id() == entity && !matches!(e, Entity::Point(_)));
-                if !makes_side {
-                    return Err(format!(
-                        "sketch {profile:?} has no line, arc or circle {entity:?}"
-                    ));
-                }
+                self.has_curve(sketch, entity)?;
                 // A line on the axis sweeps nothing, so it names no face.
                 if let Feature::Revolve(f) = feature
                     && self.on_axis(f, sketch, entity)
@@ -920,6 +930,78 @@ impl<'g> Resolver<'g> {
                 Ok(())
             }
             _ => Err(roles.into()),
+        }
+    }
+
+    /// Whether `sketch` has the curve `name`: a line, an arc or a circle by
+    /// its id, or a shape's side by `<shape>.<side>` (Appendix B, 5.1). The
+    /// largest corner radius leaves out sides the name check cannot know
+    /// of; the worker then makes no face of that name.
+    fn has_curve(&self, sketch: &Sketch, name: &str) -> Result<(), String> {
+        let (id, side) = match name.split_once('.') {
+            Some((id, side)) => (id, Some(side)),
+            None => (name, None),
+        };
+        let entity = sketch
+            .entities
+            .iter()
+            .find(|e| e.id() == id && !matches!(e, Entity::Point(_)));
+        let Some(entity) = entity else {
+            return Err(format!(
+                "sketch {:?} has no line, arc, circle or shape {id:?}",
+                sketch.id
+            ));
+        };
+        let (what, sides) = match entity {
+            Entity::Rect(e) => {
+                let round = e.rect.corner_radius.as_ref().map(|_| shape::CORNERS);
+                let sides = shape::SIDES.into_iter().chain(round.into_iter().flatten());
+                ("rectangle", sides.map(str::to_owned).collect::<Vec<_>>())
+            }
+            Entity::Slot(_) => ("slot", shape::SIDES.map(str::to_owned).into()),
+            Entity::Polygon(e) => {
+                let most = *shape::POLYGON_SIDES.end();
+                let sides = self.whole(&e.polygon.sides).unwrap_or(most).min(most);
+                ("polygon", (1..=sides).map(|i| format!("s{i}")).collect())
+            }
+            Entity::Line(_) | Entity::Arc(_) | Entity::Circle(_) | Entity::Point(_) => {
+                return match side {
+                    None => Ok(()),
+                    Some(_) => Err(format!(
+                        "{id:?} is one curve, so its face is side[{id}]; only a rectangle, a \
+                         slot or a polygon has sides of its own"
+                    )),
+                };
+            }
+        };
+        if side.is_some_and(|side| sides.iter().any(|s| s == side)) {
+            return Ok(());
+        }
+        let list = match (entity, sides.first(), sides.last()) {
+            (Entity::Polygon(_), Some(first), Some(last)) => format!("{first} to {last}"),
+            _ => sides.join(", "),
+        };
+        Err(format!(
+            "{id:?} is a {what}, whose faces are side[{id}.<side>], with the side one of {list}"
+        ))
+    }
+
+    /// The ends of the straight curve `name` of `sketch`, in its frame: a
+    /// line, or a shape's straight side. None when there is none, or when a
+    /// size does not resolve.
+    fn straight(&self, sketch: &Sketch, name: &str) -> Option<[[f64; 2]; 2]> {
+        let length = |source: &str| self.values.resolve(source, Dimension::LENGTH).ok();
+        let place = |p: &Point| Some([length(&p[0])?, length(&p[1])?]);
+        let (id, side) = name.split_once('.').unwrap_or((name, ""));
+        match sketch.entities.iter().find(|e| e.id() == id)? {
+            Entity::Line(e) if side.is_empty() => Some([place(&e.line.from)?, place(&e.line.to)?]),
+            entity => {
+                let sides = self.shape("", "", entity)?.ok()?;
+                match sides.iter().find(|s| s.name == side)?.curve {
+                    Curve::Line { from, to } => Some([from, to]),
+                    Curve::Arc { .. } => None,
+                }
+            }
         }
     }
 
@@ -937,10 +1019,10 @@ impl<'g> Resolver<'g> {
         let Some((origin, dir)) = self.axis_line(&f.axis) else {
             return false;
         };
-        let Some(Entity::Line(line)) = sketch.entities.iter().find(|e| e.id() == entity) else {
+        let Some(ends) = self.straight(sketch, entity) else {
             return false;
         };
-        [&line.line.from, &line.line.to].into_iter().all(|p| {
+        ends.into_iter().all(|p| {
             self.plane_point(sketch, p)
                 .is_some_and(|p| norm(cross(sub(p, origin), dir)) <= ON_AXIS_MM)
         })
@@ -963,11 +1045,9 @@ impl<'g> Resolver<'g> {
                 let Some(&(_, Feature::Sketch(sketch))) = self.index.get(sid) else {
                     return None;
                 };
-                let Some(Entity::Line(e)) = sketch.entities.iter().find(|e| e.id() == eid) else {
-                    return None;
-                };
-                let a = self.plane_point(sketch, &e.line.from)?;
-                let b = self.plane_point(sketch, &e.line.to)?;
+                let [a, b] = self.straight(sketch, eid)?;
+                let a = self.plane_point(sketch, a)?;
+                let b = self.plane_point(sketch, b)?;
                 let d = sub(b, a);
                 let length = norm(d);
                 (length > ON_AXIS_MM).then(|| (a, d.map(|c| c / length)))
@@ -978,16 +1058,14 @@ impl<'g> Resolver<'g> {
 
     /// A sketch point in part space, when the sketch lies on a base plane
     /// (Appendix B, 4.2: the frames of XY, XZ and YZ).
-    fn plane_point(&self, sketch: &Sketch, point: &Point) -> Option<[f64; 3]> {
+    fn plane_point(&self, sketch: &Sketch, [a, b]: [f64; 2]) -> Option<[f64; 3]> {
         let PlaneRef::Base(base) = &sketch.on else {
             return None;
         };
-        let length = |source: &str| self.values.resolve(source, Dimension::LENGTH).ok();
         let offset = match &base.offset {
-            Some(source) => length(source)?,
+            Some(source) => self.values.resolve(source, Dimension::LENGTH).ok()?,
             None => 0.0,
         };
-        let (a, b) = (length(&point[0])?, length(&point[1])?);
         Some(match base.plane {
             BasePlane::Xy => [a, b, offset],
             BasePlane::Xz => [a, -offset, b],
@@ -1324,6 +1402,11 @@ impl<'g> Resolver<'g> {
             (None, Some(polar)) => &polar.count,
             _ => return None,
         };
+        self.whole(count)
+    }
+
+    /// A count that resolves to a whole number, one or more.
+    fn whole(&self, count: &Count) -> Option<u32> {
         let n = match count {
             Count::Number(n) => f64::from(*n),
             Count::Expr(source) => self.values.resolve(source, Dimension::NONE).ok()?,
@@ -1484,6 +1567,11 @@ impl<'g> Resolver<'g> {
                     format!("another entity has id {:?}", entity.id()),
                 ));
             }
+            // The worker gets a shape as the lines and arcs it is made of.
+            if let Some(sides) = self.shape(id, &field, entity) {
+                entities.extend(sides?.iter().map(|side| drawn(entity.id(), side)));
+                continue;
+            }
             entities.push(match entity {
                 Entity::Line(e) => json!({ "id": e.id, "line": {
                     "from_mm": self.point(id, &format!("{field}.line.from"), &e.line.from)?,
@@ -1501,6 +1589,7 @@ impl<'g> Resolver<'g> {
                 Entity::Point(e) => json!({ "id": e.id, "point": {
                     "at_mm": self.point(id, &format!("{field}.point.at"), &e.point.at)?,
                 }}),
+                Entity::Rect(_) | Entity::Slot(_) | Entity::Polygon(_) => continue,
             });
         }
         if entities.is_empty() {
@@ -1509,6 +1598,102 @@ impl<'g> Resolver<'g> {
         Ok(json!({
             "id": id, "type": "sketch", "body": body, "on": on, "entities": entities,
         }))
+    }
+
+    /// A shape's sides, drawn from its sizes; None for any other entity.
+    /// `field` is the entity's own in feature `id`.
+    fn shape(
+        &self,
+        id: &str,
+        field: &str,
+        entity: &Entity,
+    ) -> Option<Result<Vec<shape::Side>, Error>> {
+        match entity {
+            Entity::Line(_) | Entity::Arc(_) | Entity::Circle(_) | Entity::Point(_) => None,
+            Entity::Rect(e) => Some(self.rect(id, &format!("{field}.rect"), &e.rect)),
+            Entity::Slot(e) => Some(self.slot(id, &format!("{field}.slot"), &e.slot)),
+            Entity::Polygon(e) => Some(self.polygon(id, &format!("{field}.polygon"), &e.polygon)),
+        }
+    }
+
+    /// A shape's own turn in degrees, none when it is not given.
+    fn shape_angle(&self, id: &str, field: &str, angle: Option<&str>) -> Result<f64, Error> {
+        angle.map_or(Ok(0.0), |source| {
+            self.quantity(id, &format!("{field}.angle"), source, Dimension::ANGLE)
+        })
+    }
+
+    fn rect(&self, id: &str, field: &str, e: &Rect) -> Result<Vec<shape::Side>, Error> {
+        let centre = self.place(id, &format!("{field}.centre"), &e.centre)?;
+        let length = self.positive(id, &format!("{field}.length"), &e.length)?;
+        let width = self.positive(id, &format!("{field}.width"), &e.width)?;
+        let at = format!("{field}.corner_radius");
+        let radius = match &e.corner_radius {
+            Some(source) => Some(self.positive(id, &at, source)?),
+            None => None,
+        };
+        let place = shape::Place::new(centre, self.shape_angle(id, field, e.angle.as_deref())?);
+        shape::rect(place, length, width, radius).map_err(|shape::RadiusTooLarge { largest_mm }| {
+            // Read to the micrometre, the largest one rounded down so that
+            // it fits as the message gives it.
+            let shown = |mm: f64| (mm * 1e3).round() / 1e3;
+            self.error(
+                id,
+                &at,
+                format!(
+                    "a corner radius of {} mm does not fit a rectangle of {} x {} mm; the \
+                     largest that fits is {} mm, half its shorter side",
+                    shown(radius.unwrap_or_default()),
+                    shown(length),
+                    shown(width),
+                    (largest_mm * 1e3 + 1e-6).floor() / 1e3,
+                ),
+            )
+        })
+    }
+
+    fn slot(&self, id: &str, field: &str, e: &Slot) -> Result<Vec<shape::Side>, Error> {
+        let centre = self.place(id, &format!("{field}.centre"), &e.centre)?;
+        let between = self.positive(id, &format!("{field}.between_centres"), &e.between_centres)?;
+        let width = self.positive(id, &format!("{field}.width"), &e.width)?;
+        let place = shape::Place::new(centre, self.shape_angle(id, field, e.angle.as_deref())?);
+        Ok(shape::slot(place, between, width))
+    }
+
+    fn polygon(&self, id: &str, field: &str, e: &Polygon) -> Result<Vec<shape::Side>, Error> {
+        let centre = self.place(id, &format!("{field}.centre"), &e.centre)?;
+        let at = format!("{field}.sides");
+        if let Count::Expr(source) = &e.sides {
+            self.quantity(id, &at, source, Dimension::NONE)?;
+        }
+        let sides = self
+            .whole(&e.sides)
+            .filter(|n| shape::POLYGON_SIDES.contains(n))
+            .ok_or_else(|| {
+                let (least, most) = (shape::POLYGON_SIDES.start(), shape::POLYGON_SIDES.end());
+                self.error(
+                    id,
+                    &at,
+                    format!("a polygon has a whole number of sides from {least} to {most}"),
+                )
+            })?;
+        let across = match (&e.across_flats, &e.across_corners) {
+            (Some(d), None) => {
+                Across::Flats(self.positive(id, &format!("{field}.across_flats"), d)?)
+            }
+            (None, Some(d)) => {
+                Across::Corners(self.positive(id, &format!("{field}.across_corners"), d)?)
+            }
+            _ => {
+                return Err(self.error(
+                    id,
+                    field,
+                    "a polygon takes across_flats or across_corners, exactly one of them",
+                ));
+            }
+        };
+        let place = shape::Place::new(centre, self.shape_angle(id, field, e.angle.as_deref())?);
+        Ok(shape::polygon(place, sides, across))
     }
 
     fn extrude(&mut self, f: &'g Extrude) -> Result<Value, Error> {
@@ -1567,18 +1752,21 @@ impl<'g> Resolver<'g> {
         if f.path == f.profile {
             return Err(self.error(id, "path", "the path is another sketch than the profile"));
         }
-        if let Some(circle) = path
-            .entities
-            .iter()
-            .find(|e| matches!(e, Entity::Circle(_)))
-        {
+        let closed = path.entities.iter().find_map(|e| match e {
+            Entity::Circle(_) => Some(("circle", e.id())),
+            Entity::Rect(_) => Some(("rectangle", e.id())),
+            Entity::Slot(_) => Some(("slot", e.id())),
+            Entity::Polygon(_) => Some(("polygon", e.id())),
+            Entity::Line(_) | Entity::Arc(_) | Entity::Point(_) => None,
+        });
+        if let Some((what, closed)) = closed {
             return Err(self.error(
                 id,
                 "path",
                 format!(
-                    "path {:?} has circle {:?}, which is closed; a path is open lines and arcs",
-                    f.path,
-                    circle.id()
+                    "path {:?} has {what} {closed:?}, which is closed; a path is open lines and \
+                     arcs",
+                    f.path
                 ),
             ));
         }
@@ -2714,15 +2902,14 @@ impl<'g> Resolver<'g> {
                     return Err(self.error(
                         id,
                         &field,
-                        format!("{:?} is not <sketch>.<line>", line.sketch_line),
+                        format!(
+                            "{:?} is not <sketch>.<line> or <sketch>.<shape>.<side>",
+                            line.sketch_line
+                        ),
                     ));
                 };
                 let found = self.sketch_ref(id, &field, sketch)?;
-                if !found
-                    .entities
-                    .iter()
-                    .any(|e| e.id() == entity && matches!(e, Entity::Line(_)))
-                {
+                if self.straight(found, entity).is_none() {
                     return Err(self.error(
                         id,
                         &field,
@@ -2976,8 +3163,8 @@ mod tests {
             ("s.end", "a sketch, which makes no faces"),
             ("plate.wall", "an extrude makes start, end and side"),
             ("plate[1].end", "an extrude makes start, end and side"),
-            ("plate.side[mid]", "no line, arc or circle \"mid\""),
-            ("plate.side[z]", "no line, arc or circle \"z\""),
+            ("plate.side[mid]", "no line, arc, circle or shape \"mid\""),
+            ("plate.side[z]", "no line, arc, circle or shape \"z\""),
         ] {
             let err = request(&graph(with(plate(), on_face(face))), &ok()).unwrap_err();
             let (feature, field, msg) = feature_error(err);
@@ -3278,7 +3465,7 @@ mod tests {
         .unwrap_err();
         let msg = feature_error(err).2;
         assert!(
-            msg.contains("sketch \"l1\" has no line, arc or circle \"c2\""),
+            msg.contains("sketch \"l1\" has no line, arc, circle or shape \"c2\""),
             "{msg}"
         );
 

@@ -34,6 +34,8 @@ pub enum Tail {
 pub enum Role {
     Start,
     End,
+    /// The face swept from a sketch's curve: an entity's id, or a shape's
+    /// side as `<entity>.<side>`, such as `plate.south`.
     Side(String),
     Face,
     FaceOf(String),
@@ -224,9 +226,12 @@ impl<'t> Parser<'t> {
         let role = match word {
             "side" => {
                 self.expect("[")?;
-                let id = self.identifier()?;
+                let mut curve = self.identifier()?;
+                if self.eat(".") {
+                    curve = format!("{curve}.{}", self.identifier()?);
+                }
                 self.expect("]")?;
-                Role::Side(id)
+                Role::Side(curve)
             }
             "face" if self.eat("[") => {
                 let id = self.identifier()?;
@@ -288,6 +293,8 @@ mod tests {
         for text in [
             "floor.end",
             "floor.side[e_nose]",
+            "floor.side[plate.south_east]",
+            "body_shell.inner[floor.side[plate.south]]",
             "servo_inserts[front].wall",
             "strap_holes[p_left].wall",
             "vents[2]/vent[a].wall",
@@ -332,6 +339,9 @@ mod tests {
             ("floor.side", "expected \"[\""),
             ("floor.side[]", "expected an id"),
             ("floor.side[a", "expected \"]\""),
+            ("floor.side[a.]", "expected an id"),
+            ("floor.side[a.b.c]", "expected \"]\""),
+            ("rim.face[a.b]", "expected \"]\""),
             ("Floor.end", "expected an id"),
             ("floor[].end", "expected a copy index"),
             ("floor.end ", "goes on after its end"),

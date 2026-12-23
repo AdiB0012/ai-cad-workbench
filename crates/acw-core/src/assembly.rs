@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{Error, Fault};
-use crate::graph::BaseAxis;
+use crate::graph::{BaseAxis, Quantity};
 use crate::params::Evaluation;
 use crate::skeleton::{Frame, FrameKind, Point3, along, point_fields};
 use crate::state::ProjectState;
@@ -125,6 +125,16 @@ impl Placement {
         [("offset", &self.offset), ("turn", &self.turn)]
             .into_iter()
             .filter_map(|(field, point)| Some(point_fields(field, point.as_ref()?)))
+            .flatten()
+            .collect()
+    }
+
+    /// The same expressions, to be written anew, as when a parameter gets
+    /// another name.
+    pub fn quantities_mut(&mut self) -> Vec<&mut Quantity> {
+        [&mut self.offset, &mut self.turn]
+            .into_iter()
+            .flatten()
             .flatten()
             .collect()
     }

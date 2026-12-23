@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.13, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.14, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,20 @@ Dec 23, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.14
+
+Version 0.14 adds shapes to a sketch: a rectangle with sharp or round corners, a slot and a regular polygon, each one entity by its sizes (ACW-93, F-101).
+
+| Area | Change |
+| --- | --- |
+| 3 | A shape's sides are not in the file. |
+| 4.2 | New: "Entities". What each entity holds, and the sides a shape has. |
+| 4.3 | An output name takes a curve's name, which for a side of a shape is `<shape>.<side>`. A sweep's path takes no shape. |
+| 5.1 | Rule 1 names a shape's sides, and the grammar takes `side[<shape>.<side>]`. |
+| 5.2 | A straight side of a shape can be a sketch line. |
+| 6 | Rule 11: the sizes a shape can have. Rule 2 covers a side's name. |
+| 7 | The schema version stays 1, as for a new feature type. |
 
 ### Changes in version 0.13
 
@@ -180,9 +194,9 @@ The file is pretty-printed with stable key order, so a git diff shows only what 
 
 ## 3. Values
 
-- **Identifiers** match `[a-z][a-z0-9_]*`. Feature ids, body ids and aliases are unique within the part. Sketch entity ids are unique within their sketch.
+- **Identifiers** match `[a-z][a-z0-9_]*`. Feature ids, body ids and aliases are unique within the part. Sketch entity ids are unique within their sketch. The sides of a shape have fixed names (section 4.2), which the file never lists.
 - **Quantities** are expression strings with units, such as `"6 mm"`, `"floor_t + 2 mm"` or `"90 deg"`. The core parses them, checks their units and resolves them to millimetres or degrees in double precision (F-102, NF-21). A length or angle without a unit is `INVALID_INPUT`. The expression grammar belongs to F-102 (ACW-25).
-- **Counts** are positive integers or expressions without a unit.
+- **Counts** are positive integers or expressions without a unit. A polygon's `sides` is one, from 3 to 100.
 - **Points** are `[x, y]` pairs of quantities in a sketch frame (section 4.2).
 - **Sizes with a name are not quantities.** A standard part stores its size's name, such as `"M3"` or `"608"`. A hole by kind stores the kind and a size name, such as `"M3"` or `"623"` for a bearing. The schema refuses a diameter on such a hole. Only a `plain` hole takes a diameter.
 
@@ -198,7 +212,7 @@ The file is pretty-printed with stable key order, so a git diff shows only what 
 | `suppressed` | `true` leaves the feature out of the rebuild (F-107). Its names then do not exist | No |
 | `body` | The body the feature works on. Default `main`. With `operation: new` it is the body the feature makes. A `standard_part` works on none and has no `body` | No |
 
-### 4.2 Sketch frames
+### 4.2 Sketch frames and entities
 
 A sketch lies on a base plane (`XY`, `XZ`, `YZ`) with an optional offset, or on a planar face.
 
@@ -222,17 +236,47 @@ The frame follows the face when an upstream edit moves it. A face reference with
 
 Hole positions use the same frame on the face they are drilled into. Standard parts use the frame of the base plane or the face they stand on.
 
+**Entities.** A sketch holds curves, points and shapes, each with an id. An entity holds its `id` and one of these:
+
+| Entity | Holds | What it draws |
+| --- | --- | --- |
+| `line` | `from`, `to` | A straight line |
+| `arc` | `from`, `through`, `to` | The arc through the three points |
+| `circle` | `centre`, `d` | A circle by its diameter |
+| `point` | `at` | A point, such as a hole's centre |
+| `rect` | `centre`, `length`, `width`, optional `corner_radius`, optional `angle` | A rectangle with sharp corners, or with round ones of `corner_radius` |
+| `slot` | `centre`, `between_centres`, `width`, optional `angle` | A straight slot with round ends, `between_centres` from the middle of one end to that of the other |
+| `polygon` | `centre`, `sides`, either `across_flats` or `across_corners`, optional `angle` | A regular polygon |
+
+The last three are shapes. The file keeps a shape as its sizes, each a quantity like any other, so a rounded plate is one entity with one corner radius. The core works out the lines and the arcs when it builds the rebuild request (AD-04).
+
+- **`angle`** turns a shape about its centre, from the frame's first axis toward the second. Absent, it is not turned. A rectangle's `length` and a slot's run lie along the turned first axis, and a polygon's first corner lies on it.
+- **A polygon's width** is a diameter: `across_flats` that of the circle that touches every side, `across_corners` that of the circle through its corners. With an even number of sides, these are the widths a wrench or a caliper measures, so an M3 nut has 6 sides and `across_flats` of 5.5 mm.
+- **The largest corner radius** is half the shorter of `length` and `width`. A larger one is refused, and the error names the largest that fits. At the largest, the round corners take up the two shorter sides, or all four sides of a square.
+
+Each side of a shape has a fixed name. It stays when a size changes, so the faces swept from it keep their names (F-106):
+
+| Shape | Straight sides | Round sides |
+| --- | --- | --- |
+| `rect` | `south`, `east`, `north`, `west` | `south_east`, `north_east`, `north_west`, `south_west`, only with a `corner_radius` |
+| `slot` | `south`, `north` | `east`, `west`: its two ends |
+| `polygon` | `s1`, `s2` and so on, counter-clockwise from its first corner | none |
+
+`south` to `west` are those of a map on which the turned first axis points east and the second north. They turn with the shape. Words such as `front`, `top` or `right` would say something about the part, and a sketch can lie any way in it.
+
+For example, `{"id": "plate", "rect": {"centre": ["0 mm", "0 mm"], "length": "plate_l", "width": "40 mm", "corner_radius": "5 mm"}}`, extruded as `floor`, gives the faces `floor.side[plate.south]`, `floor.side[plate.south_east]` and so on, and an edge between `floor.end` and `floor.side[plate.north]` stays rounded when the corner radius changes.
+
 ### 4.3 Feature types
 
-Every feature type of F-101 is here. "Output names" are the faces a feature names when it makes them (section 5.1). Here `f` is the feature id.
+Every feature type of F-101 is here. "Output names" are the faces a feature names when it makes them (section 5.1). Here `f` is the feature id, and `<curve>` the name of a curve of the sketch: the id of a line, an arc or a circle, or `<shape>.<side>` for a side of a shape (section 4.2).
 
 | Type | Inputs | Output names |
 | --- | --- | --- |
-| `sketch` | `on` (plane or face), `entities`: lines, arcs, circles and points, each with an id. `constraints` is reserved for F-108 (R2) and is empty in R1 | none; its entities name the faces made from them |
-| `extrude` | `profile` (a sketch id), `distance` (the total length), `direction` (`normal`, `reverse`, `symmetric`), `operation` | `f.start`, `f.end`, `f.side[<entity>]` |
-| `revolve` | `profile`, `axis`, `angle` (default 360 deg), `operation` | `f.side[<entity>]`; `f.start` and `f.end` when the angle is below 360 deg |
-| `loft` | `profiles` (two or more sketch ids), `ruled`, `operation` | `f.side[<entity of the first profile>]`, `f.start`, `f.end` |
-| `sweep` | `profile`, `path` (a sketch of open entities), `operation` | `f.side[<entity>]`, `f.start`, `f.end` |
+| `sketch` | `on` (plane or face), `entities`: lines, arcs, circles, points and shapes, each with an id (section 4.2). `constraints` is reserved for F-108 (R2) and is empty in R1 | none; its entities name the faces made from them |
+| `extrude` | `profile` (a sketch id), `distance` (the total length), `direction` (`normal`, `reverse`, `symmetric`), `operation` | `f.start`, `f.end`, `f.side[<curve>]` |
+| `revolve` | `profile`, `axis`, `angle` (default 360 deg), `operation` | `f.side[<curve>]`; `f.start` and `f.end` when the angle is below 360 deg |
+| `loft` | `profiles` (two or more sketch ids), `ruled`, `operation` | `f.side[<curve of the first profile>]`, `f.start`, `f.end` |
+| `sweep` | `profile`, `path` (a sketch of lines and arcs that stay open, so no circle and no shape), `operation` | `f.side[<curve>]`, `f.start`, `f.end` |
 | `fillet` | `edges` (edge references, each with an `id`), `radius` | `f.face`: all new faces; `f.face[<id>]`: those from the edge reference with that id |
 | `chamfer` | `edges`, `distance`, optional `distance2`. `distance` lies on the edge's first face, `distance2` on its second | as for `fillet` |
 | `shell` | `open` (one or more face references), `thickness`, `direction` (`inward`, `outward`) | `f.inner[<outer face name>]`; an opened face becomes the rim and keeps its name |
@@ -337,9 +381,9 @@ Section 8 lists the feature types that are not defined yet.
 
 These rules held in every R0 reference test (ACW-17). They make AD-06 concrete.
 
-1. **Sketch entities keep their ids.** A tool that moves an entity, changes its length or trims it keeps the id. A new entity gets a new id, and so does an entity that is deleted and drawn again.
+1. **Sketch entities keep their ids.** A tool that moves an entity, changes its length or trims it keeps the id. A new entity gets a new id, and so does an entity that is deleted and drawn again. A shape's sides keep their names whatever its sizes, its place and its turn are.
 2. **A feature names its faces when it makes them**, from what the operation itself reports. The names are the output names in section 4.3:
-   - a side face takes the id of the sketch entity it was swept from;
+   - a side face takes the id of the sketch entity it was swept from, and for a shape the side's name after it;
    - a hole or a standard part takes the id of its point, and a fillet face the id of its edge reference;
    - a pattern copy takes its step along the pattern.
 
@@ -353,7 +397,8 @@ Grammar of a face name:
 
 ```
 name     = feature, [ "[", key, "]" ], ( ".", role | "/", name )
-role     = "start" | "end" | "side[" identifier "]" | "face" | "face[" identifier "]"
+role     = "start" | "end" | "side[" identifier, [ ".", identifier ] "]"
+         | "face" | "face[" identifier "]"
          | "inner[" name "]" | "wall" | "floor" | "nut" | "seat" | "opening"
          | "top" | "bottom" | "outer" | "bore" | "flats" | "chamfer"
          | "head" | "under" | "shank" | "socket"
@@ -362,6 +407,8 @@ key      = index | identifier      (an index for a pattern copy, an id for a hol
                                     part)
 feature  = identifier              index = digit, { digit }
 ```
+
+In `side[plate.south]`, the second identifier is a side of the shape `plate`.
 
 Examples from the sample: `floor.end`, `floor.side[e_nose]`, `servo_inserts[front].wall`, `strap_holes[p_left].wall`, `vents[2]/vent[a].wall`, `axles[1]/axle_boss.side[c]`, `rail_round.face[rail]`.
 
@@ -372,14 +419,14 @@ Examples from the sample: `floor.end`, `floor.side[e_nose]`, `servo_inserts[fron
 | Face | `{"face": "floor.end"}` | One face. Add `"expect": "all"` to accept every piece of a split face |
 | Edge | `{"edge": ["floor.end", "floor.side[e_nose]"]}` | The edge the two faces share. `expect` as for faces |
 | Plane | `{"plane": "XY", "offset": "4 mm"}`, or a face reference to a planar face | A sketch plane or mirror plane |
-| Axis | `{"axis": "Z"}`, an edge reference to a straight edge, or `{"sketch_line": "outline.e_axis"}`. `"reverse": true` turns any of them round | A revolve, pattern or direction axis |
+| Axis | `{"axis": "Z"}`, an edge reference to a straight edge, or `{"sketch_line": "outline.e_axis"}`: a line of a sketch, or a straight side of a shape as `"outline.plate.south"`. `"reverse": true` turns any of them round | A revolve, pattern or direction axis |
 
 A reference may only name a feature that comes earlier in the list.
 
 An axis has a sense, so a pattern or a revolve never depends on how the kernel orients an edge:
 
 - `X`, `Y` and `Z` point the positive way;
-- a sketch line points from its `from` to its `to`;
+- a sketch line points from its `from` to its `to`, and a side of a shape counter-clockwise round it;
 - an edge points along the first face's outward normal crossed with the second's, taken at the edge's middle.
 
 ### 5.3 Cross-part references
@@ -428,7 +475,7 @@ The core compares the report with the part's last good rebuild. A reference that
 The JSON Schema checks the structure. The core then checks:
 
 1. **Unique ids.** Feature ids, body ids and aliases are unique. Ids are also unique within each sketch's entities, each hole's, standard part's, pin's, alignment pin's, snap fit's or split joint's points and each fillet's or chamfer's edge references.
-2. **References.** Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). The key in a `side[...]`, `face[...]`, hole, standard part, pin, alignment pin, snap fit or split joint name is an id the feature has. A pattern copy's index lies below the pattern's count.
+2. **References.** Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). A side of a shape is one the shape has. The key in a `side[...]`, `face[...]`, hole, standard part, pin, alignment pin, snap fit or split joint name is an id the feature has. A pattern copy's index lies below the pattern's count.
 3. **Targets.** `profile`, `profiles`, `path`, `features`, `tool`, and the `at.sketch` or `at.hole` of a hole, a standard part, a pin, an alignment pin or a snap fit name earlier sketches, features or bodies of the right kind. A sketch that `at` names has point entities. A hole that it names is not suppressed.
 4. **Bodies.** `new` makes a body that does not exist yet. Every other feature works on a body that an earlier feature made and no `boolean` has used up. A sketch on a face works on the body that carries the face; on a standard part's face it names a body itself, as on a base plane. A `boolean` tool is such a body, other than the feature's own, and the `boolean` uses it up. A `standard_part` works on no body, so it may come before the first one, and no rule counts it as one. An R1 part ends with exactly one body.
 5. **Aliases.** Every alias points at a face name that some feature makes.
@@ -437,13 +484,14 @@ The JSON Schema checks the structure. The core then checks:
 8. **Standard parts.** The size exists in the tables, in its style and length. A standard part's faces may be measured, take an alias, and give the plane of a sketch, a mirror or another standard part. Everything else works on a body: a hole's face, a fillet's or chamfer's edges, a shell's open faces and an axis along an edge refuse them.
 9. **Fit corrections.** A `fit_correction` stands on a `hole`, a pin's or an alignment pin's hole, a dovetail's slot, a snap fit's catch or a split joint's socket, never on the end that is built as given. Its `value` is the one the feature's fit rests on, and its `per_side` lies within the fit table's limits: 0 to 1 mm for a clearance, 0 to 0.5 mm for the hole shrink, and up to 0.5 mm either way for a plain hole. A plain hole with one needs a target, as a hole by kind does.
 10. **Orientation.** An `orientation` holds a `face` or an `up`, never both, and a `face` is a face name. The face need not exist any more: when an edit takes it away, or lets the part reach past it, the rebuild goes through and says that the part cannot lie that way (AD-17). No other face takes its place (F-106).
+11. **Shapes.** A shape's sizes are above zero, and a polygon has 3 to 100 sides and exactly one width. A `corner_radius` is at most half the rectangle's shorter side. A side that the largest radius takes up has no face, so a reference to it is `REF_NOT_FOUND` in the rebuild.
 
 A failed check is `INVALID_INPUT` and names the feature and the field.
 
 ## 7. Versions and migration
 
 - `schema_version` names this schema's version. A change to a feature type, a name or a reference form is a new schema version.
-- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail`, `snap_fit` and `split_joint` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction` or a part's `orientation`.
+- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail`, `snap_fit` and `split_joint` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction` or a part's `orientation`, and for a new sketch entity such as `rect`, `slot` and `polygon`.
 - On open, the core backs the project up and migrates the file through every version in order (NF-22).
 - The project's other files, such as `skeleton.json` and `assembly.json`, carry versions of their own (architecture, "Files").
 - A feature type's meaning never changes under one schema version. Tools may get new versions (`add_hole@2`) that write the same feature types.

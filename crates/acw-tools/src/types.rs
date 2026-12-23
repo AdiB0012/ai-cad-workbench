@@ -253,6 +253,15 @@ quantity!(
     "{} is not a count: a whole number of 1 or more"
 );
 
+quantity!(
+    /// How many sides a regular polygon has: 3 to 100, or an expression.
+    Sides, "sides",
+    "3 to 100, or an expression.",
+    number_schema: { "type": "integer", "minimum": 3, "maximum": 100 },
+    check: |n| (3.0..=100.0).contains(&n) && n.fract() == 0.0,
+    "{} is not a number of sides: a whole number from 3 to 100"
+);
+
 /// A 2D point in a sketch's plane, in millimetres.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -677,13 +686,14 @@ pub enum BaseAxis {
     Z,
 }
 
-/// True for `sketch.line`: a sketch id and a line id.
+/// True for `sketch.line`, a sketch id and a line id, and for
+/// `sketch.shape.side`, a straight side of a shape.
 pub fn is_sketch_line(text: &str) -> bool {
-    text.split_once('.')
-        .is_some_and(|(sketch, line)| is_id(sketch) && is_id(line))
+    (2..=3).contains(&text.split('.').count()) && text.split('.').all(is_id)
 }
 
-/// A line of a sketch, as `sketch.line`.
+/// A line of a sketch, as `sketch.line`, or a straight side of a shape, as
+/// `sketch.shape.side`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct SketchLine(String);
@@ -695,7 +705,8 @@ impl<'de> Deserialize<'de> for SketchLine {
             Ok(Self(text))
         } else {
             Err(de::Error::custom(format!(
-                "{text:?} is not a sketch line: a sketch id, a dot and a line id"
+                "{text:?} is not a sketch line: a sketch id, a dot and a line id, \
+                 or a shape id, a dot and its side"
             )))
         }
     }
@@ -709,7 +720,7 @@ impl JsonSchema for SketchLine {
         "sketch_line".into()
     }
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({ "type": "string", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$" })
+        json_schema!({ "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*){1,2}$" })
     }
 }
 
@@ -829,6 +840,109 @@ pub struct SketchPoint {
     pub at_mm: Point,
 }
 
+/// A rectangle around its centre. Its sides are south, east, north and west,
+/// as on a map with the length running east; a round corner is south_east
+/// and so on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Rect {
+    pub centre_mm: Point,
+    /// Along the sketch's first axis, turned by angle_deg.
+    pub length_mm: PositiveLength,
+    pub width_mm: PositiveLength,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_radius_mm: Option<PositiveLength>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle_deg: Option<Angle>,
+}
+
+/// A straight slot with round ends, along the sketch's first axis turned by
+/// angle_deg. Its sides are named like a rect's: the round ends are east and
+/// west.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline)]
+pub struct Slot {
+    pub centre_mm: Point,
+    /// Between the centres of its round ends: how far a screw in it moves.
+    pub between_centres_mm: PositiveLength,
+    pub width_mm: PositiveLength,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle_deg: Option<Angle>,
+}
+
+/// A regular polygon, by exactly one of its widths.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Polygon {
+    pub centre_mm: Point,
+    pub sides: Sides,
+    #[serde(flatten)]
+    pub across: Across,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub angle_deg: Option<Angle>,
+}
+
+/// The width that sizes a polygon.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub enum Across {
+    /// The diameter of the circle that touches every side.
+    #[serde(rename = "across_flats_mm")]
+    Flats(PositiveLength),
+    /// The diameter of the circle through its corners.
+    #[serde(rename = "across_corners_mm")]
+    Corners(PositiveLength),
+}
+
+/// A regular polygon, sized by one of its widths. Its sides are s1, s2 and so
+/// on, counter-clockwise from its first corner.
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(inline, transform = one_width)]
+struct RawPolygon {
+    centre_mm: Point,
+    sides: Sides,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    across_flats_mm: Option<PositiveLength>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    across_corners_mm: Option<PositiveLength>,
+    /// Where its first corner lies, from the sketch's first axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    angle_deg: Option<Angle>,
+}
+
+/// Exactly one width, in the schema as in [`Polygon`]'s reading.
+fn one_width(schema: &mut Schema) {
+    schema.insert(
+        "oneOf".into(),
+        serde_json::json!([
+            { "required": ["across_flats_mm"] },
+            { "required": ["across_corners_mm"] }
+        ]),
+    );
+}
+
+impl<'de> Deserialize<'de> for Polygon {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = RawPolygon::deserialize(deserializer)?;
+        let across = match (raw.across_flats_mm, raw.across_corners_mm) {
+            (Some(flats), None) => Across::Flats(flats),
+            (None, Some(corners)) => Across::Corners(corners),
+            _ => {
+                return Err(de::Error::custom(
+                    "a polygon takes exactly one of across_flats_mm and across_corners_mm",
+                ));
+            }
+        };
+        Ok(Self {
+            centre_mm: raw.centre_mm,
+            sides: raw.sides,
+            across,
+            angle_deg: raw.angle_deg,
+        })
+    }
+}
+
 /// The geometry of a sketch entity: exactly one of these.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -837,6 +951,9 @@ pub enum Shape {
     Arc(Arc),
     Circle(Circle),
     Point(SketchPoint),
+    Rect(Rect),
+    Slot(Slot),
+    Polygon(Polygon),
 }
 
 /// A sketch entity: an id that names the faces made from it, and exactly
@@ -856,6 +973,9 @@ struct RawEntity {
     arc: Option<Arc>,
     circle: Option<Circle>,
     point: Option<SketchPoint>,
+    rect: Option<Rect>,
+    slot: Option<Slot>,
+    polygon: Option<Polygon>,
 }
 
 impl<'de> Deserialize<'de> for Entity {
@@ -866,12 +986,16 @@ impl<'de> Deserialize<'de> for Entity {
             raw.arc.map(Shape::Arc),
             raw.circle.map(Shape::Circle),
             raw.point.map(Shape::Point),
+            raw.rect.map(Shape::Rect),
+            raw.slot.map(Shape::Slot),
+            raw.polygon.map(Shape::Polygon),
         ];
         let mut found = shapes.into_iter().flatten();
         match (found.next(), found.next()) {
             (Some(shape), None) => Ok(Self { id: raw.id, shape }),
             _ => Err(de::Error::custom(
-                "an entity has an id and exactly one of line, arc, circle or point",
+                "an entity has an id and exactly one of line, arc, circle, point, rect, slot \
+                 or polygon",
             )),
         }
     }
@@ -887,13 +1011,19 @@ impl JsonSchema for Entity {
         let arc = generator.subschema_for::<Arc>();
         let circle = generator.subschema_for::<Circle>();
         let point = generator.subschema_for::<SketchPoint>();
+        let rect = generator.subschema_for::<Rect>();
+        let slot = generator.subschema_for::<Slot>();
+        let polygon = generator.subschema_for::<RawPolygon>();
         json_schema!({
             "type": "object",
             "required": ["id"],
             "minProperties": 2,
             "maxProperties": 2,
             "additionalProperties": false,
-            "properties": { "id": id, "line": line, "arc": arc, "circle": circle, "point": point }
+            "properties": {
+                "id": id, "line": line, "arc": arc, "circle": circle, "point": point,
+                "rect": rect, "slot": slot, "polygon": polygon
+            }
         })
     }
 }
@@ -1126,7 +1256,7 @@ mod tests {
         assert!(matches!(circle.unwrap().shape, Shape::Circle(_)));
         let err = read::<Entity>(json!({"id": "c"})).unwrap_err();
         assert!(
-            err.contains("exactly one of line, arc, circle or point"),
+            err.contains("exactly one of line, arc, circle, point, rect, slot or polygon"),
             "{err}"
         );
         let err = read::<Entity>(json!({"id": "c", "spline": {}})).unwrap_err();
@@ -1141,6 +1271,45 @@ mod tests {
         let input = json!({"id": "l", "line": {"from_mm": [0, 0.5], "to_mm": [1, {"expr": "w"}]}});
         let entity: Entity = serde_json::from_value(input.clone()).unwrap();
         assert_eq!(serde_json::to_value(&entity).unwrap(), input);
+    }
+
+    #[test]
+    fn shapes_take_their_sizes_and_write_themselves_back() {
+        for input in [
+            json!({"id": "r", "rect": {"centre_mm": [0, 0], "length_mm": 60, "width_mm": 40}}),
+            json!({"id": "r", "rect": {"centre_mm": [0, 0], "length_mm": {"expr": "l"},
+                   "width_mm": 40, "corner_radius_mm": 5, "angle_deg": -30}}),
+            json!({"id": "s", "slot": {"centre_mm": [0, 0], "between_centres_mm": 8,
+                   "width_mm": 3.4}}),
+            json!({"id": "p", "polygon": {"centre_mm": [0, 0], "sides": 6,
+                   "across_flats_mm": 5.5}}),
+            json!({"id": "p", "polygon": {"centre_mm": [0, 0], "sides": {"expr": "n"},
+                   "across_corners_mm": 8, "angle_deg": 30}}),
+        ] {
+            let entity: Entity = serde_json::from_value(input.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&entity).unwrap(), input);
+        }
+        let polygon = |patch: serde_json::Value| {
+            let mut polygon = json!({"centre_mm": [0, 0], "sides": 6});
+            for (key, value) in patch.as_object().unwrap() {
+                polygon[key] = value.clone();
+            }
+            read::<Entity>(json!({"id": "p", "polygon": polygon})).unwrap_err()
+        };
+        for patch in [
+            json!({}),
+            json!({"across_flats_mm": 4, "across_corners_mm": 4}),
+        ] {
+            let err = polygon(patch);
+            assert!(err.contains("exactly one of across_flats_mm"), "{err}");
+        }
+        for sides in [2, 101] {
+            let err = polygon(json!({"across_flats_mm": 4, "sides": sides}));
+            assert!(err.contains("from 3 to 100"), "{err}");
+        }
+        let err = read::<Entity>(json!({"id": "r", "rect": {"centre_mm": [0, 0],
+            "length_mm": 60, "width_mm": 40, "corner_radius_mm": 0}}));
+        assert!(err.unwrap_err().contains("must be above 0"));
     }
 
     #[test]
@@ -1165,7 +1334,9 @@ mod tests {
         assert!(
             is_sketch_line("rail_sketch.r_in")
                 && !is_sketch_line("rail_sketch.")
-                && !is_sketch_line("a.b.c")
+                && is_sketch_line("rail_sketch.plate.south")
+                && !is_sketch_line("a.b.")
+                && !is_sketch_line("a.b.c.d")
         );
     }
 

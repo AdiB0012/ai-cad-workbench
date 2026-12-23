@@ -50,6 +50,7 @@ use acw_gateway::{ChatRequest, Price, Provider, ToolCall};
 use acw_net::{Keychain, Net};
 use acw_print::Catalog;
 use acw_tools::mass::Weight;
+use acw_tools::parameter::{Size, Users};
 use acw_tools::spec::{Effect, Group};
 use acw_tools::{
     ActionLog, Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, FileActionLog,
@@ -179,6 +180,9 @@ pub struct FeatureView {
     /// Whether `set_feature` can change the inputs. A feature without an
     /// add tool can still be suppressed and moved.
     pub settable: bool,
+    /// The inputs that are plain numbers, which `make_parameter` turns into
+    /// parameters (F-102). None for a feature that is not settable.
+    pub sizes: Vec<Size>,
     /// Why the feature exists, from its record in `intent.jsonl` (F-207).
     /// `None` when the record is missing: the part then does not rebuild
     /// (Appendix B, section 6, rule 6).
@@ -206,6 +210,9 @@ pub struct ParameterView {
     pub value: Option<String>,
     /// Why it does not evaluate.
     pub error: Option<String>,
+    /// What uses it itself: what its slider moves, and what stands in the
+    /// way of deleting it (F-107).
+    pub used_by: Users,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -2728,6 +2735,7 @@ impl Workbench {
                 let state = transactions.state();
                 let evaluation = state.params().evaluate();
                 let exports = crate::lifecycle::exports(open.root());
+                let mut users = acw_tools::parameter::all_users(state);
                 Slices {
                     project: Some(ProjectInfo {
                         name: open.session.project().manifest.name.clone(),
@@ -2770,6 +2778,7 @@ impl Workbench {
                         .params()
                         .names()
                         .map(|name| ParameterView {
+                            used_by: users.remove(name).unwrap_or_default(),
                             name: name.to_string(),
                             expression: state.params().source(name).unwrap_or_default().to_string(),
                             value: evaluation.value(name).map(|q| q.display()),
@@ -3375,11 +3384,17 @@ pub(crate) fn features_of(graph: Option<&Value>, records: &ProjectState) -> Vec<
                 .iter()
                 .map(|f| {
                     let kind = text(f, "type");
+                    let settable = acw_tools::edit::SETTABLE.contains(&kind.as_str());
                     FeatureView {
                         id: text(f, "id"),
                         suppressed: f.get("suppressed").and_then(Value::as_bool) == Some(true),
                         inputs: acw_tools::edit::to_input(f),
-                        settable: acw_tools::edit::SETTABLE.contains(&kind.as_str()),
+                        settable,
+                        sizes: if settable {
+                            acw_tools::parameter::sizes(f)
+                        } else {
+                            Vec::new()
+                        },
                         intent: intent_of(records, &text(f, "intent")),
                         kind,
                     }
@@ -8715,6 +8730,7 @@ mod tests {
                 expression: "4 mm".into(),
                 value: Some("4.00 mm".into()),
                 error: None,
+                used_by: Users::default(),
             }]
         );
         assert_eq!(shown.slices.history.undo, ["Hand edit"]);

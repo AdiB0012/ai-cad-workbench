@@ -332,6 +332,9 @@ pub enum Entity {
     Arc(ArcEntity),
     Circle(CircleEntity),
     Point(PointEntity),
+    Rect(RectEntity),
+    Slot(SlotEntity),
+    Polygon(PolygonEntity),
 }
 
 impl Entity {
@@ -341,6 +344,9 @@ impl Entity {
             Self::Arc(e) => &e.id,
             Self::Circle(e) => &e.id,
             Self::Point(e) => &e.id,
+            Self::Rect(e) => &e.id,
+            Self::Slot(e) => &e.id,
+            Self::Polygon(e) => &e.id,
         }
     }
 }
@@ -403,6 +409,77 @@ pub struct PointAt {
     pub at: Point,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RectEntity {
+    pub id: String,
+    pub rect: Rect,
+}
+
+/// A rectangle around its centre, with sharp or round corners. The core
+/// works out its lines and arcs ([`crate::shape`]), as for a slot and a
+/// polygon.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rect {
+    pub centre: Point,
+    /// Along the sketch's first axis, turned by `angle`.
+    pub length: Quantity,
+    /// Across the length.
+    pub width: Quantity,
+    /// Absent: sharp corners.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub corner_radius: Option<Quantity>,
+    /// The turn from the first axis toward the second; none when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<Quantity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlotEntity {
+    pub id: String,
+    pub slot: Slot,
+}
+
+/// A straight slot with round ends.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Slot {
+    /// The middle of the slot.
+    pub centre: Point,
+    /// From the centre of one round end to that of the other.
+    pub between_centres: Quantity,
+    pub width: Quantity,
+    /// The turn of its run from the first axis toward the second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<Quantity>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolygonEntity {
+    pub id: String,
+    pub polygon: Polygon,
+}
+
+/// A regular polygon, by exactly one of its two widths.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Polygon {
+    pub centre: Point,
+    pub sides: Count,
+    /// The diameter of the circle inside it, which touches every side.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub across_flats: Option<Quantity>,
+    /// The diameter of the circle through its corners.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub across_corners: Option<Quantity>,
+    /// The turn of its first corner from the first axis toward the second.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<Quantity>,
+}
+
 /// Which way an extrusion runs from the sketch plane.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -423,7 +500,7 @@ pub enum Count {
 }
 
 feature_type!(
-    /// Lines, arcs, circles and points on a plane or a planar face.
+    /// Lines, arcs, circles, points and shapes on a plane or a planar face.
     Sketch {
         pub on: PlaneRef,
         pub entities: Vec<Entity>,

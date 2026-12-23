@@ -1,0 +1,167 @@
+{
+  "features": [
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "disc.south",
+          "line": {
+            "from_mm": [
+              0.0,
+              0.0
+            ],
+            "to_mm": [
+              12.0,
+              0.0
+            ]
+          }
+        },
+        {
+          "id": "disc.east",
+          "line": {
+            "from_mm": [
+              12.0,
+              0.0
+            ],
+            "to_mm": [
+              12.0,
+              4.0
+            ]
+          }
+        },
+        {
+          "id": "disc.north",
+          "line": {
+            "from_mm": [
+              12.0,
+              4.0
+            ],
+            "to_mm": [
+              0.0,
+              4.0
+            ]
+          }
+        },
+        {
+          "id": "disc.west",
+          "line": {
+            "from_mm": [
+              0.0,
+              4.0
+            ],
+            "to_mm": [
+              0.0,
+              0.0
+            ]
+          }
+        }
+      ],
+      "hash": "76bb5952edf5a4b15b88b0413702437865346497fa7aeb22b4a28c3797ec2e07",
+      "id": "section",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "angle_deg": 360.0,
+      "axis": {
+        "reverse": false,
+        "sketch_line": "section.disc.west"
+      },
+      "body": "main",
+      "hash": "c59aac27139771024c42f1f14ed5e0eb4742b4f6c98b3971ed2f872b527b673a",
+      "id": "knob",
+      "operation": "new",
+      "profile": "section",
+      "type": "revolve"
+    },
+    {
+      "body": "main",
+      "entities": [
+        {
+          "id": "line.south",
+          "line": {
+            "from_mm": [
+              12.5,
+              1.0
+            ],
+            "to_mm": [
+              12.5,
+              3.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              12.5,
+              3.0
+            ],
+            "through_mm": [
+              12.0,
+              3.5
+            ],
+            "to_mm": [
+              11.5,
+              3.0
+            ]
+          },
+          "id": "line.east"
+        },
+        {
+          "id": "line.north",
+          "line": {
+            "from_mm": [
+              11.5,
+              3.0
+            ],
+            "to_mm": [
+              11.5,
+              1.0
+            ]
+          }
+        },
+        {
+          "arc": {
+            "from_mm": [
+              11.5,
+              1.0
+            ],
+            "through_mm": [
+              12.0,
+              0.5
+            ],
+            "to_mm": [
+              12.5,
+              1.0
+            ]
+          },
+          "id": "line.west"
+        }
+      ],
+      "hash": "1a481649e23eb04b383b936f41a864e4bf69098a701edc476bc3bf83f30d5ea0",
+      "id": "grip",
+      "on": {
+        "offset_mm": 0.0,
+        "plane": "XZ"
+      },
+      "type": "sketch"
+    },
+    {
+      "angle_deg": 360.0,
+      "axis": {
+        "reverse": false,
+        "sketch_line": "section.disc.west"
+      },
+      "body": "main",
+      "hash": "e7321448734251a9c95a6884944c331d4bc807803332ed67a6429a8ece7f0a09",
+      "id": "groove",
+      "operation": "cut",
+      "profile": "grip",
+      "type": "revolve"
+    }
+  ],
+  "part": "knob"
+}
