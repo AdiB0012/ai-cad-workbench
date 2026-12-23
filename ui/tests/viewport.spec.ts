@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { open } from './app';
 
@@ -93,6 +94,77 @@ test('a mesh that does not load is named with why, and the rest still shows', as
   await expect(page.getByRole('status', { name: 'View status' })).toHaveText(
     'Not shown, motor_mount: 404 no such mesh',
   );
+});
+
+/**
+ * How dark the darkest pixel within 3 pixels of the model's point `at` is,
+ * beside what most of them show: 0 without a line there, up to 255.
+ */
+async function lineAt(page: Page, at: [number, number, number]): Promise<number> {
+  const [x, y] = await page.evaluate((p) => window.__acwScene?.screenPoint(p) ?? [0, 0], at);
+  const box = (await canvas(page).boundingBox())!;
+  const shot = await page.screenshot({ clip: { x: Math.round(box.x + x) - 3, y: Math.round(box.y + y) - 3, width: 7, height: 7 } });
+  return page.evaluate(async (png) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))]));
+    const context = new OffscreenCanvas(image.width, image.height).getContext('2d')!;
+    context.drawImage(image, 0, 0);
+    const { data } = context.getImageData(0, 0, image.width, image.height);
+    const greys = Array.from({ length: data.length / 4 }, (_, i) => (data[4 * i]! + data[4 * i + 1]! + data[4 * i + 2]!) / 3).sort((a, b) => a - b);
+    return greys[Math.floor(greys.length / 2)]! - greys[0]!;
+  }, shot.toString('base64'));
+}
+
+test('the borders of a rounding are lighter than sharp edges, and the view menu hides them', async ({ page }) => {
+  const { errors } = await open(page);
+  // The mocked core has only boxes, so it serves a plate the real worker made:
+  // 60 x 40 x 6 mm, with corners of 5 mm and a rounded edge around its top.
+  const plate = readFileSync(new URL('../src/lib/viewport/fixtures/rounded-plate.bin', import.meta.url)).toString('base64');
+  await page.evaluate((bytes) => {
+    const mock = window.__acwMockCore;
+    if (!mock) throw new Error('no mocked core');
+    mock.mesh = () => Promise.resolve(Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0)).buffer);
+  }, plate);
+  await openGearbox(page);
+  await panel(page).getByRole('button', { name: 'Show only motor_mount' }).click();
+  await expect(canvas(page)).toHaveAttribute('data-bodies', '1');
+
+  // Where the front runs into its round corner, and the foot of that corner.
+  const smooth: [number, number, number] = [25, -20, 2];
+  const sharp: [number, number, number] = [25 + 5 * Math.SQRT1_2, -15 - 5 * Math.SQRT1_2, 0];
+  const at = (point: [number, number, number]) => () => lineAt(page, point);
+  const pick = () =>
+    page.evaluate((p) => {
+      const [x, y] = window.__acwScene?.screenPoint(p) ?? [0, 0];
+      return window.__acwScene?.pickEdgeOrFace(x!, y!) ?? null;
+    }, smooth);
+  const choose = async (how: string) => {
+    await page.getByRole('button', { name: /^View: / }).click();
+    await page.getByRole('menuitemradio', { name: how, exact: true }).click();
+  };
+  const edge = await lineAt(page, sharp);
+  expect(edge).toBeGreaterThan(60);
+  await expect(canvas(page)).toHaveAttribute('data-smooth-lines', 'lighter');
+  const lighter = await lineAt(page, smooth);
+  expect(lighter).toBeGreaterThan(10);
+  expect(lighter).toBeLessThan(edge / 2);
+  expect(await pick()).toHaveProperty('faces');
+
+  await choose('Hidden');
+  await expect.poll(at(smooth)).toBeLessThan(5);
+  expect(await lineAt(page, sharp)).toBe(edge);
+  // The line is no longer there to click, but its faces are.
+  expect(await pick()).toHaveProperty('face');
+
+  await choose('Like sharp edges');
+  await expect.poll(at(smooth)).toBeGreaterThan(60);
+
+  // From the palette too, without the menu.
+  await page.keyboard.press('Control+K');
+  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('combobox').fill('smooth faces: Lighter');
+  await page.keyboard.press('Enter');
+  await expect(canvas(page)).toHaveAttribute('data-smooth-lines', 'lighter');
+  await expect.poll(at(smooth)).toBe(lighter);
+  expect(errors).toEqual([]);
 });
 
 test('the section view cuts the model along an axis, and transparency shows what is behind', async ({ page }) => {

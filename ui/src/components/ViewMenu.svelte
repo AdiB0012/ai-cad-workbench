@@ -2,20 +2,29 @@
   // The view menu at the top right of the viewport, as the mockups draw it:
   // "View: Iso" (F-109). The button names the standard view the camera
   // shows, or "Free" once the user turned it. The menu lists the views with
-  // their keys. Each view is an action the viewport registers, so the
-  // palette and the keys reach it without the menu (NF-20).
+  // their keys, and below them how the lines between smoothly joined faces
+  // show. Each choice is an action the viewport registers, so the palette
+  // reaches it without the menu, and a view's key too (NF-20).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import { t } from '../lib/i18n/index.svelte';
   import { shortcutText } from '../lib/shortcuts';
+  import { SMOOTH_LINES, type SmoothLines } from '../lib/viewport/mesh';
   import { STANDARD_VIEWS, VIEW_KEYS, type StandardView } from '../lib/viewport/views';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
 
-  let { shown }: { /** The view the camera shows, if it is a standard one. */ shown: StandardView | null } = $props();
+  interface Props {
+    /** The view the camera shows, if it is a standard one. */
+    shown: StandardView | null;
+    /** How the lines between smoothly joined faces show. */
+    smooth: SmoothLines;
+  }
+  let { shown, smooth }: Props = $props();
 
   const actions = getContext<Actions>('actions');
 
+  const id = $props.id();
   let open = $state(false);
   let picker = $state<HTMLElement>();
   let menu = $state<HTMLElement>();
@@ -31,8 +40,8 @@
     }
     open = true;
     await tick();
-    const list = items();
-    (list.find((item) => item.getAttribute('aria-checked') === 'true') ?? list[0])?.focus();
+    const at = shown ? STANDARD_VIEWS.indexOf(shown) : 0;
+    items()[at]?.focus();
   }
 
   function close(): void {
@@ -41,9 +50,9 @@
     picker?.querySelector('button')?.focus({ preventScroll: true });
   }
 
-  function pick(view: StandardView): void {
+  function pick(action: string): void {
     close();
-    actions.run(`viewport.view.${view}`);
+    actions.run(action);
   }
 
   $effect.pre(() =>
@@ -65,7 +74,7 @@
     const view = STANDARD_VIEWS.find((v) => VIEW_KEYS[v] === event.key);
     if (view) {
       event.preventDefault();
-      pick(view);
+      pick(`viewport.view.${view}`);
       return;
     }
     const list = items();
@@ -100,23 +109,24 @@
     {t('viewport.view', { view: t(shown ? `viewport.view.${shown}` : 'viewport.view.free') })}
     <Icon name="chevronDown" size={14} />
   </ActionButton>
+  {#snippet item(action: string, label: string, checked: boolean, key?: string)}
+    <button type="button" role="menuitemradio" class="item" tabindex="-1" data-action={action} aria-checked={checked} onclick={() => pick(action)}>
+      <span class="mark">{#if checked}<Icon name="check" size={14} />{/if}</span>
+      <span class="label">{label}</span>
+      {#if key}<kbd aria-hidden="true">{shortcutText(key, t)}</kbd>{/if}
+    </button>
+  {/snippet}
   {#if open}
     <div bind:this={menu} class="menu" role="menu" tabindex="-1" aria-label={t('viewport.viewsTitle')} {onkeydown}>
       {#each STANDARD_VIEWS as view (view)}
-        <button
-          type="button"
-          role="menuitemradio"
-          class="item"
-          tabindex="-1"
-          data-action={`viewport.view.${view}`}
-          aria-checked={shown === view}
-          onclick={() => pick(view)}
-        >
-          <span class="mark">{#if shown === view}<Icon name="check" size={14} />{/if}</span>
-          <span class="label">{t(`viewport.view.${view}`)}</span>
-          <kbd aria-hidden="true">{shortcutText(VIEW_KEYS[view], t)}</kbd>
-        </button>
+        {@render item(`viewport.view.${view}`, t(`viewport.view.${view}`), shown === view, VIEW_KEYS[view])}
       {/each}
+      <div class="group" role="group" aria-labelledby="{id}-smooth">
+        <span id="{id}-smooth" class="title">{t('viewport.smooth')}</span>
+        {#each SMOOTH_LINES as how (how)}
+          {@render item(`viewport.smooth.${how}`, t(`viewport.smooth.${how}`), smooth === how)}
+        {/each}
+      </div>
     </div>
   {/if}
 </div>
@@ -183,6 +193,19 @@
   .item:focus-visible {
     background: var(--accent-soft);
     outline: none;
+  }
+  .group {
+    display: flex;
+    flex-direction: column;
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--card-line);
+  }
+  .title {
+    padding: 4px 10px 4px 8px;
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
   }
   .mark {
     width: 14px;

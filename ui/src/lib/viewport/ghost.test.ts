@@ -37,8 +37,8 @@ describe('the ghost of a waiting change (F-205)', () => {
     layer.set([body('a', 10), body('b', 20)]);
     const disposed = disposals(layer);
     layer.set([]);
-    // Faces and edges of two bodies.
-    expect(disposed()).toBe(4);
+    // The faces, the sharp edges and the smooth ones of two bodies.
+    expect(disposed()).toBe(6);
     expect(layer.size).toBe(0);
     expect(layer.group.children).toEqual([]);
     expect(layer.expand(new Box3()).isEmpty()).toBe(true);
@@ -74,6 +74,27 @@ describe('the ghost of a waiting change (F-205)', () => {
     expect(layer.dash).toBe(dash);
   });
 
+  it('draws the lines between smooth faces fainter, like its sharp edges, or not at all (F-109)', () => {
+    const layer = new GhostLayer();
+    layer.set([body('a', 10), body('b', 10, true)]);
+    const look = (index: number) => {
+      const [, sharp, smooth] = layer.group.children[index]!.children as Mesh[];
+      const opacity = (m: Mesh) => (m.material as { opacity: number }).opacity;
+      return { visible: smooth!.visible, share: opacity(smooth!) / opacity(sharp!) };
+    };
+    expect(look(0).visible).toBe(true);
+    expect(look(0).share).toBeLessThan(0.5);
+    // The edges of a part that waits are that faint already.
+    expect(look(1)).toEqual({ visible: true, share: 1 });
+    layer.setSmoothLines('sharp');
+    expect(look(0)).toEqual({ visible: true, share: 1 });
+    layer.setSmoothLines('hidden');
+    expect([look(0).visible, look(1).visible]).toEqual([false, false]);
+    // A body that arrives later follows the setting.
+    layer.set([body('c', 10)]);
+    expect(look(0).visible).toBe(false);
+  });
+
   it('dashes its edges in proportion to its size', () => {
     const layer = new GhostLayer();
     layer.set([body('small', 6)]);
@@ -87,7 +108,7 @@ describe('the ghost of a waiting change (F-205)', () => {
     layer.set([body('a', 10)]);
     const disposed = disposals(layer);
     layer.dispose();
-    expect(disposed()).toBe(2);
+    expect(disposed()).toBe(3);
     expect(layer.size).toBe(0);
   });
 });

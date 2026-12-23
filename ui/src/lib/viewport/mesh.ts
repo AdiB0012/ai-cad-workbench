@@ -4,7 +4,7 @@
 
 /** The file starts with `ACWM`, the layout version and seven counts. */
 const MAGIC = 0x4d574341; // "ACWM", read little-endian
-const VERSION = 1;
+const VERSION = 2;
 const HEADER_BYTES = 32;
 
 /** The sections of a mesh file, as views on its bytes. Lengths are millimetres (NF-21). */
@@ -19,6 +19,8 @@ export interface ParsedMesh {
   faceStart: Uint32Array;
   /** The two faces each edge lies between. */
   edgeFaces: Uint32Array;
+  /** 1 for each edge its two faces meet at without a crease, else 0. The worker measures it. */
+  edgeSmooth: Uint32Array;
   /** The first point of each edge, then the point count. */
   edgeStart: Uint32Array;
   /** x, y, z of each edge point. */
@@ -67,6 +69,7 @@ export function parseMesh(buffer: ArrayBuffer): ParsedMesh {
     triangles: take(Uint32Array, 3 * t),
     faceStart: take(Uint32Array, f + 1),
     edgeFaces: take(Uint32Array, 2 * e),
+    edgeSmooth: take(Uint32Array, e),
     edgeStart: take(Uint32Array, e + 1),
     edgePoints: take(Float32Array, 3 * p),
   };
@@ -85,48 +88,38 @@ export function parseMesh(buffer: ArrayBuffer): ParsedMesh {
 }
 
 /**
- * The edges as line segments for Three.js `LineSegments`: each polyline of
- * n points becomes n - 1 segments, two points each. A seam, an edge with
- * the same face on both sides such as the one that closes a cylinder, is
- * left out: it is no line the part has.
+ * How the view draws the borders between smoothly joined faces, such as
+ * those of a rounding (F-109): like sharp edges, lighter, or not at all.
  */
-export function edgeSegments(mesh: ParsedMesh): Float32Array {
-  const edges = mesh.edgeStart.length - 1;
-  const seam = (i: number) => mesh.edgeFaces[2 * i] === mesh.edgeFaces[2 * i + 1];
-  let segments = 0;
-  for (let i = 0; i < edges; i += 1) {
-    if (!seam(i)) {
-      segments += Math.max(0, mesh.edgeStart[i + 1]! - mesh.edgeStart[i]! - 1);
-    }
-  }
-  const out = new Float32Array(segments * 6);
-  let o = 0;
-  for (let i = 0; i < edges; i += 1) {
-    if (seam(i)) {
-      continue;
-    }
-    for (let k = mesh.edgeStart[i]!; k + 1 < mesh.edgeStart[i + 1]!; k += 1) {
-      out.set(mesh.edgePoints.subarray(3 * k, 3 * k + 6), o);
-      o += 6;
-    }
-  }
-  return out;
+export const SMOOTH_LINES = ['sharp', 'lighter', 'hidden'] as const;
+export type SmoothLines = (typeof SMOOTH_LINES)[number];
+
+/** Edges as line segments for Three.js `LineSegments`. */
+export interface EdgeLines {
+  /** x, y, z of the two ends of each segment. */
+  points: Float32Array;
+  /** The edge each segment belongs to: a picked segment names its edge, and so its two faces. */
+  edges: Uint32Array;
 }
 
 /**
- * The edge each segment of {@link edgeSegments} belongs to, in the same
- * order: a picked line segment names its edge, and so its two faces.
+ * The sharp edges of a mesh as lines, or with `smooth` the edges two faces
+ * meet at without a crease. A polyline of n points becomes n - 1 segments.
+ * A seam, an edge with the same face on both sides such as the one that
+ * closes a cylinder, is left out of both: it is no line the part has.
  */
-export function segmentEdges(mesh: ParsedMesh): Uint32Array {
-  const edges = mesh.edgeStart.length - 1;
-  const out: number[] = [];
-  for (let i = 0; i < edges; i += 1) {
-    if (mesh.edgeFaces[2 * i] === mesh.edgeFaces[2 * i + 1]) {
+export function edgeLines(mesh: ParsedMesh, smooth: boolean): EdgeLines {
+  const points: number[] = [];
+  const edges: number[] = [];
+  for (let i = 0; i + 1 < mesh.edgeStart.length; i += 1) {
+    const seam = mesh.edgeFaces[2 * i] === mesh.edgeFaces[2 * i + 1];
+    if (seam || (mesh.edgeSmooth[i] === 1) !== smooth) {
       continue;
     }
     for (let k = mesh.edgeStart[i]!; k + 1 < mesh.edgeStart[i + 1]!; k += 1) {
-      out.push(i);
+      points.push(...mesh.edgePoints.subarray(3 * k, 3 * k + 6));
+      edges.push(i);
     }
   }
-  return Uint32Array.from(out);
+  return { points: Float32Array.from(points), edges: Uint32Array.from(edges) };
 }

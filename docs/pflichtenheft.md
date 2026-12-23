@@ -9,7 +9,7 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 | Item | Value |
 | --- | --- |
 | Product | AI CAD Workbench (working title) |
-| Document | Pflichtenheft, version 0.21, draft |
+| Document | Pflichtenheft, version 0.22, draft |
 | Architecture and specification | Drafted by Claude as senior architect and developer |
 | Basis | No separate Lastenheft exists. This document covers both the owner's wishes and the technical answer to them. |
 
@@ -18,6 +18,14 @@ The AI CAD Workbench is a desktop app where an AI agent builds parametric CAD mo
 **Priority.** Must, Should or Could. Anything the product will not do is listed under non-goals in section 1.
 
 **Releases.** R0 spike, R1 MVP (one part that prints and fits), R2 build-around, R3 optimize, R4 later. Section 9 has the plan and the effort.
+
+### Changes in version 0.22
+
+Version 0.22 makes the lines between smoothly joined faces lighter than sharp edges (ACW-195). The owner read them as flaws in a model.
+
+| Area | Change |
+| --- | --- |
+| Modeling | F-109: the border between two faces that meet without a crease is drawn lighter than a sharp edge. A setting of the view draws it like a sharp edge or hides it. |
 
 ### Changes in version 0.21
 
@@ -364,7 +372,7 @@ The app has 117 functional requirements in nine areas. Each table gives every re
 | F-106 | Stable references: features point at named faces and edges such as `motor_mount.top`, not raw indices, so upstream edits do not break them. References between parts follow F-119. | Must | R1 |
 | F-107 | Edit by hand: parameter values, feature properties, suppressing and reordering features. Hand edits use the same tools as the AI (F-902). | Must | R1 |
 | F-108 | Sketch editor with constraints: coincident, tangent, distance, angle. | Should | R2 |
-| F-109 | 3D viewport with orbit, pan, zoom, section view, measuring and transparency. Seven standard views, front, back, left, right, top, bottom and isometric, from a menu and from keys. Each part can be hidden, or shown alone; what is hidden belongs to the window, not to the model. Exploded view follows in R2 with assemblies. | Must | R1 |
+| F-109 | 3D viewport with orbit, pan, zoom, section view, measuring and transparency. Seven standard views, front, back, left, right, top, bottom and isometric, from a menu and from keys. Each part can be hidden, or shown alone; what is hidden belongs to the window, not to the model. A line between two faces that meet without a crease is lighter than a sharp edge; a setting of the view draws it like one or hides it. Exploded view follows in R2 with assemblies. | Must | R1 |
 | F-110 | Selection as context: a clicked face, edge or part goes to the AI as a stable reference, so "make this face 2 mm thicker" works. | Must | R1 |
 | F-111 | Assemblies with placements and joints: fixed, revolute, slider, ball. | Must | R2 |
 | F-112 | Interference and clearance check across the whole assembly. | Must | R2 |

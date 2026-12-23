@@ -81,6 +81,8 @@ export function boxMesh(min: Vec3, max: Vec3, marks: [Vec3, Vec3][] = []): Array
     [Uint32Array, triangles],
     [Uint32Array, faceStart],
     [Uint32Array, edgeFaces],
+    // Every edge of a box is sharp.
+    [Uint32Array, Array<number>(edges.size).fill(0)],
     [Uint32Array, edgeStart],
     [Float32Array, edgePoints],
   ];
@@ -88,7 +90,7 @@ export function boxMesh(min: Vec3, max: Vec3, marks: [Vec3, Vec3][] = []): Array
   const buffer = new ArrayBuffer(size);
   const header = new DataView(buffer);
   [0x41, 0x43, 0x57, 0x4d].forEach((byte, i) => header.setUint8(i, byte)); // "ACWM"
-  header.setUint32(4, 1, true);
+  header.setUint32(4, 2, true);
   counts.forEach((count, i) => header.setUint32(8 + 4 * i, count, true));
   let at = 32;
   for (const [Make, values] of sections) {
