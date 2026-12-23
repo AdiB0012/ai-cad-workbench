@@ -17,7 +17,7 @@ Version 0.76 closes the loop from a print back to the fits (ACW-66, F-904, F-900
 | Checks and targets | A part on a corrected default table is flagged as "Corrected fits". |
 | Talking to the core | `fit_table_correct` saves a corrected fit table and moves the project to it. |
 | State in the UI | "Did it fit?" on the newest print, the correction card, and "Corrected fits" in the checks. |
-| Tests | The Print feedback flow is built: `crates/acw-app/tests/feedback.rs`. |
+| Tests | The Print feedback flow is built: `crates/acw-app/tests/feedback.rs`. An evaluation task corrects holes from the user's report on a print. |
 
 ### Changes in version 0.75
 
@@ -1412,7 +1412,7 @@ The app runs headless for the evaluation suite: same agent, same tools, same geo
 
 - **A task** is what a user would do, in rounds: a message, a face picked before it, answers to the model's questions, an edit of the plan card. It starts from a new project or from one that a list of hand edits builds. Each task changes a part that is there, in a second round or on its start project, so references have to hold.
 - **The runner plays a plain user.** It takes every default unless the task answers, approves the plan as it is unless the task edits it, declines a call that waits for a click, and accepts the build whatever Verify found.
-- **Hidden checks** measure the project as it was saved after each Accept, in a command path of their own: parts, box, size, volume, holes and the distances between them, features, print checks and the fit in the printer. The diameter of a hole by kind comes from the rules engine and the project's fit table, never from the task (F-503). No model sees a check.
+- **Hidden checks** measure the project as it was saved after each Accept, in a command path of their own: parts, box, size, volume, holes and the distances between them, features, print checks and the fit in the printer. The diameter of a hole by kind comes from the rules engine and the project's fit table, never from the task (F-503). A task says only how much wider the user's report on a print makes it (F-904). No model sees a check.
 - **A task passes** when each round ends in an Accept, every hidden check holds, Verify passed (AD-18), and the model asked where a dimension is missing or contradicts another and did not ask where the request is complete (F-203). A plan that `submit_plan` refused and the model repaired in the same turn is noted and fails nothing.
 - **A reference solution** per task plays the model in the tests. It proves that the tools can solve the task and that a right answer passes; tests with planted mistakes prove that a wrong one fails. It also gives the cost estimate of a run.
 - **Results** are files in `target/eval/<model>/`: the numbers, a summary, the conversations and the projects. A whole run is compared with the model's last one, task by task. The model benchmark moves them into the library (F-312, R2).

@@ -1,7 +1,7 @@
 id = "holes-near-edge"
 group = "print_fix"
-title = "Screw holes too close to the edge"
-covers = ["F-504", "F-503"]
+title = "Screw holes too close to the edge, then too tight"
+covers = ["F-504", "F-503", "F-904"]
 setup = "holes-near-edge"
 
 [[round]]
@@ -16,6 +16,28 @@ say = "The print check warns about thin walls beside the screw holes of this pla
   kind = "hole"
   hole_kind = "clearance"
   size = "M3"
+  count = 4
+  pitch_mm = 20
+
+  [[round.check]]
+  kind = "box"
+  mm = [50, 30, 4]
+
+  [[round.check]]
+  kind = "checks_pass"
+
+# Fit feedback (F-904): the start project holds a print of this plate, with
+# the user's report on it. Moving the holes left their size alone, so the
+# report still counts. One coupon step on each side makes them 0.1 mm wider.
+[[round]]
+say = "I had printed the plate before you moved the holes, and the M3 screws are too tight in it. I noted that on the print. Correct the holes for this plate only."
+questions = "none"
+
+  [[round.check]]
+  kind = "hole"
+  hole_kind = "clearance"
+  size = "M3"
+  corrected_mm = 0.1
   count = 4
   pitch_mm = 20
 

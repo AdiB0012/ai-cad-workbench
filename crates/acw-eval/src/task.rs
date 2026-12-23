@@ -189,7 +189,8 @@ pub enum Check {
     /// At least `count` holes, each measured by the kernel. A plain hole is a
     /// cylindrical face of `diameter_mm`, however it was made. A hole by kind
     /// is a `hole` feature of that kind and size with the diameter the rules
-    /// engine gives for the part's fit table (F-503).
+    /// engine gives for the part's fit table (F-503). `corrected_mm` is how
+    /// much wider the user's report on a print makes it than that (F-904).
     /// With `pitch_mm`, the two such holes nearest to each other lie that
     /// far apart, centre to centre.
     Hole {
@@ -200,6 +201,8 @@ pub enum Check {
         size: Option<String>,
         #[serde(default)]
         diameter_mm: Option<f64>,
+        #[serde(default)]
+        corrected_mm: f64,
         #[serde(default = "one")]
         count: usize,
         #[serde(default)]
@@ -428,6 +431,13 @@ impl Suite {
                         count: 0 | 1,
                         ..
                     } => Some("a pitch needs a count of two holes or more"),
+                    Check::Hole {
+                        hole_kind: HoleKind::Plain,
+                        corrected_mm,
+                        ..
+                    } if *corrected_mm != 0.0 => {
+                        Some("a plain hole's diameter_mm says all of its size")
+                    }
                     Check::Hole {
                         hole_kind,
                         size,
