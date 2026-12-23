@@ -23,6 +23,7 @@
   import { fixText } from '../lib/fixes';
   import { failureMessage, locale, t } from '../lib/i18n/index.svelte';
   import { costWarnings } from '../lib/costs';
+  import { textBlocks } from '../lib/reply-text';
   import { selectionLabel } from '../lib/selection-label';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
@@ -354,15 +355,18 @@
         {#if message.approval}
           <p class="text">{t(message.approval.edited ? 'chat.approvedEdited' : 'chat.approved')}</p>
         {/if}
-        {#if message.state === 'streaming'}
-          <p class="text" aria-busy="true">
-            {core.textOf(message)}{#if core.thinkingOf(message)}<span class="thinking">{t('chat.thinking')}</span>{/if}<span
-              class="caret"
-              aria-hidden="true"
-            ></span>
+        {#if message.state === 'streaming' || message.text !== ''}
+          {@const streaming = message.state === 'streaming'}
+          {@const blocks = textBlocks(core.textOf(message))}
+          <!-- NF-05: a piece that streams in changes the last block alone,
+               and the blocks stay as they are when the reply ends or stops. -->
+          <p class="text" aria-busy={streaming || undefined}>
+            {#each blocks as block, i (i)}<span class="block"
+                >{block}{#if streaming && i === blocks.length - 1}{#if core.thinkingOf(message)}<span class="thinking"
+                      >{t('chat.thinking')}</span
+                    >{/if}<span class="caret" aria-hidden="true"></span>{/if}</span
+              >{/each}
           </p>
-        {:else if message.text !== ''}
-          <p class="text">{message.text}</p>
         {/if}
         {#if message.calls.length > 0}
           <!-- F-202: the tools the reply called, and what came of each. -->
@@ -610,6 +614,9 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     line-height: 1.45;
+  }
+  .block {
+    display: block;
   }
   .caret {
     display: inline-block;

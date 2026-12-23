@@ -579,44 +579,100 @@ test('Stop reaches the turn while a command waits in the core, and says at once 
   expect(errors).toEqual([]);
 });
 
+/**
+ * Scripts a long reply that streams fast: 2,000 pieces of 80 characters, one
+ * every 4 ms. That is 160,000 characters in 8 s, faster than a cloud model
+ * writes, in paragraphs of 640. A test is done long before it ends.
+ */
+function longReply(): void {
+  window.__acwMockCore?.scriptReply({
+    pieces: Array.from({ length: 2000 }, (_, n) =>
+      `Piece ${String(n).padStart(4, '0')} of the long reply. `.padEnd(79, '.') + (n % 8 === 7 ? '\n' : '.'),
+    ),
+    pieceMs: 4,
+    end: 'hang',
+  });
+}
+
+test('a reply that grows changes only its last block, and Stop keeps the blocks (NF-05)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await page.evaluate(longReply);
+  await box(page).fill('Explain the whole gearbox.');
+  await box(page).press('Enter');
+  await expect(messages(page).nth(1)).toContainText('Piece 0050');
+
+  // What the browser must lay out again is what changed, so this holds on a
+  // computer of any speed, where the times below also measure the computer.
+  const seen = await page.evaluate(async () => {
+    const reply = document.querySelector('li.message[data-state="streaming"]')!;
+    const text = reply.querySelector('.text')!;
+    const blocks = () => [...text.querySelectorAll(':scope > .block')];
+    const until = async (done: () => boolean) => {
+      while (!done()) await new Promise((resolve) => setTimeout(resolve, 10));
+    };
+    const before = blocks();
+    const finished = before.slice(0, -1);
+    const said = finished.map((block) => block.textContent);
+    const touched = new Set<Node>();
+    const observer = new MutationObserver((changes) => {
+      for (const change of changes) {
+        for (const block of finished) if (block.contains(change.target)) touched.add(block);
+      }
+    });
+    observer.observe(text, { characterData: true, childList: true, subtree: true });
+    await until(() => blocks().length >= before.length + 3);
+    document.querySelector<HTMLButtonElement>('button[data-action="chat.stop"]')?.click();
+    await until(() => reply.getAttribute('data-state') === 'stopped');
+    observer.disconnect();
+    const after = blocks();
+    return {
+      finished: finished.length,
+      touched: touched.size,
+      kept: finished.every((block, i) => after[i] === block && block.textContent === said[i]),
+      lost: before.filter((block) => !block.isConnected).length,
+    };
+  });
+  expect(seen.finished).toBeGreaterThan(2);
+  expect(seen).toEqual({ finished: seen.finished, touched: 0, kept: true, lost: 0 });
+  expect(errors).toEqual([]);
+});
+
 test('the window answers within 100 ms while a long reply streams fast, and Stop keeps what came (F-309, NF-05)', async ({
   page,
 }) => {
   const { errors } = await open(page);
   await openGearbox(page);
-  // 2,000 pieces of 80 characters, one every 4 ms: 160,000 characters in
-  // 8 s, faster than a cloud model writes. The test is done long before.
   const LAST = 'Piece 1999';
-  await page.evaluate(() =>
-    window.__acwMockCore?.scriptReply({
-      pieces: Array.from({ length: 2000 }, (_, n) => `Piece ${String(n).padStart(4, '0')} of the long reply. `.padEnd(80, '.')),
-      pieceMs: 4,
-      end: 'hang',
-    }),
-  );
+  await page.evaluate(longReply);
   await box(page).fill('Explain the whole gearbox.');
   await box(page).press('Enter');
   await expect(messages(page).nth(1)).toContainText('Piece 0150');
 
   // Measured in the page, from the key event to the frame that shows the
-  // palette. The reply's text grows in between: the pieces still come in.
+  // palette.
   const palette = await page.evaluate(
     () =>
-      new Promise<{ ms: number; before: number; after: number }>((resolve) => {
-        const said = () => document.querySelector('li.message[data-state="streaming"] .text')?.textContent?.length ?? 0;
-        const before = said();
+      new Promise<{ ms: number; said: number }>((resolve) => {
         const start = performance.now();
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
         const check = () => {
-          if (document.querySelector('dialog[open]')) resolve({ ms: performance.now() - start, before, after: said() });
-          else requestAnimationFrame(check);
+          if (document.querySelector('dialog[open]')) {
+            const text = document.querySelector('li.message[data-state="streaming"] .text');
+            resolve({ ms: performance.now() - start, said: text?.textContent?.length ?? 0 });
+          } else requestAnimationFrame(check);
         };
         requestAnimationFrame(check);
       }),
   );
   console.log(`NF-05 while a reply streams: palette shown after ${palette.ms.toFixed(1)} ms`);
   expect(palette.ms).toBeLessThan(100);
-  expect(palette.after).toBeGreaterThan(palette.before);
+  // The reply streamed all along: it grows on behind the palette. A window
+  // that answers in one frame shows the palette before the next piece.
+  expect(palette.said).toBeGreaterThan(0);
+  await expect
+    .poll(async () => (await messages(page).nth(1).locator('.text').textContent())?.length ?? 0)
+    .toBeGreaterThan(palette.said);
   await page.keyboard.press('Escape');
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   await expect(messages(page).nth(1)).toHaveAttribute('data-state', 'streaming');
