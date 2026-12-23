@@ -159,7 +159,11 @@ const FIT_DECIDED_BY: [&str; 5] = ["kind", "size", "diameter", "end", "fit"];
 
 /// The feature after `set`: merged into the feature's inputs, read with the
 /// add tool, and written back field by field.
-fn apply_set(part: &str, feature: &Value, set: &Map<String, Value>) -> Result<Value, ToolError> {
+pub(crate) fn apply_set(
+    part: &str,
+    feature: &Value,
+    set: &Map<String, Value>,
+) -> Result<Value, ToolError> {
     let kind = feature.get("type").and_then(Value::as_str).unwrap_or("");
     if set.contains_key("intent") {
         return Err(invalid(

@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use acw_core::{Author, ChangeSet, Dimension, Intent, ProjectState};
+use acw_core::{Author, ChangeSet, Intent, ProjectState};
 use serde_json::{Map, Value, json};
 
 use crate::add;
@@ -134,7 +134,7 @@ fn set_parameter(
     let mut change = ChangeSet::default().set_parameter(name, input.value.as_str());
     if let Some(intent) = &input.intent {
         change = change.add_intent(
-            &format!("parameter.{name}"),
+            &parameter::intent_record(name),
             Intent {
                 part: None,
                 feature: None,
@@ -169,16 +169,14 @@ fn set_parameter(
     let Some(value) = evaluation.value(name) else {
         return Err(invalid("value", "the value did not resolve"));
     };
-    let unit = match value.dimension {
-        d if d == Dimension::LENGTH => "mm",
-        d if d == Dimension::ANGLE => "deg",
-        d if d == Dimension::NONE => "1",
-        other => {
-            return Err(invalid(
-                "value",
-                format!("a parameter is a length, an angle or a plain number, not {other}"),
-            ));
-        }
+    let Some(unit) = parameter::unit_of(value) else {
+        return Err(invalid(
+            "value",
+            format!(
+                "a parameter is a length, an angle or a plain number, not {}",
+                value.dimension
+            ),
+        ));
     };
     let changed = after.params().dependents(name);
     let used_by = features_using(&after, &changed);
@@ -261,11 +259,11 @@ pub fn features_using(model: &ProjectState, names: &BTreeSet<String>) -> Vec<Str
 /// piece of one, at any depth, and puts the text `f` gives in its place,
 /// if it gives one.
 pub(crate) fn rewrite_quantities(value: &mut Value, f: &mut impl FnMut(&str) -> Option<String>) {
-    let mut write = |item: &mut Value| {
-        if let Some(new) = item.as_str().and_then(&mut *f) {
+    fn write(item: &mut Value, f: &mut impl FnMut(&str) -> Option<String>) {
+        if let Some(new) = item.as_str().and_then(f) {
             *item = Value::String(new);
         }
-    };
+    }
     match value {
         Value::Object(map) => {
             for (key, item) in map {
@@ -273,9 +271,9 @@ pub(crate) fn rewrite_quantities(value: &mut Value, f: &mut impl FnMut(&str) -> 
                 match item {
                     // A hole that goes through has a word for its depth.
                     Value::String(text) if key == "depth" && text == THROUGH => {}
-                    Value::String(_) if quantity => write(item),
+                    Value::String(_) if quantity => write(item, f),
                     Value::Array(items) if quantity && items.iter().all(Value::is_string) => {
-                        items.iter_mut().for_each(&mut write);
+                        items.iter_mut().for_each(|v| write(v, f));
                     }
                     other => rewrite_quantities(other, f),
                 }

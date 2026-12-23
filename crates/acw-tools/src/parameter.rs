@@ -31,10 +31,10 @@ use crate::envelope::Outcome;
 use crate::error::ToolError;
 use crate::fit_feedback::FIT_CORRECTION;
 use crate::policy::Context;
+use crate::tools::ParameterUnit;
 use crate::tools::delete_parameter::{DeleteParameterInput, DeletedParameter};
 use crate::tools::make_parameter::{MadeParameter, MakeParameterInput};
 use crate::tools::rename_parameter::{RenameParameterInput, RenamedParameter};
-use crate::tools::ParameterUnit;
 
 /// How many users an error names at most; it counts the rest.
 const USERS_NAMED: usize = 8;
@@ -113,9 +113,8 @@ pub fn rename_parameter(
     let source = known(model, name)?;
     free(model, "to", to)?;
     let (parameters, features) = users(model, name);
-    let follow = |source: &str| {
-        expr::renamed(source, name, to).map_err(|e| invalid("to", e.to_string()))
-    };
+    let follow =
+        |source: &str| expr::renamed(source, name, to).map_err(|e| invalid("to", e.to_string()));
 
     let mut change = ChangeSet::default()
         .remove_parameter(name)
@@ -355,7 +354,12 @@ fn collect(value: &Value, path: &str, pointer: &str, out: &mut Vec<Number>) {
             for (i, item) in items.iter().enumerate() {
                 // Rule 8 of the architecture: an entry goes by its id.
                 if let Some(id) = item.get("id").and_then(Value::as_str) {
-                    collect(item, &format!("{path}[{id}]"), &format!("{pointer}/{i}"), out);
+                    collect(
+                        item,
+                        &format!("{path}[{id}]"),
+                        &format!("{pointer}/{i}"),
+                        out,
+                    );
                 }
             }
         }
@@ -463,7 +467,11 @@ pub fn make_parameter(
             },
         );
     }
-    let value = if line.centred { 2.0 * first.abs() } else { first };
+    let value = if line.centred {
+        2.0 * first.abs()
+    } else {
+        first
+    };
     let mut outcome = Outcome::measured(&MadeParameter {
         value_resolved: value,
         unit: unit_of(line.numbers[0].value).unwrap_or(ParameterUnit::None),
