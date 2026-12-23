@@ -1051,6 +1051,7 @@ impl Read {
             self.usage = Usage {
                 input_tokens: left(self.usage.input_tokens, before.input_tokens),
                 output_tokens: left(self.usage.output_tokens, before.output_tokens),
+                ..Usage::default()
             };
         }
         let stop = match frame["stop_reason"].as_str() {
@@ -1110,7 +1111,8 @@ impl Read {
 
     /// Takes the counts a usage object gives for the message under way, or
     /// for the run. Claude Code caches its prompt, so the cache's tokens
-    /// count as input (F-305).
+    /// count as input (F-305). A token on the plan has no price, so they
+    /// are not counted apart.
     fn take_usage(&mut self, usage: &Value) {
         let input: Option<u64> = [
             "input_tokens",
@@ -1134,6 +1136,7 @@ fn sum(a: Usage, b: Usage) -> Usage {
     Usage {
         input_tokens: a.input_tokens.saturating_add(b.input_tokens),
         output_tokens: a.output_tokens.saturating_add(b.output_tokens),
+        ..Usage::default()
     }
 }
 
@@ -1702,7 +1705,8 @@ mod tests {
                 stop: Stop::ToolUse,
                 usage: Usage {
                     input_tokens: 20,
-                    output_tokens: 6
+                    output_tokens: 6,
+                    ..Usage::default()
                 },
                 content: vec![
                     Part::Text("Let me".into()),

@@ -156,17 +156,52 @@ impl KeyStore for MemoryKeys {
     }
 }
 
+/// What a provider's prompt cache would hold of the requests so far, to
+/// estimate a run's cost (F-305). A request reads all of the one before it
+/// when it starts with it, as in a turn that grows, else the instructions
+/// and tools when an earlier request had the same; it writes the rest. So
+/// the Anthropic adapter marks its requests. Nothing here grows old, while
+/// the API forgets after 5 minutes: a run's requests follow each other
+/// faster.
+#[derive(Default)]
+pub struct PromptCache {
+    /// The last request for each set of instructions and tools.
+    last: Mutex<Vec<ChatRequest>>,
+}
+
+impl PromptCache {
+    /// The tokens `request` reads from the cache, by the context builder's
+    /// estimate. The cache then holds the request.
+    fn read(&self, request: &ChatRequest) -> u64 {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let same = |r: &&mut ChatRequest| r.system == request.system && r.tools == request.tools;
+        let Some(before) = last.iter_mut().find(same) else {
+            last.push(request.clone());
+            return 0;
+        };
+        let read = if request.messages.starts_with(&before.messages) {
+            acw_agent::context::request_tokens(before)
+        } else {
+            acw_agent::context::fixed_tokens(&request.system, &request.tools)
+        };
+        before.messages.clone_from(&request.messages);
+        read
+    }
+}
+
 /// A provider whose replies report the tokens the context builder
 /// estimates (F-307), in place of what it reports itself: the reference
 /// solutions' scripted model reports none, and a run of them estimates
-/// what a real model's run would send.
+/// what a real model's run would send, and what of it a prompt cache would
+/// hold.
 pub struct Estimating<P> {
     inner: P,
+    cache: Arc<PromptCache>,
 }
 
 impl<P: Provider> Estimating<P> {
-    pub fn new(inner: P) -> Self {
-        Self { inner }
+    pub fn new(inner: P, cache: Arc<PromptCache>) -> Self {
+        Self { inner, cache }
     }
 }
 
@@ -194,11 +229,14 @@ impl<P: Provider> Provider for Estimating<P> {
 
     fn chat<'a>(&'a self, request: &'a ChatRequest, sink: &'a mut Sink<'_>) -> Chat<'a> {
         let input_tokens = acw_agent::context::request_tokens(request);
+        let cache_read_tokens = self.cache.read(request);
         let reply = self.inner.chat(request, sink);
         Box::pin(async move {
             let mut reply = reply.await?;
             reply.usage = Usage {
                 input_tokens,
+                cache_read_tokens,
+                cache_write_tokens: input_tokens - cache_read_tokens,
                 output_tokens: reply_tokens(&reply),
             };
             Ok(reply)
@@ -237,7 +275,43 @@ impl Provider for Shared {
 
 #[cfg(test)]
 mod tests {
+    use acw_gateway::{Message, Role};
+
     use super::*;
+
+    #[test]
+    fn a_request_reads_from_the_cache_what_came_before_it() {
+        use acw_agent::context::{fixed_tokens, request_tokens};
+        let cache = PromptCache::default();
+        let said = |role, text: &str| Message {
+            role,
+            parts: vec![Part::Text(text.into())],
+        };
+        let first = ChatRequest {
+            system: "Lengths are in millimetres.".into(),
+            messages: vec![said(Role::User, "A plate.")],
+            max_tokens: 10,
+            tools: vec![],
+        };
+        assert_eq!(cache.read(&first), 0);
+        // The turn goes on: all of the request before is read.
+        let mut next = first.clone();
+        next.messages.push(said(Role::Assistant, "Done."));
+        next.messages.push(said(Role::User, "Thicker."));
+        assert_eq!(cache.read(&next), request_tokens(&first));
+        // A new conversation shares the instructions only.
+        let other = ChatRequest {
+            messages: vec![said(Role::User, "A box.")],
+            ..first.clone()
+        };
+        assert_eq!(cache.read(&other), fixed_tokens(&other.system, &[]));
+        // Other instructions share nothing.
+        let act = ChatRequest {
+            system: "Build it.".into(),
+            ..first
+        };
+        assert_eq!(cache.read(&act), 0);
+    }
 
     #[test]
     fn models_read_from_their_names() {

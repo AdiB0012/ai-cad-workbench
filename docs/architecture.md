@@ -4,11 +4,11 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.76, draft. It implements Pflichtenheft version 0.14. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.77, draft. It implements Pflichtenheft version 0.14. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.76
+### Changes in version 0.77
 
-Version 0.76 closes the loop from a print back to the fits (ACW-66, F-904, F-900, AC-17; Appendix A version 0.23, Appendix B version 0.10). Its rules are agent choices the owner can change.
+Version 0.77 closes the loop from a print back to the fits (ACW-66, F-904, F-900, AC-17; Appendix A version 0.23, Appendix B version 0.10). Its rules are agent choices the owner can change.
 
 | Area | Change |
 | --- | --- |
@@ -18,6 +18,16 @@ Version 0.76 closes the loop from a print back to the fits (ACW-66, F-904, F-900
 | Talking to the core | `fit_table_correct` saves a corrected fit table and moves the project to it. |
 | State in the UI | "Did it fit?" on one print of the part, the correction card, and "Corrected fits" in the checks. |
 | Tests | The Print feedback flow is built: `crates/acw-app/tests/feedback.rs`. An evaluation task corrects holes from the user's report on a print. |
+
+### Changes in version 0.76
+
+Version 0.76 describes the prompt cache for Claude on the API (ACW-85, F-305). The owner asked for it before the first paid run of the evaluation suite.
+
+| Area | Change |
+| --- | --- |
+| Gateway | The Anthropic adapter asks the API to cache the tools, the instructions and the conversation. A reply's usage says how much of its input was read from the cache and written to it. |
+| Cost | Cached tokens cost their own prices. A price the user sets for a Claude model gives them the same share of the input price as the list price does. |
+| Evaluation | A run counts the cached tokens, and the estimate of its cost does too. |
 
 ### Changes in version 0.75
 
@@ -1369,6 +1379,7 @@ The model never sees raw geometry (F-307). Each request carries the instructions
 - A provider that keeps something running between two replies of a turn hears when the turn ends or waits for the user, and stops it then. Only the Claude Code adapter does (AD-23).
 - R1 adapters: Anthropic Messages API, and one OpenAI-compatible adapter for OpenAI, OpenRouter, Ollama, LM Studio, llama.cpp server and vLLM (F-300). Both are thin code over `acw-net`, with no provider SDK (AD-07, AD-08). A third adapter reaches Claude on the user's own plan through their Claude Code (F-313, AD-22).
 - The Anthropic adapter sends `POST /v1/messages` with `anthropic-version: 2026-10-21` and reads the stream of server-sent events. It sends no sampling or thinking settings: that version refuses the first, and the model chooses the second. Thinking blocks, redacted ones included, come back as opaque pieces with their signatures, and go back unchanged. Tool results go first in their user message. A tool's input that is not JSON is `model_garbled`, unless the reply was cut off at its token limit: then the input stays as text, and the call does not run. A `refusal` stop is `model_refused` with the category the API gives.
+- The Anthropic adapter asks the API to keep the start of each request in its prompt cache for 5 minutes, counted from the last request that used it (F-305). A mark on the instructions covers the tools and the instructions, which every request of a phase shares, also after a cut. The mark on the request as a whole covers the conversation up to its last block: within a turn the next request starts with all of it ("Context builder"). A part shorter than the model's minimum, 512 tokens on the models of the menu, is not cached. The reply's usage counts every input token, and names those read from the cache and those written to it apart. Claude Code marks its own requests, and what it reports counts as plain input, since a token on the plan has no price. The OpenAI-compatible adapter counts no cached tokens apart, so under a set price the cost of a server that caches can be off either way: most charge less for a token read from the cache, and some charge more for one written to it.
 - The Anthropic API refuses `allOf`, `anyOf` and `oneOf` at the top of a tool's input schema. The adapter moves them out of the schema and into the tool's description, as JSON, so the model still reads the rule. `add_hole` and `add_pattern` have such a rule. The rule still holds: before a tool runs, the core reads the input into the tool's typed input, and the tool's own validation checks the same rule.
 - The OpenAI-compatible adapter sends `POST {base_url}/chat/completions` with `stream: true` and asks for the usage at the end. For a model whose server does not stream, set by hand, it sends `stream: false` and reads the one answer the same way. Reasoning comes in `reasoning` (Ollama, OpenRouter) or `reasoning_content` (llama.cpp server, vLLM); the adapter does not keep it, but tells the sink when it starts. It sends `max_completion_tokens` to api.openai.com and `max_tokens` to other servers, which may not know the newer name. Text goes as a plain string, images as data URLs. Tool calls go as `tool_calls` with their arguments as a string, and results as `tool` messages. Arguments that are not JSON reach the core as text, and the registry refuses them. A stream that ends after its finish reason without `[DONE]` still counts, since some servers end it so. A `content_filter` finish is `model_refused`. A provider's error message is read from where OpenAI, OpenRouter, Ollama, LM Studio and vLLM put it.
 - Both adapters read the key from the keychain at the moment of use (F-306). A failure before anything is sent, such as no key for Anthropic or an address that is not http or https, is `model_setup`. A provider's message is cut to 500 characters, and a key it quotes is replaced, before it reaches the window, whether it comes as an error answer or inside the stream (NF-13). A line or an event of a stream over 4 MiB is `model_garbled`. An adapter waits 5 minutes at most for the answer and for each new piece of it: long enough for a local server to load a large model, or a cloud model to think; the stop button ends the wait at once (F-309).
@@ -1388,8 +1399,8 @@ The model never sees raw geometry (F-307). Each request carries the instructions
   - The adapter decides some values itself, and no setting changes them: Claude on the plan gives no structured output (AD-22), and both Claude adapters stream. The user can set every other value by hand in Settings, AI providers, per adapter and model; a value set by hand goes over a detected one. What nobody said is what the app assumed before detection: the model calls tools, reads images and streams, and gives neither structured output nor reasoning.
   - The core keeps detection's answers for the session, for the last 16 models asked, by adapter, server and model. It detects the model in use at start, before a turn whose model has no answer yet, when the window asks after a pick, and when the settings show a model. A turn waits 2 seconds for it at most; a slower detection goes on in the background, and the turn goes by what the app knows. A failed detection is tried again before the next turn; the turn goes by what the app assumes until one works. Saving or removing an adapter's key drops its answers, so they are asked again. The library database is to keep them across sessions ("Open questions").
 - Cost (F-305): the tokens a reply reports, times the model's price, give its cost, and a ledger adds the costs up per turn, project and provider.
-  - The price is the one the user set for the adapter and model in Settings, AI providers: one input and one output price, from 0 to 10,000 US dollars per million tokens. Without one, Claude through an API key has the built-in price from a table in `acw-gateway`, from Anthropic's pricing page, with its source and the date it was read. There, a request whose prompt is over the model's long-prompt threshold, such as 100,000 tokens for Haiku 5.5, pays the long-prompt price. A server on this computer costs nothing until the user sets a price, since it may pass requests on to a paid one. Claude on the plan costs nothing per token and takes no price. Any other model has no known price: its tokens count, and its cost shows as unknown.
-  - Each reply goes into the library's `ledger` table and into the session's log in `logs/agent/` as a `usage` event (D-11). A replay of the log keeps the event and spends nothing.
+  - The price is the one the user set for the adapter and model in Settings, AI providers: one input and one output price, from 0 to 10,000 US dollars per million tokens. Without one, Claude through an API key has the built-in price from a table in `acw-gateway`, from Anthropic's pricing page, with its source and the date it was read. There, a request whose prompt is over the model's long-prompt threshold, such as 100,000 tokens for Haiku 5.5, pays the long-prompt price; cached tokens count towards that length. Claude's cached tokens cost their own prices: on Sonnet 5.5, reading one costs a twentieth of the input price and writing one costs a quarter more than it. Under a price the user set, they keep that share of the input price. A server on this computer costs nothing until the user sets a price, since it may pass requests on to a paid one. Claude on the plan costs nothing per token and takes no price. Any other model has no known price: its tokens count, and its cost shows as unknown.
+  - Each reply goes into the library's `ledger` table and into the session's log in `logs/agent/` as a `usage` event (D-11), which names the tokens read from the prompt cache and written to it. A replay of the log keeps the event and spends nothing.
   - The ledger counts what the provider reports at the end of a reply. A reply that is stopped or fails reports nothing, so it is left out, though its provider may still bill it. The window says so. A reply that ended just as a stop or a closing project took its turn did report its tokens, so it counts. The provider's own bill is the one that holds.
 - All requests go through the shared egress-guarded client in `acw-net`; in local-only mode it connects to loopback addresses only and logs every connection (F-304, NF-17).
 - R3 adds native Gemini and Mistral adapters, routing per role with a fallback chain, and a JSON fallback for models without tool calling (F-301, F-303, F-308).
@@ -1408,7 +1419,7 @@ The model never sees raw geometry (F-307). Each request carries the instructions
 
 ### Evaluation
 
-The app runs headless for the evaluation suite: same agent, same tools, same geometry worker, no window. `acw-eval` runs the tasks in `eval/` on one model and measures pass rate, tool calls, tokens, cost and time; `eval/README.md` says how to run it and how to write a task.
+The app runs headless for the evaluation suite: same agent, same tools, same geometry worker, no window. `acw-eval` runs the tasks in `eval/` on one model and measures pass rate, tool calls, tokens, the share of them read from the prompt cache, cost and time; `eval/README.md` says how to run it and how to write a task.
 
 - **A task** is what a user would do, in rounds: a message, a face picked before it, answers to the model's questions, an edit of the plan card. It starts from a new project or from one that a list of hand edits builds. Each task changes a part that is there, in a second round or on its start project, so references have to hold.
 - **The runner plays a plain user.** It takes every default unless the task answers, approves the plan as it is unless the task edits it, declines a call that waits for a click, and accepts the build whatever Verify found.

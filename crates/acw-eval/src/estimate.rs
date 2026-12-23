@@ -13,6 +13,7 @@
 
 use std::fmt::Write as _;
 
+use acw_gateway::Price;
 use acw_gateway::anthropic::MODELS;
 
 use crate::report::RunResult;
@@ -42,15 +43,21 @@ pub struct Cost {
 /// menu, at its list price (`acw_gateway::price`). Each request is far
 /// below a long-prompt threshold, so the base prices apply.
 pub fn costs(reference: &RunResult) -> Vec<Cost> {
-    let input = reference.usage.input_tokens as f64;
-    let output = reference.usage.output_tokens as f64;
+    let u = &reference.usage;
+    let tokens = acw_gateway::Usage {
+        input_tokens: u.input_tokens,
+        cache_read_tokens: u.cache_read_tokens,
+        cache_write_tokens: u.cache_write_tokens,
+        output_tokens: u.output_tokens,
+    };
     MODELS
         .iter()
         .filter_map(|(id, _)| {
-            let price = acw_gateway::price::claude(id)?;
-            let least = COUNTED
-                * (input * price.input_usd_per_mtok + output * price.output_usd_per_mtok)
-                / 1_000_000.0;
+            let price = Price {
+                long_prompt: None,
+                ..acw_gateway::price::claude(id)?
+            };
+            let least = COUNTED * price.cost_usd(tokens);
             Some(Cost {
                 model: id,
                 least_usd: least,
@@ -69,12 +76,14 @@ pub fn render(reference: &RunResult, runs_per_month: u32) -> String {
     let _ = writeln!(
         out,
         "From a run of the {} reference solutions ({} replies, {} tool calls): \
-         {} input and {} output tokens by the context builder's estimate. \
+         {} input tokens, {:.0}% of them read from the prompt cache, and {} output \
+         tokens by the context builder's estimate. \
          The largest request was about {} tokens.",
         reference.total.tasks,
         u.requests,
         u.tool_calls,
         u.input_tokens,
+        u.cached_share() * 100.0,
         u.output_tokens,
         u.largest_input
     );
@@ -85,8 +94,8 @@ pub fn render(reference: &RunResult, runs_per_month: u32) -> String {
          gives the least a run costs. A real model also reads before it builds, \
          thinks and repairs failed calls: the planning column takes \
          {MORE_REPLIES} times as many, a guess until a real run measures it. \
-         Prices: `acw_gateway::price`, without prompt caching, which the app does \
-         not use yet."
+         Prices: `acw_gateway::price`, with the prompt cache's own prices for what \
+         it reads and writes."
     );
     let _ = writeln!(out);
     let _ = writeln!(
@@ -133,6 +142,8 @@ mod tests {
             usage: Usage {
                 requests: 10,
                 input_tokens: 1_000_000,
+                cache_read_tokens: 700_000,
+                cache_write_tokens: 200_000,
                 output_tokens: 100_000,
                 largest_input: 180_000,
                 ..Usage::default()
@@ -145,12 +156,14 @@ mod tests {
             .iter()
             .find(|c| c.model == "claude-sonnet-5-5")
             .unwrap();
-        // 1M input at $2 and 0.1M output at $10, as Claude counts them.
+        // 0.7M input read from the cache at $0.10, 0.2M written to it at
+        // $2.50, 0.1M at $2, and 0.1M output at $10, as Claude counts them.
+        let usd = 0.07 + 0.50 + 0.20 + 1.0;
         assert!(
-            (sonnet.least_usd - 3.0 * COUNTED).abs() < 1e-9,
+            (sonnet.least_usd - usd * COUNTED).abs() < 1e-9,
             "{sonnet:?}"
         );
-        assert!((sonnet.planning_usd - 3.0 * COUNTED * MORE_REPLIES).abs() < 1e-9);
+        assert!((sonnet.planning_usd - usd * COUNTED * MORE_REPLIES).abs() < 1e-9);
         let haiku = costs
             .iter()
             .find(|c| c.model == "claude-haiku-5-5")
@@ -158,12 +171,12 @@ mod tests {
         // The base prices, though the run's total is past the long-prompt
         // threshold: each request is far below it.
         assert!(
-            (haiku.least_usd - (0.10 + 0.05) * COUNTED).abs() < 1e-9,
+            (haiku.least_usd - (0.007 + 0.025 + 0.01 + 0.05) * COUNTED).abs() < 1e-9,
             "{haiku:?}"
         );
         let text = render(&run, 30);
         assert!(
-            text.contains("| claude-sonnet-5-5 | $4.20 | $8.40 | $252.00 |"),
+            text.contains("| claude-sonnet-5-5 | $2.48 | $4.96 | $148.68 |"),
             "{text}"
         );
         assert!(text.contains("about 180000 tokens"), "{text}");

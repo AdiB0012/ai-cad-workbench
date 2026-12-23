@@ -3420,6 +3420,7 @@ mod tests {
         let usage = Usage {
             input_tokens: 900,
             output_tokens: 100,
+            ..Usage::default()
         };
         // 1,000 tokens a reply: the third reaches 2,500, so no fourth.
         let (replies, ran) = looping(&mut chat, turn, usage);
@@ -3445,6 +3446,7 @@ mod tests {
         let usage = Usage {
             input_tokens: 10_000,
             output_tokens: 1_000,
+            ..Usage::default()
         };
         let (replies, _) = looping(&mut chat, turn, usage);
         assert_eq!(replies, 2);
@@ -3478,6 +3480,7 @@ mod tests {
         let usage = Usage {
             input_tokens: 10_000,
             output_tokens: 1_000,
+            ..Usage::default()
         };
         let (replies, _) = looping(&mut chat, turn, usage);
         assert_eq!(replies, 2);
@@ -3535,6 +3538,7 @@ mod tests {
         reply.usage = Usage {
             input_tokens: 41_000,
             output_tokens: 0,
+            ..Usage::default()
         };
         let Finished::Next { id, .. } = chat.finish(
             turn,
@@ -3555,6 +3559,7 @@ mod tests {
         reply.usage = Usage {
             input_tokens: 41_000,
             output_tokens: 0,
+            ..Usage::default()
         };
         chat.finish(
             id,
@@ -3572,6 +3577,7 @@ mod tests {
         let usage = Usage {
             input_tokens: 10_000,
             output_tokens: 1_000,
+            ..Usage::default()
         };
         let (turn, _) = chat.send("One.", vec![]).unwrap();
         let Outcome::Ended(mut reply) = replied("Done.", &[]) else {

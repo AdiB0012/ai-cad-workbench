@@ -250,7 +250,14 @@ pub enum Stop {
 /// Tokens a call used, as the provider reports them (F-305).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Usage {
+    /// Every input token of the request, whether the provider read it from
+    /// its prompt cache, wrote it there or neither.
     pub input_tokens: u64,
+    /// Those of `input_tokens` that came from the provider's prompt cache.
+    /// An adapter fills this only where its provider prices them apart.
+    pub cache_read_tokens: u64,
+    /// Those of `input_tokens` the provider wrote to its prompt cache.
+    pub cache_write_tokens: u64,
     pub output_tokens: u64,
 }
 
