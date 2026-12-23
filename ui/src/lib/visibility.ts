@@ -94,7 +94,8 @@ export function registerPartVisibility(actions: Actions, core: CoreState, view: 
 /**
  * The parts the assistant's work points at, which show again when it
  * arrives (F-109): those a plan that waits for approval names in its
- * checks, and those a change that waits for Accept or Reject alters.
+ * checks, and those a change that waits for Accept or Reject alters or
+ * moves.
  */
 export function partsPointedAt(core: CoreState): string[] {
   const plan = core.chat.plans.find((p) => p.state === 'proposed');
@@ -104,6 +105,7 @@ export function partsPointedAt(core: CoreState): string[] {
       ...(plan?.proposed.assertions.flatMap((a) => (a.part === undefined ? [] : [a.part])) ?? []),
       ...(change?.parts.map((p) => p.part) ?? []),
       ...(change?.meshes.map((m) => m.part) ?? []),
+      ...(change?.places.map((p) => p.part) ?? []),
     ]),
   ].sort();
 }

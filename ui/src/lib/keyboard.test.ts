@@ -29,7 +29,7 @@ describe('window shortcuts', () => {
     const { actions, view } = shell();
     expect(runShortcut(press('b', ctrl), window, actions, view)).toBe(true);
     expect(view.panels.project).toBe('hidden');
-    expect(runShortcut(press('2', ctrl), window, actions, view)).toBe(true);
+    expect(runShortcut(press('3', ctrl), window, actions, view)).toBe(true);
     expect(view.mode).toBe('print');
     expect(runShortcut(press(',', ctrl), window, actions, view)).toBe(true);
     expect(view.dialog).toBe('settings');

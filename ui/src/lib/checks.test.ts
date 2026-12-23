@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { standsOf } from './viewport/stands';
 import { checksError, facesNamed, notCheckedDetail, resultDetail, resultLabel, selectionOf, statusName } from './checks';
 import type { CheckResult, MadeFor, PartMesh, PartView } from './core';
 import { mockChecks, mockVolume, worstOf } from './core/mock-checks';
@@ -217,18 +218,18 @@ describe('the words for a check result (F-504)', () => {
 
 describe('a finding finds its faces in the meshes', () => {
   it('frames every face that carries a name, each face once', () => {
-    expect(facesNamed(MESHES, 'bracket', ['lip.side[e1]', 'pin.side'])).toEqual([
-      { handle: 'a', face: 2 },
-      { handle: 'b', face: 0 },
+    expect(facesNamed(standsOf('design', MESHES, []), 'bracket', ['lip.side[e1]', 'pin.side'])).toEqual([
+      { body: 'a', face: 2 },
+      { body: 'b', face: 0 },
     ]);
     // Two names of one face frame it once.
-    expect(facesNamed(MESHES, 'bracket', ['base.end', 'lip.end'])).toEqual([{ handle: 'a', face: 1 }]);
-    expect(facesNamed(MESHES, 'bracket', ['gone'])).toEqual([]);
-    expect(facesNamed(MESHES, 'other', ['base.start'])).toEqual([]);
+    expect(facesNamed(standsOf('design', MESHES, []), 'bracket', ['base.end', 'lip.end'])).toEqual([{ body: 'a', face: 1 }]);
+    expect(facesNamed(standsOf('design', MESHES, []), 'bracket', ['gone'])).toEqual([]);
+    expect(facesNamed(standsOf('design', MESHES, []), 'other', ['base.start'])).toEqual([]);
     // A name two faces carry, such as both sides of a ledge, frames both.
-    expect(facesNamed(LEDGE, 'ledge', ['slab.start'])).toEqual([
-      { handle: 'l', face: 0 },
-      { handle: 'l', face: 1 },
+    expect(facesNamed(standsOf('design', LEDGE, []), 'ledge', ['slab.start'])).toEqual([
+      { body: 'l', face: 0 },
+      { body: 'l', face: 1 },
     ]);
   });
 

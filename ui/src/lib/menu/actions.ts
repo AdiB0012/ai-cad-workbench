@@ -93,6 +93,20 @@ export function selectionEntries({ actions, core, view, menu }: MenuContext): En
     },
   }));
   const offered = (name: string) => core.tools.find((tool) => tool.name === name);
+  // `place_part` takes more than a short form asks, so it has a form of its
+  // own in Assemble mode (F-111).
+  const face = first.reference && 'face' in first.reference ? first.reference.face : null;
+  if (selection.length === 1 && (face !== null || first.kind === 'part') && offered('place_part')) {
+    entries.push({
+      group: 'tools',
+      action: {
+        id: 'selection.place_part',
+        label: () => (face === null ? 'menu.placePart' : 'menu.placeFace'),
+        title: () => 'menu.placeTitle',
+        run: () => view.openLayout({ kind: 'place', place: null, part: first.part, face }),
+      },
+    });
+  }
   if (target && takesReferences(offered('measure'), target)) {
     entries.push({
       group: 'ask',

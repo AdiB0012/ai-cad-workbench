@@ -20,6 +20,7 @@ use acw_print::PrinterProfile;
 use acw_rules::Values;
 use acw_store::{Library, Opened, Opening, Project, Recovery, Session};
 
+use crate::assembly::{ElementView, PlaceView, Stood};
 use crate::chat::{ChatView, to_agent};
 use crate::chats::{Chats, ChatsView};
 use crate::first_run::FirstRun;
@@ -28,7 +29,7 @@ use crate::keys::{KeyStatus, KeysView};
 use crate::materials::{Materials, MaterialsView};
 use crate::models::ModelsView;
 use crate::outside::{Programs, ProjectSlicer, SlicerChoice, SlicerView};
-use crate::preview::{Measured, PreviewView};
+use crate::preview::{Measured, PreviewView, Side};
 use crate::printers::{DEFAULT_PRINTER, Printers, PrintersView};
 use crate::prints::PrintView;
 use crate::privacy::PrivacyView;
@@ -50,8 +51,8 @@ use acw_tools::mass::Weight;
 use acw_tools::spec::{Effect, Group};
 use acw_tools::{
     ActionLog, Actor, CommandPath, Confirmation, Context, Envelope, ErrorCode, FileActionLog,
-    Geometry, LibraryExecutor, NoWorker, Registry, Request, SharedCatalog, Shown, Sinks, ToolError,
-    Warning,
+    Geometry, LibraryExecutor, Moved, NoWorker, Registry, Request, SharedCatalog, Shown, Sinks,
+    ToolError, Warning,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -63,6 +64,10 @@ pub struct Slices {
     pub project: Option<ProjectInfo>,
     pub parts: Vec<PartView>,
     pub parameters: Vec<ParameterView>,
+    /// The project's planes, axes and points, by name (F-117).
+    pub skeleton: Vec<ElementView>,
+    /// Where the parts stand, by the place's name (F-111).
+    pub places: Vec<PlaceView>,
     pub history: History,
     /// Set while a crash's edits wait for the user's choice (F-115).
     pub recovery: Option<RecoveryView>,
@@ -516,6 +521,8 @@ pub struct EditResult {
     pub measure: Map<String, Value>,
     pub warnings: Vec<Warning>,
     pub affected: Vec<String>,
+    /// The places the change moves, each with its part (F-119).
+    pub moves: Vec<Moved>,
     pub error: Option<ToolError>,
 }
 
@@ -526,6 +533,7 @@ impl From<Envelope> for EditResult {
             measure: envelope.measure,
             warnings: envelope.warnings,
             affected: envelope.affected,
+            moves: envelope.moves,
             error: envelope.error,
         }
     }
@@ -626,6 +634,9 @@ pub struct Workbench {
     /// part the change adds or alters, as the staged workspace builds it
     /// (F-205, F-214).
     ghost: Vec<Viewed>,
+    /// Where the parts of the model stand, and those of the ghost (F-111).
+    stood: Vec<Stood>,
+    ghost_stood: Vec<Stood>,
     /// The failure whose fixes the user is offered (F-214). It is about
     /// one revision of the open project's model.
     failed: Option<Failed>,
@@ -768,6 +779,8 @@ impl Workbench {
             geometry: Arc::new(|_: &Path| Box::new(NoWorker)),
             view: Vec::new(),
             ghost: Vec::new(),
+            stood: Vec::new(),
+            ghost_stood: Vec::new(),
             failed: None,
             remade: BTreeSet::new(),
             checks: Vec::new(),
@@ -1727,6 +1740,7 @@ impl Workbench {
         // A new session's parts start from nothing, even when they match
         // what the last one showed.
         self.view.clear();
+        self.stood.clear();
         self.remade.clear();
         self.checks.clear();
         self.target_changes = TargetChanges::default();
@@ -1825,6 +1839,7 @@ impl Workbench {
         self.phase = Phase::Closed;
         self.save_error = None;
         self.view.clear();
+        self.stood.clear();
         self.remade.clear();
         self.checks.clear();
         self.target_changes = TargetChanges::default();
@@ -2376,11 +2391,14 @@ impl Workbench {
         // will see, in two levels of detail, with the print checks' open
         // findings as the issues panel shows them. The context builder
         // takes the detail that fits the model's window.
-        let checks = &self.checks;
+        let (checks, stood) = (&self.checks, &self.stood);
         let mut summary = |detail: &str| {
             let read = path.core_read("get_model_summary", &json!({ "detail": detail }));
-            read.ok
-                .then(|| with_findings(inside_only(read.measure), checks, detail == "features"))
+            read.ok.then(|| {
+                let summary =
+                    with_findings(inside_only(read.measure), checks, detail == "features");
+                with_places(summary, stood)
+            })
         };
         self.chat
             .set_summary(match (summary("features"), summary("outline")) {
@@ -2736,6 +2754,8 @@ impl Workbench {
                             error: evaluation.errors.get(name).map(ToString::to_string),
                         })
                         .collect(),
+                    skeleton: crate::assembly::skeleton(state, &evaluation),
+                    places: crate::assembly::places(state, &self.stood),
                     history: History {
                         undo: transactions.undo_labels().map(str::to_string).collect(),
                         redo: transactions.redo_labels().map(str::to_string).collect(),
@@ -2807,11 +2827,17 @@ impl Workbench {
             transactions.view(),
         );
         Some(crate::preview::view(
-            transactions.state(),
-            transactions.view(),
+            Side {
+                model: transactions.state(),
+                measured: &before,
+                stood: &self.stood,
+            },
+            Side {
+                model: transactions.view(),
+                measured: &after,
+                stood: &self.ghost_stood,
+            },
             self.ghost.iter().map(|v| v.mesh.clone()).collect(),
-            &before,
-            &after,
         ))
     }
 
@@ -2898,7 +2924,10 @@ impl Workbench {
         let reviewing = self.reviewing();
         let Phase::Open(open) = &mut self.phase else {
             self.view.clear();
+            self.stood.clear();
             self.ghost.clear();
+            self.stood.clear();
+            self.ghost_stood.clear();
             return;
         };
         let (model, ghost) = match build {
@@ -2932,6 +2961,30 @@ impl Workbench {
                 })
                 .collect();
         }
+        // A part held by a face stands where its rebuild has that face.
+        let stopped = |parts: &[Viewed]| -> BTreeMap<String, String> {
+            parts
+                .iter()
+                .filter(|v| v.mesh.state == MeshState::Failed && !v.broken)
+                .map(|v| {
+                    let why = v.mesh.error.clone().unwrap_or_default();
+                    (v.mesh.part.clone(), why)
+                })
+                .collect()
+        };
+        let model = stopped(&self.view);
+        let places = open.path.places();
+        let state = open.path.transactions().state();
+        self.stood = crate::assembly::stood(state, places, &self.stood, &model);
+        self.ghost_stood = match open.path.staged_places().filter(|_| reviewing) {
+            Some(places) => {
+                let mut stopped = stopped(&self.ghost);
+                stopped.extend(model);
+                let staged = open.path.transactions().view();
+                crate::assembly::stood(staged, places, &self.ghost_stood, &stopped)
+            }
+            None => Vec::new(),
+        };
         // The cache may be deleted at any time. A part whose mesh files are
         // gone is rebuilt once to write them again; if they are still gone
         // after that, it says so instead of rebuilding for ever.
@@ -3241,6 +3294,27 @@ fn with_findings(
     summary
 }
 
+/// The summary with the places whose face is gone among its warnings
+/// (F-106, F-111). The tool itself knows only a missing element, since a
+/// face comes from the part's rebuild.
+fn with_places(mut summary: Value, stood: &[Stood]) -> Value {
+    let Some(Value::Array(warnings)) = summary.get_mut("warnings") else {
+        return summary;
+    };
+    for at in stood {
+        let Some(why) = &at.error else { continue };
+        let listed = warnings.iter().any(|warning| {
+            warning["code"] == json!("PLACE_ERROR") && warning["place"] == json!(at.place)
+        });
+        if !listed && why.code != "rebuild_stopped" {
+            warnings.push(json!({
+                "code": "PLACE_ERROR", "place": at.place, "part": at.part, "message": why.detail
+            }));
+        }
+    }
+    summary
+}
+
 fn no_fix() -> Failure {
     Failure::new("no_fix", "there is no such fix")
 }
@@ -3279,17 +3353,22 @@ pub(crate) fn features_of(graph: Option<&Value>, records: &ProjectState) -> Vec<
                         suppressed: f.get("suppressed").and_then(Value::as_bool) == Some(true),
                         inputs: acw_tools::edit::to_input(f),
                         settable: acw_tools::edit::SETTABLE.contains(&kind.as_str()),
-                        intent: records.intent(&text(f, "intent")).map(|i| IntentView {
-                            text: i.text.clone(),
-                            author: i.author,
-                            at: i.at.clone(),
-                        }),
+                        intent: intent_of(records, &text(f, "intent")),
                         kind,
                     }
                 })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The record `id` of why something exists, as the window shows it (F-207).
+pub(crate) fn intent_of(records: &ProjectState, id: &str) -> Option<IntentView> {
+    records.intent(id).map(|record| IntentView {
+        text: record.text.clone(),
+        author: record.author,
+        at: record.at.clone(),
+    })
 }
 
 /// A part's aliases, each with the face name it stands for.
@@ -3486,6 +3565,13 @@ mod tests {
                 serde_json::json!({ "mesh": { "handle": handle, "triangles": 12,
                     "faces": [["body.end"], ["body.side[c]"], ["body.start"]],
                     "edges": [[0, 1], [1, 2], [1, 1]] },
+                    // What holds a placed part (F-111).
+                    "names": { "body.end": 1, "body.side[c]": 1, "body.start": 1 },
+                    "frames": {
+                        "body.end": { "kind": "plane", "point": [0.0, 0.0, t],
+                                      "direction": [0.0, 0.0, 1.0] },
+                        "body.start": { "kind": "plane", "point": [0.0, 0.0, 0.0],
+                                        "direction": [0.0, 0.0, -1.0] } },
                     "volume_mm3": 100.0 * t,
                     "bbox_mm": { "min": [-10.0, -10.0, 0.0], "max": [10.0, 10.0, t] },
                     // What the mass estimate reads (F-600).
@@ -5250,7 +5336,13 @@ mod tests {
             !after.contains_key("lid"),
             "the lid's staged rebuild is not known yet"
         );
-        let shown = crate::preview::view(&committed, &staged, Vec::new(), &before, &after);
+        let side = |model, measured| Side {
+            model,
+            measured,
+            stood: &[],
+        };
+        let shown =
+            crate::preview::view(side(&committed, &before), side(&staged, &after), Vec::new());
         let listed: Vec<&str> = shown.parts.iter().map(|p| p.part.as_str()).collect();
         assert_eq!(listed, ["lid", "plate"]);
     }
@@ -7145,6 +7237,185 @@ mod tests {
         wb.open(&folder, AT).unwrap();
         wb.publish();
         assert_eq!(change_of(&wb), None);
+    }
+
+    /// The deck at `deck_h`, and the plate held on it by its underside.
+    fn placed(wb: &mut Workbench) {
+        for (tool, input) in [
+            (
+                "set_parameter",
+                json!({ "name": "deck_h", "value": "50 mm" }),
+            ),
+            (
+                "set_skeleton",
+                json!({ "name": "deck", "plane": { "plane": "XY", "offset_mm": { "expr": "deck_h" } },
+                        "intent": "The top of the tub" }),
+            ),
+            (
+                "place_part",
+                json!({ "part": "plate", "on": { "skeleton": "deck" },
+                        "anchor": { "face": "body.start" }, "offset_mm": [12, 0, 0] }),
+            ),
+        ] {
+            let result = clicked(wb, tool, &input);
+            assert!(result.ok, "{:?}", result.error);
+        }
+    }
+
+    fn origin(place: &PlaceView) -> Option<[f64; 3]> {
+        Some(place.pose?.move_mm)
+    }
+
+    /// The window gets the skeleton as numbers and each place as a pose
+    /// (F-111, F-117). Before a change is made its preview lists the places
+    /// it moves (F-119); the change moves them as one undo step, and the
+    /// part keeps its version and its mesh (AD-14).
+    #[test]
+    fn the_window_shows_where_the_parts_stand_and_what_a_change_moves() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        while wb.build_view() {}
+        wb.publish();
+        placed(&mut wb);
+        let before = wb.snapshot().slices;
+        let deck = &before.skeleton[0];
+        assert_eq!(deck.name, "deck");
+        assert_eq!(deck.frame.unwrap().point, [0.0, 0.0, 50.0]);
+        assert_eq!(
+            Value::Object(deck.input.clone()),
+            json!({ "plane": { "plane": "XY", "offset_mm": { "expr": "deck_h" } } })
+        );
+        assert_eq!(deck.intent.as_ref().unwrap().text, "The top of the tub");
+        let plate = &before.places[0];
+        assert_eq!(
+            (plate.place.as_str(), plate.part.as_str()),
+            ("plate", "plate")
+        );
+        assert_eq!(origin(plate), Some([12.0, 0.0, 50.0]));
+        assert_eq!(plate.input["anchor"], json!({ "face": "body.start" }));
+
+        let higher = json!({ "name": "deck_h", "value": "60 mm" });
+        let based_on = before.project.as_ref().unwrap().revision;
+        let asked = wb.preview("set_parameter", &higher, based_on, AT).unwrap();
+        let moved: Vec<(&str, &str)> = asked
+            .moves
+            .iter()
+            .map(|m| (m.place.as_str(), m.part.as_str()))
+            .collect();
+        assert_eq!(moved, [("plate", "plate")]);
+        assert!(wb.publish().is_none(), "a preview changes nothing");
+
+        let version = version_of(&wb, "plate");
+        let rebuilds = geometry.rebuilds();
+        assert_eq!(
+            clicked(&mut wb, "set_parameter", &higher).moves,
+            asked.moves
+        );
+        let after = wb.snapshot().slices;
+        assert_eq!(origin(&after.places[0]), Some([12.0, 0.0, 60.0]));
+        assert_eq!(after.meshes, before.meshes);
+        assert_eq!(version_of(&wb, "plate"), version);
+        assert_eq!(geometry.rebuilds(), rebuilds);
+        undo(&mut wb);
+        assert_eq!(wb.snapshot().slices.places, before.places);
+    }
+
+    /// A project opened again has no rebuild yet, so a place held by a face
+    /// waits for it and stands nowhere meanwhile. A rebuild that stops
+    /// leaves it nowhere, with the reason.
+    #[test]
+    fn a_place_waits_for_the_face_that_holds_it() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        placed(&mut wb);
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        wb.close().unwrap();
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        let place = wb.snapshot().slices.places[0].clone();
+        assert!(place.waits && place.pose.is_none() && place.error.is_none());
+        while wb.build_view() {}
+        wb.publish();
+        let place = wb.snapshot().slices.places[0].clone();
+        assert!(!place.waits);
+        assert_eq!(origin(&place), Some([12.0, 0.0, 50.0]));
+
+        wb.close().unwrap();
+        wb.publish();
+        assert!(wb.snapshot().slices.places.is_empty());
+        let crash = ToolError::new(ErrorCode::WorkerCrashed, "the worker stopped");
+        *geometry.fail.lock().unwrap() = Some(crash);
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        while wb.build_view() {}
+        wb.publish();
+        let place = wb.snapshot().slices.places[0].clone();
+        assert!(!place.waits && place.pose.is_none());
+        assert_eq!(place.error.unwrap().code, "rebuild_stopped");
+    }
+
+    /// A build that only places a part rebuilds nothing. Its preview still
+    /// names the element and the place, and says where the part will stand
+    /// (F-205, F-119).
+    #[test]
+    fn a_build_that_only_places_a_part_shows_where_it_will_stand() {
+        use crate::preview::Change;
+
+        let dir = TempDir::new().unwrap();
+        let deck = json!({ "name": "deck", "plane": { "plane": "XY", "offset_mm": 30 },
+                           "intent": "The deck" });
+        let on = json!({ "part": "plate", "place": "lid", "on": { "skeleton": "deck" },
+                         "intent": "The lid" });
+        let calls = [("set_skeleton", deck), ("place_part", on)];
+        let mut wb = reviewing_with(&dir, Meshes::default(), &calls);
+        wb.publish();
+        let slices = wb.snapshot().slices;
+        assert!(slices.skeleton.is_empty() && slices.places.is_empty());
+        let preview = slices.preview.expect("a change waits");
+        assert!(preview.parts.is_empty() && preview.meshes.is_empty());
+        let deck = &preview.skeleton[0];
+        assert_eq!((deck.name.as_str(), deck.change), ("deck", Change::Added));
+        assert_eq!(deck.after.unwrap().point, [0.0, 0.0, 30.0]);
+        let lid = &preview.places[0];
+        assert_eq!((lid.place.as_str(), lid.part.as_str()), ("lid", "plate"));
+        assert_eq!((lid.change, lid.moves), (Change::Added, false));
+        assert_eq!(lid.after.unwrap().move_mm, [0.0, 0.0, 30.0]);
+
+        wb.chat_accept("Assistant: A lid", AT).unwrap();
+        wb.publish();
+        let slices = wb.snapshot().slices;
+        assert_eq!(slices.preview, None);
+        assert_eq!(origin(&slices.places[0]), Some([0.0, 0.0, 30.0]));
+        assert_eq!(slices.places[0].intent.as_ref().unwrap().author, Author::Ai);
+    }
+
+    /// The summary a turn starts with names each place whose face is gone,
+    /// once. A rebuild that stopped says nothing about the place.
+    #[test]
+    fn the_turns_summary_names_the_places_whose_face_is_gone() {
+        let at = |place: &str, code: &'static str| Stood {
+            place: place.into(),
+            part: "wheel".into(),
+            pose: None,
+            waits: false,
+            error: Some(Failure::new(code, format!("{place} has no face"))),
+        };
+        let listed = json!({ "code": "PLACE_ERROR", "place": "left", "part": "wheel" });
+        let summary = with_places(
+            json!({ "warnings": [listed.clone()] }),
+            &[
+                at("left", "REF_NOT_FOUND"),
+                at("right", "REF_NOT_FOUND"),
+                at("spare", "rebuild_stopped"),
+            ],
+        );
+        assert_eq!(
+            summary["warnings"],
+            json!([listed, { "code": "PLACE_ERROR", "place": "right", "part": "wheel",
+                             "message": "right has no face" }])
+        );
     }
 
     /// The user's click on `tool`, as the window sends one.
