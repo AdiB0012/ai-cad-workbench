@@ -4,11 +4,11 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.101, draft. It implements Pflichtenheft version 0.21. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.102, draft. It implements Pflichtenheft version 0.21. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.101
+### Changes in version 0.102
 
-Version 0.101 lets the user accept a warning of a print check (ACW-101, F-900, F-504, AD-17; Pflichtenheft version 0.21, Appendix A version 0.34, Appendix B version 0.17). That the user may do so, for warnings alone, is the owner's decision of 2026-12-23. When a finding counts as the same one, which checks ask for supports and where the window says so are agent choices; the owner can change them.
+Version 0.102 lets the user accept a warning of a print check (ACW-101, F-900, F-504, AD-17; Pflichtenheft version 0.21, Appendix A version 0.35, Appendix B version 0.17). That the user may do so, for warnings alone, is the owner's decision of 2026-12-23. When a finding counts as the same one, which checks ask for supports and where the window says so are agent choices; the owner can change them.
 
 | Area | Change |
 | --- | --- |
@@ -17,6 +17,14 @@ Version 0.101 lets the user accept a warning of a print check (ACW-101, F-900, F
 | State in the UI | The checks slice gives the accepted warnings, and the lifecycle counts them. |
 | Layout, modes and languages | The printer card of Print prep says when to turn supports on. |
 | Decisions and open questions | AD-17 and AD-18 name the user's acceptance. |
+
+### Changes in version 0.101
+
+Version 0.101 tells the assistant, before it asks or plans, that the app also decides how deep a hole goes and can correct a fit after a print (ACW-185, F-203, F-204, F-904, AD-04; Appendix A version 0.34). An evaluation run on a real model had asked for such a depth, and had offered another screw size instead of the correction.
+
+| Area | Change |
+| --- | --- |
+| Agent phases | What the instructions say of a hole's depth and of `propose_fit_correction`. A plan that guesses such a depth is refused; a question about one is not. |
 
 ### Changes in version 0.100
 
@@ -1688,7 +1696,9 @@ The tool list enforces the phases. Clarify and Plan offer the model only `read` 
 
 Act has many tools. A model with a large window gets them all, so its list and its cached prefix are the same for every build. In a small window a build gets the ones its plan needs, and one more that reaches the rest ("Context builder").
 
-Clarify and Plan do not show the model the tools that build. So the instructions name the features there are for holes and joints, and say that the rules engine decides their clearances, diameters and thicknesses (AD-04): the model asks the user for none of these numbers, and a plan that gives a diameter for such a hole is refused (Appendix A, 2.8). Without that, a model holds a right part against a number it guessed, and Verify fails it.
+Clarify and Plan do not show the model the tools that build. So the instructions name the features there are for holes and joints, and say that the rules engine decides their clearances, diameters, depths and thicknesses (AD-04): the model asks the user for none of these numbers, and a plan that gives a diameter for such a hole, or a largest distance to its floor, is refused (Appendix A, 2.8). Without that, a model holds a right part against a number it guessed, and Verify fails it. A question about such a number is not refused: it is free text in the user's language, and how deep a plain hole goes is a fair one.
+
+The instructions also name `propose_fit_correction`: a hole or a joint that came out too tight or too loose is corrected from the user's report on the print (F-904), never with another size or fit that the model picks. They say that only the user corrects the fit table, for every part.
 
 ### Conversation
 

@@ -4,7 +4,7 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.34, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.35, draft for review. It completes Pflichtenheft version 0.4, section 5 ("Specified during R0"), and the "Tool layer contract" of architecture version 0.3. A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** F-201 and F-202, and the R1 requirements the tools serve. Appendix B is the feature graph the tools write. The R0 spike adds two lessons: what an untyped MCP server taught (ACW-13), and how names and references hold (ACW-17, ACW-18).
 
@@ -17,17 +17,25 @@ Dec 23, 2026
 
 From R1, each tool is defined once in Rust, and its schema, documentation and MCP descriptor are generated (NF-24). The generated schemas must accept the examples in this appendix.
 
-### Changes in version 0.34
+### Changes in version 0.35
 
-Version 0.34 lets the user accept a warning of a print check (ACW-101, F-900, F-504, AD-17).
+Version 0.35 lets the user accept a warning of a print check (ACW-101, F-900, F-504, AD-17).
 
 | Area | Change |
 | --- | --- |
 | 2.28 Accepting a warning | New: what the user can accept, how long it holds, and how they take it back. |
 | 2.8 Plans and Verify | `checks_pass` holds over a warning the user accepted, and says so. |
-| 2.12 Print checks | The answer lists in `accepted` the checks whose warning the user accepted. |
+| 2.12 Print checks | The answer lists in `accepted` the checks whose warning the user accepted. A result counts in `unnamed` the faces without a name. |
 | 2.14 Handing a part to the slicer | `supports` says to turn supports on in the slicer. |
 | 3. Catalogue | `accept_warning` is new and full: 49 full definitions. |
+
+### Changes in version 0.34
+
+Version 0.34 keeps guessed hole depths out of a plan (ACW-185, F-204, AD-04).
+
+| Area | Change |
+| --- | --- |
+| 2.8 Plans and Verify | A `clearance` to the floor of a hole takes no `max_mm` where the plan says that the hole is of a kind whose depth the rules engine decides. |
 
 ### Changes in version 0.33
 
@@ -441,6 +449,7 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
   - `hole` takes `feature`, and may take `point`, `hole_kind`, `size`, `min_mm` and `max_mm`. The feature is an `add_hole` feature, an `add_extrude` that cuts the circles of its profile, or an `add_pin` or `add_alignment_pin` with `end` `hole`. Every hole of the feature, or its hole at `point`, is built, of the kind and size given, with its diameter within the bounds. A cut of circles makes `plain` holes without a size. A pin's hole has neither a kind nor a size.
   - A `hole` takes `min_mm` and `max_mm` only with `hole_kind` `plain`. The rules engine sizes every other hole (AD-04), so a diameter for it in a plan would be the model's guess. A `plain` hole takes no `size`. Either is `INVALID_INPUT` at that field.
   - `clearance` takes `ref`, `to` and `min_mm`, and may take `max_mm`. The shortest distance between the two faces lies within them. Faces are named as Appendix B, 5.1 names them, or by an alias.
+  - A `clearance` takes no `max_mm` when one of its faces is the floor of a hole that a `hole` assertion of the same plan calls `heat_insert`, `tapped`, `captive_nut` or `bearing_seat`: the hole's `floor`, its `nut` or its `seat`. The rules engine decides how deep these holes go (AD-04), so a largest distance would be the model's guess at that depth. It is `INVALID_INPUT` at `max_mm`. A smallest distance alone stays allowed, since a user may ask for material under a hole. The call reads only the plan: it does not see the kind of a hole the plan has no `hole` assertion for, nor the face an alias points at.
   - `checks_pass` and `fits_target` take nothing more.
   - `checks_pass` holds when every print check of the part passes against its target, as `check_printability` checks it (2.12). A warning fails it, with what each check found and on which faces, since a part counts as checked only when its print checks pass. A warning the user accepted before does not, and neither does a note (2.28); the result says either. It is not checked for a part without a target, or with a target that cannot be read, for a check the target cannot measure, or when the worker crashed or ran out of time. After a step it reads only results the core has kept; one still to run waits for Verify.
   - `fits_target` holds when the part's bounding box, as the part lies on the plate (2.24) or turned a quarter turn there, fits the usable volume of the printer its target pins, with a place on the plate clear of every exclusion zone (F-802; architecture, "Checks and targets"). A part that fits only once turned passes with a note that says so. A part that is too big fails, with the excess along each axis of the printer, as the part lies. It is not checked for a part without a target, or with a target that breaks a rule, since a target is the user's choice (2.9). Nor is it for a box that fits the limits but reaches into an exclusion zone wherever it is placed: the box cannot say whether the part's outline clears the zone. The check reads the box of the kept rebuild, so it needs no kernel and runs after each step too.

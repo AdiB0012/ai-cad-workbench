@@ -22,7 +22,7 @@ Version 0.17 lets a part keep the print warnings the user accepted (ACW-101, F-9
 
 | Area | Change |
 | --- | --- |
-| 2 | New optional key `accepted`: for each warning the check, the target, the reason and what the check had found. |
+| 2 | New optional key `accepted`: for each warning the check, the target, the reason, what the check had found and, for a check of the box alone, on which part. |
 | 6 | Rule 12: one entry for each check and target, and none breaks a rebuild. |
 
 ### Changes in version 0.16
