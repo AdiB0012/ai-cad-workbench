@@ -106,10 +106,7 @@ async fn record(
             Stop::MaxTokens => "max_tokens",
             Stop::ToolUse => "tool_use",
         },
-        "usage": {
-            "input_tokens": reply.usage.input_tokens,
-            "output_tokens": reply.usage.output_tokens,
-        },
+        "usage": common::usage_json(reply.usage),
     });
     fs::write(
         folder.join("live.expect.json"),
@@ -118,12 +115,15 @@ async fn record(
     .unwrap();
 }
 
+/// What the model must know to use the tool.
+const SYSTEM: &str =
+    "You are terse. Lengths are in millimetres. Measure with the tools; never guess.";
+
 /// A tool loop with `provider`: it must call `measure`, then answer in
-/// words once it has the result.
-async fn tool_loop(provider: &dyn Provider) {
+/// words once it has the result. Gives the second reply.
+async fn tool_loop(provider: &dyn Provider, system: String) -> acw_gateway::Reply {
     let mut request = ChatRequest {
-        system: "You are terse. Lengths are in millimetres. Measure with the tools; never guess."
-            .into(),
+        system,
         messages: vec![Message {
             role: Role::User,
             parts: vec![Part::Text("How tall along Z is the part plate?".into())],
@@ -169,7 +169,7 @@ async fn tool_loop(provider: &dyn Provider) {
             })
             .collect(),
     });
-    check(provider, &request).await;
+    check(provider, &request).await
 }
 
 #[tokio::test]
@@ -183,7 +183,17 @@ async fn anthropic_calls_a_tool_live() {
         Keys::new(keychain, anthropic::PROVIDER),
         &model,
     );
-    tool_loop(&adapter).await;
+    // Long enough for the API to cache: it keeps no prompt under 512
+    // tokens on the models of the menu.
+    let mut system = String::from(SYSTEM);
+    for n in 1..=40 {
+        system.push_str(&format!(
+            "\nPart {n} of the parts list is a plate; ask the tool for its size, never this list."
+        ));
+    }
+    let answer = tool_loop(&adapter, system).await;
+    // F-305: the second request reads the first one from the cache.
+    assert!(answer.usage.cache_read_tokens > 512, "{:?}", answer.usage);
 }
 
 #[tokio::test]
@@ -201,7 +211,7 @@ async fn openai_compatible_calls_a_tool_live() {
         &base_url,
         &model,
     );
-    tool_loop(&adapter).await;
+    tool_loop(&adapter, SYSTEM.into()).await;
 }
 
 #[tokio::test]

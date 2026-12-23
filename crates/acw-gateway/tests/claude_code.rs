@@ -180,7 +180,8 @@ async fn a_reply_streams_from_claude_code_on_the_user_s_plan() {
             stop: Stop::End,
             usage: Usage {
                 input_tokens: 42,
-                output_tokens: 7
+                output_tokens: 7,
+                ..Usage::default()
             },
             content: vec![Part::Text("Hello from the fake".into())],
             // The recording thinks before it answers.
@@ -617,6 +618,7 @@ fn tokens(input_tokens: u64, output_tokens: u64) -> Usage {
     Usage {
         input_tokens,
         output_tokens,
+        ..Usage::default()
     }
 }
 

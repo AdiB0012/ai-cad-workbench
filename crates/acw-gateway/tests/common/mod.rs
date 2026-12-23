@@ -11,10 +11,11 @@ use std::time::Duration;
 
 use acw_gateway::{
     ChatRequest, Image, MediaType, Message, Opaque, Part, Role, ToolCall, ToolDef, ToolResult,
+    Usage,
 };
 use acw_net::keychain::testing::MemoryStore;
 use acw_net::{Keychain, Net, Secret};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
@@ -141,6 +142,24 @@ pub fn keychain(provider: &str, key: Option<&str>) -> (Keychain, Arc<MemoryStore
         keychain.save(provider, &Secret::new(key).unwrap()).unwrap();
     }
     (keychain, store)
+}
+
+/// A reply's usage as an expectation file gives it: the cached tokens only
+/// where there are any (F-305).
+pub fn usage_json(usage: Usage) -> Value {
+    let mut out = json!({
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+    });
+    for (name, tokens) in [
+        ("cache_read_tokens", usage.cache_read_tokens),
+        ("cache_write_tokens", usage.cache_write_tokens),
+    ] {
+        if tokens > 0 {
+            out[name] = json!(tokens);
+        }
+    }
+    out
 }
 
 /// The folder of a provider's recordings.
