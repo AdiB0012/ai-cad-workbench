@@ -28,6 +28,7 @@ import type {
   IntentView,
   History,
   InputValue,
+  JointKind,
   Limits,
   MadeFor,
   MenuTool,
@@ -55,6 +56,7 @@ import type {
   Verdict,
 } from './types';
 import { mockMeasure, mockSelect, mockSide, partMeshes, refreshSelected, type MockBox } from './mock-mesh';
+import { mockAdded, mockJointFeatures, mockSuggested, mockWhyNot } from './mock-joints';
 import {
   mockElementChanges,
   mockMoves,
@@ -214,6 +216,7 @@ const EDITS = [
   'record_print',
   'report_fit',
   'propose_fit_correction',
+  'add_joint',
   'set_skeleton',
   'place_part',
   ...ADDS,
@@ -293,6 +296,8 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
       return correctPart(args, model, context);
     case 'create_part':
       return createPart(args, model);
+    case 'add_joint':
+      return addJoint(args, model);
     case 'set_skeleton':
     case 'place_part':
       return layOut(tool, args, model);
@@ -380,6 +385,83 @@ function createPart(args: Record<string, unknown>, model: Model): Proposed {
   return {
     model: { ...model, parts: [...model.parts, part] },
     result: { ok: true, measure: { part: id }, warnings: [], affected: [id], moves: [], error: null },
+  };
+}
+
+/** The part and the face a joint's `a` or `b` names, or why the mocked core has none (F-507). */
+function pieceOf(model: Model, value: unknown, field: string): { part: PartView; feature: string } | { why: string; code: string; field: string } {
+  const { part: id, face } = (value ?? {}) as { part?: string; face?: string };
+  const part = model.parts.find((p) => p.id === id);
+  if (!part) return { code: 'INVALID_INPUT', why: `there is no part "${String(id)}"`, field: `${field}.part` };
+  if (!part.made_for) {
+    return { code: 'INVALID_INPUT', why: "a joint takes its clearance from the part's fit table: the part has no target", field: `${field}.part` };
+  }
+  const boxes = new Map<string, MockBox>();
+  partMeshes(model.parts, model.parameters, new Map(), boxes);
+  const box = boxes.get(part.id);
+  return box && mockSide(box, String(face)) ? { part, feature: box.feature } : { code: 'REF_NOT_FOUND', why: `no feature made a face named ${String(face)}`, field: `${field}.face` };
+}
+
+/** The two parts a joint connects, or the refusal: `suggest_joints` and `add_joint` check them alike. */
+function jointParts(tool: string, args: Record<string, unknown>, model: Model): { a: PartView; b: PartView } | Proposed {
+  const [a, b] = [pieceOf(model, args.a, 'a'), pieceOf(model, args.b, 'b')];
+  for (const piece of [a, b]) {
+    if ('why' in piece) return refusal(tool, piece.code, piece.why, { field: piece.field });
+  }
+  const [one, other] = [a, b].map((piece) => (piece as { part: PartView }).part) as [PartView, PartView];
+  if (one.id === other.id) {
+    const why = `a joint connects two pieces, and both faces lie on body "main" of part "${one.id}": name a face of another part, or of another body`;
+    return refusal(tool, 'INVALID_INPUT', why, { part: one.id, field: 'b.face' });
+  }
+  return { a: one, b: other };
+}
+
+/** `suggest_joints` (F-507). */
+function suggestJoints(args: Record<string, unknown>, model: Model): EditResult {
+  const pieces = jointParts('suggest_joints', args, model);
+  if ('result' in pieces) return pieces.result;
+  return { ok: true, measure: { ...mockSuggested(args.comes_apart) }, warnings: [], affected: [pieces.a.id, pieces.b.id], moves: [], error: null };
+}
+
+/** `add_joint` (F-507): the features of both pieces in one change, and a key as a part of its own. */
+function addJoint(args: Record<string, unknown>, model: Model): Proposed {
+  const tool = 'add_joint';
+  const pieces = jointParts(tool, args, model);
+  if ('result' in pieces) return pieces;
+  const id = String(args.id);
+  const kind = args.kind as JointKind;
+  const wrong = mockWhyNot(kind);
+  if (wrong !== null) return refusal(tool, 'INVALID_INPUT', wrong, { field: 'kind' });
+  if (!/^[a-z][a-z0-9_]*$/.test(id)) return refusal(tool, 'INVALID_INPUT', 'an id is lower case letters, digits and _', { field: 'id' });
+  const made = mockJointFeatures(kind, id);
+  const parts = [pieces.a, pieces.b];
+  for (const [i, part] of parts.entries()) {
+    const taken = made[i]?.find(([name]) => part.features.some((f) => f.id === name));
+    if (taken) return refusal(tool, 'INVALID_INPUT', `${part.id} has a feature ${taken[0]} already`, { part: part.id, field: 'id' });
+  }
+  const added = parts.map((part, i) => ({ part: part.id, features: (made[i] ?? []).map(([name]) => name) }));
+  const key = kind === 'bow_tie' ? `${id}_key` : null;
+  const joined = model.parts.map((part) => {
+    const i = parts.indexOf(part);
+    const more = i < 0 ? [] : (made[i] ?? []).map(([name, type]) => feature(name, type, {}, String(args.intent), 'user'));
+    return more.length > 0 ? { ...part, features: [...part.features, ...more] } : part;
+  });
+  const keyPart: PartView[] =
+    key === null
+      ? []
+      : [{ id: key, made_for: pieces.a.made_for, weight: null, lifecycle: MOCK_MODELED, aliases: {}, features: [], prints: [], fits_off: [] }];
+  const count = typeof args.count === 'number' ? args.count : undefined;
+  const calibrated = pieces.a.made_for?.target?.calibrated ?? false;
+  return {
+    model: { ...model, parts: [...joined, ...keyPart] },
+    result: {
+      ok: true,
+      measure: { ...mockAdded(kind, count, String(args.screw ?? 'M3'), added, key) },
+      warnings: calibrated ? [] : added.map(({ part, features }) => ({ code: 'FIT_UNCALIBRATED', part, feature: features[0]!, message: 'the fit table is a default' })),
+      affected: [...parts.map((part) => part.id), ...(key === null ? [] : [key])],
+      moves: [],
+      error: null,
+    },
   };
 }
 
@@ -741,6 +823,8 @@ export interface MockCore extends Core {
   dropPatches(count: number): void;
   /** Makes the open project's autosave fail with `failure`, or work again with `null`. */
   failSaves(failure: Failure | null): void;
+  /** Makes every read tool, such as `suggest_joints`, fail with `failure`, or work again with `null`. */
+  failReads(failure: Failure | null): void;
   /** Makes the slicer's 3MF of every part come with `DOES_NOT_FIT` and `reason`, or fit again with `null` (F-802). */
   misfit(reason: string | null): void;
   /** Connects the model the assistant talks to, or none with `null` (F-300). */
@@ -1148,6 +1232,19 @@ export function mockProjects(): Record<string, MockProject> {
     history: { undo: [], redo: [] },
     before: {},
   };
+  // A floor cut in two for the printer: the halves touch at x = 60, where a
+  // joint is to go (F-507).
+  const floor: MockProject = {
+    name: 'floor',
+    made_for,
+    parts: [
+      sketched('floor_front', [30, 40], [60, 80, 5], 'Front half of the floor'),
+      sketched('floor_rear', [90, 40], [60, 80, 5], 'Rear half of the floor'),
+    ],
+    parameters: [],
+    history: { undo: [], redo: [] },
+    before: {},
+  };
   // The parts of a car in their places (F-111, F-117): one wheel at four
   // corners, a chassis plate and a nose, on a skeleton that hangs on four
   // parameters. The rear wing stands nowhere yet.
@@ -1220,6 +1317,7 @@ export function mockProjects(): Record<string, MockProject> {
   };
   return {
     '/projects/gearbox': gearbox,
+    '/projects/floor': floor,
     '/projects/car': car,
     '/projects/racer': racer,
     '/projects/hinges': hinges,
@@ -1545,6 +1643,8 @@ export function createMockCore(
   const calls: MockCall[] = [];
   const handlers = new Set<(patch: Patch) => void>();
   const delays = new Map<CommandName, number>();
+  /** Why read tools fail now, or `null`. */
+  let readFailure: Failure | null = null;
   let startMs: number | null = null;
   let picked: string | null = null;
   let dropping = 0;
@@ -2966,6 +3066,12 @@ export function createMockCore(
       if (!state.project) {
         return fail('no_project', 'no project is open');
       }
+      if (readFailure) {
+        return Promise.reject(readFailure);
+      }
+      if (tool === 'suggest_joints') {
+        return Promise.resolve(suggestJoints(input as Record<string, unknown>, modelNow()));
+      }
       if (tool !== 'measure') {
         return Promise.resolve({
           ok: false,
@@ -3201,6 +3307,9 @@ export function createMockCore(
     },
     misfit(reason) {
       misfitReason = reason;
+    },
+    failReads(failure) {
+      readFailure = failure;
     },
     failSaves(failure) {
       if (state.project) {

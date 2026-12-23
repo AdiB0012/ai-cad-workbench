@@ -1660,6 +1660,70 @@ export interface MenuTool {
   input: Record<string, unknown>;
 }
 
+/** The kinds of joint between two printed pieces, in the order `suggest_joints@1` lists them (F-507). */
+export type JointKind =
+  | 'screw_flange'
+  | 'pins'
+  | 'glue_tabs'
+  | 'lap'
+  | 'scarf'
+  | 'finger'
+  | 'puzzle'
+  | 'bow_tie'
+  | 'dovetail'
+  | 'slide_catch'
+  | 'v_guide'
+  | 'tongue_groove';
+
+/** One kind of joint on a cut, as `suggest_joints@1` lists it (Appendix A, 2.23). */
+export interface JointOption {
+  kind: JointKind;
+  /** Whether it can be built on this cut. */
+  fits: boolean;
+  recommended: boolean;
+  why_not?: 'too_thin' | 'too_thick' | 'not_a_strip' | 'no_room' | 'no_depth' | 'no_access';
+  /** The thinnest cut it takes, with `too_thin`, and the thickest, with `too_thick`. */
+  least_mm?: number;
+  most_mm?: number;
+  /** 1 to 3 against the other kinds; it is no load. */
+  strength: number;
+  /** Whether the pieces come apart again, unless they are glued. */
+  comes_apart: boolean;
+  glue: 'none' | 'for_strength' | 'needed';
+  screws: boolean;
+  /** Published practice asks to avoid it on printed parts. */
+  avoid: boolean;
+  /** How many pins, lugs, tabs or keys it would get. */
+  count?: number;
+  /** How much longer each piece gets past the cut; `b` only where it is not zero. */
+  adds_mm?: number;
+  adds_b_mm?: number;
+}
+
+/** What `suggest_joints@1` measures: the cut, and every kind of joint on it. */
+export interface SuggestedJoints {
+  thickness_mm: number;
+  length_mm: number;
+  /** The two faces lie on each other as drawn; otherwise the joint lays their middles together. */
+  in_place: boolean;
+  joints: JointOption[];
+}
+
+/** What `add_joint@1` built, and what it takes besides the two pieces. */
+export interface AddedJoint {
+  kind: JointKind;
+  count: number;
+  in_place: boolean;
+  adds_mm: number;
+  adds_b_mm?: number;
+  glue: JointOption['glue'];
+  added: { part: string; features: string[] }[];
+  buy: { what: 'screw' | 'heat_insert'; size: string; count: number }[];
+  /** Parts of their own, such as a bow-tie key. */
+  print: { part: string; count: number }[];
+  fit_sources: string[];
+}
+
 /** The formats `export@1` writes (F-702). */
 export type ExportFormat = 'step' | 'stl' | '3mf';
 

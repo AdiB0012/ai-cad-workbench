@@ -10,6 +10,7 @@
   import FirstRun from './components/FirstRun.svelte';
   import FixCard from './components/FixCard.svelte';
   import Header from './components/Header.svelte';
+  import JointPicker from './components/JointPicker.svelte';
   import Notice from './components/Notice.svelte';
   import ProjectTree from './components/ProjectTree.svelte';
   import RecoveryDialog from './components/RecoveryDialog.svelte';
@@ -82,8 +83,9 @@
     if (!there || (form !== null && view.mode !== 'assemble')) view.layoutForm = null;
   });
 
-  // Another project starts with every part in view and no form open. A part
-  // that is gone is no longer hidden, so one that an undo brings back shows.
+  // Another project starts with every part in view, no form open and no joint
+  // half made. A part that is gone is no longer hidden, so one that an undo
+  // brings back shows.
   const folder = $derived(coreState.project?.folder ?? null);
   $effect.pre(() => {
     void folder;
@@ -91,6 +93,8 @@
       view.hidden.clear();
       menu.bar = null;
       view.layoutForm = null;
+      menu.joint = null;
+      if (view.dialog === 'joint') view.closeDialog();
     });
   });
   $effect.pre(() => {
@@ -233,6 +237,8 @@
     <SettingsDialog />
   {:else if view.dialog === 'tool' && menu.form}
     <ToolForm form={menu.form} />
+  {:else if view.dialog === 'joint' && menu.joint?.a && menu.joint.b}
+    <JointPicker a={menu.joint.a} b={menu.joint.b} />
   {:else if view.dialog === 'confirm' && menu.question}
     <ConfirmDialog question={menu.question} />
   {/if}

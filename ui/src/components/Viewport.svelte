@@ -6,7 +6,7 @@
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import { facesNamed } from '../lib/checks';
   import type { Theme, View } from '../lib/view.svelte';
-  import { MeshLoader } from '../lib/viewport/loader';
+  import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
   import { measure, refFor, type FaceRef, type Line, type Picked } from '../lib/viewport/measure';
   import { at, share, snapped, stepFor } from '../lib/viewport/section';
   import {
@@ -23,6 +23,8 @@
   import type { SelectTarget, Selected } from '../lib/core';
   import { skeletonMarks } from '../lib/assembly';
   import { selectionLabel } from '../lib/selection-label';
+  import { contactOf, isFlat } from '../lib/joints/contact';
+  import { wrongFace, type Piece } from '../lib/joints/pieces';
   import { pickedParts } from '../lib/visibility';
   import ActionButton from './ActionButton.svelte';
   import AssembleBar from './AssembleBar.svelte';
@@ -178,6 +180,46 @@
     picks = [...(picks.length >= 2 ? [] : picks), { at, picked }];
   }
 
+  /** Whether the viewport waits for a click on a piece of a joint (F-507). */
+  const joining = $derived(menu.joint !== null && menu.joint.b === null);
+  /** Why the last click took no face for the joint. */
+  let refusedFace = $state<ReturnType<typeof wrongFace>>(null);
+
+  /** `piece` as the selection holds a face, so the scene marks it. */
+  function asSelected({ part, face }: Piece): Selected {
+    return { part, kind: 'face', reference: { face } };
+  }
+
+  /** Takes the face under the canvas point `x`, `y` as the joint's next piece. */
+  function joinAt(x: number, y: number): void {
+    const at = scene?.pick(x, y);
+    const body = at ? bodyOf(at.body) : null;
+    const ref = at && body ? refFor(body.faces, at.face) : null;
+    if (!body || !ref) {
+      return;
+    }
+    const piece = { part: body.part, face: ref.face };
+    const a = menu.joint?.a ?? null;
+    refusedFace = wrongFace(piece, a, core.meshes, isFlat(piece, core.meshes, loadedBodies));
+    if (!refusedFace) menu.join(view, a ? { a, b: piece } : { a: piece, b: null });
+  }
+
+  // A joint waits for its next piece only while its first one is there,
+  // and not beside a measurement. It ends when another dialog takes the
+  // picker's place.
+  $effect(() => {
+    if (!joining) {
+      refusedFace = null;
+      if (menu.joint && view.dialog !== 'joint') menu.joint = null;
+      return;
+    }
+    measuring = false;
+    picks = [];
+    const a = menu.joint?.a;
+    const there = !a || core.meshes.some((m) => m.part === a.part && m.bodies.some((body) => body.faces.some((names) => names.includes(a.face))));
+    if (!there || core.recovery) menu.joint = null;
+  });
+
   /**
    * After the model or what shows of it changed: each pick finds its face
    * again by name in its part's new mesh, at the same place, or is dropped,
@@ -235,6 +277,8 @@
    * hidden meanwhile and a pick waits for its new mesh.
    */
   let inScene: Stand[] = [];
+  /** The meshes the model's bodies are drawn from, each as it was modeled. */
+  let loadedBodies: LoadedBody[] = [];
   let inGhost: Stand[] = [];
   /** The mode the scene shows, which changes with its bodies. */
   let sceneMode = view.mode;
@@ -351,6 +395,8 @@
     }
     const current = new ViewportScene(canvas, colors());
     scene = current;
+    menu.touching = (start) => contactOf(start, core.meshes, loadedBodies);
+    menu.flat = (piece) => isFlat(piece, core.meshes, loadedBodies);
     shownView = current.view;
     current.onmove = () => (shownView = current.view);
     // Browser tests click on faces where the scene shows them.
@@ -398,9 +444,20 @@
         shortcut: 'Escape',
         // Only a selection the user can see is cleared; otherwise Escape
         // goes on, so nothing hidden changes.
-        enabled: () => !measuring && core.selectedRefs.length > 0,
+        // The key ends a joint that waits for a click first.
+        enabled: () => joining || (!measuring && core.selectedRefs.length > 0),
         passWhenDisabled: true,
-        run: () => void core.clearSelection(),
+        run: () => {
+          if (joining) menu.joint = null;
+          else void core.clearSelection();
+        },
+      }),
+      actions.register({
+        id: 'joint.cancel',
+        label: () => 'form.cancel',
+        title: () => 'joint.cancel',
+        palette: false,
+        run: () => (menu.joint = null),
       }),
       actions.register({
         id: 'measure.clear',
@@ -420,6 +477,7 @@
         run: () => {
           measuring = !measuring;
           picks = [];
+          menu.joint = null;
         },
       }),
       actions.register({
@@ -445,6 +503,8 @@
       unregister.forEach((remove) => remove());
       current.dispose();
       scene = null;
+      menu.touching = null;
+      menu.flat = null;
       loader.clear();
       ghostLoader.clear();
     };
@@ -464,6 +524,7 @@
         return;
       }
       current.setBodies(sceneBodies(now, loaded.bodies));
+      loadedBodies = loaded.bodies;
       inScene = now;
       const switched = mode !== sceneMode;
       sceneMode = mode;
@@ -519,10 +580,12 @@
     elements = scene?.elements ?? 0;
   });
 
-  // The selection shows over its bodies; while measuring, the picks do.
+  // The selection shows over its bodies; while measuring, the picks do, and
+  // while a joint is made, the faces of its two pieces.
   $effect(() => {
     void drawn;
-    const { faces, edges } = measuring ? { faces: [], edges: [] } : marks(core.selectedRefs);
+    const selection = menu.joint ? [menu.joint.a, menu.joint.b].flatMap((piece) => (piece ? [asSelected(piece)] : [])) : core.selectedRefs;
+    const { faces, edges } = measuring ? { faces: [], edges: [] } : marks(selection);
     // The place whose form is open shows which of a part's places it is (F-111).
     const form = view.layoutForm;
     const place = form?.kind === 'place' ? form.place : null;
@@ -619,7 +682,7 @@
     data-marked={marked}
     data-ghost={ghosted}
     data-skeleton={elements}
-    class:measuring
+    class:measuring={measuring || joining}
     onpointerdown={(event) => {
       // A click of the primary button picks and one of the right button opens
       // the menu; a drag of either turns or moves the view.
@@ -632,9 +695,11 @@
         return;
       }
       if (event.button === 2) {
-        if (!measuring) void menuAt(event);
+        if (!measuring && !joining) void menuAt(event);
       } else if (event.button !== 0) {
         return;
+      } else if (joining) {
+        joinAt(event.offsetX, event.offsetY);
       } else if (measuring) {
         pickAt(event.offsetX, event.offsetY);
       } else {
@@ -677,7 +742,7 @@
         {/if}
       </section>
     {/if}
-    {#if !measuring && core.selectedRefs.length > 0}
+    {#if !measuring && !joining && core.selectedRefs.length > 0}
       <section class="selection" class:beside={menu.bar !== null} aria-label={t('selection.panel')}>
         <ul>
           {#each core.selectedRefs as selected, i (i)}
@@ -717,12 +782,19 @@
     <p class="no-webgl" role="alert">{t('viewport.noWebgl')}</p>
   {/if}
   <!-- What stands at the top of the view, one below the other: the mode's
-       tool bar, the legend, the cut and the form of the tool in use. -->
+       tool bar, the legend, what the next click does for a joint, the cut
+       and the form of the tool in use. -->
   <div class="top">
     {#if core.project && view.mode === 'design'}<DesignBar />{:else if view.mode === 'assemble'}<AssembleBar />{/if}
     <!-- The legend names the assistant's change; a fix's card names its preview itself (F-214). -->
     {#if ghosted > 0 && core.fixes === null}
       <p class="legend"><span class="dash" aria-hidden="true"></span>{t('viewport.legendPreview')}</p>
+    {/if}
+    {#if joining && menu.joint}
+      <div class="joining">
+        <p role="status">{#if refusedFace}{t(`joint.refused.${refusedFace}`)}{:else if !menu.joint.a}{t('joint.pickFirst')}{:else}{t('joint.pickOther', { part: menu.joint.a.part })}{/if}</p>
+        <ActionButton id="joint.cancel" variant="text" tone="secondary" />
+      </div>
     {/if}
     {#if section && extent}
       {@const [low, high] = extent}
@@ -955,6 +1027,29 @@
     color: var(--accent);
     pointer-events: none;
     box-shadow: var(--elev-2);
+  }
+  /* What the next click does, where the eye is: over the model, below the tool bar. */
+  .joining {
+    flex: none;
+    align-self: center;
+    pointer-events: auto;
+    box-sizing: border-box;
+    max-width: min(460px, 100%);
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 8px 8px 12px;
+    background: var(--panel);
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    box-shadow: var(--elev-2);
+  }
+  .joining p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .joining :global(.btn) {
+    flex: none;
   }
   .dash {
     width: 16px;
