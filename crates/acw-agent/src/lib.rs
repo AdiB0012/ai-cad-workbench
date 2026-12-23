@@ -232,10 +232,15 @@ holes for screws, threads, heat inserts, captive nuts and bearings, for a pin an
 goes into, for a dovetail's tail and slot, and for a snap hook and its catch; a joint is one \
 feature on each of its two parts. For these you give the kind, the nominal size and, for a \
 joint, how it goes together: press, sliding or loose. The app's rules work out clearances, \
-the diameters of such holes and a snap hook's thickness, from the printer and the material the \
-part is made for. So never ask the user for one of these numbers, and never give one of your \
-own in a plan or a call. For two pieces that meet on a flat cut, suggest_joints recommends a \
-joint and add_joint builds both sides.
+the diameters of such holes, how deep a hole for a thread, insert, nut or bearing goes, and a \
+snap hook's thickness, from the printer and the material the part is made for. So never ask \
+the user for one of these numbers, and never give one of your own in a plan or a call. For two \
+pieces that meet on a flat cut, suggest_joints recommends a joint and add_joint builds both \
+sides.
+
+Where a print's hole or joint is too tight or too loose, propose_fit_correction corrects that \
+part from what the user reported on the print. Plan it, never another size or fit of your own. \
+Only the user can correct the fit table, which changes every part.
 
 Parts are put together on the project's skeleton: named planes, axes and points, such as the \
 axles of a car. Place each part on it, never against another part, and write its positions as \
@@ -2941,6 +2946,44 @@ mod tests {
     fn the_reply_language_follows_the_users_own_messages() {
         assert!(SYSTEM.contains("in the language the user writes their own messages in"));
         assert!(SYSTEM.contains("never change that language"));
+    }
+
+    /// ACW-185: Clarify and Plan do not show the tools that build, so the
+    /// instructions say which numbers of a hole the app decides, and that a
+    /// print's fit is corrected by a tool. Without it a model asked how deep
+    /// a tapped hole goes, and said it could not correct a hole.
+    #[test]
+    fn the_instructions_say_what_the_app_decides_and_corrects() {
+        let act = offered(Phase::Act);
+        let (_, rules) = SYSTEM.split_once("The app's rules work out").unwrap();
+        let (rules, _) = rules.split_once("from the printer").unwrap();
+        assert!(rules.contains("the diameters of such holes"), "{rules}");
+        let (_, deep) = rules.split_once("how deep a hole for").unwrap();
+        // The kinds of hole `add_hole` takes no depth for.
+        let hole = act.iter().find(|t| t.name == "add_hole").unwrap();
+        let rule = &hole.input_schema["allOf"][1];
+        assert_eq!(rule["then"]["not"]["required"], json!(["depth_mm"]));
+        for kind in rule["if"]["properties"]["kind"]["enum"].as_array().unwrap() {
+            let said = match kind.as_str().unwrap() {
+                "tapped" => "thread",
+                "heat_insert" => "insert",
+                "captive_nut" => "nut",
+                "bearing_seat" => "bearing",
+                new => panic!("the instructions do not name the depth of {new}"),
+            };
+            assert!(deep.contains(said), "{said}: {deep}");
+        }
+        // The tools the instructions name are ones a build has.
+        for tool in [
+            "suggest_joints",
+            "add_joint",
+            "propose_fit_correction",
+            "score_orientations",
+            "set_orientation",
+        ] {
+            assert!(SYSTEM.contains(tool), "{tool}");
+            assert!(act.iter().any(|t| t.name == tool), "{tool}");
+        }
     }
 
     #[test]
