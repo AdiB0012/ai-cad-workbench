@@ -76,14 +76,17 @@ test("the model menu switches to Claude on the plan, then to a local model, and 
   const menuBox = await menu(page).boundingBox();
   const buttonBox = await trigger(page).boundingBox();
   expect(menuBox!.y + menuBox!.height).toBeLessThanOrEqual(buttonBox!.y);
-  expect(menuBox!.height).toBeLessThan(320);
+  expect(menuBox!.height).toBeLessThan(380);
   const plan = models(page, "Claude plan");
-  // Sonnet comes first: it is the default.
+  // Sonnet 5.5 comes first: it is the default. Then the newest of each
+  // line, then the one before.
   await expect(plan.getByRole("menuitemradio")).toHaveText([
     /Sonnet 5\.5\s*1/,
-    /Opus 5\.5\s*2/,
-    /Haiku 5\.5\s*3/,
-    /Fable 5\.2\s*4/,
+    /Sonnet 5\.6\s*2/,
+    /Opus 5\.6\s*3/,
+    /Haiku 5\.5\s*4/,
+    /Fable 5\.2\s*5/,
+    /Opus 5\.5\s*6/,
   ]);
   await expect.poll(() => calls(page, "claude_code_check")).toHaveLength(1);
   await expect(item(page, "Claude API")).toHaveText(
@@ -169,6 +172,10 @@ test("the menu works from the keyboard and the palette", async ({ page }) => {
   await page.keyboard.press("ArrowDown");
   await expect(
     plan.getByRole("menuitemradio", { name: "Fable 5.2" }),
+  ).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    plan.getByRole("menuitemradio", { name: "Opus 5.5" }),
   ).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(item(page, "Claude API")).toBeFocused();
@@ -375,6 +382,10 @@ test("each way to a model is set up in its own card", async ({ page }) => {
   await expect(local).toContainText("In use");
 
   const api = await card(page, "Claude with an API key");
+  // Which models Anthropic serves only while it may keep the requests.
+  const retained = "Anthropic keeps what you send to Opus 5.6 and Fable 5.2";
+  await expect(api).toContainText(retained);
+  await expect(local).not.toContainText("Anthropic keeps");
   await expect(api.getByRole("combobox", { name: "Model" })).toHaveValue(
     "claude-sonnet-5-5",
   );
@@ -386,6 +397,7 @@ test("each way to a model is set up in its own card", async ({ page }) => {
 
   const plan = await card(page, "Claude with your plan");
   await expect(plan).toContainText("Claude Code 2.1.353 is signed in.");
+  await expect(plan).toContainText(retained);
   await plan.getByRole("button", { name: "Use" }).click();
   await expect(settings(page).getByTestId("model-in-use")).toHaveText(
     "In use: Sonnet 5.5 (Claude plan)",

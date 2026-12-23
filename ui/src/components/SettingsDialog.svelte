@@ -22,7 +22,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { foundAt, planStatus, serverStatus, type StatusLine } from '../lib/model-status';
   import { cutOff, KEY_PROVIDERS, MODEL_PROVIDERS, modelLabel, providerName, sourceName } from '../lib/project-actions';
-  import { failureMessage, LOCALES, t, type MessageKey } from '../lib/i18n/index.svelte';
+  import { failureMessage, locale, LOCALES, t, type MessageKey } from '../lib/i18n/index.svelte';
   import { SETTINGS_SECTIONS, THEMES, type View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import CalibrationSection from './CalibrationSection.svelte';
@@ -107,6 +107,13 @@
     if (provider !== 'openai_compatible') return core.models.claude_models;
     return foundAt(core.models, baseUrl).map((id) => ({ id, label: id }));
   }
+
+  /** The Claude models whose requests Anthropic keeps for 30 days, by name. */
+  const retained = $derived(
+    new Intl.ListFormat(locale(), { type: 'conjunction' }).format(
+      core.models.claude_models.filter((m) => m.retained).map((m) => m.label),
+    ),
+  );
 
   async function useModel(provider: ModelProvider): Promise<void> {
     using = true;
@@ -365,6 +372,9 @@
                 {#if core.models.provider === provider}<span class="badge">{t('model.inUseBadge')}</span>{/if}
               </div>
               <p class="note">{t(CARD_ABOUT[provider])}</p>
+              {#if provider !== 'openai_compatible' && retained}
+                <p class="note">{t('model.retained', { models: retained })}</p>
+              {/if}
               {#if provider === 'openai_compatible'}
                 <div class="field">
                   <label for="settings-base-url">{t('model.baseUrl')}</label>
