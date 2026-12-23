@@ -8,7 +8,9 @@
   // the pick within a part. Each part says what it is made for (F-800), and
   // its estimated mass for that target once its rebuild is known (F-600). A
   // right-click, or the keyboard's menu key, opens the menu of a feature or
-  // a part (F-120). Below the properties, the prints of the part in view
+  // a part (F-120). The eye beside each part hides it in the viewport and
+  // shows it again, and the button after its name shows only that part
+  // (F-109). Below the properties, the prints of the part in view
   // (F-903).
   import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
@@ -19,14 +21,17 @@
   import type { EditMenu } from '../lib/menu/edit-menu.svelte';
   import ActionButton from './ActionButton.svelte';
   import ExportMenu from './ExportMenu.svelte';
+  import Icon from './Icon.svelte';
   import FeatureProperties from './FeatureProperties.svelte';
   import ParameterEditor from './ParameterEditor.svelte';
   import PartPrints from './PartPrints.svelte';
+  import type { View } from '../lib/view.svelte';
   import TargetLine from './TargetLine.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
   const menu = getContext<EditMenu>('menu');
+  const view = getContext<View>('view');
 
   // Each part can be selected whole (F-110): an action, so the palette
   // lists it and a key reaches it (NF-20). It is registered before the
@@ -124,11 +129,13 @@
       {:else}
         <ul class="parts">
           {#each core.parts as part (part.id)}
+            {@const hidden = view.hidden.has(part.id)}
             <li>
-              <div class="row">
+              <div class="row" class:hidden>
+                <span class="eye"><ActionButton id={`part.eye.${part.id}`}><Icon name={hidden ? 'eyeOff' : 'eye'} size={14} /></ActionButton></span>
                 <!-- The menu key reaches this from the button inside. -->
                 <!-- svelte-ignore a11y_no_static_element_interactions -->
-                <span class="part" oncontextmenu={(event) => onpartmenu(event, part.id)}><ActionButton id={`selection.part.${part.id}`} variant="text">{part.id}</ActionButton></span>
+                <span class="part" oncontextmenu={(event) => onpartmenu(event, part.id)}><ActionButton id={`selection.part.${part.id}`} variant="text">{part.id}</ActionButton>{#if core.parts.length > 1}<span class="only"><ActionButton id={`part.only.${part.id}`}><Icon name="only" size={14} /></ActionButton></span>{/if}</span>
                 {#if part.made_for?.own}<span class="own">{t('target.own')}</span>{/if}
                 <!-- The status goes with the export button, so a narrow panel keeps them side by side. -->
                 <ExportMenu part={part.id}>
@@ -218,10 +225,53 @@
     margin: 0;
     padding: 0;
   }
+  /* The eyes stand in the panel's margin, so the names lose little room. */
   .parts > li {
-    padding: 3px 0;
+    padding: 3px 0 3px 8px;
+  }
+  .eye {
+    position: absolute;
+    top: 0;
+    left: -20px;
+  }
+  .eye :global(.ib) {
+    width: 20px;
+    height: 24px;
+  }
+  .hidden .part,
+  .hidden .eye :global(.ib) {
+    color: var(--muted);
+  }
+  /* Right after the name, over what follows: it shows while the pointer or
+     the focus is in the row, and while only this part shows. */
+  .only {
+    position: absolute;
+    top: 50%;
+    left: 100%;
+    transform: translateY(-50%);
+    z-index: 1;
+    margin-left: 2px;
+    border-radius: 6px;
+    background: var(--well);
+    opacity: 0;
+  }
+  .row:hover .only,
+  .row:focus-within .only,
+  .only:has(:global([aria-pressed='true'])) {
+    opacity: 1;
+  }
+  .only :global(.ib) {
+    width: 22px;
+    height: 22px;
+  }
+  .only :global(.ib[aria-pressed='true']) {
+    color: var(--accent);
+  }
+  .part {
+    position: relative;
   }
   .row {
+    position: relative;
     display: flex;
     flex-wrap: wrap;
     align-items: center;

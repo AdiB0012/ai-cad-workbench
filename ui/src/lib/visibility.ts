@@ -1,0 +1,109 @@
+// Which parts the viewport shows (F-109): the eye of each part in the
+// project tree, "Show only this part" and "Show all parts". What is hidden
+// belongs to the window (AD-01): nothing here reaches the core, so it makes
+// no undo step and no new version of a part. Every way to it is a
+// registered action, so the palette lists it (NF-20).
+import { tick } from 'svelte';
+import type { Actions } from './actions';
+import type { CoreState } from './core-state.svelte';
+import type { View } from './view.svelte';
+
+/** What the right-click menu offers for the parts of the selection, by the ids of their actions. */
+export const PART_VIEW_ENTRIES = ['parts.only', 'parts.hide'];
+
+/** The parts the menu and the keys act on: those of the selection, else the picked feature's. */
+export function pickedParts(core: CoreState): string[] {
+  const selected = [...new Set(core.selectedRefs.map((s) => s.part))];
+  return selected.length > 0 ? selected : core.selection ? [core.selection.part] : [];
+}
+
+/** Fits the view to what it shows, once the viewport has drawn the change. */
+function fit(actions: Actions): void {
+  void tick().then(() => actions.has('viewport.fit') && actions.run('viewport.fit'));
+}
+
+/** Shows only `parts`, or every part again when nothing else shows already, and fits the view to them. */
+function toggleOnly(actions: Actions, core: CoreState, view: View, parts: string[]): void {
+  const all = core.parts.map((part) => part.id);
+  if (view.showsOnly(parts, all)) view.hidden.clear();
+  else view.showOnly(parts, all);
+  fit(actions);
+}
+
+/** Registers what acts on the selected parts, and the way back to every part. */
+export function registerVisibilityActions(actions: Actions, core: CoreState, view: View): void {
+  const all = () => core.parts.map((part) => part.id);
+  const several = () => pickedParts(core).length > 1;
+  /** Whether each picked part is hidden, so the key shows them again. */
+  const away = () => pickedParts(core).every((id) => view.hidden.has(id));
+  actions.register({
+    id: 'parts.only',
+    label: () => (several() ? 'parts.onlyThese' : 'parts.only'),
+    title: () => 'parts.onlyTitle',
+    shortcut: 'I',
+    enabled: () => pickedParts(core).length > 0 && core.parts.length > 1,
+    pressed: () => view.showsOnly(pickedParts(core), all()),
+    run: () => toggleOnly(actions, core, view, pickedParts(core)),
+  });
+  actions.register({
+    id: 'parts.hide',
+    label: () => {
+      if (pickedParts(core).length > 0 && away()) return several() ? 'parts.showThese' : 'parts.show';
+      return several() ? 'parts.hideThese' : 'parts.hide';
+    },
+    title: () => 'parts.hideTitle',
+    shortcut: 'H',
+    enabled: () => pickedParts(core).length > 0,
+    run: () => view.setHidden(pickedParts(core), !away()),
+  });
+  actions.register({
+    id: 'parts.showAll',
+    label: () => 'parts.showAll',
+    title: () => 'parts.showAllTitle',
+    shortcut: 'Shift+H',
+    enabled: () => view.hidden.size > 0,
+    run: () => {
+      view.hidden.clear();
+      fit(actions);
+    },
+  });
+}
+
+/** Registers the eye of `part` and its "Show only", and returns what takes them out again. */
+export function registerPartVisibility(actions: Actions, core: CoreState, view: View, part: string): () => void {
+  const removes = [
+    actions.register({
+      id: `part.eye.${part}`,
+      label: () => (view.hidden.has(part) ? 'part.show' : 'part.hide'),
+      params: () => ({ part }),
+      run: () => view.setHidden([part], !view.hidden.has(part)),
+    }),
+    actions.register({
+      id: `part.only.${part}`,
+      label: () => 'part.only',
+      title: () => 'part.onlyTitle',
+      params: () => ({ part }),
+      enabled: () => core.parts.length > 1,
+      pressed: () => view.showsOnly([part], core.parts.map((p) => p.id)),
+      run: () => toggleOnly(actions, core, view, [part]),
+    }),
+  ];
+  return () => removes.forEach((remove) => remove());
+}
+
+/**
+ * The parts the assistant's work points at, which show again when it
+ * arrives (F-109): those a plan that waits for approval names in its
+ * checks, and those a change that waits for Accept or Reject alters.
+ */
+export function partsPointedAt(core: CoreState): string[] {
+  const plan = core.chat.plans.find((p) => p.state === 'proposed');
+  const change = core.pendingChange;
+  return [
+    ...new Set([
+      ...(plan?.proposed.assertions.flatMap((a) => (a.part === undefined ? [] : [a.part])) ?? []),
+      ...(change?.parts.map((p) => p.part) ?? []),
+      ...(change?.meshes.map((m) => m.part) ?? []),
+    ]),
+  ].sort();
+}

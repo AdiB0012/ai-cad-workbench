@@ -18,11 +18,14 @@
     type SceneColors,
     type Section,
   } from '../lib/viewport/scene';
-  import type { SelectTarget, Selected } from '../lib/core';
+  import { STANDARD_VIEWS, VIEW_KEYS, type StandardView } from '../lib/viewport/views';
+  import type { PartMesh, SelectTarget, Selected } from '../lib/core';
   import { selectionLabel } from '../lib/selection-label';
+  import { pickedParts } from '../lib/visibility';
   import ActionButton from './ActionButton.svelte';
   import Icon from './Icon.svelte';
   import TargetLine from './TargetLine.svelte';
+  import ViewMenu from './ViewMenu.svelte';
 
   let { theme }: { theme: Theme } = $props();
 
@@ -45,6 +48,8 @@
    */
   let section = $state<Section | null>(null);
   let transparent = $state(false);
+  /** The standard view the camera shows, or `null` once the user turned it (F-109). */
+  let shownView = $state<StandardView | null>(null);
   /** Where the model begins and ends along the section's axis, in mm. */
   let extent = $state<[number, number] | null>(null);
   /** Measuring: up to two picked faces, and what the core measured on them (F-109). */
@@ -69,9 +74,17 @@
   /** What the scene shows under a canvas point: a face, or an edge by the two faces it lies between. */
   type Hit = NonNullable<ReturnType<ViewportScene['pickEdgeOrFace']>>;
 
-  /** `at` as the core takes a click on it (F-110). */
+  /** The parts the user did not hide: only they are clicked, measured and marked (F-109). */
+  function shownMeshes(): PartMesh[] {
+    return core.meshes.filter((m) => !view.hidden.has(m.part));
+  }
+
+  /** `at` as the core takes a click on it (F-110), with the part it shows there. */
   function targetAt(at: Hit): SelectTarget {
-    return 'face' in at ? { face: { handle: at.handle, face: at.face } } : { edge: { handle: at.handle, faces: at.faces } };
+    const part = bodyOf(at.handle)?.part;
+    return 'face' in at
+      ? { face: { handle: at.handle, face: at.face, part } }
+      : { edge: { handle: at.handle, faces: at.faces, part } };
   }
 
   /** Selects the edge or face under the canvas point `x`, `y`; nothing there clears the selection (F-110). */
@@ -115,12 +128,13 @@
     }
   }
 
-  /** The faces and edges of the drawn meshes that the selection names. */
+  /** The faces and edges of the parts in view that the selection names. */
   function marks(selection: Selected[]): { faces: FaceAt[]; edges: EdgesBetween[] } {
     const faces: FaceAt[] = [];
     const edges: EdgesBetween[] = [];
+    const meshes = shownMeshes();
     for (const selected of selection) {
-      const part = core.meshes.find((m) => m.part === selected.part);
+      const part = meshes.find((m) => m.part === selected.part);
       for (const body of part?.bodies ?? []) {
         const carrying = (name: string) => body.faces.flatMap((names, i) => (names.includes(name) ? [i] : []));
         const reference = selected.reference;
@@ -137,9 +151,9 @@
   }
 
 
-  /** The part and the faces' names of the body whose mesh is `handle`. */
+  /** The part in view and the faces' names of the body whose mesh is `handle`. */
   function bodyOf(handle: string): { part: string; faces: string[][] } | null {
-    for (const part of core.meshes) {
+    for (const part of shownMeshes()) {
       const body = part.bodies.find((b) => b.handle === handle);
       if (body) {
         return { part: part.part, faces: body.faces };
@@ -160,15 +174,17 @@
   }
 
   /**
-   * After the model changed: each pick finds its face again by name in its
-   * part's new mesh, or is dropped. The measurements follow.
+   * After the model or what shows of it changed: each pick finds its face
+   * again by name in its part's new mesh, or is dropped, also with a part
+   * the user hid. The measurements follow.
    */
   function keepPicks(): void {
     if (picks.length === 0) {
       return;
     }
+    const meshes = shownMeshes();
     const kept = picks.flatMap(({ at, picked }) => {
-      const part = core.meshes.find((m) => m.part === picked.part);
+      const part = meshes.find((m) => m.part === picked.part);
       const name = picked.ref?.face;
       for (const body of part?.bodies ?? []) {
         if (body.handle === at.handle) {
@@ -199,7 +215,7 @@
     section = span ? { axis, at: at(part, span) } : null;
   }
 
-  /** After the model changed: the cut stays where it was, inside the model, and ends with the model. */
+  /** After the model or what shows of it changed: the cut stays where it was, inside what shows, and ends with it. */
   function keepSection(current: ViewportScene): void {
     if (!section) {
       return;
@@ -207,6 +223,29 @@
     const span = current.extent(section.axis);
     extent = span;
     section = span ? { ...section, at: snapped(section.at, span) } : null;
+  }
+
+  /**
+   * Hides the bodies of the parts the user hid (F-109), and brings the cut,
+   * the picks and the count of what is drawn in line with what shows. Parts
+   * of one shape share a mesh: it shows while one of them does.
+   */
+  function followShown(current: ViewportScene): void {
+    const shown = new Set(shownMeshes().flatMap((m) => m.bodies.map((b) => b.handle)));
+    current.setHidden(core.meshes.flatMap((m) => m.bodies.map((b) => b.handle)).filter((handle) => !shown.has(handle)));
+    drawn = current.drawn;
+    keepSection(current);
+    keepPicks();
+    if (drawn.bodies === 0) {
+      measuring = false;
+      picks = [];
+    }
+  }
+
+  /** Looks from `standard` at all in view, with the selected parts in the middle (F-109). */
+  function look(current: ViewportScene, standard: StandardView): void {
+    const picked = pickedParts(core);
+    current.lookFrom(standard, shownMeshes().filter((m) => picked.includes(m.part)).flatMap((m) => m.bodies.map((b) => b.handle)));
   }
 
   /**
@@ -295,6 +334,8 @@
     }
     const current = new ViewportScene(canvas, colors());
     scene = current;
+    shownView = current.view;
+    current.onmove = () => (shownView = current.view);
     // Browser tests click on faces where the scene shows them.
     if (window.__acwMockCore) {
       window.__acwScene = current;
@@ -306,6 +347,16 @@
         shortcut: 'F',
         run: () => current.fitView(),
       }),
+      ...STANDARD_VIEWS.map((standard) =>
+        actions.register({
+          id: `viewport.view.${standard}`,
+          label: () => 'viewport.view',
+          params: () => ({ view: t(`viewport.view.${standard}`) }),
+          shortcut: VIEW_KEYS[standard],
+          pressed: () => shownView === standard,
+          run: () => look(current, standard),
+        }),
+      ),
       actions.register({
         id: 'viewport.section',
         label: () => 'viewport.section',
@@ -395,22 +446,24 @@
         return;
       }
       current.setBodies(loaded.bodies);
-      drawn = current.drawn;
       unloaded = loaded.failed;
-      keepSection(current);
-      keepPicks();
-      if (drawn.bodies === 0) {
-        measuring = false;
-        picks = [];
-      }
+      followShown(current);
     });
   });
 
+  // The user hid a part or shows it again.
+  $effect(() => {
+    void view.hidden.size;
+    for (const part of core.meshes) void view.hidden.has(part.part);
+    const current = scene;
+    if (current) untrack(() => followShown(current));
+  });
+
   // F-205: the ghost of a waiting change shows over the model, which shows
-  // the parts the change replaces see-through.
+  // the parts the change replaces see-through. A hidden part hides its ghost.
   $effect(() => {
     const current = scene;
-    const ghost = core.pendingChange?.meshes ?? [];
+    const ghost = (core.pendingChange?.meshes ?? []).filter((m) => !view.hidden.has(m.part));
     if (!current) {
       return;
     }
@@ -554,6 +607,7 @@
         <ActionButton id="viewport.transparency"><Icon name="transparency" /></ActionButton>
         <ActionButton id="viewport.fit"><Icon name="fit" /></ActionButton>
       </div>
+      <ViewMenu shown={shownView} />
     {/if}
     {#if section && extent}
       {@const [low, high] = extent}
@@ -626,8 +680,14 @@
     {#if ghosted > 0 && core.fixes === null}
       <p class="legend"><span class="dash" aria-hidden="true"></span>{t('viewport.legendPreview')}</p>
     {/if}
-    {#if waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
+    {#if view.hidden.size > 0 || waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
       <ul class="status" role="status" aria-label={t('viewport.status')}>
+        {#if view.hidden.size > 0}
+          <li class="hidden">
+            <span>{t('viewport.hidden', { count: view.hidden.size })}</span>
+            <ActionButton id="parts.showAll" variant="text" tone="secondary" />
+          </li>
+        {/if}
         {#if waiting > 0}
           <li>{t('viewport.building', { count: waiting })}</li>
         {/if}
@@ -691,6 +751,8 @@
     position: absolute;
     left: 12px;
     top: 12px;
+    /* Room for the view menu beside it. */
+    max-width: calc(100% - 160px);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -724,9 +786,10 @@
   canvas.measuring {
     cursor: crosshair;
   }
+  /* Below the view menu. */
   .selection {
     position: absolute;
-    top: 12px;
+    top: 52px;
     right: 12px;
     max-width: min(360px, calc(100% - 24px));
     padding: 8px 10px;
@@ -790,17 +853,22 @@
     color: var(--muted);
     box-shadow: var(--elev-2);
   }
+  .hidden,
   .not-shown {
     display: flex;
     align-items: center;
     gap: 10px;
+  }
+  .not-shown {
     color: var(--bad);
     overflow-wrap: anywhere;
   }
+  .hidden span,
   .not-shown span {
     flex: 1;
     min-width: 0;
   }
+  .hidden :global(.btn),
   .not-shown :global(.btn) {
     flex: none;
     color: var(--text);

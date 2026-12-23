@@ -119,8 +119,8 @@ const MARK_MM = [4, 0.2] as const;
 /** The gap between two parts, side by side along X, in mm. */
 const GAP_MM = 10;
 
-/** Width and depth of the first shape in a sketch's entities, in mm, or `null`. */
-function footprint(entities: InputValue | undefined, parameters: ParameterView[]): [number, number] | null {
+/** Width, depth and middle of the first shape in a sketch's entities, in mm, or `null`. */
+function footprint(entities: InputValue | undefined, parameters: ParameterView[]): { size: [number, number]; centre: [number, number] } | null {
   const first = Array.isArray(entities) ? entities[0] : undefined;
   if (typeof first !== 'object' || first === null || Array.isArray(first)) {
     return null;
@@ -130,13 +130,15 @@ function footprint(entities: InputValue | undefined, parameters: ParameterView[]
   if (typeof shape !== 'object' || shape === null) {
     return null;
   }
+  const [cx, cy] = Array.isArray(shape.centre_mm) ? shape.centre_mm : [];
+  const centre: [number, number] = [resolve(cx, parameters) ?? 0, resolve(cy, parameters) ?? 0];
   if (entity.circle) {
     const d = resolve(shape.d_mm, parameters);
-    return d === null ? null : [d, d];
+    return d === null ? null : { size: [d, d], centre };
   }
   const w = resolve(shape.w_mm, parameters);
   const h = resolve(shape.h_mm, parameters);
-  return w === null || h === null ? null : [w, h];
+  return w === null || h === null ? null : { size: [w, h], centre };
 }
 
 /**
@@ -145,8 +147,11 @@ function footprint(entities: InputValue | undefined, parameters: ParameterView[]
  * extrusion. Each standard part is a small box on top of it, at the first
  * point of its feature. A hole by kind on top of the box is a flat mark at
  * each of its points, since a box has nothing round: the mark carries the
- * name of the hole's wall, so a click finds the hole. The parts stand side by side. Each mesh's bytes go
- * into `files` under its handle, for {@link Core.mesh}.
+ * name of the hole's wall, so a click finds the hole. The parts stand side
+ * by side. A part whose sketch is off the origin stands where it was
+ * sketched, as in the core, so parts can overlap; two of one shape there
+ * share a mesh. Each mesh's bytes go into `files` under its handle, for
+ * {@link Core.mesh}.
  */
 export function partMeshes(
   parts: PartView[],
@@ -163,19 +168,20 @@ export function partMeshes(
     }
     const extrude = part.features.find((f) => f.kind === 'extrude' && !f.suppressed);
     const sketch = part.features.find((f) => f.id === extrude?.inputs.profile);
-    const size = footprint(sketch?.inputs.entities, parameters);
+    const outline = footprint(sketch?.inputs.entities, parameters);
     const depth = resolve(extrude?.inputs.distance_mm, parameters);
-    if (!extrude || !size || depth === null) {
+    if (!extrude || !outline || depth === null) {
       return { part: part.id, state: 'ready', bodies: [], error: null };
     }
-    const [w, h] = size;
-    const min: Vec3 = [x, -h / 2, 0];
-    const max: Vec3 = [x + w, h / 2, depth];
-    x += w + GAP_MM;
+    const { size: [w, h], centre: [cx, cy] } = outline;
+    const placed = cx !== 0 || cy !== 0;
+    const min: Vec3 = placed ? [cx - w / 2, cy - h / 2, 0] : [x, -h / 2, 0];
+    const max: Vec3 = [min[0] + w, min[1] + h, depth];
+    if (!placed) x += w + GAP_MM;
     boxes.set(part.id, { feature: extrude.id, min, max });
     const box = (body: string, low: Vec3, high: Vec3, faces: string[][], standard_part: boolean, shape?: unknown, holes: HoleMark[] = []): BodyMesh => {
       const marks = holes.map(({ low, high }): [Vec3, Vec3] => [low, high]);
-      const handle = mockHandle(JSON.stringify([part.id, low, high, shape, ...marks]));
+      const handle = mockHandle(JSON.stringify([low, high, shape, ...marks]));
       if (!files.has(handle)) {
         files.set(handle, boxMesh(low, high, marks));
       }
@@ -198,7 +204,7 @@ export function partMeshes(
       const at = firstPoint(placed.inputs.at);
       if (at) {
         const [across, high] = STANDARD_PART_MM;
-        const low: Vec3 = [min[0] + w / 2 + at.x - across / 2, at.y - across / 2, depth];
+        const low: Vec3 = [min[0] + w / 2 + at.x - across / 2, min[1] + h / 2 + at.y - across / 2, depth];
         const top: Vec3 = [low[0] + across, low[1] + across, depth + high];
         const side = [`${placed.id}[${at.id}].outer`];
         const faces = [[`${placed.id}[${at.id}].bottom`], [`${placed.id}[${at.id}].top`], side, side, side, side];
@@ -223,7 +229,7 @@ function holeMarks(part: PartView, extrude: string, min: Vec3, max: Vec3): HoleM
     .filter((f) => f.kind === 'hole' && (f.inputs.kind ?? 'plain') !== 'plain' && !f.suppressed && f.inputs.face === `${extrude}.end` && Array.isArray(f.inputs.at))
     .flatMap((hole) =>
       (hole.inputs.at as { id?: string; at_mm?: number[] }[]).flatMap(({ id, at_mm }): HoleMark[] => {
-        const [x, y] = [(min[0] + max[0]) / 2 + (at_mm?.[0] ?? 0), at_mm?.[1] ?? 0];
+        const [x, y] = [(min[0] + max[0]) / 2 + (at_mm?.[0] ?? 0), (min[1] + max[1]) / 2 + (at_mm?.[1] ?? 0)];
         const low: Vec3 = [x - across / 2, y - across / 2, max[2]];
         return id === undefined ? [] : [{ name: `${hole.id}[${id}].wall`, low, high: [low[0] + across, low[1] + across, max[2] + high] }];
       }),
@@ -355,8 +361,8 @@ export function mockSelect(target: SelectTarget, meshes: PartMesh[]): Selected |
       ? { part: target.part.part, kind: 'part', reference: null }
       : gone;
   }
-  const handle = 'face' in target ? target.face.handle : target.edge.handle;
-  for (const part of meshes) {
+  const { handle, part: named } = 'face' in target ? target.face : target.edge;
+  for (const part of meshes.filter((m) => named === undefined || m.part === named)) {
     const body = part.bodies.find((b) => b.handle === handle);
     if (!body) {
       continue;

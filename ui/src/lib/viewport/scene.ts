@@ -29,6 +29,7 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GhostLayer } from './ghost';
 import { edgeSegments, segmentEdges, type ParsedMesh } from './mesh';
+import { directionOf, viewOf, type StandardView } from './views';
 
 /** Colours the scene takes from the theme's CSS variables. */
 export interface SceneColors {
@@ -123,9 +124,8 @@ const FOCUS_MIN_RADIUS_MM = 5;
 const GRID_SIZE_MM = 300;
 const GRID_DIVISIONS = 30;
 
-/** Where "Fit view" puts the camera while the scene is empty: an iso view of the plane. */
-const HOME_POSITION = new Vector3(260, -260, 200);
-const HOME_TARGET = new Vector3(0, 0, 0);
+/** How far the camera stays from the middle of the plane while the scene is empty, in mm. */
+const HOME_DISTANCE_MM = 420;
 
 /**
  * Whether this webview offers WebGL 2 (spec section 3, "Graphics"). It probes
@@ -206,6 +206,10 @@ export class ViewportScene {
   private readonly ghost = new GhostLayer();
   /** The bodies a waiting change replaces: drawn see-through, like a part that waits. */
   private replaced = new Set<string>();
+  /** The bodies of hidden parts: kept, but neither drawn nor picked, cut or fitted (F-109). */
+  private hidden = new Set<string>();
+  /** Called when the camera moved, by the user or by a view. */
+  onmove: (() => void) | null = null;
 
   constructor(canvas: HTMLCanvasElement, colors: SceneColors) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -217,7 +221,10 @@ export class ViewportScene {
     this.camera.up.set(0, 0, 1);
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = false;
-    this.controls.addEventListener('change', () => this.requestRender());
+    this.controls.addEventListener('change', () => {
+      this.requestRender();
+      this.onmove?.();
+    });
 
     // Light from the sky, and a headlight that turns with the camera, so
     // the faces the user looks at are never in the dark.
@@ -232,13 +239,13 @@ export class ViewportScene {
     this.renderer.localClippingEnabled = true;
     this.look();
     this.setColors(colors);
-    this.fitView();
+    this.lookFrom('iso');
   }
 
   /**
    * Draws `bodies` and nothing else. A handle drawn before keeps its
    * geometry; one no longer listed is removed and freed. When the first
-   * bodies appear in an empty scene, the view fits them.
+   * bodies appear in an empty scene, the iso view fits them.
    */
   setBodies(bodies: SceneBody[]): void {
     const wasEmpty = this.bodies.size === 0;
@@ -282,7 +289,7 @@ export class ViewportScene {
       this.dress(body.handle, drawn);
     }
     if (wasEmpty && this.bodies.size > 0) {
-      this.fitView();
+      this.lookFrom('iso');
     }
     this.requestRender();
   }
@@ -310,6 +317,25 @@ export class ViewportScene {
     drawn.edges.material = dim ? this.waitingEdges : this.edges;
     drawn.cut.material = dim ? this.waitingCut : this.cut;
     drawn.cut.visible = this.showsCut();
+    drawn.group.visible = !this.hidden.has(handle);
+  }
+
+  /**
+   * Hides the bodies `handles` names, and shows every other one (F-109). A
+   * hidden body keeps its geometry, so showing it again costs nothing. It
+   * takes no click and no cut, and no view makes room for it.
+   */
+  setHidden(handles: Iterable<string>): void {
+    this.hidden = new Set(handles);
+    for (const [handle, drawn] of this.bodies) {
+      this.dress(handle, drawn);
+    }
+    this.requestRender();
+  }
+
+  /** The bodies in view, by handle: all but the hidden ones. */
+  private shown(): [string, Drawn][] {
+    return [...this.bodies].filter(([handle]) => !this.hidden.has(handle));
   }
 
   /** Draws the bodies `handles` names see-through: those a waiting change replaces (F-205). */
@@ -340,11 +366,12 @@ export class ViewportScene {
   get drawn(): { bodies: number; triangles: number; standardParts: number } {
     let triangles = 0;
     let standardParts = 0;
-    for (const { mesh, standard } of this.bodies.values()) {
+    const shown = this.shown();
+    for (const [, { mesh, standard }] of shown) {
       triangles += (mesh.geometry.index?.count ?? 0) / 3;
       standardParts += standard ? 1 : 0;
     }
-    return { bodies: this.bodies.size, triangles, standardParts };
+    return { bodies: shown.length, triangles, standardParts };
   }
 
   /** Cuts the model, or shows it whole with `null`. */
@@ -370,19 +397,25 @@ export class ViewportScene {
     }
   }
 
-  /** Where the bodies drawn begin and end along `axis`, in mm, or `null` with none. */
-  extent(axis: Axis): [number, number] | null {
+  /** The box around the bodies in view and the ghost, in mm. */
+  private box(): Box3 {
     const box = new Box3();
-    for (const { mesh } of this.bodies.values()) {
+    for (const [, { mesh }] of this.shown()) {
       box.expandByObject(mesh);
     }
-    this.ghost.expand(box);
+    return this.ghost.expand(box);
+  }
+
+  /** Where the bodies drawn begin and end along `axis`, in mm, or `null` with none. */
+  extent(axis: Axis): [number, number] | null {
+    const box = this.box();
     return box.isEmpty() ? null : [box.min[axis], box.max[axis]];
   }
 
   /**
    * The face under the point `x`, `y` of the canvas, in CSS pixels, or
-   * `null`. What the section view hides cannot be picked.
+   * `null`. What the section view hides cannot be picked, nor can a hidden
+   * body.
    */
   pick(x: number, y: number): FaceAt | null {
     const canvas = this.renderer.domElement;
@@ -394,12 +427,13 @@ export class ViewportScene {
     // The camera may have moved since the last frame was drawn.
     this.camera.updateMatrixWorld();
     this.raycaster.setFromCamera(new Vector2((x / width) * 2 - 1, 1 - (y / height) * 2), this.camera);
-    const meshes = [...this.bodies.values()].map((d) => d.mesh);
+    const shown = this.shown();
+    const meshes = shown.map(([, d]) => d.mesh);
     for (const hit of this.raycaster.intersectObjects(meshes, false)) {
       if (this.section && hit.point[this.section.axis] > this.section.at) {
         continue;
       }
-      const drawn = [...this.bodies.entries()].find(([, d]) => d.mesh === hit.object);
+      const drawn = shown.find(([, d]) => d.mesh === hit.object);
       if (!drawn || hit.faceIndex === undefined || hit.faceIndex === null) {
         continue;
       }
@@ -413,7 +447,7 @@ export class ViewportScene {
    * The edge or face under the point `x`, `y` of the canvas, in CSS
    * pixels, or `null`. An edge within a few pixels on the screen wins over
    * the face it bounds, at any depth, unless a face lies in front of it.
-   * What the section view hides cannot be picked.
+   * What the section view hides cannot be picked, nor can a hidden body.
    */
   pickEdgeOrFace(x: number, y: number): FaceAt | EdgeAt | null {
     const face = this.pick(x, y);
@@ -430,7 +464,7 @@ export class ViewportScene {
       return [((p.x + 1) / 2) * width, ((1 - p.y) / 2) * height, p.z];
     };
     let best: { handle: string; edge: number; distance: number } | null = null;
-    for (const [handle, drawn] of this.bodies) {
+    for (const [handle, drawn] of this.shown()) {
       const points = drawn.edges.geometry.getAttribute('position');
       for (let segment = 0; 2 * segment + 1 < points.count; segment += 1) {
         a.fromBufferAttribute(points, 2 * segment);
@@ -450,7 +484,7 @@ export class ViewportScene {
           continue;
         }
         const point = a.clone().lerp(b, along);
-        if ((this.section && point[this.section.axis] > this.section.at) || this.hidden(point, height)) {
+        if ((this.section && point[this.section.axis] > this.section.at) || this.covered(point, height)) {
           continue;
         }
         const edge = drawn.segmentEdge[segment];
@@ -471,13 +505,13 @@ export class ViewportScene {
    * edge lies on its own faces, so a face counts only when it is nearer by
    * more than about a pixel and a half: a thin wall's far edge stays hidden.
    */
-  private hidden(point: Vector3, height: number): boolean {
+  private covered(point: Vector3, height: number): boolean {
     const eye = this.camera.position;
     const towards = point.clone().sub(eye);
     const depth = towards.length();
     const pixel = (2 * depth * Math.tan((this.camera.fov * Math.PI) / 360)) / height;
     this.raycaster.set(eye, towards.normalize());
-    const meshes = [...this.bodies.values()].map((d) => d.mesh);
+    const meshes = this.shown().map(([, d]) => d.mesh);
     const nearest = this.raycaster
       .intersectObjects(meshes, false)
       .find((hit) => !this.section || hit.point[this.section.axis] <= this.section.at);
@@ -671,30 +705,66 @@ export class ViewportScene {
   }
 
   /**
-   * Looks at every body drawn from the iso direction, close enough that they
-   * fill the view. With no bodies, the camera goes back to the iso view of
-   * the plane.
+   * Looks at all in view from where the camera looks now, close enough that
+   * it fills the view.
    */
   fitView(): void {
-    const box = new Box3();
-    for (const { group } of this.bodies.values()) {
-      box.expandByObject(group);
+    this.aim(this.direction());
+  }
+
+  /**
+   * Looks from a standard view at all in view, with the bodies `around`
+   * names in the middle, or the middle of all when none of them is in view.
+   * The picture depends on what is in view and on the canvas alone, never
+   * on where the camera was.
+   */
+  lookFrom(view: StandardView, around: Iterable<string> = []): void {
+    const middle = new Box3();
+    for (const handle of around) {
+      const drawn = this.hidden.has(handle) ? undefined : this.bodies.get(handle);
+      if (drawn) {
+        middle.expandByObject(drawn.mesh);
+      }
     }
-    this.ghost.expand(box);
+    this.aim(directionOf(view), middle);
+  }
+
+  /** The standard view the camera shows, or `null` once the user turned it. Moving and zooming keep it. */
+  get view(): StandardView | null {
+    return viewOf(this.camera.quaternion);
+  }
+
+  /** The way from what the camera looks at to the camera, of length 1. */
+  private direction(): Vector3 {
+    const direction = this.camera.position.clone().sub(this.controls.target);
+    return direction.lengthSq() === 0 ? directionOf('iso') : direction.normalize();
+  }
+
+  /** Looks at all in view from `direction`, with `middle` in the middle unless it is empty. */
+  private aim(direction: Vector3, middle: Box3 = new Box3()): void {
+    const box = this.box();
     if (box.isEmpty()) {
-      this.camera.position.copy(HOME_POSITION);
-      this.controls.target.copy(HOME_TARGET);
-    } else {
-      const sphere = box.getBoundingSphere(new Sphere());
-      // The narrower of the two view angles decides the distance.
-      const vertical = (this.camera.fov * Math.PI) / 180;
-      const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * this.camera.aspect);
-      const angle = Math.min(vertical, horizontal);
-      const distance = (Math.max(sphere.radius, 1) * FIT_MARGIN) / Math.sin(angle / 2);
-      const direction = HOME_POSITION.clone().sub(HOME_TARGET).normalize();
-      this.camera.position.copy(sphere.center).addScaledVector(direction, distance);
-      this.controls.target.copy(sphere.center);
+      this.place(new Vector3(), direction, HOME_DISTANCE_MM);
+      return;
     }
+    const centre = (middle.isEmpty() ? box : middle).getCenter(new Vector3());
+    // The farthest corner of all in view decides how far the camera stays, so none of it is cut off.
+    const farthest = new Vector3().subVectors(box.max, centre).max(new Vector3().subVectors(centre, box.min));
+    this.place(centre, direction, this.distanceFor(Math.max(farthest.length(), 1)));
+  }
+
+  /** How far the camera stays from a sphere of `radius` that fills the view, in mm. */
+  private distanceFor(radius: number): number {
+    // The narrower of the two view angles decides the distance.
+    const vertical = (this.camera.fov * Math.PI) / 180;
+    const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * this.camera.aspect);
+    return (radius * FIT_MARGIN) / Math.sin(Math.min(vertical, horizontal) / 2);
+  }
+
+  /** Puts the camera at `distance` from `target`, along `direction` from it. */
+  private place(target: Vector3, direction: Vector3, distance: number): void {
+    this.camera.position.copy(target).addScaledVector(direction, distance);
+    this.controls.target.copy(target);
     this.controls.update();
     this.requestRender();
   }
@@ -703,13 +773,13 @@ export class ViewportScene {
    * Looks at the faces `faces` from where the camera looks now, close
    * enough that they fill the view, as a click on a check's finding asks
    * (F-504). A small face is framed as one of a few millimetres. Says
-   * whether a face was drawn to look at.
+   * whether a face was in view to look at.
    */
   frameFaces(faces: FaceAt[]): boolean {
     const box = new Box3();
     const point = new Vector3();
     for (const { handle, face } of faces) {
-      const drawn = this.bodies.get(handle);
+      const drawn = this.hidden.has(handle) ? undefined : this.bodies.get(handle);
       const from = drawn?.parsed.faceStart[face];
       const to = drawn?.parsed.faceStart[face + 1];
       if (!drawn || from === undefined || to === undefined) {
@@ -727,19 +797,7 @@ export class ViewportScene {
       return false;
     }
     const sphere = box.getBoundingSphere(new Sphere());
-    const vertical = (this.camera.fov * Math.PI) / 180;
-    const horizontal = 2 * Math.atan(Math.tan(vertical / 2) * this.camera.aspect);
-    const angle = Math.min(vertical, horizontal);
-    const distance = (Math.max(sphere.radius, FOCUS_MIN_RADIUS_MM) * FIT_MARGIN) / Math.sin(angle / 2);
-    const direction = this.camera.position.clone().sub(this.controls.target);
-    if (direction.lengthSq() === 0) {
-      direction.copy(HOME_POSITION).sub(HOME_TARGET);
-    }
-    direction.normalize();
-    this.camera.position.copy(sphere.center).addScaledVector(direction, distance);
-    this.controls.target.copy(sphere.center);
-    this.controls.update();
-    this.requestRender();
+    this.place(sphere.center, this.direction(), this.distanceFor(Math.max(sphere.radius, FOCUS_MIN_RADIUS_MM)));
     return true;
   }
 
