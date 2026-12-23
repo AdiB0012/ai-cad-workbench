@@ -577,6 +577,11 @@ fn a_stopped_reply_keeps_what_it_said_and_its_call_is_dropped() {
     assert_eq!(stopped["messages"][1]["text"], "Let me think");
     assert_eq!(model.live(), 0, "the provider's call was dropped (F-309)");
 
+    // The first stop is also written to the conversation's file, and the list
+    // of conversations gets a patch of its own when the clock's second has
+    // turned since the message (D-11).
+    while s.patches.try_recv().is_ok() {}
+
     // Stopping again changes nothing.
     s.invoke("chat_stop", json!({})).unwrap();
     assert!(s.patches.try_recv().is_err());
