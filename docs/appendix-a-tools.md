@@ -427,11 +427,11 @@ ACW-13 connected Claude to build123d-mcp, an existing MCP server. What went wron
 
 `apply_calibration` moves the project to the user's calibration (F-501). A target pins its fit table, so a calibration saved in the library changes no project by itself (AD-13). This call is the explicit step, and the window's one click after a calibration.
 
-- **Which targets.** Without `target`, every target something is made for whose printer and material the library holds a calibration for, where it differs from the table the target pins. With `target`, that one alone. The calibration is found as `set_target` finds a table: by the printer's id and the material's fit key (2.9).
+- **Which targets.** Without `targets`, every target something is made for whose printer and material the library holds a calibration for, where it differs from the table the target pins. With `targets`, a list of names in `targets.lock`, exactly those. The calibration is found as `set_target` finds a table: by the printer's id and the material's fit key (2.9).
 - **Only the fit table changes.** The printer profile and the material keep the values they pinned, so a material edited in the library comes along only through `set_target` with `refresh`. A default table is never one to move to, so a project never gives up a calibration it pinned. A calibration made again after the last move is newer, and the call takes it.
 - **One change.** Every target moves in one change and one undo step. The rebuild gate rebuilds each part whose numbers change, as after any edit.
 - **The answer** lists each target that moved with where its table came from before and now, the parts whose numbers changed, and each changed number by part, feature and its name in the rebuild, such as `diameter_mm`, before and after. A feature whose numbers stay, such as an insert's depth, is not listed. A part that still takes numbers from a default table, made for a target the library has no calibration for, carries `FIT_UNCALIBRATED`.
-- **Refused** with `INVALID_INPUT` at `target` when nothing has a newer calibration, or when the named target is not in `targets.lock`, nothing is made for it, it breaks a rule, or it has no newer calibration. The message says which, and to calibrate first where there is no calibration.
+- **Refused** with `INVALID_INPUT` at `targets` when nothing has a newer calibration, or when a named target is not in `targets.lock`, nothing is made for it, it breaks a rule, or it has no newer calibration; then none of them moves. The message says which, and to calibrate first where there is no calibration.
 - `apply_calibration` is `confirm`: a model's call waits for the user's click (F-209). The window's button is that click.
 
 ## 3. Catalogue

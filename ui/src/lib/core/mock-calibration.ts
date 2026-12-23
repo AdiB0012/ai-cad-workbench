@@ -112,15 +112,16 @@ export function mockApplyCalibration(
   const pins = model.pins ?? {};
   const made = [model.made_for, ...model.parts.map((p) => p.made_for)].filter((m): m is MadeFor => m !== null);
   const used = [...new Set(made.map((m) => m.name))].sort();
-  const named = typeof args.target === 'string' ? args.target : null;
-  if (named !== null && !used.includes(named)) {
-    return { field: 'target', why: `nothing is made for target "${named}", so it has nothing to move` };
+  const named = Array.isArray(args.targets) ? args.targets.map(String) : null;
+  const unused = named?.find((name) => !used.includes(name));
+  if (unused !== undefined) {
+    return { field: 'targets', why: `nothing is made for target "${unused}", so it has nothing to move` };
   }
   const moves = new Map<string, { made: MadeFor; table: FitTableView; was: string }>();
-  for (const name of named === null ? used : [named]) {
+  for (const name of used.filter((name) => named === null || named.includes(name))) {
     const current = made.find((m) => m.name === name) as MadeFor;
     if (!current.target) {
-      if (named !== null) return { field: 'target', why: `${current.error ?? 'it does not read'}; set_target sets it again` };
+      if (named !== null) return { field: 'targets', why: `${current.error ?? 'it does not read'}; set_target sets it again` };
       continue;
     }
     const table = newerCalibration(current, library, pins);
@@ -132,13 +133,13 @@ export function mockApplyCalibration(
       const why = current.target.calibrated
         ? `its fit table (${source}) is the library's calibration already`
         : `the library holds no calibration for its printer and material (${source}): calibrate them first (Settings, Printers and calibration)`;
-      return { field: 'target', why };
+      return { field: 'targets', why };
     }
   }
   if (moves.size === 0) {
     const why =
       'no target of the project has a newer calibration in the library: calibrate its printer and material first (Settings, Printers and calibration)';
-    return { field: 'target', why };
+    return { field: 'targets', why };
   }
   const moved = (m: MadeFor | null) => (m && moves.get(m.name) ? { ...(moves.get(m.name) as { made: MadeFor }).made, own: m.own } : m);
   const parts = model.parts.map((p) => ({ ...p, made_for: moved(p.made_for) }));

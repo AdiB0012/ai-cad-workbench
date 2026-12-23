@@ -3797,10 +3797,14 @@
       "input": {
         "additionalProperties": false,
         "properties": {
-          "target": {
-            "description": "The target to move, by its name in targets.lock. Leave it out to\nmove every target the project uses that the library holds a newer\ncalibration for.",
-            "minLength": 1,
-            "type": "string"
+          "targets": {
+            "description": "The targets to move, by their names in targets.lock, each once.\nLeave it out to move every target the project uses that the library holds a newer\ncalibration for.",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
           }
         },
         "type": "object"

@@ -316,18 +316,18 @@ fn a_project_moves_only_when_asked_and_only_once() {
     let mut path = project(shared.clone(), false);
     let err = refused(&mut path, json!({}));
     assert_eq!(err.code, ErrorCode::InvalidInput);
-    assert_eq!(err.field.as_deref(), Some("target"));
+    assert_eq!(err.field.as_deref(), Some("targets"));
     assert!(err.message.contains("calibrate"), "{err:?}");
 
     calibrate(&shared, vec![calibration("pla", 0.1)]);
     assert!(!target(&path, PLA).fit_table.is_calibrated());
     ok(&mut path, "apply_calibration", json!({}));
-    let err = refused(&mut path, json!({ "target": PLA }));
+    let err = refused(&mut path, json!({ "targets": [PLA] }));
     assert!(err.message.contains("already"), "{err:?}");
 
     // Calibrating again offers the newer table.
     calibrate(&shared, vec![calibration("pla", 0.12)]);
-    let again = ok(&mut path, "apply_calibration", json!({ "target": PLA }));
+    let again = ok(&mut path, "apply_calibration", json!({ "targets": [PLA] }));
     assert_eq!(
         again.measure["targets"][0]["was"],
         "calibrated:bambu-lab-p1s/pla"
@@ -363,18 +363,49 @@ fn a_target_without_a_calibration_stays_on_its_default() {
     assert_eq!(moved.affected, ["lid", "plate"]);
 
     // Named, it says why it does not move.
-    let err = refused(&mut path, json!({ "target": TPU }));
+    let err = refused(&mut path, json!({ "targets": [TPU] }));
     assert!(err.message.contains("no calibration"), "{err:?}");
 }
 
 #[test]
 fn a_named_target_must_be_one_the_project_uses() {
     let mut path = calibrated_project(false);
-    let err = refused(&mut path, json!({ "target": "p1s_abs" }));
-    assert_eq!(err.field.as_deref(), Some("target"));
+    let err = refused(&mut path, json!({ "targets": [PLA, "p1s_abs"] }));
+    assert_eq!(err.field.as_deref(), Some("targets"));
     assert!(err.message.contains(PLA), "{err:?}");
-    let err = refused(&mut path, json!({ "target": "" }));
-    assert_eq!(err.field.as_deref(), Some("target"));
+    for wrong in [json!([""]), json!([]), json!([PLA, PLA])] {
+        let err = refused(&mut path, json!({ "targets": wrong }));
+        assert_eq!(err.code, ErrorCode::InvalidInput);
+    }
+}
+
+/// F-904: named targets move in one step, and the others stay.
+#[test]
+fn only_the_named_targets_move() {
+    let shared = catalog(Vec::new());
+    let mut path = project(shared.clone(), true);
+    calibrate(
+        &shared,
+        vec![calibration("pla", 0.1), calibration("tpu", 0.1)],
+    );
+    let before = state(&path).clone();
+    let one = ok(&mut path, "apply_calibration", json!({ "targets": [TPU] }));
+    assert_eq!(one.measure["parts"], json!(["tyre"]));
+    assert!(!target(&path, PLA).fit_table.is_calibrated());
+    undo(&mut path);
+
+    // In the order of targets.lock, whatever the call's order.
+    let both = ok(
+        &mut path,
+        "apply_calibration",
+        json!({ "targets": [TPU, PLA] }),
+    );
+    let moved = both.measure["targets"].as_array().unwrap();
+    let names: Vec<&Value> = moved.iter().map(|t| &t["target"]).collect();
+    assert_eq!(names, [PLA, TPU]);
+    assert_eq!(both.measure["parts"], json!(["plate", "tyre"]));
+    undo(&mut path);
+    assert_eq!(state(&path), &before);
 }
 
 /// Without the app's library there is no calibration to move to.

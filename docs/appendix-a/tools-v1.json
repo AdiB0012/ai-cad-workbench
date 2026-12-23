@@ -1298,10 +1298,14 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "target": {
-            "type": "string",
-            "minLength": 1,
-            "description": "The target to move, by its name in targets.lock. Leave it out to move every target the project uses that the library holds a newer calibration for."
+          "targets": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "The targets to move, by their names in targets.lock, each once. Leave it out to move every target the project uses that the library holds a newer calibration for."
           }
         }
       },

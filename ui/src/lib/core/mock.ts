@@ -787,6 +787,7 @@ export function mockProjects(): Record<string, MockProject> {
         id: 'lid',
         made_for: petg,
         lifecycle: MOCK_MODELED,
+        weight: null,
         aliases: {},
         prints: [],
         features: [
@@ -798,6 +799,7 @@ export function mockProjects(): Record<string, MockProject> {
         id: 'cover',
         made_for: petg,
         lifecycle: MOCK_MODELED,
+        weight: null,
         aliases: {},
         prints: [],
         features: [

@@ -30,7 +30,7 @@ const CORNERS = [
 ];
 
 function part(id: string, features: FeatureView[], made_for: MadeFor | null = PETG): PartView {
-  return { id, made_for, lifecycle: MOCK_MODELED, aliases: {}, features, prints: [] };
+  return { id, made_for, lifecycle: MOCK_MODELED, aliases: {}, features, prints: [], weight: null };
 }
 
 const LID = part('lid', [
@@ -109,11 +109,11 @@ describe('the flag on default fits (F-501)', () => {
     expect(moved.model.made_for?.target).toEqual({ ...PETG.target, calibrated: true });
 
     expect(mockApplyCalibration({}, { parts: [LID], made_for: PETG }, new Map(), defaultOf)).toEqual({
-      field: 'target',
+      field: 'targets',
       why: 'no target of the project has a newer calibration in the library: calibrate its printer and material first (Settings, Printers and calibration)',
     });
-    expect(mockApplyCalibration({ target: 'other' }, { parts: [LID], made_for: PETG }, LIBRARY, defaultOf)).toMatchObject({
-      field: 'target',
+    expect(mockApplyCalibration({ targets: ['other'] }, { parts: [LID], made_for: PETG }, LIBRARY, defaultOf)).toMatchObject({
+      field: 'targets',
     });
   });
 

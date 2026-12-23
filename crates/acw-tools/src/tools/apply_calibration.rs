@@ -12,20 +12,33 @@ use crate::tools::add_extrude::FEATURE_ERRORS;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ApplyCalibrationInput {
-    /// The target to move, by its name in targets.lock. Leave it out to
-    /// move every target the project uses that the library holds a newer
+    /// The targets to move, by their names in targets.lock, each once.
+    /// Leave it out to move every target the project uses that the library holds a newer
     /// calibration for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("minLength" = 1))]
-    pub target: Option<String>,
+    #[schemars(length(min = 1), inner(length(min = 1)))]
+    pub targets: Option<Vec<String>>,
 }
 
 impl Validate for ApplyCalibrationInput {
     fn validate(&self) -> Result<(), Problem> {
-        if self.target.as_deref() == Some("") {
-            return Err(Problem::new("target", "name a target, or leave target out"));
+        let Some(targets) = &self.targets else {
+            return Ok(());
+        };
+        if targets.is_empty() || targets.iter().any(String::is_empty) {
+            return Err(Problem::new(
+                "targets",
+                "name a target, or leave targets out",
+            ));
         }
-        Ok(())
+        let twice = targets
+            .iter()
+            .enumerate()
+            .find(|(i, name)| targets[..*i].contains(name));
+        match twice {
+            Some((_, name)) => Err(Problem::new("targets", format!("{name:?} is named twice"))),
+            None => Ok(()),
+        }
     }
 }
 

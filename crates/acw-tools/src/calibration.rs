@@ -77,7 +77,7 @@ pub fn repin<'t>(
     model: &ProjectState,
     tables: impl IntoIterator<Item = (&'t str, &'t FitTable)>,
 ) -> Result<Repinned, ToolError> {
-    let refuse = |message: String| ToolError::invalid("target", message);
+    let refuse = |message: String| ToolError::invalid("targets", message);
     let mut change = ChangeSet::default();
     for (name, table) in tables {
         let mut value = model
@@ -108,45 +108,49 @@ pub fn apply_calibration(
     model: &ProjectState,
     catalog: &Catalog,
 ) -> Result<Outcome, ToolError> {
-    let refuse = |message: String| ToolError::invalid("target", message);
+    let refuse = |message: String| ToolError::invalid("targets", message);
     let used = in_use(model);
-    let names: Vec<String> = match &input.target {
-        Some(name) if model.target(name).is_none() => {
+    let named = input.targets.as_deref().unwrap_or_default();
+    for name in named {
+        if model.target(name).is_none() {
             return Err(refuse(no_target(model, name)));
         }
-        Some(name) if !used.contains(name) => {
+        if !used.contains(name) {
             return Err(refuse(format!(
                 "nothing is made for target {name:?}, so it has nothing to move"
             )));
         }
-        Some(name) => vec![name.clone()],
-        None => model
-            .targets()
-            .map(|(name, _)| name.to_string())
-            .filter(|name| used.contains(name))
-            .collect(),
-    };
+    }
+    // Without names, every target in use may move.
+    let names = model
+        .targets()
+        .map(|(name, _)| name)
+        .filter(|name| used.contains(*name))
+        .filter(|name| named.is_empty() || named.iter().any(|n| n == name));
 
     let mut tables = Vec::new();
     let mut targets = Vec::new();
-    for name in &names {
+    for name in names {
         // A target that breaks a rule is never used; set_target mends it.
         let target = match pinned(model, name) {
             Ok(target) => target,
-            Err(err) if input.target.is_some() => {
+            Err(err) if !named.is_empty() => {
                 return Err(refuse(format!("{err}; set_target sets it again")));
             }
             Err(_) => continue,
         };
         let Some(table) = catalog.newer_calibration(&target) else {
-            if input.target.is_some() {
-                return Err(refuse(nothing_newer(&target.fit_table.fit_source())));
+            if !named.is_empty() {
+                let why = nothing_newer(&target.fit_table.fit_source());
+                return Err(refuse(format!(
+                    "target {name:?} has nothing to move to: {why}"
+                )));
             }
             continue;
         };
-        tables.push((name.as_str(), table));
+        tables.push((name, table));
         targets.push(MovedTarget {
-            target: name.clone(),
+            target: name.to_string(),
             made_for: target.made_for(),
             was: target.fit_table.fit_source(),
             fit_source: table.fit_source(),
