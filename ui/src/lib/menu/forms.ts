@@ -2,9 +2,11 @@
 // for its values with (F-120; docs/architecture.md, "Right-click menu"). Both
 // come from the tool's input schema: the selection fills the field that takes
 // references, and the form asks for the rest. The form invents no numbers.
+// The Design tool bar's forms are the same ones, but they open without a
+// selection and ask for the picks too (F-902; "Design tool bar" there).
 import type { FeatureView, InputValue, MenuTool, PartMesh, PartView, Selected } from '../core/types';
 import { quantityValue } from '../edit/fields';
-import { deciding, fieldKind, holds, namesField, rulesOf, type FieldKind, type Schema } from './schema';
+import { deciding, fieldKind, fieldsWithin, holds, namesField, pickKind, rulesOf, wayWith, type FieldKind, type Schema } from './schema';
 
 /** A face or an edge by name, as tools take it (Appendix B, 5). */
 export type Reference = NonNullable<Selected['reference']>;
@@ -70,7 +72,7 @@ export function takesReferences(tool: MenuTool | undefined, target: Target | nul
   return target !== null && field !== undefined && valueFor('refs', field, target.references) !== undefined;
 }
 
-/** A field the form asks for. */
+/** A field the form asks for. One inside a group or beside a pick has its path, such as `linear.count`. */
 export interface AskedField {
   name: string;
   kind: FieldKind;
@@ -80,10 +82,12 @@ export interface AskedField {
 export interface ToolForm {
   tool: MenuTool;
   target: Target;
-  /** The field that takes the selection. */
-  field: string;
-  value: InputValue;
+  /** The field the selection filled in, or `null` in the tool bar's forms, which ask for their picks. */
+  field: string | null;
+  value: InputValue | null;
   asks: AskedField[];
+  /** What the form needs beside the schema's own `required`: the fields of the group it asks for. */
+  needs: string[];
 }
 
 /** Fields the form fills in itself: where the feature goes, its id and its reason. */
@@ -147,7 +151,97 @@ export function formFor(tool: MenuTool, target: Target): ToolForm | null {
   const first = deciding(schema);
   const place = ({ name, kind }: AskedField) => (first.includes(name) ? 0 : kind.kind === 'position' ? 2 : 1);
   asks.sort((a, b) => place(a) - place(b));
-  return { tool, target, field, value: valueFor(field, fields[field]!, target.references)!, asks };
+  return { tool, target, field, value: valueFor(field, fields[field]!, target.references)!, asks, needs: [] };
+}
+
+/** The word of a base axis or plane that stands for the edge or face picked in the view. */
+export const PICKED = 'picked';
+
+/** The body a feature added after `features` works on: the main one, or the one that is left. `null` while there is none. */
+export function bodyAfter(features: FeatureView[]): string | null {
+  const bodies = new Set<string>();
+  for (const { kind, suppressed, inputs } of features) {
+    if (suppressed) continue;
+    if (kind === 'boolean') bodies.delete(String(inputs.tool));
+    else if (inputs.operation === 'new') bodies.add(String(inputs.body ?? MAIN_BODY));
+  }
+  return bodies.has(MAIN_BODY) ? MAIN_BODY : ([...bodies][0] ?? null);
+}
+
+/** What the tool bar's form works on: `part`, with the selection when it is faces and edges of one of its bodies. */
+export function targetIn(part: PartView, selection: Selected[], meshes: PartMesh[]): Target {
+  const picked = targetOf(selection, meshes);
+  return picked?.part === part.id && picked.body !== null
+    ? picked
+    : { part: part.id, body: bodyAfter(part.features), references: [] };
+}
+
+/** The schema of the field at `path`, such as `linear.count`. */
+function schemaAt(schema: Schema, path: string): Schema {
+  return path.split('.').reduce((at, name) => fieldsWithin(at)[name] ?? {}, schema);
+}
+
+/** The value the picked faces or edges give the field at `path`, or `undefined` when it does not take them. */
+function pickedFor(form: ToolForm, path: string): InputValue | undefined {
+  return valueFor(path.split('.').at(-1)!, schemaAt(form.tool.input, path), form.target.references);
+}
+
+/** Whether what is picked in the view fills the field `name` of `form`. */
+export function takesPick(form: ToolForm, name: string): boolean {
+  return pickedFor(form, name) !== undefined;
+}
+
+/**
+ * The form of the tool bar for `tool`, whatever is picked: a field that
+ * takes faces or edges asks for them, and a pick made while the form is open
+ * fills it. `group` is the group to ask for where the tool takes one of
+ * several, such as a pattern's `linear`. `null` when the tool needs a value
+ * that a form cannot ask for.
+ */
+export function barForm(tool: MenuTool, target: Target, group: string | null = null): ToolForm | null {
+  const asks: AskedField[] = [];
+  const needs: string[] = [];
+  const ask = (schema: Schema, within: string): boolean => {
+    const fields = fieldsOf(schema);
+    const required = everNeeded(schema);
+    const names = [...new Set([...required, ...Object.keys(fields)])].filter((name) => name in fields && !(within === '' && OWN_FIELDS.includes(name)));
+    // The groups the tool chooses from: the form asks for one of them.
+    const groups = ((schema.oneOf ?? []) as Schema[]).flatMap((way) => (way.required ?? []) as string[]);
+    return names.every((name) => {
+      const path = `${within}${name}`;
+      const own = fields[name]!;
+      if (groups.includes(name)) {
+        return name !== group || ask(own, `${path}.`);
+      }
+      const kind = pickKind(own) ?? fieldKind(name, own);
+      if (!kind) {
+        return !required.includes(name);
+      }
+      if (within !== '' && required.includes(name)) needs.push(path);
+      if (kind.kind === 'choice' && name === 'operation') {
+        // The first body is new, and every feature after it works on that one (Appendix B, 6, rule 4).
+        kind.options = kind.options.filter((word) => (word === 'new') === (target.body === null));
+      }
+      asks.push({ name: path, kind });
+      if (kind.kind === 'base') {
+        // What the base axis or plane takes beside its word: which way round, or an offset.
+        for (const [beside, schemaBeside] of Object.entries(fieldsOf(wayWith(own, kind.key)!))) {
+          const kindBeside = beside === kind.key ? null : fieldKind(beside, schemaBeside);
+          if (kindBeside) asks.push({ name: `${path}.${beside}`, kind: kindBeside });
+        }
+      }
+      return true;
+    });
+  };
+  if (!ask(tool.input, '')) {
+    return null;
+  }
+  // Picks come first, then what decides the other fields, and a position last.
+  const first = deciding(tool.input);
+  const place = ({ name, kind }: AskedField) =>
+    kind.kind === 'pick' ? 0 : first.includes(name) ? 1 : kind.kind === 'position' ? 3 : 2;
+  asks.sort((a, b) => place(a) - place(b));
+  return { tool, target, field: null, value: null, asks, needs };
 }
 
 /** The order the menu lists its tools in; the others follow by name. */
@@ -161,7 +255,7 @@ export function formsFor(tools: MenuTool[], target: Target | null): ToolForm[] {
     .sort((a, b) => rank(a) - rank(b) || a.tool.name.localeCompare(b.tool.name));
 }
 
-/** What the user has typed, by field. A position is its X and Y, `features` the ticked ids. */
+/** What the user has typed, by field. A position is its X and Y, `features` and `profiles` the ticked ids. */
 export type Values = Record<string, string | boolean | string[]>;
 
 /** The feature types a mirror copies from its body (Appendix B, 4.3). It also copies a standard part, which has no body. */
@@ -172,12 +266,12 @@ const COPIED = ['extrude', 'revolve', 'loft', 'sweep', 'hole', 'pin', 'alignment
  * sketches, or what a mirror on the form's body copies. A suppressed one
  * makes nothing to use or copy (F-107).
  */
-export function choicesOf(kind: 'sketch' | 'features', form: ToolForm, part: PartView | undefined): string[] {
+export function choicesOf(kind: 'sketch' | 'sketches' | 'features', form: ToolForm, part: PartView | undefined): string[] {
   const copied = (f: FeatureView) =>
     f.kind === 'standard_part' ||
     (COPIED.includes(f.kind) && f.inputs.operation !== 'intersect' && (f.inputs.body ?? MAIN_BODY) === form.target.body);
   return (part?.features ?? [])
-    .filter((f) => !f.suppressed && (kind === 'sketch' ? f.kind === 'sketch' : copied(f)))
+    .filter((f) => !f.suppressed && (kind === 'features' ? copied(f) : f.kind === 'sketch'))
     .map((f) => f.id);
 }
 
@@ -205,29 +299,49 @@ export function freeId(tool: MenuTool, features: FeatureView[]): string {
   return `${typeOf(tool)}_${n}`;
 }
 
+/** The fields `form` always needs: the schema's own, and those of its group. */
+function alwaysNeeded(form: ToolForm): string[] {
+  return [...((form.tool.input.required ?? []) as string[]), ...form.needs];
+}
+
 /**
  * What the form starts with: the feature's id, `reason` as why it exists,
- * and the first word of a choice that decides which fields follow. Every
- * other field starts empty.
+ * the first word of a choice that decides which fields follow, what is
+ * picked in the view, and the one thing a field it needs can be, such as
+ * the part's only sketch. Every other field starts empty.
  */
 export function startValues(form: ToolForm, part: PartView | undefined, reason: string): Values {
   const values: Values = { id: freeId(form.tool, part?.features ?? []), intent: reason };
   const first = deciding(form.tool.input);
+  const needed = alwaysNeeded(form);
+  const start = (name: string, options: string[]) => (first.includes(name) || (needed.includes(name) && options.length === 1) ? (options[0] ?? '') : '');
   for (const { name, kind } of form.asks) {
     if (kind.kind === 'switch') values[name] = false;
-    else if (kind.kind === 'features') values[name] = [];
+    else if (kind.kind === 'features' || kind.kind === 'sketches') values[name] = [];
     else if (kind.kind === 'position') values[name] = ['', ''];
-    else values[name] = kind.kind === 'choice' && first.includes(name) ? (kind.options[0] ?? '') : '';
+    else if (kind.kind === 'choice') values[name] = start(name, kind.options);
+    else if (kind.kind === 'sketch') values[name] = start(name, choicesOf('sketch', form, part));
+    else if (kind.kind === 'base') values[name] = takesPick(form, name) ? PICKED : '';
+    else if (kind.kind !== 'pick') values[name] = '';
   }
   return values;
 }
 
 /** A field's value as the tool takes it, or `undefined` while it is empty. */
-function given({ kind }: AskedField, typed: Values[string] | undefined, parameters: string[]): InputValue | undefined {
+function given(form: ToolForm, { name, kind }: AskedField, values: Values, parameters: string[]): InputValue | undefined {
+  const typed = values[name];
+  if (kind.kind === 'pick' || (kind.kind === 'base' && typed === PICKED)) {
+    return pickedFor(form, name);
+  }
+  if (kind.kind === 'base') {
+    return typeof typed === 'string' && kind.words.includes(typed) ? { [kind.key]: typed } : undefined;
+  }
   if (typed === undefined || typeof typed === 'boolean') {
-    return typed;
+    // Beside an axis, "not turned round" is what leaving it out means.
+    return typed === false && name.includes('.') ? undefined : typed;
   }
   if (Array.isArray(typed)) {
+    if (kind.kind === 'sketches') return typed.length > 1 ? typed : undefined;
     if (kind.kind !== 'position') return typed.length > 0 ? typed : undefined;
     if (typed.some((text) => text.trim() === '')) return undefined;
     return [{ id: 'p1', at_mm: typed.map((text) => quantityValue(text, parameters)) }];
@@ -243,16 +357,46 @@ export interface ShownField extends AskedField {
   required: boolean;
 }
 
+/** Whether the field at `name` stands beside a base axis or plane, and what that one is set to takes no such field. */
+function besideNothing(form: ToolForm, name: string, values: Values): boolean {
+  const cut = name.lastIndexOf('.');
+  const kind = form.asks.find((ask) => ask.name === name.slice(0, cut))?.kind;
+  if (cut < 0 || kind?.kind !== 'base') {
+    return false;
+  }
+  const base = name.slice(0, cut);
+  const way = values[base] === PICKED ? kind.takes : values[base] ? kind.key : null;
+  const taken = way === null ? undefined : wayWith(schemaAt(form.tool.input, base), way);
+  return taken === undefined || !(name.slice(cut + 1) in fieldsOf(taken));
+}
+
 /** The fields the form shows for `values`: the ones the schema's rules take, with the words they take, and which it needs. */
 export function shownFields(form: ToolForm, values: Values): ShownField[] {
-  const typed = Object.fromEntries(form.asks.map((ask) => [ask.name, given(ask, values[ask.name], [])]));
+  const typed = Object.fromEntries(form.asks.map((ask) => [ask.name, given(form, ask, values, [])]));
   const input = Object.fromEntries(Object.entries(typed).filter(([, value]) => value !== undefined));
   const { required, refused, words } = rulesOf(form.tool.input, input);
   const taken = ({ name, kind }: AskedField): FieldKind =>
     kind.kind === 'choice' && words[name] ? { ...kind, options: kind.options.filter((word) => words[name]!.includes(word)) } : kind;
   return form.asks
-    .filter(({ name }) => !refused.includes(name))
-    .map((ask) => ({ ...ask, kind: taken(ask), required: required.includes(ask.name) }));
+    .filter(({ name }) => !refused.includes(name) && !besideNothing(form, name, values))
+    .map((ask) => ({ ...ask, kind: taken(ask), required: required.includes(ask.name) || form.needs.includes(ask.name) }));
+}
+
+/**
+ * Whether the extrusion the form asks for would cut away from the part: a
+ * sketch on a face looks out of it, so a cut has to run the other way.
+ */
+export function cutsAway(values: Values, part: PartView | undefined): boolean {
+  const on = part?.features.find((f) => f.id === values.profile)?.inputs.on;
+  const onFace = typeof on === 'object' && on !== null && 'face' in on;
+  return onFace && values.operation === 'cut' && (values.direction === '' || values.direction === 'normal');
+}
+
+/** `input` with `value` at `path`, such as `linear.count`. A group or a pick on the way is copied, never changed. */
+function withValue(input: Record<string, InputValue>, path: string, value: InputValue): Record<string, InputValue> {
+  const [name, ...rest] = path.split('.') as [string, ...string[]];
+  const inner = (input[name] ?? {}) as Record<string, InputValue>;
+  return { ...input, [name]: rest.length === 0 ? value : withValue(inner, rest.join('.'), value) };
 }
 
 /**
@@ -263,7 +407,7 @@ export function shownFields(form: ToolForm, values: Values): ShownField[] {
 export function inputOf(form: ToolForm, values: Values, parameters: string[]): Record<string, InputValue> | null {
   const { tool, target } = form;
   const fields = fieldsOf(tool.input);
-  const input: Record<string, InputValue> = { part: target.part, [form.field]: form.value };
+  let input: Record<string, InputValue> = { part: target.part, ...(form.field === null ? {} : { [form.field]: form.value }) };
   for (const name of ['id', 'intent']) {
     if (!(name in fields)) continue;
     const text = String(values[name] ?? '').trim();
@@ -274,8 +418,8 @@ export function inputOf(form: ToolForm, values: Values, parameters: string[]): R
     input.body = target.body;
   }
   for (const field of shownFields(form, values)) {
-    const value = given(field, values[field.name], parameters);
-    if (value !== undefined) input[field.name] = value;
+    const value = given(form, field, values, parameters);
+    if (value !== undefined) input = withValue(input, field.name, value);
     else if (field.required) return null;
   }
   return input;

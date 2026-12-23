@@ -154,8 +154,8 @@ function refusal(
   };
 }
 
-/** The tools that add a feature the mocked core makes, as the menu's forms call them (F-120). */
-const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve'];
+/** The tools that add a feature the mocked core makes, as the forms of the menu and the tool bar call them (F-120, F-902). */
+const ADDS = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve', 'add_extrude', 'add_loft', 'add_pattern', 'add_sketch'];
 
 /** The tools the mocked core runs for a hand edit. */
 const EDITS = [
@@ -172,8 +172,8 @@ const EDITS = [
   ...ADDS,
 ];
 
-/** What a scripted build may call too: the tools that start a part, which the window has no form for. */
-const STARTS = ['create_part', 'add_sketch', 'add_extrude'];
+/** What a scripted build may call too: the tool that starts a part, which the window has no form for. */
+const STARTS = ['create_part'];
 
 /** What a hand edit reads beside the model: the picker's choices, and the library's fit tables (F-501, F-800). */
 interface EditContext {

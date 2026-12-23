@@ -2,8 +2,28 @@ import { describe, expect, it } from 'vitest';
 import MENU_TOOLS from '../core/mock-tools.json';
 import type { FeatureView, MenuTool, PartMesh, PartView, Selected } from '../core/types';
 import { MOCK_MODELED as MODELED } from '../core/mock-lifecycle';
-import { choicesOf, formFor, formsFor, freeId, inputOf, movedFrom, shownFields, startValues, takesReferences, targetOf, type Target } from './forms';
-import { fieldKind, holds, KEYWORDS, rulesOf, type Schema } from './schema';
+import { DESIGN_BUTTONS, DESIGN_TOOLS, type Way } from './design-bar';
+import {
+  barForm,
+  bodyAfter,
+  choicesOf,
+  cutsAway,
+  formFor,
+  formsFor,
+  freeId,
+  inputOf,
+  movedFrom,
+  PICKED,
+  shownFields,
+  startValues,
+  takesPick,
+  takesReferences,
+  targetIn,
+  targetOf,
+  type Target,
+  type Values,
+} from './forms';
+import { fieldKind, holds, KEYWORDS, pickKind, rulesOf, type Schema } from './schema';
 
 // The tools as the core lists them: `mock-tools.json` is written from the
 // registry by a test in crates/acw-tools/tests/catalogue.rs.
@@ -137,6 +157,16 @@ describe('schema', () => {
     expect(kinds('add_revolve').profile).toEqual({ kind: 'sketch' });
     expect(kinds('add_loft').ruled).toEqual({ kind: 'switch' });
     expect(kinds('add_sketch').entities).toBeNull();
+    expect(kinds('add_loft').profiles).toEqual({ kind: 'sketches' });
+  });
+
+  it('tells what a form beside the view takes from a pick', () => {
+    const pick = (name: string, field: string) => pickKind((tool(name).input.properties as Record<string, Schema>)[field]!);
+    expect(pick('add_fillet', 'edges')).toEqual({ kind: 'pick', takes: 'edge', many: true });
+    expect(pick('add_hole', 'on')).toEqual({ kind: 'pick', takes: 'face', many: false });
+    expect(pick('add_revolve', 'axis')).toEqual({ kind: 'base', key: 'axis', words: ['X', 'Y', 'Z'], takes: 'edge' });
+    expect(pick('add_mirror', 'plane')).toEqual({ kind: 'base', key: 'plane', words: ['XY', 'XZ', 'YZ'], takes: 'face' });
+    expect(pick('add_revolve', 'profile')).toBeNull();
   });
 });
 
@@ -351,5 +381,187 @@ describe('a tool form', () => {
   it('numbers a feature by its type', () => {
     expect(freeId(tool('add_fillet'), [])).toBe('fillet_1');
     expect(freeId(tool('add_fillet'), features(['fillet_1', 'fillet'], ['fillet_3', 'fillet']))).toBe('fillet_2');
+  });
+});
+
+describe("the tool bar's forms", () => {
+  const feature = (id: string, kind: string, inputs: FeatureView['inputs'] = {}): FeatureView => ({ ...features([id, kind])[0]!, inputs });
+  const plate = (...more: FeatureView[]): PartView => ({
+    ...PART,
+    features: [feature('outline', 'sketch', { on: { plane: 'XY' } }), feature('base', 'extrude', { operation: 'new' }), ...more],
+  });
+  /** The form of `name` on `part` with `selection` picked in the view. */
+  const formOn = (name: string, part: PartView, selection: Selected[] = [], group: string | null = null) => {
+    const form = barForm(tool(name), targetIn(part, selection, MESHES), group);
+    if (!form) throw new Error(`no form for ${name}`);
+    return form;
+  };
+  const shown = (form: ReturnType<typeof formOn>, values: Values) => shownFields(form, values).map((field) => field.name);
+  /** What the form sends once `typed` is in it. */
+  const send = (form: ReturnType<typeof formOn>, part: PartView, typed: Values) =>
+    inputOf(form, { ...startValues(form, part, 'By hand'), ...typed }, ['wall']);
+
+  it('ask for the edge or the face, and take what is picked', () => {
+    const part = plate();
+    const open = formOn('add_fillet', part);
+    expect(open.asks.map((ask) => ask.name)).toEqual(['edges', 'radius_mm']);
+    expect(send(open, part, { radius_mm: '1' })).toBeNull();
+    // A face is no edge, and the edges of two bodies are no one feature's.
+    expect(takesPick(formOn('add_fillet', part, [face('base.end')]), 'edges')).toBe(false);
+    const across = [edge('base.end', 'base.side[a]'), edge('pin.end', 'pin.side[c]')];
+    expect(takesPick(formOn('add_fillet', part, across), 'edges')).toBe(false);
+    // Another part's edge says nothing about this one.
+    expect(targetIn(part, [edge('base.end', 'base.side[a]', 'other')], MESHES)).toEqual({ part: 'plate', body: 'main', references: [] });
+    const picked = formOn('add_fillet', part, [edge('base.end', 'base.side[a]')]);
+    expect(send(picked, part, { radius_mm: '1' })).toMatchObject({ edges: [{ id: 'e1', edge: ['base.end', 'base.side[a]'] }], radius_mm: 1 });
+  });
+
+  it('send what the right-click menu sends for the same pick (AC-23)', () => {
+    const part = plate();
+    const cases: [string, Selected[], Values][] = [
+      ['add_fillet', [edge('base.end', 'base.side[a]'), edge('base.end', 'base.side[b]')], { radius_mm: 'wall / 2' }],
+      ['add_chamfer', [edge('pin.end', 'pin.side[c]')], { distance_mm: '0,5' }],
+      ['add_hole', [face('base.end')], { kind: 'heat_insert', size: 'M3', at: ['4', 'wall'] }],
+      ['add_mirror', [face('base.side[a]')], { features: ['base'] }],
+      ['add_revolve', [edge('base.side[a]', 'base.side[b]')], { profile: 'outline', operation: 'add', angle_deg: '90' }],
+    ];
+    for (const [name, selection, typed] of cases) {
+      const menu = formFor(tool(name), target(...selection))!;
+      const input = send(formOn(name, part, selection), part, typed);
+      expect(input, name).toEqual(send(menu, part, typed));
+      expect(holds(tool(name).input, input), name).toBe(true);
+    }
+  });
+
+  it('take a base axis or plane where nothing is picked, and what stands beside it', () => {
+    const part = plate(feature('screws', 'hole'));
+    const revolve = formOn('add_revolve', part);
+    const values = { ...startValues(revolve, part, 'By hand'), operation: 'cut' };
+    // The way round follows once there is an axis to turn.
+    expect(shown(revolve, values)).toEqual(['profile', 'axis', 'operation', 'angle_deg']);
+    expect(shown(revolve, { ...values, axis: 'Z' })).toContain('axis.reverse');
+    expect(send(revolve, part, { operation: 'cut', axis: 'Z' })).toMatchObject({ profile: 'outline', axis: { axis: 'Z' } });
+    expect(send(revolve, part, { operation: 'cut', axis: 'Z', 'axis.reverse': true })).toMatchObject({ axis: { axis: 'Z', reverse: true } });
+    // The word for a pick alone is no axis.
+    expect(send(revolve, part, { operation: 'cut', axis: PICKED })).toBeNull();
+    const onEdge = formOn('add_revolve', part, [edge('base.side[a]', 'base.side[b]')]);
+    expect(startValues(onEdge, part, 'By hand').axis).toBe(PICKED);
+    expect(send(onEdge, part, { operation: 'cut', 'axis.reverse': true })).toMatchObject({
+      axis: { edge: ['base.side[a]', 'base.side[b]'], reverse: true },
+    });
+    // The user can still say X with an edge picked.
+    expect(send(onEdge, part, { operation: 'cut', axis: 'X' })).toMatchObject({ axis: { axis: 'X' } });
+
+    // A base plane takes an offset, a face takes none.
+    const mirror = formOn('add_mirror', part, [face('base.end')]);
+    expect(send(mirror, part, { features: ['screws'], 'plane.offset_mm': '5' })).toMatchObject({ plane: { face: 'base.end' } });
+    expect(send(mirror, part, { features: ['screws'], plane: 'YZ', 'plane.offset_mm': '-wall' })).toMatchObject({
+      plane: { plane: 'YZ', offset_mm: { expr: '-wall' } },
+    });
+  });
+
+  it('make the first body from the first sketch, and work on it from then on', () => {
+    const sketch = feature('outline', 'sketch', { on: { plane: 'XY' } });
+    const empty: PartView = { ...PART, features: [sketch] };
+    const operations = (part: PartView) => formOn('add_extrude', part).asks.find((ask) => ask.name === 'operation')?.kind;
+    expect(operations(empty)).toEqual({ kind: 'choice', options: ['new'] });
+    // What can only be one thing is filled in.
+    expect(send(formOn('add_extrude', empty), empty, { distance_mm: '4' })).toEqual({
+      part: 'plate',
+      id: 'extrude_1',
+      intent: 'By hand',
+      profile: 'outline',
+      distance_mm: 4,
+      operation: 'new',
+    });
+    expect(operations(plate())).toEqual({ kind: 'choice', options: ['add', 'cut', 'intersect'] });
+    expect(send(formOn('add_extrude', plate()), plate(), { distance_mm: '4' })).toBeNull();
+
+    expect(bodyAfter(empty.features)).toBeNull();
+    expect(bodyAfter(plate().features)).toBe('main');
+    const rib = feature('rib', 'extrude', { operation: 'new', body: 'rib' });
+    expect(bodyAfter([sketch, rib])).toBe('rib');
+    expect(bodyAfter([...plate().features, rib, feature('join', 'boolean', { target: 'main', tool: 'rib' })])).toBe('main');
+    expect(bodyAfter([{ ...rib, suppressed: true }])).toBeNull();
+  });
+
+  it('name another body than the main one', () => {
+    const part: PartView = { ...PART, features: [feature('outline', 'sketch'), feature('rib', 'extrude', { operation: 'new', body: 'rib' })] };
+    expect(send(formOn('add_extrude', part), part, { distance_mm: '4', operation: 'add' })).toMatchObject({ body: 'rib' });
+  });
+
+  it('run a loft through its sketches as they were ticked', () => {
+    const part = plate(feature('top', 'sketch', { on: { plane: 'XY' } }));
+    const loft = formOn('add_loft', part);
+    expect(choicesOf('sketches', loft, part)).toEqual(['outline', 'top']);
+    expect(send(loft, part, { operation: 'add', profiles: ['top'] })).toBeNull();
+    expect(send(loft, part, { operation: 'add', profiles: ['top', 'outline'] })).toMatchObject({ profiles: ['top', 'outline'] });
+  });
+
+  it('ask for the one kind of pattern in use', () => {
+    const part = plate(feature('screws', 'hole'));
+    const linear = formOn('add_pattern', part, [], 'linear');
+    expect(linear.asks.map((ask) => ask.name)).toEqual([
+      'features',
+      'linear.direction',
+      'linear.direction.reverse',
+      'linear.count',
+      'linear.spacing_mm',
+    ]);
+    expect(send(linear, part, { features: ['screws'], 'linear.count': '3', 'linear.spacing_mm': '8' })).toBeNull();
+    const row = send(linear, part, { features: ['screws'], 'linear.direction': 'X', 'linear.count': '3', 'linear.spacing_mm': 'wall' });
+    expect(row).toEqual({
+      part: 'plate',
+      id: 'pattern_1',
+      intent: 'By hand',
+      features: ['screws'],
+      linear: { direction: { axis: 'X' }, count: 3, spacing_mm: { expr: 'wall' } },
+    });
+    const polar = formOn('add_pattern', part, [edge('base.side[a]', 'base.side[b]')], 'polar');
+    expect(send(polar, part, { features: ['screws'], 'polar.count': '6' })).toMatchObject({
+      polar: { axis: { edge: ['base.side[a]', 'base.side[b]'] }, count: 6 },
+    });
+  });
+
+  it('say when a cut from a sketch on a face would miss the part', () => {
+    const part = plate(feature('pocket', 'sketch', { on: { face: 'base.end' } }));
+    const cut = { profile: 'pocket', operation: 'cut', direction: '' };
+    expect(cutsAway(cut, part)).toBe(true);
+    expect(cutsAway({ ...cut, direction: 'normal' }, part)).toBe(true);
+    expect(cutsAway({ ...cut, direction: 'reverse' }, part)).toBe(false);
+    expect(cutsAway({ ...cut, operation: 'add' }, part)).toBe(false);
+    expect(cutsAway({ ...cut, profile: 'outline' }, part)).toBe(false);
+  });
+
+  it('are there for every button, and send a call the schema takes', () => {
+    const part = plate(feature('top', 'sketch'));
+    const typed: Values = {
+      distance_mm: '4',
+      radius_mm: '1',
+      diameter_mm: '3',
+      depth_mm: 'through',
+      at: ['1', '2'],
+      profile: 'top',
+      profiles: ['outline', 'top'],
+      operation: 'add',
+      axis: 'X',
+      features: ['base'],
+      plane: 'YZ',
+      'linear.direction': 'X',
+      'linear.count': '2',
+      'linear.spacing_mm': '5',
+      'polar.axis': 'Z',
+      'polar.count': '3',
+    };
+    for (const button of DESIGN_BUTTONS) {
+      const ways: readonly Way[] = DESIGN_TOOLS[button];
+      for (const way of ways) {
+        const selection = way.tool === 'add_hole' ? [face('base.end')] : [edge('base.end', 'base.side[a]')];
+        const input = send(formOn(way.tool, part, selection, way.group), part, typed);
+        expect(holds(tool(way.tool).input, input), `${button}: ${JSON.stringify(input)}`).toBe(true);
+      }
+    }
+    // A sketch's shapes are more than a form can ask for.
+    expect(barForm(tool('add_sketch'), targetIn(part, [], MESHES))).toBeNull();
   });
 });

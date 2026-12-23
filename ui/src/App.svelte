@@ -25,6 +25,7 @@
   import { registerFirstRunActions } from './lib/first-run';
   import { locale, setLocale, systemLocale } from './lib/i18n/index.svelte';
   import { isTextField, runShortcut } from './lib/keyboard';
+  import { registerDesignActions } from './lib/menu/design-bar';
   import { EditMenu } from './lib/menu/edit-menu.svelte';
   import { registerExportActions, registerProjectActions } from './lib/project-actions';
   import { registerShellActions } from './lib/shell-actions';
@@ -40,6 +41,7 @@
   registerProjectActions(actions, coreState);
   registerFirstRunActions(actions, coreState, view);
   registerVisibilityActions(actions, coreState, view);
+  registerDesignActions(actions, coreState, view, menu);
   setContext('view', view);
   setContext('actions', actions);
   setContext('core', coreState);
@@ -58,16 +60,24 @@
     return () => removes.forEach((remove) => remove());
   });
 
-  // Another project starts with every part in view. A part that is gone is
-  // no longer hidden, so one that an undo brings back shows.
+  // Another project starts with every part in view and no form open. A part
+  // that is gone is no longer hidden, so one that an undo brings back shows.
   const folder = $derived(coreState.project?.folder ?? null);
   $effect.pre(() => {
     void folder;
-    untrack(() => view.hidden.clear());
+    untrack(() => {
+      view.hidden.clear();
+      menu.bar = null;
+    });
   });
   $effect.pre(() => {
     const ids = coreState.parts.map((part) => part.id);
     untrack(() => view.keepHidden(ids));
+  });
+
+  // The tool bar and its form are Design's (spec section 7, "Modes").
+  $effect.pre(() => {
+    if (view.mode !== 'design') menu.bar = null;
   });
 
   // The parts a new plan or a waiting change points at show again when it
@@ -212,9 +222,10 @@
     flex-direction: column;
     position: relative;
   }
+  /* Below the tool bar, which stays in reach. */
   .notice {
     position: absolute;
-    top: 12px;
+    top: 56px;
     left: 50%;
     transform: translateX(-50%);
     width: min(420px, calc(100% - 32px));

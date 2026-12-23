@@ -23,6 +23,8 @@
   import { selectionLabel } from '../lib/selection-label';
   import { pickedParts } from '../lib/visibility';
   import ActionButton from './ActionButton.svelte';
+  import DesignBar from './DesignBar.svelte';
+  import DesignForm from './DesignForm.svelte';
   import Icon from './Icon.svelte';
   import TargetLine from './TargetLine.svelte';
   import ViewMenu from './ViewMenu.svelte';
@@ -629,6 +631,75 @@
       </div>
       <ViewMenu shown={shownView} />
     {/if}
+    {#if measuring}
+      <section class="measure" aria-label={t('viewport.measurePanel')}>
+        {#if picks.length === 0}
+          <p>{t('viewport.measureHint')}</p>
+        {:else}
+          <ul class="picked">
+            {#each picks as { picked }, i (i)}
+              {#if picked.ref}
+                <li>
+                  {t(picked.ref.expect ? 'viewport.measurePickedAll' : 'viewport.measurePicked', {
+                    part: picked.part,
+                    name: picked.ref.face,
+                  })}
+                </li>
+              {/if}
+            {/each}
+          </ul>
+          {@render measurements(lines)}
+          <ActionButton id="measure.clear" variant="text" />
+        {/if}
+      </section>
+    {/if}
+    {#if !measuring && core.selectedRefs.length > 0}
+      <section class="selection" class:beside={menu.bar !== null} aria-label={t('selection.panel')}>
+        <ul>
+          {#each core.selectedRefs as selected, i (i)}
+            <li>{selectionLabel(selected)}</li>
+          {/each}
+        </ul>
+        {#if menu.measured.length > 0}{@render measurements(menu.measured)}{/if}
+        <ActionButton id="selection.clear" variant="text" />
+      </section>
+    {/if}
+    {#if view.hidden.size > 0 || waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
+      <ul class="status" role="status" aria-label={t('viewport.status')}>
+        {#if view.hidden.size > 0}
+          <li class="hidden">
+            <span>{t('viewport.hidden', { count: view.hidden.size })}</span>
+            <ActionButton id="parts.showAll" variant="text" tone="secondary" />
+          </li>
+        {/if}
+        {#if waiting > 0}
+          <li>{t('viewport.building', { count: waiting })}</li>
+        {/if}
+        {#if ghostWaiting > 0}
+          <li>{t('viewport.buildingPreview', { count: ghostWaiting })}</li>
+        {/if}
+        {#each notShown as [part, why], i (i)}
+          <li class="not-shown">
+            <span>{t('viewport.notShown', { part, reason: why })}</span>
+            {#if broken.has(part)}<ActionButton id={`fix.search.${part}`} variant="text" tone="secondary" />{/if}
+          </li>
+        {/each}
+        {#each ghostNotShown as [part, why], i (i)}
+          <li class="not-shown">{t('viewport.notShownPreview', { part, reason: why })}</li>
+        {/each}
+      </ul>
+    {/if}
+  {:else}
+    <p class="no-webgl" role="alert">{t('viewport.noWebgl')}</p>
+  {/if}
+  <!-- What stands at the top of the view, one below the other: the mode's
+       tool bar, the legend, the cut and the form of the tool in use. -->
+  <div class="top">
+    {#if core.project && view.mode === 'design'}<DesignBar />{/if}
+    <!-- The legend names the assistant's change; a fix's card names its preview itself (F-214). -->
+    {#if ghosted > 0 && core.fixes === null}
+      <p class="legend"><span class="dash" aria-hidden="true"></span>{t('viewport.legendPreview')}</p>
+    {/if}
     {#if section && extent}
       {@const [low, high] = extent}
       <div class="section" role="group" aria-label={t('viewport.sectionPanel')}>
@@ -663,71 +734,8 @@
         </label>
       </div>
     {/if}
-    {#if measuring}
-      <section class="measure" aria-label={t('viewport.measurePanel')}>
-        {#if picks.length === 0}
-          <p>{t('viewport.measureHint')}</p>
-        {:else}
-          <ul class="picked">
-            {#each picks as { picked }, i (i)}
-              {#if picked.ref}
-                <li>
-                  {t(picked.ref.expect ? 'viewport.measurePickedAll' : 'viewport.measurePicked', {
-                    part: picked.part,
-                    name: picked.ref.face,
-                  })}
-                </li>
-              {/if}
-            {/each}
-          </ul>
-          {@render measurements(lines)}
-          <ActionButton id="measure.clear" variant="text" />
-        {/if}
-      </section>
-    {/if}
-    {#if !measuring && core.selectedRefs.length > 0}
-      <section class="selection" aria-label={t('selection.panel')}>
-        <ul>
-          {#each core.selectedRefs as selected, i (i)}
-            <li>{selectionLabel(selected)}</li>
-          {/each}
-        </ul>
-        {#if menu.measured.length > 0}{@render measurements(menu.measured)}{/if}
-        <ActionButton id="selection.clear" variant="text" />
-      </section>
-    {/if}
-    <!-- The legend names the assistant's change; a fix's card names its preview itself (F-214). -->
-    {#if ghosted > 0 && core.fixes === null}
-      <p class="legend"><span class="dash" aria-hidden="true"></span>{t('viewport.legendPreview')}</p>
-    {/if}
-    {#if view.hidden.size > 0 || waiting > 0 || ghostWaiting > 0 || notShown.length > 0 || ghostNotShown.length > 0}
-      <ul class="status" role="status" aria-label={t('viewport.status')}>
-        {#if view.hidden.size > 0}
-          <li class="hidden">
-            <span>{t('viewport.hidden', { count: view.hidden.size })}</span>
-            <ActionButton id="parts.showAll" variant="text" tone="secondary" />
-          </li>
-        {/if}
-        {#if waiting > 0}
-          <li>{t('viewport.building', { count: waiting })}</li>
-        {/if}
-        {#if ghostWaiting > 0}
-          <li>{t('viewport.buildingPreview', { count: ghostWaiting })}</li>
-        {/if}
-        {#each notShown as [part, why], i (i)}
-          <li class="not-shown">
-            <span>{t('viewport.notShown', { part, reason: why })}</span>
-            {#if broken.has(part)}<ActionButton id={`fix.search.${part}`} variant="text" tone="secondary" />{/if}
-          </li>
-        {/each}
-        {#each ghostNotShown as [part, why], i (i)}
-          <li class="not-shown">{t('viewport.notShownPreview', { part, reason: why })}</li>
-        {/each}
-      </ul>
-    {/if}
-  {:else}
-    <p class="no-webgl" role="alert">{t('viewport.noWebgl')}</p>
-  {/if}
+    {#if menu.bar}{#key menu.bar}<DesignForm button={menu.bar} />{/key}{/if}
+  </div>
   {#if core.project}
     <TargetLine part={shownPart?.id ?? null} made={(shownPart ?? core.project).made_for} place="viewport" />
   {/if}
@@ -767,12 +775,23 @@
   .tools :global(.ib[aria-pressed='true']) {
     background: var(--sunken);
   }
-  .section {
+  /* Clicks beside what stands here go to the view. It ends above the "made for" line. */
+  .top {
     position: absolute;
-    left: 12px;
-    top: 12px;
+    inset: 12px 12px 40px;
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .section {
+    flex: none;
+    align-self: flex-start;
+    pointer-events: auto;
+    box-sizing: border-box;
     /* Room for the view menu beside it. */
-    max-width: calc(100% - 160px);
+    max-width: calc(100% - 136px);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -818,6 +837,10 @@
     border-radius: 8px;
     font-size: 12px;
     box-shadow: var(--elev-2);
+  }
+  /* Room for the tool bar's form at the left. */
+  .selection.beside {
+    max-width: min(360px, calc(100% - 384px));
   }
   .selection ul {
     margin: 0 0 6px;
@@ -894,11 +917,8 @@
     color: var(--text);
   }
   .legend {
-    position: absolute;
-    top: 12px;
-    left: 50%;
-    transform: translateX(-50%);
-    max-width: calc(100% - 24px);
+    flex: none;
+    align-self: center;
     margin: 0;
     display: flex;
     align-items: center;

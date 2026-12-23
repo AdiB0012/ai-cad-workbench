@@ -33,12 +33,15 @@
   const actions = getContext<Actions>('actions');
   const action = $derived(actions.get(id));
   const label = $derived(t(action.label(), action.params?.()));
-  // The tooltip says what the action does and names its shortcut.
+  const enabled = $derived(action.enabled?.() ?? true);
+  // The tooltip says what the action does and names its shortcut, or why it
+  // cannot run now.
   const tooltip = $derived.by(() => {
+    const why = enabled ? null : action.why?.();
+    if (why) return t(why);
     const title = t((action.title ?? action.label)(), action.params?.());
     return action.shortcut ? t('shortcut.hint', { title, shortcut: shortcutText(action.shortcut, t) }) : title;
   });
-  const enabled = $derived(action.enabled?.() ?? true);
   const pressed = $derived(action.pressed?.());
 </script>
 

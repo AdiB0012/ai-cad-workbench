@@ -1,8 +1,8 @@
-// Reads a tool's input schema for the right-click menu (F-120): whether a
-// value holds for it, what its rules ask, and which kind of field each
-// property is. The menu and its forms are built from the schemas the core
-// lists, so a tool added to the registry needs no code here. The tool itself
-// checks every call again (Appendix A, 2.1).
+// Reads a tool's input schema for the right-click menu (F-120) and the
+// Design tool bar: whether a value holds for it, what its rules ask, and
+// which kind of field each property is. The menu and its forms are built
+// from the schemas the core lists, so a tool added to the registry needs no
+// code here. The tool itself checks every call again (Appendix A, 2.1).
 
 /** A JSON schema, with its definitions in place as `tools_list` gives them. */
 export type Schema = { readonly [keyword: string]: unknown };
@@ -143,7 +143,16 @@ export type FieldKind =
   /** Features of the part, by their ids. */
   | { kind: 'features' }
   /** One position in the frame of the selected face, as X and Y. */
-  | { kind: 'position' };
+  | { kind: 'position' }
+  /** Two or more sketches of the part, by their ids, in the order the user picks them. */
+  | { kind: 'sketches' }
+  /** Faces or edges the user picks in the view while the form is open, `many` at once. */
+  | { kind: 'pick'; takes: Picked; many: boolean }
+  /** A base axis or plane by its word, which the tool takes as `key`, or an edge or a face picked in the view. */
+  | { kind: 'base'; key: string; words: string[]; takes: Picked };
+
+/** What a click in the view picks for a form. */
+export type Picked = 'face' | 'edge';
 
 /** Fields that name a sketch of the part (Appendix B, 4). Their schema only says it is an id. */
 const SKETCH_FIELDS = ['profile', 'path'];
@@ -171,6 +180,35 @@ function wordsOf(schema: Schema): string[] | null {
   return Array.isArray(words) ? words.filter((word) => typeof word === 'string') : null;
 }
 
+/** The fields of a tool or a group, such as a pattern's `linear`: its own, and those of the schemas it chooses from. */
+export function fieldsWithin(schema: Schema): Record<string, Schema> {
+  return Object.assign({}, propertiesOf(schema), ...options(schema).map(propertiesOf)) as Record<string, Schema>;
+}
+
+/** The way `schema` takes an object that holds `field`, such as an axis along an `edge`. */
+export function wayWith(schema: Schema, field: string): Schema | undefined {
+  return options(schema).find((way) => field in propertiesOf(way));
+}
+
+/**
+ * How a form that stays open beside the view asks for a field that takes a
+ * face or an edge: for a pick, or for a base plane or axis too where the
+ * field takes one. `null` when it takes neither.
+ */
+export function pickKind(schema: Schema): Extract<FieldKind, { kind: 'pick' | 'base' }> | null {
+  const takes = (['edge', 'face'] as const).find((what) => namesField(schema, [what]));
+  if (takes === undefined) {
+    return null;
+  }
+  for (const way of options(schema)) {
+    for (const [key, own] of Object.entries(propertiesOf(way))) {
+      const words = key !== takes && isObject(own) && ['axis', 'plane'].includes(key) ? wordsOf(own) : null;
+      if (words && words.length > 0) return { kind: 'base', key, words, takes };
+    }
+  }
+  return { kind: 'pick', takes, many: options(schema).some((way) => way.type === 'array') };
+}
+
 /** How a form asks for the field `name`, or `null` when a short form cannot. */
 export function fieldKind(name: string, schema: Schema): FieldKind | null {
   const ways = options(schema);
@@ -195,6 +233,9 @@ export function fieldKind(name: string, schema: Schema): FieldKind | null {
   }
   if (schema.type === 'array' && name === 'features') {
     return { kind: 'features' };
+  }
+  if (schema.type === 'array' && name === 'profiles') {
+    return { kind: 'sketches' };
   }
   if (schema.type === 'string') {
     return SKETCH_FIELDS.includes(name) ? { kind: 'sketch' } : { kind: 'text' };
