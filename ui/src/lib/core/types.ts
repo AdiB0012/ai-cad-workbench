@@ -275,10 +275,16 @@ export interface FitFlag {
   features: string[];
   /** Where they came from, such as `default:bambu-lab-p1s/pla`. */
   fit_source: string;
-  /** The table was measured on the user's printer: the flag is then for a newer calibration. */
+  /** The material the table is for, by name: for a material the user added, the built-in one to calibrate. */
+  material: string;
+  /** The table was measured on the user's printer: the flag then says that the library holds another calibration. */
   calibrated: boolean;
-  /** The calibration `apply_calibration` moves to, such as `calibrated:bambu-lab-p1s/pla`; `null` until there is one. */
-  newer: string | null;
+  /**
+   * The targets to name to `apply_calibration`: the part's, and each other
+   * one that takes the same calibration. Empty while the library holds none
+   * for the part, or its target breaks a rule.
+   */
+  ready: string[];
 }
 
 /** One number `apply_calibration` changed, in mm (F-501). */

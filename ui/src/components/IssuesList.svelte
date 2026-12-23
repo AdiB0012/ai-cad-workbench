@@ -3,11 +3,12 @@
   // its target, with green, yellow and red badges. A finding that names
   // faces has a Show button, which selects them and frames them in the
   // viewport. A check that could not run shows an empty badge and why.
-  // A part whose holes take their size from a default fit table, or an
-  // older calibration, shows a note with the one click that moves the
-  // project to the user's calibration (F-501).
+  // A part whose holes take their size from a default fit table, or from
+  // another calibration than the one in Settings, shows a note with the one
+  // click that moves what is made for that printer and material to the
+  // user's calibration (F-501).
   // The core checks; the panel only shows its checks slice.
-  import { getContext } from 'svelte';
+  import { getContext, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import {
     checkName,
@@ -18,9 +19,9 @@
     selectionOf,
     statusName,
   } from '../lib/checks';
-  import type { CalibrationMeasure, CheckResult, PartChecks } from '../lib/core';
+  import type { CalibrationMeasure, CheckResult, FitFlag, PartChecks } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { appliedLines, fitsDetail, fitsLabel } from '../lib/fits';
+  import { appliedLines, fitsDetail, fitsLabel, fitsStep } from '../lib/fits';
   import { t } from '../lib/i18n/index.svelte';
   import { madeForLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
@@ -50,19 +51,51 @@
 
   /** The core's answer to the last move to a calibration, until the model changes. */
   const calibration = $derived(core.answer?.tool === 'apply_calibration' ? core.answer.result : null);
-  const materialOf = (part: PartChecks) => part.made_for?.target?.material.name ?? '';
+  const known = $derived([core.project?.made_for ?? null, ...core.parts.map((part) => part.made_for)]);
+  let answer = $state<HTMLElement>();
 
-  // The move to the calibration and the way to one are actions too (NF-20).
-  // The button is the user's click on a `confirm` tool (F-209), as the
-  // target picker's Change is; undo takes the move back.
+  /**
+   * Moves these targets, or every one without, to the user's calibration.
+   * The click is the user's on a `confirm` tool (F-209), as the target
+   * picker's Change is; undo takes the move back. The clicked button goes
+   * with its row, so the answer takes its focus.
+   */
+  async function apply(targets?: string[]): Promise<void> {
+    const button = document.activeElement?.closest('li[data-check="fits"]') ? document.activeElement : null;
+    const result = await core.edit('apply_calibration', targets ? { targets } : {}, t('edit.applyCalibration'), true);
+    await tick();
+    const lost = document.activeElement === button || document.activeElement === document.body;
+    if (button && result?.ok && lost) answer?.focus();
+  }
+
+  // The move of one calibration's targets: every row on that calibration
+  // shares it, named by the first target.
+  const applyId = (flag: FitFlag) => `fits.apply.${flag.ready[0]}`;
+  $effect.pre(() => {
+    const moves = new Map(core.checks.flatMap(({ fits }) => (fits && fits.ready.length > 0 ? [[applyId(fits), fits] as const] : [])));
+    const removes = [...moves].map(([id, { ready, material }]) => {
+      const targets = [...ready];
+      return actions.register({
+        id,
+        label: () => 'fits.apply',
+        title: () => 'fits.applyTheseTitle',
+        params: () => ({ material }),
+        run: () => void apply(targets),
+      });
+    });
+    return () => removes.forEach((remove) => remove());
+  });
+
+  // The move of the whole project and the way to a calibration are actions
+  // too (NF-20).
   $effect.pre(() => {
     const removes = [
       actions.register({
         id: 'fits.apply',
         label: () => 'fits.apply',
         title: () => 'fits.applyTitle',
-        run: () => void core.edit('apply_calibration', {}, t('edit.applyCalibration'), true),
-        enabled: () => core.checks.some((part) => part.fits?.newer),
+        run: () => void apply(),
+        enabled: () => core.checks.some((part) => (part.fits?.ready.length ?? 0) > 0),
       }),
       actions.register({
         id: 'fits.coupon',
@@ -96,13 +129,17 @@
 {#if core.checks.length === 0}
   <p class="empty">{t('checks.empty')}</p>
 {:else}
-  {#if calibration?.ok}
-    <ul class="applied" role="status" data-testid="calibration-applied">
-      {#each appliedLines(calibration.measure as unknown as CalibrationMeasure) as line, i (i)}
-        <li>{line}</li>
-      {/each}
-    </ul>
-  {:else if calibration}
+  <!-- Always there, so a screen reader announces the answer when it comes. -->
+  <div class={{ applied: calibration?.ok }} role="status" tabindex="-1" data-testid="calibration-applied" bind:this={answer}>
+    {#if calibration?.ok}
+      <ul>
+        {#each appliedLines(calibration.measure as unknown as CalibrationMeasure, known) as line, i (i)}
+          <li>{line}</li>
+        {/each}
+      </ul>
+    {/if}
+  </div>
+  {#if calibration && !calibration.ok}
     <div class="applied"><EditResultLine result={calibration} /></div>
   {/if}
   {#each core.checks as part (part.part)}
@@ -136,11 +173,16 @@
             </li>
           {/each}
           {#if part.fits}
+            {@const step = fitsStep(part.fits, part.made_for)}
             <li data-check="fits" data-status="note">
               <span class="badge none" aria-hidden="true"></span>
               <span class="label">{fitsLabel(part.fits)}</span>
-              <span class="detail">{fitsDetail(part.fits, core.parts.find((p) => p.id === part.part), materialOf(part))}</span>
-              <ActionButton id={part.fits.newer ? 'fits.apply' : 'fits.coupon'} variant="text" />
+              <span class="detail">{fitsDetail(part.fits, core.parts.find((p) => p.id === part.part), part.made_for)}</span>
+              {#if step === 'apply'}
+                <ActionButton id={applyId(part.fits)} variant="text" />
+              {:else if step === 'coupon'}
+                <ActionButton id="fits.coupon" variant="text" />
+              {/if}
               <span class="status">{t('fits.status')}</span>
             </li>
           {/if}
@@ -156,13 +198,14 @@
     margin: 10px 0;
   }
   .applied {
-    margin: 0;
     padding: 6px 8px 6px 28px;
-    list-style: none;
     font-size: 12px;
     color: var(--muted);
     border-bottom: 1px solid var(--divider);
     overflow-wrap: anywhere;
+  }
+  .applied ul {
+    padding: 0;
   }
   .applied li {
     padding: 1px 0;

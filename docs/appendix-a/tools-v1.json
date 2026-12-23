@@ -1289,7 +1289,7 @@
         "core",
         "rules"
       ],
-      "summary": "Move the project to the user's newer calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes.",
+      "summary": "Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes.",
       "requirements": [
         "F-501",
         "AD-13"
@@ -1305,7 +1305,7 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "The targets to move, by their names in targets.lock, each once. Leave it out to move every target the project uses that the library holds a newer calibration for."
+            "description": "The targets to move, by their names in targets.lock, each once. Leave it out to move every target the project uses whose printer and material the library holds another calibration for."
           }
         }
       },

@@ -62,7 +62,7 @@ import { MockPrinters } from './mock-printers';
 import { mockPreview } from './mock-preview';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
 import { mockChecks, type Found } from './mock-checks';
-import { mockApplyCalibration, mockFitFlag, type DefaultOf, type Library, type Pins } from './mock-calibration';
+import { fitKey, mockApplyCalibration, mockFitFlag, pinnedNew, type DefaultOf, type Library, type Pins } from './mock-calibration';
 import {
   CAPABILITY_NAMES,
   fixedFor,
@@ -97,6 +97,8 @@ export interface MockProject {
   printed?: string[];
   /** What each part's checks find as the project opens (F-504). */
   checks?: Record<string, CheckResult[]>;
+  /** The calibrated fit table each target pins as the project opens (AD-13). */
+  pins?: Pins;
 }
 
 /** The model as the mocked core keeps it: what an edit changes and undo puts back. */
@@ -157,7 +159,7 @@ function proposeEdit(tool: string, input: unknown, model: Model, context: EditCo
     case 'set_parameter':
       return setParameter(args, model);
     case 'set_target':
-      return setTarget(args, model, context.targets);
+      return setTarget(args, model, context);
     case 'apply_calibration':
       return applyCalibration(args, model, context);
     case 'delete_feature':
@@ -341,23 +343,28 @@ function deletePart(args: Record<string, unknown>, model: Model): Proposed {
   };
 }
 
-function setTarget(args: Record<string, unknown>, model: Model, targets: TargetChoices): Proposed {
-  const set = mockSetTarget(args, model, targets);
+function setTarget(args: Record<string, unknown>, model: Model, { targets, library }: EditContext): Proposed {
+  const pins = { ...model.pins };
+  const set = mockSetTarget(args, model, targets, (made) => {
+    const pinned = pinnedNew(made, library);
+    if (pinned.table) pins[made.name] = pinned.table;
+    return pinned.made;
+  });
   if ('why' in set) return refusal('set_target', 'INVALID_INPUT', set.why, { field: set.field });
   return {
-    model: { ...model, ...set.model },
+    model: { ...model, ...set.model, pins },
     result: {
       ok: true,
       measure: { target: set.made.name },
       // As the core says of every default fit table (F-501).
-      warnings: [{ code: 'FIT_UNCALIBRATED', message: 'the fit table is a default' }],
+      warnings: set.made.target?.calibrated ? [] : [{ code: 'FIT_UNCALIBRATED', message: 'the fit table is a default' }],
       affected: [],
       error: null,
     },
   };
 }
 
-/** `apply_calibration` (F-501): the project moves to the library's newer calibrations. */
+/** `apply_calibration` (F-501): the project moves to the library's calibrations. */
 function applyCalibration(args: Record<string, unknown>, model: Model, context: EditContext): Proposed {
   const moved = mockApplyCalibration(args, model, context.library, context.defaultOf);
   if ('why' in moved) return refusal('apply_calibration', 'INVALID_INPUT', moved.why, { field: moved.field });
@@ -1183,9 +1190,13 @@ export function createMockCore(
   /** What a hand edit reads beside the model. */
   function editContext(): EditContext {
     const defaults = mockFits(printers.view().printers, new Map()).tables;
+    const library = fitLibrary();
     const defaultOf = (target: TargetView) =>
-      defaults.find((t) => t.printer === target.printer.id && t.material === target.material.id);
-    return { targets: state.targets, library: calibrated, defaultOf };
+      defaults.find((t) => t.printer === target.printer.id && t.material === fitKey(target, library));
+    return { targets: state.targets, library, defaultOf };
+  }
+  function fitLibrary(): Library {
+    return { calibrated, materials: materials.view().materials };
   }
   /** What the next coupon save answers. */
   let couponAnswer: SavedCoupon | null | Failure = { bytes: 93482 };
@@ -1590,8 +1601,9 @@ export function createMockCore(
     // the meshes are ready at once: no part waits as `building`.
     state.meshes = partMeshes(state.parts, state.parameters, meshFiles, boxes);
     // F-504: the core checks each part after its rebuild; here at once.
+    const [committed, fits] = [modelNow(), fitLibrary()];
     state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, (part) =>
-      mockFitFlag(part, calibrated, pins),
+      mockFitFlag(part, committed, fits),
     );
     // F-600, F-900: each part's mass, from the rebuild the viewport shows,
     // and its lifecycle, derived again for every patch, never kept.
@@ -1687,7 +1699,7 @@ export function createMockCore(
 
   function showOpen(project: MockProject, at: string, saved: boolean): void {
     lifecycleFacts = noLifecycleFacts();
-    pins = {};
+    pins = project.pins ?? {};
     // A project's check results are its own, as the core keeps them by version.
     found.clear();
     for (const [part, results] of Object.entries(project.checks ?? {})) {
@@ -1804,8 +1816,10 @@ export function createMockCore(
         return fail('not_empty', `${at} is not empty`);
       }
       const name = at.split('/').filter(Boolean).pop() ?? 'project';
-      const made_for = mockDefaultTarget(undefined, printers.view());
-      projects[at] = { name, made_for, parts: [], parameters: [], history: { undo: [], redo: [] } };
+      // As in the core, a new project pins the user's calibration (AD-13).
+      const { made: made_for, table } = pinnedNew(mockDefaultTarget(undefined, printers.view()), fitLibrary());
+      const pinned = table ? { [made_for.name]: table } : {};
+      projects[at] = { name, made_for, parts: [], parameters: [], history: { undo: [], redo: [] }, pins: pinned };
       return openFolder(at);
     },
     project_open: ({ folder: at }) => openFolder(at),

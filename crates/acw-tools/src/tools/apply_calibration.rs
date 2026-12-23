@@ -1,5 +1,5 @@
-//! `apply_calibration@1`: move the project to the user's newer fit tables
-//! and list what that changes (F-501, AD-13; Appendix A, 2.19).
+//! `apply_calibration@1`: move the project to the user's calibrated fit
+//! tables and list what that changes (F-501, AD-13; Appendix A, 2.19).
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -13,8 +13,8 @@ use crate::tools::add_extrude::FEATURE_ERRORS;
 #[serde(deny_unknown_fields)]
 pub struct ApplyCalibrationInput {
     /// The targets to move, by their names in targets.lock, each once.
-    /// Leave it out to move every target the project uses that the library holds a newer
-    /// calibration for.
+    /// Leave it out to move every target the project uses whose printer and
+    /// material the library holds another calibration for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1), inner(length(min = 1)))]
     pub targets: Option<Vec<String>>,
@@ -96,7 +96,7 @@ impl Tool for ApplyCalibration {
         risk: Risk::Confirm,
         executor: &[Runs::Core, Runs::Rules],
         fit_critical: false,
-        summary: "Move the project to the user's newer calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes.",
+        summary: "Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes.",
         requirements: &["F-501", "AD-13"],
         // A part whose numbers change rebuilds, so it can fail as any edit
         // can.

@@ -360,8 +360,12 @@ impl Catalog {
     /// [`Catalog::fit_table`] finds it, where it differs from the table the
     /// target pins. `None` while there is no calibration for them, or the
     /// target pins it already. A default table is never one to move to, so
-    /// a project never gives up a calibration it pinned.
-    pub fn newer_calibration(&self, target: &Target) -> Option<&FitTable> {
+    /// a project never gives up a calibration for a default.
+    ///
+    /// A table holds no date, so nothing here says which of two
+    /// calibrations was measured later: a project from another computer
+    /// may pin the later one.
+    pub fn other_calibration(&self, target: &Target) -> Option<&FitTable> {
         let key = target.material.fit_key();
         self.calibrated
             .iter()

@@ -4147,7 +4147,7 @@
         "additionalProperties": false,
         "properties": {
           "targets": {
-            "description": "The targets to move, by their names in targets.lock, each once.\nLeave it out to move every target the project uses that the library holds a newer\ncalibration for.",
+            "description": "The targets to move, by their names in targets.lock, each once.\nLeave it out to move every target the project uses whose printer and\nmaterial the library holds another calibration for.",
             "items": {
               "minLength": 1,
               "type": "string"
@@ -4197,7 +4197,7 @@
         "AD-13"
       ],
       "risk": "confirm",
-      "summary": "Move the project to the user's newer calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes.",
+      "summary": "Move the project to the user's calibration: each target takes the library's calibrated fit table for its printer and material. Lists the parts and the numbers it changes.",
       "version": 1
     },
     {

@@ -1,5 +1,5 @@
-//! `apply_calibration@1`: the project moves to the user's newer fit tables
-//! (F-501, AD-13; Appendix A, 2.19).
+//! `apply_calibration@1`: the project moves to the user's calibrated fit
+//! tables (F-501, AD-13; Appendix A, 2.19).
 //!
 //! A target pins its fit table, so a calibration saved in the library
 //! changes no project by itself. This tool is the explicit step: each
@@ -16,15 +16,16 @@
 //!
 //! [`repin`] is the step itself, for any fit table: a target takes a
 //! table, and the answer says which parts and numbers that changes.
+//! [`movable`] says which targets have a calibration to move to.
 
 use acw_core::fits::{self, FitChange};
 use acw_core::{ChangeSet, ProjectState};
-use acw_print::Catalog;
+use acw_print::{Catalog, Target};
 use acw_rules::fit::FitTable;
 
 use crate::envelope::{Outcome, Warning};
 use crate::error::ToolError;
-use crate::target::{in_use, pinned};
+use crate::target::{imported_printer, in_use, pinned};
 use crate::tools::apply_calibration::{
     ApplyCalibrationInput, CalibrationMeasure, MovedTarget, SizeMeasure,
 };
@@ -102,116 +103,171 @@ pub fn repin<'t>(
     })
 }
 
-/// `apply_calibration@1`, with the calibrations of `catalog`.
+/// A target that can move to the user's calibration.
+#[derive(Debug, Clone)]
+pub struct Movable<'c> {
+    /// Its name in `targets.lock`.
+    pub name: String,
+    /// What it pins now.
+    pub target: Target,
+    /// The calibration of its printer and material in the library, which
+    /// is not the table it pins.
+    pub table: &'c FitTable,
+}
+
+/// Each target something is made for that can move to a calibration of
+/// `catalog`, in the order of `targets.lock`. A target that breaks a rule
+/// is not one: `set_target` mends it.
+pub fn movable<'c>(model: &ProjectState, catalog: &'c Catalog) -> Vec<Movable<'c>> {
+    let used = in_use(model);
+    model
+        .targets()
+        .filter(|(name, _)| used.contains(*name))
+        .filter_map(|(name, _)| {
+            let target = pinned(model, name).ok()?;
+            let table = catalog.other_calibration(&target)?;
+            Some(Movable {
+                name: name.to_string(),
+                target,
+                table,
+            })
+        })
+        .collect()
+}
+
+/// `apply_calibration@1`, with the calibrations of `catalog`. The answer
+/// and a refusal can quote the printer's name, so one that speaks of an
+/// imported printer quotes outside text (NF-12).
 pub fn apply_calibration(
     input: &ApplyCalibrationInput,
     model: &ProjectState,
     catalog: &Catalog,
 ) -> Result<Outcome, ToolError> {
-    let refuse = |message: String| ToolError::invalid("targets", message);
-    let used = in_use(model);
-    let named = input.targets.as_deref().unwrap_or_default();
-    for name in named {
-        if model.target(name).is_none() {
-            return Err(refuse(no_target(model, name)));
+    let mut moving = movable(model, catalog);
+    if let Some(named) = &input.targets {
+        if let Some(name) = named.iter().find(|n| moving.iter().all(|m| m.name != **n)) {
+            return Err(stays(model, name));
         }
-        if !used.contains(name) {
-            return Err(refuse(format!(
-                "nothing is made for target {name:?}, so it has nothing to move"
-            )));
-        }
+        moving.retain(|m| named.contains(&m.name));
     }
-    // Without names, every target in use may move.
-    let names = model
-        .targets()
-        .map(|(name, _)| name)
-        .filter(|name| used.contains(*name))
-        .filter(|name| named.is_empty() || named.iter().any(|n| n == name));
-
-    let mut tables = Vec::new();
-    let mut targets = Vec::new();
-    for name in names {
-        // A target that breaks a rule is never used; set_target mends it.
-        let target = match pinned(model, name) {
-            Ok(target) => target,
-            Err(err) if !named.is_empty() => {
-                return Err(refuse(format!("{err}; set_target sets it again")));
-            }
-            Err(_) => continue,
-        };
-        let Some(table) = catalog.newer_calibration(&target) else {
-            if !named.is_empty() {
-                let why = nothing_newer(&target.fit_table.fit_source());
-                return Err(refuse(format!(
-                    "target {name:?} has nothing to move to: {why}"
-                )));
-            }
-            continue;
-        };
-        tables.push((name, table));
-        targets.push(MovedTarget {
-            target: name.to_string(),
-            made_for: target.made_for(),
-            was: target.fit_table.fit_source(),
-            fit_source: table.fit_source(),
-        });
-    }
-    if targets.is_empty() {
-        return Err(refuse(
-            "no target of the project has a newer calibration in the library: calibrate its \
-             printer and material first (Settings, Printers and calibration)"
-                .into(),
-        ));
+    if moving.is_empty() {
+        return Err(nothing_moves(model));
     }
 
-    let moved = repin(model, tables)?;
+    let moved = repin(model, moving.iter().map(|m| (m.name.as_str(), m.table)))?;
     // Every part made for a moved target, as set_target lists the parts
     // whose target's values changed.
     let affected = moved
         .after
         .part_ids()
         .filter(|part| {
-            moved
-                .after
-                .target_of(part)
-                .is_some_and(|name| targets.iter().any(|t| t.target == name))
+            let name = moved.after.target_of(part);
+            moving.iter().any(|m| name == Some(m.name.as_str()))
         })
         .map(str::to_string)
+        .collect();
+    let targets = moving
+        .iter()
+        .map(|m| MovedTarget {
+            target: m.name.clone(),
+            made_for: m.target.made_for(),
+            was: m.target.fit_table.fit_source(),
+            fit_source: m.table.fit_source(),
+        })
         .collect();
     let mut outcome = Outcome::measured(&CalibrationMeasure {
         parts: moved.parts(),
         sizes: moved.sizes(),
         targets,
     });
+    outcome.quotes_outside_text = moving.iter().any(|m| m.target.printer.imported.is_some());
     outcome.affected = affected;
-    outcome.warnings = still_uncalibrated(&moved.after);
+    outcome.warnings = still_uncalibrated(&moved.after, catalog);
     outcome.change = serde_json::to_value(&moved.change).ok();
     Ok(outcome)
 }
 
-/// Why a named target has nothing to move to.
-fn nothing_newer(fit_source: &str) -> String {
-    if fit_source.starts_with("calibrated:") {
-        format!("its fit table ({fit_source}) is the library's calibration already")
-    } else {
-        format!(
-            "the library holds no calibration for its printer and material ({fit_source}): \
-             calibrate them first (Settings, Printers and calibration)"
-        )
+/// Why the target a call named does not move.
+fn stays(model: &ProjectState, name: &str) -> ToolError {
+    let refuse = |message: String| ToolError::invalid("targets", message);
+    if model.target(name).is_none() {
+        return refuse(no_target(model, name));
     }
+    if !in_use(model).contains(name) {
+        return refuse(format!(
+            "nothing is made for target {name:?}, so it has nothing to move"
+        ));
+    }
+    let err = match pinned(model, name) {
+        Err(err) => refuse(format!("{err}; set_target sets it again")),
+        Ok(target) => {
+            let source = target.fit_table.fit_source();
+            let why = if target.fit_table.is_calibrated() {
+                format!("no other calibration than the one it pins ({source})")
+            } else {
+                format!(
+                    "no calibration for its printer and material ({source}): calibrate them \
+                     first (Settings, Printers and calibration)"
+                )
+            };
+            refuse(format!(
+                "target {name:?} has nothing to move to: the library holds {why}"
+            ))
+        }
+    };
+    if imported_printer(model, name) {
+        err.quoting_outside_text()
+    } else {
+        err
+    }
+}
+
+/// Why a call that names no target moves none. It names each target that
+/// breaks a rule: a calibration does not help that one.
+fn nothing_moves(model: &ProjectState) -> ToolError {
+    let used = in_use(model);
+    let broken: Vec<String> = used
+        .iter()
+        .filter(|name| pinned(model, name).is_err())
+        .map(|name| format!("{name:?}"))
+        .collect();
+    let mut message = String::new();
+    if broken.len() < used.len() || used.is_empty() {
+        message.push_str(
+            "the library holds no calibration that the project's targets do not pin already: \
+             calibrate their printer and material first (Settings, Printers and calibration)",
+        );
+    }
+    if !broken.is_empty() {
+        if !message.is_empty() {
+            message.push_str("; ");
+        }
+        message.push_str(&format!(
+            "set_target has to set {} again first: what targets.lock holds breaks a rule",
+            broken.join(", ")
+        ));
+    }
+    ToolError::invalid("targets", message)
 }
 
 /// `FIT_UNCALIBRATED` for each part that still takes numbers from a
 /// default table after the move, at its first such feature (F-501), as
-/// every fit-critical tool warns.
-fn still_uncalibrated(after: &ProjectState) -> Vec<Warning> {
+/// every fit-critical tool warns. It says what the part waits for.
+fn still_uncalibrated(after: &ProjectState, catalog: &Catalog) -> Vec<Warning> {
+    let ready = movable(after, catalog);
     fits::uses(after)
         .into_iter()
         .filter_map(|(part, uses)| {
             let fit = uses.into_iter().find(|f| !f.calibrated)?;
+            let why = if ready.iter().any(|m| m.name == fit.target) {
+                "the library has a calibration for it, but the call did not name it"
+            } else if pinned(after, &fit.target).is_err() {
+                "it breaks a rule, so set_target has to set it again first"
+            } else {
+                "the library has no calibration for its printer and material yet"
+            };
             let message = format!(
-                "{} takes its numbers from the default table of target {:?}: the library has \
-                 no calibration for its printer and material yet (F-501)",
+                "{} takes its numbers from the default table of target {:?}: {why} (F-501)",
                 fit.feature, fit.target
             );
             Some(

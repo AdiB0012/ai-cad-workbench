@@ -15,6 +15,8 @@ const fits = (page: Page, id: string) => part(page, id).locator('li[data-check="
 const settings = (page: Page) => page.getByRole('dialog', { name: 'Settings' });
 const wizard = (page: Page) => settings(page).getByRole('region', { name: 'Calibration', exact: true });
 
+/** The enclosure's target in targets.lock. */
+const PETG = 'bambu_lab_p1s_0_4_stainless_steel_textured_pei_petg';
 const PEG = ['no_fit', 'press', 'press', 'sliding', 'sliding', 'loose', 'loose', 'loose'];
 const STEEL = ['no_fit', 'no_fit', 'sliding', 'sliding', 'loose', 'loose', 'loose', 'loose'];
 const HOLES = ['0.00', '0.05', '0.10', '0.15', '0.20', '0.25', '0.30', '0.40'];
@@ -79,22 +81,26 @@ test('a part on default fits moves to the calibration in one click, and undo tak
   await note.getByRole('button', { name: 'Use calibrated fits' }).click();
   await expect(note).toHaveCount(0);
   const applied = panel(page).getByTestId('calibration-applied');
-  await expect(applied).toContainText('The project uses your calibration now. Undo brings the old sizes back.');
+  await expect(applied).toContainText(
+    'Your calibration is in use for Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate. Undo brings the old sizes back.',
+  );
   await expect(applied).toContainText('inserts in lid: Ø 4.404 → 4.217 mm');
+  // The clicked button went with its row, so the answer has its focus.
+  await expect(applied).toBeFocused();
   expect(await edits(page)).toEqual([
-    { tool: 'apply_calibration', input: {}, label: 'Use calibrated fits', confirmed: true, based_on: expect.any(Number) },
+    { tool: 'apply_calibration', input: { targets: [PETG] }, label: 'Use calibrated fits', confirmed: true, based_on: expect.any(Number) },
   ]);
 
   // One undo step brings the default table and the note back.
   await page.getByRole('banner').getByRole('button', { name: 'Undo' }).click();
-  await expect(applied).toBeHidden();
+  await expect(applied).toBeEmpty();
   await expect(note).toContainText('Your calibration is ready to use.');
   await expect(note.getByRole('button', { name: 'Use calibrated fits' })).toBeVisible();
   expect(errors).toEqual([]);
   expect(outside).toEqual([]);
 });
 
-test('a newer calibration flags a part on an older one, and the move lists what changed', async ({ page }) => {
+test('a part on another calibration than the library\'s is flagged, and the move lists what changed', async ({ page }) => {
   const { errors } = await open(page);
   await openEnclosure(page);
   await fits(page, 'lid').getByRole('button', { name: 'Print fit coupon' }).click();
@@ -102,7 +108,7 @@ test('a newer calibration flags a part on an older one, and the move lists what 
   await fits(page, 'lid').getByRole('button', { name: 'Use calibrated fits' }).click();
   await expect(fits(page, 'lid')).toHaveCount(0);
 
-  // The same report again gives the same table: nothing is newer.
+  // The same report again gives the same table: nothing to move to.
   await openCalibration(page);
   await calibratePetg(page);
   await expect(fits(page, 'lid')).toHaveCount(0);
@@ -111,8 +117,10 @@ test('a newer calibration flags a part on an older one, and the move lists what 
   await openCalibration(page);
   await calibratePetg(page, TIGHTER);
   const note = fits(page, 'lid');
-  await expect(note).toContainText('Older calibration');
-  await expect(note).toContainText('Heat-insert holes use an older calibration of PETG. A newer calibration is ready to use.');
+  await expect(note).toContainText('Different calibration');
+  await expect(note).toContainText(
+    'Heat-insert holes use another PETG calibration than the one in Settings. You can move to the one in Settings.',
+  );
   await note.getByRole('button', { name: 'Use calibrated fits' }).click();
   await expect(note).toHaveCount(0);
   await expect(panel(page).getByTestId('calibration-applied')).toContainText(/inserts in lid: Ø 4\.217 → 4\.\d+ mm/);

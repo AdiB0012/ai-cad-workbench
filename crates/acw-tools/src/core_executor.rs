@@ -76,7 +76,7 @@ impl Executor for CoreExecutor {
                     acw_print::Catalog::builtin().map_err(|e| ToolError::denied(e.to_string()))?;
                 target::set_target(input, model, &catalog)
             }
-            // Built-in data holds no calibration, so nothing is newer: the
+            // Built-in data holds no calibration, so nothing moves: the
             // app's library executor has the user's (F-501).
             Call::ApplyCalibration(input) => {
                 let catalog =

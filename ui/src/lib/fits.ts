@@ -2,8 +2,9 @@
 // `apply_calibration` changed (F-501). The core flags the part and sizes
 // its holes with the rules engine (AD-04); this file only words the flag
 // and the numbers. Feature ids come from the model and show as text (F-810).
-import type { CalibrationMeasure, CalibrationSize, FeatureView, FitFlag, PartView } from './core';
+import type { CalibrationMeasure, CalibrationSize, FeatureView, FitFlag, MadeFor, PartView } from './core';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
+import { madeForLine } from './target';
 
 /** What a feature that takes fit-table numbers is, as the tab names it: the plural and the singular. */
 const KINDS: Record<string, [MessageKey, MessageKey]> = {
@@ -27,9 +28,17 @@ function kindOf(feature: FeatureView): string | null {
   return null;
 }
 
-/** How many holes, pockets or slots a feature makes: one at each of its points. */
-function countOf(feature: FeatureView): number {
-  return Array.isArray(feature.inputs.at) ? Math.max(feature.inputs.at.length, 1) : 1;
+/** How many holes, pockets or slots a feature makes, as far as one or several: one at each of its points, and more where a pattern or a mirror copies it. */
+function countOf(feature: FeatureView, part: PartView): number {
+  const points = Array.isArray(feature.inputs.at) ? Math.max(feature.inputs.at.length, 1) : 1;
+  const copied = part.features.some(
+    ({ kind, suppressed, inputs }) =>
+      (kind === 'pattern' || kind === 'mirror') &&
+      !suppressed &&
+      Array.isArray(inputs.features) &&
+      inputs.features.includes(feature.id),
+  );
+  return copied ? points + 1 : points;
 }
 
 function listed(items: string[]): string {
@@ -51,7 +60,7 @@ function what(flag: FitFlag, part: PartView | undefined): { text: string; one: b
   for (const id of flag.features) {
     const feature = part?.features.find((f) => f.id === id);
     const kind = feature ? kindOf(feature) : null;
-    if (feature && kind) counts.set(kind, (counts.get(kind) ?? 0) + countOf(feature));
+    if (part && feature && kind) counts.set(kind, (counts.get(kind) ?? 0) + countOf(feature, part));
     else named.push(t('checks.quote', { name: id }));
   }
   const words = [...counts].map(([kind, n]) => t((KINDS[kind] as [MessageKey, MessageKey])[n === 1 ? 1 : 0]));
@@ -59,27 +68,43 @@ function what(flag: FitFlag, part: PartView | undefined): { text: string; one: b
   return { text: capitalised(listed([...words, ...named])), one: total === 1 };
 }
 
-/** The row's label: default fits, or an older calibration. */
+/**
+ * The row's label: default fits, or another calibration than the one in
+ * Settings. A calibration holds no date, so the row never says which of
+ * the two is newer.
+ */
 export function fitsLabel(flag: FitFlag): string {
-  return t(flag.calibrated ? 'fits.label.older' : 'fits.label.default');
+  return t(flag.calibrated ? 'fits.label.other' : 'fits.label.default');
+}
+
+/**
+ * What the user can do about the flag: move the targets to the library's
+ * calibration, set a target that cannot be used again, or print the coupon.
+ */
+export function fitsStep(flag: FitFlag, madeFor: MadeFor | null): 'apply' | 'target' | 'coupon' {
+  if (flag.ready.length > 0) return 'apply';
+  return madeFor && !madeFor.target ? 'target' : 'coupon';
 }
 
 /**
  * The row's detail, such as "Heat-insert holes use the uncalibrated PETG
- * fit table. Print the fit coupon to measure your printer." `material` is
- * the target's material, as a person reads it.
+ * fit table. Print the fit coupon to measure your printer."
  */
-export function fitsDetail(flag: FitFlag, part: PartView | undefined, material: string): string {
+export function fitsDetail(flag: FitFlag, part: PartView | undefined, madeFor: MadeFor | null): string {
   const { text, one } = what(flag, part);
   const first: MessageKey = flag.calibrated
     ? one
-      ? 'fits.detail.olderOne'
-      : 'fits.detail.older'
+      ? 'fits.detail.otherOne'
+      : 'fits.detail.other'
     : one
       ? 'fits.detail.defaultOne'
       : 'fits.detail.default';
-  const then: MessageKey = !flag.newer ? 'fits.detail.calibrate' : flag.calibrated ? 'fits.detail.newer' : 'fits.detail.ready';
-  return `${t(first, { what: text, material })} ${t(then)}`;
+  const then: Record<ReturnType<typeof fitsStep>, MessageKey> = {
+    apply: flag.calibrated ? 'fits.detail.move' : 'fits.detail.ready',
+    target: 'fits.detail.target',
+    coupon: 'fits.detail.calibrate',
+  };
+  return `${t(first, { what: text, material: flag.material })} ${t(then[fitsStep(flag, madeFor)])}`;
 }
 
 const SIZES: Record<string, MessageKey> = {
@@ -113,8 +138,17 @@ export function sizeLine(size: CalibrationSize): string {
   });
 }
 
-/** What the move did, in lines: that the project uses its calibration, then each number it changed. */
-export function appliedLines(measure: CalibrationMeasure): string[] {
+/**
+ * What the move did, in lines: what is made with the calibration now, then
+ * each number it changed. `known` holds what the project and its parts are
+ * made for, which names a target in the user's language.
+ */
+export function appliedLines(measure: CalibrationMeasure, known: (MadeFor | null)[]): string[] {
   const sizes = measure.sizes.map(sizeLine);
-  return [t(sizes.length > 0 ? 'fits.applied' : 'fits.appliedSame'), ...sizes];
+  const lines = measure.targets.map(({ target, made_for }) => {
+    const made = known.find((m) => m?.name === target);
+    return made?.target ? madeForLine(made, t) : made_for;
+  });
+  const targets = listed(lines);
+  return [t(sizes.length > 0 ? 'fits.applied' : 'fits.appliedSame', { targets }), ...sizes];
 }

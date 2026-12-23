@@ -10,8 +10,9 @@ use std::sync::{Arc, RwLock};
 use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, ProjectState, Transactions};
 use acw_print::{Catalog, Target};
-use acw_tools::calibration::repin;
+use acw_tools::calibration::{apply_calibration, repin};
 use acw_tools::target::pinned;
+use acw_tools::tools::apply_calibration::ApplyCalibrationInput;
 use acw_tools::{
     Actor, CommandPath, Confirmation, Context, CoreExecutor, Envelope, ErrorCode, Geometry,
     LibraryExecutor, MemoryLog, Registry, Request, SharedCatalog, Sinks, ToolError,
@@ -309,7 +310,7 @@ fn the_project_moves_to_the_calibration_in_one_undo_step() {
 }
 
 /// AD-13: a calibration in the library changes no project until the user
-/// moves it, and a moved project has nothing newer left.
+/// moves it, and a moved project has nothing left to move to.
 #[test]
 fn a_project_moves_only_when_asked_and_only_once() {
     let shared = catalog(Vec::new());
@@ -323,9 +324,9 @@ fn a_project_moves_only_when_asked_and_only_once() {
     assert!(!target(&path, PLA).fit_table.is_calibrated());
     ok(&mut path, "apply_calibration", json!({}));
     let err = refused(&mut path, json!({ "targets": [PLA] }));
-    assert!(err.message.contains("already"), "{err:?}");
+    assert!(err.message.contains("no other calibration"), "{err:?}");
 
-    // Calibrating again offers the newer table.
+    // Calibrating again offers the table that differs.
     calibrate(&shared, vec![calibration("pla", 0.12)]);
     let again = ok(&mut path, "apply_calibration", json!({ "targets": [PLA] }));
     assert_eq!(
@@ -359,6 +360,8 @@ fn a_target_without_a_calibration_stays_on_its_default() {
     assert_eq!(warning.code, "FIT_UNCALIBRATED");
     assert_eq!(warning.part.as_deref(), Some("tyre"));
     assert_eq!(warning.feature.as_deref(), Some("insert"));
+    let why = warning.message.as_deref().unwrap();
+    assert!(why.contains("the library has no calibration"), "{why}");
     // The tyre is not made for the moved target.
     assert_eq!(moved.affected, ["lid", "plate"]);
 
@@ -392,6 +395,11 @@ fn only_the_named_targets_move() {
     let one = ok(&mut path, "apply_calibration", json!({ "targets": [TPU] }));
     assert_eq!(one.measure["parts"], json!(["tyre"]));
     assert!(!target(&path, PLA).fit_table.is_calibrated());
+    // The plate's warning does not send the user to print a coupon again.
+    assert_eq!(one.warnings.len(), 1, "{:?}", one.warnings);
+    assert_eq!(one.warnings[0].part.as_deref(), Some("plate"));
+    let why = one.warnings[0].message.as_deref().unwrap();
+    assert!(why.contains("the call did not name it"), "{why}");
     undo(&mut path);
 
     // In the order of targets.lock, whatever the call's order.
@@ -406,6 +414,44 @@ fn only_the_named_targets_move() {
     assert_eq!(both.measure["parts"], json!(["plate", "tyre"]));
     undo(&mut path);
     assert_eq!(state(&path), &before);
+}
+
+/// F-501: a target that breaks a rule has to be set again; a refusal says
+/// so and does not ask for a calibration the library has.
+#[test]
+fn a_target_that_breaks_a_rule_is_named_and_not_moved() {
+    let path = calibrated_project(true);
+    let mut model = state(&path).clone();
+    let mut broken = model.target(PLA).unwrap().clone();
+    broken["plate"] = json!("no-such-plate");
+    model
+        .apply(&ChangeSet::default().set_target(PLA, broken))
+        .unwrap();
+    let library = catalog(vec![calibration("pla", 0.1)]);
+    let run = |model: &ProjectState, library: &SharedCatalog, targets: Option<Vec<String>>| {
+        apply_calibration(
+            &ApplyCalibrationInput { targets },
+            model,
+            &library.read().unwrap(),
+        )
+    };
+
+    // The tyre's TPU has no calibration; the plate's target breaks a rule.
+    let err = run(&model, &library, None).unwrap_err();
+    assert!(err.message.contains("calibrate"), "{err:?}");
+    assert!(err.message.contains(PLA), "{err:?}");
+    assert!(err.message.contains("set_target"), "{err:?}");
+    let err = run(&model, &library, Some(vec![PLA.into()])).unwrap_err();
+    assert!(err.message.contains("set_target"), "{err:?}");
+
+    // Where the others move, the part left behind says what it waits for.
+    let both = catalog(vec![calibration("pla", 0.1), calibration("tpu", 0.1)]);
+    let moved = run(&model, &both, None).unwrap();
+    assert_eq!(moved.measure["targets"].as_array().unwrap().len(), 1);
+    assert_eq!(moved.warnings.len(), 1, "{:?}", moved.warnings);
+    assert_eq!(moved.warnings[0].part.as_deref(), Some("plate"));
+    let why = moved.warnings[0].message.as_deref().unwrap();
+    assert!(why.contains("set_target"), "{why}");
 }
 
 /// Without the app's library there is no calibration to move to.

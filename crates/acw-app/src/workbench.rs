@@ -5369,7 +5369,7 @@ mod tests {
         assert_eq!(flag.features, ["inserts"]);
         assert_eq!(flag.fit_source, "default:bambu-lab-p1s/pla");
         assert!(!flag.calibrated);
-        assert_eq!(flag.newer, None);
+        assert_eq!(flag.ready, [""; 0]);
         // Nothing to move to yet.
         let refused = wb
             .edit(
@@ -5391,15 +5391,14 @@ mod tests {
         wb.publish();
         // The library has it; the project does not until the user says so.
         assert!(!default_target(&wb).fit_table.is_calibrated());
-        assert_eq!(
-            fit_flag(&wb).unwrap().newer.as_deref(),
-            Some("calibrated:bambu-lab-p1s/pla")
-        );
+        let ready = fit_flag(&wb).unwrap().ready;
+        assert_eq!(ready.len(), 1, "{ready:?}");
 
+        // The row's button names the targets of its flag.
         let moved = wb
             .edit(
                 "apply_calibration",
-                &serde_json::json!({}),
+                &serde_json::json!({ "targets": ready }),
                 "Use calibrated fits",
                 true,
                 shown_revision(&wb),
@@ -5421,7 +5420,7 @@ mod tests {
         wb.undo(shown_revision(&wb), AT).unwrap();
         wb.publish();
         assert!(!default_target(&wb).fit_table.is_calibrated());
-        assert!(fit_flag(&wb).unwrap().newer.is_some());
+        assert_eq!(fit_flag(&wb).unwrap().ready, ready);
     }
 
     /// F-903, AD-14: the user's record shows on its part, turns outdated
