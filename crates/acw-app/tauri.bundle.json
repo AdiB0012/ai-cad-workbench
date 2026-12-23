@@ -1,8 +1,6 @@
 {
   "bundle": {
     "resources": {
-      "../../LICENSE": "LICENSE",
-      "../../NOTICE": "NOTICE",
       "../../target/python-runtime/python/": "python/"
     }
   }

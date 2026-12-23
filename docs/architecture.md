@@ -14,7 +14,7 @@ Version 0.91 records the app's license, which the owner chose on 2026-12-23, and
 | --- | --- |
 | Decisions | AD-24: Apache 2.0 with the Commons Clause. |
 | The app's license | New: where the license is named, what the check of the shipped parts covered, and what it found. |
-| Build and packaging | The installers carry `LICENSE` and `NOTICE`. The Linux runtime ships without Berkeley DB. |
+| Build and packaging | The installers carry `LICENSE`, `NOTICE` and the license texts it names. The Linux runtime ships without Berkeley DB. |
 
 ### Changes in version 0.90
 
@@ -2021,6 +2021,7 @@ One repository holds a Cargo workspace, a Python package for the workers and the
 ai-cad-workbench/
   LICENSE                 # Apache 2.0 with the Commons Clause (AD-24)
   NOTICE                  # copyright, and the shipped parts whose licenses ask for more than a mention
+  licenses/               # the license texts NOTICE names
   Cargo.toml              # workspace, Cargo.lock committed
   docs/                   # Pflichtenheft, architecture, Appendix A and B
   crates/
@@ -2065,15 +2066,17 @@ ai-cad-workbench/
 - The installer job stages the runtime with `workers/stage_runtime.py`: it checks the archive's hash, removes Tk, IDLE and turtle, and Berkeley DB on Linux ("The app's license"), installs the locked wheels and runs the kernel's self-test. Its licence audit reads each package's licence expression, whole License field and classifiers. It fails on GPL or AGPL (NF-25) and on a package that names no licence. A package checked by hand is listed with its version in `workers/runtime.toml`. After install, `acw-app --check-geometry` starts the worker on the bundled Python and records its start time and its slowest `health` answer, which fails the check above the heartbeat's limit; the job also records the install size per OS.
 - Rust and Python dependencies are locked with hashes, and releases are signed (NF-14).
 - A licence check in CI confirms that GPL and AGPL tools are only called as separate programs (NF-25).
-- Each installer carries `LICENSE` and `NOTICE` beside the app's other resources (`crates/acw-app/tauri.bundle.json`).
+- Each installer carries `LICENSE`, `NOTICE` and `licenses/` beside the app's other resources (`crates/acw-app/tauri.conf.json`).
 
 ### The app's license
 
 - The app is under Apache 2.0 with the Commons Clause (AD-24). `LICENSE` holds both texts, the clause first, so nobody who opens it takes the app for plain Apache 2.0. `NOTICE` names the copyright holder and the shipped parts whose licenses ask for more than a mention.
-- No SPDX identifier names the pair. The crates therefore name the file (`license-file`), and so does `ui/package.json`. The Python project and the installers use the identifier `LicenseRef-Apache-2.0-with-Commons-Clause`. A test checks the crates and the installers' files (`crates/acw-app/tests/dependencies.rs`).
+- No SPDX identifier names the pair. The crates therefore name the file (`license-file`), and so does `ui/package.json`. The Python project uses the identifier `LicenseRef-Apache-2.0-with-Commons-Clause`. The installers this app builds hold no license field; they carry the files. A test checks the crates and the files (`crates/acw-app/tests/dependencies.rs`).
 - The clause holds for the app's own code only. A shipped part keeps its license, and with it the right to sell that part.
 - The GPL and the AGPL allow no further restriction such as the clause. So the app's code cannot be combined with GPL or AGPL code; such tools stay separate programs (NF-25).
-- On 2026-12-23 every part the installers ship was checked against the license: the Rust crates of the app on Windows and Linux, the npm packages in the UI, the Python packages, the native libraries inside their wheels and the bundled Python itself. All may ship with the app, but one: the bundled Python for Linux has Berkeley DB 6.0.19 built into its `_dbm` module. Its Sleepycat License asks that software using it be freely redistributable, which the Commons Clause may not meet. The worker never loads the module, so the stage script removes it.
+- On 2026-12-23 the parts the installers ship were checked against the license: the Rust crates of the app on Windows and Linux, the npm packages in the UI, the Python packages, the native libraries inside their wheels, the bundled Python itself, and the system libraries in an AppImage built on Ubuntu 24.04. The Windows installer and the .deb hold nothing that does not fit. Two parts did not fit:
+  - The bundled Python for Linux has Berkeley DB 6.0.19 built into its `_dbm` module. Its Sleepycat License asks that software using it be freely redistributable, which the Commons Clause may not meet. The worker never loads the module, so the stage script removes it.
+  - The AppImage carries `libjbig` (JBIG-KIT, GPL 2 or later), which Ubuntu's `libtiff` needs, and GTK needs `libtiff` to read pictures. NF-25 rules it out, and so does the Commons Clause. An AppImage is therefore not published until it ships without it. The .deb takes these libraries from the user's system and ships none.
 - The stage script's audit reads what a package says about itself. The kernel's wheel names only Apache 2.0, yet also carries OpenCascade (LGPL), FreeImage (its own license or the GPL; the app takes its own) and LibRaw (LGPL or CDDL). A new or updated wheel with native libraries therefore needs a look by hand.
 - The shipped data holds sizes and material values, each with its source. They are facts: no file of a vendor, a standard or a slicer is copied.
 

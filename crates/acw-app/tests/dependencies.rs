@@ -473,7 +473,8 @@ fn the_geometry_worker_imports_no_network_module() {
 // NF-25: the app's own license
 
 /// `LICENSE` holds the Commons Clause and Apache 2.0, every crate names it,
-/// and every installer carries it and `NOTICE` (AD-24).
+/// and every installer carries it, `NOTICE` and the texts `NOTICE` names
+/// (AD-24).
 #[test]
 fn every_crate_and_installer_names_the_license() {
     let license = read("LICENSE");
@@ -494,13 +495,21 @@ fn every_crate_and_installer_names_the_license() {
         assert_eq!(inherited, Some(true), "{name} names no license file");
     }
 
-    let bundle: Value = serde_json::from_str(&read("crates/acw-app/tauri.bundle.json")).unwrap();
-    for file in ["LICENSE", "NOTICE"] {
-        assert!(root().join(file).is_file(), "{file} is missing");
+    let config: Value = serde_json::from_str(&read("crates/acw-app/tauri.conf.json")).unwrap();
+    for path in ["LICENSE", "NOTICE", "licenses/"] {
+        assert!(root().join(path).exists(), "{path} is missing");
         assert_eq!(
-            bundle["bundle"]["resources"][format!("../../{file}")],
-            file,
-            "the installers lack {file}"
+            config["bundle"]["resources"][format!("../../{path}")],
+            path,
+            "the installers lack {path}"
+        );
+    }
+    let notice = read("NOTICE");
+    for entry in std::fs::read_dir(root().join("licenses")).unwrap() {
+        let file = entry.unwrap().file_name().into_string().unwrap();
+        assert!(
+            notice.contains(&format!("licenses/{file}")),
+            "NOTICE does not name licenses/{file}"
         );
     }
 }

@@ -896,7 +896,7 @@ All except the product name should be settled during the R0 spike.
 | Daily printer connection path | Bambu Connect; Developer Mode only if the owner accepts losing Bambu cloud and the Handy app | Keeps cloud features unless the owner opts out |
 | UI technology | Tauri with a web viewport (Three.js), decided | Mature 3D viewer, fast UI work, Rust backend; native egui and wgpu is the fallback |
 | Source of truth for parts | Typed feature graph in JSON (section 5) | Tools can validate and edit it safely |
-| App license | Apache 2.0 with the Commons Clause, decided | Anyone may use, change and share the app for free, also at work, and nobody else may sell it. With the clause it is source-available, not open source as the Open Source Initiative defines it. The parts the app ships with allow it (architecture, AD-24) |
+| App license | Apache 2.0 with the Commons Clause, decided | Anyone may use, change and share the app for free, also at work, and nobody else may sell it. With the clause it is source-available, not open source as the Open Source Initiative defines it. What checking the shipped parts against it found is in the architecture, "The app's license" |
 | Target hardware for local models | 16–24 GB VRAM class | Sets the bar for AC-02 |
 | 2D constraint solver for the sketch editor (F-108) | planegcs from FreeCAD | Comes from FreeCAD under LGPL; no solver is written in-house, and GPL code is never linked (NF-25) |
 | Reference layout for the F1 car (F-413) | Rear-motor pan car with a direct-drive rear axle | Fewest drivetrain parts for a first build; common in RC Formula cars |

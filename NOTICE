@@ -8,19 +8,37 @@ file LICENSE beside this one holds both texts.
 This license covers the app's own code, data and documents. An installer also
 carries software by others. Each part keeps its own license, and the Commons
 Clause does not apply to it. Most are under permissive licenses, such as MIT,
-BSD and Apache 2.0. These ask for more:
+BSD and Apache 2.0. These ask for more. None of them was changed, and the
+folder licenses beside this file holds the texts it names.
 
-- Open CASCADE Technology (https://dev.opencascade.org), the geometry kernel:
-  LGPL 2.1 with the Open CASCADE exception. It ships unmodified, as shared
-  libraries in the folder cadquery_ocp_novtk.libs of the bundled Python, where
-  they can be replaced.
-- FreeImage, which came with the kernel. This software uses the FreeImage open
-  source image library. See http://freeimage.sourceforge.net for details.
-  FreeImage is used under the FreeImage Public License, version 1.0.
-- LibRaw (https://www.libraw.org), which came with the kernel: LGPL 2.1.
+In the geometry kernel, the package cadquery-ocp-novtk of the bundled Python.
+Its libraries are separate files that can be replaced, in the folder
+cadquery_ocp_novtk.libs and, in the AppImage, also in usr/lib:
+
+- Open CASCADE Technology 8.0.1: LGPL 2.1 with the Open CASCADE exception
+  (licenses/LGPL-2.1.txt, licenses/Open-CASCADE-exception.txt). The app makes
+  use of the facilities this software provides.
+  Source: https://github.com/Open-Cascade-SAS/OCCT
+- FreeImage. This software uses the FreeImage open source image library. See
+  http://freeimage.sourceforge.net for details. FreeImage is used under the
+  FreeImage Public License, version 1.0 (licenses/FreeImage-1.0.txt).
+  Source: https://freeimage.sourceforge.io/download.html
+- LibRaw: LGPL 2.1 (licenses/LGPL-2.1.txt).
+  Source: https://www.libraw.org/download
+- FreeType, under the FreeType License. Portions of this software are
+  copyright The FreeType Project (https://freetype.org). All rights reserved.
+- libjpeg-turbo. This software is based in part on the work of the Independent
+  JPEG Group.
+
+Elsewhere:
+
 - The Rust crates cssparser, cssparser-macros, dtoa-short, option-ext and
-  selectors (https://crates.io) and the Python package certifi
-  (https://pypi.org/project/certifi): MPL 2.0, unmodified.
+  selectors (source: https://crates.io) and the Python package certifi
+  (source: https://pypi.org/project/certifi): MPL 2.0
+  (https://mozilla.org/MPL/2.0/).
 - The GCC runtime libraries libgomp and libgfortran: GPL 3.0 with the GCC
-  Runtime Library Exception. libquadmath: LGPL 2.1.
-- In the AppImage, WebKitGTK and GTK from the build system: LGPL.
+  Runtime Library Exception. libquadmath: LGPL 2.1. The bundled Python's
+  package scipy carries the first two texts. Source: https://gcc.gnu.org
+- The AppImage also carries WebKitGTK, GTK and the libraries they need, as
+  Ubuntu ships them. Most are under the LGPL.
+  Source: https://packages.ubuntu.com
