@@ -1,12 +1,14 @@
 # The rules engine sizes the hook from the material and the catch from the
-# fit table (F-503): the model gives only the layout and the use.
+# fit table (F-503): the model gives only the layout and the use. The text
+# says how the parts sit together: a hook that goes down into the block would
+# be longer than the block is high.
 id = "snap-clip"
 group = "fits"
 title = "Snap hook and its catch, then for repeated use"
 covers = ["F-503"]
 
 [[round]]
-say = "Make two parts that snap together. The first, called lid, is a plate 40 x 30 x 4 mm with one snap hook standing in the middle of its top. The hook's arm is 15 mm long up to the barb and 6 mm wide, the barb reaches 1.2 mm past the arm, and it points along the long side. The second, called keeper, is a block 40 x 20 x 10 mm with the catch for that hook in the middle of its top; the arm runs along the long side there. It snaps in once and stays, with a sliding fit."
+say = "Make two parts that snap together. The first, called lid, is a plate 40 x 30 x 4 mm with one snap hook standing in the middle of its top. The hook's arm is 15 mm long up to the barb and 6 mm wide, and the barb reaches 1.2 mm past the arm, along the plate's long side. The second, called keeper, is a block 40 x 20 x 10 mm. Put together, one of the block's 20 x 10 mm ends touches the top of the lid, and the hook's arm lies flat along the block's 40 x 20 mm top, in the middle of its width. The barb drops into a catch in that top. It snaps in once and stays, with a sliding fit."
 questions = "none"
 
   [[round.check]]

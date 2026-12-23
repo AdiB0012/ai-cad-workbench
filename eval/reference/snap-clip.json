@@ -11,7 +11,7 @@
               "Create the part lid: 40 x 30 x 4 mm",
               "The hook in the middle of its top, its barb along the long side",
               "Create the part keeper: 40 x 20 x 10 mm",
-              "The catch in the middle of its top"
+              "The catch in its top, 15 mm from the end that touches the lid"
             ],
             "tools": ["create_part", "add_sketch", "add_extrude", "add_snap_fit"],
             "assertions": [
@@ -148,7 +148,7 @@
             "id": "clip",
             "intent": "The snap that joins lid and keeper",
             "on": {"face": "block.end"},
-            "at": [{"id": "middle", "at_mm": [0, 0]}],
+            "at": [{"id": "barb", "at_mm": [-3.961, 0]}],
             "end": "catch",
             "toward_deg": 0,
             "length_mm": 15,
