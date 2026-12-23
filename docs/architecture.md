@@ -4,11 +4,11 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.98, draft. It implements Pflichtenheft version 0.19. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.99, draft. It implements Pflichtenheft version 0.19. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.98
+### Changes in version 0.99
 
-Version 0.98 fits a build into the 32,768 tokens of a small local model again (ACW-114, ACW-192, F-307; Appendix A version 0.33). Which tools a build always has, when the list is cut and the room it leaves are agent choices; the owner can change them.
+Version 0.99 fits a build into the 32,768 tokens of a small local model again (ACW-114, ACW-192, F-307; Appendix A version 0.33). Which tools a build always has, when the list is cut and the room it leaves are agent choices; the owner can change them.
 
 | Area | Change |
 | --- | --- |
@@ -17,6 +17,14 @@ Version 0.98 fits a build into the 32,768 tokens of a small local model again (A
 | Conversation | A plan names the tools its steps need. A step's check says what changed. |
 | Context builder | The tools' texts are shorter, a build's list is cut to its plan where the window is small, and one cut within a turn makes room for several calls. Tests hold a budget for each phase and for a build of 80 steps. |
 | Evaluation | The reference model can run in a window of a given size. |
+
+### Changes in version 0.98
+
+Version 0.98 lays a smooth loft as a cubic spline surface, so a section out of line no longer makes the loft swing at its far end (ACW-187, F-101; Appendix B version 0.16). The method, and the slope at the two ends, are agent choices the owner can change.
+
+| Area | Change |
+| --- | --- |
+| Worker API | The worker makes the surface of a smooth loft itself. Two profiles in a row in one place, and profiles out of order, are refused by name. |
 
 ### Changes in version 0.97
 
@@ -1379,6 +1387,9 @@ The core builds the request in `acw-core` (`rebuild::request`) from the part's f
 - A face reference is `{"face": <name>, "expect": "one" | "all"}`, with any alias replaced by its face name.
 - An axis is `{"axis": "X" | "Y" | "Z"}`, `{"sketch_line": "<sketch>.<line>"}`, where a side of a shape is `<shape>.<side>`, or `{"edge": [<name>, <name>], "expect": ...}`, each with `"reverse": true | false`. The worker gives it its sense as Appendix B, section 5.2 says.
 - A `revolve` sends `angle_deg`, 360 when the graph gives no angle. An angle within 1e-9 deg of 360 goes out as 360, so the core and the worker agree on whether the revolve has caps. A `loft` sends `ruled`, false by default; a `sweep` sends its `path` sketch. A sweep moves its profile along the path from where the profile lies, so the profile need not touch the path's start.
+- A `loft` with `ruled`, or through two profiles, is the kernel's ruled loft. The worker makes the surface of any other loft itself (`acw_geometry.loft`): the skinned surface of Piegl and Tiller, *The NURBS Book*, section 10.3.
+  - The kernel matches the sections, so each has the same number of curves. It can turn some of them round while it does; the worker turns those back, so that every section runs the same way about the loft's direction. The curves get one degree and one row of knots, and a cubic spline runs through each of their control points along the loft. Each section lies at its share of the way the control points travel (equation 10.8). At its two ends the spline takes the slope of the parabola through the three nearest sections, so three sections give that parabola.
+  - The kernel's own smooth loft (`BRepOffsetAPI_ThruSections`) is not used. Up to nine sections it lays one polynomial through all of them, of degree 8 for nine, which swings at its ends (Runge's phenomenon). From ten sections on its slopes at the two ends can be far off. With seven round sections 30 mm apart and the second one 20 mm out of line, the last gap strayed 1.98 mm at the outline; the spline strays 0.03 mm.
 - A `boolean` sends its `operation` and its `tool` body, which it uses up. A `pattern` sends its `features` with `linear` (`direction`, `count`, `spacing_mm`) or `polar` (`axis`, `count`, `angle_deg`, `step_deg`). The core works out the step, so the worker turns copy `i` by `i` steps (Appendix B, 4.3). A `mirror` sends its `plane`: a base plane with `offset_mm`, or a face reference.
 - A `hole` sends its `kind`, `diameter_mm`, `through`, and `depth_mm` when it is blind. Its points come as `points` (each with `id` and `at_mm` in the face's frame) or as the `sketch` whose points place it.
   - A hole by kind sends only numbers the rules engine made (F-503, AD-04). While it builds the request, the core reads the fit table of the part's target in `targets.lock`: the part's own target or the project's default (AD-13). The table must be that of the target's printer, or of the built-in printer an imported one names in `fit_printer`, and of the target's material, by its `fit_material` for one the user added. A part with no hole by kind reads no target. A part with one and no readable target is refused with `INVALID_INPUT` at the hole's `kind`. The numbers are in the feature's hash, so a new table gives the part a new version (AD-14).
@@ -1433,6 +1444,7 @@ The worker refuses geometry the request alone cannot rule out. These are `INVALI
 
 - a revolve profile on both sides of its axis;
 - a loft or sweep that spans no volume;
+- a smooth loft with two profiles in a row that lie in one place, or with a profile whose neighbours lie on the same side of its plane, since the loft would run back through itself;
 - a hole centre off its face, or a hole's sketch point off the face's plane. A centre may lie in a round hole of the face that the new hole covers, coaxial and no wider: a bearing seat over the opening of a seat on the far side, or over a screw hole;
 - a copied hole that lands outside every face of the body;
 - a copy that adds a loose solid, or that cuts nothing;
@@ -1441,7 +1453,7 @@ The worker refuses geometry the request alone cannot rule out. These are `INVALI
 
 A standard part's point may lie off the face it stands on, as a screw stands over its hole. A sketch's points must lie on that face's plane, and a hole must run square to it.
 
-Any body left without volume is `KERNEL_FAILED`.
+Any body left without volume is `KERNEL_FAILED`. So is a loft whose surface runs through itself so that the kernel takes all of space for its inside; the kernel's own check passes such a solid.
 
 A malformed request is JSON-RPC error `-32602`, and so is a `mesh_dir` the worker refuses ("Caches and meshes"). A rebuild that stops is error `-32000`, whose `data` holds `code` (`INVALID_INPUT`, `REF_NOT_FOUND`, `REF_AMBIGUOUS` or `KERNEL_FAILED`), `feature`, `message` and, for a reference, `reference`. The core turns it into the tool error of the same code.
 
