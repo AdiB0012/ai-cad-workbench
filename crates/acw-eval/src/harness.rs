@@ -133,6 +133,12 @@ impl Harness {
             let mut spec =
                 with_app_cache(worker_spec(setup.python.clone(), None), &app.join("cache"));
             spec.call_limit = WORKER_CALL;
+            spec.hidden_env = [
+                crate::models::ANTHROPIC_KEY_VAR,
+                crate::models::OPENAI_KEY_VAR,
+            ]
+            .map(str::to_string)
+            .to_vec();
             Arc::new(Supervisor::new([spec]))
         };
         let mut wb = Workbench::new();

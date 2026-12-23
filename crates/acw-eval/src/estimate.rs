@@ -5,11 +5,11 @@
 //! A run of the reference solutions sends the requests a real model's run
 //! would send, through the same agent: the instructions, the tool lists,
 //! the model summary and the growing conversation. Its replies report the
-//! tokens the context builder estimates (F-307). That is a lower bound: a
-//! real model reads the model before it builds, thinks, writes longer
-//! replies and repairs failed calls. The estimate shows the lower bound
-//! and a planning figure that multiplies it by [`PLANNING_FACTOR`], until
-//! a real run's results replace both.
+//! tokens the context builder estimates (F-307). Two factors turn that into
+//! dollars: [`COUNTED`], what Claude counts for the same text, gives the
+//! least a run costs; [`MORE_REPLIES`], what a real model does beyond the
+//! reference solution, gives the figure to plan with. A real run's results
+//! replace both.
 
 use std::fmt::Write as _;
 
@@ -17,18 +17,24 @@ use acw_gateway::anthropic::MODELS;
 
 use crate::report::RunResult;
 
-/// How many times the reference run's tokens a real model's run is taken
-/// to use, for planning: more replies, reads before each build, thinking
-/// and repairs. A guess until the first real run measures it.
-pub const PLANNING_FACTOR: f64 = 3.0;
+/// How many tokens Claude counts for one the context builder estimates. The
+/// live check of 2026-12-21 sent Act's tool list: Claude Sonnet 5.5 counted
+/// 17,532 tokens, and the estimate for its 36,620 bytes is about 12,500.
+pub const COUNTED: f64 = 1.4;
+
+/// How many times the reference run's requests a real model is taken to
+/// send: it reads the model before it builds, thinks, takes smaller steps
+/// and repairs failed calls. A guess until the first real run.
+pub const MORE_REPLIES: f64 = 2.0;
 
 /// The cost of one run on one model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cost {
     pub model: &'static str,
-    /// From the reference run's tokens: the least a run costs.
+    /// The reference run's tokens as Claude counts them: the least a run
+    /// costs.
     pub least_usd: f64,
-    /// [`PLANNING_FACTOR`] times that.
+    /// [`MORE_REPLIES`] times that.
     pub planning_usd: f64,
 }
 
@@ -42,12 +48,13 @@ pub fn costs(reference: &RunResult) -> Vec<Cost> {
         .iter()
         .filter_map(|(id, _)| {
             let price = acw_gateway::price::claude(id)?;
-            let least = (input * price.input_usd_per_mtok + output * price.output_usd_per_mtok)
+            let least = COUNTED
+                * (input * price.input_usd_per_mtok + output * price.output_usd_per_mtok)
                 / 1_000_000.0;
             Some(Cost {
                 model: id,
                 least_usd: least,
-                planning_usd: least * PLANNING_FACTOR,
+                planning_usd: least * MORE_REPLIES,
             })
         })
         .collect()
@@ -74,10 +81,12 @@ pub fn render(reference: &RunResult, runs_per_month: u32) -> String {
     let _ = writeln!(out);
     let _ = writeln!(
         out,
-        "A real model sends more: it reads before it builds, thinks, and repairs \
-         failed calls. The planning column takes {PLANNING_FACTOR} times the \
-         reference run until a real run measures it. Prices: `acw_gateway::price`, \
-         without prompt caching, which the app does not use yet."
+        "Claude counts about {COUNTED} tokens for one of these (measured), which \
+         gives the least a run costs. A real model also reads before it builds, \
+         thinks and repairs failed calls: the planning column takes \
+         {MORE_REPLIES} times as many, a guess until a real run measures it. \
+         Prices: `acw_gateway::price`, without prompt caching, which the app does \
+         not use yet."
     );
     let _ = writeln!(out);
     let _ = writeln!(
@@ -146,19 +155,25 @@ mod tests {
             .iter()
             .find(|c| c.model == "claude-sonnet-5-5")
             .unwrap();
-        // 1M input at $2 and 0.1M output at $10.
-        assert!((sonnet.least_usd - 3.0).abs() < 1e-9, "{sonnet:?}");
-        assert!((sonnet.planning_usd - 3.0 * PLANNING_FACTOR).abs() < 1e-9);
+        // 1M input at $2 and 0.1M output at $10, as Claude counts them.
+        assert!(
+            (sonnet.least_usd - 3.0 * COUNTED).abs() < 1e-9,
+            "{sonnet:?}"
+        );
+        assert!((sonnet.planning_usd - 3.0 * COUNTED * MORE_REPLIES).abs() < 1e-9);
         let haiku = costs
             .iter()
             .find(|c| c.model == "claude-haiku-5-5")
             .unwrap();
         // The base prices, though the run's total is past the long-prompt
         // threshold: each request is far below it.
-        assert!((haiku.least_usd - (0.10 + 0.05)).abs() < 1e-9, "{haiku:?}");
+        assert!(
+            (haiku.least_usd - (0.10 + 0.05) * COUNTED).abs() < 1e-9,
+            "{haiku:?}"
+        );
         let text = render(&run, 30);
         assert!(
-            text.contains("| claude-sonnet-5-5 | $3.00 | $9.00 | $270.00 |"),
+            text.contains("| claude-sonnet-5-5 | $4.20 | $8.40 | $252.00 |"),
             "{text}"
         );
         assert!(text.contains("about 100000 tokens"), "{text}");

@@ -1,0 +1,59 @@
+# The agent evaluation suite
+
+20 tasks that measure how well a model builds parts with the app (spec section 10, "Agent evaluation suite"; AC-01, AC-02). How the runner works, and what passes a task, is in `docs/architecture.md`, "Evaluation".
+
+| Folder | Holds |
+| --- | --- |
+| `tasks/` | One file per task: what the user says and does, and the hidden checks |
+| `reference/` | A right answer to each task, which plays the model in the tests |
+| `setup/` | The hand edits that build the project a task starts from |
+
+No model sees any of these files. Only the user's messages reach it.
+
+## Run it
+
+The runner needs the geometry worker's Python: `ACW_PYTHON`, or the one in `target/python-runtime` (`memory.md`, "Session notes").
+
+```bash
+cargo run -p acw-eval -- list
+cargo run -p acw-eval -- run --model reference
+cargo run -p acw-eval -- run --model reference --task plate-two-holes
+```
+
+The reference solutions are free and prove the tasks. A real model:
+
+| Model | `--model` | Key | Cost |
+| --- | --- | --- | --- |
+| Claude on the API | `anthropic:claude-sonnet-5-5` | `ACW_LIVE_ANTHROPIC_KEY` | Per token: ask the owner first |
+| Claude on the plan | `claude-code:claude-sonnet-5-5` | Claude Code, signed in on this computer | Counts against the plan's limits |
+| A local model | `openai-compatible:<model>@http://127.0.0.1:11434/v1` | none | None |
+| Another server | `openai-compatible:<model>@<base url>` | `ACW_EVAL_OPENAI_KEY`, if it takes one | The server's |
+
+- `cargo run -p acw-eval -- estimate` says what a run costs on each Claude model, from the reference solutions.
+- `--max-usd 5` starts no further task once the run has cost 5 US dollars. The task that runs still ends, so a run can cost a little more. A model whose price is unknown is not held.
+- `--min-pass 0.70` fails a run below that pass rate: 0.70 for AC-01, 0.40 for AC-02.
+- `--window` sets the context window the turns go by: `detected`, `unknown` (nothing is cut) or a number of tokens (F-307).
+
+On GitHub, "Agent evaluation" (`.github/workflows/eval.yml`) runs it by hand, and every release runs it.
+
+## Read the results
+
+A run writes to `target/eval/<model>/<start time>/`:
+
+- `summary.md`: the pass rate, the comparison with the last run, and why each task failed;
+- `results.json`: the same in numbers;
+- `transcripts/`: each conversation, with every tool call. Read these for what no check measures: whether the model claims to be done before Verify, or argues with a failed verdict;
+- `projects/`: each project as the model left it. The app opens them.
+
+`latest.json` beside these folders is the last whole run, which the next one is compared with.
+
+## Write a task
+
+1. Write `tasks/<id>.toml` as a user would speak: no tool names, no hint at a check. Give every size, unless the task is about a missing one.
+2. Change a part that is there, in a second round or on a project from `setup/`, so references have to hold.
+3. Measure the result, not the way: prefer a box, a volume and holes to a feature type, since a part can be built in several ways. Use `feature` only where the type is the point, such as a pin that must take the fit table's clearance.
+4. Never write a diameter that the fit table gives: a `hole` check names the kind and the size, and the runner asks the rules engine.
+5. Write `reference/<id>.json`, a right answer, and run it: `--model reference --task <id>`.
+6. Plant a mistake in `crates/acw-eval/tests/eval_tasks.rs` when the task measures something no other one does.
+
+The fields of a task and every kind of check are in `crates/acw-eval/src/task.rs`.

@@ -1,0 +1,96 @@
+# The agent evaluation suite on one Claude model, by hand (spec section 10,
+# ACW-74; eval/README.md). A run spends API credits. Spec section 10 also
+# wants it nightly: that schedule waits for the owner's decision on its cost
+# (memory.md), so there is no `schedule` here.
+name: Agent evaluation
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: The Claude model to evaluate
+        type: choice
+        options:
+          - claude-sonnet-5-5
+          - claude-opus-5-5
+          - claude-haiku-5-5
+          - claude-fable-5-2
+        default: claude-sonnet-5-5
+      tasks:
+        description: Only these tasks, by id, with spaces between them (all when empty)
+        type: string
+        default: ""
+      max_usd:
+        description: Start no further task once the run has cost this many US dollars
+        type: string
+        default: "20"
+
+permissions:
+  contents: read
+
+# One run at a time, so each is compared with the one before it.
+concurrency:
+  group: eval
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  eval:
+    name: ${{ inputs.model }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # The packages ci.yml installs for the app's crate.
+      - name: Linux packages
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          libwebkit2gtk-4.1-dev libsoup-3.0-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: The geometry worker's Python
+        run: |
+          python -m pip install --require-hashes --only-binary=":all:" -r workers/build-tools.txt
+          python workers/stage_runtime.py --target x86_64-unknown-linux-gnu --out target/python-runtime
+      # The build runs without the key, so no build script can read it.
+      - name: Build the evaluation runner
+        run: cargo build -p acw-eval --release --locked
+      # The last run's results, which this one is compared with. The key
+      # never matches, so the newest run with this prefix is restored.
+      - uses: actions/cache@v6
+        with:
+          path: target/eval/*/latest.json
+          key: eval-results-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: eval-results-
+      - name: Run the suite
+        env:
+          # Without the secret the run stops before the first task.
+          ACW_LIVE_ANTHROPIC_KEY: ${{ secrets.ACW_LIVE_ANTHROPIC_KEY }}
+          # The inputs reach the shell as variables, never as script text.
+          MODEL: ${{ inputs.model }}
+          TASKS: ${{ inputs.tasks }}
+          MAX_USD: ${{ inputs.max_usd }}
+        run: |
+          set -eu
+          args=(--model "anthropic:$MODEL" --max-usd "$MAX_USD")
+          read -ra tasks <<< "$TASKS"
+          for task in "${tasks[@]}"; do args+=(--task "$task"); done
+          target/release/acw-eval run "${args[@]}"
+      - name: Summary
+        if: always()
+        run: cat target/eval/*/*/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: evaluation-${{ inputs.model }}
+          path: |
+            target/eval/*/*/results.json
+            target/eval/*/*/summary.md
+            target/eval/*/*/transcripts/
+          retention-days: 90

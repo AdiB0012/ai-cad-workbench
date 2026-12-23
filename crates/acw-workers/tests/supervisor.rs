@@ -46,6 +46,22 @@ async fn a_worker_starts_on_its_first_call() {
     sup.shutdown().await;
 }
 
+/// NF-13: a key in this process's environment stays out of the worker's.
+/// `CARGO_MANIFEST_DIR` stands for it: cargo sets it for every test.
+#[tokio::test]
+async fn a_hidden_variable_does_not_reach_the_worker() {
+    let name = "CARGO_MANIFEST_DIR";
+    assert!(std::env::var_os(name).is_some());
+    let mut hiding = spec("hiding");
+    hiding.hidden_env = vec![name.into()];
+    let sup = Supervisor::new([spec("open"), hiding]);
+    let ask = json!({ "name": name });
+    let open = sup.call("open", "has_env", ask.clone()).await.unwrap();
+    let hidden = sup.call("hiding", "has_env", ask).await.unwrap();
+    assert_eq!((open, hidden), (json!(true), json!(false)));
+    sup.shutdown().await;
+}
+
 /// NF-04: tool-call overhead without geometry work is under 50 ms.
 #[tokio::test]
 async fn a_warm_call_is_far_below_50_ms() {
