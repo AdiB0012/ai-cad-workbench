@@ -144,7 +144,7 @@ export function formFor(tool: MenuTool, target: Target): ToolForm | null {
 }
 
 /** The order the menu lists its tools in; the others follow by name. */
-const ORDER = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve'];
+const ORDER = ['add_fillet', 'add_chamfer', 'add_hole', 'add_pin', 'add_alignment_pin', 'add_snap_fit', 'add_standard_part', 'add_shell', 'add_mirror', 'add_revolve'];
 
 /** The forms the menu offers for `target`, in the menu's order. */
 export function formsFor(tools: MenuTool[], target: Target | null): ToolForm[] {
@@ -158,7 +158,7 @@ export function formsFor(tools: MenuTool[], target: Target | null): ToolForm[] {
 export type Values = Record<string, string | boolean | string[]>;
 
 /** The feature types a mirror copies from its body (Appendix B, 4.3). It also copies a standard part, which has no body. */
-const COPIED = ['extrude', 'revolve', 'loft', 'sweep', 'hole', 'pin', 'alignment_pin', 'dovetail', 'pattern', 'mirror'];
+const COPIED = ['extrude', 'revolve', 'loft', 'sweep', 'hole', 'pin', 'alignment_pin', 'dovetail', 'snap_fit', 'pattern', 'mirror'];
 
 /**
  * The features of `part` that a field naming one offers, by id: the

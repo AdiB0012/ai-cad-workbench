@@ -1,0 +1,79 @@
+# The stiffness of printed test bars that a cantilever snap fit's strain
+# limit takes (F-503).
+#
+# A snap fit's arm may bend only so far that its root stays elastic. The
+# strain limit is the strain at which a test bar would reach its tensile
+# strength if it stayed elastic: the material's tensile strength (F-502)
+# over the Young's modulus here, the smaller of along the layers (X-Y) and
+# across them (Z). The moduli come from the datasheet of the filament the
+# built-in material is based on, for the same test bars as its strength.
+#
+# A material the user added builds with the moduli of the built-in
+# material it was copied from, as it builds with its fit tables. TPU is an
+# elastomer and has no entry: the cantilever rules hold for rigid plastics.
+#
+# Every group of values cites its sources, keys in [sources].
+
+schema_version = 1
+
+[moduli.pla]
+youngs_xy_mpa = 2580.0
+youngs_z_mpa = 2060.0
+cite = ["bambu-pla-basic"]
+
+[moduli.petg]
+youngs_xy_mpa = 2780.0
+youngs_z_mpa = 2550.0
+cite = ["bambu-petg-basic"]
+
+[moduli.abs]
+youngs_xy_mpa = 2200.0
+youngs_z_mpa = 1960.0
+cite = ["bambu-abs"]
+
+[moduli.asa]
+youngs_xy_mpa = 2450.0
+youngs_z_mpa = 2120.0
+cite = ["bambu-asa"]
+
+# Dry test bars. The same datasheet's bars that took up water are far
+# softer: 724 MPa along the layers and 660 MPa across them.
+[moduli.pa]
+youngs_xy_mpa = 2703.0
+youngs_z_mpa = 2209.0
+cite = ["polymaker-copa"]
+
+[moduli.pa-cf]
+youngs_xy_mpa = 3860.0
+youngs_z_mpa = 2180.0
+cite = ["bambu-paht-cf"]
+
+[sources.bambu-pla-basic]
+title = "Bambu PLA Basic Technical Data Sheet V3.0 (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/filament-acc/abs-asa-pc/bambu_pla_basic_technical_data_sheet.pdf"
+checked = "2026-12-22"
+
+[sources.bambu-petg-basic]
+title = "Bambu PETG Basic Technical Data Sheet (Bambu Lab Store)"
+url = "https://store.bblcdn.com/s7/default/696ec1d873084d049c735f3defc4610c/Bambu_PETG_Basic_Technical_Data_Sheet.pdf"
+checked = "2026-12-22"
+
+[sources.bambu-abs]
+title = "Bambu ABS Technical Data Sheet V3 (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/filament-acc/abs-asa-pc/bambu_abs_technical_data_sheet_v3.pdf"
+checked = "2026-12-22"
+
+[sources.bambu-asa]
+title = "Bambu ASA Technical Data Sheet (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/filament-acc/abs-asa-pc/6eaf4c432d1d4014a1975e55a55ed00b.pdf"
+checked = "2026-12-22"
+
+[sources.polymaker-copa]
+title = "PolyMide CoPA Technical Data Sheet (Polymaker Wiki)"
+url = "https://wiki.polymaker.com/polymaker-products/more-about-our-products/documents/technical-data-sheets/nylon/polymide-tm-copa"
+checked = "2026-12-22"
+
+[sources.bambu-paht-cf]
+title = "Bambu PAHT-CF Technical Data Sheet (Bambu Lab Wiki)"
+url = "https://wiki.bambulab.com/filament-acc/asacf-pahtcf/65f1b18a6d6142d794a1a6a00f1496ef.pdf"
+checked = "2026-12-22"

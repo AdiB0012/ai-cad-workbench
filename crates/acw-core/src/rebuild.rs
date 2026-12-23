@@ -30,7 +30,7 @@ use crate::graph::{
     Count, Direction, Dovetail, DovetailEnd, Entity, Expect, Extrude, FaceRef, Feature, Fillet,
     FitClass, Hole, HoleAt, HoleKind, HolePoint, Loft, MAIN_BODY, Mirror, NamedEdgeRef, Operation,
     PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Revolve, SCHEMA_VERSION, Shell,
-    ShellDirection, Sketch, StandardAt, StandardPart, Sweep,
+    ShellDirection, Sketch, SnapEnd, SnapFit, StandardAt, StandardPart, Sweep,
 };
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
@@ -39,6 +39,7 @@ use crate::state::ProjectState;
 use crate::units::Dimension;
 use acw_rules::hole;
 use acw_rules::joint::{self, PinKind};
+use acw_rules::snap;
 
 /// A revolve's default angle, and the most it may turn.
 const FULL_TURN_DEG: f64 = 360.0;
@@ -121,6 +122,7 @@ pub fn build(graph: &PartGraph, values: &Evaluation, fits: &Fits) -> Result<Buil
             Feature::Pin(f) => r.pin(&PinView::joint(f))?,
             Feature::AlignmentPin(f) => r.pin(&PinView::alignment(f))?,
             Feature::Dovetail(f) => r.dovetail(f)?,
+            Feature::SnapFit(f) => r.snap_fit(f)?,
         };
         let hash = hash(&resolved);
         if let Value::Object(map) = &mut resolved {
@@ -174,7 +176,7 @@ pub fn part_build(
         Fits::of_part(state, id)
     } else {
         Fits::Missing(format!(
-            "part {id:?} has no hole by kind, pin hole or dovetail slot"
+            "part {id:?} has no hole by kind, pin hole, dovetail slot or snap fit"
         ))
     };
     let built = build(&graph, values, &fits)?;
@@ -199,13 +201,16 @@ pub fn part_build(
 }
 
 /// Whether `feature` takes its numbers from the fit table: a hole by kind,
-/// a pin's hole or a dovetail's slot.
+/// a pin's hole, a dovetail's slot or a snap fit's catch, or from the
+/// target's material, which the table comes with: a snap fit's hook.
 fn takes_fits(feature: &Feature) -> bool {
     match feature {
         Feature::Hole(h) => h.kind != HoleKind::Plain && !h.suppressed,
         Feature::Pin(p) => p.end == PinEnd::Hole && !p.suppressed,
         Feature::AlignmentPin(p) => p.end == PinEnd::Hole && !p.suppressed,
         Feature::Dovetail(d) => d.end == DovetailEnd::Slot && !d.suppressed,
+        // A hook takes the material's strength, which comes with the table.
+        Feature::SnapFit(s) => !s.suppressed,
         _ => false,
     }
 }
@@ -491,6 +496,13 @@ fn dovetail_end(end: DovetailEnd) -> &'static str {
     }
 }
 
+fn snap_end(end: SnapEnd) -> &'static str {
+    match end {
+        SnapEnd::Hook => "hook",
+        SnapEnd::Catch => "catch",
+    }
+}
+
 /// A pin or an alignment pin, which the core resolves alike (F-503): the
 /// two types have the same fields, and the rules engine sizes them by
 /// their kind.
@@ -772,6 +784,7 @@ impl<'g> Resolver<'g> {
             Feature::Pin(f) => return self.pin_faces(&PinView::joint(f), name),
             Feature::AlignmentPin(f) => return self.pin_faces(&PinView::alignment(f), name),
             Feature::Dovetail(f) => return Self::dovetail_faces(f, name),
+            Feature::SnapFit(f) => return self.snap_faces(f, name),
         };
         let role = match (&name.key, &name.tail) {
             (None, Tail::Role(role)) => role,
@@ -1116,6 +1129,44 @@ impl<'g> Resolver<'g> {
             Role::Start | Role::End => true,
             Role::Top => f.end == DovetailEnd::Tail,
             Role::Floor => f.end == DovetailEnd::Slot,
+            _ => false,
+        };
+        if made { Ok(()) } else { Err(roles.into()) }
+    }
+
+    /// A snap fit's names, each with its point's id as key. A hook's arm
+    /// makes `.side[front]`, on the hook's side, `.side[back]`,
+    /// `.side[left]` and `.side[right]`, as seen looking the way the hook
+    /// points; `.top`, its tip; `.chamfer`, the hook's lead; `.under`, the
+    /// hook's square underside; and `.face[front]` and `.face[back]`, the
+    /// fillets at its root. A catch makes `.side[front]`, the far side the
+    /// way the arm goes in, `.side[back]`, the side the hook holds on,
+    /// `.side[left]`, `.side[right]` and `.floor`, where the pocket stops
+    /// inside the part (Appendix B, 4.3).
+    fn snap_faces(&self, f: &SnapFit, name: &FaceName) -> Result<(), String> {
+        let roles = match f.end {
+            SnapEnd::Hook => {
+                "a snap fit's hook makes [<point id>].side[front], .side[back], .side[left], \
+                 .side[right], .top, .chamfer, .under, .face[front] and .face[back]"
+            }
+            SnapEnd::Catch => {
+                "a snap fit's catch makes [<point id>].side[front], .side[back], .side[left], \
+                 .side[right], and .floor where it stops inside the part"
+            }
+        };
+        let (Some(Key::Id(point)), Tail::Role(role)) = (&name.key, &name.tail) else {
+            return Err(roles.into());
+        };
+        if let Some(points) = self.at_points(&f.at)
+            && !points.contains(&point.as_str())
+        {
+            return Err(format!("it has no point {point:?}"));
+        }
+        let made = match role {
+            Role::Side(side) => ["front", "back", "left", "right"].contains(&side.as_str()),
+            Role::Top | Role::Chamfer | Role::Under => f.end == SnapEnd::Hook,
+            Role::FaceOf(side) => f.end == SnapEnd::Hook && (side == "front" || side == "back"),
+            Role::Floor => f.end == SnapEnd::Catch,
             _ => false,
         };
         if made { Ok(()) } else { Err(roles.into()) }
@@ -1644,7 +1695,7 @@ impl<'g> Resolver<'g> {
             ));
         }
         let (target, table) = match self.fits {
-            Fits::Table { target, table } => (target, table),
+            Fits::Table { target, table, .. } => (target, table),
             Fits::Missing(reason) => {
                 return Err(self.error(
                     id,
@@ -1683,7 +1734,7 @@ impl<'g> Resolver<'g> {
         what: &str,
     ) -> Result<(&'g String, &'g acw_rules::fit::FitTable), Error> {
         match self.fits {
-            Fits::Table { target, table } => Ok((target, table)),
+            Fits::Table { target, table, .. } => Ok((target, table)),
             Fits::Missing(reason) => Err(self.error(
                 id,
                 field,
@@ -1754,6 +1805,87 @@ impl<'g> Resolver<'g> {
         }
         if let Some((target, table)) = table {
             self.took(id, target, table, FitSize::Pin(sized));
+        }
+        self.faces_on.insert(id, body);
+        Ok(out)
+    }
+
+    /// One end of a snap fit (F-503): arms with hooks standing on a planar
+    /// face, whose thickness the rules engine sizes from the material's
+    /// strain limit, or the pockets the hooks spring into, which it sizes
+    /// from the part's fit table (AD-04, AD-13).
+    fn snap_fit(&mut self, f: &'g SnapFit) -> Result<Value, Error> {
+        let id = f.id.as_str();
+        let on = self.face(id, "on.face", &f.on)?;
+        let body = self.worked_on(id, f.body.as_deref())?;
+        self.lies_on(id, "on.face", &on["face"], body)?;
+        let toward = self
+            .quantity(id, "toward", &f.toward, Dimension::ANGLE)?
+            .rem_euclid(FULL_TURN_DEG);
+        let length = self.positive(id, "length", &f.length)?;
+        let width = self.positive(id, "width", &f.width)?;
+        let undercut = self.positive(id, "undercut", &f.undercut)?;
+        let mut out = json!({
+            "id": id, "type": "snap_fit", "body": body, "on": on, "end": snap_end(f.end),
+            "toward_deg": toward,
+        });
+        let catch = match f.end {
+            SnapEnd::Hook => {
+                let what = "a snap fit's hook";
+                let material = match self.fits {
+                    Fits::Table { material, .. } => material,
+                    Fits::Missing(reason) => {
+                        return Err(self.error(
+                            id,
+                            "end",
+                            format!(
+                                "{what} takes its thickness from the part's material, and {reason}"
+                            ),
+                        ));
+                    }
+                };
+                let rules = snap::builtin().map_err(|e| self.error(id, "end", e.to_string()))?;
+                let limit = rules
+                    .strain_limit(material)
+                    .map_err(|e| self.error(id, "end", e.to_string()))?;
+                let sized = snap::hook(length, width, undercut, f.use_, limit, &material.id)
+                    .map_err(|e| self.error(id, "length", e.to_string()))?;
+                // Only the numbers the worker builds go out: the use, the
+                // strain and the material are no geometry, and the request
+                // hashes into the part's version (AD-14).
+                out["length_mm"] = json!(sized.length_mm);
+                out["width_mm"] = json!(sized.width_mm);
+                out["undercut_mm"] = json!(sized.undercut_mm);
+                out["thickness_mm"] = json!(sized.thickness_mm);
+                out["root_fillet_mm"] = json!(sized.root_fillet_mm);
+                out["lead_mm"] = json!(sized.lead_mm);
+                None
+            }
+            SnapEnd::Catch => {
+                let (target, table) = self.table(id, "end", "a snap fit's catch")?;
+                let sized = snap::catch(width, undercut, f.fit, Some(table))
+                    .map_err(|e| self.error(id, "end", e.to_string()))?;
+                out["width_mm"] = json!(sized.width_mm);
+                out["length_mm"] = json!(sized.length_mm);
+                out["depth_mm"] = json!(sized.depth_mm);
+                Some((target, table, sized))
+            }
+        };
+        match &f.at {
+            HoleAt::Points(points) => {
+                out["points"] = self.listed_points(id, "a snap fit", points)?
+            }
+            HoleAt::Sketch { sketch } => out["sketch"] = self.point_sketch(id, sketch)?,
+            HoleAt::CrossPart(_) => {
+                return Err(self.error(
+                    id,
+                    "at",
+                    "snap fits at an interface's points come in R2 (Appendix B, 5.3)",
+                ));
+            }
+        }
+        if let Some((target, table, sized)) = catch {
+            self.took(id, target, table, FitSize::SnapCatch(sized));
         }
         self.faces_on.insert(id, body);
         Ok(out)
@@ -1952,6 +2084,7 @@ impl<'g> Resolver<'g> {
                 Feature::Sweep(x) => Some(x.operation),
                 Feature::Hole(_) | Feature::Pattern(_) | Feature::Mirror(_) => None,
                 Feature::Pin(_) | Feature::AlignmentPin(_) | Feature::Dovetail(_) => None,
+                Feature::SnapFit(_) => None,
                 Feature::StandardPart(_) => None,
                 other => {
                     return Err(self.error(
@@ -1959,7 +2092,8 @@ impl<'g> Resolver<'g> {
                         &field,
                         format!(
                             "{target:?} is {}; {what} copies extrudes, revolves, lofts, sweeps, \
-                             holes, standard parts, pins, dovetails, patterns and mirrors",
+                             holes, standard parts, pins, dovetails, snap fits, patterns and \
+                             mirrors",
                             kind(other)
                         ),
                     ));

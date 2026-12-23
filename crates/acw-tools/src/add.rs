@@ -16,8 +16,10 @@
 //! measurements come from that rebuild (Appendix A, 2.2), except a
 //! sketch's, which the core takes from the sketch itself ([`sketch`]).
 
-use acw_core::fits::FitUse;
+use acw_core::fits::{FitUse, Fits};
+use acw_core::graph::{SnapEnd, SnapUse};
 use acw_core::{ChangeSet, Intent, ProjectState, standard};
+use acw_rules::snap;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -32,6 +34,7 @@ use crate::tools::add_dovetail::AddDovetailInput;
 use crate::tools::add_pattern::AddPatternInput;
 use crate::tools::add_pin::AddPinInput;
 use crate::tools::add_sketch::AddSketchInput;
+use crate::tools::add_snap_fit::AddSnapFitInput;
 use crate::tools::add_standard_part::AddStandardPartInput;
 use crate::tools::create_part::{CreatePartInput, PartMeasure};
 use crate::tools::edit_sketch::EditSketchInput;
@@ -265,6 +268,84 @@ pub fn dovetail(
     }
     fit_measure(&mut outcome, &fits, input.id.as_str());
     Ok(outcome)
+}
+
+/// `add_snap_fit@1` (F-503): as [`pin`], with a snap fit's numbers. A
+/// hook gives the arm's thickness, its root fillet, its lead and the
+/// strain it bends to, which the rules engine takes from the part's
+/// material; a catch gives its pocket's width, length and depth, which it
+/// takes from the part's fit table, with `FIT_UNCALIBRATED` on a default
+/// table (F-501).
+pub fn snap_fit(
+    input: &AddSnapFitInput,
+    ctx: &Context,
+    model: &ProjectState,
+) -> Result<Outcome, ToolError> {
+    let added = added("snap_fit", input, ctx, model)?;
+    let built = built(model, &added);
+    let mut outcome = rebuilt(added, false);
+    let Some((request, fits)) = built else {
+        return Ok(outcome);
+    };
+    let Some(Value::Object(snap)) = feature_in(&request, input.id.as_str()) else {
+        return Ok(outcome);
+    };
+    let hook = input.end == SnapEnd::Hook;
+    let keys: &[&str] = if hook {
+        &["thickness_mm", "root_fillet_mm", "lead_mm"]
+    } else {
+        &["width_mm", "length_mm", "depth_mm"]
+    };
+    for key in keys {
+        if let Some(value) = snap.get(*key) {
+            outcome.measure.insert((*key).into(), value.clone());
+        }
+    }
+    outcome
+        .measure
+        .insert("snaps".into(), json!(point_ids(&request, &snap)));
+    if !hook {
+        fit_measure(&mut outcome, &fits, input.id.as_str());
+        return Ok(outcome);
+    }
+    // A hook's numbers come from the material, not a fit table. They are
+    // no geometry, so the rebuild request leaves them out (AD-14): the
+    // rules engine gives them again, from the numbers it resolved.
+    if let Some(sized) = hook_size(model, input.part.as_str(), &snap, input.use_) {
+        outcome
+            .measure
+            .insert("strain_pct".into(), json!(sized.strain_pct));
+        outcome.measure.insert(
+            "fit_source".into(),
+            json!(format!("material:{}", sized.material)),
+        );
+    }
+    Ok(outcome)
+}
+
+/// A hook as the rules engine sizes it for `part`'s material, from the
+/// numbers its rebuild request resolved. None when the part has no
+/// material with a strain limit, which the rebuild has refused already.
+fn hook_size(
+    model: &ProjectState,
+    part: &str,
+    snap: &Map<String, Value>,
+    use_: SnapUse,
+) -> Option<snap::HookSize> {
+    let Fits::Table { material, .. } = Fits::of_part(model, part) else {
+        return None;
+    };
+    let limit = snap::builtin().ok()?.strain_limit(&material).ok()?;
+    let number = |key: &str| snap.get(key).and_then(Value::as_f64);
+    snap::hook(
+        number("length_mm")?,
+        number("width_mm")?,
+        number("undercut_mm")?,
+        use_,
+        limit,
+        &material.id,
+    )
+    .ok()
 }
 
 /// `add_standard_part@1` (F-401): as [`feature`], with the size's name, its

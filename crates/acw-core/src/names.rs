@@ -245,9 +245,9 @@ impl<'t> Parser<'t> {
                     self.at = start;
                     return Err(self.fail(
                         "expected a role: start, end, side[..], face, face[..], inner[..], wall, \
-                         floor, nut, seat or opening; top, outer or chamfer, as pins and \
-                         dovetails name them; or a standard part's top, bottom, outer, bore, \
-                         flats, chamfer, head, under, shank or socket",
+                         floor, nut, seat or opening; top, outer, chamfer or under, as pins, \
+                         dovetails and snap fits name them; or a standard part's top, bottom, \
+                         outer, bore, flats, chamfer, head, under, shank or socket",
                     ));
                 }
             },
