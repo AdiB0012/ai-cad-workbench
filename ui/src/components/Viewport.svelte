@@ -8,6 +8,7 @@
   import type { Theme, View } from '../lib/view.svelte';
   import { MeshLoader, type LoadedBody } from '../lib/viewport/loader';
   import { measure, refFor, type FaceRef, type Line, type Picked } from '../lib/viewport/measure';
+  import { SMOOTH_LINES, type SmoothLines } from '../lib/viewport/mesh';
   import { at, share, snapped, stepFor } from '../lib/viewport/section';
   import {
     ViewportScene,
@@ -54,11 +55,13 @@
   /** Meshes that did not load, as `[part, why]`. */
   let unloaded = $state<[string, string][]>([]);
   /**
-   * The view settings: a cut across the model and see-through bodies. They
-   * belong to the window, not to the model (AD-01).
+   * The view settings: a cut across the model, see-through bodies, and how
+   * the lines between smoothly joined faces show. They belong to the window,
+   * not to the model (AD-01).
    */
   let section = $state<Section | null>(null);
   let transparent = $state(false);
+  let smoothLines = $state<SmoothLines>('lighter');
   /** The standard view the camera shows, or `null` once the user turned it (F-109). */
   let shownView = $state<StandardView | null>(null);
   /** Where the model begins and ends along the section's axis, in mm. */
@@ -473,6 +476,15 @@
           run: () => look(current, standard),
         }),
       ),
+      ...SMOOTH_LINES.map((how) =>
+        actions.register({
+          id: `viewport.smooth.${how}`,
+          label: () => 'viewport.smoothLines',
+          params: () => ({ how: t(`viewport.smooth.${how}`) }),
+          pressed: () => smoothLines === how,
+          run: () => (smoothLines = how),
+        }),
+      ),
       actions.register({
         id: 'viewport.section',
         label: () => 'viewport.section',
@@ -749,6 +761,10 @@
     scene?.setTransparent(transparent);
   });
 
+  $effect(() => {
+    scene?.setSmoothLines(smoothLines);
+  });
+
   // The grid follows the theme.
   $effect(() => {
     void theme;
@@ -775,6 +791,7 @@
     data-standard-parts={drawn.standardParts}
     data-section={section ? `${section.axis}:${section.at.toFixed(2)}` : undefined}
     data-transparent={transparent}
+    data-smooth-lines={smoothLines}
     data-picked={highlighted}
     data-marked={marked}
     data-ghost={ghosted}
@@ -817,7 +834,7 @@
         <ActionButton id="viewport.transparency"><Icon name="transparency" /></ActionButton>
         <ActionButton id="viewport.fit"><Icon name="fit" /></ActionButton>
       </div>
-      <ViewMenu shown={shownView} />
+      <ViewMenu shown={shownView} smooth={smoothLines} />
     {/if}
     {#if measuring}
       <section class="measure" aria-label={t('viewport.measurePanel')}>

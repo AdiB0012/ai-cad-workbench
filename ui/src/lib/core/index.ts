@@ -10,10 +10,12 @@ declare global {
   interface Window {
     /** Set only when the UI runs without the app, against the mocked core. */
     __acwMockCore?: MockCore;
-    /** Set with the mocked core: where a point of the model shows on the canvas, for UI tests. */
+    /** Set with the mocked core: where a point of the model shows on the canvas, and what a click there picks, for UI tests. */
     __acwScene?: {
       screenPoint(at: [number, number, number]): [number, number];
       extent(axis: 'x' | 'y' | 'z'): [number, number] | null;
+      pickEdgeOrFace(x: number, y: number): { body: string; face: number } | { body: string; faces: [number, number] } | null;
+      setSelected(faces: { body: string; face: number }[], edges: { body: string; a: number[]; b: number[] }[]): void;
     };
   }
 }

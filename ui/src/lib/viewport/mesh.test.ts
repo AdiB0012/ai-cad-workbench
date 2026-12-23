@@ -1,13 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { boxMesh } from '../core/mock-mesh';
-import { MeshError, edgeSegments, parseMesh, segmentEdges } from './mesh';
+import { MeshError, edgeLines, parseMesh } from './mesh';
 
-/** A plate with a hole, 60 × 40 × 6 mm, as the geometry worker wrote it. */
-function workerPlate(): ArrayBuffer {
-  const bytes = readFileSync(new URL('./fixtures/plate-with-hole.bin', import.meta.url));
+/** A mesh as the geometry worker wrote it. */
+function fixture(name: string): ArrayBuffer {
+  const bytes = readFileSync(new URL(`./fixtures/${name}.bin`, import.meta.url));
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 }
+
+/** A plate with a hole, 60 × 40 × 6 mm. */
+const workerPlate = () => fixture('plate-with-hole');
+/** The plate `golden/shapes/requests/rounded_plate.json` makes: round corners, and a rounded edge around its top. */
+const roundedPlate = () => fixture('rounded-plate');
 
 /** Every triangle's winding normal, dotted with the way out of the box's middle. */
 function outward(mesh: ReturnType<typeof parseMesh>, centre: [number, number, number]): number[] {
@@ -61,7 +66,7 @@ describe('parseMesh', () => {
     };
     expect(() => parseMesh(new ArrayBuffer(8))).toThrow(MeshError);
     expect(broken((b) => b.setUint8(0, 0x58))).toThrow('not a mesh file');
-    expect(broken((b) => b.setUint32(4, 2, true))).toThrow('layout 2');
+    expect(broken((b) => b.setUint32(4, 1, true))).toThrow('layout 1');
     expect(broken(() => {}, good.byteLength - 4)).toThrow('cut short');
     // A triangle that points past the vertices.
     const vertices = 24;
@@ -72,27 +77,39 @@ describe('parseMesh', () => {
   });
 });
 
-describe('edgeSegments', () => {
-  it('turns each edge polyline into line segments', () => {
+describe('edgeLines', () => {
+  it('turns each edge polyline into line segments, and names the edge of each', () => {
     const box = parseMesh(boxMesh([0, 0, 0], [1, 1, 1]));
-    // Twelve edges of two points: one segment each.
-    expect(edgeSegments(box).length).toBe(12 * 6);
+    // Twelve sharp edges of two points: one segment each.
+    const { points, edges } = edgeLines(box, false);
+    expect(points.length).toBe(12 * 6);
+    expect(Array.from(edges)).toEqual([...Array(12).keys()]);
+    expect(edgeLines(box, true)).toEqual({ points: new Float32Array(), edges: new Uint32Array() });
   });
 
-  it('leaves out the seam that closes the hole', () => {
+  it('leaves out the seam that closes the hole, also from the smooth edges', () => {
     const plate = parseMesh(workerPlate());
-    const edges = plate.edgeStart.length - 1;
-    let segments = 0;
-    let seams = 0;
-    for (let i = 0; i < edges; i += 1) {
-      if (plate.edgeFaces[2 * i] === plate.edgeFaces[2 * i + 1]) {
-        seams += 1;
-      } else {
-        segments += plate.edgeStart[i + 1]! - plate.edgeStart[i]! - 1;
-      }
-    }
-    expect(seams).toBe(1);
-    expect(edgeSegments(plate).length).toBe(segments * 6);
+    const seams = Array.from(plate.edgeSmooth.keys()).filter((i) => plate.edgeFaces[2 * i] === plate.edgeFaces[2 * i + 1]);
+    expect(seams).toHaveLength(1);
+    expect(plate.edgeSmooth[seams[0]!]).toBe(1);
+    const { points, edges } = edgeLines(plate, false);
+    expect(new Set(edges)).toEqual(new Set(Array.from(plate.edgeSmooth.keys()).filter((i) => i !== seams[0])));
+    expect(points.length).toBe(edges.length * 6);
+    expect(edgeLines(plate, true).edges).toHaveLength(0);
+  });
+
+  it('tells the borders of a rounding from the sharp edges', () => {
+    const plate = parseMesh(roundedPlate());
+    const heights = (smooth: boolean) => {
+      const { points } = edgeLines(plate, smooth);
+      return new Set(Array.from(points).filter((_, i) => i % 3 === 2).map((z) => Math.round(z * 100) / 100));
+    };
+    // The bottom of the plate is sharp, and so is the 3 mm hole in the
+    // middle of a side. Its top, at 6 mm, is flat inside its rounded edge.
+    expect([Math.min(...heights(false)), Math.max(...heights(false))]).toEqual([0, 4.5]);
+    expect(heights(true)).toContain(6);
+    const [sharp, smooth] = [edgeLines(plate, false), edgeLines(plate, true)];
+    expect([new Set(sharp.edges).size, new Set(smooth.edges).size]).toEqual([10, 32]);
   });
 });
 
@@ -107,19 +124,6 @@ describe('faceOf', () => {
       for (let t = plate.faceStart[f]!; t < plate.faceStart[f + 1]!; t += 1) {
         expect(faceOf(plate.faceStart, t)).toBe(f);
       }
-    }
-  });
-});
-
-describe('segmentEdges', () => {
-  it('names the edge of each segment, seams left out as edgeSegments leaves them', () => {
-    const box = parseMesh(boxMesh([0, 0, 0], [1, 1, 1]));
-    expect(Array.from(segmentEdges(box))).toEqual([...Array(12).keys()]);
-    const plate = parseMesh(workerPlate());
-    const owners = segmentEdges(plate);
-    expect(owners.length * 6).toBe(edgeSegments(plate).length);
-    for (const edge of owners) {
-      expect(plate.edgeFaces[2 * edge]).not.toBe(plate.edgeFaces[2 * edge + 1]);
     }
   });
 });
