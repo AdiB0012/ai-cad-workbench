@@ -29,6 +29,10 @@ pub struct DeletedPartMeasure {
     pub part: String,
     /// The ids of the features the part held, in their order.
     pub features_removed: Vec<String>,
+    /// The places the part stood at, which go with it; left out when it
+    /// stood at none (F-111).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places_removed: Vec<String>,
 }
 
 pub struct DeletePart;
@@ -42,7 +46,7 @@ impl Tool for DeletePart {
         risk: Risk::Confirm,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Remove a part file.",
+        summary: "Remove a part file, and the part's places in the project.",
         requirements: &["F-209"],
         errors: &[
             ErrorCode::InvalidInput,

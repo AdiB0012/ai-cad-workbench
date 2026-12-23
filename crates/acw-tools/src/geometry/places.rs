@@ -1,0 +1,222 @@
+//! Where the parts stand, on the gate (F-111, F-117, F-119).
+//!
+//! A place follows from its placement, the skeleton and, for a part held by
+//! a face, the part's rebuild. The gate has that rebuild, so it works the
+//! places out, and does for them what it does for parts:
+//!
+//! - **A change that leaves a place without its element or its face is
+//!   refused**, with `REF_NOT_FOUND` or `REF_AMBIGUOUS` and the name: the
+//!   part is never put at the nearest place (F-106). A place that was
+//!   broken before does not block the change, so it can be mended step by
+//!   step.
+//! - **The places a change moves are listed** (F-119), apart from the parts
+//!   it rebuilds. No rebuild is made for a move, and no part gets a new
+//!   version for it: a placement is in no `rebuild_part` request (AD-14).
+
+use std::collections::BTreeMap;
+
+use acw_core::assembly::{Mount, Pose};
+use acw_core::rebuild::request_key;
+use acw_core::{Evaluation, Placement, ProjectState};
+use serde_json::{Map, Value};
+
+use super::{Gate, Request, part_size, point};
+use crate::assembly::stands;
+use crate::core_executor::from_core;
+use crate::envelope::Moved;
+use crate::error::{ErrorCode, ToolError};
+
+/// Where a placement puts its part, as far as the kept rebuilds say.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Placed {
+    At(Pose),
+    /// A face holds the part, and the part's rebuild is not kept yet.
+    Waits,
+    /// What it stands on or is held by is not there: it is shown nowhere,
+    /// never at the nearest place (F-106).
+    Nowhere(ToolError),
+}
+
+/// One state of the model, with what its places are worked out from.
+struct Layout<'s> {
+    state: &'s ProjectState,
+    values: Evaluation,
+    /// The rebuild request of each part asked for, by its key.
+    keys: BTreeMap<String, Option<String>>,
+}
+
+impl<'s> Layout<'s> {
+    fn of(state: &'s ProjectState) -> Self {
+        Self {
+            state,
+            values: state.params().evaluate(),
+            keys: BTreeMap::new(),
+        }
+    }
+
+    fn mount(&self, id: &str, placement: &Placement) -> Result<Mount, ToolError> {
+        placement
+            .mount(id, self.state, &self.values)
+            .map_err(from_core)
+    }
+
+    /// What the part's shape hangs on, when a face of it holds the part:
+    /// the key of its rebuild request.
+    fn shape(&mut self, placement: &Placement) -> Option<String> {
+        placement.face()?;
+        let (state, values) = (self.state, &self.values);
+        self.keys
+            .entry(placement.part.clone())
+            .or_insert_with(|| match Gate::request(state, &placement.part, values) {
+                Request::Made(request) => Some(request_key(&request)),
+                Request::Absent | Request::Refused(_) => None,
+            })
+            .clone()
+    }
+}
+
+impl Gate {
+    /// Refuse the change from `before` to `after` if it leaves a place
+    /// without its element or its face that had them before, or that the
+    /// change sets. The error names the part and the reference. A change
+    /// that passes comes with the places it moves, by id: those whose part
+    /// stood somewhere before and stands elsewhere now.
+    ///
+    /// A place is worked out only when something it hangs on changed, so a
+    /// change of one part never rebuilds another.
+    pub fn check_places(
+        &mut self,
+        before: &ProjectState,
+        after: &ProjectState,
+    ) -> Result<Vec<Moved>, ToolError> {
+        let (mut old, mut new) = (Layout::of(before), Layout::of(after));
+        let mut moves = Vec::new();
+        for (id, placement) in after.placements() {
+            let was = before.placement(id);
+            let mount = new.mount(id, placement);
+            let as_before = was == Some(placement);
+            if as_before
+                && old.mount(id, placement).ok() == mount.as_ref().ok().copied()
+                && old.shape(placement) == new.shape(placement)
+            {
+                continue;
+            }
+            let stood = was.map(|was| self.pose_of(&old, id, was));
+            let stands = match mount {
+                Ok(_) => self.pose_of(&new, id, placement),
+                Err(err) => Err(err),
+            };
+            match (stood, stands) {
+                (Some(Ok(stood)), Ok(stands)) => {
+                    if stood.differs(&stands) {
+                        moves.push(Moved {
+                            place: id.to_string(),
+                            part: placement.part.clone(),
+                        });
+                    }
+                }
+                // What it hangs on changed, and only trouble of the worker's
+                // own hides where it stood: it is listed rather than left
+                // out.
+                (Some(Err(err)), Ok(_)) if !lasting(&err) => moves.push(Moved {
+                    place: id.to_string(),
+                    part: placement.part.clone(),
+                }),
+                (_, Ok(_)) => {}
+                // It was broken, and the change leaves it as it was.
+                (Some(Err(err)), Err(_)) if as_before && lasting(&err) => {}
+                (_, Err(err)) => return Err(err),
+            }
+        }
+        Ok(moves)
+    }
+
+    /// Every place of `state`, by id, as the window shows it. It reads only
+    /// kept results, as [`Gate::shown`] does: a place whose part is held by
+    /// a face waits for the part's rebuild.
+    pub fn places(&mut self, state: &ProjectState) -> Vec<(String, Placed)> {
+        let mut layout = Layout::of(state);
+        let mut placed = Vec::new();
+        for (id, placement) in state.placements() {
+            let key = layout.shape(placement);
+            let waits = key.is_some_and(|key| !self.kept.contains_key(&key));
+            let at = if waits {
+                Placed::Waits
+            } else {
+                match self.pose_of(&layout, id, placement) {
+                    Ok(pose) => Placed::At(pose),
+                    Err(err) => Placed::Nowhere(err),
+                }
+            };
+            placed.push((id.to_string(), at));
+        }
+        placed
+    }
+
+    fn pose_of(
+        &mut self,
+        layout: &Layout<'_>,
+        id: &str,
+        placement: &Placement,
+    ) -> Result<Pose, ToolError> {
+        let mount = layout.mount(id, placement)?;
+        let rebuilt = match placement.face() {
+            Some(_) => self.rebuilt_part(layout, &placement.part)?,
+            None => None,
+        };
+        let anchor = placement
+            .anchored(id, layout.state, rebuilt.as_ref())
+            .map_err(from_core)?;
+        Ok(mount.pose(&anchor))
+    }
+
+    fn rebuilt_part(
+        &mut self,
+        layout: &Layout<'_>,
+        part: &str,
+    ) -> Result<Option<Value>, ToolError> {
+        match Self::request(layout.state, part, &layout.values) {
+            Request::Made(request) => self.rebuild(&request).map(Some).map_err(|mut err| {
+                err.part.get_or_insert_with(|| part.to_string());
+                err
+            }),
+            Request::Absent => Ok(None),
+            Request::Refused(err) => Err(err),
+        }
+    }
+
+    /// What `place_part@1` measures: where the part's origin stands and the
+    /// box around the part there. A part without a body, or that does not
+    /// rebuild, has no box.
+    pub(crate) fn measure_place(
+        &mut self,
+        state: &ProjectState,
+        id: &str,
+    ) -> Result<Map<String, Value>, String> {
+        let placement = state
+            .placement(id)
+            .ok_or_else(|| format!("there is no place {id:?}"))?;
+        let layout = Layout::of(state);
+        let pose = self
+            .pose_of(&layout, id, placement)
+            .map_err(|err| err.message.clone())?;
+        let size = self
+            .rebuilt_part(&layout, &placement.part)
+            .ok()
+            .flatten()
+            .and_then(|rebuilt| {
+                let (_, bbox) = part_size(&rebuilt)?;
+                Some((point(bbox.get("min")?)?, point(bbox.get("max")?)?))
+            });
+        Ok(stands(&pose, size))
+    }
+}
+
+/// Whether a place that could not be worked out would not be on another try
+/// either: anything but trouble of the worker's own.
+fn lasting(err: &ToolError) -> bool {
+    !matches!(
+        err.code,
+        ErrorCode::WorkerCrashed | ErrorCode::LimitExceeded
+    )
+}

@@ -83,6 +83,13 @@ pub struct ParameterMeasure {
     pub unit: ParameterUnit,
     /// The features that use the parameter, as `part/feature`.
     pub used_by: Vec<String>,
+    /// The elements of the skeleton that use it (F-117); left out when none
+    /// does. The parts they move are in the result's `moves`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub elements: Vec<String>,
+    /// The places whose offset or turn uses it; left out when none does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<String>,
 }
 
 impl Tool for SetParameter {
@@ -94,10 +101,12 @@ impl Tool for SetParameter {
         risk: Risk::Safe,
         executor: &[Runs::Core],
         fit_critical: false,
-        summary: "Create or change a named parameter with units, as a value or an expression (F-102). Every feature that uses it rebuilds.",
-        requirements: &["F-102", "F-107"],
+        summary: "Create or change a named parameter with units, as a value or an expression (F-102). Every feature that uses it rebuilds, and every part placed by it moves.",
+        requirements: &["F-102", "F-107", "F-119"],
         errors: &[
             ErrorCode::InvalidInput,
+            ErrorCode::RefNotFound,
+            ErrorCode::RefAmbiguous,
             ErrorCode::KernelFailed,
             ErrorCode::WorkerCrashed,
         ],

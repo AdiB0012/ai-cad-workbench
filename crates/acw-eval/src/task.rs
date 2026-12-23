@@ -39,7 +39,8 @@ pub struct Task {
     pub rounds: Vec<Round>,
 }
 
-/// The three groups of the R1 suite (spec section 10).
+/// The groups of the suite (spec section 10): three in R1, and the
+/// assemblies of R2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
@@ -49,16 +50,19 @@ pub enum Group {
     Fits,
     /// Print fixes: a part the print checks find fault with.
     PrintFix,
+    /// Assemblies: parts placed against the skeleton (F-111, F-117).
+    Assembly,
 }
 
 impl Group {
-    pub const ALL: [Self; 3] = [Self::Simple, Self::Fits, Self::PrintFix];
+    pub const ALL: [Self; 4] = [Self::Simple, Self::Fits, Self::PrintFix, Self::Assembly];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Simple => "simple",
             Self::Fits => "fits",
             Self::PrintFix => "print_fix",
+            Self::Assembly => "assembly",
         }
     }
 }
@@ -251,6 +255,16 @@ pub enum Check {
         check: String,
         status: String,
     },
+    /// The placed parts whose box in the project is `mm` along X, Y and Z
+    /// have the middles of their boxes at exactly these points, in any
+    /// order (F-111). It counts places, so four wheels may be one part in
+    /// four places or four parts.
+    Placed {
+        mm: [f64; 3],
+        middles_mm: Vec<[f64; 3]>,
+        #[serde(default = "default_tol_mm")]
+        tol_mm: f64,
+    },
 }
 
 /// One sort of hole: a plain one by its diameter, any other by its size.
@@ -337,6 +351,7 @@ impl Check {
             Self::ChecksPass { .. } => "checks_pass",
             Self::FitsTarget { .. } => "fits_target",
             Self::PrintCheck { .. } => "print_check",
+            Self::Placed { .. } => "placed",
         }
     }
 }

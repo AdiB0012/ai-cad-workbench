@@ -3,8 +3,9 @@
 //!
 //! A [`ChangeSet`] says what each touched item becomes: a parameter's
 //! expression, a part's feature graph, an intent record, a manufacturing
-//! target, a print record, or nothing when it goes away. Applying one returns its exact
-//! inverse, so undo restores the state before it, item by item (F-105).
+//! target, a print record, an element of the skeleton, a placement, or
+//! nothing when it goes away. Applying one returns its exact inverse, so
+//! undo restores the state before it, item by item (F-105).
 //!
 //! The core keeps a manufacturing target as `targets.lock` holds it: a
 //! name and the values it pins (F-800, AD-13). What the values mean is
@@ -15,10 +16,12 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use crate::assembly::Placement;
 use crate::error::Error;
 use crate::names::is_identifier;
 use crate::params::ParameterSet;
 use crate::prints::PrintRecord;
+use crate::skeleton::Element;
 
 /// Who wrote an intent record (D-09).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +74,12 @@ pub struct ChangeSet {
         with = "print_ids"
     )]
     pub prints: BTreeMap<u64, Option<PrintRecord>>,
+    /// The elements of `skeleton.json`, by name (F-117).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skeleton: BTreeMap<String, Option<Element>>,
+    /// The placements of `assembly.json`, by id (F-111).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub placements: BTreeMap<String, Option<Placement>>,
 }
 
 /// Print record ids as the keys of a JSON object. They are written as
@@ -120,6 +129,8 @@ impl ChangeSet {
             && self.targets.is_empty()
             && self.default_target.is_none()
             && self.prints.is_empty()
+            && self.skeleton.is_empty()
+            && self.placements.is_empty()
     }
 
     pub fn set_parameter(mut self, name: &str, expression: &str) -> Self {
@@ -171,6 +182,26 @@ impl ChangeSet {
         self
     }
 
+    pub fn set_element(mut self, name: &str, element: Element) -> Self {
+        self.skeleton.insert(name.to_string(), Some(element));
+        self
+    }
+
+    pub fn remove_element(mut self, name: &str) -> Self {
+        self.skeleton.insert(name.to_string(), None);
+        self
+    }
+
+    pub fn set_placement(mut self, id: &str, placement: Placement) -> Self {
+        self.placements.insert(id.to_string(), Some(placement));
+        self
+    }
+
+    pub fn remove_placement(mut self, id: &str) -> Self {
+        self.placements.insert(id.to_string(), None);
+        self
+    }
+
     /// `later` applied after `self`, as one change set: for each item, the
     /// last word wins.
     pub fn then(mut self, later: &ChangeSet) -> Self {
@@ -192,6 +223,12 @@ impl ChangeSet {
         for (k, v) in &later.prints {
             self.prints.insert(*k, v.clone());
         }
+        for (k, v) in &later.skeleton {
+            self.skeleton.insert(k.clone(), v.clone());
+        }
+        for (k, v) in &later.placements {
+            self.placements.insert(k.clone(), v.clone());
+        }
         self
     }
 }
@@ -206,6 +243,8 @@ pub struct ProjectState {
     targets: BTreeMap<String, Value>,
     default_target: Option<String>,
     prints: BTreeMap<u64, PrintRecord>,
+    skeleton: BTreeMap<String, Element>,
+    placements: BTreeMap<String, Placement>,
 }
 
 impl ProjectState {
@@ -298,6 +337,26 @@ impl ProjectState {
         self.prints().filter(move |(_, record)| record.part == part)
     }
 
+    /// An element of the skeleton, by name (F-117).
+    pub fn skeleton_element(&self, name: &str) -> Option<&Element> {
+        self.skeleton.get(name)
+    }
+
+    /// Every element of the skeleton, by name.
+    pub fn skeleton(&self) -> impl Iterator<Item = (&str, &Element)> {
+        self.skeleton.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
+    /// A placement of a part, by its id (F-111).
+    pub fn placement(&self, id: &str) -> Option<&Placement> {
+        self.placements.get(id)
+    }
+
+    /// Every placement, by id.
+    pub fn placements(&self) -> impl Iterator<Item = (&str, &Placement)> {
+        self.placements.iter().map(|(k, v)| (k.as_str(), v))
+    }
+
     /// Apply a change set and return its inverse. Items already as the
     /// change set says are left out of the inverse, so a change that
     /// changes nothing has an empty inverse. Nothing is applied when an
@@ -382,6 +441,30 @@ impl ProjectState {
                 inverse.prints.insert(*id, before);
             }
         }
+        for (name, element) in &change.skeleton {
+            if !is_identifier(name) {
+                return Err(Error::BadElement {
+                    name: name.clone(),
+                    reason: NOT_AN_ID,
+                });
+            }
+            let before = self.skeleton.get(name).cloned();
+            if before.as_ref() != element.as_ref() {
+                inverse.skeleton.insert(name.clone(), before);
+            }
+        }
+        for (id, placement) in &change.placements {
+            if !is_identifier(id) {
+                return Err(Error::BadPlacement {
+                    id: id.clone(),
+                    reason: NOT_AN_ID,
+                });
+            }
+            let before = self.placements.get(id).cloned();
+            if before.as_ref() != placement.as_ref() {
+                inverse.placements.insert(id.clone(), before);
+            }
+        }
         self.params = params;
         for (id, graph) in &change.parts {
             match graph {
@@ -410,6 +493,18 @@ impl ProjectState {
                 None => self.prints.remove(id),
             };
         }
+        for (name, element) in &change.skeleton {
+            match element {
+                Some(element) => self.skeleton.insert(name.clone(), element.clone()),
+                None => self.skeleton.remove(name),
+            };
+        }
+        for (id, placement) in &change.placements {
+            match placement {
+                Some(placement) => self.placements.insert(id.clone(), placement.clone()),
+                None => self.placements.remove(id),
+            };
+        }
         Ok(inverse)
     }
 
@@ -434,9 +529,14 @@ impl ProjectState {
             change.default_target = Some(after.default_target.clone());
         }
         diff_maps(&self.prints, &after.prints, &mut change.prints);
+        diff_maps(&self.skeleton, &after.skeleton, &mut change.skeleton);
+        diff_maps(&self.placements, &after.placements, &mut change.placements);
         change
     }
 }
+
+/// Why a name of the skeleton or of a placement is refused.
+const NOT_AN_ID: &str = "its name is a lower-case letter, then a-z, 0-9 or _";
 
 /// A target's name is an id, as a part's feature graph names it (Appendix
 /// B, section 3).
@@ -500,6 +600,51 @@ mod tests {
         assert_eq!(inverse.parameters["axis_h"], None);
         assert_eq!(inverse.parts["chassis"], None);
         state.apply(&inverse).unwrap();
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn a_change_of_the_layout_has_an_exact_inverse_and_journals_as_it_is() {
+        let element = |v: Value| serde_json::from_value::<Element>(v).unwrap();
+        let placement = |v: Value| serde_json::from_value::<Placement>(v).unwrap();
+        let on = json!({"part": "wheel", "on": {"skeleton": "axle"}});
+        let mut state = ProjectState::new();
+        let first = ChangeSet::default()
+            .set_element("axle", element(json!({"kind": "plane", "plane": "XY"})))
+            .set_placement("wheel_l", placement(on.clone()));
+        state.apply(&first).unwrap();
+        let before = state.clone();
+        let change = ChangeSet::default()
+            .remove_element("axle")
+            .set_element(
+                "tow_eye",
+                element(json!({"kind": "point", "at": ["1 mm", "2 mm", "3 mm"]})),
+            )
+            .remove_placement("wheel_l")
+            .set_placement("wheel_r", placement(on.clone()));
+        let mut after = state.clone();
+        let inverse = after.apply(&change).unwrap();
+        assert_eq!(before.diff(&after), change);
+        assert!(after.placement("wheel_l").is_none() && after.placement("wheel_r").is_some());
+        for set in [&first, &change, &inverse] {
+            let text = serde_json::to_string(set).unwrap();
+            let back: ChangeSet = serde_json::from_str(&text).unwrap();
+            assert_eq!(&back, set, "{text}");
+            assert!(!set.is_empty());
+        }
+        after.apply(&inverse).unwrap();
+        assert_eq!(after, before);
+        assert!(state.apply(&first).unwrap().is_empty());
+        // Two changes in a row come to the last word on each item.
+        assert_eq!(first.clone().then(&change).skeleton["axle"], None);
+        // A name a file could not hold is refused, and nothing is applied.
+        let wrong = ChangeSet::default()
+            .set_element("deck", element(json!({"kind": "plane", "plane": "XY"})))
+            .set_placement("Wheel", placement(on));
+        assert_eq!(
+            state.apply(&wrong).unwrap_err().to_string(),
+            "placement \"Wheel\": its name is a lower-case letter, then a-z, 0-9 or _"
+        );
         assert_eq!(state, before);
     }
 

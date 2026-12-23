@@ -6,6 +6,8 @@
 //! project.toml    name, units, scale, default target, schema version
 //! params.toml     named parameters and their expressions
 //! targets.lock    the fit table, material and printer profile the project builds with
+//! skeleton.json   shared planes, axes and points, once the project has one
+//! assembly.json   where each part stands, once one is placed
 //! parts/          one <part>.feat.json per part, and its generated <part>.py
 //! intent.jsonl    design intent, one record per line
 //! prints.jsonl    print records and fit feedback, one per line

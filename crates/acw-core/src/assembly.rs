@@ -1,0 +1,822 @@
+//! Placed parts: where each part stands in the project (F-111, F-117;
+//! architecture, "Skeleton and placed parts").
+//!
+//! A placement holds one part by an anchor of its own, its origin, one of
+//! its axes or one of its named faces, on one element of the skeleton. It
+//! never names another part, so parts meet through the skeleton alone
+//! (architecture rule 9). A part may have several placements: one wheel
+//! stands at each corner of the car.
+//!
+//! **A placement is no part of the part.** It is never in a `rebuild_part`
+//! request, so moving a part keeps its version and its print records
+//! (AD-14). [`Pose`] is worked out from the placement, the skeleton and the
+//! rebuild the part has anyway, and is stored nowhere.
+//!
+//! How a part comes to stand, in this order ([`Mount::pose`]):
+//!
+//! 1. The part turns the shortest way until its anchor lies along the
+//!    element: a flat face against a plane, so the two face each other, and
+//!    everything else the same way. `flip` turns it the other way round. An
+//!    anchor or an element that is only a point leaves the part as modeled.
+//! 2. `turn` turns it about the anchor's point: about the project's X, then
+//!    Y, then Z.
+//! 3. The anchor's point goes to the element's point, then `offset` moves
+//!    the part along the project's X, Y and Z.
+//!
+//! The point of a plane, and of a face or an axis of the part, is the one
+//! nearest the origin: a face that only grows moves nothing.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::error::{Error, Fault};
+use crate::graph::BaseAxis;
+use crate::params::Evaluation;
+use crate::skeleton::{Frame, FrameKind, Point3, along, point_fields};
+use crate::state::ProjectState;
+use crate::units::Dimension;
+
+/// The schema version of `assembly.json` this module reads and writes.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// Two poses closer than this are the same: far below what a printer or an
+/// eye resolves, far above the noise of the arithmetic.
+const SAME: f64 = 1e-9;
+
+/// Two frames of one face name lie on one plane or axis within this, in
+/// millimetres and in the direction's components, as for a kernel's faces.
+const ALIGNED: f64 = 1e-6;
+
+/// What of the part is held.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Anchor {
+    /// One of the part's axes, through its origin.
+    Axis(AxisAnchor),
+    /// A named face: a flat one by its plane, a round one by its axis.
+    Face(FaceAnchor),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AxisAnchor {
+    pub axis: BaseAxis,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FaceAnchor {
+    /// A face name or an alias of the part (Appendix B, 5.1).
+    pub face: String,
+}
+
+/// What the part stands on: an element of the skeleton, by name, in the
+/// form Appendix B, section 5.3 gives a cross-part reference.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct On {
+    pub skeleton: String,
+}
+
+/// One place a part stands at.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Placement {
+    pub part: String,
+    /// The part's origin when absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Anchor>,
+    pub on: On,
+    /// How far it is moved from there, along the project's X, Y and Z.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<Point3>,
+    /// Angles about the project's X, then Y, then Z.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<Point3>,
+    /// Turned the other way round on its element.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip: bool,
+}
+
+impl Placement {
+    /// The face that holds the part, when one does. Its place comes from
+    /// the part's rebuild.
+    pub fn face(&self) -> Option<&str> {
+        match &self.anchor {
+            Some(Anchor::Face(face)) => Some(&face.face),
+            Some(Anchor::Axis(_)) | None => None,
+        }
+    }
+
+    /// Every expression of the placement, with the field it stands in.
+    pub fn quantities(&self) -> Vec<(String, &str)> {
+        [("offset", &self.offset), ("turn", &self.turn)]
+            .into_iter()
+            .filter_map(|(field, point)| Some(point_fields(field, point.as_ref()?)))
+            .flatten()
+            .collect()
+    }
+
+    /// The placement as numbers, but for the face that holds the part.
+    /// `id` is what the error calls it. An element that is gone is a
+    /// reference that is not found; nothing falls back to another one
+    /// (architecture rule 8).
+    pub fn mount(
+        &self,
+        id: &str,
+        state: &ProjectState,
+        values: &Evaluation,
+    ) -> Result<Mount, Error> {
+        let wrong = |field: String, message: String| Error::Placement {
+            id: id.to_string(),
+            part: self.part.clone(),
+            field,
+            message,
+        };
+        if state.part(&self.part).is_none() {
+            return Err(wrong(
+                "part".into(),
+                format!("there is no part {:?}", self.part),
+            ));
+        }
+        let name = &self.on.skeleton;
+        let on = state
+            .skeleton_element(name)
+            .ok_or_else(|| Error::PlacementReference {
+                id: id.to_string(),
+                part: self.part.clone(),
+                reference: name.clone(),
+                fault: Fault::NoElement,
+                message: "the skeleton has no such element".into(),
+            })?
+            .resolve(name, values)
+            .map_err(|err| wrong("on.skeleton".into(), err.to_string()))?;
+        if self.flip && (self.anchor.is_none() || on.direction.is_none()) {
+            return Err(wrong(
+                "flip".into(),
+                "a part turns round on a plane or an axis, held by one of its faces or axes".into(),
+            ));
+        }
+        let numbers = |field: &str, point: &Option<Point3>, dimension| {
+            let mut out = [0.0; 3];
+            let Some(point) = point else {
+                return Ok(out);
+            };
+            for (slot, (field, source)) in out.iter_mut().zip(point_fields(field, point)) {
+                *slot = values
+                    .resolve(source, dimension)
+                    .map_err(|err| wrong(field, err.to_string()))?;
+            }
+            Ok(out)
+        };
+        Ok(Mount {
+            on,
+            flip: self.flip,
+            turn_deg: numbers("turn", &self.turn, Dimension::ANGLE)?,
+            offset_mm: numbers("offset", &self.offset, Dimension::LENGTH)?,
+        })
+    }
+
+    /// The anchor in the part's own space. A face's comes from `rebuilt`,
+    /// the part's `rebuild_part` result: the origin and an axis need none.
+    pub fn anchored(
+        &self,
+        id: &str,
+        state: &ProjectState,
+        rebuilt: Option<&Value>,
+    ) -> Result<Frame, Error> {
+        let face = match &self.anchor {
+            None => {
+                return Ok(Frame {
+                    kind: FrameKind::Point,
+                    point: [0.0; 3],
+                    direction: None,
+                });
+            }
+            Some(Anchor::Axis(AxisAnchor { axis })) => {
+                return Ok(Frame {
+                    kind: FrameKind::Axis,
+                    point: [0.0; 3],
+                    direction: Some(along(*axis)),
+                });
+            }
+            Some(Anchor::Face(FaceAnchor { face })) => face,
+        };
+        let name = state
+            .part(&self.part)
+            .and_then(|graph| graph.get("aliases")?.get(face)?.as_str())
+            .unwrap_or(face);
+        let fault = |fault, message: String| Error::PlacementReference {
+            id: id.to_string(),
+            part: self.part.clone(),
+            reference: face.clone(),
+            fault,
+            message,
+        };
+        match find_face(rebuilt, name) {
+            Found::None => Err(fault(
+                Fault::NoFace,
+                "the part has no face of this name".into(),
+            )),
+            Found::One(frame) => Ok(frame),
+            Found::Several(pieces) => Err(fault(
+                Fault::SeveralFaces,
+                format!("it names {pieces} faces that lie on no one plane or axis"),
+            )),
+            Found::NoFrame => Err(Error::Placement {
+                id: id.to_string(),
+                part: self.part.clone(),
+                field: "anchor.face".into(),
+                message: format!(
+                    "{face:?} is neither flat nor round: a part is held by a flat face or by \
+                     the axis of a round one"
+                ),
+            }),
+        }
+    }
+}
+
+/// What a face name comes to in a rebuild.
+enum Found {
+    None,
+    One(Frame),
+    /// More faces than one, on no one plane or axis.
+    Several(u64),
+    /// One face, neither flat nor round.
+    NoFrame,
+}
+
+/// The plane or the axis of the faces named `name`, over every body of the
+/// result and the standard parts in it (Appendix B, 4.3). The worker says
+/// for each name how many faces carry it (`names`) and, when they share
+/// one, their plane or axis (`frames`).
+fn find_face(rebuilt: Option<&Value>, name: &str) -> Found {
+    let solids = ["bodies", "standard_parts"]
+        .into_iter()
+        .filter_map(|group| rebuilt?.get(group)?.as_object())
+        .flat_map(|group| group.values());
+    let mut pieces = 0;
+    let mut frame: Option<Frame> = None;
+    let mut one = true;
+    for solid in solids {
+        let Some(n) = solid
+            .get("names")
+            .and_then(|names| names.get(name)?.as_u64())
+        else {
+            continue;
+        };
+        pieces += n;
+        let here = solid
+            .get("frames")
+            .and_then(|frames| frames.get(name))
+            .and_then(|value| Frame::deserialize(value).ok());
+        match (&frame, here) {
+            (None, Some(here)) => frame = Some(here),
+            (Some(first), Some(here)) => one &= same_frame(first, &here),
+            (_, None) => one = false,
+        }
+    }
+    match frame {
+        _ if pieces == 0 => Found::None,
+        Some(frame) if one => Found::One(frame),
+        None if pieces == 1 => Found::NoFrame,
+        _ => Found::Several(pieces),
+    }
+}
+
+fn same_frame(a: &Frame, b: &Frame) -> bool {
+    let (Some(way), Some(other)) = (a.direction, b.direction) else {
+        return false;
+    };
+    a.kind == b.kind && near(a.point, b.point, ALIGNED) && near(way, other, ALIGNED)
+}
+
+fn near(a: [f64; 3], b: [f64; 3], within: f64) -> bool {
+    a.iter().zip(b).all(|(a, b)| (a - b).abs() <= within)
+}
+
+/// A placement as numbers, but for the face that holds the part.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mount {
+    pub on: Frame,
+    pub flip: bool,
+    pub turn_deg: [f64; 3],
+    pub offset_mm: [f64; 3],
+}
+
+/// Where a part stands: a point `p` of the part is at
+/// `rotation * p + move_mm` in the project.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Pose {
+    /// The rows of the rotation matrix.
+    pub rotation: [[f64; 3]; 3],
+    /// Where the part's origin stands.
+    pub move_mm: [f64; 3],
+}
+
+impl Pose {
+    /// The part as modeled, at the project's origin.
+    pub const AS_MODELED: Self = Self {
+        rotation: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        move_mm: [0.0; 3],
+    };
+
+    /// Where a point of the part is in the project.
+    pub fn apply(&self, point: [f64; 3]) -> [f64; 3] {
+        let turned = times(&self.rotation, point);
+        std::array::from_fn(|i| turned[i] + self.move_mm[i] + 0.0)
+    }
+
+    /// The box around the box `min` to `max` of the part, once it stands
+    /// here. For a part turned by right angles that is the part's own box;
+    /// at any other angle the part may fill less of it.
+    pub fn box_of(&self, min: [f64; 3], max: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        for corner in 0..8 {
+            let at = self.apply(std::array::from_fn(|i| {
+                if corner >> i & 1 == 0 { min[i] } else { max[i] }
+            }));
+            for i in 0..3 {
+                lo[i] = lo[i].min(at[i]);
+                hi[i] = hi[i].max(at[i]);
+            }
+        }
+        (lo, hi)
+    }
+
+    /// Whether the part stands elsewhere, or otherwise turned, in `other`.
+    pub fn differs(&self, other: &Self) -> bool {
+        !(near(self.move_mm, other.move_mm, SAME)
+            && self
+                .rotation
+                .iter()
+                .zip(other.rotation)
+                .all(|(a, b)| near(*a, b, SAME)))
+    }
+}
+
+impl Mount {
+    /// Where the part stands when `anchor`, in the part's own space, holds
+    /// it here: the three steps of the module's text.
+    pub fn pose(&self, anchor: &Frame) -> Pose {
+        let mut rotation = Pose::AS_MODELED.rotation;
+        if let (Some(from), Some(to)) = (anchor.direction, self.on.direction) {
+            // Two planes face each other; anything else goes the same way.
+            let against = anchor.kind == FrameKind::Plane && self.on.kind == FrameKind::Plane;
+            let to = if against != self.flip {
+                to.map(|c| -c)
+            } else {
+                to
+            };
+            rotation = shortest_turn(from, to);
+        }
+        for (axis, degrees) in self.turn_deg.iter().enumerate() {
+            rotation = product(&about(axis, *degrees), &rotation);
+        }
+        let held = times(&rotation, anchor.point);
+        Pose {
+            rotation: rotation.map(|row| row.map(|c| c + 0.0)),
+            move_mm: std::array::from_fn(|i| self.on.point[i] + self.offset_mm[i] - held[i] + 0.0),
+        }
+    }
+}
+
+/// Rows of a 3x3 matrix.
+type Matrix = [[f64; 3]; 3];
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn times(m: &Matrix, v: [f64; 3]) -> [f64; 3] {
+    m.map(|row| dot(row, v))
+}
+
+fn product(a: &Matrix, b: &Matrix) -> Matrix {
+    std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| a[i][k] * b[k][j]).sum()))
+}
+
+/// The turn about the project's X (0), Y (1) or Z (2) by `degrees`. A
+/// quarter turn is exact, so a part turned by right angles keeps its flat
+/// sides level.
+fn about(axis: usize, degrees: f64) -> Matrix {
+    let (sin, cos) = match degrees.rem_euclid(360.0) {
+        0.0 => (0.0, 1.0),
+        90.0 => (1.0, 0.0),
+        180.0 => (0.0, -1.0),
+        270.0 => (-1.0, 0.0),
+        other => other.to_radians().sin_cos(),
+    };
+    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+    let mut m = [[0.0; 3]; 3];
+    m[axis][axis] = 1.0;
+    m[u][u] = cos;
+    m[u][v] = -sin;
+    m[v][u] = sin;
+    m[v][v] = cos;
+    m
+}
+
+/// The shortest turn that takes the unit vector `from` onto `to`. When the
+/// two are opposite, every half turn about a line square to them is as
+/// short: it is taken about the one nearest the project's Z, or about X
+/// for a vector along Z.
+fn shortest_turn(from: [f64; 3], to: [f64; 3]) -> Matrix {
+    let cos = dot(from, to);
+    if cos < -1.0 + 1e-12 {
+        let square = |axis: [f64; 3]| {
+            let off = dot(axis, from);
+            let v: [f64; 3] = std::array::from_fn(|i| axis[i] - off * from[i]);
+            (dot(v, v).sqrt(), v)
+        };
+        let (mut length, mut line) = square([0.0, 0.0, 1.0]);
+        if length < 1e-6 {
+            (length, line) = square([1.0, 0.0, 0.0]);
+        }
+        let line = line.map(|c| c / length);
+        // Half a turn about the unit vector u is 2 u u^T - I.
+        return std::array::from_fn(|i| {
+            std::array::from_fn(|j| 2.0 * line[i] * line[j] - if i == j { 1.0 } else { 0.0 })
+        });
+    }
+    // Rodrigues' formula with the axis from x to, unscaled: exact for a
+    // quarter turn between two of X, Y and Z.
+    let w = [
+        from[1] * to[2] - from[2] * to[1],
+        from[2] * to[0] - from[0] * to[2],
+        from[0] * to[1] - from[1] * to[0],
+    ];
+    let cross = [[0.0, -w[2], w[1]], [w[2], 0.0, -w[0]], [-w[1], w[0], 0.0]];
+    let twice = product(&cross, &cross);
+    std::array::from_fn(|i| {
+        std::array::from_fn(|j| {
+            let one = if i == j { 1.0 } else { 0.0 };
+            one + cross[i][j] + twice[i][j] / (1.0 + cos)
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::ChangeSet;
+    use serde_json::json;
+
+    /// A car's skeleton with one wheel, one plate and one nose: the shapes
+    /// matter only by what `rebuilt` says of their faces.
+    fn car() -> ProjectState {
+        let element = |v: Value| serde_json::from_value(v).unwrap();
+        let mut state = ProjectState::new();
+        let change = ChangeSet::default()
+            .set_parameter("wheelbase", "430 mm")
+            .set_parameter("tilt", "30 deg")
+            .set_part("wheel", json!({"aliases": {"hub": "bore.wall"}}))
+            .set_part("nose", json!({}))
+            .set_element(
+                "ground",
+                element(json!({"kind": "plane", "plane": "XY", "offset": "-20 mm"})),
+            )
+            .set_element(
+                "front_axle",
+                element(json!({
+                    "kind": "axis", "axis": "Y",
+                    "through": ["wheelbase / 2", "0 mm", "10 mm"]
+                })),
+            )
+            .set_element(
+                "camera",
+                element(json!({"kind": "point", "at": ["5 mm", "6 mm", "7 mm"]})),
+            )
+            .set_element(
+                "split",
+                element(json!({"kind": "plane", "plane": "YZ", "offset": "100 mm"})),
+            );
+        state.apply(&change).unwrap();
+        state
+    }
+
+    fn placement(value: Value) -> Placement {
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// The wheel: a disc of 20 mm on the XY plane with a bore off its
+    /// middle, so its axis runs through (3, 4).
+    fn wheel() -> Value {
+        json!({ "bodies": { "main": {
+            "names": { "disc.end": 1, "disc.start": 1, "bore.wall": 1, "spokes.side[a]": 2,
+                       "ball.side[r]": 1, "rim.end": 2 },
+            "frames": {
+                "disc.end": {"kind": "plane", "point": [0.0, 0.0, 20.0], "direction": [0.0, 0.0, 1.0]},
+                "disc.start": {"kind": "plane", "point": [0.0, 0.0, 0.0], "direction": [0.0, 0.0, -1.0]},
+                "bore.wall": {"kind": "axis", "point": [3.0, 4.0, 0.0], "direction": [0.0, 0.0, 1.0]},
+                "rim.end": {"kind": "plane", "point": [0.0, 0.0, 18.0], "direction": [0.0, 0.0, 1.0]}
+            }
+        }}})
+    }
+
+    fn stands(state: &ProjectState, written: Value) -> Pose {
+        let placement = placement(written);
+        let mount = placement
+            .mount("p", state, &state.params().evaluate())
+            .unwrap();
+        let anchor = placement.anchored("p", state, Some(&wheel())).unwrap();
+        mount.pose(&anchor)
+    }
+
+    fn close(a: [f64; 3], b: [f64; 3]) {
+        assert!(near(a, b, 1e-9), "{a:?} is not {b:?}");
+    }
+
+    #[test]
+    fn a_wheel_s_bore_goes_on_the_axle() {
+        let state = car();
+        let pose = stands(
+            &state,
+            json!({"part": "wheel", "anchor": {"face": "bore.wall"},
+                   "on": {"skeleton": "front_axle"}, "offset": ["0 mm", "80 mm", "0 mm"]}),
+        );
+        // The bore's nearest point to the wheel's origin is on the axle,
+        // moved out by half the track.
+        close(pose.apply([3.0, 4.0, 0.0]), [215.0, 80.0, 10.0]);
+        // The wheel's Z runs along the project's Y, exactly.
+        assert_eq!(times(&pose.rotation, [0.0, 0.0, 1.0]), [0.0, 1.0, 0.0]);
+        close(pose.apply([3.0, 4.0, 20.0]), [215.0, 100.0, 10.0]);
+        // The alias says the same.
+        let alias = stands(
+            &state,
+            json!({"part": "wheel", "anchor": {"face": "hub"},
+                   "on": {"skeleton": "front_axle"}, "offset": ["0 mm", "80 mm", "0 mm"]}),
+        );
+        assert_eq!(alias, pose);
+        // Turned round, its outside looks the other way.
+        let other = stands(
+            &state,
+            json!({"part": "wheel", "anchor": {"face": "bore.wall"}, "flip": true,
+                   "on": {"skeleton": "front_axle"}, "offset": ["0 mm", "-80 mm", "0 mm"]}),
+        );
+        close(other.apply([3.0, 4.0, 20.0]), [215.0, -100.0, 10.0]);
+    }
+
+    #[test]
+    fn a_flat_face_stands_against_a_plane() {
+        let state = car();
+        // The lower face of the disc looks down and the ground looks up:
+        // the part is not turned, only lowered onto it.
+        let on_ground = stands(
+            &state,
+            json!({"part": "wheel", "anchor": {"face": "disc.start"}, "on": {"skeleton": "ground"}}),
+        );
+        assert_eq!(on_ground.rotation, Pose::AS_MODELED.rotation);
+        assert_eq!(on_ground.move_mm, [0.0, 0.0, -20.0]);
+        // Its upper face goes there upside down, half a turn about X since
+        // it looks along Z.
+        let upside_down = stands(
+            &state,
+            json!({"part": "wheel", "anchor": {"face": "disc.end"}, "on": {"skeleton": "ground"}}),
+        );
+        close(upside_down.apply([1.0, 2.0, 20.0]), [1.0, -2.0, -20.0]);
+        close(upside_down.apply([1.0, 2.0, 0.0]), [1.0, -2.0, 0.0]);
+        // Flipped, the upper face looks up as the plane does.
+        let flipped = stands(
+            &state,
+            json!({"part": "wheel", "anchor": {"face": "disc.end"}, "flip": true,
+                   "on": {"skeleton": "ground"}}),
+        );
+        assert_eq!(flipped.rotation, Pose::AS_MODELED.rotation);
+        assert_eq!(flipped.move_mm, [0.0, 0.0, -40.0]);
+    }
+
+    #[test]
+    fn an_opposite_face_turns_about_z() {
+        // A face that looks along the split's own way has to look back:
+        // half a turn about Z, so the part stays upright.
+        let state = car();
+        let mount = placement(json!({"part": "nose", "anchor": {"face": "x"},
+                                     "on": {"skeleton": "split"}}))
+        .mount("p", &state, &state.params().evaluate())
+        .unwrap();
+        let pose = mount.pose(&Frame {
+            kind: FrameKind::Plane,
+            point: [40.0, 0.0, 0.0],
+            direction: Some([1.0, 0.0, 0.0]),
+        });
+        close(pose.apply([40.0, 1.0, 2.0]), [100.0, -1.0, 2.0]);
+        close(pose.apply([0.0, 0.0, 0.0]), [140.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn the_part_s_own_origin_and_axes_hold_it_too() {
+        let state = car();
+        // An origin on an axis keeps the part as modeled.
+        let origin = stands(
+            &state,
+            json!({"part": "wheel", "on": {"skeleton": "front_axle"}}),
+        );
+        assert_eq!(origin.rotation, Pose::AS_MODELED.rotation);
+        assert_eq!(origin.move_mm, [215.0, 0.0, 10.0]);
+        let axis = stands(
+            &state,
+            json!({"part": "wheel", "anchor": {"axis": "X"}, "on": {"skeleton": "front_axle"}}),
+        );
+        close(axis.apply([1.0, 0.0, 0.0]), [215.0, 1.0, 10.0]);
+        // An axis on a plane stands square to it, the way the plane faces.
+        let square = stands(
+            &state,
+            json!({"part": "wheel", "anchor": {"axis": "Z"}, "on": {"skeleton": "split"}}),
+        );
+        close(square.apply([0.0, 0.0, 5.0]), [105.0, 0.0, 0.0]);
+        // A point turns nothing.
+        let point = stands(
+            &state,
+            json!({"part": "wheel", "anchor": {"axis": "Z"}, "on": {"skeleton": "camera"}}),
+        );
+        assert_eq!(point.rotation, Pose::AS_MODELED.rotation);
+        assert_eq!(point.move_mm, [5.0, 6.0, 7.0]);
+    }
+
+    #[test]
+    fn a_turn_goes_about_x_then_y_then_z_through_the_anchor() {
+        let state = car();
+        let pose = stands(
+            &state,
+            json!({"part": "wheel", "on": {"skeleton": "camera"},
+                   "turn": ["90 deg", "0 deg", "90 deg"]}),
+        );
+        // Z goes to -Y about X, then to +X about Z.
+        assert_eq!(times(&pose.rotation, [0.0, 0.0, 1.0]), [1.0, 0.0, 0.0]);
+        assert_eq!(pose.move_mm, [5.0, 6.0, 7.0]);
+        // About the bore, which stays where it is, and by an expression.
+        let turned = stands(
+            &state,
+            json!({"part": "wheel", "anchor": {"face": "bore.wall"},
+                   "on": {"skeleton": "front_axle"}, "turn": ["0 deg", "tilt", "0 deg"]}),
+        );
+        close(turned.apply([3.0, 4.0, 9.0]), [215.0, 9.0, 10.0]);
+        // 30 degrees about Y, a right-handed turn: the wheel's X points
+        // along the project's X before it, and 30 degrees below after.
+        close(
+            times(&turned.rotation, [1.0, 0.0, 0.0]),
+            [3f64.sqrt() / 2.0, 0.0, -0.5],
+        );
+    }
+
+    #[test]
+    fn every_turn_keeps_lengths_and_sides() {
+        let ways = [
+            [1.0, 0.0, 0.0],
+            [0.0, -1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [0.6, 0.0, 0.8],
+            [-0.6, 0.0, -0.8],
+            [0.0, 0.0, -1.0],
+        ];
+        for from in ways {
+            for to in ways {
+                let m = shortest_turn(from, to);
+                close(times(&m, from), to);
+                let rows = [0, 1, 2].map(|i| m[i]);
+                for i in 0..3 {
+                    for j in 0..3 {
+                        let want = if i == j { 1.0 } else { 0.0 };
+                        assert!(
+                            (dot(rows[i], rows[j]) - want).abs() < 1e-9,
+                            "{from:?} {to:?}"
+                        );
+                    }
+                }
+                // Right-handed: a part is never mirrored.
+                let cross = [
+                    rows[0][1] * rows[1][2] - rows[0][2] * rows[1][1],
+                    rows[0][2] * rows[1][0] - rows[0][0] * rows[1][2],
+                    rows[0][0] * rows[1][1] - rows[0][1] * rows[1][0],
+                ];
+                close(cross, rows[2]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_gone_is_not_found() {
+        let state = car();
+        let values = state.params().evaluate();
+        let gone = placement(json!({"part": "wheel", "on": {"skeleton": "rear_axle"}}))
+            .mount("wheel_rl", &state, &values)
+            .unwrap_err();
+        assert!(
+            matches!(&gone, Error::PlacementReference { fault: Fault::NoElement, reference, .. }
+                if reference == "rear_axle"),
+            "{gone:?}"
+        );
+        assert_eq!(
+            gone.to_string(),
+            "placement \"wheel_rl\" of part \"wheel\" on \"rear_axle\": the skeleton has no such element"
+        );
+        let on = json!({"skeleton": "front_axle"});
+        for (face, fault) in [
+            ("bore.floor", Some(Fault::NoFace)),
+            // A split face on two planes names no one place.
+            ("spokes.side[a]", Some(Fault::SeveralFaces)),
+            ("ball.side[r]", None),
+        ] {
+            let err = placement(json!({"part": "wheel", "anchor": {"face": face}, "on": on}))
+                .anchored("p", &state, Some(&wheel()))
+                .unwrap_err();
+            match (&err, fault) {
+                (Error::PlacementReference { fault: is, .. }, Some(want)) => {
+                    assert_eq!(*is, want, "{face}")
+                }
+                (Error::Placement { field, .. }, None) => assert_eq!(field, "anchor.face"),
+                _ => panic!("{face}: {err:?}"),
+            }
+        }
+        // The pieces of a split face on one plane are one place.
+        let pieces = placement(json!({"part": "wheel", "anchor": {"face": "rim.end"}, "on": on}))
+            .anchored("p", &state, Some(&wheel()))
+            .unwrap();
+        assert_eq!(pieces.point, [0.0, 0.0, 18.0]);
+    }
+
+    #[test]
+    fn a_placement_says_which_field_is_wrong() {
+        let state = car();
+        let values = state.params().evaluate();
+        let on = json!({"skeleton": "front_axle"});
+        for (written, wrong) in [
+            (json!({"part": "wing", "on": on}), "part"),
+            (
+                json!({"part": "wheel", "on": on, "offset": ["0 mm", "track", "0 mm"]}),
+                "offset[1]",
+            ),
+            (
+                json!({"part": "wheel", "on": on, "turn": ["0 deg", "0 deg", "5 mm"]}),
+                "turn[2]",
+            ),
+            (json!({"part": "wheel", "on": on, "flip": true}), "flip"),
+            (
+                json!({"part": "wheel", "anchor": {"axis": "Z"}, "flip": true,
+                       "on": {"skeleton": "camera"}}),
+                "flip",
+            ),
+        ] {
+            let err = placement(written.clone())
+                .mount("p", &state, &values)
+                .unwrap_err();
+            assert!(
+                matches!(&err, Error::Placement { field, .. } if field == wrong),
+                "{written}: {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_name_two_bodies_hold_is_one_place_only_where_they_agree() {
+        let plane = |z: f64| {
+            json!({ "names": {"cut.end": 1}, "frames": {"cut.end":
+                {"kind": "plane", "point": [0.0, 0.0, z], "direction": [0.0, 0.0, 1.0]}} })
+        };
+        let level = json!({"bodies": {"a": plane(1.0)}, "standard_parts": {"b": plane(1.0)}});
+        assert!(matches!(find_face(Some(&level), "cut.end"), Found::One(_)));
+        let apart = json!({"bodies": {"a": plane(1.0), "b": plane(2.0)}});
+        assert!(matches!(
+            find_face(Some(&apart), "cut.end"),
+            Found::Several(2)
+        ));
+        assert!(matches!(find_face(None, "cut.end"), Found::None));
+    }
+
+    #[test]
+    fn a_turned_box_is_the_box_around_it() {
+        let quarter = Pose {
+            rotation: about(2, 90.0),
+            move_mm: [100.0, 0.0, 0.0],
+        };
+        assert_eq!(
+            quarter.box_of([0.0, 0.0, 0.0], [10.0, 20.0, 30.0]),
+            ([80.0, 0.0, 0.0], [100.0, 10.0, 30.0])
+        );
+        assert!(quarter.differs(&Pose::AS_MODELED));
+        assert!(!quarter.differs(&quarter));
+    }
+
+    #[test]
+    fn a_file_with_a_field_this_app_does_not_know_is_refused() {
+        for written in [
+            json!({"part": "wheel", "on": {"skeleton": "a"}, "mirror": true}),
+            json!({"part": "wheel", "on": {"part": "chassis"}}),
+            json!({"part": "wheel", "on": {"skeleton": "a"}, "anchor": {"edge": ["a.end", "b.end"]}}),
+            json!({"part": "wheel"}),
+        ] {
+            assert!(
+                serde_json::from_value::<Placement>(written.clone()).is_err(),
+                "{written}"
+            );
+        }
+        let whole = json!({"part": "wheel", "anchor": {"axis": "Z"}, "on": {"skeleton": "a"},
+                           "offset": ["1 mm", "0 mm", "0 mm"], "flip": true});
+        assert_eq!(
+            serde_json::to_value(placement(whole.clone())).unwrap(),
+            whole
+        );
+    }
+}

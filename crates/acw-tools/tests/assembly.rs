@@ -1,0 +1,789 @@
+//! ACW-94 (F-111, F-117, F-119, AD-14): the project's skeleton and its
+//! placed parts through the command path. A car of a chassis plate, one
+//! wheel at four corners and a nose stands on a skeleton that hangs on the
+//! wheelbase.
+
+// Test helpers sit outside #[test] functions, where clippy allows unwrap.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::{Arc, Mutex};
+
+use acw_core::rebuild::part_version;
+use acw_core::transaction::NoJournal;
+use acw_core::{Author, ChangeSet, Intent, Pose, ProjectState, Transactions};
+use acw_tools::{
+    Actor, CommandPath, Context, CoreExecutor, Envelope, ErrorCode, Geometry, MemoryLog, Moved,
+    Phase, Placed, Registry, Request, Sinks, ToolError,
+};
+use serde_json::{Value, json};
+
+const AT: &str = "2026-12-23T10:00:00Z";
+
+/// A stand-in for the worker. Every sketch is a 60 mm circle about the
+/// origin; an extrude makes a disc from it, and a hole at the origin goes
+/// through it. It counts the rebuilds it is asked for, by part.
+#[derive(Clone, Default)]
+struct Kernel {
+    rebuilds: Arc<Mutex<Vec<String>>>,
+    /// How many of the next rebuilds crash.
+    crashes: Arc<Mutex<u32>>,
+}
+
+impl Kernel {
+    fn taken(&self) -> Vec<String> {
+        std::mem::take(&mut *self.rebuilds.lock().unwrap())
+    }
+}
+
+impl Geometry for Kernel {
+    fn rebuild_part(&mut self, request: &Value) -> Result<Value, ToolError> {
+        let part = request["part"].as_str().unwrap();
+        self.rebuilds.lock().unwrap().push(part.to_string());
+        let mut crashes = self.crashes.lock().unwrap();
+        if *crashes > 0 {
+            *crashes -= 1;
+            return Err(ToolError::new(ErrorCode::WorkerCrashed, "the worker died"));
+        }
+        let (mut names, mut frames) = (json!({}), json!({}));
+        let mut height = 0.0;
+        for feature in request["features"].as_array().unwrap() {
+            let id = feature["id"].as_str().unwrap();
+            match feature["type"].as_str().unwrap() {
+                "extrude" => {
+                    height = feature["distance_mm"].as_f64().unwrap();
+                    for (role, z, way) in [("start", 0.0, -1.0), ("end", height, 1.0)] {
+                        names[format!("{id}.{role}")] = json!(1);
+                        frames[format!("{id}.{role}")] = json!({
+                            "kind": "plane", "point": [0.0, 0.0, z], "direction": [0.0, 0.0, way]
+                        });
+                    }
+                }
+                "hole" => {
+                    names[format!("{id}[a].wall")] = json!(1);
+                    frames[format!("{id}[a].wall")] = json!({
+                        "kind": "axis", "point": [0.0, 0.0, 0.0], "direction": [0.0, 0.0, 1.0]
+                    });
+                }
+                _ => {}
+            }
+        }
+        let bodies = if height > 0.0 {
+            json!({ "main": {
+                "volume_mm3": 1.0, "names": names, "frames": frames,
+                "bbox_mm": { "min": [-30.0, -30.0, 0.0], "max": [30.0, 30.0, height],
+                             "size": [60.0, 60.0, height] }
+            }})
+        } else {
+            json!({})
+        };
+        Ok(json!({ "part": part, "bodies": bodies, "references": [] }))
+    }
+}
+
+/// A disc named `id`, `height` high, with a hole through its middle.
+fn disc(part: &str, id: &str, height: &str, bore: bool) -> Value {
+    let mut features = vec![
+        json!({ "type": "sketch", "id": "outline", "intent": "why", "on": { "plane": "XY" },
+                "entities": [{ "id": "c", "circle": { "centre": ["0 mm", "0 mm"], "d": "60 mm" } }] }),
+        json!({ "type": "extrude", "id": id, "intent": "why", "profile": "outline",
+                "distance": height, "operation": "new" }),
+    ];
+    if bore {
+        features.push(json!({
+            "type": "hole", "id": "bore", "intent": "why", "on": { "face": format!("{id}.end") },
+            "at": [{ "id": "a", "at": ["0 mm", "0 mm"] }], "kind": "plain", "diameter": "8 mm"
+        }));
+    }
+    json!({ "schema_version": 1, "part": part, "bodies": ["main"], "aliases": {}, "features": features })
+}
+
+/// The car's parts and parameters, with nothing placed yet.
+fn parts() -> ChangeSet {
+    ChangeSet::default()
+        .set_parameter("wheelbase", "430 mm")
+        .set_parameter("track", "160 mm")
+        .set_parameter("axle_h", "30 mm")
+        .set_parameter("floor_t", "4 mm")
+        .set_part("chassis", disc("chassis", "floor", "floor_t", false))
+        .set_part("wheel", disc("wheel", "rim", "25 mm", true))
+        .set_part("nose", disc("nose", "shell", "80 mm", false))
+        .add_intent(
+            "why",
+            Intent {
+                part: None,
+                feature: None,
+                text: "A part of the car".into(),
+                author: Author::User,
+                at: AT.into(),
+            },
+        )
+}
+
+fn open(change: &ChangeSet, kernel: &Kernel) -> CommandPath {
+    let mut state = ProjectState::new();
+    state.apply(change).unwrap();
+    CommandPath::new(
+        Registry::new(),
+        Box::new(CoreExecutor),
+        Box::new(kernel.clone()),
+        Transactions::new(state, 1),
+    )
+}
+
+fn hand(path: &mut CommandPath, tool: &str, input: Value) -> Envelope {
+    let based_on = path.transactions().revision();
+    let envelope = path.hand(
+        Request {
+            tool,
+            input: &input,
+            confirmation: None,
+            at: AT,
+        },
+        "edit",
+        based_on,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    );
+    path.registry().conforms(tool, &envelope).unwrap();
+    envelope
+}
+
+fn done(path: &mut CommandPath, tool: &str, input: Value) -> Envelope {
+    let envelope = hand(path, tool, input.clone());
+    assert!(envelope.ok, "{tool} {input}: {:?}", envelope.error);
+    assert!(envelope.warnings.is_empty(), "{:?}", envelope.warnings);
+    envelope
+}
+
+fn refused(path: &mut CommandPath, tool: &str, input: Value) -> ToolError {
+    let before = path.transactions().state().clone();
+    let envelope = hand(path, tool, input.clone());
+    let err = envelope
+        .error
+        .unwrap_or_else(|| panic!("{tool} {input} went through"));
+    assert_eq!(path.transactions().state(), &before);
+    err
+}
+
+const CORNERS: [(&str, &str, i32); 4] = [
+    ("wheel_fl", "front_axle", 1),
+    ("wheel_fr", "front_axle", -1),
+    ("wheel_rl", "rear_axle", 1),
+    ("wheel_rr", "rear_axle", -1),
+];
+
+/// The car on its wheels, built with the two tools alone.
+fn car(kernel: &Kernel) -> CommandPath {
+    let mut path = open(&parts(), kernel);
+    for (name, x) in [
+        ("front_axle", "wheelbase / 2"),
+        ("rear_axle", "-wheelbase / 2"),
+    ] {
+        done(
+            &mut path,
+            "set_skeleton",
+            json!({ "name": name, "axis": { "axis": "Y",
+                    "through_mm": [{ "expr": x }, 0, { "expr": "axle_h" }] } }),
+        );
+    }
+    done(
+        &mut path,
+        "set_skeleton",
+        json!({ "name": "deck", "plane": { "plane": "XY", "offset_mm": 12 } }),
+    );
+    done(
+        &mut path,
+        "set_skeleton",
+        json!({ "name": "nose_split", "plane": { "plane": "YZ",
+                "offset_mm": { "expr": "wheelbase / 2 + 40 mm" } } }),
+    );
+    for (place, axle, side) in CORNERS {
+        let out = if side > 0 { "track / 2" } else { "-track / 2" };
+        done(
+            &mut path,
+            "place_part",
+            json!({ "part": "wheel", "place": place, "on": { "skeleton": axle },
+                    "anchor": { "face": "bore[a].wall" }, "flip": side < 0,
+                    "offset_mm": [0, { "expr": out }, 0] }),
+        );
+    }
+    done(
+        &mut path,
+        "place_part",
+        json!({ "part": "chassis", "on": { "skeleton": "deck" }, "anchor": { "face": "floor.start" } }),
+    );
+    done(
+        &mut path,
+        "place_part",
+        json!({ "part": "nose", "on": { "skeleton": "nose_split" }, "anchor": { "face": "shell.start" } }),
+    );
+    path
+}
+
+fn origin(envelope: &Envelope) -> [f64; 3] {
+    serde_json::from_value(envelope.measure["origin_mm"].clone()).unwrap()
+}
+
+/// Where the window shows a place.
+fn shown(path: &mut CommandPath, place: &str) -> Placed {
+    let mut places = path.places().into_iter();
+    places.find(|(id, _)| id == place).unwrap().1
+}
+
+fn pose(path: &mut CommandPath, place: &str) -> Pose {
+    match shown(path, place) {
+        Placed::At(pose) => pose,
+        other => panic!("{place}: {other:?}"),
+    }
+}
+
+fn version(state: &ProjectState, part: &str) -> String {
+    part_version(state, part, &state.params().evaluate())
+        .unwrap()
+        .unwrap()
+}
+
+fn moved(places: &[(&str, &str)]) -> Vec<Moved> {
+    places
+        .iter()
+        .map(|(place, part)| Moved {
+            place: (*place).into(),
+            part: (*part).into(),
+        })
+        .collect()
+}
+
+#[test]
+fn a_part_comes_to_its_place_and_says_where_it_stands() {
+    let mut path = open(&parts(), &Kernel::default());
+    let axle = done(
+        &mut path,
+        "set_skeleton",
+        json!({ "name": "front_axle", "intent": "The front wheels turn about it",
+                "axis": { "axis": "Y", "through_mm": [{ "expr": "wheelbase / 2" }, 0, 30] } }),
+    );
+    assert_eq!(
+        Value::Object(axle.measure),
+        json!({ "name": "front_axle", "kind": "axis", "point_mm": [215.0, 0.0, 30.0],
+                "direction_unit": [0.0, 1.0, 0.0], "places": [] })
+    );
+    // The file keeps the expressions, and the zero with its unit.
+    let state = path.transactions().state();
+    assert_eq!(
+        json!(state.skeleton_element("front_axle").unwrap()),
+        json!({ "kind": "axis", "axis": "Y", "through": ["wheelbase / 2", "0 mm", "30 mm"] })
+    );
+    assert_eq!(
+        state.intent("skeleton.front_axle").map(|i| i.text.as_str()),
+        Some("The front wheels turn about it")
+    );
+    let left = done(
+        &mut path,
+        "place_part",
+        json!({ "part": "wheel", "place": "wheel_fl", "on": { "skeleton": "front_axle" },
+                "anchor": { "face": "bore[a].wall" }, "turn_deg": [0, 0, 0],
+                "offset_mm": [0, { "expr": "track / 2" }, 0], "intent": "Front left" }),
+    );
+    // The wheel's axis was Z and is Y now, so its 25 mm go outwards.
+    assert_eq!(
+        Value::Object(left.measure.clone()),
+        json!({ "place": "wheel_fl", "part": "wheel", "origin_mm": [215.0, 80.0, 30.0],
+                "bbox_mm": { "min": [185.0, 80.0, 0.0], "max": [245.0, 105.0, 60.0],
+                             "size": [60.0, 25.0, 60.0] } })
+    );
+    assert_eq!(left.affected, ["wheel"]);
+    // A new place moves nothing that stood somewhere.
+    assert!(left.moves.is_empty());
+    let state = path.transactions().state();
+    assert_eq!(
+        json!(state.placement("wheel_fl").unwrap()),
+        json!({ "part": "wheel", "on": { "skeleton": "front_axle" },
+                "anchor": { "face": "bore[a].wall" }, "offset": ["0 mm", "track / 2", "0 mm"] })
+    );
+    // Changing the place moves it, and the part's id names its first place.
+    let along = done(
+        &mut path,
+        "place_part",
+        json!({ "part": "wheel", "place": "wheel_fl", "on": { "skeleton": "front_axle" } }),
+    );
+    assert_eq!(origin(&along), [215.0, 0.0, 30.0]);
+    assert_eq!(along.moves, moved(&[("wheel_fl", "wheel")]));
+    done(
+        &mut path,
+        "place_part",
+        json!({ "part": "nose", "on": { "skeleton": "front_axle" } }),
+    );
+    assert!(path.transactions().state().placement("nose").is_some());
+}
+
+#[test]
+fn a_new_wheelbase_moves_the_wheels_in_one_undo_step() {
+    let kernel = Kernel::default();
+    let mut path = car(&kernel);
+    let before = path.transactions().state().clone();
+    let versions = |state: &ProjectState| {
+        state
+            .part_ids()
+            .map(|id| version(state, id))
+            .collect::<Vec<_>>()
+    };
+    kernel.taken();
+    // Before it is applied, the app says what it would move (F-119).
+    let wheelbase = json!({ "name": "wheelbase", "value": "450 mm" });
+    let revision = path.transactions().revision();
+    let asked = path.preview(
+        Request {
+            tool: "set_parameter",
+            input: &wheelbase,
+            confirmation: None,
+            at: AT,
+        },
+        revision,
+    );
+    let all = moved(&[
+        ("nose", "nose"),
+        ("wheel_fl", "wheel"),
+        ("wheel_fr", "wheel"),
+        ("wheel_rl", "wheel"),
+        ("wheel_rr", "wheel"),
+    ]);
+    assert_eq!(asked.moves, all);
+    assert_eq!(path.transactions().state(), &before);
+
+    let changed = done(&mut path, "set_parameter", wheelbase);
+    assert_eq!(changed.moves, all);
+    assert!(changed.affected.is_empty(), "nothing is rebuilt");
+    assert_eq!(changed.measure["used_by"], json!([]));
+    assert_eq!(
+        changed.measure["elements"],
+        json!(["front_axle", "nose_split", "rear_axle"])
+    );
+    // No part is rebuilt for a move, and none gets a new version (AD-14).
+    assert_eq!(kernel.taken(), Vec::<String>::new());
+    assert_eq!(versions(path.transactions().state()), versions(&before));
+
+    for (place, _, side) in CORNERS {
+        let pose = pose(&mut path, place);
+        let x = if place.starts_with("wheel_f") {
+            225.0
+        } else {
+            -225.0
+        };
+        assert_eq!(pose.move_mm, [x, 80.0 * f64::from(side), 30.0], "{place}");
+        // The wheel's outer face looks away from the car on both sides.
+        let outside = pose.apply([0.0, 0.0, 25.0]);
+        assert!((outside[1] - 105.0 * f64::from(side)).abs() < 1e-9);
+    }
+    // One undo step puts the whole car back.
+    let revision = path.transactions().revision();
+    path.undo(
+        Actor::User,
+        revision,
+        AT,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    )
+    .unwrap();
+    assert_eq!(path.transactions().state(), &before);
+    assert_eq!(pose(&mut path, "wheel_fl").move_mm, [215.0, 80.0, 30.0]);
+}
+
+#[test]
+fn print_records_stay_valid_when_a_part_only_moves() {
+    let mut path = car(&Kernel::default());
+    let printed = version(path.transactions().state(), "wheel");
+    done(
+        &mut path,
+        "set_parameter",
+        json!({ "name": "track", "value": "170 mm" }),
+    );
+    done(
+        &mut path,
+        "place_part",
+        json!({ "part": "wheel", "place": "wheel_fl", "on": { "skeleton": "rear_axle" } }),
+    );
+    assert_eq!(version(path.transactions().state(), "wheel"), printed);
+    // A change of the wheel itself is another matter.
+    done(
+        &mut path,
+        "set_feature",
+        json!({ "part": "wheel", "id": "rim", "set": { "distance_mm": 26 } }),
+    );
+    assert_ne!(version(path.transactions().state(), "wheel"), printed);
+}
+
+#[test]
+fn an_element_parts_stand_on_is_not_taken_away() {
+    let mut path = car(&Kernel::default());
+    let err = refused(&mut path, "set_skeleton", json!({ "name": "front_axle" }));
+    assert_eq!(err.code, ErrorCode::RefNotFound);
+    assert_eq!(err.reference.as_deref(), Some("front_axle"));
+    assert_eq!(err.part.as_deref(), Some("wheel"));
+    assert_eq!(
+        err.message,
+        "wheel_fl, wheel_fr stand on \"front_axle\": place them on another element first, or \
+         take them out"
+    );
+    for place in ["wheel_fl", "wheel_fr"] {
+        let gone = done(
+            &mut path,
+            "place_part",
+            json!({ "part": "wheel", "place": place }),
+        );
+        assert_eq!(
+            Value::Object(gone.measure),
+            json!({ "place": place, "part": "wheel" })
+        );
+    }
+    done(&mut path, "set_skeleton", json!({ "name": "front_axle" }));
+    assert!(
+        path.transactions()
+            .state()
+            .skeleton_element("front_axle")
+            .is_none()
+    );
+    let err = refused(&mut path, "set_skeleton", json!({ "name": "front_axle" }));
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(err.field.as_deref(), Some("name"));
+}
+
+#[test]
+fn a_place_on_a_name_that_is_not_there_is_not_found() {
+    let mut path = car(&Kernel::default());
+    let err = refused(
+        &mut path,
+        "place_part",
+        json!({ "part": "nose", "on": { "skeleton": "bumper" } }),
+    );
+    assert_eq!(err.code, ErrorCode::RefNotFound);
+    assert_eq!(err.reference.as_deref(), Some("bumper"));
+    assert_eq!(err.field.as_deref(), Some("on.skeleton"));
+    let err = refused(
+        &mut path,
+        "place_part",
+        json!({ "part": "nose", "on": { "skeleton": "deck" }, "anchor": { "face": "tip.end" } }),
+    );
+    assert_eq!(err.code, ErrorCode::RefNotFound);
+    assert_eq!(err.reference.as_deref(), Some("tip.end"));
+    assert_eq!(err.field.as_deref(), Some("anchor.face"));
+    assert_eq!(err.part.as_deref(), Some("nose"));
+    assert_eq!(err.tool.as_deref(), Some("place_part@1"));
+}
+
+#[test]
+fn an_edit_that_takes_away_the_face_a_part_is_held_by_is_refused() {
+    let mut path = car(&Kernel::default());
+    // Without its bore the wheel has nothing on the axles. The nearest
+    // face, the rim's, never takes its place (F-106).
+    let err = refused(
+        &mut path,
+        "set_feature",
+        json!({ "part": "wheel", "id": "bore", "suppressed": true }),
+    );
+    assert_eq!(err.code, ErrorCode::RefNotFound);
+    assert_eq!(err.reference.as_deref(), Some("bore[a].wall"));
+    assert_eq!(err.part.as_deref(), Some("wheel"));
+    assert!(err.message.contains("wheel_fl"), "{}", err.message);
+    // The chassis can grow thicker: it stays on the deck, and a part whose
+    // held face moves away moves the other way.
+    let thicker = done(
+        &mut path,
+        "set_parameter",
+        json!({ "name": "floor_t", "value": "6 mm" }),
+    );
+    assert_eq!(thicker.affected, ["chassis"]);
+    assert!(thicker.moves.is_empty());
+    done(
+        &mut path,
+        "place_part",
+        json!({ "part": "chassis", "on": { "skeleton": "deck" }, "anchor": { "face": "floor.end" },
+                "flip": true }),
+    );
+    let thinner = done(
+        &mut path,
+        "set_parameter",
+        json!({ "name": "floor_t", "value": "4 mm" }),
+    );
+    assert_eq!(thinner.affected, ["chassis"]);
+    assert_eq!(thinner.moves, moved(&[("chassis", "chassis")]));
+}
+
+/// A project whose files hold a place on an element that is gone, as after
+/// a hand edit or a merge.
+fn broken() -> ChangeSet {
+    parts()
+        .set_placement(
+            "nose",
+            serde_json::from_value(json!({ "part": "nose", "on": { "skeleton": "gone" } }))
+                .unwrap(),
+        )
+        .set_placement(
+            "wheel",
+            serde_json::from_value(json!({ "part": "wheel", "on": { "skeleton": "deck" },
+                                           "anchor": { "face": "bore[a].wall" } }))
+            .unwrap(),
+        )
+        .set_element(
+            "deck",
+            serde_json::from_value(json!({ "kind": "plane", "plane": "XY", "offset": "axle_h" }))
+                .unwrap(),
+        )
+}
+
+#[test]
+fn a_place_that_was_broken_blocks_no_edit_and_can_be_mended() {
+    let kernel = Kernel::default();
+    let mut path = open(&broken(), &kernel);
+    let Placed::Nowhere(err) = shown(&mut path, "nose") else {
+        panic!("the nose stands somewhere");
+    };
+    assert_eq!(err.code, ErrorCode::RefNotFound);
+    // The wheel is held by its bore, which its rebuild has to find first.
+    assert_eq!(shown(&mut path, "wheel"), Placed::Waits);
+    // An edit elsewhere goes through, and asks for no rebuild of a part it
+    // does not touch.
+    done(
+        &mut path,
+        "set_parameter",
+        json!({ "name": "track", "value": "150 mm" }),
+    );
+    assert_eq!(kernel.taken(), Vec::<String>::new());
+    // The edit of the broken place itself must mend it.
+    let err = refused(
+        &mut path,
+        "place_part",
+        json!({ "part": "nose", "on": { "skeleton": "still_gone" } }),
+    );
+    assert_eq!(err.code, ErrorCode::RefNotFound);
+    let mended = done(
+        &mut path,
+        "set_skeleton",
+        json!({ "name": "gone", "point_mm": [1, 2, 3] }),
+    );
+    assert_eq!(mended.measure["places"], json!(["nose"]));
+    assert_eq!(pose(&mut path, "nose").move_mm, [1.0, 2.0, 3.0]);
+}
+
+#[test]
+fn a_crash_while_a_place_is_worked_out_lets_no_change_through() {
+    let kernel = Kernel::default();
+    let mut path = open(&broken(), &kernel);
+    // The wheel is held by its bore, so the move needs its rebuild. The one
+    // before the change crashes, the one after it does not: the place is
+    // whole, so the edit goes through, and the wheel counts as moved.
+    *kernel.crashes.lock().unwrap() = 1;
+    let up = json!({ "name": "axle_h", "value": "35 mm" });
+    let raised = done(&mut path, "set_parameter", up);
+    assert_eq!(raised.moves, moved(&[("wheel", "wheel")]));
+    assert_eq!(pose(&mut path, "wheel").move_mm, [0.0, 0.0, 35.0]);
+
+    // Both crash: whether the new place is whole is not known.
+    let kernel = Kernel::default();
+    let mut path = open(&broken(), &kernel);
+    *kernel.crashes.lock().unwrap() = 2;
+    let place = json!({ "part": "wheel", "on": { "skeleton": "deck" },
+                        "anchor": { "face": "rim.end" } });
+    let err = refused(&mut path, "place_part", place.clone());
+    assert_eq!(err.code, ErrorCode::WorkerCrashed);
+    assert_eq!(err.part.as_deref(), Some("wheel"));
+    done(&mut path, "place_part", place);
+}
+
+#[test]
+fn an_input_error_names_the_field_as_the_call_wrote_it() {
+    let mut path = car(&Kernel::default());
+    for (tool, input, field) in [
+        (
+            "set_skeleton",
+            json!({ "name": "deck", "plane": { "plane": "XY", "offset_mm": { "expr": "4 deg" } } }),
+            "plane.offset_mm",
+        ),
+        (
+            "set_skeleton",
+            json!({ "name": "deck", "axis": { "axis": "X", "through_mm": [0, { "expr": "camber" }, 0] } }),
+            "axis.through_mm[1]",
+        ),
+        (
+            "set_skeleton",
+            json!({ "name": "deck", "point_mm": [0, 0, { "expr": "3" }] }),
+            "point_mm[2]",
+        ),
+        (
+            "set_skeleton",
+            json!({ "name": "deck", "point_mm": [0, 0, 1], "plane": { "plane": "XY" } }),
+            "name",
+        ),
+        (
+            "place_part",
+            json!({ "part": "nose", "on": { "skeleton": "deck" }, "offset_mm": [0, { "expr": "camber" }, 0] }),
+            "offset_mm[1]",
+        ),
+        (
+            "place_part",
+            json!({ "part": "nose", "on": { "skeleton": "deck" }, "turn_deg": [0, 0, { "expr": "3 mm" }] }),
+            "turn_deg[2]",
+        ),
+        (
+            "place_part",
+            json!({ "part": "nose", "on": { "skeleton": "deck" }, "flip": true }),
+            "flip",
+        ),
+        ("place_part", json!({ "part": "nose", "flip": true }), "on"),
+        (
+            "place_part",
+            json!({ "part": "wing", "on": { "skeleton": "deck" } }),
+            "part",
+        ),
+        (
+            "place_part",
+            json!({ "part": "nose", "place": "wheel_fl", "on": { "skeleton": "deck" } }),
+            "place",
+        ),
+        (
+            "place_part",
+            json!({ "part": "nose", "place": "spare" }),
+            "place",
+        ),
+        (
+            "place_part",
+            json!({ "part": "nose", "on": { "skeleton": "deck" },
+                    "anchor": { "face": "shell.end", "axis": "Z" } }),
+            "anchor",
+        ),
+    ] {
+        let err = refused(&mut path, tool, input.clone());
+        assert_eq!(err.code, ErrorCode::InvalidInput, "{input}");
+        assert_eq!(err.field.as_deref(), Some(field), "{input}: {err}");
+    }
+}
+
+#[test]
+fn a_deleted_part_leaves_its_places() {
+    let mut path = car(&Kernel::default());
+    let input = json!({ "part": "wheel" });
+    let checked = path
+        .registry()
+        .check(&Context::user(), "delete_part", &input)
+        .unwrap();
+    let click = acw_tools::Confirmation::user_clicked(&checked);
+    let based_on = path.transactions().revision();
+    let gone = path.hand(
+        Request {
+            tool: "delete_part",
+            input: &input,
+            confirmation: Some(&click),
+            at: AT,
+        },
+        "edit",
+        based_on,
+        &mut Sinks {
+            journal: &mut NoJournal,
+            log: &mut MemoryLog::default(),
+        },
+    );
+    assert!(gone.ok, "{:?}", gone.error);
+    assert_eq!(
+        gone.measure["places_removed"],
+        json!(["wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"])
+    );
+    let state = path.transactions().state();
+    assert_eq!(
+        state.placements().map(|(id, _)| id).collect::<Vec<_>>(),
+        ["chassis", "nose"]
+    );
+}
+
+#[test]
+fn the_assistant_builds_and_reads_the_same_layout() {
+    let kernel = Kernel::default();
+    let mut path = open(&parts(), &kernel);
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    let mut call = |path: &mut CommandPath, tool: &str, input: Value| {
+        path.call(
+            &agent,
+            Request {
+                tool,
+                input: &input,
+                confirmation: None,
+                at: AT,
+            },
+            &mut log,
+        )
+    };
+    // The second call stands on what the first staged.
+    assert!(
+        call(
+            &mut path,
+            "set_skeleton",
+            json!({ "name": "deck", "plane": { "plane": "XY", "offset_mm": { "expr": "axle_h" } } })
+        )
+        .ok
+    );
+    let placed = call(
+        &mut path,
+        "place_part",
+        json!({ "part": "chassis", "on": { "skeleton": "deck" }, "anchor": { "face": "floor.start" },
+                "turn_deg": [0, 0, 90] }),
+    );
+    assert_eq!(origin(&placed), [0.0, 0.0, 30.0]);
+    let summary = call(&mut path, "get_model_summary", json!({}));
+    assert_eq!(
+        summary.measure["skeleton"],
+        json!({ "deck": "plane XY offset axle_h" })
+    );
+    assert_eq!(
+        summary.measure["places"],
+        json!({ "chassis": "chassis by floor.start on deck, turn 0 deg, 0 deg, 90 deg" })
+    );
+    // One part's summary has its own places, and the outline has none.
+    let one = call(&mut path, "get_model_summary", json!({ "part": "nose" }));
+    assert!(one.measure.get("places").is_none() && one.measure.get("skeleton").is_some());
+    let outline = call(
+        &mut path,
+        "get_model_summary",
+        json!({ "detail": "outline" }),
+    );
+    assert!(outline.measure.get("skeleton").is_none());
+    let revision = path
+        .accept(
+            &Context::user(),
+            "Put the chassis in place",
+            AT,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut log,
+            },
+        )
+        .unwrap();
+    assert_eq!(revision, Some(2));
+}
+
+#[test]
+fn the_summary_names_a_broken_element_and_a_broken_place() {
+    let change = broken().set_element(
+        "axle",
+        serde_json::from_value(json!({ "kind": "point", "at": ["0 mm", "camber", "0 mm"] }))
+            .unwrap(),
+    );
+    let mut path = open(&change, &Kernel::default());
+    let summary = path.core_read("get_model_summary", &json!({}));
+    let warnings: Vec<(&str, &str)> = summary.measure["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|w| {
+            let name = w.get("element").or(w.get("place"))?;
+            Some((w["code"].as_str()?, name.as_str()?))
+        })
+        .collect();
+    assert_eq!(
+        warnings,
+        [("SKELETON_ERROR", "axle"), ("PLACE_ERROR", "nose")]
+    );
+}

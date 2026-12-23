@@ -5,6 +5,10 @@ pub const PARAMS: &str = "params.toml";
 pub const TARGETS: &str = "targets.lock";
 pub const INTENT: &str = "intent.jsonl";
 pub const PRINTS: &str = "prints.jsonl";
+/// The shared planes, axes and points (F-117).
+pub const SKELETON: &str = "skeleton.json";
+/// Where each part stands (F-111).
+pub const ASSEMBLY: &str = "assembly.json";
 pub const GITIGNORE: &str = ".gitignore";
 
 pub const PARTS: &str = "parts";

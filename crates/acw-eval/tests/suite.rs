@@ -13,13 +13,14 @@ fn suite() -> Suite {
 }
 
 #[test]
-fn the_suite_has_20_tasks_in_three_groups() {
+fn the_suite_has_the_20_tasks_of_r1_in_three_groups_and_the_first_assembly() {
     let suite = suite();
-    assert_eq!(suite.tasks.len(), 20);
-    for group in Group::ALL {
-        let tasks = suite.tasks.iter().filter(|t| t.group == group).count();
-        assert!(tasks >= 5, "{} has {tasks} task(s)", group.name());
+    let tasks = |group: Group| suite.tasks.iter().filter(|t| t.group == group).count();
+    for group in [Group::Simple, Group::Fits, Group::PrintFix] {
+        assert!(tasks(group) >= 5, "{} has {}", group.name(), tasks(group));
     }
+    assert_eq!(tasks(Group::Assembly), 1);
+    assert_eq!(suite.tasks.len(), 21);
 }
 
 /// "References intact after one follow-up change": each task changes a part

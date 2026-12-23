@@ -1,10 +1,10 @@
 # Appendix B – Feature-graph schema
 
-Dec 22, 2026
+Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.10, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.11, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,15 @@ Dec 22, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.11
+
+Version 0.11 says where the skeleton and the places of the parts live (ACW-94, F-111, F-117). The schema of a part file stays as it is, at version 1.
+
+| Area | Change |
+| --- | --- |
+| 5.3 | The skeleton exists, in a file of its own. A place on it is no feature, so a part file never holds one. A feature that names an element is still refused. |
+| 7 | The project's other files have schema versions of their own. |
 
 ### Changes in version 0.10
 
@@ -321,7 +330,9 @@ An axis has a sense, so a pattern or a revolve never depends on how the kernel o
 
 ### 5.3 Cross-part references
 
-These forms are reserved in R1. The R1 schema accepts them, and the R1 core refuses them with `INVALID_INPUT`, so R2 adds the skeleton and interfaces without a format break (architecture, "Hooks R1 must leave for later"). ACW-18 tested them.
+These forms are reserved. The schema accepts them in a feature, and the core refuses them there with `INVALID_INPUT`, so features on the skeleton and on interfaces come without a format break (architecture, "Hooks R1 must leave for later"). ACW-18 tested them.
+
+Where a part stands is not in its file. `skeleton.json` holds the skeleton and `assembly.json` the places of the parts on it, which use the first form (architecture, "Skeleton and placed parts"). So a part that only moves keeps its feature graph and its version (AD-14).
 
 | Form | Example | Points at |
 | --- | --- | --- |
@@ -368,7 +379,7 @@ The JSON Schema checks the structure. The core then checks:
 4. **Bodies.** `new` makes a body that does not exist yet. Every other feature works on a body that an earlier feature made and no `boolean` has used up. A sketch on a face works on the body that carries the face; on a standard part's face it names a body itself, as on a base plane. A `boolean` tool is such a body, other than the feature's own, and the `boolean` uses it up. A `standard_part` works on no body, so it may come before the first one, and no rule counts it as one. An R1 part ends with exactly one body.
 5. **Aliases.** Every alias points at a face name that some feature makes.
 6. **Intent.** Every `intent` id exists in `intent.jsonl`.
-7. **R1.** In R1, a cross-part reference is `INVALID_INPUT` (section 5.3).
+7. **Cross-part references.** A feature with one is `INVALID_INPUT` (section 5.3).
 8. **Standard parts.** The size exists in the tables, in its style and length. A standard part's faces may be measured, take an alias, and give the plane of a sketch, a mirror or another standard part. Everything else works on a body: a hole's face, a fillet's or chamfer's edges, a shell's open faces and an axis along an edge refuse them.
 9. **Fit corrections.** A `fit_correction` stands on a `hole`, a pin's or an alignment pin's hole, a dovetail's slot or a snap fit's catch, never on the end that is built as given. Its `value` is the one the feature's fit rests on, and its `per_side` lies within the fit table's limits: 0 to 1 mm for a clearance, 0 to 0.5 mm for the hole shrink, and up to 0.5 mm either way for a plain hole. A plain hole with one needs a target, as a hole by kind does.
 
@@ -379,6 +390,7 @@ A failed check is `INVALID_INPUT` and names the feature and the field.
 - `schema_version` names this schema's version. A change to a feature type, a name or a reference form is a new schema version.
 - A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail` and `snap_fit` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction`.
 - On open, the core backs the project up and migrates the file through every version in order (NF-22).
+- The project's other files, such as `skeleton.json` and `assembly.json`, carry versions of their own (architecture, "Files").
 - A feature type's meaning never changes under one schema version. Tools may get new versions (`add_hole@2`) that write the same feature types.
 
 ## 8. Open points for the owner

@@ -25,8 +25,9 @@
 //! refers to a part's faces (architecture rule 9), so nothing else stops
 //! it. The records of its features stay, as a deleted feature's do; the
 //! reason for the deletion, when given, is a record of its own,
-//! `delete.<part>.<n>`. The part's own manufacturing target leaves
-//! `targets.lock` when nothing else is made for it (F-800).
+//! `delete.<part>.<n>`. The places the part stood at go with it (F-111).
+//! The part's own manufacturing target leaves `targets.lock` when nothing
+//! else is made for it (F-800).
 
 use acw_core::rebuild::standard_features;
 use acw_core::{ChangeSet, Intent, ProjectState};
@@ -166,6 +167,15 @@ pub fn delete_part(
         })
         .unwrap_or_default();
     let mut change = ChangeSet::default().remove_part(part);
+    // F-111: nothing of it is left to stand anywhere.
+    let places_removed: Vec<String> = model
+        .placements()
+        .filter(|(_, placement)| placement.part == part)
+        .map(|(id, _)| id.to_string())
+        .collect();
+    for place in &places_removed {
+        change = change.remove_placement(place);
+    }
     // F-800: a target of its own goes with it, unless another part is made
     // for it too.
     let mut after = model.clone();
@@ -189,6 +199,7 @@ pub fn delete_part(
     let mut outcome = Outcome::measured(&DeletedPartMeasure {
         part: part.to_string(),
         features_removed,
+        places_removed,
     });
     outcome.change = serde_json::to_value(&change).ok();
     outcome.affected = vec![part.to_string()];
