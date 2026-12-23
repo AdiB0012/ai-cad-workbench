@@ -6698,7 +6698,7 @@
                 },
                 "ref": {
                   "$ref": "#/$defs/face_name",
-                  "description": "clearance: the face the distance is measured from, named as its\nfeature names it (Appendix B, 5.1), or an alias. An extrude `base`\nnames `base.start` on its sketch's plane, `base.end` at its far end\nand `base.side[e]` for each sketch entity `e`; a pocket is an extrude\ntoo, so its floor is its `.end`. A hole at point `a` names\n`holes[a].wall`, and `holes[a].floor` if it is blind."
+                  "description": "clearance: the face the distance is measured from, named as its\nfeature names it (Appendix B, 5.1), or an alias. An extrude `base`\nnames `base.start` on its sketch's plane, `base.end` at its far end\nand `base.side[e]` for each sketch entity `e`. A pocket is an extrude\ntoo: its floor is its `.end`, or its `.start` when it is symmetric. A\nhole at point `a` names `holes[a].wall`, and its floor\n`holes[a].floor`, or `holes[a].seat` for a bearing seat."
                 },
                 "size": {
                   "description": "hole: the screw or bearing size, as add_hole takes it.",

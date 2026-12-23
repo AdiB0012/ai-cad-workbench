@@ -834,6 +834,11 @@ fn rules_only_rust_can_check() {
             json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "hole", "part": "c"}]}),
             "assertions[0].feature",
         ),
+        (
+            "submit_plan@1",
+            json!({"steps": ["Floor"], "assertions": [{"id": "a", "kind": "hole", "part": "c", "feature": "h", "hole_kind": "plain", "size": "M3", "max_mm": 3.6}]}),
+            "assertions[0].size",
+        ),
         // AD-04: the rules engine sizes a screw's hole, so a plan names no
         // diameter for it, nor one for a hole whose kind it leaves out.
         (

@@ -201,7 +201,9 @@
 
   /** Whether the card can edit the assertion's limits. */
   function bounded(a: PlanAssertion): boolean {
-    return a.kind === 'size' || a.kind === 'hole' || a.kind === 'clearance';
+    // AD-04: the rules engine sizes every hole but a plain one.
+    if (a.kind === 'hole') return a.hole_kind === 'plain';
+    return a.kind === 'size' || a.kind === 'clearance';
   }
 
   type Mark = PlanCheck['status'] | 'waiting';

@@ -1576,6 +1576,10 @@ export function createMockCore(
     const short = plan.steps.findIndex((step) => step.trim().length < 3);
     if (short >= 0) return `steps[${short}]: at least 3 characters`;
     if (plan.assertions.length === 0) return 'assertions: at least one assertion';
+    const guessed = plan.assertions.findIndex(
+      (a) => a.kind === 'hole' && a.hole_kind !== 'plain' && (a.min_mm ?? a.max_mm) !== undefined,
+    );
+    if (guessed >= 0) return `assertions[${guessed}]: only a plain hole takes min_mm and max_mm`;
     return null;
   }
 

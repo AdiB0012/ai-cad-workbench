@@ -230,6 +230,30 @@ function sent(page: Page, command: string) {
   );
 }
 
+test('the plan card offers no diameter for a hole the app sizes itself (F-204, AD-04)', async ({ page }) => {
+  await open(page);
+  await openGearbox(page);
+  const hole = { kind: 'hole', part: 'motor_mount' };
+  const plan = {
+    steps: ['A shaft hole and two screw holes'],
+    assertions: [
+      { ...hole, id: 'shaft', feature: 'shaft', hole_kind: 'plain', min_mm: 6.9, max_mm: 7.1 },
+      { ...hole, id: 'screws', feature: 'screws', hole_kind: 'clearance', size: 'M3' },
+    ],
+  };
+  await page.evaluate((reply) => window.__acwMockCore?.scriptReply(reply), {
+    pieces: ['Here is the plan.'],
+    calls: [call('submit_plan', plan)],
+  });
+  await box(page).fill('Add the holes.');
+  await box(page).press('Enter');
+  const card = messages(page).nth(1).getByRole('region', { name: 'Plan from the assistant' });
+  await card.getByRole('button', { name: 'Edit' }).click();
+  await expect(card.getByRole('spinbutton', { name: 'Maximum in mm for shaft' })).toHaveValue('7.1');
+  await expect(card.getByRole('button', { name: 'Remove check screws' })).toBeVisible();
+  await expect(card.getByRole('spinbutton', { name: /for screws/ })).toHaveCount(0);
+});
+
 test('a plan waits as a card, the user edits and approves it, and the app checks the build (F-204, AD-18)', async ({
   page,
 }) => {

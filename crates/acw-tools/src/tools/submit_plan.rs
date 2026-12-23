@@ -75,9 +75,10 @@ pub struct Assertion {
     /// clearance: the face the distance is measured from, named as its
     /// feature names it (Appendix B, 5.1), or an alias. An extrude `base`
     /// names `base.start` on its sketch's plane, `base.end` at its far end
-    /// and `base.side[e]` for each sketch entity `e`; a pocket is an extrude
-    /// too, so its floor is its `.end`. A hole at point `a` names
-    /// `holes[a].wall`, and `holes[a].floor` if it is blind.
+    /// and `base.side[e]` for each sketch entity `e`. A pocket is an extrude
+    /// too: its floor is its `.end`, or its `.start` when it is symmetric. A
+    /// hole at point `a` names `holes[a].wall`, and its floor
+    /// `holes[a].floor`, or `holes[a].seat` for a bearing seat.
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     pub reference: Option<FaceName>,
     /// clearance: the face the distance is measured to, named as `ref` is.
@@ -145,7 +146,13 @@ impl Assertion {
                 // The core rule (AD-04): the rules engine sizes these holes, so
                 // a diameter in the plan would be the model's guess, and Verify
                 // would hold a right part against it.
-                let plain = self.hole_kind == Some(HoleKind::Plain) && self.size.is_none();
+                let plain = self.hole_kind == Some(HoleKind::Plain);
+                if plain && self.size.is_some() {
+                    return Err((
+                        "size",
+                        "a plain hole has no size: give its diameter as min_mm and max_mm".into(),
+                    ));
+                }
                 if bound && !plain {
                     let field = if self.min_mm.is_some() {
                         "min_mm"
