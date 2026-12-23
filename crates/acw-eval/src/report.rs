@@ -386,13 +386,21 @@ pub fn summary(run: &RunResult, comparison: Option<&Comparison>, min_pass: Optio
     let u = &run.usage;
     let _ = writeln!(
         out,
-        "Used {} replies, {} tool calls ({} failed), {} input tokens ({} read from the prompt cache) \
-         and {} output tokens, {} and {:.0} s.",
+        "Used {} replies, {} tool calls ({} failed), {} input{} and {} output tokens, {} and {:.0} s.",
         u.requests,
         u.tool_calls,
         u.failed_calls,
         u.input_tokens,
-        pct(u.cached_share()),
+        // Only Claude on the API counts cached tokens apart. For any other
+        // provider 0% would be wrong, since it may well cache.
+        if u.cache_read_tokens + u.cache_write_tokens > 0 {
+            format!(
+                " ({} of it read from the prompt cache)",
+                pct(u.cached_share())
+            )
+        } else {
+            String::new()
+        },
         u.output_tokens,
         usd(u.cost_usd),
         u.seconds
@@ -602,6 +610,8 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains("Why tasks failed"), "{text}");
+        // A provider that counts no cached tokens apart gets no share.
+        assert!(text.contains(" 1 input and 0 output tokens"), "{text}");
     }
 
     #[test]
