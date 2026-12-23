@@ -473,6 +473,120 @@ fn a_first_start_leads_to_a_motor_mount_for_the_slicer_on_default_fits() {
     run.stop();
 }
 
+/// A part made by hand (F-107, F-902; ACW-104): with no model connected, a
+/// rounded plate with four M3 holes and a pocket is built with the calls
+/// the window's forms send, each form one undo step, then checked and
+/// exported. The assistant makes the same features with the same calls, so
+/// a part does not show how it was made. The window's own test makes the
+/// calls with the forms (`ui/tests/by-hand.spec.ts`).
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_part_made_by_hand_is_the_one_the_assistant_makes() {
+    let recorded: Value =
+        serde_json::from_str(include_str!("../../../ui/tests/plate-by-hand.json")).unwrap();
+    let steps = recorded["steps"].as_array().unwrap();
+    let part = "plate";
+    let features = |run: &Run| {
+        let mut features = run.part(part)["features"].clone();
+        for feature in features.as_array_mut().unwrap() {
+            let intent = feature.as_object_mut().unwrap().remove("intent");
+            assert!(intent.is_some_and(|i| !i["text"].is_null()));
+        }
+        features
+    };
+
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = window::start(dir.path(), None);
+    let mut volumes = Vec::new();
+    for (step, calls) in steps.iter().enumerate() {
+        let args = json!({ "calls": calls, "label": format!("Step {step}") });
+        let before = run.slices();
+        // What the window shows before the user applies the form (F-205).
+        let mut asked = args.clone();
+        asked.as_object_mut().unwrap().remove("label");
+        asked["based_on"] = before["project"]["revision"].clone();
+        let draft = run.invoke("edit_calls_preview", asked).unwrap();
+        assert_eq!(draft["result"]["ok"], true, "{draft}");
+        for slice in ["project", "history"] {
+            assert_eq!(run.slices()[slice], before[slice], "nothing is kept");
+        }
+        // The new part has no body yet; each form after it changes one.
+        let ghost = draft["preview"]["meshes"].as_array().unwrap();
+        let bodies = ghost.iter().map(|m| m["bodies"].as_array().unwrap().len());
+        assert_eq!(bodies.sum::<usize>(), usize::from(step > 0), "{draft}");
+
+        let measure = run.change("edit_calls", args);
+        assert_eq!(measure, draft["result"]["measure"], "step {step}");
+        assert_eq!(run.undo().as_array().unwrap().len(), step + 1);
+        if step > 0 {
+            volumes.push(measure["volume_mm3"].as_f64().unwrap());
+        }
+    }
+    // 60 x 40 x 5 with corners of 4 mm; the holes; 24 x 16 x 2 with
+    // corners of 2 mm.
+    let corners = |r: f64| (4.0 - std::f64::consts::PI) * r * r;
+    assert!((volumes[0] - 5.0 * (2400.0 - corners(4.0))).abs() < 1e-6);
+    assert!(volumes[1] < volumes[0]);
+    assert!((volumes[1] - volumes[2] - 2.0 * (384.0 - corners(2.0))).abs() < 1e-6);
+    let author = run.part(part)["features"][0]["intent"]["author"].clone();
+    assert_eq!(author, "user");
+    // The checks run in the background.
+    let started = Instant::now();
+    while run.status(part) != "checked" {
+        let checks = run.slices()["checks"].clone();
+        assert!(started.elapsed() < Duration::from_secs(60), "{checks}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(run.export_slicer(part).is_file());
+    let by_hand = features(&run);
+    // Each step undoes at once, and comes back.
+    for left in (0..steps.len()).rev() {
+        let based_on = run.slices()["project"]["revision"].clone();
+        run.invoke("edit_undo", json!({ "based_on": based_on }))
+            .unwrap();
+        assert_eq!(run.undo().as_array().unwrap().len(), left);
+    }
+    assert_eq!(run.slices()["parts"], json!([]));
+    run.stop();
+
+    let plan = json!({
+        "summary": "A 60 x 40 x 5 mm plate with four M3 holes and a pocket",
+        "steps": ["The plate", "The holes", "The pocket"],
+        "assertions": [{ "id": "checks", "kind": "checks_pass", "part": part }]
+    });
+    let mut building = Script::reply(&["Building."]);
+    for call in steps.iter().flat_map(|calls| calls.as_array().unwrap()) {
+        let mut input = call["input"].clone();
+        if input.get("intent").is_some() {
+            input["intent"] = json!("The user asked for it");
+        }
+        building = building.calling(call["tool"].as_str().unwrap(), input);
+    }
+    let model = Arc::new(Scripted::new(
+        "scripted model",
+        [
+            Script::reply(&["Here is the plan."]).calling("submit_plan", plan),
+            building,
+            Script::reply(&["The plate is built."]),
+        ],
+    ));
+    let dir = tempfile::TempDir::new().unwrap();
+    let run = window::start(dir.path(), Some(model));
+    let chats = Chats::listen(&run);
+    let planned = chats.turn(&run, "chat_send", json!({ "text": "Make the plate." }));
+    let reply = planned["plans"][0]["reply"].clone();
+    let built = chats.turn(
+        &run,
+        "chat_approve",
+        json!({ "plan": reply, "edited": null }),
+    );
+    assert_eq!(built["waiting"], "review", "{built}");
+    run.invoke("chat_accept", json!({ "label": "Assistant: plate" }))
+        .unwrap();
+    assert_eq!(features(&run), by_hand);
+    run.stop();
+}
+
 /// One click opens a checked part in the slicer (F-509, spec section 4.8):
 /// the slicer gets the 3MF on the target's plate as one argument, from a
 /// project folder with spaces, umlauts and a shell's signs in its name, and

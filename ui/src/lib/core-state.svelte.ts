@@ -12,6 +12,8 @@ import type {
   CostsView,
   Core,
   CouponReport,
+  EditCall,
+  EditDraft,
   EditResult,
   ElementView,
   ExportKind,
@@ -610,6 +612,43 @@ export class CoreState {
     return this.send(async () => {
       try {
         return await this.core.invoke('edit_preview', { tool, input, based_on: this.project?.revision ?? 0 });
+      } catch {
+        return null;
+      }
+    });
+  }
+
+  /**
+   * A hand edit that takes several tool calls, such as a sketch and its
+   * extrusion: all of them are one undo step, or none is made (F-902). It is
+   * sent and answered as {@link edit}.
+   */
+  editAll(calls: EditCall[], label: string): Promise<EditResult | null> {
+    return this.send(async () => {
+      try {
+        const edited = await this.core.invoke('edit_calls', { calls, label, based_on: this.project?.revision ?? 0 });
+        this.failure = null;
+        await this.caughtUp(edited.revision);
+        const last = calls.at(-1);
+        this.answer = last ? { ...last, result: edited.result } : null;
+        return edited.result;
+      } catch (err) {
+        this.answer = null;
+        this.failed(err);
+        return null;
+      }
+    });
+  }
+
+  /**
+   * What {@link editAll} would answer, with the model as it would be: a form
+   * shows a shape this way before it is there. It commits nothing, and a
+   * failed preview resolves to `null`, as for {@link preview}.
+   */
+  previewAll(calls: EditCall[]): Promise<EditDraft | null> {
+    return this.send(async () => {
+      try {
+        return await this.core.invoke('edit_calls_preview', { calls, based_on: this.project?.revision ?? 0 });
       } catch {
         return null;
       }

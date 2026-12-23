@@ -18,6 +18,7 @@ import type {
   CommandName,
   Commands,
   Core,
+  EditCall,
   EditResult,
   ElementView,
   EventName,
@@ -44,6 +45,7 @@ import type {
   PlanCheck,
   PlaceView,
   PlanInput,
+  PreviewView,
   RecentItem,
   RecoveryView,
   SavedCoupon,
@@ -226,11 +228,9 @@ const EDITS = [
   'add_joint',
   'set_skeleton',
   'place_part',
+  'create_part',
   ...ADDS,
 ];
-
-/** What a scripted build may call too: the tool that starts a part, which the window has no form for. */
-const STARTS = ['create_part'];
 
 /** What a hand edit reads beside the model: the picker's choices, and the library's fit tables (F-501, F-800). */
 interface EditContext {
@@ -251,6 +251,22 @@ function proposeEdit(tool: string, input: unknown, model: Model, context: EditCo
   const { result } = proposed;
   const moves = mockMoves(laidOut(model).places, laidOut(proposed.model).places, result.affected);
   return { ...proposed, result: { ...result, moves } };
+}
+
+/** Runs the calls of one hand edit, each on what the ones before it made: refused by the first refusal (F-902). */
+function proposeAll(calls: EditCall[], model: Model, context: EditContext): Proposed {
+  let now = model;
+  const all: EditResult = { ok: true, measure: {}, warnings: [], affected: [], moves: [], error: null };
+  for (const { tool, input } of calls) {
+    const { model: made, result, ...failed } = proposeEdit(tool, input, now, context);
+    if (!made) return { model: null, result, ...failed };
+    now = made;
+    all.measure = result.measure;
+    all.moves = result.moves;
+    all.warnings.push(...result.warnings);
+    all.affected = [...new Set([...all.affected, ...result.affected])].sort();
+  }
+  return { model: now, result: all };
 }
 
 /** `set_skeleton` and `place_part` (F-111, F-117). */
@@ -313,7 +329,7 @@ function runEdit(tool: string, input: unknown, model: Model, context: EditContex
     case 'place_part':
       return layOut(tool, args, model);
     default:
-      return ADDS.includes(tool) || STARTS.includes(tool) ? addFeature(tool, args, model) : setFeature(args, model);
+      return ADDS.includes(tool) ? addFeature(tool, args, model) : setFeature(args, model);
   }
 }
 
@@ -987,8 +1003,7 @@ export interface MockReply {
    * turn goes on with its calls' results, unless an `ask_questions` or a
    * `submit_plan` call is `ok`: then the turn ends, and its questions wait
    * for answers (F-203) or its plan for approval (F-204). In a build, each
-   * `ok` call of a tool a hand edit takes changes the staged model, and so
-   * does one that starts a part: `create_part`, `add_sketch`, `add_extrude`.
+   * `ok` call of a tool a hand edit takes changes the staged model.
    */
   calls?: ScriptedCall[];
   /**
@@ -1746,8 +1761,6 @@ export function createMockCore(
   const meshFiles = new Map<string, ArrayBuffer>();
   /** Each part's box, as the meshes show it, for `measure`. */
   const boxes = new Map<string, MockBox>();
-  /** Each part's box in the staged model, for the preview's sizes (F-205). */
-  const stagedBoxes = new Map<string, MockBox>();
   const pieceHandlers = new Set<(piece: Piece) => void>();
   let model: string | null = connected;
   /** The first-run guide belongs to the app, and so does how long the first part takes in a test. */
@@ -2129,7 +2142,7 @@ export function createMockCore(
     // F-204: each call of the build changes the staged model.
     if (plan && staged && ended === 'done') {
       for (const call of calls) {
-        if (call.state !== 'ok' || ![...EDITS, ...STARTS].includes(call.tool)) continue;
+        if (call.state !== 'ok' || !EDITS.includes(call.tool)) continue;
         const { model: changed } = proposeEdit(call.tool, call.input, staged, editContext());
         if (changed) staged = changed;
       }
@@ -2248,6 +2261,18 @@ export function createMockCore(
       : { code: 'library', detail: `the library database cannot keep the cost ledger: ${calibrationLibrary}` };
   }
 
+  /** What `change` would do to the model, with its ghost (F-205). */
+  function previewOf(change: Model): PreviewView {
+    const stagedBoxes = new Map<string, MockBox>();
+    const ghost = partMeshes(change.parts, change.parameters, meshFiles, stagedBoxes, asSketched);
+    return {
+      ...mockPreview({ ...modelNow(), meshes: state.meshes }, change, ghost, boxes, stagedBoxes, materials.view()),
+      skeleton: mockElementChanges(state.skeleton, laidOut(change).skeleton),
+      places: mockPlaceChanges(state.places, laidOut(change).places),
+      plates: mockPlates(change.parts, ghost, stagedBoxes, change.laid ?? {}, usableOf),
+    };
+  }
+
   function publish(): void {
     // AD-14: whether a print is outdated is derived from the part as it is now.
     const { defaultOf } = editContext();
@@ -2312,15 +2337,7 @@ export function createMockCore(
     };
     // F-205: a change, a build's or a fix's, waits with its ghost and what it alters.
     const change = state.chat.waiting === 'review' || (failed && failed.previewing !== null) ? staged : null;
-    const ghost = change ? partMeshes(change.parts, change.parameters, meshFiles, stagedBoxes, asSketched) : [];
-    state.preview = change
-      ? {
-          ...mockPreview({ ...modelNow(), meshes: state.meshes }, change, ghost, boxes, stagedBoxes, library),
-          skeleton: mockElementChanges(state.skeleton, laidOut(change).skeleton),
-          places: mockPlaceChanges(state.places, laidOut(change).places),
-          plates: mockPlates(change.parts, ghost, stagedBoxes, change.laid ?? {}, usableOf),
-        }
-      : null;
+    state.preview = change ? previewOf(change) : null;
     // As in the core: Claude has a price, and a server on this computer costs nothing.
     const priced = model !== null && (models.provider === null || costs.price(models, models.provider).state !== 'unknown');
     const live = state.chat.turn !== null || state.chat.waiting === 'confirmation';
@@ -3160,12 +3177,23 @@ export function createMockCore(
         publish();
         return Promise.resolve({ revision, result });
       }
-      steps = { undo: [modelNow(), ...steps.undo], redo: [] };
-      state.history = { undo: [label, ...state.history.undo], redo: [] };
-      showModel(withCauses(modelNow(), model, label, editContext().defaultOf));
-      modelRevision += 1;
-      state.project = { ...state.project, revision: modelRevision, saved: false };
-      publish();
+      commit(model, label);
+      return Promise.resolve({ revision, result });
+    },
+    edit_calls: ({ calls, label, based_on }) => {
+      const refused = calls.map(({ tool }) => editable(tool, based_on)).find((why) => why !== null);
+      if (refused) {
+        return refused;
+      }
+      if (staged) {
+        const held = refusal(calls[0]?.tool ?? '', 'DENIED', 'an AI turn holds the workspace: accept or reject its change first');
+        return Promise.resolve({ revision, result: held.result });
+      }
+      const { model, result } = proposeAll(calls, modelNow(), editContext());
+      // Several calls start no search for fixes, as in the core.
+      dropFixes();
+      if (model) commit(model, label);
+      else publish();
       return Promise.resolve({ revision, result });
     },
     selection_set: ({ target, add }) => {
@@ -3301,7 +3329,25 @@ export function createMockCore(
       const refused = editable(tool, based_on);
       return refused ?? Promise.resolve(proposeEdit(tool, input, modelNow(), editContext()).result);
     },
+    edit_calls_preview: ({ calls, based_on }) => {
+      const refused = calls.map(({ tool }) => editable(tool, based_on)).find((why) => why !== null);
+      if (refused) {
+        return refused;
+      }
+      const { model, result } = proposeAll(calls, modelNow(), editContext());
+      return Promise.resolve({ result, preview: model && previewOf(model) });
+    },
   };
+
+  /** Makes `model` the committed one, as one undo step named `label`. */
+  function commit(model: Model, label: string): void {
+    steps = { undo: [modelNow(), ...steps.undo], redo: [] };
+    state.history = { undo: [label, ...state.history.undo], redo: [] };
+    showModel(withCauses(modelNow(), model, label, editContext().defaultOf));
+    modelRevision += 1;
+    if (state.project) state.project = { ...state.project, revision: modelRevision, saved: false };
+    publish();
+  }
 
   /** Why a hand edit cannot be sent now, as the core's command refuses it, or `null`. */
   function editable(tool: string, based_on: number): Promise<never> | null {

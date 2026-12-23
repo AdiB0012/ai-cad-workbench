@@ -32,6 +32,7 @@
   import AssembleBar from './AssembleBar.svelte';
   import DesignBar from './DesignBar.svelte';
   import DesignForm from './DesignForm.svelte';
+  import ShapeForm from './ShapeForm.svelte';
   import Icon from './Icon.svelte';
   import PrintBar from './PrintBar.svelte';
   import TargetLine from './TargetLine.svelte';
@@ -354,12 +355,11 @@
   let ghosted = $state(0);
   /** Ghost meshes that did not load, as `[part, why]`. */
   let ghostUnloaded = $state<[string, string][]>([]);
+  /** What the ghost shows: the change that waits in the core, or what the open shape form would make (F-107). */
+  const drafted = $derived(core.pendingChange ?? menu.draft);
   /** The parts a waiting change adds, alters or removes: the saved model's bodies of them show see-through. */
   const replacedParts = $derived(
-    new Set([
-      ...(core.pendingChange?.parts.map((p) => p.part) ?? []),
-      ...(core.pendingChange?.meshes.map((m) => m.part) ?? []),
-    ]),
+    new Set([...(drafted?.parts.map((p) => p.part) ?? []), ...(drafted?.meshes.map((m) => m.part) ?? [])]),
   );
 
   /** The parts the view speaks of: in Print prep the one on the plate. */
@@ -367,7 +367,7 @@
   /** Parts that wait for a rebuild, and parts or bodies the view cannot show, with why. */
   const waiting = $derived(spokenOf.filter((m) => m.state === 'building').length);
   /** Parts of the ghost that wait for a rebuild: the ghost draws them fainter, as their mesh may be out of date. */
-  const ghostWaiting = $derived((core.pendingChange?.meshes ?? []).filter((m) => m.state === 'building').length);
+  const ghostWaiting = $derived((drafted?.meshes ?? []).filter((m) => m.state === 'building').length);
   const notShown = $derived<[string, string][]>([
     ...spokenOf.filter((m) => m.error !== null).map((m): [string, string] => [m.part, m.error ?? '']),
     ...unloaded.filter(([part]) => spokenOf.some((m) => m.part === part)),
@@ -391,7 +391,7 @@
   });
   /** Parts of the ghost the view cannot show, with why. */
   const ghostNotShown = $derived<[string, string][]>([
-    ...(core.pendingChange?.meshes ?? [])
+    ...(drafted?.meshes ?? [])
       .filter((m) => m.error !== null)
       .map((m): [string, string] => [m.part, m.error ?? '']),
     ...ghostUnloaded,
@@ -641,7 +641,7 @@
   // F-205: the ghost of a waiting change shows over the model, which shows
   // the parts the change replaces see-through. A hidden part hides its ghost.
   const ghost = $derived.by((): Ghost => {
-    const change = core.pendingChange;
+    const change = drafted;
     if (!change) return { meshes: [], stands: [] };
     if (view.mode === 'print') return plateGhost(change.meshes, core.meshes, onPlate, plateOf(change.plates, shownPart?.id));
     return ghostOf(view.mode, change.meshes, core.meshes, core.places, change.places);
@@ -665,7 +665,7 @@
 
   $effect(() => {
     void drawn;
-    const places = view.mode === 'assemble' ? (core.pendingChange?.places ?? []) : [];
+    const places = view.mode === 'assemble' ? (drafted?.places ?? []) : [];
     scene?.setReplaced(replacedBy(stands, replacedParts, places));
   });
 
@@ -899,10 +899,13 @@
     {#if asking && asking.fits.length > 0 && core.selectedRefs.every((s) => s.reference === null)}
       <p class="hint">{t('prep.hint', { version: asking.version })}</p>
     {/if}
-    <!-- The legend names the assistant's change; a fix's card names its preview itself (F-214). -->
-    {#if ghosted > 0 && core.fixes === null}
-      <p class="legend"><span class="dash" aria-hidden="true"></span>{t('viewport.legendPreview')}</p>
-    {/if}
+    <!-- The legend says whose change it is; a fix's card names its own preview itself (F-214). -->
+    {#snippet legend()}
+      {#if ghosted > 0 && (core.fixes === null || core.pendingChange === null)}
+        <p class="legend"><span class="dash" aria-hidden="true"></span>{t(core.pendingChange ? 'viewport.legendPreview' : 'viewport.legendDraft')}</p>
+      {/if}
+    {/snippet}
+    {#if !menu.bar}{@render legend()}{/if}
     {#if joining && menu.joint}
       <div class="joining">
         <p role="status">{#if refusedFace}{t(`joint.refused.${refusedFace}`)}{:else if !menu.joint.a}{t('joint.pickFirst')}{:else}{t('joint.pickOther', { part: menu.joint.a.part })}{/if}</p>
@@ -943,7 +946,13 @@
         </label>
       </div>
     {/if}
-    {#if menu.bar}{#key menu.bar}<DesignForm button={menu.bar} />{/key}{/if}
+    {#if menu.bar}
+      <!-- The legend comes and goes while the user types, so it stands beside the form and never moves it. -->
+      <div class="tool">
+        {#if menu.bar === 'sketch'}<ShapeForm />{:else}{#key menu.bar}<DesignForm button={menu.bar} />{/key}{/if}
+        {@render legend()}
+      </div>
+    {/if}
   </div>
   {#if core.project}
     <TargetLine part={shownPart?.id ?? null} made={(shownPart ?? core.project).made_for} place="viewport" />
@@ -1124,6 +1133,16 @@
   .not-shown :global(.btn) {
     flex: none;
     color: var(--text);
+  }
+  .tool {
+    flex: 0 1 auto;
+    min-height: 0;
+    display: flex;
+    gap: 8px;
+  }
+  .tool .legend {
+    flex: 0 1 auto;
+    align-self: flex-start;
   }
   .legend {
     flex: none;

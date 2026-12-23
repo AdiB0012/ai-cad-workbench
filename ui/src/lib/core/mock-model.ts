@@ -174,12 +174,43 @@ export function namesIn(value: InputValue | undefined): string[] {
   return [];
 }
 
-/** The area of the first shape of `part`'s sketch `profile`, in mm²: a rectangle or a circle. */
-function profileArea(part: PartView, profile: InputValue | undefined, parameters: ParameterView[]): number {
-  const entities = part.features.find((f) => f.id === profile)?.inputs.entities;
+/** The first shape of a sketch: the box around it, its middle and its area, in mm and mm². */
+interface Outline {
+  size: [number, number];
+  centre: [number, number];
+  area: number;
+}
+
+/** The first shape in a sketch's `entities`, or `null` when it is none the mocked core draws, or a size of it is missing. */
+export function outlineOf(entities: InputValue | undefined, parameters: ParameterView[]): Outline | null {
   const first = (Array.isArray(entities) ? entities[0] : undefined) as Record<string, Record<string, InputValue>> | undefined;
-  const of = (value: InputValue | undefined) => resolve(value, parameters) ?? 0;
-  return first?.circle ? Math.PI * (of(first.circle.d_mm) / 2) ** 2 : of(first?.rect?.length_mm) * of(first?.rect?.width_mm);
+  const { rect, circle, slot, polygon } = first ?? {};
+  const shape = rect ?? circle ?? slot ?? polygon;
+  if (!shape) {
+    return null;
+  }
+  const of = (field: string) => resolve(shape[field], parameters);
+  const [cx, cy] = Array.isArray(shape.centre_mm) ? shape.centre_mm : [];
+  const centre: [number, number] = [resolve(cx, parameters) ?? 0, resolve(cy, parameters) ?? 0];
+  const made = (w: number | null, h: number | null, area: (w: number, h: number) => number): Outline | null =>
+    w === null || h === null || w <= 0 || h <= 0 ? null : { size: [w, h], centre, area: area(w, h) };
+  if (rect) {
+    const r = of('corner_radius_mm') ?? 0;
+    return made(of('length_mm'), of('width_mm'), (w, h) => w * h - (4 - Math.PI) * r * r);
+  }
+  if (slot) {
+    const between = of('between_centres_mm');
+    const across = of('width_mm');
+    return made(between === null || across === null ? null : between + across, across, (w, h) => (w - h) * h + Math.PI * (h / 2) ** 2);
+  }
+  if (polygon) {
+    const sides = of('sides') ?? 0;
+    const flats = of('across_flats_mm');
+    const corners = flats === null ? of('across_corners_mm') : flats / Math.cos(Math.PI / sides);
+    return sides < 3 ? null : made(corners, corners, (d) => (sides / 2) * (d / 2) ** 2 * Math.sin((2 * Math.PI) / sides));
+  }
+  const d = of('d_mm');
+  return made(d, d, () => Math.PI * ((d ?? 0) / 2) ** 2);
 }
 
 /** The largest radius the mocked kernel rounds an edge with: half the short side of the motor mount's plate. */
@@ -213,7 +244,7 @@ export function brokenInput(part: PartView, parameters: ParameterView[]): [strin
   return null;
 }
 
-/** The mocked volume of `part` in mm³: extrusions add, holes cut through them. */
+/** The mocked volume of `part` in mm³: extrusions add or cut, holes cut through the first one. */
 export function volume(part: PartView, parameters: ParameterView[]): number {
   let total = 0;
   let depth = 0;
@@ -223,8 +254,14 @@ export function volume(part: PartView, parameters: ParameterView[]): number {
     }
     const at = feature.inputs;
     if (feature.kind === 'extrude') {
-      depth = resolve(at.distance_mm, parameters) ?? 0;
-      total += profileArea(part, at.profile, parameters) * depth;
+      const area = outlineOf(part.features.find((f) => f.id === at.profile)?.inputs.entities, parameters)?.area ?? 0;
+      if (at.operation === 'cut') {
+        total -= area * (at.distance_mm === 'through' ? depth : (resolve(at.distance_mm, parameters) ?? 0));
+      } else {
+        const own = resolve(at.distance_mm, parameters) ?? 0;
+        depth ||= own;
+        total += area * own;
+      }
     } else if (feature.kind === 'hole') {
       const d = resolve(at.diameter_mm, parameters) ?? 0;
       const count = Array.isArray(at.at) ? at.at.length : 1;

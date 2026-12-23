@@ -5,7 +5,7 @@
   // menu" and "Design tool bar"). They come from the tool's input schema.
   // "Add" sends one edit_call, the call the AI makes for the same feature
   // (F-902, AC-23). A refusal shows here and the form stays open.
-  import { getContext, onMount } from 'svelte';
+  import { getContext, onMount, tick } from 'svelte';
   import type { Actions } from '../lib/actions';
   import type { EditResult, InputValue } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
@@ -18,6 +18,7 @@
     cutsAway,
     inputOf,
     movedFrom,
+    pairsOf,
     PICKED,
     shownFields,
     startValues,
@@ -31,6 +32,7 @@
   import { selectionLabel } from '../lib/selection-label';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
+  import Icon from './Icon.svelte';
   import Notice from './Notice.svelte';
   import Working from './Working.svelte';
 
@@ -125,6 +127,17 @@
 
   function set(field: string, value: string | boolean | string[]): void {
     typed = { ...typed, [field]: value };
+  }
+
+  /** One more position, such as the next screw's: a hole for each is one feature. */
+  function addPosition(field: string): void {
+    set(field, [...list(field), '', '']);
+    void tick().then(() => [...(frame?.querySelectorAll<HTMLInputElement>('.positions input') ?? [])].at(-2)?.focus());
+  }
+
+  function dropPosition(field: string, n: number): void {
+    set(field, list(field).filter((_, i) => Math.floor(i / 2) !== n));
+    void tick().then(() => frame?.querySelector<HTMLInputElement>('.positions input')?.focus());
   }
 
   /** The user's way out. A call under way can no longer be taken back, so the form waits for its answer. */
@@ -255,23 +268,37 @@
       {@render picks(field, kind)}
     </div>
   {:else if kind.kind === 'position'}
-    <div class="field" role="group" aria-label={fieldName(field)}>
+    {@const typed = list(field)}
+    {@const pairs = pairsOf(typed)}
+    <div class="field positions" role="group" aria-label={fieldName(field)}>
       <span class="name">{fieldName(field)}</span>
-      <div class="value">
-        {#each ['X', 'Y'] as axis, i (axis)}
-          <input
-            type="text"
-            inputmode="decimal"
-            spellcheck="false"
-            autocomplete="off"
-            placeholder={axis}
-            aria-label={t('form.axis', { field: fieldName(field), axis })}
-            aria-describedby={`tool-${field}-hint`}
-            value={list(field)[i] ?? ''}
-            oninput={(event) => set(field, list(field).map((was, j) => (j === i ? event.currentTarget.value : was)))}
-          />
+      <div class="pairs">
+        {#each pairs as pair, n (n)}
+          <div class="value">
+            {#each ['X', 'Y'] as axis, i (axis)}
+              <input
+                type="text"
+                inputmode="decimal"
+                spellcheck="false"
+                autocomplete="off"
+                placeholder={axis}
+                aria-label={pairs.length > 1
+                  ? t('form.axisOf', { field: fieldName(field), number: n + 1, axis })
+                  : t('form.axis', { field: fieldName(field), axis })}
+                aria-describedby={`tool-${field}-hint`}
+                value={pair[i]}
+                oninput={(event) => set(field, typed.map((was, j) => (j === 2 * n + i ? event.currentTarget.value : was)))}
+              />
+            {/each}
+            <span class="unit">mm</span>
+            {#if pairs.length > 1}
+              <button type="button" class="ib less" aria-label={t('form.lessPosition', { number: n + 1 })} title={t('form.lessPosition', { number: n + 1 })} onclick={() => dropPosition(field, n)}>
+                <Icon name="close" size={12} />
+              </button>
+            {/if}
+          </div>
         {/each}
-        <span class="unit">mm</span>
+        <button type="button" class="tb more" onclick={() => addPosition(field)}><Icon name="plus" size={12} />{t('form.morePosition')}</button>
       </div>
       <p class="hint" id={`tool-${field}-hint`}>{t('form.positionHint')}</p>
     </div>
@@ -387,6 +414,31 @@
     align-items: center;
     gap: 6px;
     min-width: 0;
+  }
+  .pairs {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .positions .name {
+    align-self: start;
+    padding-top: 5px;
+  }
+  .less {
+    width: 20px;
+    height: 20px;
+    margin: 0 -4px 0 -2px;
+  }
+  .more {
+    align-self: flex-start;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: -6px;
+    padding: 2px 6px;
+    font-size: 12px;
+    color: var(--accent);
   }
   .value input[type='text'],
   select {

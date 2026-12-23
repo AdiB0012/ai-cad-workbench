@@ -333,6 +333,10 @@ class Rules:
                     if m[1] in entities
                     else f"{name!r}: no entity {m[1]!r} in {sketch['id']!r}"
                 )
+            # A cut through the whole body has no floor (section 4.3).
+            through = f.get("distance") == "through"
+            if through and (role == "end" or f.get("direction") == "symmetric"):
+                return f"{name!r}: a cut through the body makes no {role!r}"
             if role in {"start", "end"}:
                 return None
         elif t in {"fillet", "chamfer"}:

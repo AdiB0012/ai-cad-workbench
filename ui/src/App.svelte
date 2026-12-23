@@ -127,6 +127,7 @@
     untrack(() => {
       view.hidden.clear();
       menu.bar = null;
+      menu.naming = false;
       view.layoutForm = null;
       view.plated = null;
       view.recording = null;

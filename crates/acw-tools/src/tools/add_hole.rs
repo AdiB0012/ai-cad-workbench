@@ -167,7 +167,7 @@ impl JsonSchema for Size {
     }
 }
 
-/// How deep the hole goes.
+/// How deep a hole or a cut goes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Depth {
     /// Through the whole body.
@@ -207,7 +207,7 @@ impl<'de> Visitor<'de> for DepthVisitor {
             Ok(Depth::Through)
         } else {
             Err(E::custom(format!(
-                "depth_mm is \"through\", a number or an expression, not {v:?}"
+                "expected \"through\", a number or an expression, not {v:?}"
             )))
         }
     }

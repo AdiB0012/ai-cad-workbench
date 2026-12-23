@@ -943,6 +943,25 @@
       "allOf": [
         {
           "$ref": "#/$defs/common"
+        },
+        {
+          "if": {
+            "required": [
+              "distance"
+            ],
+            "properties": {
+              "distance": {
+                "const": "through"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "operation": {
+                "const": "cut"
+              }
+            }
+          }
         }
       ],
       "required": [
@@ -955,7 +974,14 @@
           "$ref": "#/$defs/id"
         },
         "distance": {
-          "$ref": "#/$defs/quantity"
+          "anyOf": [
+            {
+              "const": "through"
+            },
+            {
+              "$ref": "#/$defs/quantity"
+            }
+          ]
         },
         "direction": {
           "enum": [
