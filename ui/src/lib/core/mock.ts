@@ -43,6 +43,7 @@ import type {
   PlanCheck,
   PlaceView,
   PlanInput,
+  RecentItem,
   RecoveryView,
   SavedCoupon,
   SliceName,
@@ -80,6 +81,7 @@ import { mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
 import { mockWeight } from './mock-mass';
 import { mockTargetChange, retargeted, type ShownModel } from './mock-target-change';
 import { MockPrinters } from './mock-printers';
+import { MockRecent } from './mock-recent';
 import { MockSlicer, type MockProgram } from './mock-slicer';
 import { mockPlates } from './mock-plate';
 import { mockPreview } from './mock-preview';
@@ -835,6 +837,15 @@ export interface MockCore extends Core {
   readonly calls: readonly MockCall[];
   /** The folder the next folder picker returns; `null` cancels it. */
   pickFolder(folder: string | null): void;
+  /**
+   * Starts with these projects opened before, the last opened first (ACW-96);
+   * the folders in `gone` are no longer there, which the next look finds out.
+   */
+  recent(items: RecentItem[], gone?: string[]): void;
+  /** Takes a project's folder away, or brings it back; the next look finds out. */
+  folderGone(folder: string, gone: boolean): void;
+  /** Makes the list of recent projects one that is not kept, or a kept one again with `null`. */
+  failRecent(why: string | null): void;
   /** Makes `command` take `ms` milliseconds, like a busy core. */
   slow(command: CommandName, ms: number): void;
   /**
@@ -1565,6 +1576,7 @@ function emptySlices(): Slices {
     // test or the user opens it (see `firstStart`).
     first_run: { open: false, printer_picked: false, printable_s: null },
     slicer: new MockSlicer().view(),
+    recent: { items: [], error: null },
   };
 }
 
@@ -1717,6 +1729,7 @@ export function createMockCore(
   const printers = new MockPrinters();
   /** The slicers of this mocked computer and the user's pick (F-509). They belong to the app too. */
   const slicer = new MockSlicer();
+  const recent = new MockRecent();
   /**
    * A printer's usable volume, for the fit check (F-802). The core reads
    * the values `targets.lock` pins; the mock reads the library's, so a part
@@ -2297,6 +2310,7 @@ export function createMockCore(
     if (firstTook !== null && firstRun.printable_s === null && printable) firstRun = { ...firstRun, printable_s: firstTook };
     state.first_run = { ...firstRun };
     state.slicer = slicer.view();
+    state.recent = recent.view();
     const set: Partial<Record<SliceName, unknown>> = {};
     for (const key of Object.keys(state) as SliceName[]) {
       if (JSON.stringify(state[key]) !== JSON.stringify(shown[key])) {
@@ -2394,6 +2408,7 @@ export function createMockCore(
       target_change: null,
       first_run: { ...firstRun },
       slicer: slicer.view(),
+      recent: recent.view(),
     };
     for (const part of state.parts) {
       for (const print of part.prints) feedback.prints[print.id] = { drawn: sizesOf(part), said: null };
@@ -2424,12 +2439,25 @@ export function createMockCore(
     open = structuredClone(project);
     modelRevision = 0;
     chats.enter(null);
+    recent.opened(at, open.name, RECORDED_AT);
     if (open.recovery) {
       state = { ...emptySlices(), recovery: { name: open.name, folder: at, ...open.recovery } };
     } else {
       showOpen(open, at, true);
     }
     return applied();
+  }
+
+  /** As in the core: what the assistant does, and what waits for the user, holds the open project. */
+  function heldBack(): Promise<Applied> | null {
+    if (state.recovery) return fail('recovery_waiting', 'decide about the recovered edits first');
+    const busy = state.project ? chatBusy() : null;
+    if (busy) return Promise.reject(busy);
+    return state.fixes?.previewing != null ? fail('fix_waiting', 'apply the previewed fix first') : null;
+  }
+
+  function notListed(at: string): Promise<never> | null {
+    return recent.find(at) ? null : fail('no_recent', 'the project is not on the list');
   }
 
   function step(from: 'undo' | 'redo', based_on: number): Promise<Applied> {
@@ -2519,6 +2547,35 @@ export function createMockCore(
       state = emptySlices();
       return applied();
     },
+    project_picture: ({ folder: at, picture }) => {
+      if (at === folder) recent.setPicture(at, picture);
+      return applied();
+    },
+    recent_look: () => {
+      recent.lookAtAll();
+      publish();
+      return Promise.resolve(null);
+    },
+    recent_open: ({ folder: at }) => {
+      const refused = notListed(at) ?? (at === folder ? null : heldBack());
+      if (refused) return refused;
+      if (at === folder || recent.look(at)) return openFolder(at);
+      publish();
+      return fail('recent_missing', `${at} holds no project`);
+    },
+    recent_moved: async ({ folder: at, to }) => {
+      await (notListed(at) ?? heldBack());
+      await openFolder(to);
+      recent.moved(at, to);
+      return applied();
+    },
+    recent_remove: ({ folder: at }) => {
+      const refused = notListed(at);
+      if (refused) return refused;
+      recent.remove(at);
+      return applied();
+    },
+    recent_picture: ({ folder: at }) => notListed(at) ?? Promise.resolve(recent.picture(at)),
     chat_send: ({ text }) => {
       if (state.recovery) return fail('recovery_waiting', 'decide about the recovered edits first');
       if (!state.project) return fail('no_project', 'no project is open');
@@ -3323,6 +3380,17 @@ export function createMockCore(
     },
     saveCouponAs(answer) {
       couponAnswer = answer;
+    },
+    recent(items, gone = []) {
+      recent.fill(items, gone);
+      publish();
+    },
+    folderGone(at, gone) {
+      recent.setGone(at, gone);
+    },
+    failRecent(why) {
+      recent.error = why;
+      publish();
     },
     firstStart(printable_s) {
       firstRun = { open: true, printer_picked: false, printable_s: null };

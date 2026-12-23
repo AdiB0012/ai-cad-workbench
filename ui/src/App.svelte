@@ -21,6 +21,7 @@
   import SettingsDialog from './components/SettingsDialog.svelte';
   import SessionCost from './components/SessionCost.svelte';
   import SidePanel from './components/SidePanel.svelte';
+  import StartPage from './components/StartPage.svelte';
   import StatusBar from './components/StatusBar.svelte';
   import TargetPicker from './components/TargetPicker.svelte';
   import ToolForm from './components/ToolForm.svelte';
@@ -37,6 +38,7 @@
   import { registerPrintActions, registerPrintRows } from './lib/print-actions';
   import { partShown } from './lib/print-prep';
   import { registerExportActions, registerProjectActions } from './lib/project-actions';
+  import { registerRecentActions, showsStart } from './lib/recent';
   import { registerShellActions } from './lib/shell-actions';
   import { partsPointedAt, registerPartVisibility, registerVisibilityActions } from './lib/visibility';
   import { View, systemTheme } from './lib/view.svelte';
@@ -76,6 +78,13 @@
 
   // And those of Print prep's lists, with "Mark as printed…" (F-903).
   $effect.pre(() => registerPrintRows(actions, coreState, view));
+
+  // And the projects opened last, for the start page and the header's menu (ACW-96).
+  $effect.pre(() => registerRecentActions(actions, coreState));
+
+  // Without a project the start page takes the place of the panels and the
+  // viewport. They stay as they are, out of sight and out of reach.
+  const starting = $derived(showsStart(coreState));
 
   // The part last in view stays on Print prep's plate.
   $effect.pre(() => {
@@ -244,7 +253,8 @@
 
 <div class="app" data-theme={view.theme}>
   <Header />
-  <div class="body">
+  <div class="body" class:starting>
+    {#if starting}<StartPage />{/if}
     <SidePanel
       panel="project"
       side="left"
@@ -266,7 +276,7 @@
       <ChecksPanel state={view.panels.checks} tab={view.shownTab} />
       <!-- Over the model, between the side panels, so it never covers the
            assistant's message box or the project tree. -->
-      {#if coreState.failure && view.dialog !== 'recovery'}
+      {#if coreState.failure && view.dialog !== 'recovery' && !starting}
         <div class="notice" class:beside={menu.bar !== null}><Notice failure={coreState.failure} /></div>
       {/if}
       {#if coreState.fixes}
@@ -319,6 +329,10 @@
     flex: 1;
     display: flex;
     min-height: 0;
+    position: relative;
+  }
+  .body.starting {
+    visibility: hidden;
   }
   /* The printer's card stands at the panel's foot, also while the lists scroll. */
   .prep {

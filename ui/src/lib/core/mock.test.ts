@@ -51,6 +51,7 @@ describe('mocked core', () => {
       'plates',
       'printers',
       'project',
+      'recent',
       'targets',
     ]);
     // Undoing `Set plate_h` puts back the parameter it changed.

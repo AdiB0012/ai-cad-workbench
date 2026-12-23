@@ -327,6 +327,28 @@ export interface Slices {
   first_run: FirstRunView;
   /** The slicer that opens the user's parts, and what else could (F-509). */
   slicer: SlicerInUse;
+  /** The projects opened last, for the start page and the project menu (ACW-96). */
+  recent: RecentView;
+}
+
+/** The projects opened last, as this computer's library keeps them (ACW-96). */
+export interface RecentView {
+  /** The last opened first. */
+  items: RecentItem[];
+  /** Why the list is not kept, while it is not. */
+  error: string | null;
+}
+
+export interface RecentItem {
+  /** The project's folder, which names the entry in commands. */
+  folder: string;
+  name: string;
+  /** When it was last opened, as RFC 3339 in UTC. */
+  opened_at: string;
+  /** Names its picture's content, which `recent_picture` answers; `null` while it has none. */
+  picture: string | null;
+  /** The folder holds no project, or cannot be reached. */
+  missing: boolean;
 }
 
 /** A slicer that opens a part with one click, as the settings name it (F-509). */
@@ -1803,6 +1825,18 @@ export interface Commands {
   project_open: { args: { folder: string }; result: Applied };
   project_recover: { args: { restore: boolean }; result: Applied };
   project_close: { args: NoArgs; result: Applied };
+  /** Keeps a picture of the open project's model, a PNG in base64, for the list of recent projects (ACW-96). */
+  project_picture: { args: { folder: string; picture: string }; result: Applied };
+  /** Looks again whether the recent projects are still in their folders. It answers at once; what it finds comes as patches. */
+  recent_look: { args: NoArgs; result: null };
+  /** Opens a project of the list. One that is not there fails with `recent_missing`, after some seconds when its drive does not answer. */
+  recent_open: { args: { folder: string }; result: Applied };
+  /** Opens the project in `to`, where the user found the one the list has in `folder`. */
+  recent_moved: { args: { folder: string; to: string }; result: Applied };
+  /** Takes a project off the list; its folder stays. */
+  recent_remove: { args: { folder: string }; result: Applied };
+  /** A project's picture, a PNG in base64, or `null` while it has none. */
+  recent_picture: { args: { folder: string }; result: string | null };
   edit_undo: { args: { based_on: number }; result: Applied };
   edit_redo: { args: { based_on: number }; result: Applied };
   /** The tools the right-click menu may offer, with their input schemas (F-120). */
@@ -1933,6 +1967,8 @@ export type ChangeCommand =
   | 'project_open'
   | 'project_recover'
   | 'project_close'
+  | 'recent_moved'
+  | 'recent_remove'
   | 'edit_undo'
   | 'edit_redo'
   | 'selection_set'
