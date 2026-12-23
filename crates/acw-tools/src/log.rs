@@ -204,11 +204,15 @@ pub fn redact_text(text: &str) -> String {
         if word.is_empty() {
             return;
         }
+        // A period may end the sentence rather than belong to the word, and
+        // one inside it joins two words, as in "key.sk-...".
+        let body = word.trim_end_matches('.');
         // After "Bearer", only a token-shaped word is a secret, so "load
         // bearer plate" stays as it is.
-        let token = *after_bearer && word.len() >= 16;
-        if token || is_credential(word) {
+        let token = *after_bearer && body.len() >= 16;
+        if token || body.split('.').any(is_credential) {
             out.push_str(REDACTED);
+            out.push_str(&word[body.len()..]);
             *after_bearer = false;
         } else {
             *after_bearer = word.eq_ignore_ascii_case("bearer");

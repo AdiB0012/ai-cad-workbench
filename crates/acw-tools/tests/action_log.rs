@@ -8,7 +8,7 @@
 
 use acw_core::transaction::NoJournal;
 use acw_core::{ChangeSet, ProjectState, Transactions};
-use acw_tools::log::{REDACTED, export, from_lines, to_line};
+use acw_tools::log::{REDACTED, export, from_lines, redact_text, to_line};
 use acw_tools::{
     ActionLog, Actor, CommandPath, Context, CoreExecutor, Event, FileActionLog, MemoryLog, Phase,
     Registry, ReplayPolicy, Request, Sinks, Unchecked,
@@ -433,6 +433,22 @@ fn secrets_are_found_wherever_they_hide() {
     assert!(line.contains("load bearer plate"), "{line}");
     assert!(line.contains("\"sk_plate\""), "{line}");
     assert!(line.contains("the key [redacted] was pasted"), "{line}");
+}
+
+/// NF-13: a key at the end of a sentence, or joined to a word by a period,
+/// is still a key. The period that ends the sentence stays.
+#[test]
+fn a_period_beside_a_secret_does_not_hide_it() {
+    let key = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAA";
+    assert_eq!(redact_text(&format!("It is {key}.")), "It is [redacted].");
+    assert_eq!(redact_text(&format!("key.{key}...")), "[redacted]...");
+    assert_eq!(
+        redact_text("Bearer eyJhbGciOiJIUzI1NiJ9.payload."),
+        "Bearer [redacted]."
+    );
+    for plain in ["4.4 mm. Done.", "load bearer plate.", "see plate.sk_top."] {
+        assert_eq!(redact_text(plain), plain);
+    }
 }
 
 /// A call whose input held a secret cannot be replayed exactly: replay
