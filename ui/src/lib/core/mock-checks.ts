@@ -1,12 +1,14 @@
 // The checks slice of the mocked core (F-504, F-802), as the core's
 // checks.rs gives it. Each part is checked against what the parts slice
-// says it is made for. A box stands on the plate with nothing hanging
-// over, and its walls are as thick as the gearbox's 4 mm base, so its
-// overhang and wall checks pass; its fit in the printer's usable volume is
-// worked out as `acw_print::Usable::fit` does it. The wall limits follow the
+// says it is made for, as it lies on the plate. A box stands there with
+// nothing hanging over, unless a test says so of a way to lie, and its walls
+// are as thick as the gearbox's 4 mm base, so its overhang and wall checks
+// pass; its fit in the printer's usable volume is worked out as
+// `acw_print::Usable::fit` does it. The wall limits follow the
 // target's nozzle, so another one can change a result (F-805). A test can
 // give a part another wall, or make its checks find something else.
 import type { MockBox } from './mock-mesh';
+import { mockLies, mockLying, type Laid, type WayChange } from './mock-orientation';
 import type { CheckResult, NotChecked, PartChecks, PartMesh, PartView, PrinterProfile, PrintCheckStatus } from './types';
 
 /** The overhang limit from the rules engine's data (crates/acw-rules/data/printability.toml). */
@@ -103,7 +105,8 @@ export function mockVolume(usable: Usable, size: number[]): CheckResult {
  * holds what a test made a part's checks find, by part, `walls` the walls
  * it gave a part, in mm, and `stopped` the parts whose rebuild the worker
  * stopped. A part's flag on default fits is no check: `mockFitFlag` gives
- * it (F-501).
+ * it (F-501). `laid` says how a part was laid down, and `ways` what a test
+ * made of the ways it could lie (F-506).
  */
 export function mockChecks(
   meshes: PartMesh[],
@@ -113,9 +116,12 @@ export function mockChecks(
   found: Map<string, Found>,
   stopped: ReadonlySet<string> = new Set(),
   walls: ReadonlyMap<string, number> = new Map(),
+  laid: Record<string, Laid> = {},
+  ways: ReadonlyMap<string, Record<string, WayChange>> = new Map(),
 ): Omit<PartChecks, 'fits'>[] {
   return meshes.map((mesh) => {
     const made_for = parts.find((p) => p.id === mesh.part)?.made_for ?? null;
+    const orientation = mockLies(laid[mesh.part]);
     if (!made_for) {
       return {
         part: mesh.part,
@@ -125,6 +131,7 @@ export function mockChecks(
         not_checked: [],
         worst: null,
         error: { code: 'no_target', detail: `${mesh.part} is made for no printer yet` },
+        orientation,
       };
     }
     if (mesh.state === 'failed') {
@@ -136,6 +143,7 @@ export function mockChecks(
         not_checked: [],
         worst: null,
         error: { code: stopped.has(mesh.part) ? 'rebuild_stopped' : 'not_built', detail: mesh.error ?? '' },
+        orientation,
       };
     }
     // Standard parts are references, no body of the part (F-401): checks leave them out.
@@ -148,21 +156,47 @@ export function mockChecks(
         not_checked: [],
         worst: null,
         error: { code: 'check_failed', detail: 'the part has no body to check' },
+        orientation,
       };
     }
+    const box = boxes.get(mesh.part);
+    const usable = made_for.target ? usableOf(made_for.target.printer.id) : undefined;
+    const fits = (size: number[]) => !usable || mockVolume(usable, size).status !== 'fail';
+    const lying = box && mockLying(box, laid[mesh.part] ?? {}, fits, ways.get(mesh.part));
+    if (lying?.view.lost) {
+      const { face, lost } = lying.view;
+      return {
+        part: mesh.part,
+        state: 'checked',
+        made_for,
+        results: [],
+        not_checked: [],
+        worst: null,
+        error: { code: 'orientation_lost', detail: `the part cannot lie on ${face}: ${lost}; lay it down again with set_orientation` },
+        orientation: lying.view,
+      };
+    }
+    const angle = lying?.overhang_deg ?? 0;
     const wall = walls.get(mesh.part) ?? WALL_MM;
     const nozzle = made_for.target?.nozzle_mm ?? 0.4;
     const flat: CheckResult[] = [
-      { check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: OVERHANG_MAX_DEG, faces: [] },
+      { check: 'overhang', status: angle > OVERHANG_MAX_DEG ? 'warn' : 'pass', angle_deg: angle, limit_deg: OVERHANG_MAX_DEG, faces: lying?.hangs ?? [] },
       wallResult('min_wall', wall, minWall(nozzle), mesh),
       wallResult('smallest_feature', wall, nozzle, mesh),
     ];
-    const box = boxes.get(mesh.part);
-    const usable = made_for.target && usableOf(made_for.target.printer.id);
-    if (box && usable) {
-      flat.push(mockVolume(usable, box.max.map((high, i) => high - (box.min[i] ?? 0))));
+    if (lying && usable) {
+      flat.push(mockVolume(usable, lying.size));
     }
     const { results, not_checked } = structuredClone(found.get(mesh.part) ?? { results: flat, not_checked: [] });
-    return { part: mesh.part, state: 'checked', made_for, results, not_checked, worst: worstOf(results), error: null };
+    return {
+      part: mesh.part,
+      state: 'checked',
+      made_for,
+      results,
+      not_checked,
+      worst: worstOf(results),
+      error: null,
+      orientation: lying?.view ?? orientation,
+    };
   });
 }

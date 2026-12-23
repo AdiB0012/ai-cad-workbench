@@ -30,8 +30,7 @@ pub struct GetModelSummaryInput {
     /// Only this part; every part when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<Id>,
-    /// outline: parts and status; features: trees and parameters; names:
-    /// also every face name
+    // Each of its values says what it gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<Detail>,
 }
@@ -41,7 +40,8 @@ impl Validate for GetModelSummaryInput {}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModelSummary {
-    /// Each part. `made_for` is there for a part with a target of its own.
+    /// Each part. `made_for` is there for a part with a target of its own,
+    /// `orientation` for one that was laid on the plate (F-506).
     pub parts: Vec<Map<String, Value>>,
     /// What the project's parts are made for: printer, nozzle, material and
     /// plate (F-800). None while the project has no target.

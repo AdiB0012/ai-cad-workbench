@@ -18,7 +18,7 @@ use acw_print::Target;
 use acw_rules::mass::BodyGeometry;
 use acw_tools::mass::Weight;
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::target::TargetChange;
 use crate::workbench::{FeatureView, PartMesh, features_of};
@@ -302,7 +302,11 @@ fn valued(state: &ProjectState, evaluation: &Evaluation, name: &str) -> Option<V
 }
 
 /// The part file's own fields that changed, apart from its id, schema
-/// version, target and features. Each alias is a field of its own.
+/// version, target and features. Each alias is a field of its own. How the
+/// part lies on the plate is there whether the file says it or not, so a
+/// change shows both sides: `orientation.lies` is the face or the direction
+/// that points up, and `orientation.load` the main load, `auto` while nobody
+/// has named one (F-506).
 fn part_fields(was: Option<&Value>, now: Option<&Value>) -> Vec<FieldChange> {
     let own = |graph: Option<&Value>| -> Map<String, Value> {
         let mut map = graph
@@ -312,6 +316,11 @@ fn part_fields(was: Option<&Value>, now: Option<&Value>) -> Vec<FieldChange> {
         for key in ["part", "schema_version", "target", "features"] {
             map.remove(key);
         }
+        let laid = graph.map(acw_tools::orientation::in_graph);
+        let laid = laid.flatten().unwrap_or_default();
+        let load = laid.load.map_or("auto", |axis| axis.name());
+        let lies = acw_tools::orientation::lies(&laid);
+        map.insert("orientation".into(), json!({ "lies": lies, "load": load }));
         map
     };
     let mut fields = Vec::new();
@@ -464,7 +473,6 @@ fn group(value: &Value) -> Option<&Map<String, Value>> {
 #[cfg(test)]
 mod tests {
     use acw_core::ChangeSet;
-    use serde_json::json;
 
     use super::*;
     use crate::workbench::MeshState;
@@ -549,6 +557,44 @@ mod tests {
         assert_eq!(plate.before.as_ref().unwrap().size_mm[2], 4.0);
         assert_eq!(plate.after.as_ref().unwrap().volume_mm3, 1400.0);
         assert_eq!(preview.meshes.len(), 1);
+    }
+
+    /// F-506: a build that lays a part down says so, though no shape
+    /// changes.
+    #[test]
+    fn a_part_laid_down_lists_how_it_lay_before() {
+        let laid = |orientation: Option<Value>| {
+            let mut graph = plate("4 mm", None);
+            if let Some(orientation) = orientation {
+                graph["orientation"] = orientation;
+            }
+            state(ChangeSet::default().set_part("plate", graph))
+        };
+        let fields = |was: &ProjectState, now: &ProjectState| -> Vec<(String, Value, Value)> {
+            let none = BTreeMap::new();
+            let preview = view(was, now, Vec::new(), &none, &none);
+            let fields = preview.parts[0].fields.iter();
+            fields
+                .map(|f| {
+                    let side = |v: &Option<Value>| v.clone().unwrap();
+                    (f.field.clone(), side(&f.before), side(&f.after))
+                })
+                .collect()
+        };
+        let modeled = laid(None);
+        let on_end = laid(Some(json!({ "face": "body.end", "load": "Y" })));
+        assert_eq!(
+            fields(&modeled, &on_end),
+            [
+                ("orientation.lies".into(), json!("+Z"), json!("body.end")),
+                ("orientation.load".into(), json!("auto"), json!("Y")),
+            ]
+        );
+        let on_side = laid(Some(json!({ "up": "-X", "load": "Y" })));
+        assert_eq!(
+            fields(&on_end, &on_side),
+            [("orientation.lies".into(), json!("body.end"), json!("-X"))]
+        );
     }
 
     /// An added feature, a changed input, a suppressed feature and a new

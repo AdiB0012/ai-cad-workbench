@@ -98,7 +98,7 @@ pub fn printable(root: &Path, parts: &[PartView], started: u64) -> bool {
     let files = crate::lifecycle::exports(root);
     parts.iter().filter(|part| ready(part)).any(|part| {
         files.iter().any(|name| {
-            !crate::lifecycle::prepared(&part.id, std::slice::from_ref(name)).is_empty()
+            crate::lifecycle::slicer_file(&part.id, name).is_some()
                 && written(&exports.join(name)).is_some_and(|at| at >= started)
         })
     })

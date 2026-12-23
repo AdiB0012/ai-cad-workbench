@@ -238,6 +238,9 @@ axles of a car. Place each part on it, never against another part, and write its
 expressions of the parameters, so that a new wheelbase moves everything that stands on it. A \
 part that is there several times, such as a wheel, is one part in several places.
 
+score_orientations says which way a part prints best, and set_orientation lays it on the \
+plate that way. Its shape stays as modeled.
+
 The message that starts each of your turns begins with that summary, as the model stood \
 then: its parts, their feature trees, the parameters, the skeleton with the parts that stand on \
 it, and the open warnings, among them the print checks' findings. Read more with the tools where you need it, such as what the parts \

@@ -25,7 +25,7 @@ export type Sizes = Record<string, number>;
 
 /** What the mocked core knows of a project's slicer files, by part and version. */
 export interface MockLifecycleFacts {
-  /** The versions of each part that a slicer 3MF holds (F-509). */
+  /** The versions of each part that a slicer 3MF holds, each with how the part lies in it (F-509, F-506). */
   prepared: Map<string, Set<string>>;
 }
 
@@ -114,9 +114,9 @@ export function openingPrints(
   });
 }
 
-/** Note that a slicer 3MF now holds the part's version, as `export_slicer_3mf` writes it. */
-export function prepare(facts: MockLifecycleFacts, part: PartView, parameters: ParameterView[], sizes: Sizes): void {
-  add(facts.prepared, part.id, mockVersion(part, parameters, sizes));
+/** Note that a slicer 3MF now holds the part's version as it `lies`, as `export_slicer_3mf` writes it. */
+export function prepare(facts: MockLifecycleFacts, part: PartView, parameters: ParameterView[], sizes: Sizes, lies = ''): void {
+  add(facts.prepared, part.id, mockVersion(part, parameters, sizes) + lies);
 }
 
 /** The part's lifecycle, as the core derives it from its rebuild, its checks, its files and its prints. */
@@ -127,6 +127,7 @@ export function mockLifecycle(
   parameters: ParameterView[],
   facts: MockLifecycleFacts,
   sizes: Sizes = {},
+  lies = '',
 ): Lifecycle {
   const version = mockVersion(part, parameters, sizes);
   // F-903: only a print that came out counts, and only of this version.
@@ -140,7 +141,7 @@ export function mockLifecycle(
   // A check the target cannot measure does not hold the part.
   const required = REQUIRED_CHECKS.filter((c) => !checks?.not_checked.some((n) => n.check === c));
   const checked = warnings === 0 && required.every((c) => results.some((r) => r.check === c));
-  const prepared = facts.prepared.get(part.id)?.has(version) ?? false;
+  const prepared = facts.prepared.get(part.id)?.has(version + lies) ?? false;
   // A worker that crashed says nothing about the part: its rebuild stopped.
   const failed = brokenInput(part, parameters) !== null;
   const stopped = mesh?.state === 'failed' && !failed;

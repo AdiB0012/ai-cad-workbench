@@ -5,14 +5,16 @@
 //! The rules ship as `data/printability.toml`, compiled into the app.
 //! Every group of values cites its sources, as materials and printer
 //! profiles do. The minimum wall is the material's own (F-502); these
-//! rules say which faces are walls, and how thin a detail may be against
-//! the nozzle.
+//! rules say which faces are walls, how thin a detail may be against the
+//! nozzle, and how the ways to lay a part down are scored
+//! ([`crate::orientation`]).
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::Error;
+use crate::orientation::OrientationRules;
 use crate::source::{Source, check_citations};
 
 /// The version of the file layout this crate reads.
@@ -30,6 +32,7 @@ pub struct Printability {
     pub overhang: Overhang,
     pub walls: Walls,
     pub smallest_feature: SmallestFeature,
+    pub orientation: OrientationRules,
     #[serde(default)]
     pub sources: BTreeMap<String, Source>,
 }
@@ -107,6 +110,7 @@ impl Printability {
                 "smallest_feature.nozzles must lie from 0.5 to 4, not {nozzles}"
             )));
         }
+        self.orientation.validate().map_err(invalid)?;
         check_citations(
             &self.sources,
             &[
@@ -116,6 +120,7 @@ impl Printability {
                     "smallest_feature".to_string(),
                     self.smallest_feature.cite.as_slice(),
                 ),
+                ("orientation".to_string(), self.orientation.cite.as_slice()),
             ],
         )
         .map_err(invalid)

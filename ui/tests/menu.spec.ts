@@ -93,6 +93,7 @@ test('a fillet, a chamfer and an insert hole made from the menu are tool calls i
     'Shell…',
     'Mirror…',
     'Name the face…',
+    'Lay on the plate…',
     'Measure',
     'Ask the AI',
     ...VIEW_ENTRIES,

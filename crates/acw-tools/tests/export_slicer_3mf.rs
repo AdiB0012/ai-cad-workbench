@@ -345,18 +345,14 @@ fn what_the_app_cannot_place_is_refused_before_the_worker() {
     let files = Files::default();
     let p1s = target("bambu-lab-p1s", "pla");
     let mut path = project(&files, Some(&p1s), None);
-    for (input, field) in [
-        (json!({ "part": "wing" }), "part"),
-        // No orientation is scored yet (F-506), so none is called best.
-        (
-            json!({ "part": "plate", "orientation": "best" }),
-            "orientation",
-        ),
-    ] {
-        let err = hand(&mut path, &input).error.unwrap();
-        assert_eq!(err.code, ErrorCode::InvalidInput);
-        assert_eq!(err.field.as_deref(), Some(field));
-    }
+    let err = hand(&mut path, &json!({ "part": "wing" })).error.unwrap();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(err.field.as_deref(), Some("part"));
+    // A geometry that cannot measure the ways to lie knows no best one
+    // (F-506).
+    let best = json!({ "part": "plate", "orientation": "best" });
+    let err = hand(&mut path, &best).error.unwrap();
+    assert_eq!(err.code, ErrorCode::WorkerCrashed);
     assert!(files.asked.lock().unwrap().is_empty());
     let modeled = json!({ "part": "plate", "orientation": "as_modeled" });
     assert!(hand(&mut path, &modeled).ok);

@@ -73,6 +73,55 @@
         }
       ]
     },
-    {"text": "The ledge prints without supports."}
+    {"text": "The ledge prints without supports."},
+    {
+      "text": "With the ledge on the plate nothing hangs over, so I turn the part upside down.",
+      "calls": [
+        {
+          "tool": "submit_plan",
+          "input": {
+            "summary": "The first shape, printed upside down",
+            "steps": [
+              "Remove the support under the ledge and its outline",
+              "Lay the part on the side that needs no supports"
+            ],
+            "assertions": [
+              {
+                "id": "long",
+                "kind": "size",
+                "part": "bracket",
+                "axis": "X",
+                "min_mm": 44.95,
+                "max_mm": 45.05
+              },
+              {
+                "id": "high",
+                "kind": "size",
+                "part": "bracket",
+                "axis": "Z",
+                "min_mm": 19.95,
+                "max_mm": 20.05
+              },
+              {"id": "checks", "kind": "checks_pass", "part": "bracket"}
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "The support goes.",
+      "calls": [
+        {"tool": "delete_feature", "input": {"part": "bracket", "id": "support"}},
+        {"tool": "delete_feature", "input": {"part": "bracket", "id": "support_outline"}},
+        {"tool": "score_orientations", "input": {"part": "bracket"}}
+      ]
+    },
+    {
+      "text": "It prints best on its top.",
+      "calls": [
+        {"tool": "set_orientation", "input": {"part": "bracket", "up": "-Z"}}
+      ]
+    },
+    {"text": "The part has its first shape, lies upside down and prints without supports."}
   ]
 }

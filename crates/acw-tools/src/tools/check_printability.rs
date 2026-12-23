@@ -19,7 +19,7 @@ pub use acw_checks::{Check as PrintCheck, CheckResult, NotChecked, Status as Che
 #[schemars(inline)]
 pub enum Orientation {
     AsModeled,
-    /// The orientation the check scores best.
+    /// As laid down; if it was not, the way score_orientations puts first.
     Best,
 }
 
@@ -30,7 +30,7 @@ pub struct CheckPrintabilityInput {
     /// Every check when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks: Option<Vec<PrintCheck>>,
-    /// best: the orientation the check scores best
+    /// Default: as set_orientation laid the part down, or as modeled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orientation: Option<Orientation>,
 }
@@ -84,8 +84,8 @@ impl Tool for CheckPrintability {
         risk: Risk::Safe,
         executor: &[Runs::Worker, Runs::Rules],
         fit_critical: false,
-        summary: "R1 print checks against the part's target: overhangs, minimum wall and smallest feature against the nozzle (F-504), and the fit in the usable build volume (F-802).",
-        requirements: &["F-504", "F-802", "F-801"],
+        summary: "Print checks of a part against its target, as it lies on the plate: overhangs, thin walls, small details and the fit in the printer (F-504, F-802).",
+        requirements: &["F-504", "F-802", "F-801", "F-506"],
         errors: &[
             ErrorCode::InvalidInput,
             ErrorCode::LimitExceeded,

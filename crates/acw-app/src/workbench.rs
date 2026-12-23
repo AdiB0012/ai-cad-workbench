@@ -2966,8 +2966,8 @@ impl Workbench {
     }
 
     /// Bring the checks slice up to the model, from what the gate kept.
-    /// Only the part `run` names is checked now (F-504).
-    fn update_checks(&mut self, run: Option<&str>) {
+    /// Only the part `run` names is checked or scored now (F-504, F-506).
+    fn update_checks(&mut self, run: Option<crate::checks::Run<'_>>) {
         // A rebuild the worker stopped says nothing about the part (F-906).
         let failed: BTreeMap<String, Failure> = self
             .view
@@ -2994,19 +2994,22 @@ impl Workbench {
         };
     }
 
-    /// Whether a part of the committed model waits for its checks.
+    /// Whether a part of the committed model waits for its checks, or for
+    /// the scores of the ways to lay it down.
     pub fn checks_waiting(&self) -> bool {
         crate::checks::waiting(&self.checks).is_some()
     }
 
-    /// Check the first part whose checks wait, as a command of its own
-    /// (AD-16), and say whether there was one. The view builder runs it
-    /// once no part waits for its meshes.
+    /// Check the first part whose checks wait, or score how it could lie on
+    /// the plate, as a command of its own (AD-16), and say whether there was
+    /// one. The view builder runs it once no part waits for its meshes.
     pub fn build_checks(&mut self) -> bool {
-        let Some(part) = crate::checks::waiting(&self.checks).map(str::to_string) else {
+        let checks = std::mem::take(&mut self.checks);
+        let Some(run) = crate::checks::waiting(&checks) else {
+            self.checks = checks;
             return false;
         };
-        self.update_checks(Some(&part));
+        self.update_checks(Some(run));
         true
     }
 
@@ -3201,7 +3204,8 @@ fn inside_only(mut summary: Map<String, Value>) -> Value {
 /// The names of the exclusion zones in a fit's way are left out: they come
 /// from the printer profile `targets.lock` pins, a file anyone can edit,
 /// so they may quote outside text. `check_printability@1` gives them, as
-/// tool results may (NF-12).
+/// tool results may (NF-12). A part that can no longer lie on its face says
+/// so too (F-506).
 fn with_findings(
     mut summary: Value,
     checks: &[crate::checks::PartChecksView],
@@ -3227,6 +3231,11 @@ fn with_findings(
                 }
             }
             warnings.push(Value::Object(warning));
+        }
+        if let (Some(face), Some(_)) = (&part.orientation.face, &part.orientation.lost) {
+            warnings.push(json!({
+                "code": "ORIENTATION_LOST", "part": part.part, "reference": face
+            }));
         }
     }
     summary
@@ -3414,6 +3423,10 @@ mod tests {
         flat: Arc<std::sync::Mutex<bool>>,
         /// The plate's thinnest wall, in mm, where it is not 20.
         wall_mm: Arc<std::sync::Mutex<Option<f64>>>,
+        /// How many times the ways to lay the plate down were measured, and
+        /// the error that fails with, if any (F-506).
+        measures: Arc<std::sync::Mutex<u32>>,
+        measure_fails: Arc<std::sync::Mutex<Option<ToolError>>>,
     }
 
     impl Meshes {
@@ -3424,6 +3437,27 @@ mod tests {
         fn checks(&self) -> u32 {
             *self.checks.lock().unwrap()
         }
+
+        fn measures(&self) -> u32 {
+            *self.measures.lock().unwrap()
+        }
+    }
+
+    /// The way up of the plate as `request` lays it, or why it cannot: its
+    /// rim is round, and at 7 mm an edit has taken `body.end` away.
+    fn plate_lies(request: &Value) -> Option<Value> {
+        let orientation = request.get("orientation")?;
+        let t = request["features"][1]["distance_mm"].as_f64().unwrap();
+        let lost = |code: &str, face: &str, why: &str| serde_json::json!({ "lost": { "code": code, "reference": face, "message": why } });
+        let up = match orientation["face"].as_str() {
+            Some("body.end") if t != 7.0 => [0.0, 0.0, -1.0],
+            Some("body.end") => return Some(lost("REF_NOT_FOUND", "body.end", "it is gone")),
+            Some("body.start") => [0.0, 0.0, 1.0],
+            Some(face) => return Some(lost("INVALID_INPUT", face, "it is not flat")),
+            None => panic!("the stand-in lies on a face only"),
+        };
+        Some(serde_json::json!({ "up": up, "bbox_mm": {
+            "min": [0.0, 0.0, 0.0], "max": [20.0, 20.0, t], "size": [20.0, 20.0, t] } }))
     }
 
     impl Geometry for Meshes {
@@ -3461,7 +3495,38 @@ mod tests {
                     "area_centre_mm": [0.0, 0.0, t / 2.0],
                     "area_inertia_mm4": [1.0, 1.0, 1.0, 0.0, 0.0, 0.0] })
             };
-            Ok(serde_json::json!({ "part": part, "bodies": { "main": body } }))
+            let mut result = serde_json::json!({ "part": part, "bodies": { "main": body } });
+            if let Some(lies) = plate_lies(request) {
+                result["orientation"] = lies;
+            }
+            Ok(result)
+        }
+
+        /// As modeled the plate's ledge needs support; on its top it needs
+        /// none. A `flat` plate has no ledge.
+        fn query(&mut self, request: &Value) -> Result<Value, ToolError> {
+            assert_eq!(request["measure"]["what"], "orientations");
+            *self.measures.lock().unwrap() += 1;
+            if let Some(err) = self.measure_fails.lock().unwrap().clone() {
+                return Err(err);
+            }
+            let t = request["features"][1]["distance_mm"].as_f64().unwrap();
+            let way = |z: f64, axis: &str, face: &str, support: f64| {
+                serde_json::json!({ "up": [0.0, 0.0, z], "axis": axis, "face": face,
+                    "size_mm": [20.0, 20.0, t], "contact_mm2": 300.0, "foot_mm": 17.0,
+                    "overhang_deg": if support > 0.0 { 90.0 } else { 0.0 },
+                    "support_mm3": support, "rough_share": 0.0 })
+            };
+            let ledge = if *self.flat.lock().unwrap() {
+                0.0
+            } else {
+                40.0 * t
+            };
+            Ok(
+                serde_json::json!({ "volume_mm3": 100.0 * t, "size_mm": [20.0, 20.0, t],
+                "orientations": [way(1.0, "+Z", "body.start", ledge),
+                    way(-1.0, "-Z", "body.end", 0.0)] }),
+            )
         }
 
         /// The plate's floor hangs over the plate's edge: a ledge. Its
@@ -3484,7 +3549,9 @@ mod tests {
                 let faces: &[&str] = if thin { &["body.side[c]"] } else { &[] };
                 serde_json::json!({ "thinnest_mm": thinnest, "faces": faces, "unnamed": 0 })
             };
-            let (angle, faces): (_, &[&str]) = if *self.flat.lock().unwrap() {
+            // On its top the ledge points up.
+            let turned = request["orientation"]["face"] == "body.end";
+            let (angle, faces): (_, &[&str]) = if turned || *self.flat.lock().unwrap() {
                 (0.0, &[])
             } else {
                 (90.0, &["body.start"])
@@ -3579,23 +3646,196 @@ mod tests {
             Some(vec!["body.start".to_string()])
         );
         assert_eq!(checked.error, None);
+        assert_eq!(geometry.checks(), 1);
+        // The ways to lay the part down come after its checks, as a command
+        // of their own (F-506).
+        assert!(checked.orientation.scoring && checked.orientation.ways.is_empty());
+        assert_eq!(geometry.measures(), 0);
+        assert!(wb.checks_waiting());
+        assert!(wb.build_checks());
+        let patch = wb.publish().unwrap();
+        assert_eq!(keys(&patch), ["checks"]);
+        let checked = checks_of(&wb);
+        assert!(!checked.orientation.scoring && !checked.orientation.ways.is_empty());
+        assert_eq!((geometry.checks(), geometry.measures()), (1, 1));
         assert!(!wb.checks_waiting());
         assert!(!wb.build_checks());
-        assert_eq!(geometry.checks(), 1);
 
         // An edit checks again; its undo shows what was kept.
         assert!(wb.set_parameter("base_t", "5 mm", AT));
         wb.publish();
         assert!(wb.checks_waiting());
         assert!(wb.build_checks());
+        assert!(wb.build_checks());
         wb.publish();
-        assert_eq!(geometry.checks(), 2);
+        assert_eq!((geometry.checks(), geometry.measures()), (2, 2));
         let based_on = wb.snapshot().slices.project.unwrap().revision;
         wb.undo(based_on, AT).unwrap();
         wb.publish();
         assert_eq!(checks_of(&wb), checked);
         assert!(!wb.checks_waiting());
-        assert_eq!(geometry.checks(), 2);
+        assert_eq!((geometry.checks(), geometry.measures()), (2, 2));
+    }
+
+    /// Lays the plate down with `input`, as the Checks tab does.
+    fn lay(wb: &mut Workbench, input: Value) -> EditResult {
+        let mut fields = serde_json::json!({ "part": "plate" });
+        fields
+            .as_object_mut()
+            .unwrap()
+            .extend(input.as_object().unwrap().clone());
+        let revision = shown_revision(wb);
+        let edited = wb
+            .edit(
+                "set_orientation",
+                &fields,
+                "Lay it down",
+                false,
+                revision,
+                AT,
+            )
+            .unwrap();
+        wb.publish();
+        edited
+    }
+
+    /// F-506: the panel offers the better way, one click lays the part that
+    /// way as one undo step, and the checks then hold for the part as it
+    /// lies. Its shape stays, so its version does too (AD-14).
+    #[test]
+    fn a_part_is_laid_on_its_better_side_in_one_click() {
+        use acw_core::lifecycle::Status;
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        run_checks(&mut wb);
+        let modeled = checks_of(&wb);
+        let lies = &modeled.orientation;
+        assert_eq!((&lies.face, lies.up.as_deref()), (&None, Some("+Z")));
+        assert!(lies.better);
+        let faces = |lies: &crate::orientation::OrientationView| -> Vec<(String, bool)> {
+            let way = |w: &acw_checks::orientation::Way| (w.face.clone().unwrap(), w.chosen);
+            lies.ways.iter().map(way).collect()
+        };
+        let (top, bottom) = ("body.end".to_string(), "body.start".to_string());
+        assert_eq!(faces(lies), [(top.clone(), false), (bottom.clone(), true)]);
+        assert_eq!(modeled.worst, Some(acw_checks::Status::Warn));
+        let version = version_of(&wb, "plate");
+        let meshes = mesh_of(&wb);
+
+        let laid = lay(&mut wb, serde_json::json!({ "face": "body.end" }));
+        assert!(laid.ok, "{laid:?}");
+        run_checks(&mut wb);
+        let turned = checks_of(&wb);
+        assert_eq!(turned.orientation.face.as_deref(), Some("body.end"));
+        assert_eq!(turned.orientation.up, None);
+        assert!(!turned.orientation.better);
+        assert_eq!(faces(&turned.orientation), [(top, true), (bottom, false)]);
+        assert_eq!(turned.worst, Some(acw_checks::Status::Pass));
+        assert_eq!(lifecycle_of(&wb, "plate").status, Status::Checked);
+        assert_eq!(version_of(&wb, "plate"), version);
+        // The viewport shows the part as modeled.
+        assert_eq!(mesh_of(&wb), meshes);
+        // What the worker measured holds however the part lies.
+        assert_eq!((geometry.checks(), geometry.measures()), (2, 1));
+
+        // Undo: the warning is back, and nothing runs again.
+        undo(&mut wb);
+        assert_eq!(checks_of(&wb), modeled);
+        assert!(!wb.checks_waiting());
+        assert_eq!((geometry.checks(), geometry.measures()), (2, 1));
+    }
+
+    /// F-506, F-106: an edit that takes the face away says so, holds the
+    /// checks back and takes no other face in its place. The user picks one.
+    #[test]
+    fn a_part_that_lost_its_face_says_so_and_is_not_checked() {
+        use crate::checks::ChecksState;
+        use acw_core::lifecycle::Status;
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        assert!(lay(&mut wb, serde_json::json!({ "face": "body.end" })).ok);
+        run_checks(&mut wb);
+        let checks = geometry.checks();
+        assert!(wb.set_parameter("base_t", "7 mm", AT));
+        run_checks(&mut wb);
+        let lost = checks_of(&wb);
+        assert_eq!(lost.state, ChecksState::Checked);
+        let error = lost.error.unwrap();
+        assert_eq!(error.code, "orientation_lost");
+        assert_eq!(geometry.checks(), checks);
+        assert_eq!(lifecycle_of(&wb, "plate").status, Status::Modeled);
+        // The ways to lay it down are there to pick from.
+        let lies = lost.orientation;
+        assert_eq!(lies.face.as_deref(), Some("body.end"));
+        assert_eq!(lies.lost.as_deref(), Some("it is gone"));
+        assert!(lies.better && !lies.scoring);
+        assert!(!lies.ways.is_empty() && lies.ways.iter().all(|w| !w.chosen));
+        // The assistant's summary says it too.
+        let summary = serde_json::json!({ "parts": [], "warnings": [] });
+        let warnings = with_findings(summary, &wb.checks, false)["warnings"].clone();
+        assert_eq!(
+            warnings,
+            serde_json::json!([
+                { "code": "ORIENTATION_LOST", "part": "plate", "reference": "body.end" }
+            ])
+        );
+
+        assert!(lay(&mut wb, serde_json::json!({ "face": "body.start" })).ok);
+        run_checks(&mut wb);
+        assert_eq!(checks_of(&wb).error, None);
+        assert_eq!(checks_of(&wb).worst, Some(acw_checks::Status::Warn));
+    }
+
+    /// A part that lost its face says so also when the worker cannot measure
+    /// the ways to lay it down, and nothing waits for them.
+    #[test]
+    fn a_lost_face_is_said_without_the_ways_too() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = meshed(&dir, geometry.clone());
+        assert!(lay(&mut wb, serde_json::json!({ "face": "body.end" })).ok);
+        run_checks(&mut wb);
+        *geometry.measure_fails.lock().unwrap() = Some(ToolError::new(
+            acw_tools::ErrorCode::KernelFailed,
+            "the kernel could not measure it",
+        ));
+        assert!(wb.set_parameter("base_t", "7 mm", AT));
+        run_checks(&mut wb);
+        assert!(!wb.checks_waiting());
+        let lost = checks_of(&wb);
+        assert_eq!(lost.error.unwrap().code, "orientation_lost");
+        let lies = lost.orientation;
+        assert_eq!(lies.lost.as_deref(), Some("it is gone"));
+        assert!(lies.ways.is_empty() && !lies.better && !lies.scoring);
+        let summary = serde_json::json!({ "parts": [], "warnings": [] });
+        let warnings = with_findings(summary, &wb.checks, false)["warnings"].clone();
+        assert_eq!(warnings[0]["code"], "ORIENTATION_LOST");
+    }
+
+    /// Scores the worker could not give are left out, and it is not asked
+    /// again until the part or its target changes. The checks stand.
+    #[test]
+    fn ways_the_worker_could_not_measure_leave_the_checks_alone() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.measure_fails.lock().unwrap() = Some(ToolError::new(
+            acw_tools::ErrorCode::WorkerCrashed,
+            "the worker stopped",
+        ));
+        let mut wb = meshed(&dir, geometry.clone());
+        run_checks(&mut wb);
+        let checked = checks_of(&wb);
+        assert_eq!(checked.worst, Some(acw_checks::Status::Warn));
+        assert_eq!(checked.error, None);
+        assert!(checked.orientation.ways.is_empty() && !checked.orientation.scoring);
+        assert_eq!(geometry.measures(), 1);
+        assert!(!wb.checks_waiting());
+        *geometry.measure_fails.lock().unwrap() = None;
+        assert!(wb.set_parameter("base_t", "5 mm", AT));
+        run_checks(&mut wb);
+        assert!(!checks_of(&wb).orientation.ways.is_empty());
     }
 
     /// AC-14 (F-802): a part that grows past the printer is flagged as soon
@@ -3660,6 +3900,7 @@ mod tests {
             worst: Some(acw_checks::Status::Warn),
             error: None,
             fits: None,
+            orientation: Default::default(),
         }];
         let summary = serde_json::json!({ "parts": [], "warnings": [] });
         let found = with_findings(summary, &checks, true);
@@ -3726,6 +3967,7 @@ mod tests {
             worst: Some(acw_checks::Status::Fail),
             error: None,
             fits: None,
+            orientation: Default::default(),
         }];
         let summary = serde_json::json!({ "parts": [], "warnings": [] });
         assert_eq!(
@@ -3978,6 +4220,7 @@ mod tests {
         assert!(wb.build_checks());
         let patch = wb.publish().unwrap();
         assert_eq!(keys(&patch), ["checks", "parts"]);
+        run_checks(&mut wb);
         let checked = Lifecycle {
             status: Status::Checked,
             next: next_to(Some(Status::PrintReady), Vec::new()),
@@ -4028,6 +4271,7 @@ mod tests {
                 ..modeled.clone()
             }
         );
+        run_checks(&mut wb);
 
         // Undo brings back the version the file holds, with its checks.
         wb.undo(shown_revision(&wb), AT).unwrap();
@@ -6675,6 +6919,47 @@ mod tests {
         undo(&mut wb);
         assert_eq!(change_of(&wb), None);
         assert_eq!(lifecycle_of(&wb, "plate").status, Status::Checked);
+    }
+
+    /// F-506, F-805: the ways to lay a part down are scored after its
+    /// checks. A change of target in between still knows how the part stood,
+    /// and its list waits for the new scores.
+    #[test]
+    fn a_change_before_the_ways_are_scored_keeps_what_the_checks_said() {
+        use acw_core::lifecycle::Status;
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        *geometry.flat.lock().unwrap() = true;
+        *geometry.wall_mm.lock().unwrap() = Some(1.0);
+        let mut wb = clipped(&dir, geometry);
+        thread(&mut wb, "M4");
+        wb.publish();
+        // The rebuild and the checks run; the scores still wait.
+        while wb.build_view() {
+            wb.publish();
+        }
+        while checks_of(&wb).state == crate::checks::ChecksState::Checking {
+            assert!(wb.build_checks());
+            wb.publish();
+        }
+        assert!(checks_of(&wb).orientation.scoring);
+
+        retarget(&mut wb, serde_json::json!({ "nozzle_mm": 0.6 }));
+        wb.publish();
+        while checks_of(&wb).state == crate::checks::ChecksState::Checking {
+            assert_eq!(changed_part(&wb).after, None);
+            assert!(wb.build_checks());
+            wb.publish();
+        }
+        assert!(checks_of(&wb).orientation.scoring);
+        assert_eq!(changed_part(&wb).after, None);
+        run_checks(&mut wb);
+        let done = changed_part(&wb);
+        assert_eq!(done.before.unwrap().status, Status::Checked);
+        assert_eq!(done.after.unwrap().status, Status::Modeled);
+        assert!(done.status_changed);
+        assert_eq!(done.checks.len(), 1);
+        assert!(done.checks[0].was.is_some());
     }
 
     /// Makes the plate's inserts of another thread, by hand.
