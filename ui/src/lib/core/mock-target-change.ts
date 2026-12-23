@@ -28,8 +28,8 @@ export function retargeted(was: Calibrated, now: Calibrated): PartView[] {
   });
 }
 
-function standing({ lifecycle: { status, warnings, failed, outdated } }: PartView): Standing {
-  return { status, warnings, failed, outdated };
+function standing({ lifecycle: { status, warnings, accepted, failed, outdated } }: PartView): Standing {
+  return { status, warnings, accepted, failed, outdated };
 }
 
 function checkChanges(was: PartChecks | undefined, now: PartChecks | undefined): CheckChange[] {

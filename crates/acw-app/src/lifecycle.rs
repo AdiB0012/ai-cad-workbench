@@ -115,7 +115,7 @@ pub fn of(
                         version,
                         target: &made_for.name,
                         check: result.check.name(),
-                        outcome: outcome(result.status),
+                        outcome: outcome(result.status, view.accepts(result.check)),
                     })
                     .collect()
             })
@@ -167,10 +167,12 @@ fn required(checks: Option<&PartChecksView>) -> Vec<&'static str> {
 }
 
 /// A check's status as the lifecycle counts it: a warning and a failure
-/// are both findings (AD-17), and a note is none.
-fn outcome(status: acw_checks::Status) -> Outcome {
+/// are both findings (AD-17), a note is none, and neither is a warning the
+/// user `accepted` (F-900).
+fn outcome(status: acw_checks::Status, accepted: bool) -> Outcome {
     match status {
         acw_checks::Status::Pass | acw_checks::Status::Note => Outcome::Pass,
+        acw_checks::Status::Warn if accepted => Outcome::Accepted,
         acw_checks::Status::Warn => Outcome::Warn,
         acw_checks::Status::Fail => Outcome::Fail,
     }
@@ -244,12 +246,13 @@ mod tests {
         ];
         // A sharp corner is only a note, so nothing waits for it.
         assert_eq!(required(None), all);
-        assert_eq!(outcome(acw_checks::Status::Note), Outcome::Pass);
+        assert_eq!(outcome(acw_checks::Status::Note, false), Outcome::Pass);
         let view = PartChecksView {
             part: "plate".into(),
             state: ChecksState::Checked,
             made_for: None,
             results: Vec::new(),
+            accepted: Vec::new(),
             not_checked: vec![NotChecked {
                 check: Check::MinWall,
                 reason: "the printer has no print settings".into(),
@@ -265,6 +268,17 @@ mod tests {
                 .filter(|name| *name != "min_wall")
                 .collect::<Vec<_>>()
         );
+    }
+
+    /// F-900: only a warning can be accepted.
+    #[test]
+    fn an_accepted_warning_is_no_finding_and_a_failure_stays_one() {
+        use acw_checks::Status;
+
+        assert_eq!(outcome(Status::Warn, true), Outcome::Accepted);
+        assert_eq!(outcome(Status::Warn, false), Outcome::Warn);
+        assert_eq!(outcome(Status::Fail, true), Outcome::Fail);
+        assert_eq!(outcome(Status::Pass, true), Outcome::Pass);
     }
 
     #[test]

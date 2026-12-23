@@ -1416,8 +1416,8 @@ pub(crate) fn runs(call: &Call) -> bool {
 
 /// The executor of every call on the command path: the tools that read the
 /// kernel's shapes, `measure`, `find_faces`, the exports,
-/// `check_printability`, `score_orientations`, `mass_properties` and the
-/// joints between two pieces, run on the gate's worker (Appendix A: executor
+/// `check_printability`, `score_orientations`, `mass_properties`,
+/// `accept_warning` and the joints between two pieces, run on the gate's worker (Appendix A: executor
 /// `worker`), for the user's window and for a turn alike; every other tool
 /// goes to the core's executor. `record_print` asks the gate first whether
 /// its part rebuilds with a body, and `open_in_slicer` hands the exported
@@ -1460,6 +1460,10 @@ impl Executor for Routed<'_> {
             }
             Call::AddJoint(input) => {
                 crate::joints::add(&mut self.gate.borrow_mut(), model, ctx, input)
+            }
+            // What the user accepts is what the check finds now (F-900).
+            Call::AcceptWarning(input) => {
+                crate::acceptance::accept_warning(&mut self.gate.borrow_mut(), model, input)
             }
             // A print is recorded only of a part that rebuilds with a body
             // (F-903); the record itself is the core's.

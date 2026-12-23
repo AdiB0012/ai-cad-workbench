@@ -638,6 +638,7 @@ impl Gate {
         let size = acw_checks::orientation::print_size(&rebuilt).ok();
         let placed = export_slicer_3mf::placement(&target, size);
         let settings = export_slicer_3mf::settings(&target);
+        let supports = self.wants_supports(state, part, &request).then_some(true);
         let layout = export_slicer_3mf::layout(
             part,
             &full,
@@ -660,6 +661,7 @@ impl Gate {
             target: name,
             made_for: target.made_for(),
             settings,
+            supports,
         });
         if let Some(problem) = placed.problem {
             outcome
