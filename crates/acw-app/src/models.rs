@@ -450,6 +450,9 @@ pub async fn detect(
 pub struct ModelChoice {
     pub id: &'static str,
     pub label: &'static str,
+    /// Anthropic keeps its requests and replies for 30 days, whatever else
+    /// the account agreed. The settings say so.
+    pub retained: bool,
 }
 
 /// What the app knows of the user's Claude Code (F-313).
@@ -543,7 +546,11 @@ pub fn view(
         },
         claude_models: acw_gateway::anthropic::MODELS
             .iter()
-            .map(|&(id, label)| ModelChoice { id, label })
+            .map(|&(id, label)| ModelChoice {
+                id,
+                label,
+                retained: acw_gateway::anthropic::retained(id),
+            })
             .collect(),
         error: error.cloned(),
     }

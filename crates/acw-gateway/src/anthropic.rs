@@ -3,7 +3,9 @@
 //!
 //! The request carries the model, the token limit, the instructions, the
 //! tools and the conversation, and nothing the provider may reject on some
-//! models: no sampling settings and no thinking settings.
+//! models: no sampling settings, no thinking settings and no effort. So a
+//! model thinks as much as it does by default, which is less on Sonnet 5.6
+//! (`medium`) than on Sonnet 5.5 (`high`).
 //!
 //! A model that thinks by default streams thinking blocks. They come back
 //! in the reply as [`Opaque`] parts, exactly as the API gave them, with
@@ -86,15 +88,31 @@ pub fn tool_json(tool: &ToolDef) -> Value {
 /// model menu (the owner's choice, ACW-81).
 pub const DEFAULT_MODEL: &str = "claude-sonnet-5-5";
 
-/// The Claude models the model picker offers, by id and name, the default
-/// first. Both Claude adapters take these ids (F-300, F-313); the settings
-/// take any other the user names.
+/// The Claude models the model picker offers, by id and name: the default
+/// first, then the newest of each line, then the ones before them. Both
+/// Claude adapters take these ids (F-300, F-313); the settings take any
+/// other the user names.
 pub const MODELS: &[(&str, &str)] = &[
     ("claude-sonnet-5-5", "Sonnet 5.5"),
-    ("claude-opus-5-5", "Opus 5.5"),
+    ("claude-sonnet-5-6", "Sonnet 5.6"),
+    ("claude-opus-5-6", "Opus 5.6"),
     ("claude-haiku-5-5", "Haiku 5.5"),
     ("claude-fable-5-2", "Fable 5.2"),
+    ("claude-opus-5-5", "Opus 5.5"),
 ];
+
+/// The models of [`MODELS`] that Anthropic serves only while it may keep
+/// their requests and replies for 30 days ("Covered Models" in
+/// <https://platform.claude.com/docs/en/manage-claude/api-and-data-retention>,
+/// read on 2026-12-23). An organization with zero data retention allows it
+/// first, or the API refuses them.
+const RETAINED: &[&str] = &["claude-opus-5-6", "claude-fable-5-2"];
+
+/// Whether Anthropic keeps the requests to `model`, and its replies, for 30
+/// days, whatever else the account agreed.
+pub fn retained(model: &str) -> bool {
+    RETAINED.contains(&model)
+}
 
 /// What the Claude models the app knows can do, by id: the context window
 /// and the reply limit in tokens (Anthropic's model list, December 2026).
@@ -104,11 +122,13 @@ const KNOWN: &[(&str, u32, u32)] = &[
     ("claude-fable-5-2", 1_000_000, 128_000),
     ("claude-fable-5-1", 1_000_000, 128_000),
     ("claude-fable-5", 1_000_000, 128_000),
+    ("claude-opus-5-6", 1_000_000, 128_000),
     ("claude-opus-5-5", 1_000_000, 128_000),
     ("claude-opus-5", 1_000_000, 128_000),
     ("claude-opus-4-8", 1_000_000, 128_000),
     ("claude-opus-4-7", 1_000_000, 128_000),
     ("claude-opus-4-6", 1_000_000, 128_000),
+    ("claude-sonnet-5-6", 1_000_000, 128_000),
     ("claude-sonnet-5-5", 1_000_000, 128_000),
     ("claude-sonnet-5", 1_000_000, 128_000),
     ("claude-sonnet-4-6", 1_000_000, 128_000),
@@ -581,6 +601,8 @@ impl Read {
                             message: format!("the model declined to answer{category}"),
                         });
                     }
+                    // Its tool calls may be cut short, so none may run.
+                    Some(OFF_SCHEMA) => return Err(off_schema()),
                     Some(_) => self.stop = Stop::End,
                     None => {}
                 }
@@ -671,6 +693,18 @@ fn opaque(data: Value) -> Part {
         provider: PROVIDER.to_string(),
         data,
     })
+}
+
+/// The stop reason of a reply in which the model could not keep to a schema
+/// it was given, as Opus 5.6 and Sonnet 5.6 give it.
+pub(crate) const OFF_SCHEMA: &str = "schema_enforcement_failed";
+
+/// The failure a reply that stopped with [`OFF_SCHEMA`] is: nothing of it
+/// counts, and the same request may work the next time.
+pub(crate) fn off_schema() -> GatewayError {
+    GatewayError::Protocol(
+        "it does not match the schema the model was given; send the message again".into(),
+    )
 }
 
 /// A delta for a block of another kind, or for none.
@@ -914,6 +948,14 @@ mod tests {
             assert_eq!(known.images, Some(true), "{id}");
             assert_eq!(known.context_tokens, Some(1_000_000), "{id}");
         }
+        assert_eq!(MODELS[0].0, DEFAULT_MODEL, "the default comes first");
+        for id in RETAINED {
+            assert!(
+                MODELS.iter().any(|(offered, _)| offered == id),
+                "{id} is not in the menu"
+            );
+        }
+        assert!(retained("claude-opus-5-6") && !retained("claude-sonnet-5-6"));
         assert_eq!(
             known("claude-haiku-4-5").and_then(|k| k.output_tokens),
             Some(64_000)
