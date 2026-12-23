@@ -4,16 +4,25 @@ Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.106, draft. It implements Pflichtenheft version 0.22. A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.107, draft. It implements Pflichtenheft version 0.23. A change to this document bumps the version and adds a row to the change table.
 
-### Changes in version 0.106
+### Changes in version 0.107
 
-Version 0.106 lets a large part be built in one request: the limits on tool calls and tokens follow the plan the user approves (ACW-193, F-209; Appendix A version 0.38). How much room a build gets, that the tokens follow too, and when a build goes in circles are agent choices; the owner can change them.
+Version 0.107 lets a large part be built in one request: the limits on tool calls and tokens follow the plan the user approves (ACW-193, F-209; Appendix A version 0.38). How much room a build gets, that the tokens follow too, and when a build goes in circles are agent choices; the owner can change them.
 
 | Area | Change |
 | --- | --- |
 | Agent phases | A plan says about how many tool calls its build takes. |
 | Guardrails | A plan beyond the user's limits raises them for its own build, and its card says so before the approval. A build whose calls get it no further stops at a limit of its own. |
+
+### Changes in version 0.106
+
+Version 0.106 draws the lines between smoothly joined faces lighter than sharp edges, or hides them (ACW-195, F-109; Pflichtenheft version 0.23). How smoothness is measured, its limit of 1 degree and the setting a project opens with are agent choices the owner can change.
+
+| Area | Change |
+| --- | --- |
+| Caches and meshes | The mesh file says for each edge whether its two faces meet smoothly. Its layout version is 2. |
+| Viewport | Smooth edges have a setting of their own in the view menu: like sharp edges, lighter or hidden. |
 
 ### Changes in version 0.105
 
@@ -1652,16 +1661,21 @@ The worker replays the part and answers with what it measured. It decides nothin
 
   | Section | Type | Count |
   | --- | --- | --- |
-  | magic `ACWM`, layout version 1, V, T, F, E, P, 0 | 4 bytes, then u32 | 8 |
+  | magic `ACWM`, layout version 2, V, T, F, E, P, 0 | 4 bytes, then u32 | 8 |
   | positions in mm | f32 x, y, z | V |
   | normals, pointing out of the material | f32 x, y, z | V |
   | triangles, counter-clockwise seen from outside | u32 a, b, c | T |
   | first triangle of each face, then T | u32 | F + 1 |
   | the two faces each edge lies between | u32 a, b | E |
+  | whether each edge is smooth: 1 or 0 | u32 | E |
   | first point of each edge, then P | u32 | E + 1 |
   | edge polyline points in mm | f32 x, y, z | P |
 
 - Triangles are grouped by face, so a face is a range of triangles: one draw group per face, and a picked triangle finds its face by the range it falls in. The face numbers index the result's `faces`. An edge is the pair of faces it lies between, which is how an edge reference names it (Appendix B, 5.2), so the viewport can pick edges as well as faces (F-110). An edge on the seam of one face, such as a cylinder's, lies between that face and itself.
+- An edge is smooth when its two faces meet without a crease along its whole length, as a rounding meets the faces beside it (F-109). So is the seam of a round face.
+  - The worker compares the outward normals of the two exact surfaces at 48 points spread evenly along the edge. The mesh cannot tell, since it has a crease at every edge of a round face. One point where the normals are more than 1 degree apart makes the edge a sharp one, so a crease of a few degrees stays sharp, and so does one that fades out along the edge.
+  - The limit is what Rhino takes when nothing else is asked for (RhinoCommon, [`BrepEdge.IsSmoothManifoldEdge`](https://developer.rhino3d.com/api/rhinocommon/rhino.geometry.brepedge/issmoothmanifoldedge)). A smaller one would call a smooth loft creased: the strips of a loft whose profiles change fast stray from each other by up to about a degree at short spots.
+  - The kernel's own test, `BRepLib.ContinuityOfFaces`, is not used. It calls the borders of a rounded foot of an oval loft creased, though the normals there agree to 1e-4 degrees.
 - From R3, a `script` feature runs its build123d code in the sandbox worker and must still declare its named output faces (F-116, F-210).
 
 ## Data and storage
@@ -2147,8 +2161,11 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
 
 ### Viewport
 
-- **Drawing:** each body's mesh is drawn with its edges. Standard parts are drawn the same way in a darker grey, so the user sees what is not printed (F-401). They can be picked and measured like a body. Where one lies flush with a face of the body, such as a countersunk head, the standard part shows. A seam, an edge with the same face on both sides, is not drawn. A part that waits for its rebuild is drawn see-through. The view fits the model when the first meshes of a project appear. The window keeps a mesh it read under its handle, with the meshes of the view before, so an undo draws without reading again. Parts waiting for a rebuild, and parts or meshes it cannot show with the reason, are listed in a corner of the viewport (F-109). A part that does not rebuild has a button there that looks for its fixes (F-214).
-- **Picture of the project.** One second after the model last changed, the window draws it once for the list of recent projects, 560 x 315 pixels, and hands it to the core as a PNG (ACW-96). It shows every part from the isometric corner, where the parts stand once any has a place, without the grid, the selection, a cut or what the user hid. The ground is see-through, so one picture fits both themes. It is drawn on the view's own canvas, and the view again after it, before the browser shows a frame.
+- **Drawing:** each body's mesh is drawn with its edges. Standard parts are drawn the same way in a darker grey, so the user sees what is not printed (F-401). They can be picked and measured like a body. Where one lies flush with a face of the body, such as a countersunk head, the standard part shows. A seam, an edge with the same face on both sides, is never drawn. A part that waits for its rebuild is drawn see-through. The view fits the model when the first meshes of a project appear. The window keeps a mesh it read under its handle, with the meshes of the view before, so an undo draws without reading again. Parts waiting for a rebuild, and parts or meshes it cannot show with the reason, are listed in a corner of the viewport (F-109). A part that does not rebuild has a button there that looks for its fixes (F-214).
+- **Lines between smooth faces** (F-109). An edge whose faces meet smoothly ("Caches and meshes") is drawn at 30 % of the strength of a sharp one, so the form reads from its sharp edges. Every line is one pixel wide, since WebGL draws no other width. The view menu offers three ways: like sharp edges, lighter, which a window opens with, and hidden. Each is an action, so the palette lists it (NF-20). The setting belongs to the window, as transparency does, and holds in every mode and for the ghost.
+  - A hidden line cannot be picked. A click there picks the face, which stays pickable. A smooth edge picked before keeps its mark.
+  - A screenshot shows the view as it is, so a hidden line is not in it.
+- **Picture of the project.** One second after the model last changed, the window draws it once for the list of recent projects, 560 x 315 pixels, and hands it to the core as a PNG (ACW-96). It shows every part from the isometric corner, where the parts stand once any has a place, without the grid, the selection, a cut or what the user hid, and with the lines between smooth faces lighter, whatever the view's setting. The ground is see-through, so one picture fits both themes. It is drawn on the view's own canvas, and the view again after it, before the browser shows a frame.
 - **Placed parts.** In Assemble mode each part is drawn once at each place it stands at, by the pose the core gives (F-111). A mesh is read once, however many places show it. A part without a place is drawn as modeled, at the project's origin, and the left panel lists it as not placed. A place without a pose draws nothing, since any spot would be a wrong one. Every other mode draws each part once, as modeled. Switching to Assemble mode or back fits the view, and the ground grows with what stands on it.
   - **The skeleton** is drawn in dashed lines over the parts, each element with its name: a plane as an outline with a faint sheet, an axis as a line, a point as a small cross. They reach a little past the parts. The element whose form is open shows in the accent colour. Elements cannot be picked in the view.
   - **Picking and measuring.** A click picks a face of the part, not of one place, so the selection and the chat hold the same reference in every mode, and the marks show at every place. Faces of two places of one part are not measured against each other: `measure@1` measures the part as modeled.
@@ -2162,7 +2179,7 @@ One Svelte store per slice, each fed only by events: project tree with lifecycle
   - **Hiding.** An eye beside each part in the project tree hides it and shows it again. The button below the eye shows only that part; pressed again, it shows every part. It stands out of the way of the part's name and status, and shows while the pointer or the focus is on the part. The right-click menu and the keys I and H do the same for the parts of the selection, or for the part of the picked feature, and Shift+H shows every part. While parts are hidden, a corner of the viewport says how many, with a button that shows all. Showing only some parts, or all again, fits the view to them; the eye leaves the camera where it is.
   - **What it means.** A hidden part is not drawn, nor is its ghost, also while it rebuilds. It takes no click and no measuring, the cut and the view make no room for it, and it hides no edge behind it. A selection on it stays, but its marks do not show.
   - **Shown again.** What points the user at a part shows it: Show on a check's finding, a blocker of the next step (F-906), a plan that waits for approval and names it in a check, and a change that waits for Accept or Reject and alters it. The last two show it once, when they arrive, so the user can hide it again. The preview of another fix is a new change (F-214).
-- **Standard views:** isometric, front, back, left, right, top and bottom (F-109). The front looks along +Y with Z up, as a sketch's sides are named; X points right in the top and the bottom view. A button at the top right names the view that shows, or "Free" once the user has turned it, and opens the menu. Each view is an action with a key, numbered as in FreeCAD: 0 isometric, 1 front, 2 top, 3 right, 4 back, 5 bottom, 6 left. A view puts the middle of the selected parts in the middle of the picture, or the middle of all that shows without a selection. It stands far enough away that every part that shows fits, so the same model and selection always give the same picture. Fit view keeps the direction and moves only the distance and the middle. The view fits the first meshes of a project from the isometric direction.
+- **Standard views:** isometric, front, back, left, right, top and bottom (F-109). The front looks along +Y with Z up, as a sketch's sides are named; X points right in the top and the bottom view. A button at the top right names the view that shows, or "Free" once the user has turned it, and opens the menu, which also holds the setting for the lines between smooth faces. Each view is an action with a key, numbered as in FreeCAD: 0 isometric, 1 front, 2 top, 3 right, 4 back, 5 bottom, 6 left. A view puts the middle of the selected parts in the middle of the picture, or the middle of all that shows without a selection. It stands far enough away that every part that shows fits, so the same model and selection always give the same picture. Fit view keeps the direction and moves only the distance and the middle. The view fits the first meshes of a project from the isometric direction.
 - **Picking:** the hit triangle gives a face id; the core turns it into a named reference such as `motor_mount.top`, which goes into the selection and the chat context (F-110). Select is the viewport's default tool, an action with a button and a key. A click without a drag picks the edge that passes within 5 pixels of the pointer on screen, or else the face. A face nearer the eye hides an edge; an edge less than 1.5 pixels deep behind a face still counts as on it. Shift adds to the selection, or takes out what is there. A click beside the model, or Escape, clears it. While measuring, and in a text field or dialog, Escape keeps its own meaning. A part's name in the project tree selects the whole part; each name is an action of its own, so the palette lists it (NF-20). The selected faces and edges are drawn in the accent colour and listed in a corner of the viewport. Measuring hides them until Select is back.
 - **Ghost preview:** the pending change set’s meshes are drawn see-through over the current model, beside the list of changed parameters (F-205). The ghost is drawn in the accent colour with dashed edges, over the colour of a picked face, and a legend names it. A fix's ghost has its card in the legend's place (F-214). The model's bodies of each part the change adds, alters or removes are drawn see-through, as a part that waits for its rebuild. A part of the ghost that waits for its own rebuild draws fainter, and the viewport's status counts it. The ghost cannot be picked. The section view cuts it too, and Fit view and the cut's range include it.
 - **Section view and measuring:** clipping planes in Three.js for the view; exact distances come from the worker’s `query`, not from the mesh (F-109).
