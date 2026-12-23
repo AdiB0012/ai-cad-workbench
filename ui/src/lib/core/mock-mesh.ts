@@ -150,14 +150,16 @@ function footprint(entities: InputValue | undefined, parameters: ParameterView[]
  * name of the hole's wall, so a click finds the hole. The parts stand side
  * by side. A part whose sketch is off the origin stands where it was
  * sketched, as in the core, so parts can overlap; two of one shape there
- * share a mesh. Each mesh's bytes go into `files` under its handle, for
- * {@link Core.mesh}.
+ * share a mesh. With `asSketched` every part does, also one sketched around
+ * the origin, so a part's place in the project starts from there (F-111).
+ * Each mesh's bytes go into `files` under its handle, for {@link Core.mesh}.
  */
 export function partMeshes(
   parts: PartView[],
   parameters: ParameterView[],
   files: Map<string, ArrayBuffer>,
   boxes: Map<string, MockBox> = new Map(),
+  asSketched = false,
 ): PartMesh[] {
   boxes.clear();
   let x = 0;
@@ -174,7 +176,7 @@ export function partMeshes(
       return { part: part.id, state: 'ready', bodies: [], error: null };
     }
     const { size: [w, h], centre: [cx, cy] } = outline;
-    const placed = cx !== 0 || cy !== 0;
+    const placed = asSketched || cx !== 0 || cy !== 0;
     const min: Vec3 = placed ? [cx - w / 2, cy - h / 2, 0] : [x, -h / 2, 0];
     const max: Vec3 = [min[0] + w, min[1] + h, depth];
     if (!placed) x += w + GAP_MM;
@@ -262,7 +264,7 @@ const SIDES: Record<string, [0 | 1 | 2, 1 | -1]> = {
 };
 
 function answer(part: string, measure: Record<string, unknown>): EditResult {
-  return { ok: true, measure, warnings: [], affected: [part], error: null };
+  return { ok: true, measure, warnings: [], affected: [part], moves: [], error: null };
 }
 
 function refuse(code: string, message: string, reference?: string): EditResult {
@@ -271,6 +273,7 @@ function refuse(code: string, message: string, reference?: string): EditResult {
     measure: {},
     warnings: [],
     affected: [],
+    moves: [],
     error: { code, message, tool: 'measure@1', fixes: [], ...(reference ? { reference } : {}) },
   };
 }

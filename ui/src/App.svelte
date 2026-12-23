@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, setContext, untrack } from 'svelte';
+  import AssemblePanel from './components/AssemblePanel.svelte';
   import AssistantPanel from './components/AssistantPanel.svelte';
   import ChatMenu from './components/ChatMenu.svelte';
   import ChecksPanel from './components/ChecksPanel.svelte';
@@ -25,6 +26,8 @@
   import { registerFirstRunActions } from './lib/first-run';
   import { locale, setLocale, systemLocale } from './lib/i18n/index.svelte';
   import { isTextField, runShortcut } from './lib/keyboard';
+  import { registerLayoutActions, registerLayoutRows } from './lib/layout-actions';
+  import { registerDesignActions } from './lib/menu/design-bar';
   import { EditMenu } from './lib/menu/edit-menu.svelte';
   import { registerExportActions, registerProjectActions } from './lib/project-actions';
   import { registerShellActions } from './lib/shell-actions';
@@ -40,6 +43,8 @@
   registerProjectActions(actions, coreState);
   registerFirstRunActions(actions, coreState, view);
   registerVisibilityActions(actions, coreState, view);
+  registerDesignActions(actions, coreState, view, menu);
+  registerLayoutActions(actions, coreState, view);
   setContext('view', view);
   setContext('actions', actions);
   setContext('core', coreState);
@@ -58,16 +63,44 @@
     return () => removes.forEach((remove) => remove());
   });
 
-  // Another project starts with every part in view. A part that is gone is
-  // no longer hidden, so one that an undo brings back shows.
+  // And the rows of Assemble mode (F-111, F-117).
+  $effect.pre(() => registerLayoutRows(actions, coreState, view));
+
+  // A form of Assemble mode closes with what it is about, such as after an
+  // undo, and with the mode.
+  $effect.pre(() => {
+    const form = view.layoutForm;
+    const there =
+      form === null ||
+      (form.kind === 'parameter'
+        ? coreState.parameters.some((p) => p.name === form.name)
+        : form.kind === 'element'
+          ? form.name === null || coreState.skeleton.some((e) => e.name === form.name)
+          : form.place !== null
+            ? coreState.places.some((p) => p.place === form.place)
+            : form.part === null || coreState.parts.some((p) => p.id === form.part));
+    if (!there || (form !== null && view.mode !== 'assemble')) view.layoutForm = null;
+  });
+
+  // Another project starts with every part in view and no form open. A part
+  // that is gone is no longer hidden, so one that an undo brings back shows.
   const folder = $derived(coreState.project?.folder ?? null);
   $effect.pre(() => {
     void folder;
-    untrack(() => view.hidden.clear());
+    untrack(() => {
+      view.hidden.clear();
+      menu.bar = null;
+      view.layoutForm = null;
+    });
   });
   $effect.pre(() => {
     const ids = coreState.parts.map((part) => part.id);
     untrack(() => view.keepHidden(ids));
+  });
+
+  // The tool bar and its form are Design's (spec section 7, "Modes").
+  $effect.pre(() => {
+    if (view.mode !== 'design') menu.bar = null;
   });
 
   // The parts a new plan or a waiting change points at show again when it
@@ -80,6 +113,18 @@
     void coreState.fixes?.previewing;
     void pointedAt;
     untrack(() => view.setHidden(partsPointedAt(coreState), false));
+  });
+
+  // A change that only places or moves parts shows in Assemble mode alone,
+  // so the window goes there when one arrives (F-111, F-205).
+  const onlyPlaces = $derived(
+    coreState.pendingChange !== null &&
+      coreState.pendingChange.parts.length === 0 &&
+      coreState.pendingChange.meshes.length === 0 &&
+      coreState.pendingChange.places.length + coreState.pendingChange.skeleton.length > 0,
+  );
+  $effect.pre(() => {
+    if (onlyPlaces) untrack(() => (view.mode = 'assemble'));
   });
 
   let info = $state<AppInfo | null>(null);
@@ -148,6 +193,7 @@
       minimizedLabel="panel.project.minimized"
       icon="cube"
     >
+      {#if view.mode === 'assemble'}<AssemblePanel />{/if}
       <ProjectTree />
     </SidePanel>
     <main class="centre">
@@ -157,7 +203,7 @@
       <!-- Over the model, between the side panels, so it never covers the
            assistant's message box or the project tree. -->
       {#if coreState.failure && view.dialog !== 'recovery'}
-        <div class="notice"><Notice failure={coreState.failure} /></div>
+        <div class="notice" class:beside={menu.bar !== null}><Notice failure={coreState.failure} /></div>
       {/if}
       {#if coreState.fixes}
         <div class="fixes"><FixCard view={coreState.fixes} /></div>
@@ -212,13 +258,21 @@
     flex-direction: column;
     position: relative;
   }
+  /* Below the tool bar, which stays in reach. */
   .notice {
     position: absolute;
-    top: 12px;
+    top: 56px;
     left: 50%;
     transform: translateX(-50%);
     width: min(420px, calc(100% - 32px));
     z-index: 10;
+  }
+  /* A form of the tool bar takes the left side. */
+  .notice.beside {
+    left: auto;
+    right: 12px;
+    transform: none;
+    width: min(420px, max(220px, 100% - 356px));
   }
   /* At the side, so a fix's ghost stays in view (F-214), below the view menu. */
   .fixes {

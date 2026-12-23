@@ -16,6 +16,7 @@ use acw_core::prints::PrintResult;
 use acw_core::rebuild;
 use acw_store::layout;
 use acw_tools::fit_feedback;
+use acw_tools::tools::export::laid_tag;
 
 use crate::checks::PartChecksView;
 
@@ -38,28 +39,42 @@ pub fn exports(root: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The version digits of `part`'s slicer 3MFs among `files`: the names
-/// `export_slicer_3mf` gives, `<part>-<digits>-print.3mf` or
-/// `<part>-<digits>-print-<n>.3mf` when a slicer saved over the first.
-/// A part id has no hyphen, so `export`'s plain `<part>-<digits>.3mf`, and
-/// the files of a part whose id starts the same, never match.
-pub fn prepared<'a>(part: &str, files: &'a [String]) -> Vec<&'a str> {
+/// The version digits in `name` when it is a slicer 3MF of `part`, and how
+/// the part lies in it, as [`laid_tag`] words it: the names
+/// `export_slicer_3mf` gives, `<part>-<digits>-print.3mf`, with the tag
+/// before `-print` for a part that was turned (F-506), and with `-<n>` after
+/// it when a slicer saved over the first. A part id has no hyphen, so
+/// `export`'s plain `<part>-<digits>.3mf`, and the files of a part whose id
+/// starts the same, never match.
+pub fn slicer_file<'a>(part: &str, name: &'a str) -> Option<(&'a str, &'a str)> {
+    let hex = |text: &str| {
+        text.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    let rest = name.strip_prefix(part)?.strip_prefix('-')?;
+    let rest = rest.strip_suffix(".3mf")?;
+    let (digits, tail) = rest.split_at_checked(NAME_DIGITS)?;
+    let (laid, copy) = tail.split_once("-print")?;
+    let numbered = copy.is_empty()
+        || copy
+            .strip_prefix('-')
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    let tagged = laid.is_empty()
+        || laid
+            .strip_prefix("-laid")
+            .is_some_and(|tag| tag.len() == 4 && hex(tag));
+    (numbered && tagged && hex(digits)).then_some((digits, laid))
+}
+
+/// The version digits of `part`'s slicer 3MFs among `files` that hold the
+/// part as it lies now, `laid` as [`laid_tag`] words it: a file of the part
+/// another way up is not the one to print (F-506).
+pub fn prepared<'a>(part: &str, laid: &str, files: &'a [String]) -> Vec<&'a str> {
     files
         .iter()
-        .filter_map(|name| {
-            let rest = name.strip_prefix(part)?.strip_prefix('-')?;
-            let rest = rest.strip_suffix(".3mf")?;
-            let (digits, tail) = rest.split_at_checked(NAME_DIGITS)?;
-            let copy = tail.strip_prefix("-print")?;
-            let numbered = copy.is_empty()
-                || copy
-                    .strip_prefix('-')
-                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-            let hex = digits
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-            (numbered && hex).then_some(digits)
-        })
+        .filter_map(|name| slicer_file(part, name))
+        .filter(|(_, tag)| *tag == laid)
+        .map(|(digits, _)| digits)
         .collect()
 }
 
@@ -76,6 +91,10 @@ pub fn of(
 ) -> Lifecycle {
     let build = rebuild::part_build(state, part, values).ok().flatten();
     let version = build.as_ref().map(|b| rebuild::version(&b.request));
+    let laid = build
+        .as_ref()
+        .map(|b| laid_tag(&rebuild::lies(&b.request)))
+        .unwrap_or_default();
     let points = build.map(|b| b.points).unwrap_or_default();
     // A target that cannot be used gets no check results.
     let target = state
@@ -118,7 +137,7 @@ pub fn of(
             fit_confirmed: fit_feedback::fit_confirmed(state, record, &points),
         })
         .collect();
-    let prepared = prepared(part, files);
+    let prepared = prepared(part, &laid, files);
     lifecycle::derive(&Facts {
         version: version.as_deref(),
         target,
@@ -180,9 +199,31 @@ mod tests {
             "bracket-0123abcd-printed.3mf",
             "bracket-0123abcd-print.3mf.tmp",
         ]);
-        assert_eq!(prepared("bracket", &files), ["0123abcd", "89abcdef"]);
-        assert_eq!(prepared("bracket_left", &files), ["fedcba98"]);
-        assert!(prepared("brack", &files).is_empty());
+        assert_eq!(prepared("bracket", "", &files), ["0123abcd", "89abcdef"]);
+        assert_eq!(prepared("bracket_left", "", &files), ["fedcba98"]);
+        assert!(prepared("brack", "", &files).is_empty());
+    }
+
+    /// F-506: a file of the part another way up does not make it
+    /// Print-ready.
+    #[test]
+    fn only_a_file_of_the_part_as_it_lies_now_counts() {
+        let on_end = laid_tag("face:wing.end");
+        let on_side = laid_tag("up:-X");
+        assert_ne!(on_end, on_side);
+        assert_eq!(laid_tag(""), "");
+        let files = [
+            format!("wing-0123abcd{on_end}-print.3mf"),
+            format!("wing-89abcdef{on_side}-print-2.3mf"),
+            format!("wing-0123abcd{on_end}.3mf"),
+            "wing-fedcba98-print.3mf".to_string(),
+            "wing-fedcba98-laidxyz1-print.3mf".to_string(),
+            "wing-fedcba98-laid01234-print.3mf".to_string(),
+        ];
+        assert_eq!(prepared("wing", &on_end, &files), ["0123abcd"]);
+        assert_eq!(prepared("wing", &on_side, &files), ["89abcdef"]);
+        assert_eq!(prepared("wing", "", &files), ["fedcba98"]);
+        assert!(prepared("wing", &laid_tag("up:-Z"), &files).is_empty());
     }
 
     #[test]
@@ -204,6 +245,7 @@ mod tests {
             worst: None,
             error: None,
             fits: None,
+            orientation: Default::default(),
         };
         assert_eq!(
             required(Some(&view)),

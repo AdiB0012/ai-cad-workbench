@@ -580,7 +580,7 @@ describe('mocked core', () => {
     expect(loft.error).toMatchObject({ code: 'INVALID_INPUT', field: 'set' });
     expect((await core.invoke('project_snapshot')).slices.history.undo).toEqual(['Set plate_h', 'Set base_t']);
     await expect(
-      core.invoke('edit_call', { tool: 'add_extrude', input: {}, label: 'x', based_on: 0 }),
+      core.invoke('edit_call', { tool: 'get_model_summary', input: {}, label: 'x', based_on: 0 }),
     ).rejects.toMatchObject({ code: 'not_an_edit' });
     await expect(
       core.invoke('edit_preview', { tool: 'set_feature', input: {}, based_on: 4 }),

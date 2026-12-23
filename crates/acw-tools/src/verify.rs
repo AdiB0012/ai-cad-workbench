@@ -419,11 +419,11 @@ fn size(a: &Assertion, part: &str, result: &Value) -> Check {
     bounded(id, extent, a, &format!("its extent along {axis}"))
 }
 
-/// Whether the part's box fits the usable volume of its target's printer
-/// (F-802). It reads the box of the kept rebuild, so it needs no kernel and
-/// holds after each step as after the build. A part without a usable
-/// target is not checked: a target is the user's choice (F-800), not
-/// something the model fixes by building.
+/// Whether the part's box, as the part lies on the plate, fits the usable
+/// volume of its target's printer (F-802, F-506). It reads the box of the
+/// kept rebuild, so it needs no kernel and holds after each step as after
+/// the build. A part without a usable target is not checked: a target is
+/// the user's choice (F-800), not something the model fixes by building.
 fn fits_target(id: &str, part: &str, state: &ProjectState, result: &Value) -> Check {
     let unchecked = |detail: String| Check::new(id, Status::Unchecked, None, Some(detail));
     let target = match made_for(state, part) {
@@ -449,10 +449,15 @@ fn fits_target(id: &str, part: &str, state: &ProjectState, result: &Value) -> Ch
             ));
         }
     };
-    let Some((_, bbox)) = part_size(result) else {
-        return Check::failed(id, None, format!("part {part:?} has no body"));
+    let size = match acw_checks::orientation::print_size(result) {
+        Ok(size) => size,
+        // How the part lies is the user's choice too, and the check of the
+        // part says so as well (F-506).
+        Err(err @ acw_checks::Error::Lost(_)) => {
+            return unchecked(format!("part {part:?}: {err}"));
+        }
+        Err(_) => return Check::failed(id, None, format!("part {part:?} has no body")),
     };
-    let size = [0, 1, 2].map(|i| bbox["size"][i].as_f64().unwrap_or(f64::NAN));
     let fit = target.printer.usable.fit(size);
     // NF-12: the name of a printer imported from a slicer came from the
     // slicer's file, so the verdict calls it the imported printer.

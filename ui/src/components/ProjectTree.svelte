@@ -72,6 +72,12 @@
     tree?.querySelector<HTMLElement>(`[data-feature="${CSS.escape(`${part}.${feature}`)}"]`)?.focus();
   }
 
+  /** Picks a feature for the tool bar's open form too, if it asks for one (F-902). */
+  async function choose(part: string, feature: string): Promise<void> {
+    await pick(part, feature);
+    menu.onfeature?.(part, feature);
+  }
+
   async function edit(part: string, feature: string): Promise<void> {
     await pick(part, feature);
     actions.run('properties.focus');
@@ -111,10 +117,10 @@
       void pick(part, target);
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      if (event.key === 'Enter' && isPicked(part, ids[index] ?? '')) {
+      if (event.key === 'Enter' && menu.bar === null && isPicked(part, ids[index] ?? '')) {
         void edit(part, ids[index] ?? '');
       } else {
-        void pick(part, ids[index] ?? '');
+        void choose(part, ids[index] ?? '');
       }
     }
   }
@@ -164,7 +170,7 @@
                       tabindex={reachable(part.id, feature.id, index) ? 0 : -1}
                       data-feature={`${part.id}.${feature.id}`}
                       class:suppressed={feature.suppressed}
-                      onclick={() => pick(part.id, feature.id)}
+                      onclick={() => choose(part.id, feature.id)}
                       ondblclick={() => edit(part.id, feature.id)}
                       oncontextmenu={(event) => onfeaturemenu(event, part.id, feature.id)}
                       onkeydown={(event) => onkeydown(event, part.id, ids, index)}

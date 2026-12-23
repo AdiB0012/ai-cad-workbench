@@ -243,6 +243,9 @@ and the features use it: with an edge at plate_length / 2 and a hole at \
 plate_length / 2 - edge_distance, one slider moves both. Two sizes that only happen to be equal \
 are two parameters.
 
+score_orientations says which way a part prints best, and set_orientation lays it on the \
+plate that way. Its shape stays as modeled.
+
 Each of your turns begins with that summary, as the model stood then: its parts, their feature \
 trees, the parameters, the skeleton with what stands on it, and the open warnings. Read more \
 with the tools where you need it, such as what the parts are made for and face names.

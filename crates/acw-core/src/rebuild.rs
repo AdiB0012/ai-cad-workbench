@@ -31,7 +31,7 @@ use crate::graph::{
     FitClass, FitCorrection, Hole, HoleAt, HoleKind, HolePoint, Loft, MAIN_BODY, Mirror,
     NamedEdgeRef, Operation, PartGraph, Pattern, Pin, PinEnd, PlaneRef, Point, Revolve,
     SCHEMA_VERSION, Shell, ShellDirection, Sketch, SnapEnd, SnapFit, SplitEnd, SplitJoint,
-    SplitShape, StandardAt, StandardPart, Sweep,
+    SplitShape, StandardAt, StandardPart, Sweep, Up,
 };
 use crate::names::{FaceName, Key, Role, Tail, is_identifier};
 use crate::params::Evaluation;
@@ -141,12 +141,73 @@ pub fn build(graph: &PartGraph, values: &Evaluation, fits: &Fits) -> Result<Buil
         }
         features.push(resolved);
     }
+    let mut request = json!({ "part": graph.part, "features": features });
+    if let Some(orientation) = orientation(graph)? {
+        request[ORIENTATION] = orientation;
+    }
     Ok(Build {
-        request: json!({ "part": graph.part, "features": features }),
+        request,
         fits: r.fit_uses,
         arms: r.arm_uses,
         points: r.fit_points,
     })
+}
+
+/// The field of a request that says how the part lies on the plate (F-506).
+const ORIENTATION: &str = "orientation";
+
+/// The `orientation` of `graph`'s request: the face that lies on the plate,
+/// or the direction that points up. None for a part that prints as modeled.
+///
+/// The name of a face that is gone goes out all the same: an edit may take
+/// away the face a part lies on, and the rebuild then says so beside its
+/// result, without failing (AD-17). So only a graph that could never say
+/// how the part lies is an error.
+fn orientation(graph: &PartGraph) -> Result<Option<Value>, Error> {
+    let Some(orientation) = &graph.orientation else {
+        return Ok(None);
+    };
+    let error = |field: &str, message: String| Error::Feature {
+        part: graph.part.clone(),
+        feature: String::new(),
+        field: field.to_owned(),
+        message,
+    };
+    match (&orientation.face, orientation.up) {
+        (Some(_), Some(_)) => Err(error(
+            ORIENTATION,
+            "an orientation takes a face or the direction that points up, not both".into(),
+        )),
+        (Some(face), None) => {
+            FaceName::parse(face).map_err(|m| error("orientation.face", m))?;
+            Ok(Some(json!({ "face": face })))
+        }
+        (None, None | Some(Up::PlusZ)) => Ok(None),
+        (None, Some(up)) => Ok(Some(json!({ "up": up }))),
+    }
+}
+
+/// `request` for the part as modeled, however it prints.
+pub fn as_modeled(request: &Value) -> Value {
+    let mut out = request.clone();
+    if let Some(fields) = out.as_object_mut() {
+        fields.remove(ORIENTATION);
+    }
+    out
+}
+
+/// How the part of `request` lies on the plate, as one word: `face:` and
+/// the face that lies on it, or `up:` and the direction that points up.
+/// Empty for a part that prints as modeled. What depends on how the part
+/// lies is kept under this beside the part's version.
+pub fn lies(request: &Value) -> String {
+    ["face", "up"]
+        .iter()
+        .find_map(|kind| {
+            let how = request.get(ORIENTATION)?.get(kind)?.as_str()?;
+            Some(format!("{kind}:{how}"))
+        })
+        .unwrap_or_default()
 }
 
 /// The `rebuild_part` request for part `id` of `state`, or None when the
@@ -234,9 +295,10 @@ fn takes_fits(feature: &Feature) -> bool {
     }
 }
 
-/// What a request's rebuild depends on, as one string: the part and the
-/// hash of each feature in order. Two requests with the same key rebuild
-/// to the same solid (NF-09), so a result can be kept under it.
+/// What a request's rebuild depends on, as one string: the part, the hash
+/// of each feature in order, and how the part lies on the plate, whose box
+/// the result holds. Two requests with the same key rebuild to the same
+/// solid (NF-09), so a result can be kept under it.
 pub fn request_key(request: &Value) -> String {
     let mut key = request
         .get("part")
@@ -252,6 +314,11 @@ pub fn request_key(request: &Value) -> String {
         key.push(' ');
         key.push_str(feature.get("hash").and_then(Value::as_str).unwrap_or("-"));
     }
+    let lies = lies(request);
+    if !lies.is_empty() {
+        key.push(' ');
+        key.push_str(&lies);
+    }
     key
 }
 
@@ -265,9 +332,10 @@ pub fn request_key(request: &Value) -> String {
 /// so they do not count, in a pattern's or a mirror's list either: a screw
 /// placed for reference leaves a print current (F-401). One does count when
 /// a feature that counts names a face of it, such as a sketch on a
-/// bearing's top.
+/// bearing's top. How the part lies on the plate turns the finished part
+/// and changes nothing of it, so it does not count either (F-506).
 pub fn version(request: &Value) -> String {
-    let mut made = request.clone();
+    let mut made = as_modeled(request);
     if let Some(features) = made.get_mut("features").and_then(Value::as_array_mut) {
         let mut unused = standard_features(features);
         // A name points at an earlier feature, so what counts is known from
@@ -4356,6 +4424,52 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(version(&aliased), first);
+    }
+
+    /// F-506: how a part lies on the plate goes out with its request and
+    /// keeps its results apart, but it is no geometry, so the version stays.
+    #[test]
+    fn how_a_part_lies_goes_out_and_leaves_its_version() {
+        let plain = graph(Value::Array(plate()));
+        let laid = |orientation: Value| {
+            let mut g = plain.clone();
+            g.orientation = Some(serde_json::from_value(orientation).unwrap());
+            request(&g, &ok())
+        };
+        let modeled = request(&plain, &ok()).unwrap();
+        assert_eq!(lies(&modeled), "");
+
+        let on_face = laid(json!({ "face": "plate.end", "load": "Y" })).unwrap();
+        assert_eq!(on_face["orientation"], json!({ "face": "plate.end" }));
+        assert_eq!(lies(&on_face), "face:plate.end");
+        let turned = laid(json!({ "up": "-X" })).unwrap();
+        assert_eq!(turned["orientation"], json!({ "up": "-X" }));
+        assert_eq!(lies(&turned), "up:-X");
+        assert_ne!(request_key(&on_face), request_key(&modeled));
+        assert_ne!(request_key(&on_face), request_key(&turned));
+        for request in [&on_face, &turned] {
+            assert_eq!(version(request), version(&modeled));
+            assert_eq!(as_modeled(request), modeled);
+        }
+
+        // As modeled is the same request, whether it is said or not.
+        assert_eq!(laid(json!({ "up": "+Z" })).unwrap(), modeled);
+        assert_eq!(laid(json!({ "load": "X" })).unwrap(), modeled);
+        assert_eq!(laid(json!({})).unwrap(), modeled);
+
+        // A face that no feature makes goes out: the rebuild says it is
+        // gone. What names no face at all is refused.
+        assert!(laid(json!({ "face": "gone.end" })).is_ok());
+        assert_eq!(
+            feature_error(laid(json!({ "face": "top" })).unwrap_err()).1,
+            "orientation.face"
+        );
+        assert_eq!(
+            feature_error(laid(json!({ "face": "plate.end", "up": "+X" })).unwrap_err()).1,
+            "orientation"
+        );
+        let unknown = json!({ "up": "up" });
+        assert!(serde_json::from_value::<crate::graph::Orientation>(unknown).is_err());
     }
 
     #[test]

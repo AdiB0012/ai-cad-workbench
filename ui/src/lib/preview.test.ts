@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { MadeFor, PreviewView, Weight } from './core';
+import type { Frame, MadeFor, Pose, PreviewView, Weight } from './core';
 import type { MessageKey } from './i18n/index.svelte';
 import { previewRows } from './preview';
 
@@ -7,7 +7,7 @@ import { previewRows } from './preview';
 const t = (key: MessageKey, params: Record<string, string | number> = {}) =>
   Object.keys(params).length === 0 ? key : `${key}(${Object.values(params).join(',')})`;
 
-const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], meshes: [] };
+const EMPTY: PreviewView = { parameters: [], targets: [], parts: [], meshes: [], skeleton: [], places: [] };
 
 function weight(mass_g: number, material = 'PETG'): Weight {
   return {
@@ -84,6 +84,18 @@ describe('the preview list (F-205)', () => {
       { label: 'target.madeForOf(lid)', before: null, after: line('PLA'), note: 'target.own' },
       { label: 'target.madeForOf(wing)', before: null, after: line('PLA'), note: 'preview.targetDefault' },
       { label: 'target.madeForOf(nose)', before: null, after: line('PLA'), note: 'preview.targetValues' },
+    ]);
+  });
+
+  it('says how a part lay on the plate before and after (F-506)', () => {
+    const fields = [
+      { field: 'orientation.lies', before: '+Z', after: 'wing.end' },
+      { field: 'orientation.load', before: 'auto', after: 'Y' },
+    ];
+    const rows = previewRows({ ...EMPTY, parts: [{ part: 'wing', change: 'changed', fields, features: [], before: null, after: null }] }, t);
+    expect(rows).toEqual([
+      { label: 'preview.lies(wing)', before: 'as modeled', after: 'on wing.end', note: null },
+      { label: 'preview.load(wing)', before: 'Along its long side', after: 'Along Y', note: null },
     ]);
   });
 
@@ -230,6 +242,46 @@ describe('the preview list (F-205)', () => {
       { label: 'preview.mass(plate,PETG)', before: 'preview.g(18.4)', after: 'preview.g(24.1)', note: null },
       { label: 'preview.massOnly(lid)', before: 'preview.gOf(10.0,PLA)', after: 'preview.gOf(10.2,PETG)', note: null },
       { label: 'preview.mass(clip,PETG)', before: null, after: 'preview.g(1.0)', note: null },
+    ]);
+  });
+
+  it('shows where the skeleton and the places go (F-111, F-117, F-119)', () => {
+    const at = (x: number) => ({ rotation: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], move_mm: [x, 0, -0.001] }) as Pose;
+    const axle = (x: number): Frame => ({ kind: 'axis', point: [x, 0, 30], direction: [0, 1, 0] });
+    const place = { place: 'wheel_fl', part: 'wheel', fields: [], moves: false, before: null, after: null };
+    const rows = previewRows(
+      {
+        ...EMPTY,
+        skeleton: [
+          { name: 'axle', change: 'changed', fields: [], before: axle(215), after: axle(230) },
+          { name: 'floor', change: 'added', fields: [], before: null, after: { kind: 'plane', point: [0, 0, 5], direction: [0, 0, 1] } },
+          { name: 'old', change: 'removed', fields: [], before: axle(1), after: null },
+          { name: 'beam', change: 'changed', fields: [{ field: 'axis.axis', before: 'Y', after: 'X' }], before: axle(1), after: axle(1) },
+        ],
+        places: [
+          { ...place, change: 'changed', moves: true, before: at(215), after: at(230) },
+          { ...place, place: 'nose', change: 'added', after: at(4) },
+          { ...place, place: 'spare', change: 'removed', before: at(4) },
+          // Turned on the spot, and written otherwise without a move.
+          { ...place, place: 'wing', change: 'changed', moves: true, before: at(4), after: at(4) },
+          { ...place, place: 'pod', change: 'changed', fields: [{ field: 'flip', before: null, after: true }], before: at(4), after: at(4) },
+          // It waits for its part, so it is nowhere yet.
+          { ...place, place: 'duct', change: 'added' },
+        ],
+      },
+      t,
+    );
+    expect(rows).toEqual([
+      { label: 'preview.skeleton(axle)', before: 'preview.point(215.00,0.00,30.00)', after: 'preview.point(230.00,0.00,30.00)', note: null },
+      { label: 'preview.skeleton(floor)', before: null, after: 'preview.point(0.00,0.00,5.00)', note: 'preview.new' },
+      { label: 'preview.skeleton(old)', before: 'preview.point(1.00,0.00,30.00)', after: null, note: 'preview.removed' },
+      { label: 'preview.skeleton(beam): axis.axis', before: 'Y', after: 'X', note: null },
+      { label: 'preview.place(wheel_fl)', before: 'preview.point(215.00,0.00,0.00)', after: 'preview.point(230.00,0.00,0.00)', note: null },
+      { label: 'preview.place(nose)', before: null, after: 'preview.point(4.00,0.00,0.00)', note: 'preview.new' },
+      { label: 'preview.place(spare)', before: 'preview.point(4.00,0.00,0.00)', after: null, note: 'preview.removed' },
+      { label: 'preview.place(wing)', before: null, after: null, note: 'preview.turned' },
+      { label: 'preview.place(pod): flip', before: null, after: null, note: 'preview.changed' },
+      { label: 'preview.place(duct)', before: null, after: null, note: 'preview.new' },
     ]);
   });
 });

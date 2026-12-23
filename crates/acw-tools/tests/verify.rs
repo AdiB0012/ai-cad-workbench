@@ -133,7 +133,20 @@ impl Geometry for Kernel {
             }
             None => json!({}),
         };
-        Ok(json!({ "part": request["part"], "bodies": bodies, "features": made, "references": [] }))
+        let mut result = json!({ "part": request["part"], "bodies": bodies, "features": made,
+            "references": [] });
+        // A part on its side, X up, and one whose face went with a cut (F-506).
+        if let Some(orientation) = request.get("orientation") {
+            let [w, d] = Self::extent(request);
+            let size = [Self::thickness(request).unwrap_or(0.0), d, w];
+            result["orientation"] = match orientation.get("face") {
+                Some(face) if size[0] < 2.0 => json!({ "lost": { "code": "REF_NOT_FOUND",
+                    "reference": face, "message": "its faces were removed by feature 'cut'" } }),
+                _ => json!({ "up": [1.0, 0.0, 0.0], "bbox_mm": {
+                    "min": [0.0, 0.0, 0.0], "max": size, "size": size } }),
+            };
+        }
+        Ok(result)
     }
 
     /// Nothing hangs over, and the thinnest wall is as thick as the plate.
@@ -1070,6 +1083,44 @@ fn fits_target_reads_the_parts_own_target() {
             "on the Bambu Lab P1S, its box of 120 x 80 x 30 mm reaches past the usable \
              100 x 100 x 250 mm by 20 mm along X"
         )
+    );
+}
+
+/// F-506: what fits is the part as it lies on the plate.
+#[test]
+fn fits_target_takes_the_part_as_it_lies() {
+    let kernel = Kernel::default();
+    let mut path = made_for_a_p1s(&kernel);
+    let mut log = MemoryLog::default();
+    let agent = Context::agent(Phase::Act);
+    path.begin(&agent, 1, AT, &mut log).unwrap();
+    build_box(&mut path, 120.0, 80.0, 255.0);
+    let verify = |path: &mut CommandPath| {
+        let check = path.verify(&fits(), Depth::Full, None).checks[0].clone();
+        (check.status, check.detail)
+    };
+    // 5 mm too tall, but it fits on its side.
+    assert_eq!(verify(&mut path).0, Status::Failed);
+    let side = json!({ "part": "plate", "up": "+X" });
+    let laid = path.call(&agent, request("set_orientation", &side), &mut log);
+    assert!(laid.ok, "{laid:?}");
+    assert_eq!(verify(&mut path), (Status::Passed, None));
+
+    // The model does not decide how the user's part lies: a face that is
+    // gone leaves the check open.
+    let on_face = json!({ "part": "plate", "face": "base.start" });
+    let laid = path.call(&agent, request("set_orientation", &on_face), &mut log);
+    assert!(laid.ok, "{laid:?}");
+    let thin = json!({ "part": "plate", "id": "base", "set": { "distance_mm": 1 },
+        "intent": "Thinner" });
+    let edited = path.call(&agent, request("set_feature", &thin), &mut log);
+    assert!(edited.ok, "{edited:?}");
+    let (status, detail) = verify(&mut path);
+    assert_eq!(status, Status::Unchecked);
+    let detail = detail.unwrap();
+    assert!(
+        detail.contains("the part cannot lie on base.start"),
+        "{detail}"
     );
 }
 

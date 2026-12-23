@@ -44,8 +44,10 @@ pub mod propose_fit_correction;
 pub mod record_print;
 pub mod rename_parameter;
 pub mod report_fit;
+pub mod score_orientations;
 pub mod set_alias;
 pub mod set_feature;
+pub mod set_orientation;
 mod set_parameter;
 pub mod set_skeleton;
 pub mod set_target;
@@ -169,6 +171,8 @@ catalogue! {
     AddJoint => add_joint::AddJoint,
     ProposeFitCorrection => propose_fit_correction::ProposeFitCorrection,
     CheckPrintability => check_printability::CheckPrintability,
+    ScoreOrientations => score_orientations::ScoreOrientations,
+    SetOrientation => set_orientation::SetOrientation,
     // Component
     AddStandardPart => add_standard_part::AddStandardPart,
     // Export

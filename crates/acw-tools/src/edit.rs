@@ -396,7 +396,7 @@ fn input_field(key: &str, value: &Value) -> (String, Value) {
 
 /// A graph quantity as an input value: a plain number in the field's unit
 /// when the text is one, else an expression. `through` stays a word.
-fn input_quantity(value: &Value, unit: &str) -> Value {
+pub(crate) fn input_quantity(value: &Value, unit: &str) -> Value {
     match value {
         Value::String(text) if text == "through" => value.clone(),
         Value::String(text) => {

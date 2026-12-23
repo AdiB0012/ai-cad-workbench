@@ -1,11 +1,13 @@
 // The issues panel's words for the core's checks slice (F-504, F-802). The
 // core checks and decides pass, warn or fail; this file only words a
-// result and finds the faces a finding names in the meshes slice. Face
-// names come from the model and show as text (F-810).
+// result and finds the faces a finding names in the meshes slice and in the
+// viewport. Face names come from the model and show as text (F-810).
 import type { BodyMesh, CheckName, CheckResult, PrintCheckStatus, Failure, PartMesh, SelectTarget } from './core';
 import type { CoreState } from './core-state.svelte';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
 import type { View } from './view.svelte';
+import type { FaceAt } from './viewport/scene';
+import type { Stand } from './viewport/stands';
 
 const NAMES: Record<CheckName, MessageKey> = {
   overhang: 'checks.name.overhang',
@@ -27,6 +29,7 @@ const ERRORS: Record<string, MessageKey> = {
   rebuild_stopped: 'checks.error.rebuildStopped',
   check_failed: 'checks.error.checkFailed',
   worker_failed: 'checks.error.workerFailed',
+  orientation_lost: 'checks.error.orientationLost',
 };
 
 /** A number as the panel shows it: at most one decimal, in the UI's language. */
@@ -176,21 +179,20 @@ export function checksError(error: Failure): string {
   return key ? t(key, { detail: error.detail }) : error.detail;
 }
 
-type FaceAt = { handle: string; face: number };
-
 /**
- * Where the faces `names` of `part` are in the meshes slice: every face
- * of a body that carries one of them, each face once, so the viewport
- * frames all of a name's faces. A name no drawn face carries is left out.
+ * Where the faces `names` of `part` are among the bodies the viewport
+ * draws: every face of a body that carries one of them, each face once, so
+ * the viewport frames all of a name's faces, at each place of the part. A
+ * name no drawn face carries is left out.
  */
-export function facesNamed(meshes: PartMesh[], part: string, names: readonly string[]): FaceAt[] {
-  const bodies = meshes.find((m) => m.part === part)?.bodies ?? [];
+export function facesNamed(stands: Stand[], part: string, names: readonly string[]): FaceAt[] {
+  const bodies = stands.filter((s) => s.part === part);
   const found: FaceAt[] = [];
   for (const name of names) {
-    for (const body of bodies) {
-      body.faces.forEach((carried, face) => {
-        if (carried.includes(name) && !found.some((f) => f.handle === body.handle && f.face === face)) {
-          found.push({ handle: body.handle, face });
+    for (const { key, faces } of bodies) {
+      faces.forEach((carried, face) => {
+        if (carried.includes(name) && !found.some((f) => f.body === key && f.face === face)) {
+          found.push({ body: key, face });
         }
       });
     }
@@ -225,7 +227,7 @@ function clickedName(bodies: BodyMesh[], body: BodyMesh, face: number): string |
  */
 export function selectionOf(meshes: PartMesh[], part: string, names: readonly string[]): { target: SelectTarget; add: boolean }[] {
   const bodies = meshes.find((m) => m.part === part)?.bodies ?? [];
-  const clicks: FaceAt[] = [];
+  const clicks: { handle: string; face: number }[] = [];
   const clicked = new Set<string>();
   const click = (body: BodyMesh, face: number) => {
     const name = clickedName(bodies, body, face);

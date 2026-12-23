@@ -123,6 +123,16 @@ def error(id_: Any, code: int, message: str, data: Any = None) -> dict[str, Any]
     return {"jsonrpc": "2.0", "id": id_, "error": body}
 
 
+def _orientation_refused(params: dict[str, Any]) -> str | None:
+    """Why the `orientation` of `params` is not one, or None. The kernel has
+    loaded."""
+    from acw_geometry.orient import orientation_request  # noqa: PLC0415 - after the kernel
+
+    if params.get("orientation") is None:
+        return None
+    return orientation_request(params["orientation"])
+
+
 def rebuild(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     """The reply to `rebuild_part`: the result, or the error that stopped it."""
     if not isinstance(params, dict) or not isinstance(params.get("part"), str) \
@@ -147,6 +157,9 @@ def rebuild(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     from acw_geometry.errors import RebuildError  # noqa: PLC0415 - after the kernel
     from acw_geometry.rebuild import rebuild_part  # noqa: PLC0415 - after the kernel
 
+    refused = _orientation_refused(params)
+    if refused:
+        return error(id_, INVALID_PARAMS, refused)
     try:
         return {"jsonrpc": "2.0", "id": id_, "result": rebuild_part(params)}
     except RebuildError as err:
@@ -200,7 +213,7 @@ def printability(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     from acw_geometry.errors import RebuildError  # noqa: PLC0415 - after the kernel
     from acw_geometry.query import QueryError  # noqa: PLC0415 - after the kernel
 
-    refused = check_request(params.get("checks"))
+    refused = check_request(params.get("checks")) or _orientation_refused(params)
     if refused:
         return error(id_, INVALID_PARAMS, refused)
     try:
@@ -245,6 +258,9 @@ def export(id_: Any, params: Any, kernel: Kernel) -> dict[str, Any]:
     from acw_geometry.errors import RebuildError  # noqa: PLC0415 - after the kernel
     from acw_geometry.export import export_part  # noqa: PLC0415 - after the kernel
 
+    refused = _orientation_refused(params)
+    if refused:
+        return error(id_, INVALID_PARAMS, refused)
     try:
         return {"jsonrpc": "2.0", "id": id_, "result": export_part(params)}
     except RebuildError as err:

@@ -21,6 +21,8 @@ export interface Action {
   run: () => void;
   /** Whether the action can run now. Default: always. */
   enabled?: () => boolean;
+  /** Why the action cannot run now, for its button's tooltip: `title` does not say it. */
+  why?: () => MessageKey | null;
   /** For toggles: whether the action's state is on. */
   pressed?: () => boolean;
   /** Values for the label's and title's `{name}` places, such as a part's id. */

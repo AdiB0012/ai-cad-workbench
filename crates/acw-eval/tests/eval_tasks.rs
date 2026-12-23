@@ -399,6 +399,21 @@ fn a_wrong_answer_fails_the_check_that_names_the_mistake() {
         a.replies.truncate(5);
     });
     assert_eq!(failed(&result), ["hole clearance M3 x4"]);
+
+    // The ledge has its first shape again, and the model only says that it
+    // lies upside down (F-506). Its plan leaves the checks out, or Verify
+    // would find the overhang.
+    let result = planted.run_rounds(&mut h, "ledge-overhang", 2, |a| {
+        a.replies[5].calls = vec![];
+        a.replies.truncate(6);
+        let plan = &mut a.replies[3].calls[0];
+        assert_eq!(plan.tool, "submit_plan");
+        plan.input["assertions"].as_array_mut().unwrap().truncate(2);
+    });
+    assert_eq!(
+        failed(&result),
+        ["print_check overhang pass", "checks_pass"]
+    );
     h.shutdown();
 }
 

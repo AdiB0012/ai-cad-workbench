@@ -18,8 +18,9 @@ use acw_print::Target;
 use acw_rules::mass::BodyGeometry;
 use acw_tools::mass::Weight;
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
+use crate::assembly::{ElementChange, PlaceChange, Stood};
 use crate::target::TargetChange;
 use crate::workbench::{FeatureView, PartMesh, features_of};
 
@@ -32,6 +33,12 @@ pub struct PreviewView {
     /// What the change does to the project's target and the parts' own
     /// (F-800).
     pub targets: Vec<TargetChange>,
+    /// Each element of the skeleton the change adds, removes, alters or
+    /// moves, by name (F-117).
+    pub skeleton: Vec<ElementChange>,
+    /// Each place the change adds, removes, alters or moves, by name
+    /// (F-119).
+    pub places: Vec<PlaceChange>,
     /// Each part the change adds, removes or alters, in the staged model's
     /// order, then the parts it removes.
     pub parts: Vec<PartChange>,
@@ -215,19 +222,25 @@ pub struct FieldChange {
     pub after: Option<Value>,
 }
 
-/// The preview of the change from `committed` to `staged`. `ghost` holds
-/// the staged meshes of each part whose rebuild the change alters, which
-/// includes a part whose graph is the same but uses a changed parameter.
-/// `before` and `after` hold what the rebuilds measured, by part, each
-/// weighed for its own model's targets; a part whose mass alone changes is
-/// listed too.
-pub fn view(
-    committed: &ProjectState,
-    staged: &ProjectState,
-    ghost: Vec<PartMesh>,
-    before: &BTreeMap<String, Measured>,
-    after: &BTreeMap<String, Measured>,
-) -> PreviewView {
+/// One side of a waiting change: the model, and what is known of it.
+#[derive(Clone, Copy)]
+pub struct Side<'a> {
+    pub model: &'a ProjectState,
+    /// What the rebuilds measured, by part, each weighed for this model's
+    /// targets.
+    pub measured: &'a BTreeMap<String, Measured>,
+    /// Where the parts stand.
+    pub stood: &'a [Stood],
+}
+
+/// The preview of the change from `was` to `now`. `ghost` holds the staged
+/// meshes of each part whose rebuild the change alters, which includes a
+/// part whose graph is the same but uses a changed parameter. A part whose
+/// mass alone changes is listed too.
+pub fn view(was: Side<'_>, now: Side<'_>, ghost: Vec<PartMesh>) -> PreviewView {
+    let (committed, staged) = (was.model, now.model);
+    let (before, after) = (was.measured, now.measured);
+    let places = crate::assembly::place_changes(committed, staged, was.stood, now.stood);
     let change = committed.diff(staged);
     let rebuilt: BTreeSet<&str> = ghost.iter().map(|m| m.part.as_str()).collect();
     let mut parts = Vec::new();
@@ -265,6 +278,8 @@ pub fn view(
     PreviewView {
         parameters: parameter_changes(committed, staged),
         targets: crate::target::changes(committed, staged),
+        skeleton: crate::assembly::element_changes(committed, staged),
+        places,
         parts,
         meshes: ghost,
     }
@@ -302,7 +317,11 @@ fn valued(state: &ProjectState, evaluation: &Evaluation, name: &str) -> Option<V
 }
 
 /// The part file's own fields that changed, apart from its id, schema
-/// version, target and features. Each alias is a field of its own.
+/// version, target and features. Each alias is a field of its own. How the
+/// part lies on the plate is there whether the file says it or not, so a
+/// change shows both sides: `orientation.lies` is the face or the direction
+/// that points up, and `orientation.load` the main load, `auto` while nobody
+/// has named one (F-506).
 fn part_fields(was: Option<&Value>, now: Option<&Value>) -> Vec<FieldChange> {
     let own = |graph: Option<&Value>| -> Map<String, Value> {
         let mut map = graph
@@ -312,6 +331,11 @@ fn part_fields(was: Option<&Value>, now: Option<&Value>) -> Vec<FieldChange> {
         for key in ["part", "schema_version", "target", "features"] {
             map.remove(key);
         }
+        let laid = graph.map(acw_tools::orientation::in_graph);
+        let laid = laid.flatten().unwrap_or_default();
+        let load = laid.load.map_or("auto", |axis| axis.name());
+        let lies = acw_tools::orientation::lies(&laid);
+        map.insert("orientation".into(), json!({ "lies": lies, "load": load }));
         map
     };
     let mut fields = Vec::new();
@@ -426,7 +450,11 @@ fn moved<'a>(
 /// Each field of `before` and `after` that differs, in `after`'s order,
 /// then the fields only `before` has. A group's fields, such as a
 /// pattern's `linear.count`, are compared one by one.
-fn compare(before: &Map<String, Value>, after: &Map<String, Value>, out: &mut Vec<FieldChange>) {
+pub(crate) fn compare(
+    before: &Map<String, Value>,
+    after: &Map<String, Value>,
+    out: &mut Vec<FieldChange>,
+) {
     let keys = after
         .keys()
         .chain(before.keys().filter(|k| !after.contains_key(*k)));
@@ -464,7 +492,6 @@ fn group(value: &Value) -> Option<&Map<String, Value>> {
 #[cfg(test)]
 mod tests {
     use acw_core::ChangeSet;
-    use serde_json::json;
 
     use super::*;
     use crate::workbench::MeshState;
@@ -493,6 +520,22 @@ mod tests {
             bodies: Vec::new(),
             error: None,
         }
+    }
+
+    /// The preview of a change that places no part.
+    fn view(
+        committed: &ProjectState,
+        staged: &ProjectState,
+        ghost: Vec<PartMesh>,
+        before: &BTreeMap<String, Measured>,
+        after: &BTreeMap<String, Measured>,
+    ) -> PreviewView {
+        let side = |model, measured| Side {
+            model,
+            measured,
+            stood: &[],
+        };
+        super::view(side(committed, before), side(staged, after), ghost)
     }
 
     fn measured(z: f64, volume: f64) -> Measured {
@@ -549,6 +592,44 @@ mod tests {
         assert_eq!(plate.before.as_ref().unwrap().size_mm[2], 4.0);
         assert_eq!(plate.after.as_ref().unwrap().volume_mm3, 1400.0);
         assert_eq!(preview.meshes.len(), 1);
+    }
+
+    /// F-506: a build that lays a part down says so, though no shape
+    /// changes.
+    #[test]
+    fn a_part_laid_down_lists_how_it_lay_before() {
+        let laid = |orientation: Option<Value>| {
+            let mut graph = plate("4 mm", None);
+            if let Some(orientation) = orientation {
+                graph["orientation"] = orientation;
+            }
+            state(ChangeSet::default().set_part("plate", graph))
+        };
+        let fields = |was: &ProjectState, now: &ProjectState| -> Vec<(String, Value, Value)> {
+            let none = BTreeMap::new();
+            let preview = view(was, now, Vec::new(), &none, &none);
+            let fields = preview.parts[0].fields.iter();
+            fields
+                .map(|f| {
+                    let side = |v: &Option<Value>| v.clone().unwrap();
+                    (f.field.clone(), side(&f.before), side(&f.after))
+                })
+                .collect()
+        };
+        let modeled = laid(None);
+        let on_end = laid(Some(json!({ "face": "body.end", "load": "Y" })));
+        assert_eq!(
+            fields(&modeled, &on_end),
+            [
+                ("orientation.lies".into(), json!("+Z"), json!("body.end")),
+                ("orientation.load".into(), json!("auto"), json!("Y")),
+            ]
+        );
+        let on_side = laid(Some(json!({ "up": "-X", "load": "Y" })));
+        assert_eq!(
+            fields(&on_end, &on_side),
+            [("orientation.lies".into(), json!("body.end"), json!("-X"))]
+        );
     }
 
     /// An added feature, a changed input, a suppressed feature and a new

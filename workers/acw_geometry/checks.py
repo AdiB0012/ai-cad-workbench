@@ -7,9 +7,10 @@ core, which takes it from the part's target and the rules engine (AD-04).
 The worker measures and lists what lies past the limit; the core decides
 whether that passes, warns or fails.
 
-A part is checked as modeled: it prints along its +Z and stands on the plate
-at its lowest point. Nothing stores another orientation until orientations
-are scored (F-506).
+A part prints along +Z and stands on the plate at its lowest point: as it was
+modeled, or turned as the request's `orientation` says (F-506, `orient.py`).
+A part that cannot lie that way is not checked: the check stops with the
+reason.
 
 - `overhang` takes `max_deg`, the steepest overhang that prints without
   support, measured from the vertical. A face overhangs where its outward
@@ -70,6 +71,7 @@ from OCP.TopoDS import TopoDS_Face
 
 from acw_geometry.mesh import ANGULAR_RAD, deflection
 from acw_geometry.naming import faces_of
+from acw_geometry.orient import Lost, laid
 from acw_geometry.query import QueryError
 from acw_geometry.rebuild import Body, replay
 from acw_geometry.sketch import outward_normal
@@ -144,9 +146,12 @@ def check(params: dict[str, Any]) -> dict[str, Any]:
     """Replay the part of `params` and run the checks its `checks` names."""
     spec = params["checks"]
     state, _ = replay(params)
-    bodies = [body for _, body in sorted(state.bodies.items())]
-    if not bodies:
+    if not state.bodies:
         raise QueryError("INVALID_INPUT", "the part has no body to check")
+    try:
+        bodies = [body for _, body in sorted(laid(state, params.get("orientation")).items())]
+    except Lost as lost:
+        raise QueryError(lost.code, lost.detail, lost.reference) from lost
     answer: dict[str, Any] = {"part": params["part"]}
     if OVERHANG in spec:
         answer[OVERHANG] = overhang(bodies, float(spec[OVERHANG]["max_deg"]))

@@ -27,6 +27,10 @@ middle of their box over the point of the plate the core names. The file
 names this app as its maker, and the core's metadata goes under the app's
 own namespace, which slicers leave alone.
 
+With an `orientation`, the bodies are turned the way the part prints before
+they are written, in every format (F-506, `orient.py`). A part that cannot
+lie that way is not exported.
+
 A STEP file (AP214, millimetres) holds the exact solids: the part as one
 product with a child for each body, named after them, so another CAD tool
 shows the same names. Its header carries a fixed time stamp instead of the
@@ -58,6 +62,7 @@ from acw_geometry.cache import export_folder
 from acw_geometry.errors import RebuildError
 from acw_geometry.mesh import write_file
 from acw_geometry.naming import faces_of
+from acw_geometry.orient import Lost, laid
 from acw_geometry.rebuild import measure, replay
 from acw_geometry.slicer import print_layout
 
@@ -216,7 +221,11 @@ def export_part(params: dict[str, Any]) -> dict[str, Any]:
     if layout is not None and file_format != "3mf":
         raise ValueError("print takes the 3mf format")
     state, _features = replay(params)
-    shapes = {name: body.shape for name, body in state.bodies.items()}
+    try:
+        shapes = {name: body.shape
+                  for name, body in laid(state, params.get("orientation")).items()}
+    except Lost as lost:
+        raise RebuildError(lost.code, None, lost.detail, reference=lost.reference) from lost
     if not shapes:
         raise RebuildError("INVALID_INPUT", None, "the part has no body to export")
     volumes = {name: measure(shapes[name])["volume_mm3"] for name in sorted(shapes)}

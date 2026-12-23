@@ -5,6 +5,7 @@
 //! the UI to the core and pushes the core's changes back as events.
 
 pub mod args;
+pub mod assembly;
 pub mod calibration;
 pub mod chat;
 pub mod chats;
@@ -24,6 +25,7 @@ pub mod materials;
 pub mod mesh;
 pub mod models;
 pub mod navigation;
+pub mod orientation;
 pub mod outside;
 pub mod preview;
 pub mod printers;

@@ -1,6 +1,7 @@
 //! What a change of target did (F-805; architecture, "Checks and
 //! targets"): the parts it touched, each with its lifecycle status before
-//! and after, the checks that came out otherwise, and the sizes that moved.
+//! and after, the checks that came out otherwise, the sizes that moved, and
+//! the way it prints best when that is another one now (F-506).
 //!
 //! Every way a target changes ends in a commit: the target picker, an
 //! accepted build, a calibration, an undo. So the list comes from the
@@ -16,6 +17,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use acw_checks::orientation::Way;
 use acw_checks::{Check, CheckResult, Status};
 use acw_core::ProjectState;
 use acw_core::fits::moved_sizes;
@@ -99,6 +101,17 @@ pub struct RetargetedPart {
     pub edited: bool,
     /// The sizes the new target moved, in the order of the features.
     pub sizes: Vec<SizeMeasure>,
+    /// The way the part prints best, when the new target makes it another
+    /// one (F-506). How the part lies is the user's choice and stays.
+    pub best: Option<BestChange>,
+}
+
+/// The way a part prints best on each of two targets.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BestChange {
+    /// As the old target scored it.
+    pub was: Way,
+    pub now: Way,
 }
 
 /// A part's lifecycle status with its notes, as the project tree words it
@@ -132,13 +145,19 @@ pub struct CheckChange {
     pub now: Option<CheckResult>,
 }
 
-/// How a part stood with its target once its checks had ended.
+/// How a part stood with its target once its checks had ended. The ways to
+/// lay it down may still be scored: they come after the checks (F-506).
 #[derive(Debug, Clone)]
 struct Stand {
     standing: Standing,
     results: Vec<CheckResult>,
     not_checked: Vec<Check>,
     error: Option<Failure>,
+    /// The ways to lay it on the plate, the best first; none while they wait
+    /// or could not be measured.
+    ways: Vec<Way>,
+    /// Whether they wait.
+    scoring: bool,
 }
 
 /// What the list compares with: the model before the change, and how each
@@ -221,7 +240,8 @@ impl TargetChanges {
                 change.after.is_some() || now.parts.iter().any(|p| p.id == change.part)
             });
             for change in group.parts.iter_mut().filter(|c| c.after.is_none()) {
-                if let Some(stand) = stands.get(&change.part) {
+                // A new target scores the ways anew, so the list waits for them.
+                if let Some(stand) = stands.get(&change.part).filter(|s| !s.scoring) {
                     change.settle(baseline.stands.get(&change.part), stand);
                 }
             }
@@ -260,6 +280,7 @@ impl RetargetedPart {
         self.before = was.map(|s| s.standing.clone());
         self.status_changed = was.is_some_and(|s| s.standing != now.standing);
         self.checks = check_changes(was, now);
+        self.best = was.and_then(|s| best_change(&s.ways, &now.ways));
         let known = was.and_then(|s| s.error.as_ref());
         self.error = now
             .error
@@ -293,14 +314,30 @@ fn check_changes(was: Option<&Stand>, now: &Stand) -> Vec<CheckChange> {
         .collect()
 }
 
-/// How each part of `slices` stands, but those whose rebuild or checks
-/// still run.
+/// Whether another way than before is the best to print. One that leads by
+/// less than [`Way::beats`] asks for is not: between two ends of a wing
+/// nothing changed for the user.
+fn best_change(was: &[Way], now: &[Way]) -> Option<BestChange> {
+    let (was, best) = (was.first()?, now.first()?);
+    let changed = match now.iter().find(|way| way.same(was)) {
+        Some(before) => best.beats(before),
+        // It fell out of the best few.
+        None => true,
+    };
+    changed.then(|| BestChange {
+        was: was.clone(),
+        now: best.clone(),
+    })
+}
+
+/// How each part of `slices` stands, but those whose rebuild or checks still
+/// run.
 fn stands(slices: &Slices) -> BTreeMap<String, Stand> {
     let ended = |part: &str| -> Option<&PartChecksView> {
         let mesh = slices.meshes.iter().find(|m| m.part == part)?;
         let checks = slices.checks.iter().find(|c| c.part == part)?;
-        (mesh.state != MeshState::Building && checks.state != ChecksState::Checking)
-            .then_some(checks)
+        let runs = checks.state == ChecksState::Checking;
+        (mesh.state != MeshState::Building && !runs).then_some(checks)
     };
     slices
         .parts
@@ -312,6 +349,8 @@ fn stands(slices: &Slices) -> BTreeMap<String, Stand> {
                 results: checks.results.clone(),
                 not_checked: checks.not_checked.iter().map(|n| n.check).collect(),
                 error: checks.error.clone(),
+                ways: checks.orientation.ways.clone(),
+                scoring: checks.orientation.scoring,
             };
             Some((part.id.clone(), stand))
         })
@@ -366,6 +405,7 @@ fn list(revision: u64, baseline: &Baseline, model: &ProjectState) -> Option<Targ
             error: None,
             edited: edited.contains(&part),
             sizes: sizes.iter().filter(|s| s.part == part).cloned().collect(),
+            best: None,
             part,
         };
         match groups.iter_mut().find(|(w, n, _)| (*w, *n) == (was, now)) {
@@ -435,6 +475,8 @@ mod tests {
                 .collect(),
             not_checked: not_checked.to_vec(),
             error: None,
+            ways: Vec::new(),
+            scoring: false,
         }
     }
 
@@ -443,6 +485,39 @@ mod tests {
             .into_iter()
             .map(|c| (c.check, c.was, c.now.map(|r| r.status)))
             .collect()
+    }
+
+    /// F-506, F-805: another way is listed as the best only when it leads
+    /// by enough to turn the part, or the old one does not print any more.
+    #[test]
+    fn only_a_way_that_is_clearly_better_now_is_listed() {
+        let way = |face: &str, score: f64, fits: bool| -> Way {
+            serde_json::from_value(serde_json::json!({
+                "face": face, "score": score, "support_score": score,
+                "strength_score": score, "surface_score": score, "bed_score": score,
+                "overhang_deg": 0.0, "support_mm3": 0.0,
+                "contact_mm2": 10.0, "size_mm": [10.0, 10.0, 10.0], "fits": fits,
+                "chosen": false,
+            }))
+            .unwrap()
+        };
+        let was = [way("wing.end", 80.0, true), way("wing.start", 79.8, true)];
+        let faces = |now: &[Way]| {
+            best_change(&was, now).map(|c| (c.was.face.unwrap(), c.now.face.unwrap()))
+        };
+        assert_eq!(faces(&was), None);
+        let close = [way("wing.start", 80.4, true), way("wing.end", 80.0, true)];
+        assert_eq!(faces(&close), None);
+        let ahead = [way("wing.start", 81.0, true), way("wing.end", 80.0, true)];
+        let turned = Some(("wing.end".to_string(), "wing.start".to_string()));
+        assert_eq!(faces(&ahead), turned);
+        // On a smaller printer the old best does not fit.
+        let small = [way("wing.start", 40.0, true), way("wing.end", 80.0, false)];
+        assert_eq!(faces(&small), turned);
+        // One that is no longer among the best few, and nothing to compare.
+        assert_eq!(faces(&[way("wing.start", 80.0, true)]), turned);
+        assert_eq!(faces(&[]), None);
+        assert_eq!(best_change(&[], &ahead), None);
     }
 
     /// F-805: the list names a check only when it says something new.

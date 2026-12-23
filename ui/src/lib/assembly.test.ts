@@ -1,0 +1,163 @@
+import { describe, expect, it } from 'vitest';
+import {
+  elementCall,
+  elementFields,
+  elementKind,
+  freePlace,
+  layoutParameters,
+  movedParts,
+  placeCall,
+  placeFields,
+  quantity,
+  skeletonMarks,
+  unplaced,
+} from './assembly';
+import type { ElementView, InputValue, ParameterView, PartView, PlaceView } from './core';
+import { NO_USERS } from './core/mock-parameters';
+import type { CoreState } from './core-state.svelte';
+import type { MessageKey } from './i18n/index.svelte';
+import type { View } from './view.svelte';
+
+const t = (key: MessageKey, params: Record<string, string | number> = {}) =>
+  Object.keys(params).length === 0 ? key : `${key}(${Object.values(params).join(',')})`;
+
+const parameter = (name: string, expression: string): ParameterView => ({ name, expression, value: null, error: null, used_by: NO_USERS });
+
+function element(name: string, kind: ElementView['kind'], input: Record<string, InputValue>): ElementView {
+  return { name, kind, input, frame: { kind, point: [1, 2, 3] }, error: null, intent: null };
+}
+
+function place(name: string, part: string, input: Record<string, InputValue> = { on: { skeleton: 'axle' } }): PlaceView {
+  return { place: name, part, input: { part, ...input }, pose: null, waits: false, error: null, intent: null };
+}
+
+const AXLE = element('axle', 'axis', { axis: { axis: 'Y', through_mm: [{ expr: 'wheelbase / 2' }, 0, 30.5] } });
+
+describe('the layout parameters (F-119)', () => {
+  it('are the ones the skeleton and the places hang on, through other parameters too', () => {
+    const parameters = [
+      parameter('base', 'gap + 2 mm'),
+      parameter('gap', '1 mm'),
+      parameter('track', '200 mm'),
+      parameter('wall', '2 mm'),
+      parameter('wheelbase', '3 * base'),
+    ];
+    const wheel = place('wheel_fl', 'wheel', { on: { skeleton: 'axle' }, offset_mm: [0, { expr: 'track / 2' }, 0] });
+    expect(layoutParameters(parameters, [AXLE], [wheel]).map((p) => p.name)).toEqual(['base', 'gap', 'track', 'wheelbase']);
+    expect(layoutParameters(parameters, [], [])).toEqual([]);
+  });
+
+  it('end with parameters that name each other', () => {
+    const parameters = [parameter('a', 'b'), parameter('b', 'a')];
+    const point = element('p', 'point', { point_mm: [{ expr: 'a' }, 0, 0] });
+    expect(layoutParameters(parameters, [point], []).map((p) => p.name)).toEqual(['a', 'b']);
+  });
+});
+
+describe('the words for the layout', () => {
+  it('say what an element is', () => {
+    expect(elementKind(AXLE, t)).toBe('layout.kind.axis(Y)');
+    expect(elementKind(element('floor', 'plane', { plane: { plane: 'XZ' } }), t)).toBe('layout.kind.plane(XZ)');
+    expect(elementKind(element('p', 'point', { point_mm: [0, 0, 0] }), t)).toBe('layout.kind.point');
+  });
+
+  it('list the parts a change moves, with their places', () => {
+    const moves = [
+      { place: 'wheel_fr', part: 'wheel' },
+      { place: 'chassis', part: 'chassis' },
+      { place: 'wheel_fl', part: 'wheel' },
+      { place: 'spare', part: 'nose' },
+    ];
+    expect(movedParts(moves)).toBe('chassis, nose (spare), wheel (wheel_fr, wheel_fl)');
+  });
+
+  it('find the parts without a place, and a free name for a new one', () => {
+    const places = [place('wheel', 'wheel'), place('wheel_2', 'wheel')];
+    const parts = [{ id: 'wheel' }, { id: 'nose' }] as PartView[];
+    expect(unplaced(parts, places).map((p) => p.id)).toEqual(['nose']);
+    expect(freePlace('nose', places)).toBe('nose');
+    expect(freePlace('wheel', places)).toBe('wheel_3');
+  });
+});
+
+describe('the element form (F-117)', () => {
+  it('reads a number or an expression', () => {
+    expect(quantity(' 12,5 ')).toBe(12.5);
+    expect(quantity('-3')).toBe(-3);
+    expect(quantity('wheelbase / 2')).toEqual({ expr: 'wheelbase / 2' });
+    // A word is an expression too, so the core says what is wrong with it.
+    expect(quantity('wide')).toEqual({ expr: 'wide' });
+  });
+
+  it('gives back the element it started from, whatever its kind', () => {
+    for (const e of [
+      AXLE,
+      element('floor', 'plane', { plane: { plane: 'XY', offset_mm: { expr: 'ride_height' } } }),
+      element('split', 'plane', { plane: { plane: 'YZ' } }),
+      element('nose_mount', 'point', { point_mm: [180, -2.5, { expr: 'ride_height' }] }),
+    ]) {
+      expect(elementCall(elementFields(e))).toEqual({ name: e.name, ...e.input });
+    }
+  });
+
+  it('makes no call while a value it needs is empty', () => {
+    const fields = elementFields(null);
+    expect(elementCall(fields)).toBeNull();
+    expect(elementCall({ ...fields, name: ' axle ', intent: ' For the wheels ' })).toEqual({
+      name: 'axle',
+      axis: { axis: 'Y', through_mm: [0, 0, 0] },
+      intent: 'For the wheels',
+    });
+    expect(elementCall({ ...fields, name: 'axle', at: ['', '0', '0'] })).toBeNull();
+    // A plane does not need the point an axis runs through.
+    expect(elementCall({ ...fields, name: 'floor', kind: 'plane', at: ['', '0', '0'] })).toEqual({ name: 'floor', plane: { plane: 'XY' } });
+  });
+});
+
+describe('the place form (F-111)', () => {
+  it('gives back the place it started from', () => {
+    for (const input of [
+      { on: { skeleton: 'axle' } },
+      { anchor: { axis: 'Z' }, on: { skeleton: 'axle' }, flip: true, offset_mm: [0, { expr: 'track / 2' }, 0] },
+      { anchor: { face: 'body.start' }, on: { skeleton: 'floor' }, turn_deg: [0, 0, 90] },
+    ] as Record<string, InputValue>[]) {
+      const view = place('wheel_fl', 'wheel', input);
+      expect(placeCall(placeFields(view, 'wheel', 'wheel_fl', null, ''))).toEqual({ part: 'wheel', place: 'wheel_fl', ...input });
+    }
+  });
+
+  it('leaves out the name when it is the part, and what says nothing', () => {
+    const fields = placeFields(null, 'nose', 'nose', 'body.end', 'floor');
+    expect(placeCall(fields)).toEqual({ part: 'nose', anchor: { face: 'body.end' }, on: { skeleton: 'floor' } });
+    // Turned round means something for a face or an axis alone.
+    expect(placeCall({ ...fields, held: 'origin', flip: true })).toEqual({ part: 'nose', on: { skeleton: 'floor' } });
+  });
+
+  it('waits for a face, an element and every value', () => {
+    const fields = placeFields(null, 'nose', 'nose', null, 'floor');
+    expect(placeCall({ ...fields, held: 'face' })).toBeNull();
+    expect(placeCall({ ...fields, on: '' })).toBeNull();
+    expect(placeCall({ ...fields, place: ' ' })).toBeNull();
+    expect(placeCall({ ...fields, offset: ['0', '', '0'] })).toBeNull();
+  });
+});
+
+describe('the skeleton in the viewport (F-117)', () => {
+  const core = (pendingChange: unknown) =>
+    ({ skeleton: [AXLE, { ...AXLE, name: 'lost', frame: null }], pendingChange }) as unknown as CoreState;
+  const view = (layoutForm: unknown) => ({ layoutForm }) as View;
+
+  it('draws each element that is somewhere, and the one whose form is open in the accent colour', () => {
+    expect(skeletonMarks(core(null), view(null))).toEqual([{ frame: AXLE.frame, label: 'axle', accent: false }]);
+    expect(skeletonMarks(core(null), view({ kind: 'element', name: 'axle' }))[0]?.accent).toBe(true);
+  });
+
+  it('draws where a waiting change puts an element, which then has the name', () => {
+    const after = { kind: 'axis', point: [9, 0, 0], direction: [0, 1, 0] };
+    const change = { skeleton: [{ name: 'axle', change: 'changed', fields: [], before: AXLE.frame, after }] };
+    expect(skeletonMarks(core(change), view(null))).toEqual([
+      { frame: AXLE.frame, label: null, accent: false },
+      { frame: after, label: 'axle', accent: true },
+    ]);
+  });
+});

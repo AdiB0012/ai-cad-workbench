@@ -263,6 +263,7 @@ fn plan_and_clarify_offer_only_read_tools() {
         "get_model_summary@1",
         "mass_properties@1",
         "measure@1",
+        "score_orientations@1",
         "submit_plan@1",
         "suggest_joints@1",
     ];
@@ -273,7 +274,7 @@ fn plan_and_clarify_offer_only_read_tools() {
     // record_print and report_fit, which no model sees (never_ai, F-903,
     // F-904).
     let all = registry.entries().count();
-    assert_eq!(all, 46);
+    assert_eq!(all, 48);
     let act = ids(&Context::agent(Phase::Act));
     assert_eq!(act.len(), all - 4);
     assert!(!act.contains(&"ask_questions@1".to_string()));

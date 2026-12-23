@@ -2,6 +2,7 @@
 // can become a parameter, what uses each parameter, and the three tools that
 // make, rename and delete one. The rules are the core's
 // (crates/acw-tools/src/parameter.rs), cut to what the mocked projects hold.
+import { type MockLayout, NO_LAYOUT } from './mock-assembly';
 import { evaluated, namesIn, valueOf } from './mock-model';
 import type { EditResult, FeatureView, InputValue, ParameterView, PartView, Size, Users } from './types';
 
@@ -9,6 +10,8 @@ import type { EditResult, FeatureView, InputValue, ParameterView, PartView, Size
 interface Sized {
   parts: PartView[];
   parameters: ParameterView[];
+  /** The skeleton and the places of the parts, whose positions use parameters too (F-117). */
+  layout?: MockLayout;
 }
 
 type Made<M> = { model: M; result: EditResult } | { model: null; result: EditResult };
@@ -91,16 +94,19 @@ export const NO_USERS: Users = { features: [], parameters: [], elements: [], pla
 const namesOf = (p: ParameterView) => namesIn({ expr: p.expression });
 
 /** What uses parameter `name` itself. */
-function usersOf(name: string, { parts, parameters }: Sized): Users {
+function usersOf(name: string, { parts, parameters, layout = NO_LAYOUT }: Sized): Users {
+  const using = (all: Record<string, { input: InputValue }>) =>
+    Object.keys(all).filter((id) => namesIn(all[id]!.input).includes(name)).sort();
   return {
-    ...NO_USERS,
     features: parts.flatMap((p) => p.features.filter((f) => namesIn(f.inputs).includes(name)).map((f) => `${p.id}/${f.id}`)),
     parameters: parameters.filter((p) => namesOf(p).includes(name)).map((p) => p.name),
+    elements: using(layout.skeleton),
+    places: using(layout.places),
   };
 }
 
 /** The model with each feature's sizes and each parameter's users, as the core's slices carry them. */
-export function withSizes(model: Sized): Sized {
+export function withSizes(model: Sized): Pick<Sized, 'parts' | 'parameters'> {
   return {
     parts: model.parts.map((p) => ({ ...p, features: p.features.map((f) => ({ ...f, sizes: mockSizes(f) })) })),
     parameters: model.parameters.map((p) => ({ ...p, used_by: usersOf(p.name, model) })),
@@ -108,7 +114,7 @@ export function withSizes(model: Sized): Sized {
 }
 
 function done(measure: Record<string, unknown>, affected: string[] = []): EditResult {
-  return { ok: true, measure, warnings: [], affected, error: null };
+  return { ok: true, measure, warnings: [], affected, moves: [], error: null };
 }
 
 /** Why `name` is not free for a parameter, or `null`. */
@@ -147,6 +153,10 @@ function renamed(value: InputValue, from: string, to: string): InputValue {
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, renamed(v as InputValue, from, to)]));
 }
 
+function renamedInputs<T extends { input: Record<string, InputValue> }>(all: Record<string, T>, from: string, to: string): Record<string, T> {
+  return Object.fromEntries(Object.entries(all).map(([id, item]) => [id, { ...item, input: renamed(item.input, from, to) }])) as Record<string, T>;
+}
+
 export function renameParameter<M extends Sized>(args: Record<string, unknown>, model: M, refuse: Refuse): Made<M> {
   const tool = 'rename_parameter';
   const [name, to] = [String(args.name), String(args.to)];
@@ -165,8 +175,12 @@ export function renameParameter<M extends Sized>(args: Record<string, unknown>, 
     ...p,
     features: p.features.map((f) => ({ ...f, inputs: renamed(f.inputs, name, to) as Record<string, InputValue> })),
   }));
+  const layout = model.layout && {
+    skeleton: renamedInputs(model.layout.skeleton, name, to),
+    places: renamedInputs(model.layout.places, name, to),
+  };
   const affected = [...new Set(used.features.map((f) => f.split('/')[0]!))];
-  return { model: { ...model, parts, parameters }, result: done({ name: to, was: name, used_by: used.features }, affected) };
+  return { model: { ...model, parts, parameters, ...(layout && { layout }) }, result: done({ name: to, was: name, used_by: used.features }, affected) };
 }
 
 export function deleteParameter<M extends Sized>(args: Record<string, unknown>, model: M, refuse: Refuse): Made<M> {
@@ -174,8 +188,13 @@ export function deleteParameter<M extends Sized>(args: Record<string, unknown>, 
   const name = String(args.name);
   const gone = model.parameters.find((p) => p.name === name);
   if (!gone) return refuse(tool, 'INVALID_INPUT', `there is no parameter "${name}"`, { field: 'name' });
-  const { features, parameters } = usersOf(name, model);
-  const users = [...features, ...parameters.map((p) => `the parameter ${p}`)];
+  const { features, parameters, elements, places } = usersOf(name, model);
+  const users = [
+    ...features,
+    ...parameters.map((p) => `the parameter ${p}`),
+    ...elements.map((e) => `the skeleton's ${e}`),
+    ...places.map((p) => `the place ${p}`),
+  ];
   if (users.length > 0) {
     return refuse(tool, 'INVALID_INPUT', `${name} is in use by ${users.join(', ')}; give them a value of their own first`, { field: 'name' });
   }

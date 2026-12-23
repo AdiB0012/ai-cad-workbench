@@ -591,6 +591,133 @@ fn the_menu_and_the_ai_make_the_same_insert_hole() {
     );
 }
 
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn the_tool_bar_and_the_ai_make_the_same_features() {
+    // AC-23 for the tools only the Design tool bar has a form for (ACW-113):
+    // each with the input its form sends, on sketches and a hole that are
+    // there. Every one cuts into the 8 mm plate, clear of its other features.
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = bracket_for_pla(scratch.path());
+    let circle = |centre: [f64; 2], d: f64| json!([{ "id": "c", "circle": { "centre_mm": centre, "d_mm": d } }]);
+    let notch = json!([
+        line("n_in", [26.0, 6.0], [26.0, 9.0]),
+        line("n_top", [26.0, 9.0], [29.0, 9.0]),
+        line("n_out", [29.0, 9.0], [29.0, 6.0]),
+        line("n_bottom", [29.0, 6.0], [26.0, 6.0]),
+    ]);
+    for (tool, id, more) in [
+        (
+            "add_sketch",
+            "wide",
+            json!({ "on": { "face": "plate.end" }, "entities": circle([22.0, 13.0], 5.0) }),
+        ),
+        (
+            "add_sketch",
+            "narrow",
+            json!({ "on": { "plane": "XY", "offset_mm": 4 }, "entities": circle([22.0, 13.0], 2.0) }),
+        ),
+        (
+            "add_sketch",
+            "notch",
+            json!({ "on": { "plane": "XZ" }, "entities": notch }),
+        ),
+        (
+            "add_hole",
+            "screw",
+            json!({ "on": { "face": "plate.end" }, "kind": "plain", "diameter_mm": 3, "depth_mm": "through",
+                    "at": [{ "id": "p1", "at_mm": [22, 13] }] }),
+        ),
+    ] {
+        let mut input =
+            json!({ "part": "base_plate", "id": id, "intent": "What the forms work on" });
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let based_on = path.transactions().revision();
+        let made = path.hand(
+            Request {
+                tool,
+                input: &input,
+                confirmation: None,
+                at: "2026-12-23T10:00:00Z",
+            },
+            id,
+            based_on,
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        );
+        assert!(made.ok, "{id}: {made:?}");
+    }
+
+    let corner = json!(["plate.side[e_right]", "plate.side[e_back]"]);
+    let mut volumes = Vec::new();
+    for (tool, more, made) in [
+        // Out of the face the sketch lies on, a cut has to go backward.
+        (
+            "add_extrude",
+            json!({ "profile": "wide", "distance_mm": 3, "operation": "cut", "direction": "reverse" }),
+            ".side[c]",
+        ),
+        (
+            "add_revolve",
+            json!({ "profile": "notch", "axis": { "axis": "Z" }, "operation": "cut", "angle_deg": 90 }),
+            ".side[n_in]",
+        ),
+        (
+            "add_loft",
+            json!({ "profiles": ["narrow", "wide"], "operation": "cut", "ruled": false }),
+            ".",
+        ),
+        (
+            "add_pattern",
+            json!({ "features": ["screw"],
+                    "linear": { "direction": { "axis": "X", "reverse": true }, "count": 2, "spacing_mm": 6 } }),
+            "[1]/screw[p1].wall",
+        ),
+        (
+            "add_pattern",
+            json!({ "features": ["screw"], "polar": { "axis": { "edge": corner }, "count": 2, "angle_deg": 30 } }),
+            "[1]/screw[p1].wall",
+        ),
+        (
+            "add_mirror",
+            json!({ "features": ["screw"], "plane": { "plane": "YZ", "offset_mm": 2 } }),
+            "[1]/screw[p1].wall",
+        ),
+    ] {
+        let input = |id: &str, why: &str| {
+            let mut input = json!({ "part": "base_plate", "id": id, "intent": why });
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            input
+        };
+        let measure = same_by_hand_and_by_ai(&mut path, tool, &input, made);
+        volumes.push(-measure["volume_change_mm3"].as_f64().unwrap());
+        let revision = path.transactions().revision();
+        path.undo(
+            acw_tools::Actor::User,
+            revision,
+            "2026-12-23T10:00:00Z",
+            &mut Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            },
+        )
+        .unwrap();
+    }
+    // Each copy of the 3 mm hole goes through the plate too.
+    let hole = PI / 4.0 * 9.0 * 8.0;
+    for copy in &volumes[3..] {
+        assert!((copy - hole).abs() < hole * 1e-4, "{copy} vs {hole}");
+    }
+}
+
 /// Calls `tool` once by hand and once in an AI turn, on `path` as it is,
 /// and checks that both make the same feature and the same measurements,
 /// apart from the feature's id and reason. Each makes the face
@@ -1596,4 +1723,157 @@ fn a_part_goes_to_the_slicer_made_for_its_target() {
     let files = std::fs::read_dir(root.join(layout::EXPORTS)).unwrap();
     assert_eq!(files.count(), 2);
     assert_eq!(path.transactions().revision(), 2);
+}
+
+/// F-506, the acceptance of ACW-88: a wing section extruded along Y stands
+/// on its end after one click and passes the overhang check, its file for
+/// the slicer holds it standing, and an edit that takes the end away says so.
+#[test]
+#[ignore = "needs the geometry worker's Python in ACW_PYTHON"]
+fn a_wing_section_stands_on_its_end_after_one_click() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut path = open("split", scratch.path());
+    let root = scratch.path().join("split");
+    let mut call = |tool: &str, input: Value| {
+        let click = path.user_clicked(&Context::user(), tool, &input);
+        let request = Request {
+            tool,
+            input: &input,
+            confirmation: click.as_ref(),
+            at: "2026-12-23T10:00:00Z",
+        };
+        let read = ["score_orientations", "check_printability"].contains(&tool);
+        let envelope = if read {
+            path.read(request, &mut MemoryLog::default())
+        } else {
+            let based_on = path.transactions().revision();
+            let mut sinks = Sinks {
+                journal: &mut NoJournal,
+                log: &mut MemoryLog::default(),
+            };
+            path.hand(request, tool, based_on, &mut sinks)
+        };
+        path.registry().conforms(tool, &envelope).unwrap();
+        assert!(envelope.ok, "{tool}: {envelope:?}");
+        envelope
+    };
+    // A section 60 mm deep and about 9 mm thick, with a trailing edge 1 mm
+    // thick.
+    let points = [
+        (0.0, 0.0),
+        (2.0, 3.0),
+        (8.0, 5.0),
+        (20.0, 6.0),
+        (40.0, 4.0),
+        (60.0, 0.5),
+        (60.0, -0.5),
+        (40.0, -2.0),
+        (20.0, -2.5),
+        (8.0, -2.0),
+    ];
+    let lines: Vec<Value> = (0..points.len())
+        .map(|i| {
+            let (from, to) = (points[i], points[(i + 1) % points.len()]);
+            line(&format!("e{i}"), [from.0, from.1], [to.0, to.1])
+        })
+        .collect();
+    let part = json!({ "part": "wing" });
+    call(
+        "set_target",
+        json!({ "printer": "bambu-lab-p1s", "material": "pla" }),
+    );
+    call("create_part", part.clone());
+    call(
+        "add_sketch",
+        json!({ "part": "wing", "id": "section", "intent": "The wing's section",
+                "on": { "plane": "XZ" }, "entities": lines }),
+    );
+    call(
+        "add_extrude",
+        json!({ "part": "wing", "id": "wing", "intent": "The wing", "profile": "section",
+                "distance_mm": 180, "operation": "new" }),
+    );
+
+    // As modeled the wing lies on its curved underside.
+    let overhang = |checked: &Envelope| checked.measure["results"][0].clone();
+    let modeled = call("check_printability", part.clone());
+    assert_eq!(overhang(&modeled)["check"], "overhang");
+    assert_eq!(overhang(&modeled)["status"], "warn");
+
+    // The best way is on an end, and the same each time (NF-09).
+    let scores = call("score_orientations", part.clone());
+    assert_eq!(call("score_orientations", part.clone()), scores);
+    let ways = scores.measure["ways"].as_array().unwrap();
+    println!("the ways to print the wing: {ways:#?}");
+    let best = &ways[0];
+    assert_eq!(best["face"], "wing.end");
+    assert_eq!(best["support_mm3"], 0.0);
+    let now = ways.iter().find(|way| way["chosen"] == true).unwrap();
+    assert_eq!(now["up"], "+Z");
+    assert!(best["score"].as_f64().unwrap() > now["score"].as_f64().unwrap() + 20.0);
+
+    // One click.
+    call(
+        "set_orientation",
+        json!({ "part": "wing", "face": best["face"] }),
+    );
+    let standing = call("check_printability", part.clone());
+    let results = standing.measure["results"].as_array().unwrap();
+    for result in results {
+        assert_eq!(result["status"], "pass", "{result}");
+    }
+    assert_eq!(standing.measure["version"], modeled.measure["version"]);
+    let size = results[3]["size_mm"].as_array().unwrap();
+    assert!((size[2].as_f64().unwrap() - 180.0).abs() < 1e-6, "{size:?}");
+
+    // The file for the slicer, beside one of the wing as modeled.
+    let sent = call("export_slicer_3mf", part.clone());
+    assert!(sent.warnings.is_empty(), "{sent:?}");
+    let file = |envelope: &Envelope| envelope.measure["file"].as_str().unwrap().to_owned();
+    let version = sent.measure["version"].as_str().unwrap();
+    let laid = acw_tools::tools::export::laid_tag("face:wing.end");
+    assert_eq!(
+        file(&sent),
+        format!("exports/wing-{version}{laid}-print.3mf")
+    );
+    let as_modeled = json!({ "part": "wing", "orientation": "as_modeled" });
+    let flat = call("export_slicer_3mf", as_modeled);
+    assert_eq!(file(&flat), format!("exports/wing-{version}-print.3mf"));
+    let bytes = |name: String| std::fs::read(root.join(name)).unwrap();
+    assert_ne!(bytes(file(&sent)), bytes(file(&flat)));
+
+    // An edit elsewhere keeps the orientation.
+    let longer = call(
+        "set_feature",
+        json!({ "part": "wing", "id": "wing", "set": { "distance_mm": 200 },
+                "intent": "A longer wing" }),
+    );
+    assert!(longer.warnings.is_empty(), "{longer:?}");
+    // A cut over the whole tip takes the end away.
+    call(
+        "add_sketch",
+        json!({ "part": "wing", "id": "tip", "intent": "The tip to cut off",
+                "on": { "plane": "XZ", "offset_mm": 150 }, "entities": [
+                    line("a", [-10.0, -20.0], [80.0, -20.0]),
+                    line("b", [80.0, -20.0], [80.0, 20.0]),
+                    line("c", [80.0, 20.0], [-10.0, 20.0]),
+                    line("d", [-10.0, 20.0], [-10.0, -20.0]),
+                ] }),
+    );
+    let cut = call(
+        "add_extrude",
+        json!({ "part": "wing", "id": "cut", "intent": "Cut the tip off", "profile": "tip",
+                "distance_mm": 60, "operation": "cut" }),
+    );
+    assert_eq!(cut.warnings.len(), 1, "{cut:?}");
+    assert_eq!(cut.warnings[0].code, "ORIENTATION_LOST");
+    let why = cut.warnings[0].message.as_deref().unwrap();
+    assert!(why.contains("removed by feature 'cut'"), "{why}");
+    // The other end still stands, and the new one is a way again.
+    call(
+        "set_orientation",
+        json!({ "part": "wing", "face": "wing.start" }),
+    );
+    let again = call("check_printability", part);
+    assert_eq!(overhang(&again)["status"], "pass");
 }
