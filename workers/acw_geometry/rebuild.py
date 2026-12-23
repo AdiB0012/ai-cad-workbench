@@ -54,6 +54,7 @@ from OCP.BRepPrimAPI import (
     BRepPrimAPI_MakeRevol,
 )
 from OCP.BRepTools import BRepTools
+from OCP.GC import GC_MakeArcOfCircle
 from OCP.collections import List_TopoDS_Shape
 from OCP.GeomAbs import (
     GeomAbs_BezierSurface,
@@ -116,7 +117,7 @@ from acw_geometry.standard import generate
 # Feature types this worker build replays (F-101).
 SUPPORTED = ("sketch", "extrude", "revolve", "loft", "sweep", "fillet", "chamfer", "shell",
              "boolean", "pattern", "mirror", "hole", "standard_part", "pin", "alignment_pin",
-             "dovetail")
+             "dovetail", "snap_fit")
 
 
 @dataclass
@@ -1625,6 +1626,157 @@ def do_dovetail(replay: Replay, f: dict[str, Any]) -> None:
     _floors_kept(replay.body(body_name, fid), [anchor], fid)
 
 
+SNAP_ENDS = ("hook", "catch")
+
+
+def _prism(fid: str, what: str, outline: Sequence[tuple[gp_Pnt, gp_Pnt | None, str | None]],
+           sweep: gp_Vec) -> tuple[TopoDS_Shape, dict[str, list[TopoDS_Face]]]:
+    """A prism swept along `sweep` from a closed planar outline. Each corner
+    is (point, via, role): the edge from this corner to the next one is a
+    straight line, or an arc through `via`, and `role` names the face it
+    sweeps, or None for a face that gets no name. The outline's own face is
+    named `start`, and the far one `end`."""
+    wire = BRepBuilderAPI_MakeWire()
+    edges = []
+    for i, (corner, via, _) in enumerate(outline):
+        after = outline[(i + 1) % len(outline)][0]
+        if via is None:
+            made = BRepBuilderAPI_MakeEdge(corner, after)
+        else:
+            made = BRepBuilderAPI_MakeEdge(GC_MakeArcOfCircle(corner, via, after).Value())
+        wire.Add(made.Edge())
+        edges.append(wire.Edge())
+    face = BRepBuilderAPI_MakeFace(wire.Wire(), True)
+    if not face.IsDone():
+        raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {what}")
+    prism = BRepPrimAPI_MakePrism(face.Face(), sweep)
+    prism.Build()
+    if not prism.IsDone():
+        raise RebuildError("KERNEL_FAILED", fid, f"the kernel made no {what}")
+    faces: dict[str, list[TopoDS_Face]] = {"start": [prism.FirstShape()],
+                                           "end": [prism.LastShape()]}
+    for edge, (_, _, role) in zip(edges, outline, strict=True):
+        made_faces = list(prism.Generated(edge))
+        if role is not None and made_faces:
+            faces.setdefault(role, []).extend(made_faces)
+    return prism.Shape(), faces
+
+
+def do_snap_fit(replay: Replay, f: dict[str, Any]) -> None:
+    """One end of a cantilever snap fit at each point of a planar face
+    (F-503).
+
+    The points lie in the face's frame, as a hole's do. `toward_deg` is an
+    angle in the face's frame from its x axis. End `hook` adds an arm
+    standing on the face, `thickness_mm` thick the way the hook points and
+    `width_mm` across, filleted at its root with `root_fillet_mm`. Its hook
+    stands `undercut_mm` out from the arm toward `toward_deg`, with a square
+    underside `length_mm` from the face and a lead that runs `lead_mm` on to
+    the arm's tip. Its faces are `f[<id>].side[front]` on the hook's side,
+    `.side[back]`, `.side[left]` and `.side[right]` as seen looking the way
+    the hook points with the face's normal up, `.top`, `.chamfer` (the
+    lead), `.under` (the hook's underside) and `.face[front]` and
+    `.face[back]` (the root's fillets). End `catch` cuts a pocket
+    `length_mm` long toward `toward_deg`, `width_mm` across and `depth_mm`
+    deep, centred on each point: `.side[front]`, `.side[back]`,
+    `.side[left]`, `.side[right]`, and `.floor` where it stops inside the
+    part, since a thin wall makes it a window.
+    """
+    fid = f["id"]
+    end = f.get("end")
+    if end not in SNAP_ENDS:
+        raise RebuildError("INVALID_INPUT", fid,
+                           f"a snap fit's end is one of {', '.join(SNAP_ENDS)}, not {end!r}")
+    body_name = f.get("body", "main")
+    body = replay.body(body_name, fid)
+    on = f["on"]
+    faces = replay.named(body, on["face"], _expect(on, fid), fid)
+    frame = planar_frame(faces, fid, on["face"])
+    toward = f.get("toward_deg")
+    if not isinstance(toward, (int, float)) or isinstance(toward, bool) \
+            or not math.isfinite(toward):
+        raise RebuildError("INVALID_INPUT", fid, "toward_deg must be an angle in degrees")
+    hook = end == "hook"
+    normal = gp_Dir(*frame.normal)
+    turn = math.radians(toward)
+    x, y = gp_Vec(gp_Dir(*frame.x)), gp_Vec(gp_Dir(*frame.y))
+    ahead = x.Multiplied(math.cos(turn)).Added(y.Multiplied(math.sin(turn)))
+    up = gp_Vec(normal)
+    left = up.Crossed(ahead)
+    width = _length(f, "width_mm")
+    if hook:
+        thick = _length(f, "thickness_mm")
+        fillet = _length(f, "root_fillet_mm")
+        length = _length(f, "length_mm")
+        undercut = _length(f, "undercut_mm")
+        lead = _length(f, "lead_mm")
+        if fillet >= length:
+            raise RebuildError("INVALID_INPUT", fid,
+                               "the root's fillet must be shorter than the arm")
+        # A fillet's middle lies this share of its radius in from its ends.
+        t, r, s = thick / 2, fillet, 1 - math.sqrt(0.5)
+        # (along the hook's direction, up the face's normal), with an arc's
+        # middle where the edge to the next corner is one.
+        corners = [
+            ((-t - r, 0.0), None, None),
+            ((t + r, 0.0), (t + r * s, r * s), "face[front]"),
+            ((t, r), None, "side[front]"),
+            ((t, length), None, "under"),
+            ((t + undercut, length), None, "chamfer"),
+            ((t, length + lead), None, "top"),
+            ((-t, length + lead), None, "side[back]"),
+            ((-t, r), (-t - r * s, r * s), "face[back]"),
+        ]
+    else:
+        length = _length(f, "length_mm") / 2
+        half = width / 2
+        depth = _length(f, "depth_mm")
+        corners = [
+            ((-length, -half), None, "side[right]"),
+            ((length, -half), None, "side[front]"),
+            ((length, half), None, "side[left]"),
+            ((-length, half), None, "side[back]"),
+        ]
+    names = Names()
+    tools: list[TopoDS_Shape] = []
+    anchors: list[Anchor] = []
+    for pid, point in _points(replay, f, frame, on["face"]):
+        if _starts_in(faces, point, None) is None:
+            raise RebuildError(
+                "INVALID_INPUT", fid,
+                f"point {pid!r} at {_at(point)} lies off the face the "
+                f"{'arm stands on' if hook else 'catch is cut into'}",
+                reference=on["face"])
+        if hook:
+            # The outline stands in the plane of the hook's direction and the
+            # normal, on the arm's right side; the sweep runs to its left.
+            base = point.Translated(left.Multiplied(-width / 2))
+
+            def at(u: float, v: float, base: gp_Pnt = base) -> gp_Pnt:
+                return base.Translated(ahead.Multiplied(u).Added(up.Multiplied(v)))
+
+            outline = [(at(*c), None if via is None else at(*via), role)
+                       for c, via, role in corners]
+            solid, made = _prism(fid, f"hook at {pid!r}", outline, left.Multiplied(width))
+            made["side[right]"] = made.pop("start")
+            made["side[left]"] = made.pop("end")
+        else:
+            def at(u: float, v: float, point: gp_Pnt = point) -> gp_Pnt:
+                return point.Translated(ahead.Multiplied(u).Added(left.Multiplied(v)))
+
+            outline = [(at(*c), None, role) for c, _, role in corners]
+            solid, made = _prism(fid, f"catch at {pid!r}", outline, up.Multiplied(-depth))
+            del made["start"]
+            made["floor"] = made.pop("end")
+        for role, role_faces in made.items():
+            names.add(f"{fid}[{pid}].{role}", role_faces)
+        tools.append(solid)
+        anchors.append(Anchor(f"{fid}[{pid}]", point, normal,
+                              kind="snap_hook" if hook else "snap_catch"))
+    combine(replay, fid, body_name, "add" if hook else "cut", _compound(tools), names,
+            anchors=anchors)
+
+
 HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "sketch": do_sketch,
     "extrude": do_extrude,
@@ -1642,6 +1794,7 @@ HANDLERS: dict[str, Callable[[Replay, dict[str, Any]], None]] = {
     "pin": do_pin,
     "alignment_pin": do_pin,
     "dovetail": do_dovetail,
+    "snap_fit": do_snap_fit,
 }
 
 

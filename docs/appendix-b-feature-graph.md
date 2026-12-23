@@ -4,7 +4,7 @@ Dec 22, 2026
 
 ## Document information
 
-**Version.** 0.8, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.9, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,18 @@ Dec 22, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.9
+
+Version 0.9 adds the feature type `snap_fit` (ACW-56, F-503).
+
+| Area | Change |
+| --- | --- |
+| 4.3 | New type `snap_fit`: the hooks and the catches of a cantilever snap fit, each a feature of its own on its own part, with the same layout, use and fit class. The core sizes a hook's arm from the material's strain limit and a catch from the fit table. The names of their faces. Patterns and mirrors copy them. |
+| 5.1 | A snap fit uses the roles `side[...]`, `face[...]`, `top`, `chamfer`, `under` and `floor` that other types brought. Its key is a point's id. |
+| 6 | Rules 1 to 3 cover a snap fit's points as they cover a pin's. |
+| 7 | The schema version stays 1, as for `pin`. |
+| 8 | Point 3: snap fits are defined too. |
 
 ### Changes in version 0.8
 
@@ -181,6 +193,7 @@ Every feature type of F-101 is here. "Output names" are the faces a feature name
 | `pin` | `on` (a face); `at` as for a `hole`; `end` (`pin` or `hole`); `diameter`; `length`; `fit` (`press`, `sliding` or `loose`) | `f[<id>].outer` and `f[<id>].top` (a pin's side and tip); `f[<id>].wall` and `f[<id>].floor` (its hole's) |
 | `alignment_pin` | as for a `pin`; `diameter` is a dowel pin size (ISO 8734) | as for a `pin`, and `f[<id>].chamfer` (at the pin's tip, or at the hole's mouth) |
 | `dovetail` | `on` (a face); `from` and `to` (points in the face's frame); `end` (`tail` or `slot`); `depth`; optional `width` at the face, by default 4 times the depth; `fit` | `f.side[left]` and `f.side[right]` (the flanks on each hand, walking from `from` to `to`); `f.top` (a tail's) or `f.floor` (a slot's); `f.start` and `f.end` (a slot's only where it stops inside the part) |
+| `snap_fit` | `on` (a face); `at` as for a `pin`; `end` (`hook` or `catch`); `toward` (an angle in the face's frame); `length`; `width`; `undercut`; `use` (`once` or `repeated`); `fit` | a hook's `f[<id>].side[front]` (the barb's side), `.side[back]`, `.side[left]` and `.side[right]` (on each hand, looking the way the barb points with the face's normal up), `.top`, `.chamfer` (the lead), `.under` (the barb's underside), `.face[front]` and `.face[back]` (the root's fillets); a catch's `f[<id>].side[front]` and `.side[back]` (its ends toward the arm's tip and toward its root), `.side[left]` and `.side[right]` (on each hand, looking along `toward` with the face's normal up), and `.floor` where it stops inside the part |
 
 `operation` on a profile feature is `new`, `add`, `cut` or `intersect`:
 
@@ -195,7 +208,7 @@ A fillet or chamfer blends each named edge together with the edges tangent to it
 
 A shell with no opened face would give no hollow, so `open` names one face at least. A shell's names stay on the outside of the part. Inward, the faces the shell leaves alone keep their names, and the face offset from a face named `n` is `f.inner[n]`. Outward, `n` moves to the face offset from it, and the original face, now inside, becomes `f.inner[n]`. The kernel cannot open a face that meets a kept face smoothly, as a rim rounded before the shell does. The rebuild then stops with `KERNEL_FAILED` and names both faces. Round such a rim after the shell.
 
-A pattern or a mirror copies what each listed feature added to or cut from its body, as that feature made it. It adds or cuts the copies in order: copy 1 of every listed feature, then copy 2, and so on. It copies extrudes, revolves, lofts, sweeps, holes, pins, alignment pins, dovetails, patterns and mirrors on its own body, and standard parts, whose copies stand beside the bodies too. A pattern or a mirror of standard parts alone needs no body. A listed feature that intersects is refused. One that made the body with `new` is copied as an `add`. A listed pattern or mirror gives its copies, not the features it copied: to mirror a hole together with its pattern, list both.
+A pattern or a mirror copies what each listed feature added to or cut from its body, as that feature made it. It adds or cuts the copies in order: copy 1 of every listed feature, then copy 2, and so on. It copies extrudes, revolves, lofts, sweeps, holes, pins, alignment pins, dovetails, snap fits, patterns and mirrors on its own body, and standard parts, whose copies stand beside the bodies too. A pattern or a mirror of standard parts alone needs no body. A listed feature that intersects is refused. One that made the body with `new` is copied as an `add`. A listed pattern or mirror gives its copies, not the features it copied: to mirror a hole together with its pattern, list both.
 
 A `linear` pattern moves copy `i` along its direction by `i` times `spacing`. A `polar` pattern turns copy `i` about its axis by `i` steps. With `angle` at 360 deg, the step is 360 deg / `count`, so the instances spread evenly round the turn. Below 360 deg, the step is `angle` / (`count` − 1), so the first and the last instance lie `angle` apart. A `count` of 1 makes no copies.
 
@@ -232,6 +245,11 @@ Each part stands on the plane `on` names, seen from the side its normal points t
 - **An alignment pin** takes one of the dowel pin diameters, from 2 to 20 mm, and the rules engine adds the size's chamfer, at 45 degrees, at the pin's tip and at the socket's mouth.
 - **A dovetail**'s cross-section is a trapezoid, `width` wide at the face, with flanks at 60 degrees to the face, so a tail is widest at its top and a slot at its floor. The slot keeps the clearance from the tail on its flanks and its floor, and runs the clearance past each end. The middle of the run must lie inside the face. A slot usually runs out of the part at one end or both, so the tail can slide in; it then has no `start` or `end` face there.
 
+**Snap fits** follow F-503 too: a cantilever arm with a barb at its tip, the hook, and the pocket the barb springs into, the catch. Each end is a feature of its own, usually in another part, and both carry the same `length`, `width`, `undercut`, `use` and `fit`. The core sizes both from `targets.lock`, so both need a target (AD-04, AD-13).
+
+- **A hook** is an arm standing on the face at each point, `width` wide across and centred on the point. Its barb points `toward`, an angle from the face frame's first axis, and reaches `undercut` past the arm. The barb's underside is square and stands `length` from the face; a lead at 30 degrees runs on from it to the arm's tip. The core makes the arm as thick as it may be while bending it by `undercut` keeps the strain at its root within the strain limit of the part's material, and `use: repeated` takes 60 % of that limit. An arm thicker than it is long, or thinner than a micrometre, is refused. The root has a fillet of half the thickness on both sides. A material without a strain limit, such as TPU, has no hook.
+- **A catch** is a pocket cut into the face the arm slides along, centred on each point. Its `toward` is the way the arm runs along that face, from its root to its tip. The pocket is the barb's lead long along `toward`, the arm's width across, and the undercut deep, each grown by the fit table's clearance for `fit` on each side and at its floor. The barb's square underside holds against the pocket's `side[back]`, its end toward the arm's root. A catch in a wall thinner than its depth is a window, with no `floor`. `length` and `use` do not change a catch.
+
 Section 8 lists the feature types that are not defined yet.
 
 ## 5. Names and references
@@ -261,7 +279,7 @@ role     = "start" | "end" | "side[" identifier "]" | "face" | "face[" identifie
          | "top" | "bottom" | "outer" | "bore" | "flats" | "chamfer"
          | "head" | "under" | "shank" | "socket"
 key      = index | identifier      (an index for a pattern copy, an id for a hole,
-                                    a pin or a standard part)
+                                    a pin, a snap fit or a standard part)
 feature  = identifier              index = digit, { digit }
 ```
 
@@ -327,9 +345,9 @@ The core compares the report with the part's last good rebuild. A reference that
 
 The JSON Schema checks the structure. The core then checks:
 
-1. **Unique ids.** Feature ids, body ids and aliases are unique. Ids are also unique within each sketch's entities, each hole's, standard part's, pin's or alignment pin's points and each fillet's or chamfer's edge references.
-2. **References.** Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). The key in a `side[...]`, `face[...]`, hole, standard part, pin or alignment pin name is an id the feature has. A pattern copy's index lies below the pattern's count.
-3. **Targets.** `profile`, `profiles`, `path`, `features`, `tool`, and the `at.sketch` or `at.hole` of a hole, a standard part, a pin or an alignment pin name earlier sketches, features or bodies of the right kind. A sketch that `at` names has point entities. A hole that it names is not suppressed.
+1. **Unique ids.** Feature ids, body ids and aliases are unique. Ids are also unique within each sketch's entities, each hole's, standard part's, pin's, alignment pin's or snap fit's points and each fillet's or chamfer's edge references.
+2. **References.** Every reference names a feature that comes earlier, and a name that feature's type makes (section 4.3). The key in a `side[...]`, `face[...]`, hole, standard part, pin, alignment pin or snap fit name is an id the feature has. A pattern copy's index lies below the pattern's count.
+3. **Targets.** `profile`, `profiles`, `path`, `features`, `tool`, and the `at.sketch` or `at.hole` of a hole, a standard part, a pin, an alignment pin or a snap fit name earlier sketches, features or bodies of the right kind. A sketch that `at` names has point entities. A hole that it names is not suppressed.
 4. **Bodies.** `new` makes a body that does not exist yet. Every other feature works on a body that an earlier feature made and no `boolean` has used up. A sketch on a face works on the body that carries the face; on a standard part's face it names a body itself, as on a base plane. A `boolean` tool is such a body, other than the feature's own, and the `boolean` uses it up. A `standard_part` works on no body, so it may come before the first one, and no rule counts it as one. An R1 part ends with exactly one body.
 5. **Aliases.** Every alias points at a face name that some feature makes.
 6. **Intent.** Every `intent` id exists in `intent.jsonl`.
@@ -341,7 +359,7 @@ A failed check is `INVALID_INPUT` and names the feature and the field.
 ## 7. Versions and migration
 
 - `schema_version` names this schema's version. A change to a feature type, a name or a reference form is a new schema version.
-- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin` and `dovetail` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too.
+- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail` and `snap_fit` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too.
 - On open, the core backs the project up and migrates the file through every version in order (NF-22).
 - A feature type's meaning never changes under one schema version. Tools may get new versions (`add_hole@2`) that write the same feature types.
 
@@ -349,7 +367,7 @@ A failed check is `INVALID_INPUT` and names the feature and the field.
 
 1. **AD-06.** The naming rules in section 5.1 follow the R0 results. Confirming them would move AD-06 from "Confirm in R0" to Accepted. That would include rule 6: the signature only proposes a fix in recovery, and never resolves a reference during a rebuild.
 2. **Split entities.** When a sketch entity is split in two, which piece keeps the id? The draft proposes the piece that holds the entity's start point.
-3. **Pins, snap fits, dovetails and alignment pins** (F-503) are defined now from published design rules (ACW-56). This was an agent decision, not the owner's: the ACW-15 prints can still change them, and the owner can reverse it. Pins, alignment pins and dovetails are in section 4.3; snap fits are still missing and come with their tool in Appendix A.
+3. **Pins, snap fits, dovetails and alignment pins** (F-503) are defined now from published design rules (ACW-56). This was an agent decision, not the owner's: the ACW-15 prints can still change them, and the owner can reverse it. All four are in section 4.3, with their tools in Appendix A.
 4. **Script features** (F-116, F-210, R3) get a type `script` with declared output names. They are left out of version 1.
 5. **Body patterns.** `pattern` and `mirror` copy features, not whole bodies. Copying a body would need its own form.
 6. **When the one-body rule holds.** Section 6, rule 4 says an R1 part ends with exactly one body. Checked before every rebuild, it would refuse a part right after `add_sketch@1` (no body yet) and right after a helper body is made (its `boolean` comes in a later call). The core checks the rest of rule 4 before each rebuild, and leaves this sentence out until it is decided. The draft proposes to check it when a turn's transaction commits, as a failed rebuild, so it blocks that commit (AD-17).
