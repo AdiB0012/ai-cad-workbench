@@ -413,6 +413,18 @@ mod tests {
         );
         // Materials and calibrations are kept apart.
         assert!(library.materials().unwrap().is_empty());
+
+        // One row goes at a time; one that is not there changes nothing.
+        for (printer, material) in [("bambu-lab-p1s", "pla"), ("bambu-lab-p1s", "asa")] {
+            library.remove_calibration(printer, material).unwrap();
+        }
+        assert_eq!(
+            library.calibrations().unwrap(),
+            vec![
+                calibration("bambu-lab-p1p", "pla", "b"),
+                calibration("bambu-lab-p1s", "petg", "c"),
+            ]
+        );
     }
 
     fn printer(id: &str, toml: &str) -> PrinterRow {

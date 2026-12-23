@@ -5581,6 +5581,174 @@ mod tests {
         assert_eq!(fit_flag(&wb).unwrap().ready, ready);
     }
 
+    /// The user's click on `tool`, as the window sends one.
+    fn clicked(wb: &mut Workbench, tool: &str, input: &Value) -> EditResult {
+        let based_on = shown_revision(wb);
+        let result = wb.edit(tool, input, tool, true, based_on, AT).unwrap();
+        wb.publish();
+        result
+    }
+
+    /// The plate with inserts, rebuilt with a body by `geometry`, printed,
+    /// and its inserts reported too tight.
+    fn too_tight(dir: &TempDir, geometry: Meshes) -> Workbench {
+        let mut wb = inserts(dir);
+        let folder = PathBuf::from(&project(&wb.snapshot().slices).folder);
+        wb.close().unwrap();
+        wb.set_geometry(Arc::new(move |root: &Path| {
+            Box::new(Meshes {
+                root: Some(root.to_path_buf()),
+                ..geometry.clone()
+            })
+        }));
+        wb.open(&folder, AT).unwrap();
+        wb.publish();
+        let print = serde_json::json!({ "part": "plate", "result": "ok" });
+        assert!(clicked(&mut wb, "record_print", &print).ok);
+        let tight = serde_json::json!({ "record": 1, "fits": [
+            { "feature": "inserts", "fit": "too_tight" }] });
+        assert!(clicked(&mut wb, "report_fit", &tight).ok);
+        wb
+    }
+
+    /// The library's fit table for PLA on the P1S, as Settings shows it.
+    fn pla_table(wb: &Workbench) -> crate::calibration::TableView {
+        let fits = wb.snapshot().slices.fits;
+        let of = |t: &&crate::calibration::TableView| {
+            t.printer == "bambu-lab-p1s" && t.material == "pla"
+        };
+        fits.tables.iter().find(of).unwrap().clone()
+    }
+
+    /// F-904, F-900: a print lists its holes, seats and joints with what
+    /// the user said, and a print whose fits all fit confirms the part.
+    #[test]
+    fn a_print_shows_its_fits_and_confirms_the_part_once_they_fit() {
+        use acw_core::lifecycle::Status;
+        use acw_core::prints::Verdict;
+        let dir = TempDir::new().unwrap();
+        let mut wb = too_tight(&dir, Meshes::default());
+        let shown = wb.snapshot().slices.parts[0].clone();
+        assert_eq!(shown.fits_off, ["inserts"]);
+        assert_eq!(shown.lifecycle.status, Status::Printed);
+        let print = &shown.prints[0];
+        assert!(!print.confirmed && !print.whole);
+        assert_eq!(print.fits.len(), 1);
+        let row = &print.fits[0];
+        assert_eq!((row.kind, row.size.as_deref()), ("heat_insert", Some("M3")));
+        assert_eq!((row.drawn_mm, row.sized), (4.404, true));
+        assert_eq!(row.fit, Some(Verdict::TooTight));
+
+        let fine = serde_json::json!({ "record": 1, "fits": [
+            { "feature": "inserts", "fit": "fits" }] });
+        assert!(clicked(&mut wb, "report_fit", &fine).ok);
+        let shown = wb.snapshot().slices.parts[0].clone();
+        assert!(shown.prints[0].confirmed);
+        assert!(shown.fits_off.is_empty());
+        assert_eq!(shown.lifecycle.status, Status::FitConfirmed);
+    }
+
+    /// F-904, F-501, AD-13: one click corrects the fit table. The library
+    /// keeps it for later projects, this project moves to it in one undo
+    /// step, and the print is outdated.
+    #[test]
+    fn a_click_corrects_the_fit_table_in_the_library_and_the_project() {
+        let dir = TempDir::new().unwrap();
+        let mut wb = too_tight(&dir, Meshes::default());
+        let default = pla_table(&wb);
+        assert!(!default.corrected);
+
+        let based_on = shown_revision(&wb);
+        let done = wb
+            .correct_fit_table("plate", "Correct the fit table", based_on, AT)
+            .unwrap();
+        assert!(done.ok, "{:?}", done.error);
+        assert_eq!(done.measure["sizes"][0]["was_mm"], 4.404);
+        assert_eq!(done.measure["sizes"][0]["now_mm"], 4.513);
+        wb.publish();
+        let table = pla_table(&wb);
+        assert!(table.corrected && !table.calibrated);
+        assert!(table.hole_shrink_mm > default.hole_shrink_mm);
+        assert_eq!(table.press_mm, default.press_mm);
+        assert_eq!(table.sources, default.sources);
+        let pinned = default_target(&wb).fit_table;
+        assert_eq!(pinned.hole_shrink_mm, table.hole_shrink_mm);
+        assert_eq!(pinned.fit_source(), "corrected:bambu-lab-p1s/pla");
+        let flag = fit_flag(&wb).unwrap();
+        assert_eq!(flag.fit_source, "corrected:bambu-lab-p1s/pla");
+        assert_eq!((flag.calibrated, flag.newer), (false, None));
+        let shown = wb.snapshot().slices;
+        assert_eq!(shown.history.undo[0], "Correct the fit table");
+        assert!(shown.parts[0].prints[0].outdated);
+        assert!(shown.parts[0].fits_off.is_empty());
+        // The report stays, as one on a hole that has changed since.
+        assert!(shown.parts[0].prints[0].fits.is_empty());
+        assert_eq!(shown.parts[0].prints[0].past[0].feature, "inserts");
+
+        // Undo takes the project back. The library keeps the table, so the
+        // note offers to move to it again.
+        wb.undo(shown_revision(&wb), AT).unwrap();
+        wb.publish();
+        assert_eq!(default_target(&wb).fit_table.fit_source(), default_source());
+        assert!(pla_table(&wb).corrected);
+        assert_eq!(
+            fit_flag(&wb).unwrap().newer.as_deref(),
+            Some("corrected:bambu-lab-p1s/pla")
+        );
+        assert_eq!(wb.snapshot().slices.parts[0].fits_off, ["inserts"]);
+
+        // A new project starts on it.
+        wb.close().unwrap();
+        wb.create(&dir.path().join("next"), AT).unwrap();
+        assert_eq!(
+            default_target(&wb).fit_table.fit_source(),
+            "corrected:bambu-lab-p1s/pla"
+        );
+    }
+
+    fn default_source() -> &'static str {
+        "default:bambu-lab-p1s/pla"
+    }
+
+    /// A correction that cannot be made leaves the library as it was: with
+    /// nothing reported, and when a part does not rebuild with it.
+    #[test]
+    fn a_correction_that_fails_leaves_the_library_as_it_was() {
+        let dir = TempDir::new().unwrap();
+        let geometry = Meshes::default();
+        let mut wb = too_tight(&dir, geometry.clone());
+        let before = pla_table(&wb);
+        *geometry.fail.lock().unwrap() = Some(ToolError::new(
+            acw_tools::ErrorCode::KernelFailed,
+            "the wall is gone",
+        ));
+        let failed = wb
+            .correct_fit_table("plate", "Correct", shown_revision(&wb), AT)
+            .unwrap();
+        assert!(!failed.ok);
+        wb.publish();
+        assert_eq!(pla_table(&wb), before);
+        assert!(!default_target(&wb).fit_table.is_calibrated());
+        assert_eq!(fit_flag(&wb).unwrap().newer, None);
+        *geometry.fail.lock().unwrap() = None;
+
+        // A click on what an older window showed changes nothing.
+        let stale = wb.correct_fit_table("plate", "Correct", shown_revision(&wb) + 1, AT);
+        assert!(stale.is_err());
+        let fine = serde_json::json!({ "record": 1, "fits": [
+            { "feature": "inserts", "fit": "fits" }] });
+        assert!(clicked(&mut wb, "report_fit", &fine).ok);
+        let nothing = wb
+            .correct_fit_table("plate", "Correct", shown_revision(&wb), AT)
+            .unwrap();
+        assert_eq!(
+            nothing.error.map(|e| e.code),
+            Some(acw_tools::ErrorCode::InvalidInput)
+        );
+        wb.publish();
+        assert_eq!(pla_table(&wb), before);
+    }
+
     /// F-903, AD-14: the user's record shows on its part, turns outdated
     /// when the part changes, and is in the project after it reopens.
     #[test]

@@ -84,6 +84,7 @@ IGNORED = {
     "coupon": "kernel",
     "recovery": "kernel",
     "workflow": "kernel",
+    "feedback": "kernel",
     "stop": "kernel",
     "live": "live",
     # Claude Code signed in with a Claude plan, or on this computer.
@@ -182,16 +183,13 @@ LAYERS: tuple[Layer, ...] = (
         extra=((UI_FLOWS, "ui", UI, ("npm", "run", "test:ui")),),
     ),
     # Spec section 10 runs each flow "on the reference project, including
-    # one round of fit feedback". The workflow target runs Single part on a
-    # part of its own, since the reference project's parts wait on ACW-14.
-    # ACW-66 builds the Print feedback flow (UC-09) with its round of fit
-    # feedback as a target named `feedback`; until then a release stops here.
+    # one round of fit feedback". The workflow and feedback targets run on
+    # parts of their own, since the reference project's parts wait on ACW-14.
     Layer(
         "feedback",
         "The Print feedback flow of spec section 2, with one round of fit feedback (UC-09, F-904)",
         COMMIT,
         rust=("feedback",),
-        pending="ACW-66",
     ),
     Layer(
         "secrets",

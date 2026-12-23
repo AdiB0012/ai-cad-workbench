@@ -269,4 +269,24 @@ mod tests {
         assert!(!shown["plate"].calibrated);
         assert_eq!(shown["plate"].ready, [""; 0]);
     }
+
+    /// F-904: a hole the user's print corrected takes nothing from another
+    /// table, so it asks for no calibration. One corrected on another
+    /// printer or material still builds on the default.
+    #[test]
+    fn a_hole_with_a_correction_of_its_own_is_not_flagged() {
+        let builtin = catalog(Vec::new());
+        let mut model = model(pinned(&builtin));
+        let mut correct = |material: &str| {
+            let mut plate = model.part("plate").unwrap().clone();
+            plate["features"][2]["fit_correction"] = json!({ "printer": "bambu-lab-p1s",
+                "material": material, "value": "hole_shrink", "per_side": "0.25 mm" });
+            model
+                .apply(&ChangeSet::default().set_part("plate", plate))
+                .unwrap();
+            flags(&model, &builtin)
+        };
+        assert!(correct("pla").is_empty());
+        assert_eq!(correct("petg")["plate"].features, ["inserts"]);
+    }
 }
