@@ -108,6 +108,18 @@ impl Placement {
         }
     }
 
+    /// The name the face that holds the part has in `state`'s rebuild of
+    /// it: an alias stands for the face it points at (Appendix B, 5.1).
+    pub fn face_in<'a>(&'a self, state: &'a ProjectState) -> Option<&'a str> {
+        let face = self.face()?;
+        Some(
+            state
+                .part(&self.part)
+                .and_then(|graph| graph.get("aliases")?.get(face)?.as_str())
+                .unwrap_or(face),
+        )
+    }
+
     /// Every expression of the placement, with the field it stands in.
     pub fn quantities(&self) -> Vec<(String, &str)> {
         [("offset", &self.offset), ("turn", &self.turn)]
@@ -202,10 +214,7 @@ impl Placement {
             }
             Some(Anchor::Face(FaceAnchor { face })) => face,
         };
-        let name = state
-            .part(&self.part)
-            .and_then(|graph| graph.get("aliases")?.get(face)?.as_str())
-            .unwrap_or(face);
+        let name = self.face_in(state).unwrap_or(face);
         let fault = |fault, message: String| Error::PlacementReference {
             id: id.to_string(),
             part: self.part.clone(),

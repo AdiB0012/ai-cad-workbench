@@ -98,6 +98,9 @@ impl Gate {
             if as_before
                 && old.mount(id, placement).ok() == mount.as_ref().ok().copied()
                 && old.shape(placement) == new.shape(placement)
+                // An alias is in no rebuild request, and may point at
+                // another face now, or be gone.
+                && placement.face_in(before) == placement.face_in(after)
             {
                 continue;
             }

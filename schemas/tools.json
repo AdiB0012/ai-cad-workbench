@@ -6684,6 +6684,7 @@
       "effect": "propose",
       "errors": [
         "INVALID_INPUT",
+        "LIMIT_EXCEEDED",
         "REF_NOT_FOUND",
         "REF_AMBIGUOUS",
         "KERNEL_FAILED",

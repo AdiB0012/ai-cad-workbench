@@ -512,6 +512,54 @@ fn an_edit_that_takes_away_the_face_a_part_is_held_by_is_refused() {
     assert_eq!(thinner.moves, moved(&[("chassis", "chassis")]));
 }
 
+/// Review of PR 113: an alias is in no rebuild request, so the gate looks
+/// at what it points to.
+#[test]
+fn an_alias_that_holds_a_part_is_followed_and_not_taken_away() {
+    let mut path = car(&Kernel::default());
+    done(
+        &mut path,
+        "set_alias",
+        json!({ "part": "chassis", "alias": "under", "face": "floor.start" }),
+    );
+    let same = done(
+        &mut path,
+        "place_part",
+        json!({ "part": "chassis", "on": { "skeleton": "deck" }, "anchor": { "face": "under" } }),
+    );
+    assert!(same.moves.is_empty());
+    let err = refused(
+        &mut path,
+        "set_alias",
+        json!({ "part": "chassis", "alias": "under" }),
+    );
+    assert_eq!(err.code, ErrorCode::RefNotFound);
+    assert_eq!(err.reference.as_deref(), Some("under"));
+    // Pointing it at the top turns the plate over, onto that face.
+    let turned = done(
+        &mut path,
+        "set_alias",
+        json!({ "part": "chassis", "alias": "under", "face": "floor.end" }),
+    );
+    assert_eq!(turned.moves, moved(&[("chassis", "chassis")]));
+}
+
+/// Review of PR 113: a merge of the files can leave the place of a part
+/// that is gone.
+#[test]
+fn a_place_of_a_part_that_is_gone_can_be_taken_out() {
+    let left = broken().set_placement(
+        "spoiler",
+        serde_json::from_value(json!({ "part": "spoiler", "on": { "skeleton": "deck" } })).unwrap(),
+    );
+    let mut path = open(&left, &Kernel::default());
+    let on = json!({ "part": "spoiler", "on": { "skeleton": "deck" } });
+    let err = refused(&mut path, "place_part", on);
+    assert_eq!(err.field.as_deref(), Some("part"));
+    done(&mut path, "place_part", json!({ "part": "spoiler" }));
+    assert!(path.transactions().state().placement("spoiler").is_none());
+}
+
 /// A project whose files hold a place on an element that is gone, as after
 /// a hand edit or a merge.
 fn broken() -> ChangeSet {

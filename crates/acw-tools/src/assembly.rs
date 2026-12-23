@@ -108,13 +108,16 @@ pub fn place_part(
 ) -> Result<Outcome, ToolError> {
     let part = input.part.as_str();
     let place = input.place();
-    if model.part(part).is_none() {
+    let was = model.placement(place);
+    // A place whose part is gone, as after a merge of the files, can still
+    // be taken out.
+    let leaves = input.on.is_none() && was.is_some_and(|was| was.part == part);
+    if model.part(part).is_none() && !leaves {
         return Err(ToolError::invalid(
             "part",
             format!("there is no part {part:?}"),
         ));
     }
-    let was = model.placement(place);
     if let Some(was) = was
         && was.part != part
     {

@@ -105,6 +105,7 @@ impl Tool for SetParameter {
         requirements: &["F-102", "F-107", "F-119"],
         errors: &[
             ErrorCode::InvalidInput,
+            ErrorCode::LimitExceeded,
             ErrorCode::RefNotFound,
             ErrorCode::RefAmbiguous,
             ErrorCode::KernelFailed,

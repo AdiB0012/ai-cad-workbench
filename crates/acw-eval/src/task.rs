@@ -57,6 +57,12 @@ pub enum Group {
 impl Group {
     pub const ALL: [Self; 4] = [Self::Simple, Self::Fits, Self::PrintFix, Self::Assembly];
 
+    /// Whether AC-01 and AC-02 count the group: they ask for a pass rate
+    /// over the tasks of R1.
+    pub fn in_r1(self) -> bool {
+        self != Self::Assembly
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Simple => "simple",
