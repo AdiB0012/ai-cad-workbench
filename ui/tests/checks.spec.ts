@@ -110,6 +110,74 @@ test('a warning shows yellow, and Show selects its face and frames it (F-504)', 
   expect(errors).toEqual([]);
 });
 
+test('holes, bridges and islands name their faces, and what a part has none of shares one line (F-504)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  // A plain box has none of these: one line says so.
+  const rows = part(page, 'motor_mount').locator('li[data-check]');
+  const nothing = part(page, 'motor_mount').locator('li[data-check="nothing"]');
+  await expect(nothing).toContainText('Also checked');
+  await expect(nothing).toContainText('The part has none of these: Horizontal holes, Bridges, Floating islands, Trapped support.');
+  await expect(nothing.locator('.status')).toHaveText('Pass');
+  await expect(part(page, 'motor_mount').locator('li[data-check="bridge"]')).toHaveCount(0);
+
+  await page.evaluate(() =>
+    window.__acwMockCore?.checkAs('motor_mount', [
+      { check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: 45, faces: [] },
+      { check: 'horizontal_hole', status: 'warn', value_mm: 13, limit_mm: 6.35, faces: ['base.side[front]'] },
+      { check: 'bridge', status: 'pass', value_mm: 8, limit_mm: 10, faces: [] },
+      { check: 'island', status: 'fail', count: 1, faces: ['base.end'] },
+      { check: 'trapped_volume', status: 'pass', count: 0, faces: [] },
+    ]),
+  );
+  await expect(rows).toHaveCount(6);
+  const hole = part(page, 'motor_mount').locator('li[data-check="horizontal_hole"]');
+  await expect(hole).toContainText('Horizontal hole 13.00 mm');
+  await expect(hole).toContainText('base.side[front] lies on its side and is 13.00 mm wide. Above 6.35 mm the top sags without support.');
+  expect(await badge(page, 'motor_mount', 'horizontal_hole')).toBe(await token(page, '--warn'));
+  // A bridge that was measured keeps its own row.
+  await expect(part(page, 'motor_mount').locator('li[data-check="bridge"]')).toContainText('The longest bridge spans 8.00 mm');
+  const island = part(page, 'motor_mount').locator('li[data-check="island"]');
+  await expect(island).toContainText('Floating island');
+  await expect(island.locator('.status')).toHaveText('Fail');
+  expect(await badge(page, 'motor_mount', 'island')).toBe(await token(page, '--bad'));
+  await expect(nothing).toContainText('The part has none of these: Trapped support.');
+
+  await hole.getByRole('button', { name: 'Show' }).click();
+  await expect(page.getByRole('region', { name: 'Selection' }).getByRole('listitem')).toHaveText(['motor_mount: base.side[front]']);
+  expect(errors).toEqual([]);
+});
+
+test('a sharp corner is a note: it names its faces and leaves the part green (F-504)', async ({ page }) => {
+  const { errors } = await open(page);
+  await openGearbox(page);
+  await page.evaluate(() =>
+    window.__acwMockCore?.checkAs('motor_mount', [
+      { check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: 45, faces: [] },
+      { check: 'horizontal_hole', status: 'pass', limit_mm: 6.35, faces: [] },
+      { check: 'bridge', status: 'pass', limit_mm: 10, faces: [] },
+      { check: 'island', status: 'pass', count: 0, faces: [] },
+      { check: 'trapped_volume', status: 'pass', count: 0, faces: [] },
+      { check: 'min_wall', status: 'pass', value_mm: 4, limit_mm: 0.84, faces: [] },
+      { check: 'smallest_feature', status: 'pass', value_mm: 4, limit_mm: 0.4, faces: [] },
+      { check: 'sharp_corner', status: 'note', count: 1, faces: ['base.end', 'base.side[front]'] },
+      { check: 'build_volume', status: 'pass', size_mm: [60, 40, 4], usable_mm: [256, 256, 250] },
+    ]),
+  );
+  const corner = part(page, 'motor_mount').locator('li[data-check="sharp_corner"]');
+  await expect(corner).toHaveAttribute('data-status', 'note');
+  await expect(corner).toContainText('base.end, base.side[front] meet at sharp inside corners across the main load');
+  await expect(corner.locator('.status')).toHaveText('Note');
+  await expect(corner.getByRole('button', { name: 'Show' })).toBeVisible();
+  // The badge of the row is empty, that of the part green, and the part counts as Checked.
+  expect(await corner.locator('.badge').evaluate((el) => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+  const head = part(page, 'motor_mount').locator('.head .badge');
+  expect(await head.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await token(page, '--ok'));
+  const parts = page.getByRole('complementary', { name: 'Project', exact: true }).getByRole('region', { name: 'Parts' });
+  await expect(parts.locator('.status')).toHaveText(['Checked', 'Checked']);
+  expect(errors).toEqual([]);
+});
+
 test('a failure shows red', async ({ page }) => {
   await open(page);
   await openGearbox(page);

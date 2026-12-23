@@ -332,6 +332,10 @@ impl Geometry for Worker {
         Ok(json!({
             "part": "plate",
             "overhang": { "angle_deg": 0.0, "faces": [], "unnamed": 0 },
+            "horizontal_hole": { "widest_mm": null, "faces": [], "unnamed": 0 },
+            "bridge": { "longest_mm": null, "faces": [], "unnamed": 0 },
+            "island": { "count": 0, "faces": [], "unnamed": 0 },
+            "trapped_volume": { "count": 0, "faces": [], "unnamed": 0 },
             "min_wall": { "thinnest_mm": 4.0, "faces": [], "unnamed": 0 },
             "smallest_feature": { "thinnest_mm": 4.0, "faces": [], "unnamed": 0 }
         }))

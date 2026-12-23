@@ -6393,7 +6393,7 @@
         "worker",
         "rules"
       ],
-      "summary": "Print checks of a part against its target, as it lies on the plate: overhangs, thin walls, small details and the fit in the printer (F-504, F-802).",
+      "summary": "Print checks of a part against its target, as it lies on the plate: overhangs, horizontal holes, bridges, islands, trapped support, thin walls, small details, sharp corners and the fit in the printer (F-504, F-802).",
       "requirements": [
         "F-504",
         "F-802",
@@ -6415,8 +6415,13 @@
             "items": {
               "enum": [
                 "overhang",
+                "horizontal_hole",
+                "bridge",
+                "island",
+                "trapped_volume",
                 "min_wall",
                 "smallest_feature",
+                "sharp_corner",
                 "build_volume"
               ]
             }
@@ -6461,14 +6466,20 @@
                 "check": {
                   "enum": [
                     "overhang",
+                    "horizontal_hole",
+                    "bridge",
+                    "island",
+                    "trapped_volume",
                     "min_wall",
                     "smallest_feature",
+                    "sharp_corner",
                     "build_volume"
                   ]
                 },
                 "status": {
                   "enum": [
                     "pass",
+                    "note",
                     "warn",
                     "fail"
                   ]
@@ -6478,6 +6489,10 @@
                 },
                 "limit_mm": {
                   "type": "number"
+                },
+                "count": {
+                  "type": "integer",
+                  "description": "How many there are: of island the places that start in mid-air, of trapped_volume the hollows, of sharp_corner the pairs of faces that meet at one"
                 },
                 "angle_deg": {
                   "type": "number",
@@ -6543,8 +6558,13 @@
                 "check": {
                   "enum": [
                     "overhang",
+                    "horizontal_hole",
+                    "bridge",
+                    "island",
+                    "trapped_volume",
                     "min_wall",
                     "smallest_feature",
+                    "sharp_corner",
                     "build_volume"
                   ]
                 },
@@ -6578,6 +6598,21 @@
               "faces": [
                 "bridge.start"
               ]
+            },
+            {
+              "check": "horizontal_hole",
+              "status": "warn",
+              "value_mm": 13.0,
+              "limit_mm": 6.35,
+              "faces": [
+                "bore.side[c]"
+              ]
+            },
+            {
+              "check": "island",
+              "status": "pass",
+              "count": 0,
+              "faces": []
             },
             {
               "check": "min_wall",

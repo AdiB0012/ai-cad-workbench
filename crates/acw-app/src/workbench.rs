@@ -3250,7 +3250,8 @@ fn inside_only(mut summary: Map<String, Value>) -> Value {
 }
 
 /// The summary with the print checks' open findings among its warnings
-/// (F-307, F-504): each result that warns or fails, with its part. With
+/// (F-307, F-504): each result that warns or fails, with its part. A note
+/// waits for nothing, so it is left to `check_printability@1`. With
 /// `detail`, a finding keeps its values and the faces it names; without,
 /// only what it is about. Checks that have not run yet are left out, as
 /// in the issues panel. The values are numbers and names from the model.
@@ -3269,7 +3270,7 @@ fn with_findings(
     };
     for part in checks {
         for result in &part.results {
-            if result.status == acw_checks::Status::Pass {
+            if result.status <= acw_checks::Status::Note {
                 continue;
             }
             let Ok(Value::Object(found)) = serde_json::to_value(result) else {
@@ -3626,7 +3627,7 @@ mod tests {
             }
             // A check whose result still counts is not asked for again.
             if let Some(overhang) = request["checks"].get("overhang") {
-                assert_eq!(*overhang, serde_json::json!({ "max_deg": 45.0 }));
+                assert_eq!(overhang["max_deg"], 45.0);
             }
             let thinnest = self.wall_mm.lock().unwrap().unwrap_or(20.0);
             let walls = |check: &str| {
@@ -3644,6 +3645,10 @@ mod tests {
             };
             Ok(serde_json::json!({ "part": request["part"],
                 "overhang": { "angle_deg": angle, "faces": faces, "unnamed": 0 },
+                "horizontal_hole": { "widest_mm": null, "faces": [], "unnamed": 0 },
+                "bridge": { "longest_mm": null, "faces": [], "unnamed": 0 },
+                "island": { "count": 0, "faces": [], "unnamed": 0 },
+                "trapped_volume": { "count": 0, "faces": [], "unnamed": 0 },
                 "min_wall": walls("min_wall"), "smallest_feature": walls("smallest_feature") }))
         }
     }
@@ -4203,7 +4208,7 @@ mod tests {
             Some(Status::Checked),
             acw_checks::Check::ALL
                 .into_iter()
-                .filter(|check| check.runs() && check.needs_worker())
+                .filter(|check| check.needs_worker() && !check.only_notes())
                 .map(|check| Blocker::Unchecked {
                     check: check.name().to_string(),
                 })

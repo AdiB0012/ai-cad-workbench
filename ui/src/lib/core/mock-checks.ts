@@ -1,9 +1,9 @@
 // The checks slice of the mocked core (F-504, F-802), as the core's
 // checks.rs gives it. Each part is checked against what the parts slice
 // says it is made for, as it lies on the plate. A box stands there with
-// nothing hanging over, unless a test says so of a way to lie, and its walls
-// are as thick as the gearbox's 4 mm base, so its overhang and wall checks
-// pass; its fit in the printer's usable volume is worked out as
+// nothing hanging over, unless a test says so of a way to lie, with no hole
+// on its side and no hollow, and its walls are as thick as the gearbox's 4 mm
+// base, so all these checks pass; its fit in the printer's usable volume is worked out as
 // `acw_print::Usable::fit` does it. The wall limits follow the
 // target's nozzle, so another one can change a result (F-805). A test can
 // give a part another wall, or make its checks find something else.
@@ -13,6 +13,9 @@ import type { CheckResult, NotChecked, PartChecks, PartMesh, PartView, PrinterPr
 
 /** The overhang limit from the rules engine's data (crates/acw-rules/data/printability.toml). */
 export const OVERHANG_MAX_DEG = 45;
+/** The widest hole on its side and the longest bridge that print without support, from the same data. */
+const HOLE_MAX_MM = 6.35;
+const BRIDGE_MAX_MM = 10;
 /** Two perimeters of the P1S's line at `nozzle` mm, such as 0.42 mm at 0.4: every material asks for two. */
 const minWall = (nozzle: number) => Math.round(200 * (nozzle + 0.02)) / 100;
 /** The mocked core measures no wall: each box reports the gearbox's 4 mm base. */
@@ -32,7 +35,7 @@ export interface Found {
   not_checked: NotChecked[];
 }
 
-const ORDER: PrintCheckStatus[] = ['pass', 'warn', 'fail'];
+const ORDER: PrintCheckStatus[] = ['pass', 'note', 'warn', 'fail'];
 
 /** The worst of the results' statuses, as the core works it out. */
 export function worstOf(results: CheckResult[]): PrintCheckStatus | null {
@@ -181,9 +184,15 @@ export function mockChecks(
     const nozzle = made_for.target?.nozzle_mm ?? 0.4;
     const flat: CheckResult[] = [
       { check: 'overhang', status: angle > OVERHANG_MAX_DEG ? 'warn' : 'pass', angle_deg: angle, limit_deg: OVERHANG_MAX_DEG, faces: lying?.hangs ?? [] },
+      { check: 'horizontal_hole', status: 'pass', limit_mm: HOLE_MAX_MM, faces: [] },
+      { check: 'bridge', status: 'pass', limit_mm: BRIDGE_MAX_MM, faces: [] },
+      { check: 'island', status: 'pass', count: 0, faces: [] },
+      { check: 'trapped_volume', status: 'pass', count: 0, faces: [] },
       wallResult('min_wall', wall, minWall(nozzle), mesh),
       wallResult('smallest_feature', wall, nozzle, mesh),
     ];
+    // The corners are looked at once the part's main load is named (F-506).
+    if (laid[mesh.part]?.load) flat.push({ check: 'sharp_corner', status: 'pass', count: 0, faces: [] });
     if (lying && usable) {
       flat.push(mockVolume(usable, lying.size));
     }

@@ -152,8 +152,13 @@ impl Geometry for Wing {
         Ok(json!({
             "part": "wing",
             "overhang": { "angle_deg": if hangs { 88.0 } else { 0.0 }, "faces": faces, "unnamed": 0 },
+            "horizontal_hole": { "widest_mm": null, "faces": [], "unnamed": 0 },
+            "bridge": { "longest_mm": null, "faces": [], "unnamed": 0 },
+            "island": { "count": 0, "faces": [], "unnamed": 0 },
+            "trapped_volume": { "count": 0, "faces": [], "unnamed": 0 },
             "min_wall": { "thinnest_mm": 4.0, "faces": [], "unnamed": 0 },
             "smallest_feature": { "thinnest_mm": 4.0, "faces": [], "unnamed": 0 },
+            "sharp_corner": { "count": 0, "faces": [], "unnamed": 0 },
         }))
     }
 
@@ -521,6 +526,14 @@ fn the_ways_are_measured_once_and_scored_for_each_target() {
     let asked = wing.asked("query");
     assert_eq!(asked.len(), 1);
     assert_eq!(asked[0].get("orientation"), None);
+    // The query holds what prints without support, as the checks take it
+    // (F-504), so a small hole on its side costs a way nothing.
+    let measure = &asked[0]["measure"];
+    assert_eq!(measure["max_deg"], 45.0);
+    assert_eq!(
+        (&measure["max_d_mm"], &measure["max_span_mm"]),
+        (&json!(6.35), &json!(10.0))
+    );
     // The same part gives the same answer (NF-09).
     assert_eq!(
         read(&mut path, "score_orientations", part.clone()).measure,
@@ -596,7 +609,7 @@ fn the_checks_take_the_part_as_it_lies() {
     };
     let size = |envelope: &Envelope| {
         let results = envelope.measure["results"].as_array().unwrap();
-        results[3]["size_mm"].clone()
+        results.last().unwrap()["size_mm"].clone()
     };
     let how = |orientation: &str| json!({ "part": "wing", "orientation": orientation });
     let part = json!({ "part": "wing" });

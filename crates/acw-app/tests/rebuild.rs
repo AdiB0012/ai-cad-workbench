@@ -1823,7 +1823,7 @@ fn a_wing_section_stands_on_its_end_after_one_click() {
         assert_eq!(result["status"], "pass", "{result}");
     }
     assert_eq!(standing.measure["version"], modeled.measure["version"]);
-    let size = results[3]["size_mm"].as_array().unwrap();
+    let size = results.last().unwrap()["size_mm"].as_array().unwrap();
     assert!((size[2].as_f64().unwrap() - 180.0).abs() < 1e-6, "{size:?}");
 
     // The file for the slicer, beside one of the wing as modeled.

@@ -17,10 +17,13 @@ from acw_geometry.orient import AXES, laid, orientation_request, orientations_re
 from acw_geometry.query import QueryError, query
 from acw_geometry.rebuild import rebuild_part, replay
 from acw_geometry.server import INVALID_PARAMS, REBUILD_FAILED, Kernel, export, printability, rebuild
-from test_checks import ledge, outline, widening
+from test_checks import HANG, ledge, outline, widening
 from test_rebuild import extrude, part, plate, rect, sketch
 
-LIMITS = {"overhang": {"max_deg": 45.0}, "min_wall": {"min_mm": 0.8, "max_lean_deg": 45.0}}
+# What a query for the ways to lay a part down asks.
+WAYS = {"what": "orientations", **HANG, "max_d_mm": 6.35, "max_span_mm": 10.0}
+
+LIMITS = {"overhang": HANG, "min_wall": {"min_mm": 0.8, "max_lean_deg": 45.0}}
 
 
 def lying(features: list[dict[str, Any]], **orientation: str) -> dict[str, Any]:
@@ -29,7 +32,7 @@ def lying(features: list[dict[str, Any]], **orientation: str) -> dict[str, Any]:
 
 def ways(features: list[dict[str, Any]], **face: str) -> dict[str, Any]:
     params = part(*features)
-    params["measure"] = {"what": "orientations", "max_deg": 45.0, **face}
+    params["measure"] = {**WAYS, **face}
     return query(params)
 
 
@@ -85,7 +88,7 @@ def test_a_leaning_face_lies_flat_on_the_plate() -> None:
     got = box_of(features, face="bar.side[e1]")
     assert got["up"] == pytest.approx([-math.cos(math.radians(30)), 0.0, math.sin(math.radians(30))])
     params = lying(features, face="bar.side[e1]")
-    params["checks"] = {"overhang": {"max_deg": 25.0}}
+    params["checks"] = {"overhang": {**HANG, "max_deg": 25.0}}
     # The face that lay at 30 degrees is on the plate, so it overhangs no more.
     assert "bar.side[e1]" not in check(params)["overhang"]["faces"]
 
@@ -110,7 +113,7 @@ def test_a_check_measures_the_part_as_it_lies() -> None:
 
 def test_a_wing_section_stands_on_its_end_without_an_overhang() -> None:
     lying_down = part(*wing())
-    lying_down["checks"] = {"overhang": {"max_deg": 45.0}}
+    lying_down["checks"] = {"overhang": HANG}
     assert check(lying_down)["overhang"]["angle_deg"] > 80.0
     standing = lying(wing(), face="wing.end")
     standing["checks"] = LIMITS
@@ -177,7 +180,7 @@ def test_a_part_without_a_body_has_no_box_and_cannot_be_laid_down() -> None:
     alone = rebuild_part(lying([sketch("s", rect("e", 0, 0, 5, 5))], up="+X"))
     assert alone["orientation"] == {"up": [1.0, 0.0, 0.0]}
     params = part(sketch("s", rect("e", 0, 0, 5, 5)))
-    params["measure"] = {"what": "orientations", "max_deg": 45.0}
+    params["measure"] = WAYS
     with pytest.raises(QueryError, match="no body to lay down"):
         query(params)
 
@@ -193,7 +196,7 @@ def test_the_ways_are_the_six_axes_and_the_faces_that_can_carry_the_part() -> No
     # What a way measures is what the part does when it lies that way.
     for w in ways(ledge())["orientations"]:
         params = lying(ledge(), up=w["axis"])
-        params["checks"] = {"overhang": {"max_deg": 45.0}}
+        params["checks"] = {"overhang": HANG}
         assert w["overhang_deg"] == pytest.approx(check(params)["overhang"]["angle_deg"], abs=1e-5)
         assert w["size_mm"] == pytest.approx(box_of(ledge(), up=w["axis"])["bbox_mm"]["size"])
 
@@ -241,13 +244,36 @@ def test_a_foot_that_lies_across_the_axes_is_as_wide() -> None:
                for w in leaning)
 
 
-def test_support_inside_the_part_ends_on_the_part() -> None:
-    # A 20 mm cube with a 10 × 10 mm hole through it along X, its floor 5 mm
-    # up: the support fills the hole, not the 5 mm under it.
-    cube = [sketch("s", rect("e", 0, 0, 20, 20)), extrude("cube", "s", 20.0),
-            sketch("h", rect("w", 5, 5, 15, 15), plane="YZ"),
+def tunnel(wide: float) -> list[dict[str, Any]]:
+    """A 20 mm cube with a hole `wide` across and 10 mm high through it along
+    X, its floor 5 mm up."""
+    return [sketch("s", rect("e", 0, 0, 20, 20)), extrude("cube", "s", 20.0),
+            sketch("h", rect("w", 10 - wide / 2, 5, 10 + wide / 2, 15), plane="YZ"),
             extrude("hole", "h", 20.0, operation="cut")]
-    assert way(ways(cube), "+Z")["support_mm3"] == pytest.approx(2000.0, rel=0.01)
+
+
+def test_support_inside_the_part_ends_on_the_part() -> None:
+    # The support fills the hole, not the 5 mm under it.
+    assert way(ways(tunnel(12)), "+Z")["support_mm3"] == pytest.approx(2400.0, rel=0.01)
+
+
+def test_what_prints_by_itself_takes_no_support() -> None:
+    # A roof bridged over 10 mm, and one over 12 mm that is not.
+    bridged, long = (way(ways(tunnel(wide)), "+Z") for wide in (10, 12))
+    assert (bridged["support_mm3"], bridged["overhang_deg"]) == (0.0, 0.0)
+    # Its lines sag a little all the same: it counts as rough, 200 of the
+    # part's 3000 mm².
+    assert bridged["rough_share"] == pytest.approx(200.0 / 3000.0, abs=1e-5)
+    assert long["overhang_deg"] == pytest.approx(90.0)
+    # A 6 mm hole on its side, and one of 13 mm.
+    small, wide = (way(ways([*plate(), sketch("b", rect("b", -20, -10, 20, 10), offset_mm=6.0),
+                             extrude("block", "b", 20.0, operation="add"),
+                             sketch("h", [{"id": "h", "circle": {"centre_mm": [0, 15], "d_mm": d}}],
+                                    plane="XZ", offset_mm=-50.0),
+                             extrude("bore", "h", 100.0, operation="cut")]), "+Z") for d in (6, 13))
+    assert (small["support_mm3"], small["overhang_deg"]) == (0.0, 0.0)
+    assert wide["support_mm3"] > 100.0
+    assert wide["overhang_deg"] == pytest.approx(90.0, abs=1e-5)
 
 
 def test_the_steps_of_a_leaning_side_count_by_how_far_it_leans() -> None:
@@ -321,9 +347,8 @@ def test_the_server_says_why_a_part_cannot_be_exported_as_it_lies(tmp_path: Path
 
 
 @pytest.mark.parametrize("spec", [
-    {"what": "orientations"}, {"what": "orientations", "max_deg": 0},
-    {"what": "orientations", "max_deg": 90}, {"what": "orientations", "max_deg": True},
-    {"what": "orientations", "max_deg": 45, "refs": []},
-    {"what": "orientations", "max_deg": 45, "face": 3}, {"what": "orientations", "face": "a.b"}])
-def test_a_query_for_ways_takes_only_its_limit(spec: dict[str, Any]) -> None:
+    {"what": "orientations"}, {"what": "orientations", "max_deg": 45}, {**WAYS, "max_deg": 0},
+    {**WAYS, "max_deg": 90}, {**WAYS, "max_deg": True}, {**WAYS, "max_span_mm": -1},
+    {**WAYS, "refs": []}, {**WAYS, "face": 3}, {"what": "orientations", "face": "a.b"}])
+def test_a_query_for_ways_takes_only_its_limits(spec: dict[str, Any]) -> None:
     assert orientations_request(spec) is not None

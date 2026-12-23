@@ -7,7 +7,12 @@ fn target() -> Target {
 }
 
 fn limits() -> Limits {
-    Limits::of(&target(), rules().unwrap())
+    Limits::of(&target(), None, rules().unwrap())
+}
+
+/// The limits of a part mainly loaded along Z.
+fn loaded() -> Limits {
+    Limits::of(&target(), Some(Axis::Z), rules().unwrap())
 }
 
 #[test]
@@ -15,14 +20,26 @@ fn checks_go_by_the_tool_s_names_in_a_fixed_order() {
     let names: Vec<&str> = Check::ALL.iter().map(|c| c.name()).collect();
     assert_eq!(
         names,
-        ["overhang", "min_wall", "smallest_feature", "build_volume"]
+        [
+            "overhang",
+            "horizontal_hole",
+            "bridge",
+            "island",
+            "trapped_volume",
+            "min_wall",
+            "smallest_feature",
+            "sharp_corner",
+            "build_volume"
+        ]
     );
     for check in Check::ALL {
         assert_eq!(serde_json::to_value(check).unwrap(), json!(check.name()));
         assert_eq!(check.to_string(), check.name());
     }
-    for check in [Check::Overhang, Check::MinWall, Check::SmallestFeature] {
-        assert!(check.needs_worker() && check.runs(), "{check}");
+    for check in Check::ALL {
+        assert!(check.runs(), "{check}");
+        assert_eq!(check.needs_worker(), check != Check::BuildVolume, "{check}");
+        assert_eq!(check.only_notes(), check == Check::SharpCorner, "{check}");
     }
     // The fit in the usable volume reads the rebuild's box (F-802).
     assert!(Check::BuildVolume.runs() && !Check::BuildVolume.needs_worker());
@@ -33,7 +50,7 @@ fn checks_go_by_the_tool_s_names_in_a_fixed_order() {
 fn no_line_width() -> Limits {
     let mut target = target();
     target.printer.print_defaults.clear();
-    Limits::of(&target, rules().unwrap())
+    Limits::of(&target, None, rules().unwrap())
 }
 
 #[test]
@@ -46,6 +63,31 @@ fn the_limits_come_from_the_rules_the_material_and_the_nozzle() {
     assert!((min_wall - 0.84).abs() < 1e-12, "{min_wall}");
     assert_eq!(limits.smallest_feature_mm, 0.4);
     assert_eq!(limits.unknown(Check::MinWall), None);
+    assert_eq!(limits.hole_max_d_mm, 6.35);
+    assert_eq!(limits.bridge_max_span_mm, 10.0);
+    // Two 0.4 mm lines, and the thinnest layer the P1S draws with them.
+    assert_eq!((limits.max_ledge_mm, limits.min_gap_mm), (0.8, 0.08));
+    assert_eq!(limits.corner_max_turn_deg, 45.0);
+}
+
+/// F-504: the corners of a part are weak where its load turns, so without a
+/// named load there is nothing to note, and asked for by name the check says
+/// what it lacks.
+#[test]
+fn sharp_corners_concern_only_a_part_whose_load_is_named() {
+    let (none, z) = (limits(), loaded());
+    assert_eq!(z.concerning(&Check::ALL), Check::ALL);
+    let without = none.concerning(&Check::ALL);
+    assert_eq!(without.len(), Check::ALL.len() - 1);
+    assert!(!without.contains(&Check::SharpCorner));
+    let why = none.unknown(Check::SharpCorner).unwrap();
+    assert!(why.contains("set_orientation load"), "{why}");
+    assert_eq!(z.unknown(Check::SharpCorner), None);
+    assert_eq!(none.for_worker(Check::SharpCorner), None);
+    assert_eq!(
+        z.for_worker(Check::SharpCorner),
+        Some(json!({ "load": "Z", "max_turn_deg": 45.0 }))
+    );
 }
 
 #[test]
@@ -69,7 +111,7 @@ fn the_reason_never_quotes_an_imported_printer_s_name() {
         slicer: acw_print::Slicer::OrcaSlicer,
         preset: target.printer.name.clone(),
     });
-    let limits = Limits::of(&target, rules().unwrap());
+    let limits = Limits::of(&target, None, rules().unwrap());
     let why = limits.unknown(Check::MinWall).unwrap();
     assert!(why.contains("line width of the imported printer"), "{why}");
     assert!(!why.contains("IGNORE"), "{why}");
@@ -78,13 +120,29 @@ fn the_reason_never_quotes_an_imported_printer_s_name() {
 #[test]
 fn the_worker_gets_the_limits_of_the_checks_it_measures() {
     let all = worker_request(&limits(), &Check::ALL).unwrap();
-    assert_eq!(all["overhang"], json!({ "max_deg": 45.0 }));
+    let hang = json!({ "max_deg": 45.0, "max_ledge_mm": 0.8, "min_gap_mm": 0.08 });
+    assert_eq!(all["overhang"], hang);
+    let with = |more: Value| {
+        let mut limits = hang.as_object().unwrap().clone();
+        limits.extend(more.as_object().unwrap().clone());
+        Value::Object(limits)
+    };
+    assert_eq!(all["horizontal_hole"], with(json!({ "max_d_mm": 6.35 })));
+    assert_eq!(all["bridge"], with(json!({ "max_span_mm": 10.0 })));
+    assert_eq!(all["island"], json!({ "min_gap_mm": 0.08 }));
+    assert_eq!(
+        all["trapped_volume"],
+        with(json!({ "max_d_mm": 6.35, "max_span_mm": 10.0 }))
+    );
     assert_eq!(
         all["smallest_feature"],
         json!({ "min_mm": 0.4, "max_lean_deg": 45.0 })
     );
     assert_eq!(all["min_wall"]["max_lean_deg"], json!(45.0));
-    assert_eq!(all.as_object().unwrap().len(), 3);
+    // Nobody named the part's main load, so its corners are not asked for.
+    assert_eq!(all.as_object().unwrap().len(), 7);
+    let loaded = worker_request(&loaded(), &Check::ALL).unwrap();
+    assert_eq!(loaded.as_object().unwrap().len(), WORKER.len());
     assert_eq!(worker_request(&limits(), &[Check::BuildVolume]), None);
     assert_eq!(worker_request(&limits(), &[]), None);
     // A check that cannot run asks the worker for nothing.
@@ -149,6 +207,58 @@ fn a_wall_answer_that_lacks_its_thickness_is_refused() {
     }
 }
 
+/// One result, read from the answer `measured` to `check` alone.
+fn read_one(check: Check, measured: Value) -> Result<CheckResult, Error> {
+    let answer = json!({ "part": "p", check.name(): measured });
+    let results = read_answer(&loaded(), &[check], &answer)?;
+    let [result] = results.try_into().unwrap();
+    Ok(result)
+}
+
+#[test]
+fn a_hole_and_a_bridge_warn_past_their_limits_and_pass_at_them() {
+    for (check, key, limit) in [
+        (Check::HorizontalHole, "widest_mm", 6.35),
+        (Check::Bridge, "longest_mm", 10.0),
+    ] {
+        let at = |mm: Value| read_one(check, json!({ key: mm, "faces": ["b.side[h]"] })).unwrap();
+        let past = at(json!(13.0));
+        assert_eq!(past.status, Status::Warn, "{check}");
+        assert_eq!((past.value_mm, past.limit_mm), (Some(13.0), Some(limit)));
+        assert_eq!(past.faces, Some(vec!["b.side[h]".to_string()]));
+        assert_eq!(past.count, None);
+        for passes in [limit, limit + LENGTH_SLACK_MM / 2.0, 1.0] {
+            assert_eq!(at(json!(passes)).status, Status::Pass, "{check} {passes}");
+        }
+        // None there to measure.
+        let none = at(Value::Null);
+        assert_eq!((none.status, none.value_mm), (Status::Pass, None));
+        let err = read_one(check, json!({ "faces": [] })).unwrap_err();
+        assert_eq!(err, Error::Answer(format!("gives no {check} {key}")));
+    }
+}
+
+/// F-504: a layer in mid-air fails, a hollow that keeps its support warns,
+/// and a sharp corner is only a note.
+#[test]
+fn an_island_fails_a_trapped_hollow_warns_and_a_sharp_corner_is_a_note() {
+    for (check, status) in [
+        (Check::Island, Status::Fail),
+        (Check::TrappedVolume, Status::Warn),
+        (Check::SharpCorner, Status::Note),
+    ] {
+        let found = read_one(check, json!({ "count": 2, "faces": ["b", "a"] })).unwrap();
+        assert_eq!((found.status, found.count), (status, Some(2)), "{check}");
+        assert_eq!(found.faces, Some(vec!["a".to_string(), "b".into()]));
+        let none = read_one(check, json!({ "count": 0, "faces": [] })).unwrap();
+        assert_eq!((none.status, none.count), (Status::Pass, Some(0)));
+        for bad in [json!(null), json!(-1), json!(1.5), json!("2")] {
+            let err = read_one(check, json!({ "count": bad, "faces": [] })).unwrap_err();
+            assert_eq!(err, Error::Answer(format!("gives no {check} count")));
+        }
+    }
+}
+
 #[test]
 fn an_overhang_past_the_limit_warns_with_its_faces() {
     let answer = json!({ "part": "p", "overhang": {
@@ -174,7 +284,13 @@ fn an_overhang_at_the_limit_passes() {
     for angle in [0.0, 45.0, 45.0 + ANGLE_SLACK_DEG / 2.0] {
         let mut answer = walls(1.0, 1.0);
         answer["overhang"]["angle_deg"] = json!(angle);
-        let results = read_answer(&limits(), &Check::ALL, &answer).unwrap();
+        let wanted = [
+            Check::Overhang,
+            Check::MinWall,
+            Check::SmallestFeature,
+            Check::BuildVolume,
+        ];
+        let results = read_answer(&limits(), &wanted, &answer).unwrap();
         assert_eq!(results.len(), 3, "only the worker's checks");
         assert_eq!(results[0].status, Status::Pass, "{angle}");
     }
@@ -378,6 +494,9 @@ fn the_worst_status_decides_a_part_s_badge() {
     let fail = CheckResult::new(Check::SmallestFeature, Status::Fail);
     assert_eq!(worst(&[]), None);
     assert_eq!(worst(std::slice::from_ref(&pass)), Some(Status::Pass));
+    let note = CheckResult::new(Check::SharpCorner, Status::Note);
+    assert_eq!(worst(&[note.clone(), pass.clone()]), Some(Status::Note));
+    assert_eq!(worst(&[note, warn.clone()]), Some(Status::Warn));
     assert_eq!(worst(&[pass.clone(), warn.clone()]), Some(Status::Warn));
     assert_eq!(worst(&[fail, pass, warn]), Some(Status::Fail));
 }
@@ -434,6 +553,15 @@ fn kept_results_follow_the_version_and_the_limits() {
         ..limits.clone()
     };
     assert_ne!(a, Kept::key("v1", "", Check::Overhang, &tighter));
+    // The corners follow the load, which is no part of the version.
+    let along = |load| {
+        let limits = Limits {
+            load: Some(load),
+            ..limits.clone()
+        };
+        Kept::key("v1", "", Check::SharpCorner, &limits)
+    };
+    assert_ne!(along(Axis::X), along(Axis::Z));
     // A wall check follows its own limits only.
     let wall = Kept::key("v1", "", Check::MinWall, &limits);
     assert_eq!(wall, Kept::key("v1", "", Check::MinWall, &tighter));
