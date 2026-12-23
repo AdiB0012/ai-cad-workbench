@@ -13,6 +13,7 @@ const EMPTY: Slices = {
   parameters: [],
   skeleton: [],
   places: [],
+  plates: [],
   history: { undo: [], redo: [] },
   recovery: null,
   meshes: [],

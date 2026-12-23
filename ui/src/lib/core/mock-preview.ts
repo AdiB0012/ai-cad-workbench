@@ -3,7 +3,7 @@
 // committed one. The mock keeps no part fields and has no tool that sets
 // an alias or moves a feature, so its preview has no such rows;
 // src/lib/preview.test.ts covers their wording. Its skeleton and places come
-// from ./mock-assembly.
+// from ./mock-assembly, its plates from ./mock-plate.
 import { mockWeight } from './mock-mass';
 import type { MockBox } from './mock-mesh';
 import { evaluated, volume } from './mock-model';
@@ -43,7 +43,7 @@ export function mockPreview(
   boxes: Map<string, MockBox>,
   stagedBoxes: Map<string, MockBox>,
   materials: MaterialsView,
-): Omit<PreviewView, 'skeleton' | 'places'> {
+): Omit<PreviewView, 'skeleton' | 'places' | 'plates'> {
   const handles = (mesh: PartMesh | undefined) => JSON.stringify(mesh?.bodies.map((b) => b.handle) ?? null);
   const meshes = ghost.filter(
     (mesh) => handles(mesh) !== handles(committed.meshes.find((m) => m.part === mesh.part)),

@@ -98,6 +98,8 @@ export class EditMenu {
     const named = 'part' in start ? { a: null, b: null } : start;
     this.joint = named.b ? named : (this.touching?.(start) ?? named);
     if (this.joint.b) view.dialog = 'joint';
+    // The next click is on another part, and Print prep shows one alone.
+    else if (view.mode === 'print') view.mode = 'design';
   }
 
   /** Measures the selected faces or edges with the core's `measure@1` (F-109). */

@@ -2,10 +2,11 @@
 // mode each part stands as it was modeled. In Assemble mode it stands at
 // each of its places, so one part may show several times; a part in no
 // place shows as modeled until it gets one, and a place the core could not
-// work out shows nothing (F-111). The core works the poses out: the window
-// only draws there.
+// work out shows nothing (F-111). In Print prep one part shows alone, as it
+// lies on the plate it prints on (F-506). The core works the poses out: the
+// window only draws there.
 import type { Mode } from '../modes';
-import type { PartMesh, PlaceChange, PlaceView, Pose } from '../core';
+import type { OnPlate, PartMesh, PlaceChange, PlaceView, Pose } from '../core';
 import type { LoadedBody } from './loader';
 import type { SceneBody } from './scene';
 
@@ -83,6 +84,28 @@ export function ghostOf(mode: Mode['id'], staged: PartMesh[], meshes: PartMesh[]
     drawn.add(mesh.part);
   }
   return { meshes: [...staged, ...meshes.filter((m) => drawn.has(m.part) && !altered.has(m.part))], stands };
+}
+
+/**
+ * The bodies of the part on the plate, as it lies there. Bought parts stand
+ * in it for reference and do not print, so they do not show (F-401).
+ */
+export function plateStands(meshes: PartMesh[], on: OnPlate | null): Stand[] {
+  const mesh = meshes.find((m) => m.part === on?.part);
+  if (!mesh || !on?.pose) return [];
+  return at({ ...mesh, bodies: mesh.bodies.filter((body) => !body.standard_part) }, null, on.pose);
+}
+
+/**
+ * The ghost of a waiting change on the plate: the part as the change makes
+ * it and lays it down, or nothing when it leaves the part and how it lies
+ * alone.
+ */
+export function plateGhost(staged: PartMesh[], meshes: PartMesh[], now: OnPlate | null, then: OnPlate | null): Ghost {
+  const altered = staged.some((mesh) => mesh.part === then?.part);
+  if (!then?.pose || (!altered && JSON.stringify(then.pose) === JSON.stringify(now?.pose))) return { meshes: [], stands: [] };
+  const drawn = (altered ? staged : meshes).filter((mesh) => mesh.part === then.part);
+  return { meshes: drawn, stands: plateStands(drawn, then) };
 }
 
 /**

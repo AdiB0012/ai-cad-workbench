@@ -15,12 +15,14 @@
   import { nameProblem, sizeLabel, suggestName } from '../lib/edit/parameters';
   import { t } from '../lib/i18n/index.svelte';
   import { byline } from '../lib/intent';
+  import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
   import Icon from './Icon.svelte';
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
+  const view = getContext<View>('view');
   const selection = $derived(core.selection);
   const name = $derived(selection ? `${selection.part}.${selection.feature.id}` : '');
   /** The inputs the panel lists, a group's fields each on a row of their own. */
@@ -75,6 +77,7 @@
         params: () => ({ what: sizeLabel(size, t), feature: name, count: String(size.places), value: size.value }),
         run: () => {
           naming = { feature: name, field: size.field, name: suggestName(sel.part, sel.feature, size, taken) };
+          view.showTree();
           void tick().then(() => nameField?.select());
         },
       }),

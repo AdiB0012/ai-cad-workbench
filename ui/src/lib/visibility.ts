@@ -17,6 +17,9 @@ export function pickedParts(core: CoreState): string[] {
   return selected.length > 0 ? selected : core.selection ? [core.selection.part] : [];
 }
 
+/** Why no part can be hidden now: Print prep shows the one on the plate alone. */
+const onPlate = (view: View) => (view.mode === 'print' ? ('parts.onePlate' as const) : null);
+
 /** Fits the view to what it shows, once the viewport has drawn the change. */
 function fit(actions: Actions): void {
   void tick().then(() => actions.has('viewport.fit') && actions.run('viewport.fit'));
@@ -41,7 +44,8 @@ export function registerVisibilityActions(actions: Actions, core: CoreState, vie
     label: () => (several() ? 'parts.onlyThese' : 'parts.only'),
     title: () => 'parts.onlyTitle',
     shortcut: 'I',
-    enabled: () => pickedParts(core).length > 0 && core.parts.length > 1,
+    enabled: () => !onPlate(view) && pickedParts(core).length > 0 && core.parts.length > 1,
+    why: () => onPlate(view),
     pressed: () => view.showsOnly(pickedParts(core), all()),
     run: () => toggleOnly(actions, core, view, pickedParts(core)),
   });
@@ -53,7 +57,8 @@ export function registerVisibilityActions(actions: Actions, core: CoreState, vie
     },
     title: () => 'parts.hideTitle',
     shortcut: 'H',
-    enabled: () => pickedParts(core).length > 0,
+    enabled: () => !onPlate(view) && pickedParts(core).length > 0,
+    why: () => onPlate(view),
     run: () => view.setHidden(pickedParts(core), !away()),
   });
   actions.register({
@@ -61,7 +66,8 @@ export function registerVisibilityActions(actions: Actions, core: CoreState, vie
     label: () => 'parts.showAll',
     title: () => 'parts.showAllTitle',
     shortcut: 'Shift+H',
-    enabled: () => view.hidden.size > 0,
+    enabled: () => !onPlate(view) && view.hidden.size > 0,
+    why: () => onPlate(view),
     run: () => {
       view.hidden.clear();
       fit(actions);
@@ -76,6 +82,8 @@ export function registerPartVisibility(actions: Actions, core: CoreState, view: 
       id: `part.eye.${part}`,
       label: () => (view.hidden.has(part) ? 'part.show' : 'part.hide'),
       params: () => ({ part }),
+      enabled: () => !onPlate(view),
+      why: () => onPlate(view),
       run: () => view.setHidden([part], !view.hidden.has(part)),
     }),
     actions.register({
@@ -83,7 +91,8 @@ export function registerPartVisibility(actions: Actions, core: CoreState, view: 
       label: () => 'part.only',
       title: () => 'part.onlyTitle',
       params: () => ({ part }),
-      enabled: () => core.parts.length > 1,
+      enabled: () => !onPlate(view) && core.parts.length > 1,
+      why: () => onPlate(view),
       pressed: () => view.showsOnly([part], core.parts.map((p) => p.id)),
       run: () => toggleOnly(actions, core, view, [part]),
     }),

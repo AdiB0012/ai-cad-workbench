@@ -16,6 +16,7 @@
   import { nameProblem, usersOf } from '../lib/edit/parameters';
   import { expressionAt, literal, sliderRange } from '../lib/edit/slider';
   import { t } from '../lib/i18n/index.svelte';
+  import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
   import Icon from './Icon.svelte';
@@ -33,6 +34,7 @@
   } = $props();
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
+  const view = getContext<View>('view');
 
   const users = $derived(usersOf(parameter.used_by));
   const taken = $derived(core.parameters.map((p) => p.name));
@@ -148,6 +150,7 @@
         params: () => ({ name }),
         run: () => {
           renaming = name;
+          view.showTree();
           void tick().then(() => nameField?.select());
         },
       }),

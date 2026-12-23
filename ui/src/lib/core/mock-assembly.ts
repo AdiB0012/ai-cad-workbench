@@ -65,7 +65,7 @@ function about(axis: 0 | 1 | 2, degrees: number): Matrix {
 }
 
 /** The shortest turn from `from` to `to`, unit vectors; half a turn is about Z, or about X for one along Z. */
-function shortestTurn(from: Vec3, to: Vec3): Matrix {
+export function shortestTurn(from: Vec3, to: Vec3): Matrix {
   const cos = dot(from, to);
   if (cos < -1 + 1e-9) return about(Math.abs(from[2]) > 0.5 ? 0 : 2, 180);
   const w: Vec3 = [from[1] * to[2] - from[2] * to[1], from[2] * to[0] - from[0] * to[2], from[0] * to[1] - from[1] * to[0]];

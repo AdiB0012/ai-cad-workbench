@@ -2,21 +2,23 @@
   // The prints of the part in view (F-903): each record the user made,
   // newest first, with the version it was printed from and what it was
   // printed with. A record of a version the part no longer has is marked
-  // outdated; the core derives that, never stores it (AD-14). "Mark as
-  // printed…" opens a short form whose Record button sends record_print as
-  // one hand edit, so it is one undo step (F-107). No model may call that
-  // tool, and the right-click menu offers none a model may not (AC-23), so
-  // the form lives here. The part in view is the one the viewport's line
-  // names: the last thing selected, else the picked feature's part. The
+  // outdated, with the edit since; the core derives that, never stores it
+  // (AD-14, F-905). "Mark as printed…" opens a short form whose Record
+  // button sends record_print as one hand edit, so it is one undo step
+  // (F-107). No model may call that tool, and the right-click menu offers
+  // none a model may not (AC-23), so the form lives here. The part in view
+  // is the one the viewport's line names: the last thing selected, else the
+  // picked feature's part, and in Print prep the one on the plate. There the
+  // prints stand beside the assistant, elsewhere in the project panel. The
   // print the core names asks how each hole, seat and joint fits
   // (FitReport), and where one does not, the app proposes the correction
   // (FitCorrection, F-904).
   import { getContext, tick, untrack } from 'svelte';
-  import type { Actions } from '../lib/actions';
-  import type { EditResult, PrintView } from '../lib/core';
+  import type { PrintView } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
   import { t } from '../lib/i18n/index.svelte';
   import { writtenAt } from '../lib/intent';
+  import { outdatedText, partShown } from '../lib/print-prep';
   import { jumpTo } from '../lib/reveal';
   import { targetLine } from '../lib/target';
   import { saidLine } from '../lib/fits';
@@ -30,10 +32,9 @@
   const NOTE_MAX = 300;
 
   const core = getContext<CoreState>('core');
-  const actions = getContext<Actions>('actions');
   const view = getContext<View>('view');
 
-  const shown = $derived(core.partInView);
+  const shown = $derived(partShown(core, view));
   /** The part has a print of its version now that the user can report on. */
   const asked = $derived(shown?.prints.some((p) => p.asks && !p.outdated) ?? false);
 
@@ -43,17 +44,9 @@
     return [...rows, ...print.past].map(saidLine);
   }
 
-  /** The part the form is open for, or `null`, and the project it is in. */
-  let formFor = $state<string | null>(null);
-  let formIn = $state('');
-  let result = $state<'ok' | 'failed'>('ok');
-  let note = $state('');
-  let sending = $state(false);
-  /** The core's refusal of the last Record, until the form closes. */
-  let answer = $state<EditResult | null>(null);
+  /** The form that records a print, open for the part shown. The window keeps it (F-903). */
+  const recording = $derived(view.recording?.part === shown?.id ? view.recording : null);
   let form = $state<HTMLElement>();
-
-  const open = $derived(formFor !== null && formFor === shown?.id);
 
   let list = $state<HTMLElement>();
 
@@ -78,75 +71,17 @@
   $effect(() => {
     const id = shown?.id;
     const folder = core.project?.folder ?? '';
-    if (formFor !== null && (id !== formFor || folder !== formIn)) untrack(close);
+    const open = view.recording;
+    if (open && (id !== open.part || folder !== open.folder)) untrack(() => (view.recording = null));
   });
 
-  async function start(part: string): Promise<void> {
-    if (shown?.id !== part) {
-      await core.selectTarget({ part: { part } }, false);
-    }
-    formFor = part;
-    formIn = core.project?.folder ?? '';
-    result = 'ok';
-    note = '';
-    answer = null;
-    await tick();
-    form?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
-  }
-
-  function close(): void {
-    formFor = null;
-    answer = null;
-  }
-
-  async function record(): Promise<void> {
-    const part = formFor;
-    const folder = formIn;
-    if (part === null || sending) return;
-    sending = true;
-    const text = note.trim();
-    const label = t(result === 'ok' ? 'prints.labelOk' : 'prints.labelFailed', { part });
-    const done = await core.edit('record_print', { part, result, ...(text ? { note: text } : {}) }, label);
-    sending = false;
-    // The answer is for the form that sent it, not one opened since.
-    if (formFor !== part || formIn !== folder) return;
-    if (done?.ok) {
-      close();
-    } else {
-      answer = done;
-    }
-  }
-
-  // Each part's "Mark as printed…" is an action, so the palette lists it
-  // (NF-20); the form's buttons are actions too.
-  $effect.pre(() => {
-    const ids = core.parts.map((part) => part.id);
-    const removes = [
-      ...ids.map((id) =>
-        actions.register({
-          id: `print.record.${id}`,
-          label: () => 'prints.mark',
-          title: () => 'prints.markOf',
-          params: () => ({ part: id }),
-          run: () => void start(id),
-        }),
-      ),
-      actions.register({
-        id: 'print.record.submit',
-        label: () => 'prints.record',
-        palette: false,
-        enabled: () => open && !sending,
-        run: () => void record(),
-      }),
-      actions.register({
-        id: 'print.record.cancel',
-        label: () => 'prints.cancel',
-        palette: false,
-        enabled: () => open,
-        run: close,
-      }),
-    ];
-    return () => removes.forEach((remove) => remove());
+  // A form just opened takes the focus, once the palette or the menu that
+  // opened it has given its own back.
+  $effect(() => {
+    const fields = form;
+    if (!fields || !recording?.opened) return;
+    untrack(() => (recording.opened = false));
+    void tick().then(() => fields.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus());
   });
 
   function made(print: PrintView): string {
@@ -156,7 +91,7 @@
   function onkeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
       event.stopPropagation();
-      close();
+      view.recording = null;
     }
   }
 </script>
@@ -187,6 +122,7 @@
                 {/if}
               </p>
               <p class="what">{t('prints.version', { version: print.version })} · {made(print)}</p>
+              {#if print.outdated}<p class="what">{outdatedText(print)}</p>{/if}
               {#if print.note}<p class="note">{print.note}</p>{/if}
               {#each said(print) as line, i (i)}<p class="what">{line}</p>{/each}
               {#if print.asks}
@@ -200,19 +136,19 @@
         </ul>
       {/if}
       <FitCorrection part={shown} />
-      {#if open}
+      {#if recording}
         <!-- Escape closes the form from any field inside it. -->
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <div class="form" role="group" aria-label={t('prints.formOf', { part: shown.id })} bind:this={form} {onkeydown}>
           <fieldset>
             <legend>{t('prints.result')}</legend>
-            <label><input type="radio" name="print-result" value="ok" bind:group={result} /> {t('prints.ok')}</label>
-            <label><input type="radio" name="print-result" value="failed" bind:group={result} /> {t('prints.failed')}</label>
+            <label><input type="radio" name="print-result" value="ok" bind:group={recording.result} /> {t('prints.ok')}</label>
+            <label><input type="radio" name="print-result" value="failed" bind:group={recording.result} /> {t('prints.failed')}</label>
           </fieldset>
           <p class="hint">{t('prints.formHint')}</p>
           <label class="field" for="print-note">{t('prints.note')} <span class="optional">{t('form.optional')}</span></label>
-          <textarea id="print-note" rows="2" maxlength={NOTE_MAX} placeholder={t('prints.notePlaceholder')} bind:value={note}></textarea>
-          {#if answer}<EditResultLine result={answer} />{/if}
+          <textarea id="print-note" rows="2" maxlength={NOTE_MAX} placeholder={t('prints.notePlaceholder')} bind:value={recording.note}></textarea>
+          {#if recording.answer}<EditResultLine result={recording.answer} />{/if}
           <div class="buttons">
             <ActionButton id="print.record.cancel" variant="text" tone="secondary" />
             <ActionButton id="print.record.submit" variant="text" tone="primary" />

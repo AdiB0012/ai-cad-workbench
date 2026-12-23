@@ -1,0 +1,202 @@
+// Print prep (spec section 7, "Modes"; F-903 to F-906): which part lies on
+// the plate, what each part needs before, on and after the printer, and
+// what each print record says. The core derives a part's lifecycle and
+// which edit made a print outdated (AD-14, F-905); this file only sorts and
+// words them. Names of edits and parts show as text (F-810).
+import type { MadeFor, OnPlate, PartChecks, PartMesh, PartView, PrintView } from './core';
+import type { CoreState } from './core-state.svelte';
+import { fitOrigin, fitsStep, listed } from './fits';
+import { locale, t, type MessageKey } from './i18n/index.svelte';
+import { lifecycleLabel } from './lifecycle';
+import { showsOrientation } from './orientation';
+import type { View } from './view.svelte';
+
+/** What a part needs next, as the list above the project tree groups the parts. */
+export type PrintNeed = 'report' | 'print' | 'reprint' | 'export' | 'check' | 'done';
+
+/** The groups in the list's order, the nearest to done first, and the finished parts last. */
+export const NEEDS: readonly { need: PrintNeed; title: MessageKey }[] = [
+  { need: 'report', title: 'prep.need.report' },
+  { need: 'print', title: 'prep.need.print' },
+  { need: 'reprint', title: 'prep.need.reprint' },
+  { need: 'export', title: 'prep.need.export' },
+  { need: 'check', title: 'prep.need.check' },
+  { need: 'done', title: 'prep.need.done' },
+];
+
+/**
+ * What a part needs. One whose good print is of an earlier version is on
+ * the reprint list, whatever its new version still needs (F-905).
+ */
+export function needOf({ lifecycle }: PartView): PrintNeed {
+  if (lifecycle.outdated) return 'reprint';
+  switch (lifecycle.status) {
+    case 'planned':
+    case 'modeled':
+      return 'check';
+    case 'checked':
+      return 'export';
+    case 'print_ready':
+      return 'print';
+    case 'printed':
+      return 'report';
+    case 'fit_confirmed':
+      return 'done';
+  }
+}
+
+export interface PrintGroup {
+  need: PrintNeed;
+  title: MessageKey;
+  parts: PartView[];
+}
+
+/** Every part once, by what it needs; a need without a part has no group. */
+export function printGroups(parts: readonly PartView[]): PrintGroup[] {
+  return NEEDS.map((group) => ({ ...group, parts: parts.filter((part) => needOf(part) === group.need) })).filter(
+    (group) => group.parts.length > 0,
+  );
+}
+
+/**
+ * The part on the plate: the one in view, else the last one that was, else
+ * the first of the list. The window never selects it by itself, since the
+ * assistant reads the selection (F-110).
+ */
+export function partOnPlate(core: CoreState, view: View): PartView | null {
+  return core.partInView ?? core.parts.find((part) => part.id === view.plated) ?? printGroups(core.parts)[0]?.parts[0] ?? null;
+}
+
+/** The part the window speaks of: in Print prep the one on the plate, elsewhere the one in view. */
+export function partShown(core: CoreState, view: View): PartView | null {
+  return view.mode === 'print' ? partOnPlate(core, view) : core.partInView;
+}
+
+/** How `part` lies on its plate, or `null` without a target that can be used. */
+export function plateOf(plates: readonly OnPlate[], part: string | undefined): OnPlate | null {
+  return plates.find((on) => on.part === part) ?? null;
+}
+
+/** The print of `part` the user is asked to report on (F-904). */
+export function askedPrint(part: PartView | null): PrintView | null {
+  return part?.prints.find((print) => print.asks) ?? null;
+}
+
+/** Whether the good print of `part` is on another printer or in another material than the part is made for now, so none says how it fits (F-904). */
+export function printedElsewhere(part: PartView | null): boolean {
+  return part !== null && !askedPrint(part) && part.prints.some((print) => print.result === 'ok' && print.other_target && !print.outdated);
+}
+
+/** The good print that counts for a part: the newest. Records come newest first. */
+function lastGood(part: PartView): PrintView | undefined {
+  return part.prints.find((print) => print.result === 'ok');
+}
+
+/** The day a print was recorded, such as "22 Dec 2026". */
+export function printedOn(print: PrintView): string {
+  return new Intl.DateTimeFormat(locale(), { dateStyle: 'medium' }).format(new Date(print.at));
+}
+
+/** What made a print outdated: the edit by its name in the history, or that none is known (F-905). */
+export function outdatedText(print: PrintView): string {
+  return print.outdated_by === null ? t('prep.outdatedUnknown') : t('prep.outdatedBy', { edit: print.outdated_by });
+}
+
+/** What the list says at the end of a part's row: its status, or the version of the print it speaks of. */
+export function rowStatus(part: PartView): string {
+  const print = lastGood(part);
+  switch (needOf(part)) {
+    case 'report':
+    case 'done':
+      return print ? printedOn(print) : lifecycleLabel(part.lifecycle, t);
+    default:
+      // The group says that the print is outdated.
+      return lifecycleLabel({ ...part.lifecycle, outdated: false }, t);
+  }
+}
+
+/** The line below a part's name, or `null` for none. */
+export function rowNote(part: PartView): string | null {
+  const print = lastGood(part);
+  switch (needOf(part)) {
+    case 'reprint':
+      return print ? outdatedText(print) : null;
+    case 'print':
+      return part.prints.some((p) => p.result === 'failed' && !p.outdated) ? t('prep.lastFailed') : null;
+    case 'report':
+      if (part.fits_off.length > 0) return t('prep.fitsOff', { features: listed(part.fits_off) });
+      return printedElsewhere(part) ? t('prep.whyPrintAgain') : null;
+    default:
+      return null;
+  }
+}
+
+/** What a print record says of the part now, as the table of print records shows it. */
+export type PrintStanding = 'failed' | 'outdated' | 'confirmed' | 'other' | 'off' | 'pending' | 'ok';
+
+export function standingOf(print: PrintView): PrintStanding {
+  if (print.result === 'failed') return 'failed';
+  if (print.outdated) return 'outdated';
+  if (print.confirmed) return 'confirmed';
+  if (print.other_target) return 'other';
+  if (print.fits.some((row) => row.fit !== null && row.fit !== 'fits')) return 'off';
+  return print.asks ? 'pending' : 'ok';
+}
+
+const STANDINGS: Record<PrintStanding, MessageKey> = {
+  failed: 'prep.standing.failed',
+  outdated: 'prints.outdated',
+  confirmed: 'lifecycle.fit_confirmed',
+  other: 'prep.standing.other',
+  off: 'prep.standing.off',
+  pending: 'prep.standing.pending',
+  ok: 'prints.ok',
+};
+
+/** The standing in words, with the edit that made a print outdated and the fits that are off. */
+export function standingText(print: PrintView): string {
+  const standing = standingOf(print);
+  const words = [t(STANDINGS[standing])];
+  if (standing === 'outdated' && print.outdated_by !== null) words.push(print.outdated_by);
+  if (standing === 'off') words.push(listed(print.fits.filter((row) => row.fit !== null && row.fit !== 'fits').map((row) => row.feature)));
+  return words.join(' · ');
+}
+
+/** Every print of the project, newest first, each with its part. */
+export function printRecords(parts: readonly PartView[]): { part: string; print: PrintView }[] {
+  return parts.flatMap((part) => part.prints.map((print) => ({ part: part.id, print }))).sort((a, b) => b.print.id - a.print.id);
+}
+
+/**
+ * Why the plate is empty: the part has no target, or one that cannot be
+ * used, the face it lay on is gone, or it has no body yet. `null` while it
+ * lies there, and while it rebuilds or does not rebuild, which the view
+ * says for itself.
+ */
+export function whyOffPlate(
+  on: OnPlate | null,
+  made: MadeFor | null,
+  mesh: PartMesh | undefined,
+  checks: PartChecks | undefined,
+): 'target' | 'unreadable' | 'lost' | 'empty' | null {
+  if (!on) return made ? 'unreadable' : 'target';
+  if (on.pose || !mesh || mesh.state !== 'ready') return null;
+  if (checks && checks.orientation.lost !== null) return 'lost';
+  return mesh.bodies.some((body) => !body.standard_part) ? null : 'empty';
+}
+
+/** Whether the Checks tab has something to say on how `part` lies, for the Orient button. */
+export function canOrient(checks: PartChecks | undefined): boolean {
+  return checks !== undefined && showsOrientation(checks);
+}
+
+/** What the printer's card says of the fit table a target builds with, and what the user can do about it (F-501). */
+export function fitTable(made: MadeFor | null, checks: PartChecks | undefined): { text: MessageKey; ok: boolean; step: 'apply' | 'coupon' | null } | null {
+  if (!made?.target) return null;
+  // The flag of a part that uses the table knows of a better one in Settings, and of a default one that prints corrected.
+  const flag = checks?.fits ?? null;
+  const apply = flag !== null && fitsStep(flag, made) === 'apply';
+  if (made.target.calibrated) return { text: 'prep.table.calibrated', ok: true, step: apply ? 'apply' : null };
+  const corrected = flag !== null && fitOrigin(flag.fit_source) === 'corrected';
+  return { text: corrected ? 'prep.table.corrected' : 'prep.table.default', ok: false, step: apply ? 'apply' : 'coupon' };
+}

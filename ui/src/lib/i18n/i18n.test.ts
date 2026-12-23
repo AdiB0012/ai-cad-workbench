@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import german from './de.json?raw';
+import english from './en.json?raw';
 import { LOCALES, locale, messageKeys, setLocale, systemLocale, t } from './index.svelte';
 
 afterEach(() => setLocale('en'));
@@ -6,6 +8,17 @@ afterEach(() => setLocale('en'));
 describe('messages', () => {
   it('German has exactly the English keys', () => {
     expect(messageKeys('de')).toEqual(messageKeys('en'));
+  });
+
+  // JSON keeps the last of two entries with one key and says nothing, so a
+  // merge of two branches can change a text that neither of them touched.
+  it.each([
+    ['en', english],
+    ['de', german],
+  ])('%s.json holds each key once', (_, text) => {
+    const keys = [...text.matchAll(/^\s*"([^"]+)":/gm)].map((match) => match[1]!);
+    expect(keys.length).toBeGreaterThan(messageKeys('en').length - 1);
+    expect(keys.filter((key, i) => keys.indexOf(key) !== i)).toEqual([]);
   });
 
   it('no message is empty', () => {

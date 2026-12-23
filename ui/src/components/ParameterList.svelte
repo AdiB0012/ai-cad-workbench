@@ -8,6 +8,7 @@
   import type { CoreState } from '../lib/core-state.svelte';
   import { nameProblem } from '../lib/edit/parameters';
   import { t } from '../lib/i18n/index.svelte';
+  import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
   import Icon from './Icon.svelte';
@@ -15,6 +16,7 @@
 
   const core = getContext<CoreState>('core');
   const actions = getContext<Actions>('actions');
+  const view = getContext<View>('view');
 
   let adding = $state(false);
   let name = $state('');
@@ -79,6 +81,8 @@
           close();
         } else {
           adding = true;
+          // From the palette the form opens in a tree that Print prep folds away.
+          view.showTree();
           void tick().then(() => nameField?.focus());
         }
       },

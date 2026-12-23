@@ -48,6 +48,7 @@ describe('mocked core', () => {
       'meshes',
       'parameters',
       'parts',
+      'plates',
       'printers',
       'project',
       'targets',

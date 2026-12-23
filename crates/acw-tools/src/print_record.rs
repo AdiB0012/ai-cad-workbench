@@ -88,6 +88,7 @@ pub fn record_print(input: &RecordPrintInput, model: &ProjectState) -> Result<Ou
             at: String::new(),
             drawn_mm,
             fit: None,
+            outdated_by: None,
         },
     );
     let mut short = version;
