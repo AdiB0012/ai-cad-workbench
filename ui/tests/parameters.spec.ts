@@ -178,16 +178,19 @@ test('the plan card names the sizes to change later, and the user can take one o
     (input) => {
       const core = window.__acwMockCore;
       core?.scriptReply({ pieces: ['A plan.'], calls: [{ id: 'p', tool: 'submit_plan', input, state: 'ok', code: null, detail: null }] });
-      core?.scriptReply({
-        pieces: ['Built.'],
-        verdict: {
-          checks: [
-            { id: 'long', status: 'passed', measured_mm: 60, detail: null },
-            { id: 'parameters.length', status: 'passed', measured_mm: null, detail: null },
-            { id: 'parameters.edge', status: 'failed', measured_mm: null, detail: 'no feature uses edge' },
-          ],
-        },
-      });
+      // A failed Verify sends the model back at once, three rounds in all: the last one stays.
+      for (let round = 0; round < 3; round += 1) {
+        core?.scriptReply({
+          pieces: ['Built.'],
+          verdict: {
+            checks: [
+              { id: 'long', status: 'passed', measured_mm: 60, detail: null },
+              { id: 'parameters.length', status: 'passed', measured_mm: null, detail: null },
+              { id: 'parameters.edge', status: 'failed', measured_mm: null, detail: 'no feature uses edge' },
+            ],
+          },
+        });
+      }
     },
     plan,
   );
@@ -205,6 +208,7 @@ test('the plan card names the sizes to change later, and the user can take one o
   const [approved] = (await sent(page, 'chat_approve')) as [{ edited: { parameters: unknown } }];
   expect(approved.edited.parameters).toEqual([plan.parameters[0], plan.parameters[2]]);
 
+  await expect(card).toContainText('The app checked the build 3 times.');
   // Each size has the app's mark, and the plan's own check keeps its place.
   await expect(sizes).toHaveText([/Holds\s*length = 60 mm/, /Fails\s*edge = 5 mm\s*no feature uses edge/]);
   await expect(card.getByRole('list', { name: 'Done when' }).getByRole('listitem')).toHaveText([/Holds\s*motor_mount: size along X/]);

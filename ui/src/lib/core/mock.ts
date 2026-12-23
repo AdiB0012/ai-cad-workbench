@@ -819,6 +819,11 @@ export interface MockCore extends Core {
   pickFolder(folder: string | null): void;
   /** Makes `command` take `ms` milliseconds, like a busy core. */
   slow(command: CommandName, ms: number): void;
+  /**
+   * Keeps every answer of `command` back until the returned function is called,
+   * so a test can look at the wait however slow its machine is.
+   */
+  hold(command: CommandName): () => void;
   /** Loses the next `count` patches on the way, so the UI sees a gap. */
   dropPatches(count: number): void;
   /** Makes the open project's autosave fail with `failure`, or work again with `null`. */
@@ -1643,6 +1648,7 @@ export function createMockCore(
   const calls: MockCall[] = [];
   const handlers = new Set<(patch: Patch) => void>();
   const delays = new Map<CommandName, number>();
+  const holds = new Map<CommandName, Promise<void>>();
   /** Why read tools fail now, or `null`. */
   let readFailure: Failure | null = null;
   let startMs: number | null = null;
@@ -3198,6 +3204,16 @@ export function createMockCore(
     slow(command, ms) {
       delays.set(command, ms);
     },
+    hold(command) {
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      holds.set(command, held);
+      return () => {
+        // A later hold of the same command stands.
+        if (holds.get(command) === held) holds.delete(command);
+        release();
+      };
+    },
     dropPatches(count) {
       dropping = count;
     },
@@ -3329,6 +3345,10 @@ export function createMockCore(
       const delay = delays.get(command);
       if (delay) {
         await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+      const held = holds.get(command);
+      if (held) {
+        await held;
       }
       // The core sends the patch, also after a failure, then answers.
       try {
