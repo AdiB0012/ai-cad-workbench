@@ -10,15 +10,23 @@
 //! its part's version is the one it names (AD-14). Undoing back to the
 //! printed geometry makes the print current again.
 //!
+//! Once the user has tried the part, the record also holds how its holes,
+//! seats and joints fit (F-904). A record whose report confirms every fit
+//! makes the part Fit confirmed ([`fit_confirmed`]).
+//!
 //! Records live in [`ProjectState`] and change through [`ChangeSet`]s like
 //! every other item, so recording a print is journaled and one undo step.
 //! The project folder keeps them in `prints.jsonl`.
 //!
 //! [`ChangeSet`]: crate::ChangeSet
 
+use std::collections::BTreeSet;
+
+pub use acw_rules::feedback::Verdict;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::fits::FitPoint;
 use crate::names::is_identifier;
 use crate::state::ProjectState;
 
@@ -45,8 +53,57 @@ pub enum PrintResult {
     Failed,
 }
 
+/// How one hole, seat or joint of a print fits, in the user's words
+/// (F-904).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeatureFit {
+    /// The feature's id in the version that was printed.
+    pub feature: String,
+    pub fit: Verdict,
+    /// The size the user measured on the print, if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_mm: Option<f64>,
+}
+
+/// The user's report of how a print fits (F-904). A report with no feature
+/// says that a part without sized fits fits as a whole.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FitReport {
+    /// One entry per feature reported, in the order of the part's features.
+    pub features: Vec<FeatureFit>,
+    /// When the user last reported, as RFC 3339. The command path stamps
+    /// it (NF-09).
+    pub at: String,
+}
+
+impl FitReport {
+    /// What the report says of `feature`.
+    pub fn of(&self, feature: &str) -> Option<&FeatureFit> {
+        self.features.iter().find(|f| f.feature == feature)
+    }
+
+    /// Whether anything reported does not fit, so a correction is due.
+    pub fn is_off(&self) -> bool {
+        self.features.iter().any(|f| f.fit != Verdict::Fits)
+    }
+
+    /// The sized fits of a part, `points`, the report says nothing of yet.
+    /// The part is not Fit confirmed while there are any. A plain hole need
+    /// not be reported: its diameter is the design's, and many hold
+    /// nothing.
+    pub fn missing<'a>(&self, points: &'a [FitPoint]) -> Vec<&'a str> {
+        points
+            .iter()
+            .filter(|p| p.basis.from_table && self.of(&p.feature).is_none())
+            .map(|p| p.feature.as_str())
+            .collect()
+    }
+}
+
 /// One print of one part version (D-15).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrintRecord {
     pub part: String,
@@ -66,6 +123,9 @@ pub struct PrintRecord {
     /// When it was recorded, as RFC 3339. The command path stamps it; no
     /// tool and no rebuild reads it (NF-09).
     pub at: String,
+    /// How the print fits, once the user has reported it (F-904).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit: Option<FitReport>,
 }
 
 impl PrintRecord {
@@ -91,6 +151,27 @@ impl PrintRecord {
         }
         if !self.pinned.is_object() {
             return Some("its pinned target values are not a JSON object");
+        }
+        let Some(fit) = &self.fit else {
+            return None;
+        };
+        if self.result == PrintResult::Failed {
+            return Some("it reports the fit of a failed print");
+        }
+        let mut seen = BTreeSet::new();
+        for reported in &fit.features {
+            if !is_identifier(&reported.feature) {
+                return Some("its fit report names a feature by no feature id");
+            }
+            if !seen.insert(&reported.feature) {
+                return Some("its fit report names a feature twice");
+            }
+            if reported
+                .measured_mm
+                .is_some_and(|mm| !mm.is_finite() || mm <= 0.0)
+            {
+                return Some("its fit report holds a measured size that is not above zero");
+            }
         }
         None
     }
@@ -130,6 +211,32 @@ pub fn printed<'a>(
         .last()
 }
 
+/// The newest print of `part` at `version` that came out and whose fit the
+/// user reported: what a correction is worked out from (F-904).
+pub fn reported<'a>(
+    state: &'a ProjectState,
+    part: &str,
+    version: &str,
+) -> Option<(u64, &'a PrintRecord, &'a FitReport)> {
+    state
+        .prints_of(part)
+        .filter(|(_, record)| record.result == PrintResult::Ok && record.version == version)
+        .filter_map(|(id, record)| record.fit.as_ref().map(|fit| (id, record, fit)))
+        .last()
+}
+
+/// Whether `record` confirms the fit of the part whose sized fits are
+/// `points` (F-900, F-904): the user reported every one of them, and
+/// everything reported fits. `points` are those of the version the record
+/// names.
+pub fn fit_confirmed(record: &PrintRecord, points: &[FitPoint]) -> bool {
+    record.result == PrintResult::Ok
+        && record
+            .fit
+            .as_ref()
+            .is_some_and(|fit| !fit.is_off() && fit.missing(points).is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +252,7 @@ mod tests {
             result,
             note: None,
             at: "2026-12-22T10:00:00Z".into(),
+            fit: None,
         }
     }
 
@@ -265,5 +373,104 @@ mod tests {
         // No overflow: the next id is one the state refuses.
         assert_eq!(next_id(&state), MAX_ID + 1);
         assert!(!is_id(next_id(&state)));
+    }
+
+    /// A sized fit, or a plain hole.
+    fn point(feature: &str, from_table: bool) -> FitPoint {
+        let mut basis = acw_rules::feedback::FitBasis::plain(5.0, 0.0);
+        basis.from_table = from_table;
+        FitPoint {
+            feature: feature.into(),
+            kind: "plain",
+            size: None,
+            basis,
+            own: false,
+        }
+    }
+
+    fn reporting(fits: &[(&str, Verdict)]) -> PrintRecord {
+        let mut record = record("lid", 'a', PrintResult::Ok);
+        record.fit = Some(FitReport {
+            features: fits
+                .iter()
+                .map(|(feature, fit)| FeatureFit {
+                    feature: feature.to_string(),
+                    fit: *fit,
+                    measured_mm: None,
+                })
+                .collect(),
+            at: "2026-12-23T10:00:00Z".into(),
+        });
+        record
+    }
+
+    /// F-900, F-904: every sized fit reported, and nothing off.
+    #[test]
+    fn a_fit_is_confirmed_once_every_sized_fit_fits() {
+        use Verdict::{Fits, TooLoose, TooTight};
+        let points = [
+            point("inserts", true),
+            point("seat", true),
+            point("vent", false),
+        ];
+        let confirmed = |fits: &[(&str, Verdict)]| fit_confirmed(&reporting(fits), &points);
+        assert!(confirmed(&[("inserts", Fits), ("seat", Fits)]));
+        assert!(confirmed(&[
+            ("inserts", Fits),
+            ("seat", Fits),
+            ("vent", Fits)
+        ]));
+        assert!(!confirmed(&[("inserts", Fits)]), "the seat is open");
+        assert!(!confirmed(&[]));
+        assert!(!confirmed(&[("inserts", Fits), ("seat", TooTight)]));
+        // A plain hole need not be reported, but one that is off counts.
+        assert!(!confirmed(&[
+            ("inserts", Fits),
+            ("seat", Fits),
+            ("vent", TooLoose)
+        ]));
+        // A part without sized fits is confirmed as a whole.
+        assert!(fit_confirmed(&reporting(&[]), &points[2..]));
+        assert!(!fit_confirmed(&record("lid", 'a', PrintResult::Ok), &[]));
+        let missing = reporting(&[("seat", Fits)]).fit.unwrap();
+        assert_eq!(missing.missing(&points), ["inserts"]);
+    }
+
+    #[test]
+    fn a_correction_reads_the_newest_report_on_the_version() {
+        let mut state = ProjectState::new();
+        let change = ChangeSet::default()
+            .add_print(1, reporting(&[("inserts", Verdict::TooTight)]))
+            .add_print(2, reporting(&[("inserts", Verdict::Fits)]))
+            .add_print(3, record("lid", 'a', PrintResult::Ok))
+            .add_print(4, record("lid", 'b', PrintResult::Ok));
+        state.apply(&change).unwrap();
+        let newest = |c: char| {
+            let version = c.to_string().repeat(VERSION_LEN);
+            reported(&state, "lid", &version).map(|(id, _, _)| id)
+        };
+        assert_eq!(newest('a'), Some(2));
+        assert_eq!(newest('b'), None);
+    }
+
+    #[test]
+    fn a_report_journals_with_its_measures_and_keeps_its_rules() {
+        let mut good = reporting(&[("inserts", Verdict::TooTight)]);
+        good.fit.as_mut().unwrap().features[0].measured_mm = Some(3.9);
+        let change = ChangeSet::default().add_print(1, good.clone());
+        let text = serde_json::to_string(&change).unwrap();
+        assert!(text.contains(r#""measured_mm":3.9"#), "{text}");
+        assert_eq!(serde_json::from_str::<ChangeSet>(&text).unwrap(), change);
+        assert_eq!(good.problem(), None);
+
+        let mut failed = good.clone();
+        failed.result = PrintResult::Failed;
+        let twice = reporting(&[("seat", Verdict::Fits), ("seat", Verdict::TooTight)]);
+        let named = reporting(&[("Seat 1", Verdict::Fits)]);
+        let mut zero = good;
+        zero.fit.as_mut().unwrap().features[0].measured_mm = Some(0.0);
+        for bad in [failed, twice, named, zero] {
+            assert!(bad.problem().is_some(), "{bad:?}");
+        }
     }
 }

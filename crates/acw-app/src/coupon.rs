@@ -250,6 +250,7 @@ pub fn graph(coupon: &Coupon) -> PartGraph {
             size: None,
             diameter: Some(mm(coupon.peg_mm + 2.0 * step)),
             depth: Some("through".into()),
+            fit_correction: None,
         }));
     }
 

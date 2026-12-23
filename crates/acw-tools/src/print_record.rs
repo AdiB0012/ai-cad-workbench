@@ -77,6 +77,7 @@ pub fn record_print(input: &RecordPrintInput, model: &ProjectState) -> Result<Ou
             note: input.note.as_ref().map(|n| n.as_str().to_string()),
             // The command path stamps the time; a tool has no clock (NF-09).
             at: String::new(),
+            fit: None,
         },
     );
     let mut short = version;

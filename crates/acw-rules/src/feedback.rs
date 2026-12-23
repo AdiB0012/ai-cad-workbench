@@ -34,6 +34,7 @@ use crate::fit::{
 };
 use crate::hole::{FitValue, HoleKind, HoleSize};
 use crate::joint::{DovetailSize, PinSize};
+use crate::snap::CatchSize;
 
 /// The change of a fit value a report makes without a measured size, in mm
 /// per side: one step of the fit-test coupon ([`COUPON`]).
@@ -73,8 +74,8 @@ pub struct FitBasis {
     /// assumes.
     pub loss_mm: f64,
     /// The size the user can measure, as drawn: a hole's or a seat's
-    /// diameter, a nut pocket's width across flats, or a slot's width at
-    /// its face.
+    /// diameter, a nut pocket's width across flats, a slot's width at its
+    /// face, or the width of a snap fit's catch.
     pub drawn_mm: f64,
 }
 
@@ -111,6 +112,11 @@ impl FitBasis {
     /// What a dovetail's slot rests on.
     pub fn dovetail(size: &DovetailSize, table: &FitTable) -> Self {
         Self::clearance(size.fit.into(), size.neck_mm, table)
+    }
+
+    /// What a snap fit's catch rests on, measured across its arm.
+    pub fn catch(size: &CatchSize, table: &FitTable) -> Self {
+        Self::clearance(size.fit.into(), size.width_mm, table)
     }
 
     /// What a plain hole designed `diameter_mm` wide rests on, with
@@ -195,7 +201,7 @@ impl FitBasis {
     /// The least and the most the value may be: the fit table's limits,
     /// and for a plain hole, whose correction may also be below zero, the
     /// hole shrink's both ways.
-    fn limits(&self) -> (f64, f64) {
+    pub fn limits(&self) -> (f64, f64) {
         match self.value {
             FitValue::HoleShrink if !self.from_table => (-MAX_HOLE_SHRINK_MM, MAX_HOLE_SHRINK_MM),
             FitValue::HoleShrink => (0.0, MAX_HOLE_SHRINK_MM),

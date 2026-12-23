@@ -45,7 +45,7 @@ pub struct Intent {
 /// What a set of edits makes of each item it touches. `None` removes the
 /// item. Maps keep their keys sorted, so the same edits always give the
 /// same change set and the same journal entry (NF-09).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct ChangeSet {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub parameters: BTreeMap<String, Option<String>>,

@@ -155,14 +155,20 @@ fn a_value_stops_at_its_limit_and_then_says_so() {
         ..pla()
     };
     let err = message(on_pin(Press, &none).corrected(TooLoose, None).unwrap_err());
-    assert_eq!(err, "it already has 0 mm per side, the least a fit may have");
+    assert_eq!(
+        err,
+        "it already has 0 mm per side, the least a fit may have"
+    );
     let most = pla().with_value(FitValue::HoleShrink, 4.0, 0.5);
     let err = message(
         on_hole(HoleKind::HeatInsert, "M3", &most)
             .corrected(TooTight, None)
             .unwrap_err(),
     );
-    assert_eq!(err, "it already has 0.5 mm per side, the most a fit may have");
+    assert_eq!(
+        err,
+        "it already has 0.5 mm per side, the most a fit may have"
+    );
 }
 
 #[test]
@@ -206,7 +212,11 @@ fn a_table_takes_the_value_that_makes_the_feature_fit() {
     assert_eq!(drawn.diameter_mm, 4.504);
     // The other values stay.
     assert_eq!(
-        (next.table.press_mm, next.table.sliding_mm, next.table.loose_mm),
+        (
+            next.table.press_mm,
+            next.table.sliding_mm,
+            next.table.loose_mm
+        ),
         (0.1, 0.2, 0.4)
     );
 }
@@ -316,5 +326,8 @@ fn a_slip_in_a_measure_names_its_feature() {
         ..report("inserts", on_hole(HoleKind::HeatInsert, "M3", &t), TooTight)
     };
     let err = message(correct_table(&t, &[bad]).unwrap_err());
-    assert!(err.starts_with("inserts: a measured size of 40 mm"), "{err}");
+    assert!(
+        err.starts_with("inserts: a measured size of 40 mm"),
+        "{err}"
+    );
 }

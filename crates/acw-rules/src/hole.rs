@@ -130,6 +130,16 @@ pub enum FitValue {
 }
 
 impl FitValue {
+    /// The value's name in a message.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Press => "press clearance",
+            Self::Sliding => "sliding clearance",
+            Self::Loose => "loose clearance",
+            Self::HoleShrink => "hole shrink",
+        }
+    }
+
     /// The value in `table`, in mm per side.
     pub fn mm(self, table: &FitTable) -> f64 {
         match self {
@@ -228,12 +238,7 @@ pub fn hole(
             let drill_mm = tap_drill_mm(thread.d_mm, thread.pitch_mm);
             HoleSize {
                 depth_mm: Some(step(TAPPED_ENGAGEMENT_D * thread.d_mm)),
-                ..made(
-                    name,
-                    drill_mm,
-                    grow(drill_mm),
-                    vec![FitValue::HoleShrink],
-                )
+                ..made(name, drill_mm, grow(drill_mm), vec![FitValue::HoleShrink])
             }
         }
         HoleKind::CaptiveNut => {

@@ -20,6 +20,7 @@
 //! no hole size.
 
 use acw_rules::Material;
+use acw_rules::feedback::FitBasis;
 use acw_rules::fit::FitTable;
 use acw_rules::hole::{FitValue, HoleSize};
 use acw_rules::joint::{DovetailSize, PinSize};
@@ -34,9 +35,12 @@ use crate::state::ProjectState;
 pub enum Fits {
     /// The fit table of the part's target, by the target's name in
     /// `targets.lock`, with the target's material, whose strength a snap
-    /// fit's arm takes.
+    /// fit's arm takes, and the id of its printer, which a feature's own
+    /// correction holds for (F-904). An imported printer's id is not the
+    /// one its default table names.
     Table {
         target: String,
+        printer: String,
         table: FitTable,
         material: Box<Material>,
     },
@@ -61,8 +65,9 @@ impl Fits {
             ));
         };
         match read_table(value) {
-            Ok((table, material)) => Self::Table {
+            Ok((printer, table, material)) => Self::Table {
                 target: name.to_string(),
+                printer,
                 table,
                 material: Box::new(material),
             },
@@ -74,8 +79,9 @@ impl Fits {
 }
 
 /// The fit table a target pins, when it keeps its rules and is the table
-/// of the target's printer and material, with that material.
-fn read_table(target: &Value) -> Result<(FitTable, Material), String> {
+/// of the target's printer and material, with that printer's id and that
+/// material.
+fn read_table(target: &Value) -> Result<(String, FitTable, Material), String> {
     let table = target
         .get("fit_table")
         .ok_or_else(|| "it has no fit_table".to_string())
@@ -104,7 +110,7 @@ fn read_table(target: &Value) -> Result<(FitTable, Material), String> {
             material.fit_key()
         ));
     }
-    Ok((table, material))
+    Ok((id.to_string(), table, material))
 }
 
 /// A hole by kind, or a pin's hole, a dovetail's slot or a snap fit's
@@ -116,13 +122,35 @@ pub struct FitUse {
     pub feature: String,
     /// The target whose table it used, by its name in `targets.lock`.
     pub target: String,
-    /// Where the numbers came from, such as `default:bambu-lab-p1s/pla`.
+    /// Where the numbers came from, such as `default:bambu-lab-p1s/pla`, or
+    /// `fit_report:bambu-lab-p1s/pla` for a feature with a correction of its
+    /// own (F-904).
     pub fit_source: String,
-    /// Whether the table was measured on the user's printer. A hole on a
-    /// default table is flagged (F-501).
+    /// Whether the numbers were measured on the user's printer: the table
+    /// was, or the user's print gave the feature its own correction. A hole
+    /// on a default table is flagged (F-501).
     pub calibrated: bool,
     /// The numbers, and the values of the table they used.
     pub size: FitSize,
+}
+
+/// A hole, a seat or a joint of a part the user can report on once the part
+/// is printed (F-904): every feature of [`FitUse`], and the plain holes.
+/// The copies a pattern or a mirror makes are reported with the feature
+/// they copy, since they share its numbers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FitPoint {
+    /// The feature's id.
+    pub feature: String,
+    /// What it is: a hole's kind, such as `heat_insert` or `plain`, or a
+    /// joint's feature type, such as `pin`.
+    pub kind: &'static str,
+    /// The standard size a hole by kind names, such as `M3`.
+    pub size: Option<String>,
+    /// What its fit rests on, as the part is drawn now.
+    pub basis: FitBasis,
+    /// It is sized with a correction of its own from an earlier print.
+    pub own: bool,
 }
 
 /// The numbers a feature took from a fit table (F-503).
