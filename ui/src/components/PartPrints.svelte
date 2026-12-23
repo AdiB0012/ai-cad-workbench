@@ -47,7 +47,7 @@
   // fit is not confirmed yet (F-906).
   $effect(() => {
     const want = view.reveal;
-    if (want === null || !('print' in want)) return;
+    if (want === null || typeof want === 'string' || !('print' in want)) return;
     untrack(() => {
       view.reveal = null;
       // The request is for the part in view: the blocker was its.

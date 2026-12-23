@@ -1,10 +1,9 @@
-// The Checks tab's words for a part's flag on default fits, and for what
-// `apply_calibration` changed (F-501). The core flags the part and sizes
-// its holes with the rules engine (AD-04); this file only words the flag
-// and the numbers. Feature ids come from the model and show as text (F-810).
-import type { CalibrationMeasure, CalibrationSize, FeatureView, FitFlag, MadeFor, PartView } from './core';
+// The Checks tab's words for a part's flag on default fits (F-501), and for
+// a size that another fit table or target moved (F-805). The core flags the
+// part and sizes its holes with the rules engine (AD-04); this file only
+// words the flag and the numbers. Feature ids come from the model and show as text (F-810).
+import type { CalibrationSize, FeatureView, FitFlag, MadeFor, PartView } from './core';
 import { locale, t, type MessageKey } from './i18n/index.svelte';
-import { madeForLine } from './target';
 
 /** What a feature that takes fit-table numbers is, as the tab names it: the plural and the singular. */
 const KINDS: Record<string, [MessageKey, MessageKey]> = {
@@ -119,6 +118,7 @@ const SIZES: Record<string, MessageKey> = {
   wide_mm: 'fits.size.wide',
   width_mm: 'fits.size.width',
   extend_mm: 'fits.size.extend',
+  thickness_mm: 'fits.size.thickness',
 };
 
 /** A size as the rules engine keeps it: to the micrometre, at least to 0.01 mm (NF-21). */
@@ -126,29 +126,13 @@ function mm(value: number): string {
   return new Intl.NumberFormat(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 3 }).format(value);
 }
 
-/** One changed number, such as "inserts in lid: Ø 4.404 → 4.217 mm". */
+/** One changed number, such as "inserts: Ø 4.404 → 4.217 mm". */
 export function sizeLine(size: CalibrationSize): string {
   const key = SIZES[size.size];
   return t('fits.changed', {
     feature: size.feature,
-    part: size.part,
     size: key ? t(key) : size.size,
     was: mm(size.was_mm),
     now: mm(size.now_mm),
   });
-}
-
-/**
- * What the move did, in lines: what is made with the calibration now, then
- * each number it changed. `known` holds what the project and its parts are
- * made for, which names a target in the user's language.
- */
-export function appliedLines(measure: CalibrationMeasure, known: (MadeFor | null)[]): string[] {
-  const sizes = measure.sizes.map(sizeLine);
-  const lines = measure.targets.map(({ target, made_for }) => {
-    const made = known.find((m) => m?.name === target);
-    return made?.target ? madeForLine(made, t) : made_for;
-  });
-  const targets = listed(lines);
-  return [t(sizes.length > 0 ? 'fits.applied' : 'fits.appliedSame', { targets }), ...sizes];
 }

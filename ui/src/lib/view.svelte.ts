@@ -33,11 +33,12 @@ export const THEMES = ['light', 'dark'] as const;
 export type Theme = (typeof THEMES)[number];
 export type BottomTab = 'checks' | 'history';
 /**
- * A cause the window brings into view (F-906): a part's checks in the
- * issues panel, one check's row with `check`, or one of its print records
- * in the project panel.
+ * What the window brings into view: the cause of a blocker (F-906), which
+ * is a part's checks in the issues panel, one check's row with `check`, or
+ * one of its print records in the project panel; or the list of what the
+ * last change of target did, above the checks (F-805).
  */
-export type Reveal = { part: string; check: CheckName | null } | { part: string; print: number };
+export type Reveal = { part: string; check: CheckName | null } | { part: string; print: number } | 'targetChange';
 /**
  * A modal dialog over the window. One at a time. A recovery waiting for the
  * user's answer comes before every other dialog (F-115). `tool` is the form
@@ -76,9 +77,9 @@ export class View {
    */
   focus = $state<{ part: string; faces: string[]; seq: number } | null>(null);
   /**
-   * The cause a click on a blocker asks to see (F-906). The panel that
-   * holds it shows it and clears the request, so a panel shown again later
-   * does not show it twice.
+   * What a click asks to see: a blocker's cause (F-906), or what a new
+   * target changed (F-805). The panel that holds it shows it and clears the
+   * request, so a panel shown again later does not show it twice.
    */
   reveal = $state<Reveal | null>(null);
 
@@ -94,15 +95,16 @@ export class View {
   /**
    * Brings a cause into view: a part's checks, or one check of it, on the
    * open Checks tab, or a print record in the open project panel (F-906).
+   * What a new target changed is on the Checks tab too (F-805).
    */
   show(reveal: Reveal): void {
-    if ('print' in reveal) {
+    if (typeof reveal !== 'string' && 'print' in reveal) {
       this.expand('project');
     } else {
       this.bottomTab = 'checks';
       this.expand('checks');
     }
-    this.reveal = { ...reveal };
+    this.reveal = typeof reveal === 'string' ? reveal : { ...reveal };
   }
 
   /** The header button: shows a hidden or minimized panel, hides an open one. */

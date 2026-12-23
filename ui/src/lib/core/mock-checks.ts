@@ -3,19 +3,26 @@
 // says it is made for. A box stands on the plate with nothing hanging
 // over, and its walls are as thick as the gearbox's 4 mm base, so its
 // overhang and wall checks pass; its fit in the printer's usable volume is
-// worked out as `acw_print::Usable::fit` does it. A test can make a part's
-// checks find something else.
+// worked out as `acw_print::Usable::fit` does it. The wall limits follow the
+// target's nozzle, so another one can change a result (F-805). A test can
+// give a part another wall, or make its checks find something else.
 import type { MockBox } from './mock-mesh';
 import type { CheckResult, NotChecked, PartChecks, PartMesh, PartView, PrinterProfile, PrintCheckStatus } from './types';
 
 /** The overhang limit from the rules engine's data (crates/acw-rules/data/printability.toml). */
 export const OVERHANG_MAX_DEG = 45;
-/** PLA's two perimeters of the P1S's 0.42 mm line at its 0.4 mm nozzle. */
-export const MIN_WALL_MM = 0.84;
-/** One nozzle diameter. */
-export const SMALLEST_FEATURE_MM = 0.4;
+/** Two perimeters of the P1S's line at `nozzle` mm, such as 0.42 mm at 0.4: every material asks for two. */
+const minWall = (nozzle: number) => Math.round(200 * (nozzle + 0.02)) / 100;
 /** The mocked core measures no wall: each box reports the gearbox's 4 mm base. */
 const WALL_MM = 4;
+
+/** A wall check on a wall of `mm`, against `limit`; one past it names a side of the part. */
+function wallResult(check: 'min_wall' | 'smallest_feature', mm: number, limit: number, mesh: PartMesh): CheckResult {
+  const side = mesh.bodies.flatMap((b) => b.faces.flat()).find((name) => name.includes('.side['));
+  const thin = mm < limit;
+  const past = check === 'min_wall' ? 'warn' : 'fail';
+  return { check, status: thin ? past : 'pass', value_mm: mm, limit_mm: limit, faces: thin && side ? [side] : [] };
+}
 
 /** What a test made a part's checks find. */
 export interface Found {
@@ -93,9 +100,10 @@ export function mockVolume(usable: Usable, size: number[]): CheckResult {
 /**
  * Each part's checks, from its meshes, its box and what `parts` says it is
  * made for. `usableOf` gives a printer's usable volume by id. `found`
- * holds what a test made a part's checks find, by part, and `stopped` the
- * parts whose rebuild the worker stopped. A part's flag on default fits
- * is no check: `mockFitFlag` gives it (F-501).
+ * holds what a test made a part's checks find, by part, `walls` the walls
+ * it gave a part, in mm, and `stopped` the parts whose rebuild the worker
+ * stopped. A part's flag on default fits is no check: `mockFitFlag` gives
+ * it (F-501).
  */
 export function mockChecks(
   meshes: PartMesh[],
@@ -104,6 +112,7 @@ export function mockChecks(
   usableOf: (printer: string) => Usable | undefined,
   found: Map<string, Found>,
   stopped: ReadonlySet<string> = new Set(),
+  walls: ReadonlyMap<string, number> = new Map(),
 ): Omit<PartChecks, 'fits'>[] {
   return meshes.map((mesh) => {
     const made_for = parts.find((p) => p.id === mesh.part)?.made_for ?? null;
@@ -141,10 +150,12 @@ export function mockChecks(
         error: { code: 'check_failed', detail: 'the part has no body to check' },
       };
     }
+    const wall = walls.get(mesh.part) ?? WALL_MM;
+    const nozzle = made_for.target?.nozzle_mm ?? 0.4;
     const flat: CheckResult[] = [
       { check: 'overhang', status: 'pass', angle_deg: 0, limit_deg: OVERHANG_MAX_DEG, faces: [] },
-      { check: 'min_wall', status: 'pass', value_mm: WALL_MM, limit_mm: MIN_WALL_MM, faces: [] },
-      { check: 'smallest_feature', status: 'pass', value_mm: WALL_MM, limit_mm: SMALLEST_FEATURE_MM, faces: [] },
+      wallResult('min_wall', wall, minWall(nozzle), mesh),
+      wallResult('smallest_feature', wall, nozzle, mesh),
     ];
     const box = boxes.get(mesh.part);
     const usable = made_for.target && usableOf(made_for.target.printer.id);

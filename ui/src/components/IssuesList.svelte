@@ -6,7 +6,8 @@
   // A part whose holes take their size from a default fit table, or from
   // another calibration than the one in Settings, shows a note with the one
   // click that moves what is made for that printer and material to the
-  // user's calibration (F-501).
+  // user's calibration (F-501). What that, or any new target, did to the
+  // parts is listed above them (F-805).
   // The core checks; the panel only shows its checks slice.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
@@ -19,15 +20,16 @@
     showFaces,
     statusName,
   } from '../lib/checks';
-  import type { CalibrationMeasure, CheckResult, FitFlag, PartChecks } from '../lib/core';
+  import type { CheckResult, FitFlag, PartChecks } from '../lib/core';
   import type { CoreState } from '../lib/core-state.svelte';
-  import { appliedLines, fitsDetail, fitsLabel, fitsStep } from '../lib/fits';
+  import { fitsDetail, fitsLabel, fitsStep } from '../lib/fits';
   import { t } from '../lib/i18n/index.svelte';
   import { jumpTo } from '../lib/reveal';
   import { madeForLine } from '../lib/target';
   import type { View } from '../lib/view.svelte';
   import ActionButton from './ActionButton.svelte';
   import EditResultLine from './EditResultLine.svelte';
+  import TargetChange from './TargetChange.svelte';
 
   const actions = getContext<Actions>('actions');
   const core = getContext<CoreState>('core');
@@ -48,7 +50,7 @@
   // to see (F-906).
   $effect(() => {
     const want = view.reveal;
-    if (want === null || 'print' in want || !root) return;
+    if (want === null || typeof want === 'string' || 'print' in want || !root) return;
     untrack(() => (view.reveal = null));
     void tick().then(() => {
       const section = [...(root?.querySelectorAll<HTMLElement>('section.part') ?? [])].find((s) => s.dataset.part === want.part);
@@ -58,23 +60,22 @@
     });
   });
 
-  /** The core's answer to the last move to a calibration, until the model changes. */
-  const calibration = $derived(core.answer?.tool === 'apply_calibration' ? core.answer.result : null);
-  const known = $derived([core.project?.made_for ?? null, ...core.parts.map((part) => part.made_for)]);
-  let answer = $state<HTMLElement>();
+  /** Why the last move to a calibration was refused, until the model changes. */
+  const refused = $derived(core.answer?.tool === 'apply_calibration' && !core.answer.result.ok ? core.answer.result : null);
+  let change = $state<TargetChange>();
 
   /**
    * Moves these targets, or every one without, to the user's calibration.
    * The click is the user's on a `confirm` tool (F-209), as the target
    * picker's Change is; undo takes the move back. The clicked button goes
-   * with its row, so the answer takes its focus.
+   * with its row, so the list of what changed takes its focus.
    */
   async function apply(targets?: string[]): Promise<void> {
     const button = document.activeElement?.closest('li[data-check="fits"]') ? document.activeElement : null;
     const result = await core.edit('apply_calibration', targets ? { targets } : {}, t('edit.applyCalibration'), true);
     await tick();
     const lost = document.activeElement === button || document.activeElement === document.body;
-    if (button && result?.ok && lost) answer?.focus();
+    if (button && result?.ok && lost) change?.focus();
   }
 
   // The move of one calibration's targets: every row on that calibration
@@ -139,18 +140,9 @@
   {#if core.checks.length === 0}
     <p class="empty">{t('checks.empty')}</p>
   {:else}
-    <!-- Always there, so a screen reader announces the answer when it comes. -->
-    <div class={{ applied: calibration?.ok }} role="status" tabindex="-1" data-testid="calibration-applied" bind:this={answer}>
-      {#if calibration?.ok}
-        <ul>
-          {#each appliedLines(calibration.measure as unknown as CalibrationMeasure, known) as line, i (i)}
-            <li>{line}</li>
-          {/each}
-        </ul>
-      {/if}
-    </div>
-    {#if calibration && !calibration.ok}
-      <div class="applied"><EditResultLine result={calibration} /></div>
+    <TargetChange bind:this={change} />
+    {#if refused}
+      <div class="refused"><EditResultLine result={refused} /></div>
     {/if}
     {#each core.checks as part (part.part)}
       <section class="part" aria-label={part.part} data-part={part.part} data-state={part.state} tabindex="-1">
@@ -208,21 +200,12 @@
     color: var(--muted);
     margin: 10px 0;
   }
-  .applied {
+  .refused {
     padding: 6px 8px 6px 28px;
     font-size: 12px;
     color: var(--muted);
     border-bottom: 1px solid var(--divider);
     overflow-wrap: anywhere;
-  }
-  .applied ul {
-    padding: 0;
-  }
-  .applied li {
-    padding: 1px 0;
-  }
-  .applied li:first-child {
-    color: var(--text);
   }
   .part + .part {
     border-top: 1px solid var(--divider);

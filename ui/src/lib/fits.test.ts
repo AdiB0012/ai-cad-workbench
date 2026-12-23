@@ -3,7 +3,7 @@ import type { FeatureView, FitFlag, FitTableView, MadeFor, MaterialValues, PartV
 import { mockApplyCalibration, mockFitFlag, pinnedNew, takesFits, type Library } from './core/mock-calibration';
 import { MOCK_MODELED } from './core/mock-lifecycle';
 import { mockSetTarget } from './core/mock-targets';
-import { appliedLines, fitsDetail, fitsLabel, fitsStep, sizeLine } from './fits';
+import { fitsDetail, fitsLabel, fitsStep, sizeLine } from './fits';
 import { setLocale } from './i18n/index.svelte';
 
 const PETG: MadeFor = {
@@ -204,17 +204,11 @@ describe('the flag on default fits (F-501)', () => {
 
   it('lists each changed number to the micrometre', () => {
     const size = { part: 'lid', feature: 'inserts', size: 'diameter_mm', was_mm: 4.404, now_mm: 4.2 };
-    expect(sizeLine(size)).toBe('inserts in lid: Ø 4.404 → 4.20 mm');
-    expect(sizeLine({ ...size, size: 'neck_mm' })).toBe('inserts in lid: neck 4.404 → 4.20 mm');
-    const line = 'Bambu Lab P1S · 0.4 mm nozzle · PETG · Bambu Textured PEI Plate';
-    const targets = [{ target: PETG.name, made_for: line, was: 'default:bambu-lab-p1s/petg', fit_source: 'calibrated:bambu-lab-p1s/petg' }];
-    expect(appliedLines({ targets, parts: ['lid'], sizes: [size] }, [null, PETG])).toEqual([
-      `Your calibration is in use for ${line}. Undo brings the old sizes back.`,
-      'inserts in lid: Ø 4.404 → 4.20 mm',
-    ]);
-    expect(appliedLines({ targets, parts: [], sizes: [] }, [])).toEqual([`Your calibration is in use for ${line}. No size changed.`]);
+    expect(sizeLine(size)).toBe('inserts: Ø 4.404 → 4.20 mm');
+    expect(sizeLine({ ...size, size: 'neck_mm' })).toBe('inserts: neck 4.404 → 4.20 mm');
+    // A snap-fit hook's arm follows the material (F-503).
+    expect(sizeLine({ ...size, size: 'thickness_mm' })).toBe('inserts: arm thickness 4.404 → 4.20 mm');
     setLocale('de');
-    expect(appliedLines({ targets, parts: [], sizes: [] }, [PETG])[0]).toContain('0,4-mm-Düse');
-    expect(sizeLine(size)).toBe('inserts in lid: Ø 4,404 → 4,20 mm');
+    expect(sizeLine(size)).toBe('inserts: Ø 4,404 → 4,20 mm');
   });
 });

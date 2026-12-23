@@ -1,0 +1,72 @@
+// What a change of target did, for the mocked core (F-805), as the core's
+// target_change.rs lists it. The mock checks every part at once, so each
+// part's new status is there with the change; the core fills it in as the
+// checks end.
+import { changedSizes, type Calibrated, type DefaultOf } from './mock-calibration';
+import type { CheckChange, MadeFor, PartChecks, PartView, RetargetedPart, Standing, TargetChangeView, TargetGroup } from './types';
+
+/** What the window showed of the committed model at a revision. */
+export interface ShownModel {
+  revision: number;
+  model: Calibrated;
+  checks: PartChecks[];
+}
+
+/** The values a part is made for: a target's name alone says nothing. */
+function values(made: MadeFor | null, { pins = {} }: Calibrated): string {
+  return JSON.stringify(made && [made.target ?? made.error, made.target?.calibrated ? pins[made.name] : null]);
+}
+
+/** The parts both models have whose target holds other values. */
+export function retargeted(was: Calibrated, now: Calibrated): PartView[] {
+  return now.parts.filter((part) => {
+    const before = was.parts.find((p) => p.id === part.id);
+    return before !== undefined && values(before.made_for, was) !== values(part.made_for, now);
+  });
+}
+
+function standing({ lifecycle: { status, warnings, failed, outdated } }: PartView): Standing {
+  return { status, warnings, failed, outdated };
+}
+
+function checkChanges(was: PartChecks | undefined, now: PartChecks | undefined): CheckChange[] {
+  const names = new Set([...(was?.results ?? []), ...(now?.results ?? [])].map((r) => r.check));
+  return [...names].flatMap((check) => {
+    const before = was?.results.find((r) => r.check === check)?.status ?? null;
+    const after = now?.results.find((r) => r.check === check) ?? null;
+    if (!after && !now?.not_checked.some((n) => n.check === check)) return [];
+    if (before === (after?.status ?? null) || (before === null && after?.status === 'pass')) return [];
+    return [{ check, was: before, now: after }];
+  });
+}
+
+function kindOf(was: MadeFor | null, now: MadeFor | null): TargetGroup['kind'] {
+  const choices = (made: MadeFor | null) => JSON.stringify(made?.target && { ...made.target, calibrated: null });
+  if (!was?.target || !now?.target || choices(was) !== choices(now)) return 'target';
+  return 'fit_table';
+}
+
+/** The list of what the change from `was` to `now` did, or `null` when each part is made for the same. */
+export function mockTargetChange(was: ShownModel, now: ShownModel, defaultOf: DefaultOf): TargetChangeView | null {
+  const groups = new Map<string, TargetGroup>();
+  const sizes = changedSizes(was.model, now.model, defaultOf);
+  for (const part of retargeted(was.model, now.model)) {
+    const before = was.model.parts.find((p) => p.id === part.id)!;
+    const [old, current] = [was.checks, now.checks].map((all) => all.find((c) => c.part === part.id));
+    const [from, to] = [standing(before), standing(part)];
+    const change: RetargetedPart = {
+      part: part.id,
+      before: from,
+      after: to,
+      status_changed: JSON.stringify(from) !== JSON.stringify(to),
+      checks: checkChanges(old, current),
+      error: current?.error ?? null,
+      sizes: sizes.filter((s) => s.part === part.id),
+    };
+    const key = `${values(before.made_for, was.model)} ${values(part.made_for, now.model)}`;
+    const group = groups.get(key);
+    if (group) group.parts.push(change);
+    else groups.set(key, { kind: kindOf(before.made_for, part.made_for), was: before.made_for, now: part.made_for, parts: [change] });
+  }
+  return groups.size > 0 ? structuredClone({ revision: now.revision, groups: [...groups.values()] }) : null;
+}

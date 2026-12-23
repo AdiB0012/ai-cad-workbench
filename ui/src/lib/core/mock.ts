@@ -58,6 +58,7 @@ import { MockCosts, noCost, type MockUsage } from './mock-costs';
 import { MockMaterials } from './mock-materials';
 import { mockFixes, uses, type MockFix, type MockRefused } from './mock-fixes';
 import { mockWeight } from './mock-mass';
+import { mockTargetChange, retargeted, type ShownModel } from './mock-target-change';
 import { MockPrinters } from './mock-printers';
 import { mockPreview } from './mock-preview';
 import { mockDefaultTarget, mockSetTarget, mockTargets } from './mock-targets';
@@ -556,9 +557,12 @@ export interface MockCore extends Core {
    * `null` goes back to a box that passes them (F-504).
    */
   checkAs(part: string, results: CheckResult[] | null, notChecked?: NotChecked[]): void;
+  /** The thinnest wall of `part`, in mm, which the wall checks measure from now on; 4 without one. */
+  wallAs(part: string, mm: number): void;
   /**
    * The geometry worker crashes on the rebuild of `part` as it is now, for
-   * `error`. As in the core, it is tried again only once the part changes.
+   * `error`. As in the core, it is tried again only once the part or its
+   * target changes.
    */
   crashOn(part: string, error: string): void;
 }
@@ -1029,6 +1033,7 @@ function emptySlices(): Slices {
     printers: { ...new MockPrinters().view(), editable: false },
     targets: { printers: [], materials: [] },
     checks: [],
+    target_change: null,
   };
 }
 
@@ -1209,6 +1214,10 @@ export function createMockCore(
   let calibrationLibrary: string | null = null;
   /** What a test made each part's checks find (F-504). */
   const found = new Map<string, Found>();
+  /** The thinnest wall a test gave each part, in mm. */
+  const walls = new Map<string, number>();
+  /** The model of the last patch, with its checks: a change of target is found against it (F-805). */
+  let shownModel: ShownModel | null = null;
   /** The part versions a test made the geometry worker crash on, and why. */
   const crashes = new Map<string, { version: string; error: string }>();
   /** The calibration of `report`, as the rules engine gives it, or the refusal. */
@@ -1604,9 +1613,13 @@ export function createMockCore(
   function publish(): void {
     // AD-14: whether a print is outdated is derived from the part as it is now.
     state.parts = withOutdated(state.parts, state.parameters);
+    // F-805: a new target tries again what a crash stopped.
+    if (shownModel && state.project) {
+      for (const { id } of retargeted(shownModel.model, modelNow())) crashes.delete(id);
+    }
     // The core rebuilds what the viewport shows after each change. Here
     // the meshes are ready at once: no part waits as `building`.
-    // A part whose rebuild crashed the worker is not tried again until it changes.
+    // A part whose rebuild crashed the worker is not tried again until it or its target changes.
     const stopped = new Set(
       state.parts.filter((p) => crashes.get(p.id)?.version === mockVersion(p, state.parameters)).map((p) => p.id),
     );
@@ -1615,7 +1628,7 @@ export function createMockCore(
     );
     // F-504: the core checks each part after its rebuild; here at once.
     const [committed, fits] = [modelNow(), fitLibrary()];
-    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped).map((checks) => {
+    state.checks = mockChecks(state.meshes, state.parts, boxes, usableOf, found, stopped, walls).map((checks) => {
       const part = state.parts.find((p) => p.id === checks.part);
       return { ...checks, fits: part ? mockFitFlag(part, committed, fits) : null };
     });
@@ -1633,6 +1646,13 @@ export function createMockCore(
         lifecycleFacts,
       ),
     }));
+    // F-805: what a new target did to the parts. A project just opened has
+    // nothing to compare with.
+    const now = state.project ? structuredClone({ revision: modelRevision, model: modelNow(), checks: state.checks }) : null;
+    if (shownModel && now && shownModel.revision !== now.revision) {
+      state.target_change = mockTargetChange(shownModel, now, editContext().defaultOf) ?? state.target_change;
+    }
+    shownModel = now;
     // The fixes are for the model they were found on (F-214).
     if (failed && failed.revision !== modelRevision) dropFixes();
     state.fixes = failed && {
@@ -1716,7 +1736,9 @@ export function createMockCore(
     pins = project.pins ?? {};
     // A project's check results are its own, as the core keeps them by version.
     found.clear();
+    walls.clear();
     crashes.clear();
+    shownModel = null;
     for (const [part, results] of Object.entries(project.checks ?? {})) {
       found.set(part, { results: structuredClone(results), not_checked: [] });
     }
@@ -1748,6 +1770,7 @@ export function createMockCore(
       printers: printers.view(),
       targets: mockTargets(printers.view(), materials.view(), project),
       checks: [],
+      target_change: null,
     };
   }
 
@@ -2069,6 +2092,10 @@ export function createMockCore(
     },
     fix_dismiss: () => {
       dropFixes();
+      return applied();
+    },
+    target_change_dismiss: () => {
+      state.target_change = null;
       return applied();
     },
     chat_reject: () => {
@@ -2551,6 +2578,10 @@ export function createMockCore(
       } else {
         found.set(part, structuredClone({ results, not_checked: notChecked }));
       }
+      publish();
+    },
+    wallAs(part, mm) {
+      walls.set(part, mm);
       publish();
     },
     crashOn(id, error) {

@@ -5604,7 +5604,7 @@ mod tests {
     }
 
     /// The one part the last change of target touched.
-    fn changed_part(wb: &Workbench) -> crate::target_change::PartChange {
+    fn changed_part(wb: &Workbench) -> crate::target_change::RetargetedPart {
         let change = change_of(wb).unwrap();
         assert_eq!(change.groups.len(), 1, "{change:?}");
         assert_eq!(change.groups[0].parts.len(), 1, "{change:?}");
@@ -5612,7 +5612,7 @@ mod tests {
     }
 
     /// Each size a change moved: its feature, its name and both values.
-    fn moved(change: &crate::target_change::PartChange) -> Vec<(&str, &str, f64, f64)> {
+    fn moved(change: &crate::target_change::RetargetedPart) -> Vec<(&str, &str, f64, f64)> {
         change
             .sizes
             .iter()

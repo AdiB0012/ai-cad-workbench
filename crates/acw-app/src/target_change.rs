@@ -47,7 +47,7 @@ pub struct TargetGroup {
     /// What the parts were made for; `None` when it was nothing yet.
     pub was: Option<MadeFor>,
     pub now: Option<MadeFor>,
-    pub parts: Vec<PartChange>,
+    pub parts: Vec<RetargetedPart>,
 }
 
 /// What differs between the two targets.
@@ -66,7 +66,7 @@ pub enum ChangeKind {
 
 /// What the change did to one part.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct PartChange {
+pub struct RetargetedPart {
     pub part: String,
     /// Its status before the change. `None` when its checks had not ended
     /// then, so nobody saw one.
@@ -219,7 +219,7 @@ impl TargetChanges {
     }
 }
 
-impl PartChange {
+impl RetargetedPart {
     fn settle(&mut self, was: Option<&Stand>, now: &Stand) {
         self.before = was.map(|s| s.standing.clone());
         self.status_changed = was.is_some_and(|s| s.standing != now.standing);
@@ -303,7 +303,7 @@ fn list(revision: u64, baseline: &Baseline, model: &ProjectState) -> Option<Targ
     let mut groups: Vec<(Option<&Value>, Option<&Value>, TargetGroup)> = Vec::new();
     for part in retargeted(before, model) {
         let (was, now) = (values(before, &part), values(model, &part));
-        let change = PartChange {
+        let change = RetargetedPart {
             before: baseline.stands.get(&part).map(|s| s.standing.clone()),
             after: None,
             status_changed: false,

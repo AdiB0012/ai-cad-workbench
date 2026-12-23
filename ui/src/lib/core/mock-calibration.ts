@@ -142,6 +142,32 @@ function insertHole(size: string, table: { hole_shrink_mm: number }): number | n
   return Math.round((hole + 2 * shrink) * 1000) / 1000;
 }
 
+/** The pinned table of a target that pins its default: the fits slice's default for its printer and material. */
+export type DefaultOf = (target: TargetView) => FitTableView | undefined;
+
+/** Each heat-insert hole whose size differs between two models, as `acw_core::fits::moved_sizes` lists it. */
+export function changedSizes(was: Calibrated, now: Calibrated, defaultOf: DefaultOf): CalibrationSize[] {
+  const holes = ({ made_for, features }: PartView, { pins = {} }: Calibrated) => {
+    const target = made_for?.target;
+    const table = target && (target.calibrated ? pins[made_for.name] : defaultOf(target));
+    return features.flatMap((feature) => {
+      const { kind, size } = feature.inputs;
+      if (!table || !takesFits(feature) || kind !== 'heat_insert' || typeof size !== 'string') return [];
+      const mm = insertHole(size, table);
+      return mm === null ? [] : [{ id: feature.id, mm }];
+    });
+  };
+  return now.parts.flatMap((part) => {
+    const before = was.parts.find((p) => p.id === part.id);
+    const old = before ? holes(before, was) : [];
+    return holes(part, now).flatMap(({ id, mm }) => {
+      const was_mm = old.find((h) => h.id === id)?.mm;
+      if (was_mm === undefined || was_mm === mm) return [];
+      return [{ part: part.id, feature: id, size: 'diameter_mm', was_mm, now_mm: mm }];
+    });
+  });
+}
+
 /** Why a call that names no target moves none, in the core's words. */
 function nothingMoves(used: MadeFor[]): string {
   const broken = used.filter((m) => !m.target).map((m) => `"${m.name}"`);
@@ -157,9 +183,6 @@ function nothingMoves(used: MadeFor[]): string {
   }
   return why.join('; ');
 }
-
-/** The pinned table of a target that pins its default: the fits slice's default for its printer and material. */
-export type DefaultOf = (target: TargetView) => FitTableView | undefined;
 
 /**
  * Runs `apply_calibration` on `model`: each target it moves takes the
@@ -200,23 +223,10 @@ export function mockApplyCalibration(
   if (moves.size === 0) return { field: 'targets', why: nothingMoves(used) };
   const moved = (m: MadeFor | null) => (m && moves.get(m.name) ? { ...(moves.get(m.name) as { made: MadeFor }).made, own: m.own } : m);
   const parts = model.parts.map((p) => ({ ...p, made_for: moved(p.made_for) }));
-  const sizes: CalibrationSize[] = [];
-  for (const part of model.parts) {
-    const move = part.made_for && moves.get(part.made_for.name);
-    const target = part.made_for?.target;
-    if (!move || !target) continue;
-    const was = target.calibrated ? pins[part.made_for?.name ?? ''] : defaultOf(target);
-    for (const feature of part.features.filter(takesFits)) {
-      const size = feature.inputs.size;
-      if (feature.kind !== 'hole' || feature.inputs.kind !== 'heat_insert' || typeof size !== 'string' || !was) continue;
-      const [was_mm, now_mm] = [insertHole(size, was), insertHole(size, move.table)];
-      if (was_mm !== null && now_mm !== null && was_mm !== now_mm) {
-        sizes.push({ part: part.id, feature: feature.id, size: 'diameter_mm', was_mm, now_mm });
-      }
-    }
-  }
   const nextPins = { ...pins };
   for (const [name, { table }] of moves) nextPins[name] = table;
+  const next = { parts, made_for: moved(model.made_for), pins: nextPins };
+  const sizes = changedSizes(model, next, defaultOf);
   const warnings: ToolWarning[] = parts.flatMap((part) => {
     const feature = part.made_for?.target?.calibrated === false ? part.features.find(takesFits) : undefined;
     return feature
@@ -224,7 +234,7 @@ export function mockApplyCalibration(
       : [];
   });
   return {
-    model: { parts, made_for: moved(model.made_for), pins: nextPins },
+    model: next,
     measure: {
       targets: [...moves].map(([target, { made, table, was }]) => {
         const { printer, nozzle_mm, material, plate } = made.target as TargetView;

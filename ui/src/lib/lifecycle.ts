@@ -1,7 +1,7 @@
 // What the project tree says beside each part: its lifecycle status, with
 // what holds it (F-900). The core derives the status (AD-14); the window
 // only words it, in the user's language (NF-19).
-import type { Lifecycle, LifecycleStatus } from './core/types';
+import type { Lifecycle, LifecycleStatus, Standing } from './core/types';
 import type { MessageKey } from './i18n/index.svelte';
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -25,7 +25,7 @@ const MEANINGS: Record<LifecycleStatus, MessageKey> = {
 };
 
 /** The status and its notes, as the mockup words them: "Modeled · 1 warning". */
-export function lifecycleLabel(life: Lifecycle, t: Translate): string {
+export function lifecycleLabel(life: Standing, t: Translate): string {
   const parts = [t(NAMES[life.status])];
   if (life.failed) parts.push(t('lifecycle.failed'));
   if (life.warnings === 1) parts.push(t('lifecycle.warning'));
