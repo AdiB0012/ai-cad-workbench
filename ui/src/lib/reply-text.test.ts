@@ -15,7 +15,7 @@ describe('textBlocks (NF-05)', () => {
     expect(textBlocks(`${line(80).repeat(12)}end`)).toEqual([line(80).repeat(6), line(80).repeat(6), 'end']);
     // A text that ends at a cut leaves an empty block, as its last line is.
     expect(textBlocks(line(500))).toEqual([line(500), '']);
-    // A long line has no break to cut at: a cut elsewhere would show.
+    // A long line has no break to cut at: a cut elsewhere would show, and copy as a line break.
     expect(textBlocks('x'.repeat(5000))).toEqual(['x'.repeat(5000)]);
   });
 
