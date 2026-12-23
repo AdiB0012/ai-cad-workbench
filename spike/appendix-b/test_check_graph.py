@@ -25,6 +25,17 @@ def test_sample_is_valid() -> None:
     assert len(report.notes) == 1  # the R2 interface reference
 
 
+@pytest.mark.parametrize("lies", [
+    {"face": "floor.start"},
+    {"up": "+X", "load": "Y"},
+    {"load": "Z"},
+    # A face an edit took away: the rebuild says so, no rule refuses it.
+    {"face": "gone.end"},
+])
+def test_a_part_says_how_it_lies_on_the_plate(lies: dict[str, str]) -> None:
+    assert check({**copy.deepcopy(SAMPLE), "orientation": lies}).ok
+
+
 def test_r1_refuses_the_cross_part_reference() -> None:
     report = check(SAMPLE, release="R1")
     assert len(report.errors) == 1
@@ -55,6 +66,10 @@ def _sketch_constraint(g: dict[str, Any]) -> None:
     feature(g, "outline")["constraints"] = [{"coincident": ["e_rear", "e_right"]}]
 
 
+def _two_ways_to_lie(g: dict[str, Any]) -> None:
+    g["orientation"] = {"face": "floor.start", "up": "-Z"}
+
+
 SCHEMA_CASES: dict[str, Callable[[dict[str, Any]], None]] = {
     "a face picked by index": _edge_by_index,
     "a diameter on a heat-insert hole": _insert_with_diameter,
@@ -62,6 +77,7 @@ SCHEMA_CASES: dict[str, Callable[[dict[str, Any]], None]] = {
     "a feature without intent": _no_intent,
     "an unknown feature type": _unknown_type,
     "a sketch constraint in R1": _sketch_constraint,
+    "a part that lies two ways": _two_ways_to_lie,
 }
 
 

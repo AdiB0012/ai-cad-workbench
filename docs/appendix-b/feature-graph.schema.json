@@ -20,6 +20,40 @@
     "target": {
       "$ref": "#/$defs/id"
     },
+    "orientation": {
+      "description": "How the part lies on the plate when it prints (section 2, F-506).",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "not": {
+        "required": [
+          "face",
+          "up"
+        ]
+      },
+      "properties": {
+        "face": {
+          "$ref": "#/$defs/face_name"
+        },
+        "up": {
+          "enum": [
+            "+X",
+            "-X",
+            "+Y",
+            "-Y",
+            "+Z",
+            "-Z"
+          ]
+        },
+        "load": {
+          "enum": [
+            "X",
+            "Y",
+            "Z"
+          ]
+        }
+      }
+    },
     "bodies": {
       "type": "array",
       "items": {

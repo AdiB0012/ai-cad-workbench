@@ -145,7 +145,7 @@
                 <th scope="col" class="number" title={t(column.title)}>{t(column.label)}</th>
               {/each}
               <th scope="col">{t('orientation.column.note')}</th>
-              <td></td>
+              <td colspan="2"></td>
             </tr>
           </thead>
           <tbody>
@@ -156,8 +156,8 @@
                   <td class="number">{points(column.score(way))}</td>
                 {/each}
                 <td>{wayNote(way)}</td>
-                <td class="buttons">
-                  {#if way.face}<ActionButton id={showId(way)} variant="text" />{/if}
+                <td class="button">{#if way.face}<ActionButton id={showId(way)} variant="text" />{/if}</td>
+                <td class="button">
                   {#if way.chosen}<span class="inUse">{t('orientation.chosen')}</span>{:else}<ActionButton id={pickId(way)} variant="text" />{/if}
                 </td>
               </tr>
@@ -220,8 +220,12 @@
   .way::first-letter {
     text-transform: uppercase;
   }
-  .buttons {
-    padding-right: 0;
+  /* As high as a row with a button, so that the rows keep their places as the pick moves. */
+  tbody tr {
+    height: 31px;
+  }
+  .button {
+    padding: 0;
   }
   .inUse {
     padding: 4px 8px;

@@ -54,6 +54,13 @@ fn the_suite_covers_what_other_tickets_left_to_it() {
     assert!(rounds().any(|r| r.edit_plan.is_some()));
     // F-509: the user asks for the finished part in their slicer.
     assert!(rounds().any(|r| r.opens_slicer));
+    // F-506: a part is laid on the plate the way that prints best.
+    assert!(
+        suite
+            .tasks
+            .iter()
+            .any(|t| t.covers.iter().any(|id| id == "F-506"))
+    );
     // F-904: a hole is corrected from the user's report on a print.
     assert!(rounds().flat_map(|r| &r.checks).any(|c| matches!(
         c,

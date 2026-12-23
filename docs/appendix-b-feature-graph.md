@@ -1,10 +1,10 @@
 # Appendix B – Feature-graph schema
 
-Dec 22, 2026
+Dec 23, 2026
 
 ## Document information
 
-**Version.** 0.10, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
+**Version.** 0.11, draft for review. It completes Pflichtenheft version 0.3, section 5, and architecture version 0.2, "Geometry worker, feature graph and stable references". A change to this document bumps the version and adds a row to the change table.
 
 **Basis.** The R0 reference tests ACW-17 (inside one part) and ACW-18 (between two parts), in `spike/references/`. Their README has the measurements behind the rules in section 5.
 
@@ -15,6 +15,17 @@ Dec 22, 2026
 - `spike/appendix-b/check_graph.py` checks a part file against the schema and the rules in section 6.
 
 From R1, the schema in `schemas/` is generated from the Rust definition, and it must accept the same files (NF-24).
+
+### Changes in version 0.11
+
+Version 0.11 lets a part say how it lies on the plate when it prints (ACW-88, F-506).
+
+| Area | Change |
+| --- | --- |
+| 1 | The scores of the ways to lie are derived, never stored. |
+| 2 | New optional key `orientation`: the face that lies on the plate or the direction that points up, and the main load. |
+| 6 | Rule 10: what an `orientation` may hold, and that a face that is gone does not break it. |
+| 7 | The schema version stays 1, as for `fit_correction`. |
 
 ### Changes in version 0.10
 
@@ -122,6 +133,7 @@ It never holds:
 - numbers from the fit table: a hole stores its kind and size, and the core takes the diameter from `targets.lock` (AD-04, AD-13, F-503);
 - a standard part's dimensions: it stores its kind and size, and the core takes them from the rules engine's tables (AD-04, F-401);
 - hashes, versions or lifecycle status: the core derives them (AD-14);
+- how well a way to lie on the plate scores: the core works it out for the part's target (F-506);
 - meshes, solids or kernel indexes of faces and edges (F-106).
 
 ## 2. File structure
@@ -131,9 +143,18 @@ It never holds:
 | `schema_version` | The version of this schema the file follows. Version 0.1 of this appendix defines `1` | Yes |
 | `part` | The part's id | Yes |
 | `target` | A manufacturing target from `targets.lock` that overrides the project default for this part (F-800) | No |
+| `orientation` | How the part lies on the plate when it prints (F-506). Absent, it prints as modeled, its +Z up | No |
 | `bodies` | The ids of the part's bodies: `main`, and any helper body such as a cutter. An R1 part ends with one body, so every helper body is used up by a `boolean` | Yes |
 | `aliases` | Short names that point at a face name, for people and the AI, such as `"top": "floor.end"` | No |
 | `features` | The features, in rebuild order | Yes |
+
+`orientation` turns nothing in the model: the print checks and the file for the slicer turn the finished part. So it is no feature, and it does not count in the part's version (AD-14). It holds:
+
+| Key | Holds |
+| --- | --- |
+| `face` | The name of the flat face that lies on the plate, such as `"wing.end"`; never an alias |
+| `up` | Instead of a face, the direction of the model that points up: `+X`, `-X`, `+Y`, `-Y`, `+Z` or `-Z` |
+| `load` | The axis of the model the part is mainly loaded along, `X`, `Y` or `Z`, for the score. Absent, the part's shape suggests one |
 
 The file is pretty-printed with stable key order, so a git diff shows only what changed (F-100).
 
@@ -371,13 +392,14 @@ The JSON Schema checks the structure. The core then checks:
 7. **R1.** In R1, a cross-part reference is `INVALID_INPUT` (section 5.3).
 8. **Standard parts.** The size exists in the tables, in its style and length. A standard part's faces may be measured, take an alias, and give the plane of a sketch, a mirror or another standard part. Everything else works on a body: a hole's face, a fillet's or chamfer's edges, a shell's open faces and an axis along an edge refuse them.
 9. **Fit corrections.** A `fit_correction` stands on a `hole`, a pin's or an alignment pin's hole, a dovetail's slot or a snap fit's catch, never on the end that is built as given. Its `value` is the one the feature's fit rests on, and its `per_side` lies within the fit table's limits: 0 to 1 mm for a clearance, 0 to 0.5 mm for the hole shrink, and up to 0.5 mm either way for a plain hole. A plain hole with one needs a target, as a hole by kind does.
+10. **Orientation.** An `orientation` holds a `face` or an `up`, never both, and a `face` is a face name. The face need not exist any more: when an edit takes it away, or lets the part reach past it, the rebuild goes through and says that the part cannot lie that way (AD-17). No other face takes its place (F-106).
 
 A failed check is `INVALID_INPUT` and names the feature and the field.
 
 ## 7. Versions and migration
 
 - `schema_version` names this schema's version. A change to a feature type, a name or a reference form is a new schema version.
-- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail` and `snap_fit` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction`.
+- A new feature type that is only added, as `standard_part`, `pin`, `alignment_pin`, `dovetail` and `snap_fit` were, changes none of the files written before it. It kept version 1, because no release reads version 1 yet. After the first release, an app that does not know the type could not read the file, so a new type is then a new version too. The same holds for an optional field that is only added, such as `fit_correction` or a part's `orientation`.
 - On open, the core backs the project up and migrates the file through every version in order (NF-22).
 - A feature type's meaning never changes under one schema version. Tools may get new versions (`add_hole@2`) that write the same feature types.
 

@@ -6,9 +6,9 @@
   // A part whose holes take their size from a default fit table, or from
   // another calibration than the one in Settings, shows a note with the one
   // click that moves what is made for that printer and material to the
-  // user's calibration (F-501). The last row says how the part lies on the
-  // plate and which way prints better (F-506). What a new target did to the
-  // parts is listed above them (F-805).
+  // user's calibration (F-501). The first row says how the part lies on the
+  // plate, which every check goes by, and which way prints better (F-506).
+  // What a new target did to the parts is listed above them (F-805).
   // The core checks; the panel only shows its checks slice.
   import { getContext, tick, untrack } from 'svelte';
   import type { Actions } from '../lib/actions';
@@ -162,6 +162,7 @@
         {#if part.error}<p class="error">{checksError(part.error)}</p>{/if}
         {#if part.results.length > 0 || part.not_checked.length > 0 || part.fits || showsOrientation(part)}
           <ul>
+            <PartOrientation checks={part} bind:open={compared[part.part]} />
             {#each part.results as result (result.check)}
               <li data-check={result.check} data-status={result.status} tabindex="-1">
                 <span class={['badge', result.status]} aria-hidden="true"></span>
@@ -193,7 +194,6 @@
                 <span class="status">{t('fits.status')}</span>
               </li>
             {/if}
-            <PartOrientation checks={part} bind:open={compared[part.part]} />
           </ul>
         {/if}
       </section>
